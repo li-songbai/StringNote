@@ -414,8 +414,10 @@ public partial class MainWindow
     {
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
+        StopMainScoreTabPreview();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
+        _scoreAudio.Dispose();
         _trayService?.Dispose();
         _trayService = null;
         Application.Current.Shutdown();
@@ -425,8 +427,10 @@ public partial class MainWindow
     {
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
+        StopMainScoreTabPreview();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
+        _scoreAudio.Dispose();
         _trayService?.Dispose();
         _trayService = null;
         base.OnClosing(e);
@@ -435,8 +439,10 @@ public partial class MainWindow
     protected override void OnClosed(EventArgs e)
     {
         StopAutoScroll(clearSession: true);
+        StopMainScoreTabPreview();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
+        _scoreAudio.Dispose();
         _trayService?.Dispose();
         _trayService = null;
         base.OnClosed(e);

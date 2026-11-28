@@ -57,6 +57,105 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
+    public static int ParseCapoFret(string? capoText)
+    {
+        if (string.IsNullOrWhiteSpace(capoText) || capoText.Contains("不夹", StringComparison.Ordinal))
+            return 0;
+        var digits = new string(capoText.Where(char.IsDigit).ToArray());
+        return int.TryParse(digits, out var fret) ? Math.Clamp(fret, 0, 12) : 0;
+    }
+
+    public void PlayChordShape(ChordShape? shape, int capo = 0, double volumeScale = 0.72)
+    {
+        if (_disposed || IsMuted || shape is null) return;
+        var midis = MusicTheoryCatalog.GetChordMidiNotes(shape, MusicTheoryCatalog.Tunings[0], Math.Clamp(capo, 0, 12));
+        if (midis.Count == 0) return;
+
+        var events = new List<(int Midi, int OffsetMs, int DurationMs)>(midis.Count);
+        for (var i = 0; i < midis.Count; i++)
+            events.Add((midis[i], i * 28, 980));
+
+        var wav = SynthesizeMixedNotes(events, Math.Clamp(Volume * volumeScale, 0.05, 1.0));
+        PlayWavBytes(wav);
+    }
+
+    public void PlayTabStep(TabPlaybackStep step, int durationMs = 480)
+    {
+        if (_disposed || IsMuted || step.IsRest) return;
+        if (step.MidiNotes.Count == 0 && !step.IsSlap) return;
+
+        var wav = SynthesizeTabStepWav(step, durationMs, Volume);
+        PlayWavBytes(wav);
+    }
+
+    public static byte[] SynthesizeTabStepWav(TabPlaybackStep step, int durationMs = 480, double masterVolume = 0.78)
+    {
+        var clampedMs = Math.Clamp(durationMs, 110, 2400);
+        var staggerMs = step.IsStrum ? 20 : 5;
+        var totalMs = Math.Clamp(clampedMs + Math.Max(0, step.MidiNotes.Count - 1) * staggerMs + 180, 140, 3200);
+        var totalSamples = (int)(SampleRate * totalMs / 1000.0);
+        var mix = new double[totalSamples];
+
+        if (step.MidiNotes.Count > 0)
+        {
+            var baseGain = step.MidiNotes.Count <= 1
+                ? (step.IsAccent ? 0.95 : 0.74)
+                : Math.Min(0.58, (step.IsAccent ? 1.45 : 1.22) / Math.Sqrt(step.MidiNotes.Count));
+
+            for (var i = 0; i < step.MidiNotes.Count; i++)
+            {
+                var freq = 440.0 * Math.Pow(2.0, (step.MidiNotes[i] - 69) / 12.0);
+                if (freq is < 55.0 or > 2200.0) continue;
+
+                var startSample = Math.Max(0, (int)(SampleRate * (i * staggerMs) / 1000.0));
+                var lenSamples = Math.Max(0, totalSamples - startSample);
+                if (lenSamples <= 16) continue;
+
+                RenderKarplusStrongPluck(mix, startSample, lenSamples, freq, baseGain);
+                if (step.IsAccent && i == 0)
+                {
+                    var transientLen = Math.Min(lenSamples, SampleRate * 10 / 1000);
+                    for (var t = 0; t < transientLen; t++)
+                    {
+                        var env = Math.Exp(-t / (SampleRate * 0.0026));
+                        mix[startSample + t] += Math.Sin(2.0 * Math.PI * freq * 2.0 * t / SampleRate) * 0.22 * env;
+                    }
+                }
+            }
+        }
+
+        if (step.IsSlap)
+        {
+            // Acoustic guitar thumb/palm percussive string slap (wood thump + fret wire click)
+            var slapSamples = Math.Min(totalSamples, (int)(SampleRate * 0.055));
+            var rng = new Random(1741);
+            var lp = 0.0;
+            for (var i = 0; i < slapSamples; i++)
+            {
+                var t = (double)i / SampleRate;
+                var noise = rng.NextDouble() * 2.0 - 1.0;
+                lp = lp * 0.62 + noise * 0.38;
+                var bodyThump = Math.Sin(2.0 * Math.PI * 138.0 * t) * Math.Exp(-t * 95.0) * 0.55;
+                var wireSnap = lp * Math.Exp(-t * 170.0) * 0.72;
+                mix[i] += bodyThump + wireSnap;
+            }
+        }
+
+        var peak = 0.001;
+        for (var i = 0; i < totalSamples; i++)
+        {
+            var abs = Math.Abs(mix[i]);
+            if (abs > peak) peak = abs;
+        }
+        var normGain = Math.Clamp(masterVolume, 0.0, 1.0) * (peak > 0.93 ? 0.93 / peak : 1.0);
+
+        var fadeSamples = Math.Min(totalSamples, SampleRate * 14 / 1000);
+        for (var i = 0; i < fadeSamples; i++)
+            mix[totalSamples - fadeSamples + i] *= 1.0 - (double)i / fadeSamples;
+
+        return EncodePcm16Wav(mix, normGain);
+    }
+
     /// <summary>
     /// Plays a single real-time drill step mixing optional guitar pluck (with accent punch)
     /// and optional woodblock metronome click into a single WAV buffer so winmm PlaySound never cuts off either layer.

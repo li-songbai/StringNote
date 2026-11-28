@@ -37,6 +37,11 @@ public partial class MainWindow : Window
     private const string AllCategoriesLabel = MainViewModel.AllCategoriesLabel;
     private bool _restoringUndo;
     private readonly MetronomeService _metronome = new();
+    private readonly GuitarAudioService _scoreAudio = new();
+    private DispatcherTimer? _tabPreviewTimer;
+    private List<TabPlaybackStep> _tabPreviewSteps = [];
+    private int _tabPreviewStepIdx;
+    private TabSection? _playingTabSection;
     private readonly DispatcherTimer _autoScrollTimer;
     private readonly DispatcherTimer _headerSaveDebounceTimer;
     private readonly Stopwatch _autoScrollClock = new();
@@ -156,6 +161,8 @@ public partial class MainWindow : Window
         ScoreSurface.TabSectionDuplicateRequested += DuplicateTabSection;
         ScoreSurface.TabSectionDeleteRequested += DeleteTabSection;
         ScoreSurface.TabSectionInsertRequested += InsertNewTabSection;
+        ScoreSurface.TabSectionPreviewRequested += ToggleMainScoreTabPreview;
+        ScoreSurface.ChordAuditionRequested += AuditionChordShape;
         ScoreSurface.AddAltLyricRequested += AddAltLyricInline;
         ScoreSurface.PartArrangeRequested += OpenPartArrangeDialog;
         ScoreSurface.InsertPartAfterRequested += OpenInsertPartDialog;
@@ -303,11 +310,14 @@ public partial class MainWindow : Window
             _library.Songs.Add(song);
 
         StopAutoScroll(clearSession: true);
+        StopMainScoreTabPreview();
 
         _initializing = true;
         _vm.SyncBpmTextFromSelectedSong();
         ColumnModeBox.SelectedValue = song.ColumnMode.ToString(CultureInfo.InvariantCulture);
         ChordDisplayBox.SelectedValue = string.IsNullOrWhiteSpace(song.ChordDisplayMode) ? "name" : song.ChordDisplayMode;
+        if (ChordGuideToggle is not null)
+            ChordGuideToggle.IsChecked = song.ShowChordGuide;
         if (SongCategoryBox is not null)
             SongCategoryBox.Text = string.IsNullOrWhiteSpace(song.Category) ? "未分类" : song.Category;
         if (SongFavoriteToggle is not null)

@@ -784,4 +784,172 @@ public sealed class CoreLogicTests
         Assert.True(quizCount >= 18);
         Assert.True(compareCount >= 12);
     }
+
+    [Fact]
+    public void TabPlaybackAndPersistence_ExpandsVoltaRepeatsTiesRestsAndPreservesExtendedMarkings()
+    {
+        var section = new TabSection
+        {
+            Title = "前奏测试",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 4,
+            Bars =
+            [
+                // Bar 0: ||: C chord mark + fret 0 on 1e tied across barline
+                new TabBar
+                {
+                    ColumnCount = 4,
+                    RepeatStart = true,
+                    ChordMarks = [new TabChordMark { Column = 0, Text = "C" }],
+                    Notes =
+                    [
+                        new TabNote { Column = 0, StringIndex = 0, Fret = "0", Technique = TabNoteTechnique.Tap },
+                        new TabNote { Column = 2, StringIndex = 0, Fret = "3", LinkToNext = TabLinkKind.Tie }
+                    ],
+                    ColumnMetas =
+                    [
+                        new TabColumnMeta { Column = 0, Accent = true, LetRing = true, TupletGroup = 3 },
+                        new TabColumnMeta { Column = 1, IsRest = true, Duration = TabDuration.Quarter }
+                    ]
+                },
+                // Bar 1: 1st ending [1. ... :||] with RepeatCount = 2, receives tie on col 0, Slap on col 2
+                new TabBar
+                {
+                    ColumnCount = 4,
+                    RepeatEnd = true,
+                    RepeatCount = 2,
+                    AlternateEnding = 1,
+                    Notes = [new TabNote { Column = 0, StringIndex = 0, Fret = "3" }],
+                    ColumnMetas = [new TabColumnMeta { Column = 2, Strum = TabStrumKind.Slap }]
+                },
+                // Bar 2: 2nd ending [2. ...] played on pass 2 after skipping Bar 1
+                new TabBar
+                {
+                    ColumnCount = 4,
+                    AlternateEnding = 2,
+                    Notes = [new TabNote { Column = 0, StringIndex = 1, Fret = "1" }]
+                }
+            ]
+        };
+
+        var song = new SongModel { Title = "TAB 扩展记号持久化", ShowChordGuide = true, TabSections = [section] };
+        var tempDir = Path.Combine(Path.GetTempPath(), "XianpuTabTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var filePath = Path.Combine(tempDir, "test.xianpu.json");
+            LibraryStore.SaveSongProject(song, filePath);
+            var reloaded = LibraryStore.LoadSongProject(filePath);
+
+            Assert.True(reloaded.ShowChordGuide);
+            var rTab = Assert.Single(reloaded.TabSections);
+            Assert.Equal(3, rTab.Bars.Count);
+            Assert.Equal(TabNoteTechnique.Tap, rTab.Bars[0].Notes[0].Technique);
+            Assert.True(rTab.Bars[0].ColumnMetas[0].Accent);
+            Assert.True(rTab.Bars[0].ColumnMetas[0].LetRing);
+            Assert.Equal(3, rTab.Bars[0].ColumnMetas[0].TupletGroup);
+            Assert.Equal(1, rTab.Bars[1].AlternateEnding);
+            Assert.Equal(2, rTab.Bars[2].AlternateEnding);
+            Assert.Equal(TabStrumKind.Slap, rTab.Bars[1].ColumnMetas[0].Strum);
+
+            // Verify playback expansion: Pass 1 plays Bar 0 -> Bar 1; Pass 2 plays Bar 0 -> skips Bar 1 -> plays Bar 2!
+            var steps = TabPainter.BuildPlaybackSteps(rTab, MusicTheoryCatalog.Tunings[0], capo: 0);
+            var visitedBars = steps.Select(s => s.BarIndex).Distinct().ToList();
+            Assert.Equal([0, 1, 2], visitedBars);
+
+            // Verify Bar 0 appears twice due to ||: ... :|| repeat
+            var barSequence = new List<int>();
+            foreach (var st in steps)
+            {
+                if (barSequence.Count == 0 || barSequence[^1] != st.BarIndex)
+                    barSequence.Add(st.BarIndex);
+            }
+            Assert.Equal([0, 1, 0, 2], barSequence);
+
+            // Verify rest step and percussive slap audio synthesis
+            Assert.Contains(steps, s => s.IsRest);
+            var slapStep = Assert.Single(steps, s => s.IsSlap);
+            var slapWav = GuitarAudioService.SynthesizeTabStepWav(slapStep, 360);
+            Assert.True(slapWav.Length > 44);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ScoreSurface_FourChordDiagramLine_StretchesCleanlyAndSeparatesFlowRows()
+    {
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var song = new SongModel
+                {
+                    Title = "四和弦防拥挤测试",
+                    ColumnMode = 0, // 合行紧凑
+                    ChordDisplayMode = "diagram",
+                    ShowChordGuide = false,
+                    Lines =
+                    [
+                        new LyricLine
+                        {
+                            Text = "我把这一刻写成歌",
+                            Chords =
+                            [
+                                new ChordPlacement { Position = 0, Name = "C" },
+                                new ChordPlacement { Position = 1, Name = "G/B" }, // Adjacent character!
+                                new ChordPlacement { Position = 4, Name = "Am7" },
+                                new ChordPlacement { Position = 7, Name = "Fmaj7" }
+                            ]
+                        },
+                        new LyricLine
+                        {
+                            Text = "风吹过安静的街",
+                            Chords =
+                            [
+                                new ChordPlacement { Position = 0, Name = "Dm7" },
+                                new ChordPlacement { Position = 2, Name = "G7" },
+                                new ChordPlacement { Position = 4, Name = "Em7" },
+                                new ChordPlacement { Position = 6, Name = "Am" }
+                            ]
+                        }
+                    ]
+                };
+
+                var surface = new ScoreSurface();
+                surface.SetSong(song);
+
+                // Adjacent characters 0 and 1 must be dynamically stretched wide enough for two chord diagrams
+                var rect0 = surface.GetAnchorRect(new ChordAnchor(0, 0));
+                var rect1 = surface.GetAnchorRect(new ChordAnchor(0, 1));
+                Assert.True((rect1.X + rect1.Width / 2) - (rect0.X + rect0.Width / 2) >= 70.0);
+
+                // Two 4-chord lines in diagram mode must NOT be crammed onto the same horizontal row
+                var line0Rect = surface.GetAnchorRect(new ChordAnchor(0, 0));
+                var line1Rect = surface.GetAnchorRect(new ChordAnchor(1, 0));
+                Assert.True(line1Rect.Y > line0Rect.Y + 60.0);
+
+                // Enabling ShowChordGuide renders Top Chord Guide and shifts score body down cleanly
+                var heightWithoutGuide = surface.Height;
+                song.ShowChordGuide = true;
+                surface.Rebuild();
+                Assert.Equal(8, surface.ChordGuideCount);
+                Assert.True(surface.Height > heightWithoutGuide + 60.0);
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (threadEx is not null)
+            throw new Exception("STA ScoreSurface test failed", threadEx);
+    }
 }

@@ -26,8 +26,10 @@ public sealed partial class ScoreSurface
         if (maxSliceHeight <= 80.0 || totalHeight <= maxSliceHeight)
             return [(0.0, totalHeight)];
 
-        // Gather indivisible vertical bands (lyric rows + TAB sections) so we avoid slicing text/tabs in half
+        // Gather indivisible vertical bands (Top Chord Guide + lyric rows + TAB sections) so we avoid slicing text/tabs/guides in half
         var bands = new List<(double Top, double Bottom)>();
+        if (!_chordGuideBounds.IsEmpty && _chordGuideBounds.Height > 0)
+            bands.Add((_chordGuideBounds.Top, _chordGuideBounds.Bottom));
         foreach (var row in _rows)
         {
             var top = row.HasPartHeader ? Math.Min(row.PartHeaderTop, row.Top) : row.Top;

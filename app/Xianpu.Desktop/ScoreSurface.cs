@@ -19,6 +19,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     private const double FlowPaperWidth = 1120;
     private const double FlowMargin = 56;
     private const double PhraseGap = 48;
+    private const double DiagramFlowPhraseGap = 64;
     private const double StackedColumnGap = 52;
     private const int MaxPhrasesPerRow = 3;
     private const double SingleColumnPaperWidth = 920;
@@ -44,7 +45,10 @@ public sealed partial class ScoreSurface : FrameworkElement
     private const double DiagramWidth = 96 * DiagramMarkerScale;
     private const double DiagramHeight = 88 * DiagramMarkerScale;
     private const double DiagramMinGap = 14.0;
-    private const double DiagramCharTracking = 2.0;
+    private const double DiagramCharTracking = 2.5;
+    private const double ChordGuideScale = 0.74;
+    private const double ChordGuideCellWidth = 82.0;
+    private const double ChordGuideRowHeight = 72.0;
 
     private static readonly Typeface LyricTypeface = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface ChordTypeface = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -77,6 +81,8 @@ public sealed partial class ScoreSurface : FrameworkElement
 
     private readonly List<RowLayout> _rows = [];
     private readonly List<TabSectionLayout> _tabLayouts = [];
+    private readonly List<(ChordShape Shape, Rect Bounds, Point Origin)> _chordGuideItems = [];
+    private Rect _chordGuideBounds = Rect.Empty;
     private double _pixelsPerDip = 1;
     private int _columnCount = 1;
     private double _pageMarginCurrent = FlowMargin;
@@ -90,6 +96,9 @@ public sealed partial class ScoreSurface : FrameworkElement
     private ChordAnchor? _hoverAnchor;
     private (int LineIndex, int VerseIndex)? _hoverLyricVerse;
     private string? _hoverTabSectionId;
+    private string? _hoverGuideShapeId;
+    private string? _playingTabSectionId;
+    private TabPlayheadState? _activeTabPlayhead;
     private Hit? _selectedPlaced;
     private ChordShape? _externalDragShape;
     private ChordAnchor? _externalDragTarget;
@@ -108,6 +117,8 @@ public sealed partial class ScoreSurface : FrameworkElement
     public bool HasSelectedChord => _selectedPlaced is not null;
     public ChordAnchor? Caret => _caret;
     public double PaperWidthCurrent { get; private set; } = FlowPaperWidth;
+    public Rect ChordGuideBounds => _chordGuideBounds;
+    public int ChordGuideCount => _chordGuideItems.Count;
     public int? ActiveLineIndex => _caret?.LineIndex ?? SelectedLineIndex;
     public bool HasCopiedLineChords => _copiedLineSnapshot is { Chords.Count: > 0 };
     public bool SelectedLineHasChords =>
@@ -134,14 +145,24 @@ public sealed partial class ScoreSurface : FrameworkElement
     public event Action<TabSection>? TabSectionDuplicateRequested;
     public event Action<TabSection>? TabSectionDeleteRequested;
     public event Action<TabSectionKind, int>? TabSectionInsertRequested;
+    public event Action<TabSection>? TabSectionPreviewRequested;
+    public event Action<ChordShape>? ChordAuditionRequested;
     public event Action<int>? AddAltLyricRequested;
     public event Action? PartArrangeRequested;
     public event Action<int>? InsertPartAfterRequested;
     public event Action<string>? StatusMessageRequested;
     public event Action? EscapePressed;
 
+    public void SetTabSectionPlayhead(string? sectionId, TabPlayheadState? playhead)
+    {
+        _playingTabSectionId = sectionId;
+        _activeTabPlayhead = playhead;
+        InvalidateVisual();
+    }
+
     public bool IsPointInteractive(Point point) =>
         FindChord(point) is not null ||
+        FindChordGuideItem(point) is not null ||
         GetAnchorAt(point) is not null ||
         GetLyricTargetAt(point) is not null ||
         FindTabSection(point) is not null ||
@@ -198,15 +219,43 @@ public sealed partial class ScoreSurface : FrameworkElement
         _hoverAnchor = null;
         _hoverLyricVerse = null;
         _hoverTabSectionId = null;
+        _hoverGuideShapeId = null;
+        _playingTabSectionId = null;
+        _activeTabPlayhead = null;
         ActiveInlineLyricEdit = null;
         SelectionChanged?.Invoke();
         Rebuild();
+    }
+
+    private static List<ChordShape> CollectDistinctSongChordShapes(SongModel song)
+    {
+        var result = new List<ChordShape>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var line in song.Lines)
+        {
+            if (line.IsReferenceLine || line.Chords is null) continue;
+            foreach (var chord in line.Chords)
+            {
+                if (string.IsNullOrWhiteSpace(chord.Name)) continue;
+                var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+                if (shape is null) continue;
+                var key = !string.IsNullOrWhiteSpace(shape.Id) ? shape.Id : chord.Name;
+                if (seen.Add(key))
+                    result.Add(shape);
+            }
+        }
+
+        return result;
     }
 
     public void Rebuild()
     {
         _rows.Clear();
         _tabLayouts.Clear();
+        _chordGuideItems.Clear();
+        _chordGuideBounds = Rect.Empty;
+
         if (Song is null)
         {
             _columnCount = 1;
@@ -266,6 +315,37 @@ public sealed partial class ScoreSurface : FrameworkElement
             : [];
 
         var topY = EffectiveHeaderHeight;
+
+        // Optional Top Chord Guide ("谱首和弦图"): displays all unique chord diagrams used in the song
+        if (Song.ShowChordGuide)
+        {
+            var guideShapes = CollectDistinctSongChordShapes(Song);
+            if (guideShapes.Count > 0)
+            {
+                const double innerPadX = 16.0;
+                const double headerBandH = 26.0;
+                var perRow = Math.Max(1, (int)Math.Floor((usableWidth - innerPadX * 2) / ChordGuideCellWidth));
+                var guideRows = (int)Math.Ceiling(guideShapes.Count / (double)perRow);
+                var guideH = headerBandH + guideRows * ChordGuideRowHeight + 8.0;
+                var guideTop = topY + 2.0;
+                _chordGuideBounds = new Rect(_pageMarginCurrent, guideTop, usableWidth, guideH);
+
+                var diagW = 96.0 * ChordGuideScale;
+                var diagH = 88.0 * ChordGuideScale;
+                for (var idx = 0; idx < guideShapes.Count; idx++)
+                {
+                    var r = idx / perRow;
+                    var c = idx % perRow;
+                    var cellX = _pageMarginCurrent + innerPadX + c * ChordGuideCellWidth;
+                    var cellY = guideTop + headerBandH + r * ChordGuideRowHeight;
+                    var origin = new Point(cellX + (ChordGuideCellWidth - diagW) / 2, cellY + 2.0);
+                    _chordGuideItems.Add((guideShapes[idx], new Rect(origin.X - 3, origin.Y - 2, diagW + 6, diagH + 6), origin));
+                }
+
+                topY = guideTop + guideH + 14.0;
+            }
+        }
+
         foreach (var tab in introTabs)
         {
             var tabHeight = TabPainter.MeasureSectionHeight(tab, usableWidth);
@@ -340,6 +420,7 @@ public sealed partial class ScoreSurface : FrameworkElement
         var curX = _pageMarginCurrent;
         var curY = topY;
         var phrasesInRow = 0;
+        var rowChordCount = 0;
         var rowMaxHeight = 0d;
         var rowIsStacked = false;
         var rowHeaderReserve = 0d;
@@ -350,6 +431,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             curY += rowMaxHeight;
             curX = _pageMarginCurrent;
             phrasesInRow = 0;
+            rowChordCount = 0;
             rowMaxHeight = 0;
             rowIsStacked = false;
             rowHeaderReserve = 0;
@@ -411,6 +493,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             if (isHorizontalFlow)
             {
                 var canFlow = !line.IsReferenceLine && chunks.Count == 1 && !string.IsNullOrWhiteSpace(line.Text);
+                var flowGap = isDiagramMode ? DiagramFlowPhraseGap : PhraseGap;
 
                 if (hasPartHeader)
                 {
@@ -435,10 +518,11 @@ public sealed partial class ScoreSurface : FrameworkElement
                     if (canFlow)
                     {
                         var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked, isDiagramMode);
-                        if (isStacked && footprint <= stackedHalfWidth)
+                        if (isStacked && footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count < 3))
                         {
                             rowWidth = footprint;
                             phrasesInRow = 1;
+                            rowChordCount = line.Chords.Count;
                             rowIsStacked = true;
                             rowHeaderReserve = headerReserve;
                             rowMaxHeight = height;
@@ -448,6 +532,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                             rowWidth = footprint;
                             curX = rowLeft + footprint;
                             phrasesInRow = 1;
+                            rowChordCount = line.Chords.Count;
                             rowIsStacked = false;
                             rowHeaderReserve = headerReserve;
                             rowMaxHeight = height;
@@ -467,12 +552,14 @@ public sealed partial class ScoreSurface : FrameworkElement
                 else if (canFlow && isStacked)
                 {
                     var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked: true, isDiagramMode);
-                    if (phrasesInRow == 1 && rowIsStacked && footprint <= stackedHalfWidth)
+                    var canPackStacked = !isDiagramMode || (rowChordCount < 3 && line.Chords.Count < 3 && rowChordCount + line.Chords.Count <= 4);
+                    if (phrasesInRow == 1 && rowIsStacked && canPackStacked && footprint <= stackedHalfWidth)
                     {
                         rowLeft = _pageMarginCurrent + stackedHalfWidth + StackedColumnGap;
                         rowTop = curY + rowHeaderReserve;
                         rowWidth = footprint;
                         phrasesInRow = 2;
+                        rowChordCount += line.Chords.Count;
                         rowMaxHeight = Math.Max(rowMaxHeight, rowHeaderReserve + height);
                     }
                     else
@@ -480,10 +567,11 @@ public sealed partial class ScoreSurface : FrameworkElement
                         FlushFlowRow();
                         rowLeft = _pageMarginCurrent;
                         rowTop = curY;
-                        if (footprint <= stackedHalfWidth)
+                        if (footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count < 3))
                         {
                             rowWidth = footprint;
                             phrasesInRow = 1;
+                            rowChordCount = line.Chords.Count;
                             rowIsStacked = true;
                             rowHeaderReserve = 0;
                             rowMaxHeight = height;
@@ -498,14 +586,16 @@ public sealed partial class ScoreSurface : FrameworkElement
                 else if (canFlow && !isStacked)
                 {
                     var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked: false, isDiagramMode);
-                    if (phrasesInRow > 0 && !rowIsStacked && phrasesInRow < MaxPhrasesPerRow &&
-                        curX + PhraseGap + footprint <= _pageMarginCurrent + usableWidth)
+                    var canPackDiagram = !isDiagramMode || (rowChordCount < 3 && line.Chords.Count < 3 && rowChordCount + line.Chords.Count <= 4);
+                    if (phrasesInRow > 0 && !rowIsStacked && phrasesInRow < MaxPhrasesPerRow && canPackDiagram &&
+                        curX + flowGap + footprint <= _pageMarginCurrent + usableWidth)
                     {
-                        rowLeft = curX + PhraseGap;
+                        rowLeft = curX + flowGap;
                         rowTop = curY + rowHeaderReserve;
                         rowWidth = footprint;
                         curX = rowLeft + footprint;
                         phrasesInRow++;
+                        rowChordCount += line.Chords.Count;
                         rowMaxHeight = Math.Max(rowMaxHeight, rowHeaderReserve + height);
                     }
                     else
@@ -518,6 +608,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                             rowWidth = footprint;
                             curX = rowLeft + footprint;
                             phrasesInRow = 1;
+                            rowChordCount = line.Chords.Count;
                             rowIsStacked = false;
                             rowHeaderReserve = 0;
                             rowMaxHeight = height;
@@ -863,7 +954,7 @@ public sealed partial class ScoreSurface : FrameworkElement
         return new Rect(x, y, Math.Max(18, charWidth), height);
     }
 
-    public bool MoveCaret(int deltaChars, int deltaLines = 0)
+    public bool MoveCaret(int deltaChars, int deltaLines = 0, bool skipWhitespace = false)
     {
         if (Song is null || Song.Lines.Count == 0) return false;
         var editableIndices = new List<int>();
@@ -898,22 +989,49 @@ public sealed partial class ScoreSurface : FrameworkElement
         {
             var curEditablePos = editableIndices.IndexOf(lineIndex);
             if (curEditablePos < 0) curEditablePos = 0;
-            var nextElemIdx = elemIdx + deltaChars;
-            while (nextElemIdx < 0 && curEditablePos > 0)
+
+            void StepBy(int step)
             {
-                curEditablePos--;
-                lineIndex = editableIndices[curEditablePos];
-                positions = GetElementPositions(Song.Lines[lineIndex].Text);
-                nextElemIdx += positions.Count;
+                var nextElemIdx = elemIdx + step;
+                while (nextElemIdx < 0 && curEditablePos > 0)
+                {
+                    curEditablePos--;
+                    lineIndex = editableIndices[curEditablePos];
+                    positions = GetElementPositions(Song.Lines[lineIndex].Text);
+                    nextElemIdx += positions.Count;
+                }
+                while (nextElemIdx >= positions.Count && curEditablePos < editableIndices.Count - 1)
+                {
+                    nextElemIdx -= positions.Count;
+                    curEditablePos++;
+                    lineIndex = editableIndices[curEditablePos];
+                    positions = GetElementPositions(Song.Lines[lineIndex].Text);
+                }
+                elemIdx = Math.Clamp(nextElemIdx, 0, positions.Count - 1);
             }
-            while (nextElemIdx >= positions.Count && curEditablePos < editableIndices.Count - 1)
+
+            StepBy(deltaChars);
+
+            if (skipWhitespace)
             {
-                nextElemIdx -= positions.Count;
-                curEditablePos++;
-                lineIndex = editableIndices[curEditablePos];
-                positions = GetElementPositions(Song.Lines[lineIndex].Text);
+                var dir = Math.Sign(deltaChars);
+                for (var guard = 0; guard < 24; guard++)
+                {
+                    var txt = Song.Lines[lineIndex].Text;
+                    var pos = positions[elemIdx];
+                    if (string.IsNullOrEmpty(txt) || pos >= txt.Length)
+                        break;
+                    var ch = StringInfo.GetNextTextElement(txt, pos);
+                    if (!string.IsNullOrWhiteSpace(ch))
+                        break;
+
+                    var prevLine = lineIndex;
+                    var prevElem = elemIdx;
+                    StepBy(dir);
+                    if (lineIndex == prevLine && elemIdx == prevElem)
+                        break;
+                }
             }
-            elemIdx = Math.Clamp(nextElemIdx, 0, positions.Count - 1);
         }
 
         var finalPos = positions[elemIdx];
@@ -1099,6 +1217,18 @@ public sealed partial class ScoreSurface : FrameworkElement
         }
     }
 
+    private ChordShape? FindChordGuideItem(Point point)
+    {
+        if (_chordGuideItems.Count == 0 || !_chordGuideBounds.Contains(point))
+            return null;
+        foreach (var (shape, bounds, _) in _chordGuideItems)
+        {
+            if (bounds.Contains(point))
+                return shape;
+        }
+        return null;
+    }
+
     private void DrawScore(DrawingContext dc)
     {
         dc.DrawRectangle(Background, null, new Rect(0, 0, PaperWidthCurrent, Height));
@@ -1133,6 +1263,26 @@ public sealed partial class ScoreSurface : FrameworkElement
             return;
         }
 
+        if (_chordGuideItems.Count > 0 && !_chordGuideBounds.IsEmpty)
+        {
+            dc.DrawRoundedRectangle(RefLineFill, new Pen(RefLineBorder, 1), _chordGuideBounds, 8, 8);
+            var guideTitle = $"本曲常用和弦指法（共 {_chordGuideItems.Count} 个）";
+            DrawText(dc, guideTitle, _chordGuideBounds.Left + 14, _chordGuideBounds.Top + 6, 11.5, ChordTypeface, Green);
+            if (!IsExporting)
+            {
+                const string guideHint = "单击指法图可扫弦试听";
+                var hintW = Measure(guideHint, 10.5, LyricTypeface).Width;
+                DrawText(dc, guideHint, _chordGuideBounds.Right - hintW - 14, _chordGuideBounds.Top + 7, 10.5, LyricTypeface, Quiet);
+            }
+
+            foreach (var (shape, bounds, origin) in _chordGuideItems)
+            {
+                if (!IsExporting && _hoverGuideShapeId == shape.Id)
+                    dc.DrawRoundedRectangle(HoverSlotFill, new Pen(HoverSlotBorder, 0.9), bounds, 5, 5);
+                ChordDiagramPainter.Draw(dc, shape, origin, ChordGuideScale, showCaption: false, _pixelsPerDip);
+            }
+        }
+
         if (_columnCount == 2 && _rows.Count > 0)
         {
             var dividerX = PaperWidthCurrent / 2;
@@ -1141,7 +1291,8 @@ public sealed partial class ScoreSurface : FrameworkElement
 
         foreach (var tabLayout in _tabLayouts)
         {
-            if (!IsExporting && _hoverTabSectionId == tabLayout.Section.Id)
+            var isPlayingThisTab = !IsExporting && _playingTabSectionId == tabLayout.Section.Id;
+            if (!IsExporting && (_hoverTabSectionId == tabLayout.Section.Id || isPlayingThisTab))
             {
                 var highlightRect = new Rect(
                     tabLayout.Bounds.Left - 8,
@@ -1149,8 +1300,9 @@ public sealed partial class ScoreSurface : FrameworkElement
                     tabLayout.Bounds.Width + 16,
                     tabLayout.Bounds.Height + 2);
                 dc.DrawRoundedRectangle(HoverSlotFill, new Pen(HoverSlotBorder, 1), highlightRect, 6, 6);
-                var editHint = Measure("点击编辑六线谱", 10.5, LyricTypeface);
-                DrawText(dc, "点击编辑六线谱", tabLayout.Bounds.Right - editHint.Width - 2, tabLayout.Bounds.Top + 3, 10.5, LyricTypeface, Green);
+                var hintLabel = isPlayingThisTab ? "正在试听 · 右键停止 / 点击编辑" : "点击编辑 · 右键试听";
+                var editHint = Measure(hintLabel, 10.5, LyricTypeface);
+                DrawText(dc, hintLabel, tabLayout.Bounds.Right - editHint.Width - 2, tabLayout.Bounds.Top + 3, 10.5, LyricTypeface, Green);
             }
 
             TabPainter.DrawSection(
@@ -1160,7 +1312,8 @@ public sealed partial class ScoreSurface : FrameworkElement
                 tabLayout.Bounds.Top,
                 tabLayout.Bounds.Width,
                 Background,
-                _pixelsPerDip);
+                _pixelsPerDip,
+                playhead: isPlayingThisTab ? _activeTabPlayhead : null);
         }
 
         if (!IsExporting && LyricEditMode && _hoverLyricVerse is { } hoverVerse && ActiveInlineLyricEdit != hoverVerse)
@@ -1200,7 +1353,8 @@ public sealed partial class ScoreSurface : FrameworkElement
                 {
                     var sepText = "·";
                     var sepWidth = Measure(sepText, LyricFontSize, LyricTypeface).Width;
-                    DrawText(dc, sepText, row.Left - PhraseGap / 2 - sepWidth / 2, row.Top + row.Chunks[0].LyricTop, LyricFontSize, LyricTypeface, Quiet);
+                    var sepGap = Song.ChordDisplayMode == "diagram" ? DiagramFlowPhraseGap : PhraseGap;
+                    DrawText(dc, sepText, row.Left - sepGap / 2 - sepWidth / 2, row.Top + row.Chunks[0].LyricTop, LyricFontSize, LyricTypeface, Quiet);
                 }
             }
 
@@ -1233,7 +1387,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             }
             else if (!hideMainText)
             {
-                var drawSlotsIndividually = Song.ChordDisplayMode == "diagram" && row.Line.Chords.Count > 0 && row.Chunks.Any(c => c.Slots.Count > 0);
+                var drawSlotsIndividually = row.Line.Chords.Count > 0 && row.Chunks.Any(c => c.Slots.Count > 0);
                 foreach (var chunk in row.Chunks)
                 {
                     var baseline = row.Top + chunk.LyricTop;
@@ -1392,7 +1546,7 @@ public sealed partial class ScoreSurface : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         Focus();
         var point = e.GetPosition(this);
-        if (e.ClickCount >= 2 && FindChord(point) is null)
+        if (e.ClickCount >= 2 && FindChord(point) is null && FindChordGuideItem(point) is null)
         {
             if (GetLyricTargetAt(point) is { } lyricTarget)
             {
@@ -1415,13 +1569,14 @@ public sealed partial class ScoreSurface : FrameworkElement
         }
 
         var hitChord = FindChord(point);
-        var hitLyric = hitChord is null && LyricEditMode ? GetLyricTargetAt(point) : null;
-        var hitAnchor = hitChord is null && hitLyric is null ? GetAnchorAt(point) : null;
-        var hitTab = hitChord is null && hitLyric is null && hitAnchor is null ? FindTabSection(point) : null;
-        var hitRef = hitChord is null && hitLyric is null && hitAnchor is null && hitTab is null ? FindReferenceRow(point) : null;
-        var hitEmptyPaperInLyricMode = LyricEditMode && hitChord is null && hitLyric is null && hitTab is null && hitRef is null && Song is { Lines.Count: 0 };
+        var hitGuide = hitChord is null ? FindChordGuideItem(point) : null;
+        var hitLyric = hitChord is null && hitGuide is null && LyricEditMode ? GetLyricTargetAt(point) : null;
+        var hitAnchor = hitChord is null && hitGuide is null && hitLyric is null ? GetAnchorAt(point) : null;
+        var hitTab = hitChord is null && hitGuide is null && hitLyric is null && hitAnchor is null ? FindTabSection(point) : null;
+        var hitRef = hitChord is null && hitGuide is null && hitLyric is null && hitAnchor is null && hitTab is null ? FindReferenceRow(point) : null;
+        var hitEmptyPaperInLyricMode = LyricEditMode && hitChord is null && hitGuide is null && hitLyric is null && hitTab is null && hitRef is null && Song is { Lines.Count: 0 };
 
-        if (hitChord is null && hitLyric is null && hitAnchor is null && hitTab is null && hitRef is null && !hitEmptyPaperInLyricMode)
+        if (hitChord is null && hitGuide is null && hitLyric is null && hitAnchor is null && hitTab is null && hitRef is null && !hitEmptyPaperInLyricMode)
         {
             if (_selectedPlaced is not null)
             {
@@ -1447,39 +1602,44 @@ public sealed partial class ScoreSurface : FrameworkElement
         if (_pressPoint is not { } origin || e.LeftButton != MouseButtonState.Pressed)
         {
             var overChord = FindChord(point) is not null;
+            var guideHover = !overChord ? FindChordGuideItem(point) : null;
+            var nextGuideId = guideHover?.Id;
+
             if (LyricEditMode)
             {
-                var lyricHover = !overChord ? GetLyricTargetAt(point) : null;
-                var overTabInLyric = lyricHover is null && !overChord ? FindTabSection(point) : null;
-                var overRefInLyric = lyricHover is null && !overChord && overTabInLyric is null && FindReferenceRow(point) is not null;
+                var lyricHover = !overChord && guideHover is null ? GetLyricTargetAt(point) : null;
+                var overTabInLyric = lyricHover is null && !overChord && guideHover is null ? FindTabSection(point) : null;
+                var overRefInLyric = lyricHover is null && !overChord && guideHover is null && overTabInLyric is null && FindReferenceRow(point) is not null;
                 var nextVerse = lyricHover is not null ? (lyricHover.LineIndex, lyricHover.VerseIndex) : ((int, int)?)null;
                 var nextTabInLyric = overTabInLyric?.Section.Id;
 
-                Cursor = lyricHover is not null || (Song is { Lines.Count: 0 } && !overChord && overTabInLyric is null)
+                Cursor = lyricHover is not null || (Song is { Lines.Count: 0 } && !overChord && guideHover is null && overTabInLyric is null)
                     ? Cursors.IBeam
-                    : (overChord || overTabInLyric is not null || overRefInLyric ? Cursors.Hand : Cursors.Arrow);
+                    : (overChord || guideHover is not null || overTabInLyric is not null || overRefInLyric ? Cursors.Hand : Cursors.Arrow);
 
-                if (nextVerse != _hoverLyricVerse || nextTabInLyric != _hoverTabSectionId || _hoverAnchor is not null)
+                if (nextVerse != _hoverLyricVerse || nextTabInLyric != _hoverTabSectionId || nextGuideId != _hoverGuideShapeId || _hoverAnchor is not null)
                 {
                     _hoverLyricVerse = nextVerse;
                     _hoverAnchor = null;
                     _hoverTabSectionId = nextTabInLyric;
+                    _hoverGuideShapeId = nextGuideId;
                     InvalidateVisual();
                 }
                 return;
             }
 
-            var hover = GetAnchorAt(point);
-            var overTab = hover is null && !overChord ? FindTabSection(point) : null;
-            var overRef = hover is null && !overChord && overTab is null && FindReferenceRow(point) is not null;
+            var hover = guideHover is null ? GetAnchorAt(point) : null;
+            var overTab = hover is null && !overChord && guideHover is null ? FindTabSection(point) : null;
+            var overRef = hover is null && !overChord && guideHover is null && overTab is null && FindReferenceRow(point) is not null;
             var nextTabId = overTab?.Section.Id;
 
-            Cursor = hover is not null || overChord || overTab is not null || overRef ? Cursors.Hand : Cursors.Arrow;
-            if (hover != _hoverAnchor || nextTabId != _hoverTabSectionId || _hoverLyricVerse is not null)
+            Cursor = hover is not null || overChord || guideHover is not null || overTab is not null || overRef ? Cursors.Hand : Cursors.Arrow;
+            if (hover != _hoverAnchor || nextTabId != _hoverTabSectionId || nextGuideId != _hoverGuideShapeId || _hoverLyricVerse is not null)
             {
                 _hoverAnchor = hover;
                 _hoverLyricVerse = null;
                 _hoverTabSectionId = nextTabId;
+                _hoverGuideShapeId = nextGuideId;
                 InvalidateVisual();
             }
             return;
@@ -1502,11 +1662,12 @@ public sealed partial class ScoreSurface : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hoverAnchor is not null || _hoverLyricVerse is not null || _hoverTabSectionId is not null)
+        if (_hoverAnchor is not null || _hoverLyricVerse is not null || _hoverTabSectionId is not null || _hoverGuideShapeId is not null)
         {
             _hoverAnchor = null;
             _hoverLyricVerse = null;
             _hoverTabSectionId = null;
+            _hoverGuideShapeId = null;
             InvalidateVisual();
         }
     }
@@ -1562,6 +1723,11 @@ public sealed partial class ScoreSurface : FrameworkElement
                     CharacterSlotClicked?.Invoke(anchor, GetAnchorRect(anchor), chord.Name);
                 }
             }
+        }
+        else if (FindChordGuideItem(point) is { } guideShape)
+        {
+            ChordAuditionRequested?.Invoke(guideShape);
+            StatusMessageRequested?.Invoke($"正在试听和弦：{guideShape.Name}" + (!string.IsNullOrWhiteSpace(guideShape.Label) ? $"（{guideShape.Label}）" : ""));
         }
         else if (LyricEditMode && Song is not null && GetLyricTargetAt(point) is { } lyricClickTarget)
         {
@@ -1651,6 +1817,15 @@ public sealed partial class ScoreSurface : FrameworkElement
             SelectionChanged?.Invoke();
             InvalidateVisual();
             var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = this };
+
+            var resolvedShape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+            if (resolvedShape is not null)
+            {
+                var auditionItem = new System.Windows.Controls.MenuItem { Header = $"▶ 试听此和弦 ({chord.Name})" };
+                auditionItem.Click += (_, _) => ChordAuditionRequested?.Invoke(resolvedShape);
+                menu.Items.Add(auditionItem);
+            }
+
             var editItem = new System.Windows.Controls.MenuItem { Header = $"修改和弦 ({chord.Name})..." };
             editItem.Click += (_, _) =>
             {
@@ -1686,6 +1861,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                     chord.ShapeId = nextShape.Id;
                     Changed?.Invoke();
                     Rebuild();
+                    ChordAuditionRequested?.Invoke(nextShape);
                     StatusMessageRequested?.Invoke($"已将「{chord.Name}」切换至第 {nextIdx + 1}/{voicingCandidates.Count} 个把位（{nextShape.Label}）。");
                 };
                 menu.Items.Add(cycleItem);
@@ -1720,12 +1896,20 @@ public sealed partial class ScoreSurface : FrameworkElement
         {
             Focus();
             var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = this };
+            var isPlayingThis = _playingTabSectionId == tabHit.Section.Id;
+            var previewItem = new System.Windows.Controls.MenuItem
+            {
+                Header = isPlayingThis ? $"■ 停止试听「{tabHit.Section.Title}」" : $"▶ 试听此段六线谱「{tabHit.Section.Title}」"
+            };
+            previewItem.Click += (_, _) => TabSectionPreviewRequested?.Invoke(tabHit.Section);
             var editItem = new System.Windows.Controls.MenuItem { Header = $"编辑六线谱「{tabHit.Section.Title}」..." };
             editItem.Click += (_, _) => TabSectionEditRequested?.Invoke(tabHit.Section);
             var dupItem = new System.Windows.Controls.MenuItem { Header = "复制此六线谱段落" };
             dupItem.Click += (_, _) => TabSectionDuplicateRequested?.Invoke(tabHit.Section);
             var delItem = new System.Windows.Controls.MenuItem { Header = "删除此六线谱段落" };
             delItem.Click += (_, _) => TabSectionDeleteRequested?.Invoke(tabHit.Section);
+            menu.Items.Add(previewItem);
+            menu.Items.Add(new System.Windows.Controls.Separator());
             menu.Items.Add(editItem);
             menu.Items.Add(dupItem);
             menu.Items.Add(new System.Windows.Controls.Separator());
@@ -2350,7 +2534,22 @@ public sealed partial class ScoreSurface : FrameworkElement
     {
         var rawSlots = new List<CharSlot>();
         var x = 0d;
-        var charTracking = isDiagramMode && line.Chords.Count > 0 ? DiagramCharTracking : 0d;
+        var charTracking = 0d;
+        if (isDiagramMode && line.Chords.Count > 0)
+        {
+            var elemCount = Math.Max(1, GetElementPositions(line.Text).Count);
+            if (line.Chords.Count >= 3)
+            {
+                var targetSpan = line.Chords.Count * (DiagramWidth + DiagramMinGap) * 0.84;
+                var naturalEst = elemCount * LyricFontSize;
+                charTracking = Math.Clamp((targetSpan - naturalEst) / elemCount, 5.0, 18.0);
+            }
+            else
+            {
+                charTracking = DiagramCharTracking;
+            }
+        }
+
         foreach (var element in TextElements(line.Text, 0, line.Text.Length))
         {
             var elementWidth = Measure(element.Text, LyricFontSize, LyricTypeface).Width;
@@ -2358,8 +2557,16 @@ public sealed partial class ScoreSurface : FrameworkElement
             x += elementWidth + charTracking;
         }
 
-        if (isDiagramMode && line.Chords.Count > 0 && rawSlots.Count > 1)
+        // Virtual trailing sustain slot when a chord is placed past the end of lyric text
+        if (rawSlots.Count > 0 && line.Chords.Any(c => c.Position >= line.Text.Length))
+        {
+            rawSlots.Add(new CharSlot(line.Text.Length, line.Text.Length + 1, "", x, LyricFontSize));
+        }
+
+        if (isDiagramMode && line.Chords.Count > 0 && rawSlots.Count > 0)
             ApplyDiagramSpacing(rawSlots, line.Chords);
+        else if (!isDiagramMode && line.Chords.Count >= 2 && rawSlots.Count > 1)
+            ApplyTextChordSpacing(rawSlots, line.Chords);
 
         var chunks = new List<TextChunk>();
         if (rawSlots.Count == 0)
@@ -2409,18 +2616,12 @@ public sealed partial class ScoreSurface : FrameworkElement
     private static void ApplyDiagramSpacing(List<CharSlot> slots, List<ChordPlacement> chords)
     {
         var minStep = DiagramWidth + DiagramMinGap;
-        var anchorEntries = new List<(int SlotIdx, bool BeforeChar)>();
-        foreach (var chord in chords)
-        {
-            var slotIdx = FindSlotIndex(slots, chord.Position);
-            if (slotIdx >= 0)
-                anchorEntries.Add((slotIdx, chord.BeforeChar));
-        }
-
-        var distinctAnchors = anchorEntries
-            .GroupBy(a => a.SlotIdx)
-            .Select(g => (SlotIdx: g.Key, BeforeChar: g.All(x => x.BeforeChar)))
+        var distinctAnchors = chords
+            .Select(c => (SlotIdx: FindSlotIndex(slots, c.Position), c.BeforeChar))
+            .Where(a => a.SlotIdx >= 0)
+            .Distinct()
             .OrderBy(a => a.SlotIdx)
+            .ThenBy(a => a.BeforeChar ? 0 : 1)
             .ToList();
 
         if (distinctAnchors.Count < 2) return;
@@ -2429,15 +2630,66 @@ public sealed partial class ScoreSurface : FrameworkElement
         {
             var prev = distinctAnchors[i - 1];
             var curr = distinctAnchors[i];
-            var gapCount = curr.SlotIdx - prev.SlotIdx;
-            if (gapCount <= 0) continue;
 
             var centerA = prev.BeforeChar ? slots[prev.SlotIdx].X - 4.0 : slots[prev.SlotIdx].X + slots[prev.SlotIdx].Width / 2;
             var centerB = curr.BeforeChar ? slots[curr.SlotIdx].X - 4.0 : slots[curr.SlotIdx].X + slots[curr.SlotIdx].Width / 2;
             var deficit = minStep - (centerB - centerA);
-            if (deficit <= 0) continue;
+            if (deficit <= 0.5) continue;
 
-            var extraPerGap = Math.Min(64.0, deficit / gapCount);
+            if (curr.SlotIdx == prev.SlotIdx)
+            {
+                // Pickup (BeforeChar) + on-char chord on the same character: push subsequent characters right so next word never collides
+                for (var k = curr.SlotIdx + 1; k < slots.Count; k++)
+                    slots[k] = slots[k] with { X = slots[k].X + deficit };
+                continue;
+            }
+
+            var gapCount = curr.SlotIdx - prev.SlotIdx;
+            var extraPerGap = Math.Min(minStep + 20.0, deficit / gapCount);
+            for (var k = prev.SlotIdx + 1; k < slots.Count; k++)
+            {
+                var steps = Math.Min(k - prev.SlotIdx, gapCount);
+                slots[k] = slots[k] with { X = slots[k].X + steps * extraPerGap };
+            }
+        }
+    }
+
+    private void ApplyTextChordSpacing(List<CharSlot> slots, List<ChordPlacement> chords)
+    {
+        var entries = chords
+            .Select(c =>
+            {
+                var sIdx = FindSlotIndex(slots, c.Position);
+                var w = Measure(GetDisplayChordText(c), ChordFontSize, ChordTypeface).Width;
+                return (SlotIdx: sIdx, c.BeforeChar, Width: w);
+            })
+            .Where(x => x.SlotIdx >= 0)
+            .OrderBy(x => x.SlotIdx)
+            .ThenBy(x => x.BeforeChar ? 0 : 1)
+            .ToList();
+
+        if (entries.Count < 2) return;
+
+        for (var i = 1; i < entries.Count; i++)
+        {
+            var prev = entries[i - 1];
+            var curr = entries[i];
+            var gapCount = curr.SlotIdx - prev.SlotIdx;
+            if (gapCount <= 0) continue;
+
+            var slotA = slots[prev.SlotIdx];
+            var slotB = slots[curr.SlotIdx];
+            var rightA = prev.BeforeChar
+                ? slotA.X + prev.Width / 2
+                : Math.Max(slotA.X + slotA.Width / 2 + prev.Width / 2, slotA.X + prev.Width);
+            var leftB = curr.BeforeChar
+                ? slotB.X - curr.Width / 2 - 2.0
+                : (curr.Width <= slotB.Width + 4.0 ? slotB.X + slotB.Width / 2 - curr.Width / 2 : slotB.X);
+
+            var deficit = (rightA + 10.0) - leftB;
+            if (deficit <= 0.5) continue;
+
+            var extraPerGap = Math.Min(56.0, deficit / gapCount);
             for (var k = prev.SlotIdx + 1; k < slots.Count; k++)
             {
                 var steps = Math.Min(k - prev.SlotIdx, gapCount);
@@ -2468,11 +2720,18 @@ public sealed partial class ScoreSurface : FrameworkElement
             totalPrimaryCells += units;
         }
 
+        if (primaryElems.Count > 0 && line.Chords.Any(c => c.Position >= line.Text.Length))
+        {
+            primaryElems.Add((line.Text.Length, line.Text.Length + 1, "", totalPrimaryCells, 2));
+            totalPrimaryCells += 2;
+        }
+
         var maxAltCells = line.AltLyrics.Count > 0 ? line.AltLyrics.Max(PartAnalyzer.MeasureHalfCells) : 0;
         var totalCells = Math.Max(1, Math.Max(totalPrimaryCells, maxAltCells));
+        var baseHalfCellW = isDiagramMode && line.Chords.Count >= 3 ? StackedHalfCellWidth + 3.0 : StackedHalfCellWidth;
         var cellX = new double[totalCells + 1];
         for (var c = 0; c <= totalCells; c++)
-            cellX[c] = c * StackedHalfCellWidth;
+            cellX[c] = c * baseHalfCellW;
 
         if (isDiagramMode && line.Chords.Count > 0 && primaryElems.Count > 1)
         {
@@ -2480,9 +2739,9 @@ public sealed partial class ScoreSurface : FrameworkElement
             var anchors = line.Chords
                 .Select(c => (ElemIdx: FindPrimaryElementIndex(primaryElems, c.Position), c.BeforeChar))
                 .Where(x => x.ElemIdx >= 0)
-                .GroupBy(x => x.ElemIdx)
-                .Select(g => (ElemIdx: g.Key, BeforeChar: g.All(x => x.BeforeChar)))
+                .Distinct()
                 .OrderBy(x => x.ElemIdx)
+                .ThenBy(x => x.BeforeChar ? 0 : 1)
                 .ToList();
 
             for (var i = 1; i < anchors.Count; i++)
@@ -2503,7 +2762,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                 var deficit = minStep - (centerB - centerA);
                 if (deficit <= 0) continue;
 
-                var extraPerHalfCell = Math.Min(32.0, deficit / cellGap);
+                var extraPerHalfCell = Math.Min(minStep, deficit / cellGap);
                 for (var c = elemA.StartCell + 1; c < cellX.Length; c++)
                 {
                     var steps = Math.Min(c - elemA.StartCell, cellGap);

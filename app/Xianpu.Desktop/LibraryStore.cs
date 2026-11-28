@@ -506,6 +506,8 @@ public sealed class LibraryStore
             foreach (var bar in section.Bars)
             {
                 bar.ColumnCount = Math.Clamp(bar.ColumnCount <= 0 ? section.ColumnsPerBar : bar.ColumnCount, 1, 16);
+                bar.RepeatCount = Math.Clamp(bar.RepeatCount <= 1 ? 2 : bar.RepeatCount, 2, 16);
+                bar.AlternateEnding = Math.Clamp(bar.AlternateEnding, 0, 4);
                 bar.Notes ??= [];
                 bar.Notes = bar.Notes
                     .Where(n => n.StringIndex is >= 0 and <= 5 && n.Column >= 0 && n.Column < bar.ColumnCount && !string.IsNullOrWhiteSpace(n.Fret))
@@ -538,7 +540,7 @@ public sealed class LibraryStore
                     .Where(m => m.Column >= 0 && m.Column < bar.ColumnCount)
                     .GroupBy(m => m.Column)
                     .Select(g => g.Last())
-                    .Where(m => m.Duration != TabDuration.Auto || m.Dotted || m.IsRest || m.Strum != TabStrumKind.None || m.PalmMute)
+                    .Where(m => m.Duration != TabDuration.Auto || m.Dotted || m.IsRest || m.Strum != TabStrumKind.None || m.PalmMute || m.LetRing || m.Accent || m.TupletGroup > 0)
                     .OrderBy(m => m.Column)
                     .ToList();
             }

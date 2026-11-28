@@ -180,7 +180,8 @@ public enum TabStrumKind
     Down = 1,
     Up = 2,
     Mute = 3,
-    Arpeggio = 4
+    Arpeggio = 4,
+    Slap = 5
 }
 
 public enum TabLinkKind
@@ -204,7 +205,8 @@ public enum TabNoteTechnique
     GhostNote = 7,
     SlideIn = 8,
     SlideOut = 9,
-    BendHalfRelease = 10
+    BendHalfRelease = 10,
+    Tap = 11
 }
 
 public sealed class TabSection
@@ -236,6 +238,8 @@ public sealed class TabBar
     public int ColumnCount { get; set; } = 8;
     public bool RepeatStart { get; set; }
     public bool RepeatEnd { get; set; }
+    public int RepeatCount { get; set; } = 2;
+    public int AlternateEnding { get; set; } // 0 = 无, 1 = 一房(1.), 2 = 二房(2.)
     public List<TabNote> Notes { get; set; } = [];
     public List<TabChordMark> ChordMarks { get; set; } = [];
     public List<TabColumnMeta> ColumnMetas { get; set; } = [];
@@ -245,6 +249,8 @@ public sealed class TabBar
         ColumnCount = ColumnCount,
         RepeatStart = RepeatStart,
         RepeatEnd = RepeatEnd,
+        RepeatCount = RepeatCount,
+        AlternateEnding = AlternateEnding,
         Notes = Notes.Select(n => new TabNote
         {
             Column = n.Column,
@@ -279,6 +285,7 @@ public sealed class TabColumnMeta
     public bool IsRest { get; set; }
     public TabStrumKind Strum { get; set; } = TabStrumKind.None;
     public bool PalmMute { get; set; }
+    public bool LetRing { get; set; }
     public bool Accent { get; set; }
     public int TupletGroup { get; set; } // e.g. 3 for triplet
 
@@ -290,6 +297,7 @@ public sealed class TabColumnMeta
         IsRest = IsRest,
         Strum = Strum,
         PalmMute = PalmMute,
+        LetRing = LetRing,
         Accent = Accent,
         TupletGroup = TupletGroup
     };

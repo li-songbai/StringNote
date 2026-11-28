@@ -451,6 +451,10 @@
                                 <ComboBoxItem Content="级数" Tag="degree" />
                             </ComboBox>
 
+                            <ToggleButton x:Name="ChordGuideToggle" Content="谱首和弦图" Padding="8,3" FontSize="11.5" Margin="0,2,5,2"
+                                          Checked="ChordGuide_Changed" Unchecked="ChordGuide_Changed"
+                                          ToolTip="在曲谱顶部汇总展示本曲用到的全部和弦指法图（开启后正文保持「和弦名」也不会膨胀拥挤，单击顶部和弦图可试听）" />
+
                             <Button x:Name="ChordOpsMenuButton" Content="和弦 ▾" Padding="8,3" FontSize="11.5" Margin="0,2,5,2" Click="ChordOpsMenu_Click" ToolTip="复制/粘贴句和弦、删除选中和弦、清空全部和弦" />
                             <Button x:Name="TabSectionButton" Content="+ 六线谱" Style="{StaticResource AccentOutlineButton}"
                                     Padding="8,3" FontSize="11.5" Margin="0,2,0,2" Click="TabSectionMenu_Click"
@@ -639,13 +643,15 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBox x:Name="InlineChordBox" Grid.Column="0" FontSize="14" FontWeight="Bold" Padding="9,5"
                                              InputMethod.IsInputMethodEnabled="False"
                                              PreviewKeyDown="InlineChordBox_PreviewKeyDown"
                                              ToolTip="直接输入任意左手和弦名称，例如 C、Am7、Fmaj7、G/B、Bm7-5、Cadd9" />
-                                    <Button Grid.Column="1" Content="确定" Style="{StaticResource PrimaryButton}" Padding="11,5" Margin="6,0,0,0" Click="CommitInlineChord_Click" />
-                                    <Button x:Name="DeleteInlineChordButton" Grid.Column="2" Content="删除" Padding="9,5" Margin="5,0,0,0" Foreground="#B91C1C" BorderBrush="#FECACA" Background="#FEF2F2" Click="DeleteInlineChord_Click" />
+                                    <Button Grid.Column="1" Content="▶ 试听" Padding="9,5" Margin="5,0,0,0" Click="AuditionPopoverChord_Click" ToolTip="原声吉他扫弦试听当前和弦按法" />
+                                    <Button Grid.Column="2" Content="确定" Style="{StaticResource PrimaryButton}" Padding="11,5" Margin="5,0,0,0" Click="CommitInlineChord_Click" />
+                                    <Button x:Name="DeleteInlineChordButton" Grid.Column="3" Content="删除" Padding="9,5" Margin="5,0,0,0" Foreground="#B91C1C" BorderBrush="#FECACA" Background="#FEF2F2" Click="DeleteInlineChord_Click" />
                                 </Grid>
                                 <TextBlock Text="本调常用和弦（单击直接填入）：" FontSize="10.5" Foreground="#64748B" Margin="0,0,0,5" />
                                 <WrapPanel x:Name="PopoverChordWrap" />

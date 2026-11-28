@@ -640,6 +640,14 @@ public partial class MainWindow
                     TabSectionKind.Outro => "结尾",
                     _ => section.InsertAfterLineIndex >= 0 ? $"第 {section.InsertAfterLineIndex + 1} 句后" : "句间"
                 };
+                var isPlayingThis = _playingTabSection?.Id == section.Id;
+                var previewItem = new MenuItem
+                {
+                    Header = isPlayingThis ? $"■ 停止试听「{section.Title}」" : $"▶ 试听「{section.Title}」"
+                };
+                previewItem.Click += (_, _) => ToggleMainScoreTabPreview(section);
+                menu.Items.Add(previewItem);
+
                 var item = new MenuItem { Header = $"✎ 编辑「{section.Title}」（{posDesc} · {section.Bars.Count} 小节）" };
                 item.Click += (_, _) => EditTabSection(section);
                 menu.Items.Add(item);
@@ -651,6 +659,7 @@ public partial class MainWindow
             {
                 if (!AppDialogs.Confirm(this, "删除六线谱", $"确定移除当前歌曲的全部 {_selectedSong.TabSections.Count} 个六线谱段落吗？", "确定删除", isDanger: true))
                     return;
+                StopMainScoreTabPreview();
                 _selectedSong.TabSections.Clear();
                 ScoreSurface.Rebuild();
                 UpdateViewportScale();
@@ -667,7 +676,10 @@ public partial class MainWindow
     private void InsertNewTabSection(TabSectionKind kind, int insertAfterLineIndex)
     {
         if (_selectedSong is null) return;
-        var result = TabEditorWindow.Show(this, null, _selectedSong.Lines, kind, insertAfterLineIndex);
+        StopMainScoreTabPreview();
+        var bpm = _selectedSong.Bpm > 0 ? _selectedSong.Bpm : 92;
+        var capo = GuitarAudioService.ParseCapoFret(_selectedSong.Capo);
+        var result = TabEditorWindow.Show(this, null, _selectedSong.Lines, kind, insertAfterLineIndex, bpm, capo);
         if (!result.Saved || result.Section is null) return;
 
         _selectedSong.ShowTabSections = true;
@@ -683,10 +695,13 @@ public partial class MainWindow
     private void EditTabSection(TabSection section)
     {
         if (_selectedSong is null) return;
+        StopMainScoreTabPreview();
         var idx = _selectedSong.TabSections.IndexOf(section);
         if (idx < 0) return;
 
-        var result = TabEditorWindow.Show(this, section, _selectedSong.Lines);
+        var bpm = _selectedSong.Bpm > 0 ? _selectedSong.Bpm : 92;
+        var capo = GuitarAudioService.ParseCapoFret(_selectedSong.Capo);
+        var result = TabEditorWindow.Show(this, section, _selectedSong.Lines, initialBpm: bpm, capoFret: capo);
         if (result.Deleted)
         {
             _selectedSong.TabSections.RemoveAt(idx);
@@ -728,12 +743,112 @@ public partial class MainWindow
         if (_selectedSong is null) return;
         if (!AppDialogs.Confirm(this, "删除六线谱", $"确定删除六线谱段落「{section.Title}」吗？", "确定删除", isDanger: true))
             return;
+        if (_playingTabSection?.Id == section.Id)
+            StopMainScoreTabPreview();
         _selectedSong.TabSections.Remove(section);
         ScoreSurface.Rebuild();
         UpdateViewportScale();
         UpdateActionStates();
         SaveLibraryQuietly();
         SetStatus($"已删除六线谱段落「{section.Title}」。");
+    }
+
+    private void AuditionChordShape(ChordShape? shape)
+    {
+        if (shape is null) return;
+        var capo = GuitarAudioService.ParseCapoFret(_selectedSong?.Capo);
+        _scoreAudio.PlayChordShape(shape, capo);
+    }
+
+    private void AuditionChordByName(string? chordName)
+    {
+        if (string.IsNullOrWhiteSpace(chordName)) return;
+        var normalized = ChordCatalog.NormalizeChordName(chordName);
+        var shape = ChordCatalog.ByName(normalized);
+        AuditionChordShape(shape);
+    }
+
+    private void StopMainScoreTabPreview()
+    {
+        _tabPreviewTimer?.Stop();
+        _playingTabSection = null;
+        _tabPreviewSteps = [];
+        _tabPreviewStepIdx = 0;
+        _scoreAudio.Stop();
+        ScoreSurface?.SetTabSectionPlayhead(null, null);
+    }
+
+    private void ToggleMainScoreTabPreview(TabSection section)
+    {
+        if (_playingTabSection?.Id == section.Id)
+        {
+            StopMainScoreTabPreview();
+            SetStatus($"已停止试听六线谱「{section.Title}」。");
+            return;
+        }
+
+        StopMainScoreTabPreview();
+        var capo = GuitarAudioService.ParseCapoFret(_selectedSong?.Capo);
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], capo);
+        if (steps.Count == 0)
+        {
+            SetStatus($"六线谱「{section.Title}」暂无可播放音符。");
+            return;
+        }
+
+        _playingTabSection = section;
+        _tabPreviewSteps = steps;
+        _tabPreviewStepIdx = 0;
+
+        if (_tabPreviewTimer is null)
+        {
+            _tabPreviewTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render);
+            _tabPreviewTimer.Tick += (_, _) =>
+            {
+                _tabPreviewTimer.Stop();
+                AdvanceMainScoreTabPreviewStep();
+            };
+        }
+
+        SetStatus($"正在试听六线谱「{section.Title}」（右键此段六线谱可随时停止）...");
+        AdvanceMainScoreTabPreviewStep();
+    }
+
+    private void AdvanceMainScoreTabPreviewStep()
+    {
+        if (_playingTabSection is not { } section || _tabPreviewStepIdx >= _tabPreviewSteps.Count)
+        {
+            var finishedTitle = _playingTabSection?.Title;
+            StopMainScoreTabPreview();
+            if (!string.IsNullOrWhiteSpace(finishedTitle))
+                SetStatus($"六线谱「{finishedTitle}」试听完毕。");
+            return;
+        }
+
+        var step = _tabPreviewSteps[_tabPreviewStepIdx++];
+        ScoreSurface.SetTabSectionPlayhead(section.Id, new TabPlayheadState(step.BarIndex, step.Column));
+
+        var bpm = _selectedSong is { Bpm: > 0 } s ? s.Bpm : 92;
+        var quarterBeatsPerBar = 4.0;
+        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
+            int.TryParse(topS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num) &&
+            int.TryParse(botS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var den) &&
+            num > 0 && den > 0)
+        {
+            quarterBeatsPerBar = num * (4.0 / den);
+        }
+
+        var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
+            ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
+            : Math.Max(1, section.ColumnsPerBar);
+        var msPerBar = (60000.0 / Math.Clamp(bpm, 40, 220)) * quarterBeatsPerBar;
+        var stepMs = Math.Clamp(msPerBar * (step.StepColumns / barCols), 80.0, 3200.0);
+
+        if (!step.IsRest)
+            _scoreAudio.PlayTabStep(step, (int)Math.Clamp(stepMs * 1.38, 170, 1900));
+
+        _tabPreviewTimer!.Interval = TimeSpan.FromMilliseconds(stepMs);
+        _tabPreviewTimer.Start();
     }
 
     private void SongField_TextChanged(object sender, TextChangedEventArgs e)
@@ -862,6 +977,19 @@ public partial class MainWindow
         ScoreSurface.Rebuild();
         UpdateViewportScale();
         SaveLibraryQuietly();
+        ScoreSurface.Focus();
+    }
+
+    private void ChordGuide_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing || _selectedSong is null || ChordGuideToggle is null) return;
+        _selectedSong.ShowChordGuide = ChordGuideToggle.IsChecked == true;
+        ScoreSurface.Rebuild();
+        UpdateViewportScale();
+        SaveLibraryQuietly();
+        SetStatus(_selectedSong.ShowChordGuide
+            ? "已开启「谱首和弦图」：本曲用到的全部和弦指法已在曲谱顶部汇总展示（单击任意指法图可试听）。"
+            : "已隐藏曲谱顶部的和弦指法汇总栏。");
         ScoreSurface.Focus();
     }
 }

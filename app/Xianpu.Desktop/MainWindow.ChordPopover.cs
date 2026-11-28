@@ -178,12 +178,14 @@ public partial class MainWindow
         if (ScoreSurface.Caret is { } caret)
         {
             ScoreSurface.SetChordAt(caret, chordName);
+            AuditionChordByName(chordName);
             SetStatus($"已在当前字位填入和弦 {chordName}（可按左右方向键移动到下一进唱字位）。");
             ScoreSurface.Focus();
         }
         else
         {
             ScoreSurface.ActiveChordBrush = chordName;
+            AuditionChordByName(chordName);
             SetStatus($"已选和弦【{chordName}】，请点击歌词上的进唱字位放置。");
             ScoreSurface.Focus();
         }
@@ -477,9 +479,24 @@ public partial class MainWindow
             return;
 
         ScoreSurface.SetChordAt(anchor, chordName);
+        AuditionChordByName(chordName);
         ChordPopover.IsOpen = false;
         SetStatus($"已填入和弦 {chordName}。");
         ScoreSurface.Focus();
+    }
+
+    private void AuditionPopoverChord_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = InlineChordBox.Text.Trim();
+        var target = !string.IsNullOrWhiteSpace(raw) ? raw : _popoverInitialChord;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            SetStatus("请先输入或点选一个和弦名称再试听。");
+            InlineChordBox.Focus();
+            return;
+        }
+        AuditionChordByName(target);
+        InlineChordBox.Focus();
     }
 
     private void CommitInlineChord_Click(object sender, RoutedEventArgs e)
@@ -515,6 +532,8 @@ public partial class MainWindow
             {
                 var normalized = ChordCatalog.NormalizeChordName(raw);
                 ScoreSurface.SetChordAt(anchor, normalized);
+                if (!string.Equals(normalized, _popoverInitialChord, StringComparison.OrdinalIgnoreCase))
+                    AuditionChordByName(normalized);
                 SetStatus($"已在进唱字位填入和弦 {normalized}。");
             }
         }
@@ -556,13 +575,20 @@ public partial class MainWindow
             {
                 var raw = InlineChordBox.Text.Trim();
                 if (!string.IsNullOrWhiteSpace(raw))
-                    ScoreSurface.SetChordAt(anchor, ChordCatalog.NormalizeChordName(raw));
+                {
+                    var normalized = ChordCatalog.NormalizeChordName(raw);
+                    ScoreSurface.SetChordAt(anchor, normalized);
+                    if (!string.Equals(normalized, _popoverInitialChord, StringComparison.OrdinalIgnoreCase))
+                        AuditionChordByName(normalized);
+                }
                 else if (!string.IsNullOrWhiteSpace(_popoverInitialChord))
+                {
                     ScoreSurface.SetChordAt(anchor, null);
+                }
             }
 
             var shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
-            if (ScoreSurface.MoveCaret(shift ? -1 : 1, 0) && ScoreSurface.Caret is { } nextCaret)
+            if (ScoreSurface.MoveCaret(shift ? -1 : 1, 0, skipWhitespace: true) && ScoreSurface.Caret is { } nextCaret)
             {
                 var nextChord = ScoreSurface.GetChordAt(nextCaret) ?? "";
                 OpenChordPopover(nextCaret, ScoreSurface.GetAnchorRect(nextCaret), nextChord, selectAll: true);
