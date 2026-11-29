@@ -13,6 +13,13 @@ internal sealed record ParsedChord(
     HashSet<int> RequiredPitches,
     bool IsPowerChord);
 
+public sealed record ReverseChordMatch(
+    string Symbol,
+    string FormulaLabel,
+    string Explanation,
+    ChordShape BuiltShape,
+    int ConfidenceScore);
+
 internal static class ChordVoicingEngine
 {
     // Standard tuning E2 A2 D3 G3 B3 E4 (pitch classes mod 12, C = 0)
@@ -20,6 +27,36 @@ internal static class ChordVoicingEngine
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<ChordShape>> Cache =
         new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly (string Suffix, string Label, int[] Required, int[] Optional)[] ReverseTemplates =
+    [
+        ("", "大三和弦 (1–3–5)", [0, 4, 7], []),
+        ("m", "小三和弦 (1–b3–5)", [0, 3, 7], []),
+        ("5", "强力五度和弦 (1–5)", [0, 7], []),
+        ("sus2", "挂二和弦 (1–2–5)", [0, 2, 7], []),
+        ("sus4", "挂四和弦 (1–4–5)", [0, 5, 7], []),
+        ("maj7", "大七和弦 (1–3–5–7)", [0, 4, 11], [7]),
+        ("7", "属七和弦 (1–3–5–b7)", [0, 4, 10], [7]),
+        ("m7", "小七和弦 (1–b3–5–b7)", [0, 3, 10], [7]),
+        ("m7-5", "半减七和弦 (1–b3–b5–b7)", [0, 3, 6, 10], []),
+        ("dim7", "减七和弦 (1–b3–b5–bb7)", [0, 3, 6, 9], []),
+        ("dim", "减三和弦 (1–b3–b5)", [0, 3, 6], []),
+        ("aug", "增三和弦 (1–3–#5)", [0, 4, 8], []),
+        ("add9", "加九和弦 (1–3–5–9)", [0, 2, 4], [7]),
+        ("madd9", "小加九和弦 (1–b3–5–9)", [0, 2, 3], [7]),
+        ("6", "大六和弦 (1–3–5–6)", [0, 4, 9], [7]),
+        ("m6", "小六和弦 (1–b3–5–6)", [0, 3, 9], [7]),
+        ("6/9", "六九和弦 (1–3–6–9)", [0, 2, 4, 9], [7]),
+        ("7sus4", "属七挂四 (1–4–5–b7)", [0, 5, 10], [7]),
+        ("9", "属九和弦 (1–3–b7–9)", [0, 2, 4, 10], [7]),
+        ("maj9", "大九和弦 (1–3–7–9)", [0, 2, 4, 11], [7]),
+        ("m9", "小九和弦 (1–b3–b7–9)", [0, 2, 3, 10], [7]),
+        ("mmaj7", "小大七和弦 (1–b3–5–7)", [0, 3, 11], [7]),
+        ("7b9", "属七降九 (1–3–b7–b9)", [0, 1, 4, 10], [7]),
+        ("7#9", "属七升九 (1–3–b7–#9)", [0, 3, 4, 10], [7]),
+        ("11", "属十一和弦 (1–b7–9–11)", [0, 5, 10], [2, 4, 7]),
+        ("13", "属十三和弦 (1–3–b7–13)", [0, 4, 9, 10], [2, 7])
+    ];
 
     private static readonly Regex RootAndSlashRegex = new(
         @"^([A-Ga-g])([#b]?)(.*?)(?:/([A-Ga-g])([#b]?))?$",
@@ -96,8 +133,193 @@ internal static class ChordVoicingEngine
         if (string.IsNullOrWhiteSpace(normalized))
             return [];
 
-        var cached = Cache.GetOrAdd(normalized, static key => ComputeCandidates(key, 6));
+        var cached = Cache.GetOrAdd(normalized, static key => ComputeCandidates(key, OpenPitches, includeStandardTemplates: true, 6));
         return cached.Count <= maxResults ? cached : cached.Take(maxResults).ToList();
+    }
+
+    public static IReadOnlyList<ChordShape> DeriveCandidatesForTuning(
+        string? chordName,
+        GuitarTuning tuning,
+        int capo = 0,
+        int maxResults = 6)
+    {
+        if (string.IsNullOrWhiteSpace(chordName))
+            return [];
+
+        var normalized = ChordCatalog.NormalizeChordName(chordName);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return [];
+
+        var isStandardZeroCapo = capo == 0 && string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
+        if (isStandardZeroCapo)
+            return DeriveCandidates(normalized, maxResults);
+
+        var effOpenPitches = new int[6];
+        for (var s = 0; s < 6; s++)
+            effOpenPitches[s] = ((tuning.OpenMidi[s] + capo) % 12 + 12) % 12;
+
+        // Note: when capo > 0, ChordShape.Name represents the fingered shape or sounding chord;
+        // in TheoryStudio Chord Anatomy, chordSymbol is the sounding chord name!
+        return ComputeCandidates(normalized, effOpenPitches, includeStandardTemplates: false, maxResults);
+    }
+
+    /// <summary>
+    /// Reverse Chord Finder: identifies all musically valid chord symbols (root position, inversions,
+    /// shell/omitted-5th voicings, and hybrid slash chords like F/G) from a 6-string relative fret array.
+    /// </summary>
+    public static List<ReverseChordMatch> IdentifyChordFromFrets(
+        int?[] frets,
+        GuitarTuning tuning,
+        int capo = 0,
+        bool preferFlats = false,
+        int maxResults = 6)
+    {
+        if (frets is null || frets.Length < 6)
+            return [];
+
+        var presentPcs = new HashSet<int>();
+        var bassPc = -1;
+        var soundingStrings = 0;
+
+        for (var s = 0; s < 6; s++)
+        {
+            if (frets[s] is not { } relFret || relFret < 0) continue;
+            var midi = tuning.OpenMidi[s] + capo + relFret;
+            var pc = ((midi % 12) + 12) % 12;
+            if (bassPc < 0) bassPc = pc;
+            presentPcs.Add(pc);
+            soundingStrings++;
+        }
+
+        if (soundingStrings == 0 || bassPc < 0)
+            return [];
+
+        if (presentPcs.Count == 1)
+        {
+            var note = MusicTheoryCatalog.NoteName(bassPc, preferFlats);
+            var uniShape = BuildShapeFromFrets(note, (int?[])frets.Clone(), soundingStrings > 1 ? "同名八度双音" : "单音");
+            return
+            [
+                new ReverseChordMatch(
+                    Symbol: note,
+                    FormulaLabel: soundingStrings > 1 ? "八度/同音齐奏 (1)" : "单音 (Root)",
+                    Explanation: $"当前共鸣的 {soundingStrings} 根弦均为音名 {note}。",
+                    BuiltShape: uniShape,
+                    ConfidenceScore: 60)
+            ];
+        }
+
+        var matches = new List<ReverseChordMatch>();
+        var seenSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var candRoot = 0; candRoot < 12; candRoot++)
+        {
+            var rootName = MusicTheoryCatalog.NoteName(candRoot, preferFlats);
+            var bassName = MusicTheoryCatalog.NoteName(bassPc, preferFlats);
+            var relIvs = new HashSet<int>(presentPcs.Select(p => ((p - candRoot) % 12 + 12) % 12));
+            var bassIv = ((bassPc - candRoot) % 12 + 12) % 12;
+
+            foreach (var (suffix, formulaLabel, required, optional) in ReverseTemplates)
+            {
+                // Case A: All sounding pitch classes belong to (Required U Optional) and all Required are present
+                var allReqPresent = true;
+                foreach (var req in required)
+                {
+                    if (!relIvs.Contains(req))
+                    {
+                        allReqPresent = false;
+                        break;
+                    }
+                }
+
+                if (allReqPresent)
+                {
+                    var allAllowed = true;
+                    foreach (var iv in relIvs)
+                    {
+                        if (!required.Contains(iv) && !optional.Contains(iv))
+                        {
+                            allAllowed = false;
+                            break;
+                        }
+                    }
+
+                    if (allAllowed)
+                    {
+                        var missingOpt = optional.Count(opt => !relIvs.Contains(opt));
+                        var isRootBass = candRoot == bassPc;
+                        var symbol = isRootBass ? $"{rootName}{suffix}" : $"{rootName}{suffix}/{bassName}";
+
+                        if (seenSymbols.Add(symbol))
+                        {
+                            var complexityPenalty = suffix.Length switch
+                            {
+                                0 or 1 => 0,
+                                2 => 2,
+                                3 => 3,
+                                _ => 5
+                            };
+                            var score = (isRootBass ? 100 : 85) - missingOpt * 7 - complexityPenalty;
+
+                            // Prefer root-position triad/add9/6 over inverted 7th/9th with exact same notes
+                            if (!isRootBass && bassIv is 3 or 4) score += 2; // 1st inversion slightly cleaner than 2nd/3rd
+
+                            var omitHint = missingOpt > 0 ? " · 省略五音/内音壳按法" : "";
+                            var invHint = !isRootBass
+                                ? bassIv switch
+                                {
+                                    3 or 4 => $" · 第一转位（3音 {bassName} 在低音）",
+                                    7 => $" · 第二转位（5音 {bassName} 在低音）",
+                                    10 or 11 => $" · 第三转位（7音 {bassName} 在低音）",
+                                    _ => $" · 斜杠转位（{bassName} 在低音）"
+                                }
+                                : " · 原位根音低音";
+
+                            var shape = BuildShapeFromFrets(symbol, (int?[])frets.Clone(), isRootBass ? "点弦识谱 · 原位" : $"点弦识谱 · /{bassName}转位");
+
+                            var noteList = string.Join(" · ", presentPcs
+                                .OrderBy(p => ((p - candRoot) % 12 + 12) % 12)
+                                .Select(p => $"{MusicTheoryCatalog.NoteName(p, preferFlats)}({MusicTheoryCatalog.GetIntervalLabel(p, candRoot)})"));
+
+                            matches.Add(new ReverseChordMatch(
+                                Symbol: symbol,
+                                FormulaLabel: formulaLabel + omitHint,
+                                Explanation: $"构成音：{noteList}{invHint}",
+                                BuiltShape: shape,
+                                ConfidenceScore: score));
+                        }
+                        continue;
+                    }
+                }
+
+                // Case B: Hybrid Slash Chord (e.g. F/G, D/G, Am/F where upper structure is a clean Major/Minor triad over a foreign bass note)
+                if (candRoot != bassPc && suffix is "" or "m" && presentPcs.Count >= 4)
+                {
+                    var upperIvs = new HashSet<int>(relIvs);
+                    upperIvs.Remove(bassIv);
+                    if (upperIvs.SetEquals(required))
+                    {
+                        var symbol = $"{rootName}{suffix}/{bassName}";
+                        if (seenSymbols.Add(symbol))
+                        {
+                            var shape = BuildShapeFromFrets(symbol, (int?[])frets.Clone(), $"混合斜杠 · {bassName}低音");
+                            matches.Add(new ReverseChordMatch(
+                                Symbol: symbol,
+                                FormulaLabel: $"外音斜杠混合和弦 ({rootName}{suffix} 三和弦 + {bassName} 低音)",
+                                Explanation: $"上方声部为完整 {rootName}{suffix} 三和弦，底部叠加 {bassName} 持续/属低音（流行编曲极常用）。",
+                                BuiltShape: shape,
+                                ConfidenceScore: 78));
+                        }
+                    }
+                }
+            }
+        }
+
+        return matches
+            .OrderByDescending(m => m.ConfidenceScore)
+            .ThenBy(m => m.Symbol.Length)
+            .Take(maxResults)
+            .ToList();
     }
 
     public static BarreShape? InferBarre(int?[] frets, int[] fingers)
@@ -128,7 +350,11 @@ internal static class ChordVoicingEngine
         return new BarreShape(minFret, fromStr, endStr);
     }
 
-    private static IReadOnlyList<ChordShape> ComputeCandidates(string normalizedName, int maxResults)
+    private static IReadOnlyList<ChordShape> ComputeCandidates(
+        string normalizedName,
+        int[] openPitches,
+        bool includeStandardTemplates,
+        int maxResults)
     {
         if (!TryParseChord(normalizedName, out var parsed))
             return [];
@@ -143,15 +369,15 @@ internal static class ChordVoicingEngine
                 results.Add((shape, score));
         }
 
-        // 1. Proven movable CAGED/barre templates (for non-slash chords)
-        if (!parsed.HasSlashBass)
+        // 1. Proven movable CAGED/barre templates (for standard tuning non-slash chords)
+        if (includeStandardTemplates && !parsed.HasSlashBass)
         {
             foreach (var (shape, score) in GenerateMovableTemplates(parsed, normalizedName))
                 TryAdd(shape, score);
         }
 
-        // 2. General ergonomic fretboard search across open & movable windows
-        foreach (var (shape, score) in SolveErgonomicVoicings(parsed, normalizedName))
+        // 2. General ergonomic fretboard search across open & movable windows for ANY tuning
+        foreach (var (shape, score) in SolveErgonomicVoicings(parsed, normalizedName, openPitches))
             TryAdd(shape, score);
 
         return results
@@ -159,7 +385,9 @@ internal static class ChordVoicingEngine
             .Take(maxResults)
             .Select((x, idx) => new ChordShape
             {
-                Id = $"auto:{normalizedName}:{idx}",
+                Id = includeStandardTemplates
+                    ? $"auto:{normalizedName}:{idx}"
+                    : $"tuning:{normalizedName}:{idx}:{Fingerprint(x.Shape.Frets)}",
                 Name = normalizedName,
                 Type = x.Shape.Type,
                 Frets = x.Shape.Frets,
@@ -411,7 +639,10 @@ internal static class ChordVoicingEngine
         list.Add((shape, score));
     }
 
-    private static List<(ChordShape Shape, double Score)> SolveErgonomicVoicings(ParsedChord parsed, string displayName)
+    private static List<(ChordShape Shape, double Score)> SolveErgonomicVoicings(
+        ParsedChord parsed,
+        string displayName,
+        int[] openPitches)
     {
         var candidates = new Dictionary<string, (int?[] Frets, double Score)>(StringComparer.Ordinal);
         var minStrings = parsed.IsPowerChord ? 2 : 3;
@@ -426,20 +657,20 @@ internal static class ChordVoicingEngine
             for (var s = 0; s < 6; s++)
             {
                 var opts = new List<int?>(4) { null };
-                // Allow open string in open window (or low movable window up to fret 2 for folk resonance)
-                if (winStart <= 1 && parsed.AllPitches.Contains(OpenPitches[s]))
+                // Allow open string in open/low movable windows (especially magical in Drop D / DADGAD / Open G!)
+                if (winStart <= 2 && parsed.AllPitches.Contains(openPitches[s]))
                     opts.Add(0);
 
                 for (var f = minFretInWin; f <= maxFretInWin; f++)
                 {
-                    if (parsed.AllPitches.Contains((OpenPitches[s] + f) % 12))
+                    if (parsed.AllPitches.Contains((openPitches[s] + f) % 12))
                         opts.Add(f);
                 }
                 choicesPerString[s] = opts;
             }
 
             var current = new int?[6];
-            SearchString(0, current, choicesPerString, parsed, minStrings, candidates);
+            SearchString(0, current, choicesPerString, parsed, openPitches, minStrings, candidates);
         }
 
         var ranked = candidates.Values
@@ -456,25 +687,27 @@ internal static class ChordVoicingEngine
         int?[] current,
         List<int?>[] choicesPerString,
         ParsedChord parsed,
+        int[] openPitches,
         int minStrings,
         Dictionary<string, (int?[] Frets, double Score)> outCandidates)
     {
         if (stringIdx == 6)
         {
-            EvaluateCandidate(current, parsed, minStrings, outCandidates);
+            EvaluateCandidate(current, parsed, openPitches, minStrings, outCandidates);
             return;
         }
 
         foreach (var opt in choicesPerString[stringIdx])
         {
             current[stringIdx] = opt;
-            SearchString(stringIdx + 1, current, choicesPerString, parsed, minStrings, outCandidates);
+            SearchString(stringIdx + 1, current, choicesPerString, parsed, openPitches, minStrings, outCandidates);
         }
     }
 
     private static void EvaluateCandidate(
         int?[] current,
         ParsedChord parsed,
+        int[] openPitches,
         int minStrings,
         Dictionary<string, (int?[] Frets, double Score)> outCandidates)
     {
@@ -493,7 +726,7 @@ internal static class ChordVoicingEngine
             if (lowestStr < 0) lowestStr = s;
             highestStr = s;
             soundingCount++;
-            var pc = (OpenPitches[s] + f) % 12;
+            var pc = (openPitches[s] + f) % 12;
             pitchMask |= 1 << pc;
             if (f == 0)
             {
@@ -511,7 +744,7 @@ internal static class ChordVoicingEngine
             return;
 
         // Bass constraint: lowest sounding string MUST play BassPitch
-        var bassPc = (OpenPitches[lowestStr] + current[lowestStr]!.Value) % 12;
+        var bassPc = (openPitches[lowestStr] + current[lowestStr]!.Value) % 12;
         if (bassPc != parsed.BassPitch)
             return;
 
@@ -606,7 +839,7 @@ internal static class ChordVoicingEngine
         }
     }
 
-    private static ChordShape BuildShapeFromFrets(string displayName, int?[] frets)
+    private static ChordShape BuildShapeFromFrets(string displayName, int?[] frets, string? customLabel = null)
     {
         var minFret = 99;
         var maxFret = 0;
@@ -688,7 +921,7 @@ internal static class ChordVoicingEngine
             Fingers = fingers,
             BaseFret = baseFret,
             Barre = barre,
-            Label = label
+            Label = customLabel ?? label
         };
     }
 

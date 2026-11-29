@@ -57,7 +57,12 @@ public enum DrillPatternKind
     Arp7thAltDown,
     CircleOf4thsPentatonic,
     CircleOf4thsMajor,
-    CircleOf5thsPentatonic
+    CircleOf5thsPentatonic,
+    DoubleStop3rds_12,
+    DoubleStop3rds_23,
+    DoubleStop6ths_13,
+    DoubleStop6ths_24,
+    DoubleStop10ths
 }
 
 public sealed record ScaleDrillPreset(
@@ -86,7 +91,10 @@ public sealed record DrillStepEvent(
     int EffectiveTonicPitch,
     string EffectiveCagedLetter,
     string? KeyBannerText,
-    string? NextKeyPreviewText);
+    string? NextKeyPreviewText,
+    int? SecondaryStringIdx = null,
+    int? SecondaryFret = null,
+    int? SecondaryMidi = null);
 
 public sealed record GeneratedScaleDrill(
     string Title,
@@ -209,7 +217,24 @@ public static class ScaleDrillCatalog
             "major", DrillPatternKind.CircleOf4thsMajor, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FixedWindow5To8, 74),
         new("u5_60_cof5_pent", "5. 同一把位五度圈", "60", "同一把位的顺五度圈 (C→G→D→A→E)",
             "按顺时针五度圈（C→G→D→A→E）在固定 5–8 品把位原地换调，吉他常用民谣/摇滚调一网打尽。",
-            "major_pent", DrillPatternKind.CircleOf5thsPentatonic, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FixedWindow5To8, 78)
+            "major_pent", DrillPatternKind.CircleOf5thsPentatonic, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FixedWindow5To8, 78),
+
+        // ─── Unit 6: 顺阶双音和声线条 (Double Stops · 61–65 课) ────────────
+        new("u6_61_ds_3rd_12", "6. 顺阶双音和声篇", "61", "1-2弦顺阶三度双音（甜美和声线）",
+            "【双音必杀】1 弦与 2 弦同时拨响顺阶三度（大三度跨 1 品、小三度跨 2 品），加州旅馆 / 乡村民谣前奏灵魂手法！",
+            "major", DrillPatternKind.DoubleStop3rds_12, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FollowCaged, 72),
+        new("u6_62_ds_3rd_23", "6. 顺阶双音和声篇", "62", "2-3弦顺阶三度双音（中音饱满区）",
+            "注意吉他 2-3 弦天然是大三度定弦：大三度双音只需同品或差 1 品，R&B 加花（Hendrix / Mayer 风）核心手型！",
+            "major", DrillPatternKind.DoubleStop3rds_23, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FollowCaged, 72),
+        new("u6_63_ds_6th_13", "6. 顺阶双音和声篇", "63", "1-3弦跨弦唯美六度双音",
+            "【跨弦双音】右手拇指拨 3 弦、中指勾 1 弦（跳过 2 弦不响），唯美开阔的六度线条瞬间拉满流行与 Soul 叙事感！",
+            "major", DrillPatternKind.DoubleStop6ths_13, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FollowCaged, 70),
+        new("u6_64_ds_6th_24", "6. 顺阶双音和声篇", "64", "2-4弦温暖六度双音",
+            "在中低音区（4 弦 + 2 弦）铺设温润厚实的顺阶六度双音，主歌伴奏加花与间奏衔接极佳。",
+            "major", DrillPatternKind.DoubleStop6ths_24, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FollowCaged, 70),
+        new("u6_65_ds_10th", "6. 顺阶双音和声篇", "65", "指弹开阔十度双音对位 (6弦+3弦)",
+            "【Blackbird / 现代指弹秘籍】6 弦低音与 3 弦高音刚好构成复三度（十度）！小十度同品、大十度仅差 1 品，单把吉他弹出钢琴般的双声部开阔感！",
+            "major", DrillPatternKind.DoubleStop10ths, DrillSubdivision.Eighth, DrillAccentMode.BeatDownbeat, DrillPositionMode.FollowCaged, 68)
     ];
 
     public static GeneratedScaleDrill Generate(
@@ -243,6 +268,13 @@ public static class ScaleDrillCatalog
         if (pattern is DrillPatternKind.SlideHighwayMinorPent or DrillPatternKind.SlideHighwayMajorPent or DrillPatternKind.SlideHighwayMajor)
         {
             return GenerateSlideHighwayDrill(tonicPitch, tuning, capo, pattern, subdivision, accentMode, colsPerBar, colDuration);
+        }
+
+        // Diatonic Polyphonic Double-Stop Drills (Lessons 61–65)
+        if (pattern is DrillPatternKind.DoubleStop3rds_12 or DrillPatternKind.DoubleStop3rds_23
+            or DrillPatternKind.DoubleStop6ths_13 or DrillPatternKind.DoubleStop6ths_24 or DrillPatternKind.DoubleStop10ths)
+        {
+            return GenerateDoubleStopDrill(tonicPitch, scale, tuning, capo, pattern, subdivision, accentMode, colsPerBar, colDuration);
         }
 
         // Chromatic Spider Drills
@@ -395,6 +427,174 @@ public static class ScaleDrillCatalog
         };
 
         return new GeneratedScaleDrill(sec.Title, $"横向贯通 {minF}–{maxF} 品（含同弦滑音换把 s）", sec, events, notesPerBeat);
+    }
+
+    private static GeneratedScaleDrill GenerateDoubleStopDrill(
+        int tonicPitch,
+        ScaleDefinition selectedScale,
+        GuitarTuning tuning,
+        int capo,
+        DrillPatternKind pattern,
+        DrillSubdivision subdivision,
+        DrillAccentMode accentMode,
+        int colsPerBar,
+        TabDuration colDuration)
+    {
+        // Ensure a 7-note diatonic scale so 3rds, 6ths, and 10ths map cleanly across all 7 degrees
+        var effScale = selectedScale.Intervals.Length == 7
+            ? selectedScale
+            : MusicTheoryCatalog.GetScale(selectedScale.IsMinorFamily ? "natural_minor" : "major");
+
+        var (lowStr, highStr, degreeStep, octaveLift, labelDesc) = pattern switch
+        {
+            DrillPatternKind.DoubleStop3rds_12 => (4, 5, 2, 0, "1-2弦顺阶三度双音"),
+            DrillPatternKind.DoubleStop3rds_23 => (3, 4, 2, 0, "2-3弦顺阶三度双音"),
+            DrillPatternKind.DoubleStop6ths_13 => (3, 5, 5, 0, "1-3弦跨弦六度双音"),
+            DrillPatternKind.DoubleStop6ths_24 => (2, 4, 5, 0, "2-4弦跨弦六度双音"),
+            _ => (0, 3, 2, 12, "6弦+3弦开阔十度双音")
+        };
+
+        var scalePcs = effScale.Intervals.Select(iv => ((tonicPitch + iv) % 12 + 12) % 12).ToArray();
+        var dyads = new List<(int LowFret, int LowMidi, int HighFret, int HighMidi, string IntervalTag)>();
+
+        for (var fLow = capo; fLow <= FretboardCanvas.TotalFrets; fLow++)
+        {
+            var lowMidi = tuning.OpenMidi[lowStr] + fLow;
+            var lowPc = ((lowMidi % 12) + 12) % 12;
+            var degIdx = Array.IndexOf(scalePcs, lowPc);
+            if (degIdx < 0) continue;
+
+            var targetDegIdx = (degIdx + degreeStep) % scalePcs.Length;
+            var targetPc = scalePcs[targetDegIdx];
+
+            // Compute exact target MIDI pitch above lowMidi (+ octaveLift for 10ths)
+            var semiAbove = ((targetPc - lowPc) % 12 + 12) % 12;
+            if (semiAbove == 0) semiAbove = 12;
+            var highMidi = lowMidi + octaveLift + semiAbove;
+            var fHigh = highMidi - tuning.OpenMidi[highStr];
+
+            if (fHigh < capo || fHigh > FretboardCanvas.TotalFrets) continue;
+            if (Math.Abs(fHigh - fLow) > 4) continue;
+
+            var totalSemi = highMidi - lowMidi;
+            var ivTag = totalSemi switch
+            {
+                3 => "m3",
+                4 => "M3",
+                8 => "m6",
+                9 => "M6",
+                15 => "m10",
+                16 => "M10",
+                _ => $"{totalSemi}st"
+            };
+            dyads.Add((fLow, lowMidi, fHigh, highMidi, ivTag));
+        }
+
+        // Fallback if extreme high capo leaves too few dyads on chosen pair
+        if (dyads.Count == 0)
+        {
+            var f0 = Math.Min(capo, FretboardCanvas.TotalFrets);
+            dyads.Add((f0, tuning.OpenMidi[lowStr] + f0, f0, tuning.OpenMidi[highStr] + f0, "双音"));
+        }
+
+        // Ascending + smooth descending turnaround
+        var fullSeq = new List<(int LowFret, int LowMidi, int HighFret, int HighMidi, string? Banner)>(dyads.Count * 2);
+        for (var i = 0; i < dyads.Count; i++)
+            fullSeq.Add((dyads[i].LowFret, dyads[i].LowMidi, dyads[i].HighFret, dyads[i].HighMidi, i == 0 ? $"上行 ({dyads[i].IntervalTag})" : dyads[i].IntervalTag));
+        for (var i = dyads.Count - 2; i >= 1; i--)
+            fullSeq.Add((dyads[i].LowFret, dyads[i].LowMidi, dyads[i].HighFret, dyads[i].HighMidi, i == dyads.Count - 2 ? "下行折返" : null));
+
+        var notesPerBeat = (int)subdivision;
+        var bars = new List<TabBar>();
+        var events = new List<DrillStepEvent>(fullSeq.Count);
+
+        for (var i = 0; i < fullSeq.Count; i++)
+        {
+            var barIdx = i / colsPerBar;
+            var col = i % colsPerBar;
+            if (col == 0)
+                bars.Add(new TabBar { ColumnCount = colsPerBar });
+
+            var bar = bars[barIdx];
+            var d = fullSeq[i];
+            var isAccent = ComputeIsAccent(accentMode, col, i, notesPerBeat);
+            if (!string.IsNullOrWhiteSpace(d.Banner))
+                bar.ChordMarks.Add(new TabChordMark { Column = col, Text = d.Banner! });
+
+            // Add BOTH strings to the exact same TAB column!
+            bar.Notes.Add(new TabNote
+            {
+                Column = col,
+                StringIndex = 5 - highStr,
+                Fret = d.HighFret.ToString()
+            });
+            bar.Notes.Add(new TabNote
+            {
+                Column = col,
+                StringIndex = 5 - lowStr,
+                Fret = d.LowFret.ToString()
+            });
+
+            bar.ColumnMetas.Add(new TabColumnMeta
+            {
+                Column = col,
+                Duration = colDuration,
+                Accent = isAccent,
+                LetRing = pattern == DrillPatternKind.DoubleStop10ths,
+                TupletGroup = subdivision == DrillSubdivision.Triplet ? 3 : 0
+            });
+
+            events.Add(new DrillStepEvent(
+                StepIndex: i,
+                BarIndex: barIdx,
+                Column: col,
+                StringIdx: lowStr,
+                Fret: d.LowFret,
+                Midi: d.LowMidi,
+                IsAccent: isAccent,
+                IsBeatStart: col % notesPerBeat == 0,
+                IsBarDownbeat: col == 0,
+                EffectiveTonicPitch: tonicPitch,
+                EffectiveCagedLetter: "ALL",
+                KeyBannerText: null,
+                NextKeyPreviewText: null,
+                SecondaryStringIdx: highStr,
+                SecondaryFret: d.HighFret,
+                SecondaryMidi: d.HighMidi));
+        }
+
+        if (bars.Count > 0 && fullSeq.Count % colsPerBar != 0)
+        {
+            var lastBar = bars[^1];
+            for (var c = fullSeq.Count % colsPerBar; c < colsPerBar; c++)
+            {
+                lastBar.ColumnMetas.Add(new TabColumnMeta
+                {
+                    Column = c,
+                    Duration = colDuration,
+                    IsRest = true,
+                    TupletGroup = subdivision == DrillSubdivision.Triplet ? 3 : 0
+                });
+            }
+        }
+
+        var pf = MusicTheoryCatalog.PreferFlatsForTonic(tonicPitch);
+        var minF = dyads.Min(x => Math.Min(x.LowFret, x.HighFret));
+        var maxF = dyads.Max(x => Math.Max(x.LowFret, x.HighFret));
+        var titleStr = $"{MusicTheoryCatalog.NoteName(tonicPitch, pf)} {effScale.Name} · {labelDesc}";
+        var subStr = $"双弦同步发声 ({minF}–{maxF} 品 · M=大音程 / m=小音程)";
+
+        var sec = new TabSection
+        {
+            Kind = TabSectionKind.Interlude,
+            Title = $"{titleStr} · {subStr}",
+            TimeSignature = "4/4",
+            ColumnsPerBar = colsPerBar,
+            ShowRhythmStems = true,
+            Bars = bars
+        };
+
+        return new GeneratedScaleDrill(titleStr, subStr, sec, events, notesPerBeat);
     }
 
     private static GeneratedScaleDrill GenerateSpiderDrill(

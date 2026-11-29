@@ -53,6 +53,13 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             new("u4_52_triad_alt", 210),
             new("u4_56_7th_alt_up", 240),
             new("u5_59_cof_major", 270)
+        ]),
+        new("double_stops_12", "双音和声与R&B加花 12m",
+        [
+            new("u6_61_ds_3rd_12", 180),
+            new("u6_62_ds_3rd_23", 180),
+            new("u6_63_ds_6th_13", 180),
+            new("u6_65_ds_10th", 180)
         ])
     ];
 
@@ -1240,7 +1247,10 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             _liveKeyHudText.Visibility = Visibility.Collapsed;
         }
 
-        _fretboard.SetDrillLookahead((ev.StringIdx, ev.Fret, ev.IsAccent), (nxt.StringIdx, nxt.Fret));
+        var secSpot = ev.SecondaryStringIdx is { } sStr && ev.SecondaryFret is { } sFret
+            ? ((int, int)?)(sStr, sFret)
+            : null;
+        _fretboard.SetDrillLookahead((ev.StringIdx, ev.Fret, ev.IsAccent), (nxt.StringIdx, nxt.Fret), secSpot);
         _tabSurface.SetPlayhead(new TabPlayheadState(ev.BarIndex, ev.Column, _loopStartBar, _loopEndBar));
 
         var barY = _tabSurface.GetBarVerticalOffset(ev.BarIndex);
@@ -1270,7 +1280,8 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             isNoteAccent: ev.IsAccent,
             playClick: shouldClick,
             isDownbeatClick: isAccentClick,
-            durationMs: noteDurationMs);
+            durationMs: noteDurationMs,
+            secondaryMidiNote: _playGuitarDemo ? ev.SecondaryMidi : null);
 
         _playEventIdx++;
     }
@@ -1664,7 +1675,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         }
     }
 
-    private sealed class DrillTabSurface : FrameworkElement
+    internal sealed class DrillTabSurface : FrameworkElement
     {
         private TabSection? _section;
         private TabPlayheadState _playhead = new();

@@ -26,14 +26,18 @@ StringNote/
 │   ├── ScoreSurface.cs          # 核心自绘谱面画布（流式合行/单行/双栏、原位歌词坐标映射、和弦拖拽、键盘走位、叠行歌词、六线谱嵌入与 PNG 导出；拆分 ScoreSurface.Printing.cs 处理 A4 分页打印）
 │   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分算法
 │   ├── ChordCatalog.cs          # 各调常用和弦、开放/横按指法库、候选把位集合与按调自定义和弦持久化
-│   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析与吉他指板人体工学把位推导引擎（支持任意延伸/变化/转位和弦自动出图）
-│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎：9 种调弦、21 种音阶、CAGED 五色拼图/3NPS 七把位计算、和弦解剖、进行推荐、8 大单元 24 节渐进式互动乐理与扒谱课（含 AB 对比试听与指板点按闯关）
+│   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析、逆向点弦识和弦（IdentifyChordFromFrets）与全调弦人体工学把位推导引擎
+│   ├── SongHarmonyAnalyzer.cs   # 全曲和声功能透视（顺阶/副属离调/同主音借用/经典套路识别）与零大横按最佳变调夹选调优化引擎
+│   ├── HarmonyAssistantDialog.cs # 谱头「★ 选调/和声」智能变调夹推荐与全曲和声透视弹窗
+│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎：9 种调弦、21 种音阶、CAGED 五色拼图/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、24 节互动乐理与扒谱课
 │   ├── GuitarAudioService.cs    # 零依赖 Karplus-Strong 物理建模原声吉他拨弦合成器（支持单音、扫弦、分解与音阶上行试听）
 │   ├── FretboardCanvas.cs       # 0–17 品全景 2D 矢量交互指板（枫木/玫瑰木、变调夹、CAGED 五色拼图框、双音胶囊、靶向音染色、跟练下一音预判轨迹箭头与重音光环）
-│   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：32 套渐进训练（爬格子、跨把位滑音高速路、模进与重音移位、3–6度跳音、顺阶琶音、自选把位 5/12 调五度圈）
-│   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日 15m 连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
+│   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：37 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
+│   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
+│   ├── GroovePatternCatalog.cs  # 右手伴奏律动型工坊引擎：16 套指弹分解 / 民谣扫弦 / 打板切音 / 闷音驱动 / R&B 与 Bossa 切分自动编配 TAB
+│   ├── EarTrainerStageView.cs   # 「👂 练耳扒谱室」原声吉他盲听闯关视图（指板寻音、和弦色彩辨识、四小节级数听写、离调借用雷达）
 │   ├── DrillWorkbookDialog.cs   # 多课合集指板练习册 A4 防断行分页打印 / PDF / 长图导出弹窗
-│   ├── TheoryStudioView.cs      # 「🎼 乐理指板」第三工作模式主视图（互动 CAGED 课 / 和弦解剖库 / 和弦进行与靶向音 / 指板练功房 / 我的乐理收集本）
+│   ├── TheoryStudioView.cs      # 「🎼 乐理指板」六标签主视图（互动乐理课 / 点弦与和弦解剖 / 进行与伴奏工坊 / 指板练功房 / 练耳扒谱室 / 乐理收集本）
 │   ├── ChordDiagramView.cs      # 六弦和弦指法图渲染组件
 │   ├── ChordTranspose.cs        # 全谱半音升降调与按调名批量移调逻辑
 │   ├── CustomChordDialog.cs     # 按调号新增/编辑自定义左手和弦与指法图弹窗

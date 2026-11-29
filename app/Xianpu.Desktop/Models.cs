@@ -16,6 +16,9 @@ public sealed class LibraryData
     public Dictionary<string, List<DrillBpmHistoryEntry>> DrillBpmHistory { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<WorkoutLogEntry> WorkoutLogs { get; set; } = [];
     public List<string> CompletedTheoryLessons { get; set; } = [];
+    public int EarTotalCorrect { get; set; }
+    public int EarTotalAttempts { get; set; }
+    public int EarBestStreak { get; set; }
 }
 
 public sealed class DrillBpmHistoryEntry

@@ -165,12 +165,13 @@ public sealed class GuitarAudioService : IDisposable
         bool isNoteAccent,
         bool playClick,
         bool isDownbeatClick,
-        int durationMs = 420)
+        int durationMs = 420,
+        int? secondaryMidiNote = null)
     {
         if (_disposed || IsMuted) return;
-        if (midiNote is null && !playClick) return;
+        if (midiNote is null && secondaryMidiNote is null && !playClick) return;
 
-        var wav = SynthesizeDrillStepWav(midiNote, isNoteAccent, playClick, isDownbeatClick, durationMs, Volume);
+        var wav = SynthesizeDrillStepWav(midiNote, isNoteAccent, playClick, isDownbeatClick, durationMs, Volume, secondaryMidiNote);
         PlayWavBytes(wav);
     }
 
@@ -180,7 +181,8 @@ public sealed class GuitarAudioService : IDisposable
         bool playClick,
         bool isDownbeatClick,
         int durationMs = 420,
-        double masterVolume = 0.78)
+        double masterVolume = 0.78,
+        int? secondaryMidiNote = null)
     {
         var clampedMs = Math.Clamp(durationMs, 90, 1800);
         var totalSamples = (int)(SampleRate * clampedMs / 1000.0);
@@ -191,7 +193,7 @@ public sealed class GuitarAudioService : IDisposable
             var freq = 440.0 * Math.Pow(2.0, (midi - 69) / 12.0);
             if (freq is >= 55.0 and <= 2200.0)
             {
-                var gain = isNoteAccent ? 0.96 : 0.62;
+                var gain = isNoteAccent ? 0.90 : 0.60;
                 RenderKarplusStrongPluck(mix, 0, totalSamples, freq, gain);
                 if (isNoteAccent)
                 {
@@ -200,9 +202,20 @@ public sealed class GuitarAudioService : IDisposable
                     for (var i = 0; i < transientLen; i++)
                     {
                         var env = Math.Exp(-i / (SampleRate * 0.0028));
-                        mix[i] += Math.Sin(2.0 * Math.PI * freq * 2.0 * i / SampleRate) * 0.24 * env;
+                        mix[i] += Math.Sin(2.0 * Math.PI * freq * 2.0 * i / SampleRate) * 0.22 * env;
                     }
                 }
+            }
+        }
+
+        if (secondaryMidiNote is { } midi2)
+        {
+            var freq2 = 440.0 * Math.Pow(2.0, (midi2 - 69) / 12.0);
+            if (freq2 is >= 55.0 and <= 2200.0)
+            {
+                var offsetSamples = Math.Min(totalSamples / 4, SampleRate * 12 / 1000); // natural 12ms finger-pinch micro-offset
+                if (totalSamples - offsetSamples > 64)
+                    RenderKarplusStrongPluck(mix, offsetSamples, totalSamples - offsetSamples, freq2, isNoteAccent ? 0.84 : 0.56);
             }
         }
 

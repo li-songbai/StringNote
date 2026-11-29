@@ -51,9 +51,23 @@ public sealed record ChordStringDecode(
 public sealed record CagedChordVoicing(
     ChordShape Shape,
     string? CagedLetter,     // "C" | "A" | "G" | "E" | "D" | null
-    string BadgeText,        // e.g. "C 形" or "把位 1"
+    string BadgeText,        // e.g. "C 形" or "原位"
     string PositionHint,     // e.g. "开放" or "8品"
     string ColorHex);        // CAGED signature color or Pine Green
+
+public enum VoicingLensKind
+{
+    AllPositions = 0,
+    Triads123 = 1,
+    Triads234 = 2,
+    Triads345 = 3,
+    ShellVoicings = 4
+}
+
+public sealed record VoiceLedStep(
+    string ChordName,
+    CagedChordVoicing Voicing,
+    double FretShiftFromPrev);
 
 public sealed record ProgressionStep(string ChordName, string Roman, int Beats = 4);
 
@@ -1558,39 +1572,306 @@ public static class MusicTheoryCatalog
         return list.Where(x => !string.Equals(x.Item2, chordSymbol, StringComparison.OrdinalIgnoreCase)).Take(7).ToList();
     }
 
-    public static string DescribeDiatonicFunction(string chordSymbol, int tonicPitch, bool isMinorScale)
+    public static List<CagedChordVoicing> GetVoicingsByLens(
+        string chordSymbol,
+        GuitarTuning tuning,
+        int capo,
+        VoicingLensKind lens)
     {
-        if (!ChordVoicingEngine.TryParseChord(chordSymbol, out var parsed))
-            return "自由色彩和弦，可用于离调过渡或营造独特氛围。";
+        var normalized = ChordCatalog.NormalizeChordName(chordSymbol);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return [];
 
-        var semi = ((parsed.RootPitch - tonicPitch) % 12 + 12) % 12;
-        if (!isMinorScale)
+        if (lens == VoicingLensKind.AllPositions)
         {
-            return semi switch
-            {
-                0 => "I 级主和弦（Tonic）· 全曲最稳定的归宿点，常作为乐句起点与终止落点。",
-                2 => "ii 级上主和弦（Subdominant）· 柔和推进感，极常接 V 级构成黄金「ii–V–I」。",
-                4 => "iii 级中音和弦 · 带一丝淡淡忧伤的过渡桥梁，常在 I→iii→IV 或 IV→V→iii→vi 中出现。",
-                5 => "IV 级下属和弦（Subdominant）· 开阔明亮的展开感，副歌起句与情绪抬升利器。",
-                7 => "V 级属和弦（Dominant）· 强烈牵引力，拉着旋律回到 I 级主和弦完成解决。",
-                9 => "vi 级关系小调主和弦 · 抒情核心（流行 1564 / 6415 灵魂），可与 I 级无缝互替。",
-                11 => "vii° 级导音和弦 · 紧张度高，现代弹唱常替换为 V/7（如 G/B）做平滑低音过渡。",
-                _ => "调外借用 / 离调色彩和弦 · 可制造惊喜转折，常用作重属和弦或平行小调借用。"
-            };
+            if (capo == 0 && string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase))
+                return GetCagedChordVoicings(normalized);
+
+            var customList = ChordVoicingEngine.DeriveCandidatesForTuning(normalized, tuning, capo, maxResults: 8);
+            return customList.Select((cand, idx) => new CagedChordVoicing(
+                cand,
+                CagedLetter: null,
+                BadgeText: cand.Barre is not null ? "横按把位" : $"把位 {idx + 1}",
+                PositionHint: FormatPositionHint(cand.Frets),
+                ColorHex: "#2F6B48")).ToList();
         }
 
-        return semi switch
+        if (!ChordVoicingEngine.TryParseChord(normalized, out var parsed))
+            return [];
+
+        if (lens is VoicingLensKind.Triads123 or VoicingLensKind.Triads234 or VoicingLensKind.Triads345)
         {
-            0 => "i 级小调主和弦 · 忧郁沉稳的核心落脚点。",
-            2 => "ii° 级半减和弦 · 强张力过渡，常接 V7 制造爵士或悲情推进。",
-            3 => "III 级关系大调主和弦 · 瞬间拨云见日的明亮色彩，副歌转亮常用。",
-            5 => "iv 级小调下属和弦 · 深情厚重，非常适合抒情副歌铺底。",
-            7 => "v / V7 级属和弦 · 换成大三或属七（如 E7）能产生极强回归主和弦的张力。",
-            8 => "VI 级大三和弦 · 史诗感与燃系走向核心（i–VI–III–VII / i–VII–VI–V7）。",
-            10 => "VII 级大三和弦 · 摇滚与民谣小调灵魂过渡和弦，下行衔接顺滑有力。",
-            _ => "调外借用色彩和弦 · 可作为过渡和弦丰富小调和声层次。"
+            var (sLow, sMid, sHigh, setLabel) = lens switch
+            {
+                VoicingLensKind.Triads123 => (3, 4, 5, "1-2-3弦"),
+                VoicingLensKind.Triads234 => (2, 3, 4, "2-3-4弦"),
+                _ => (1, 2, 3, "3-4-5弦")
+            };
+            return ComputeCloseVoiceTriads(parsed, normalized, tuning, capo, sLow, sMid, sHigh, setLabel);
+        }
+
+        return ComputeShellVoicings(parsed, normalized, tuning, capo);
+    }
+
+    private static List<CagedChordVoicing> ComputeCloseVoiceTriads(
+        ParsedChord parsed,
+        string displayName,
+        GuitarTuning tuning,
+        int capo,
+        int sLow,
+        int sMid,
+        int sHigh,
+        string setLabel)
+    {
+        var rPc = parsed.RootPitch;
+        var thirdOffset = parsed.AllPitches.Contains((rPc + 3) % 12) ? 3
+            : parsed.AllPitches.Contains((rPc + 4) % 12) ? 4
+            : parsed.AllPitches.Contains((rPc + 2) % 12) ? 2
+            : parsed.AllPitches.Contains((rPc + 5) % 12) ? 5 : 4;
+        var fifthOffset = parsed.AllPitches.Contains((rPc + 6) % 12) ? 6
+            : parsed.AllPitches.Contains((rPc + 8) % 12) ? 8 : 7;
+
+        var tPc = (rPc + thirdOffset) % 12;
+        var fPc = (rPc + fifthOffset) % 12;
+
+        (string Badge, string Sub, string Hex, int[] Order)[] inversions =
+        [
+            ("原位 (1-3-5)", "根音在底", "#E26224", [rPc, tPc, fPc]),
+            ("第一转位", "3音在底", "#7C4DE0", [tPc, fPc, rPc]),
+            ("第二转位", "5音在底", "#267E55", [fPc, rPc, tPc])
+        ];
+
+        var list = new List<(CagedChordVoicing Voicing, int SortKey)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (badge, sub, hex, pcs) in inversions)
+        {
+            for (var f0 = 0; f0 <= 13; f0++)
+            {
+                var m0 = tuning.OpenMidi[sLow] + capo + f0;
+                if (((m0 % 12) + 12) % 12 != pcs[0]) continue;
+
+                for (var f1 = 0; f1 <= 15; f1++)
+                {
+                    var m1 = tuning.OpenMidi[sMid] + capo + f1;
+                    if (m1 <= m0 || m1 - m0 > 6 || ((m1 % 12) + 12) % 12 != pcs[1]) continue;
+
+                    for (var f2 = 0; f2 <= 15; f2++)
+                    {
+                        var m2 = tuning.OpenMidi[sHigh] + capo + f2;
+                        if (m2 <= m1 || m2 - m1 > 6 || ((m2 % 12) + 12) % 12 != pcs[2]) continue;
+
+                        int[] triadFrets = [f0, f1, f2];
+                        var pos = triadFrets.Where(x => x > 0).ToArray();
+                        if (pos.Length > 0)
+                        {
+                            var hasOpen = triadFrets.Any(x => x == 0);
+                            if (hasOpen && pos.Max() > 4) continue;
+                            if (pos.Max() - pos.Min() > 3) continue;
+                        }
+
+                        var frets = new int?[6];
+                        frets[sLow] = f0;
+                        frets[sMid] = f1;
+                        frets[sHigh] = f2;
+                        var fp = string.Join(",", frets.Select(x => x?.ToString() ?? "x"));
+                        if (!seen.Add(fp)) continue;
+
+                        var shape = BuildCompactTriadOrShellShape(displayName, frets, $"{setLabel} · {badge} ({sub})");
+                        var posHint = FormatPositionHint(frets);
+                        list.Add((new CagedChordVoicing(shape, null, badge, posHint, hex), pos.Length > 0 ? pos.Min() : 0));
+                    }
+                }
+            }
+        }
+
+        return list.OrderBy(x => x.SortKey).Select(x => x.Voicing).ToList();
+    }
+
+    private static List<CagedChordVoicing> ComputeShellVoicings(
+        ParsedChord parsed,
+        string displayName,
+        GuitarTuning tuning,
+        int capo)
+    {
+        var rPc = parsed.RootPitch;
+        var guide3 = parsed.AllPitches.Contains((rPc + 3) % 12) ? (rPc + 3) % 12
+            : parsed.AllPitches.Contains((rPc + 4) % 12) ? (rPc + 4) % 12
+            : parsed.AllPitches.Contains((rPc + 5) % 12) ? (rPc + 5) % 12
+            : (rPc + 2) % 12;
+
+        var guide7 = parsed.AllPitches.Contains((rPc + 10) % 12) ? (rPc + 10) % 12
+            : parsed.AllPitches.Contains((rPc + 11) % 12) ? (rPc + 11) % 12
+            : parsed.AllPitches.Contains((rPc + 9) % 12) ? (rPc + 9) % 12
+            : (rPc + 7) % 12;
+
+        var g7Label = ((guide7 - rPc + 12) % 12) switch
+        {
+            10 => "b7",
+            11 => "7",
+            9 => "6",
+            _ => "5"
+        };
+
+        (int sRoot, int sA, int sB, string SetName)[] sets =
+        [
+            (0, 2, 3, "6弦根音壳和弦"),
+            (1, 2, 3, "5弦根音壳和弦")
+        ];
+
+        var list = new List<(CagedChordVoicing Voicing, int SortKey)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (sR, sA, sB, setName) in sets)
+        {
+            (string Tag, string Hex, int pA, int pB)[] orders =
+            [
+                ($"R-3-{g7Label}", "#2563EB", guide3, guide7),
+                ($"R-{g7Label}-3", "#0891B2", guide7, guide3)
+            ];
+
+            foreach (var (tag, hex, pA, pB) in orders)
+            {
+                for (var fR = 0; fR <= 12; fR++)
+                {
+                    var mR = tuning.OpenMidi[sR] + capo + fR;
+                    if (((mR % 12) + 12) % 12 != rPc) continue;
+
+                    for (var fA = 0; fA <= 13; fA++)
+                    {
+                        var mA = tuning.OpenMidi[sA] + capo + fA;
+                        if (mA <= mR || ((mA % 12) + 12) % 12 != pA) continue;
+
+                        for (var fB = 0; fB <= 14; fB++)
+                        {
+                            var mB = tuning.OpenMidi[sB] + capo + fB;
+                            if (mB <= mA || ((mB % 12) + 12) % 12 != pB) continue;
+
+                            int[] shellFrets = [fR, fA, fB];
+                            var pos = shellFrets.Where(x => x > 0).ToArray();
+                            if (pos.Length > 0)
+                            {
+                                var hasOpen = shellFrets.Any(x => x == 0);
+                                if (hasOpen && pos.Max() > 4) continue;
+                                if (pos.Max() - pos.Min() > 3) continue;
+                            }
+
+                            var frets = new int?[6];
+                            frets[sR] = fR;
+                            frets[sA] = fA;
+                            frets[sB] = fB;
+                            var fp = string.Join(",", frets.Select(x => x?.ToString() ?? "x"));
+                            if (!seen.Add(fp)) continue;
+
+                            var shape = BuildCompactTriadOrShellShape(displayName, frets, $"{setName} ({tag})");
+                            list.Add((new CagedChordVoicing(shape, null, tag, FormatPositionHint(frets), hex), pos.Length > 0 ? pos.Min() : 0));
+                        }
+                    }
+                }
+            }
+        }
+
+        return list.OrderBy(x => x.SortKey).Select(x => x.Voicing).ToList();
+    }
+
+    private static ChordShape BuildCompactTriadOrShellShape(string displayName, int?[] frets, string label)
+    {
+        var pos = frets.Where(f => f is > 0).Select(f => f!.Value).ToArray();
+        var hasOpen = frets.Any(f => f == 0);
+        var minF = pos.Length > 0 ? pos.Min() : 1;
+        var maxF = pos.Length > 0 ? pos.Max() : 1;
+        var baseFret = (hasOpen && maxF <= 4) || maxF <= 4 ? 1 : minF;
+
+        var fingers = new int[6];
+        BarreShape? barre = null;
+
+        // Check neat 3-string index mini-barre when all 3 sounding strings share exact same positive fret
+        var activeIndices = Enumerable.Range(0, 6).Where(s => frets[s].HasValue).ToArray();
+        if (activeIndices.Length == 3 &&
+            activeIndices[2] - activeIndices[0] == 2 &&
+            frets[activeIndices[0]] is > 0 and var sameF &&
+            frets[activeIndices[1]] == sameF &&
+            frets[activeIndices[2]] == sameF)
+        {
+            fingers[activeIndices[0]] = 1;
+            fingers[activeIndices[1]] = 1;
+            fingers[activeIndices[2]] = 1;
+            barre = new BarreShape(sameF, activeIndices[0], activeIndices[2]);
+        }
+        else
+        {
+            var ordered = Enumerable.Range(0, 6)
+                .Where(s => frets[s] is > 0)
+                .OrderBy(s => frets[s]!.Value)
+                .ThenBy(s => s)
+                .ToList();
+            for (var i = 0; i < ordered.Count; i++)
+                fingers[ordered[i]] = Math.Min(4, i + 1);
+        }
+
+        return new ChordShape
+        {
+            Id = $"lens:{displayName}:{string.Join("-", frets.Select(f => f?.ToString() ?? "x"))}",
+            Name = displayName,
+            Type = barre is not null ? "barre" : "auto",
+            Frets = frets,
+            Fingers = fingers,
+            BaseFret = baseFret,
+            Barre = barre,
+            Label = label
         };
     }
+
+    public static List<VoiceLedStep> ComputeVoiceLedProgression(
+        IReadOnlyList<string> chords,
+        GuitarTuning tuning,
+        int capo,
+        int anchorFret = 5,
+        VoicingLensKind lens = VoicingLensKind.Triads234)
+    {
+        var steps = new List<VoiceLedStep>(chords.Count);
+        double prevCenter = anchorFret;
+
+        for (var i = 0; i < chords.Count; i++)
+        {
+            var sym = ChordCatalog.NormalizeChordName(chords[i]);
+            if (string.IsNullOrWhiteSpace(sym)) continue;
+
+            var pool = GetVoicingsByLens(sym, tuning, capo, lens);
+            if (pool.Count == 0)
+                pool = GetVoicingsByLens(sym, tuning, capo, VoicingLensKind.AllPositions);
+            if (pool.Count == 0) continue;
+
+            CagedChordVoicing best = pool[0];
+            var bestCost = double.MaxValue;
+            var bestCenter = prevCenter;
+
+            foreach (var cand in pool)
+            {
+                var sounding = cand.Shape.Frets.Where(f => f.HasValue).Select(f => (double)f!.Value).ToArray();
+                if (sounding.Length == 0) continue;
+                var center = sounding.Average();
+                var cost = i == 0
+                    ? Math.Abs(center - anchorFret)
+                    : Math.Abs(center - prevCenter) + 0.28 * Math.Abs(center - anchorFret);
+                if (cost < bestCost)
+                {
+                    bestCost = cost;
+                    best = cand;
+                    bestCenter = center;
+                }
+            }
+
+            var shift = i == 0 ? 0.0 : Math.Round(Math.Abs(bestCenter - prevCenter), 1);
+            steps.Add(new VoiceLedStep(sym, best, shift));
+            prevCenter = bestCenter;
+        }
+
+        return steps;
+    }
+
+    public static string DescribeDiatonicFunction(string chordSymbol, int tonicPitch, bool isMinorScale) =>
+        SongHarmonyAnalyzer.ClassifyChordInKey(chordSymbol, tonicPitch, isMinorScale).Explanation;
 
     public static (List<int> RootPcs, List<int> ChordPcs, List<int> ColorPcs) GetJamTargetPitchClasses(
         string chordSymbol,

@@ -523,7 +523,8 @@
                                                     <StackPanel x:Name="InlineTransposeControls" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,0">
                                                         <Button Content="♭" Padding="5,1" FontSize="11" Margin="2,0,1,0" Click="TransposeDown_Click" ToolTip="全谱降半音 (♭-1)" />
                                                         <Button Content="♯" Padding="5,1" FontSize="11" Margin="1,0,2,0" Click="TransposeUp_Click" ToolTip="全谱升半音 (♯+1)" />
-                                                        <Button Content="移调" Padding="6,1" FontSize="11" Click="TransposeDialog_Click" ToolTip="按原调与目标调批量移调" />
+                                                        <Button Content="移调" Padding="6,1" FontSize="11" Margin="0,0,2,0" Click="TransposeDialog_Click" ToolTip="按原调与目标调批量移调" />
+                                                        <Button Content="★ 选调/和声" Padding="6,1" FontSize="11" Style="{StaticResource AccentOutlineButton}" Click="SmartHarmony_Click" ToolTip="智能测算「零/少大横按」最佳变调夹选调方案，并透视全曲副属离调与借用和弦" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>

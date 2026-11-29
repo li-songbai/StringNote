@@ -952,4 +952,267 @@ public sealed class CoreLogicTests
         if (threadEx is not null)
             throw new Exception("STA ScoreSurface test failed", threadEx);
     }
+
+    [Fact]
+    public void ReverseChordFinder_AndCustomTuningVoicings_WorkAccurately()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var dropD = MusicTheoryCatalog.GetTuning("drop_d");
+        var dadgad = MusicTheoryCatalog.GetTuning("dadgad");
+
+        // 1. Standard C major open chord
+        var cMatches = ChordVoicingEngine.IdentifyChordFromFrets([null, 3, 2, 0, 1, 0], std, capo: 0);
+        Assert.NotEmpty(cMatches);
+        Assert.Equal("C", cMatches[0].Symbol);
+
+        // 2. First-inversion slash chord D/F#
+        var dfMatches = ChordVoicingEngine.IdentifyChordFromFrets([2, 0, 0, 2, 3, 2], std, capo: 0);
+        Assert.NotEmpty(dfMatches);
+        Assert.Equal("D/F#", dfMatches[0].Symbol);
+
+        // 3. Hybrid Pop/Gospel slash chord F/G (G-x-F-A-C-F)
+        var fgMatches = ChordVoicingEngine.IdentifyChordFromFrets([3, null, 3, 2, 1, 1], std, capo: 0);
+        Assert.Contains(fgMatches, m => m.Symbol == "F/G");
+
+        // 4. Drop D open D major (0-0-0-2-3-2)
+        var dropDMatches = ChordVoicingEngine.IdentifyChordFromFrets([0, 0, 0, 2, 3, 2], dropD, capo: 0);
+        Assert.NotEmpty(dropDMatches);
+        Assert.Equal("D", dropDMatches[0].Symbol);
+
+        // 5. Custom tuning voicing solver produces 100% pitch-accurate voicings in Drop D and DADGAD
+        var dInDropD = ChordVoicingEngine.DeriveCandidatesForTuning("D", dropD, capo: 0);
+        Assert.NotEmpty(dInDropD);
+        Assert.True(ChordVoicingEngine.TryParseChord("D", out var parsedD));
+        foreach (var shape in dInDropD)
+        {
+            for (var s = 0; s < 6; s++)
+            {
+                if (shape.Frets[s] is not { } f) continue;
+                var pc = ((dropD.OpenMidi[s] + f) % 12 + 12) % 12;
+                Assert.Contains(pc, parsedD.AllPitches);
+            }
+        }
+
+        var gInDadgad = ChordVoicingEngine.DeriveCandidatesForTuning("G", dadgad, capo: 0);
+        Assert.NotEmpty(gInDadgad);
+        Assert.True(ChordVoicingEngine.TryParseChord("G", out var parsedG));
+        foreach (var shape in gInDadgad)
+        {
+            for (var s = 0; s < 6; s++)
+            {
+                if (shape.Frets[s] is not { } f) continue;
+                var pc = ((dadgad.OpenMidi[s] + f) % 12 + 12) % 12;
+                Assert.Contains(pc, parsedG.AllPitches);
+            }
+        }
+    }
+
+    [Fact]
+    public void TriadStringSets_ShellVoicings_AndVoiceLeading_MinimizeFretMotion()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+
+        var triads123 = MusicTheoryCatalog.GetVoicingsByLens("C", std, 0, VoicingLensKind.Triads123);
+        Assert.True(triads123.Count >= 3);
+        foreach (var v in triads123)
+        {
+            Assert.Null(v.Shape.Frets[0]);
+            Assert.Null(v.Shape.Frets[1]);
+            Assert.Null(v.Shape.Frets[2]);
+            Assert.NotNull(v.Shape.Frets[3]);
+            Assert.NotNull(v.Shape.Frets[4]);
+            Assert.NotNull(v.Shape.Frets[5]);
+        }
+
+        var triads234 = MusicTheoryCatalog.GetVoicingsByLens("Am", std, 0, VoicingLensKind.Triads234);
+        Assert.True(triads234.Count >= 3);
+        foreach (var v in triads234)
+        {
+            Assert.NotNull(v.Shape.Frets[2]);
+            Assert.NotNull(v.Shape.Frets[3]);
+            Assert.NotNull(v.Shape.Frets[4]);
+        }
+
+        var shells = MusicTheoryCatalog.GetVoicingsByLens("Cmaj7", std, 0, VoicingLensKind.ShellVoicings);
+        Assert.NotEmpty(shells);
+        foreach (var v in shells)
+            Assert.Equal(3, v.Shape.Frets.Count(f => f.HasValue));
+
+        var voiceLed = MusicTheoryCatalog.ComputeVoiceLedProgression(
+            ["C", "G", "Am", "F"],
+            std,
+            capo: 0,
+            anchorFret: 5,
+            lens: VoicingLensKind.Triads234);
+        Assert.Equal(4, voiceLed.Count);
+        for (var i = 1; i < voiceLed.Count; i++)
+            Assert.True(voiceLed[i].FretShiftFromPrev <= 3.5);
+    }
+
+    [Fact]
+    public void SongHarmonyAnalyzer_RecommendsZeroBarreCapo_AndClassifiesHarmony()
+    {
+        // 1. Secondary dominant & modal interchange classification in C major
+        var e7InC = SongHarmonyAnalyzer.ClassifyChordInKey("E7", tonicPitch: 0, isMinorKey: false);
+        Assert.Equal(HarmonicRoleKind.SecondaryDominant, e7InC.Kind);
+        Assert.Contains("vi", e7InC.Roman);
+
+        var fmInC = SongHarmonyAnalyzer.ClassifyChordInKey("Fm", tonicPitch: 0, isMinorKey: false);
+        Assert.Equal(HarmonicRoleKind.ModalInterchange, fmInC.Kind);
+        Assert.Equal("iv", fmInC.Roman);
+
+        // 2. Bb Major 1-5-6-4 song without Capo (4/4 barres) -> recommends G Major + Capo 3 with ZERO barres!
+        var bbSong = new SongModel
+        {
+            Title = "降B调测试曲",
+            OriginalKey = "Bb",
+            SelectedKey = "Bb",
+            Capo = "不夹",
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "故事的小黄花从出生那年就飘着",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Bb" },
+                        new ChordPlacement { Position = 4, Name = "F" },
+                        new ChordPlacement { Position = 8, Name = "Gm" },
+                        new ChordPlacement { Position = 12, Name = "Eb" }
+                    ]
+                }
+            ]
+        };
+
+        var report = SongHarmonyAnalyzer.AnalyzeSong(bbSong, maxRecommendations: 4);
+        Assert.Equal("Bb", report.ConcertKey);
+        Assert.Equal(4, report.CurrentBarreOccurrences);
+        Assert.Equal("G", report.CapoRecommendations[0].TargetKey);
+        Assert.Equal(3, report.CapoRecommendations[0].CapoFret);
+        Assert.Equal(0, report.CapoRecommendations[0].BarreOccurrences);
+        Assert.NotEmpty(report.DetectedPatterns);
+    }
+
+    [Fact]
+    public void DoubleStopDrills_GeneratePolyphonicDyads_AndSynthesizeDualStringWav()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var major = MusicTheoryCatalog.GetScale("major");
+
+        (DrillPatternKind Kind, int[] AllowedSemiDiffs)[] cases =
+        [
+            (DrillPatternKind.DoubleStop3rds_12, [3, 4]),
+            (DrillPatternKind.DoubleStop3rds_23, [3, 4]),
+            (DrillPatternKind.DoubleStop6ths_13, [8, 9]),
+            (DrillPatternKind.DoubleStop6ths_24, [8, 9]),
+            (DrillPatternKind.DoubleStop10ths, [15, 16])
+        ];
+
+        foreach (var (kind, allowedDiffs) in cases)
+        {
+            var drill = ScaleDrillCatalog.Generate(
+                tonicPitch: 0,
+                scale: major,
+                tuning: std,
+                capo: 0,
+                activeCagedFilter: "ALL",
+                posMode: DrillPositionMode.FollowCaged,
+                pattern: kind,
+                subdivision: DrillSubdivision.Eighth,
+                accentMode: DrillAccentMode.BeatDownbeat);
+
+            Assert.NotEmpty(drill.Events);
+            foreach (var ev in drill.Events)
+            {
+                Assert.NotNull(ev.SecondaryStringIdx);
+                Assert.NotNull(ev.SecondaryFret);
+                Assert.NotNull(ev.SecondaryMidi);
+                Assert.Contains(ev.SecondaryMidi!.Value - ev.Midi, allowedDiffs);
+            }
+        }
+
+        // Verify polyphonic drill WAV synthesis with secondary dyad + woodblock click
+        var wav = GuitarAudioService.SynthesizeDrillStepWav(
+            midiNote: 60,
+            isNoteAccent: true,
+            playClick: true,
+            isDownbeatClick: true,
+            durationMs: 360,
+            masterVolume: 0.8,
+            secondaryMidiNote: 64);
+        Assert.True(wav.Length > 1000);
+        Assert.Equal((byte)'R', wav[0]);
+        Assert.Equal((byte)'W', wav[8]);
+    }
+
+    [Fact]
+    public void GroovePatternCatalog_GeneratesPlayableTabSectionsAcrossAll16PresetsAndSplitBars()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var dropD = MusicTheoryCatalog.GetTuning("drop_d");
+
+        Assert.Equal(16, GroovePatternCatalog.Presets.Count);
+
+        var prog4 = new List<ProgressionStep>
+        {
+            new("C", "I", 4),
+            new("G/B", "V", 4),
+            new("Am7", "vi7", 4),
+            new("Fmaj7", "IVmaj7", 4)
+        };
+
+        foreach (var preset in GroovePatternCatalog.Presets)
+        {
+            var sec = GroovePatternCatalog.GenerateTabSection(preset, prog4, std, capo: 2, TabSectionKind.Intro);
+            Assert.Equal(4, sec.Bars.Count);
+            Assert.Equal(preset.TimeSignature, sec.TimeSignature);
+            Assert.Equal(preset.ColumnsPerBar, sec.ColumnsPerBar);
+
+            var playback = TabPainter.BuildPlaybackSteps(sec, std, capo: 2);
+            Assert.NotEmpty(playback);
+            Assert.Contains(playback, s => s.MidiNotes.Count > 0 || s.IsSlap);
+        }
+
+        // Verify two consecutive 2-beat chords pair cleanly into a single 4/4 split bar!
+        var splitProg = new List<ProgressionStep>
+        {
+            new("D", "I", 2),
+            new("A/C#", "V", 2),
+            new("Bm7", "vi7", 4)
+        };
+        var splitSec = GroovePatternCatalog.GenerateTabSection(GroovePatternCatalog.Presets[0], splitProg, dropD, capo: 0, TabSectionKind.Outro);
+        Assert.Equal(2, splitSec.Bars.Count);
+        Assert.Equal(2, splitSec.Bars[0].ChordMarks.Count);
+    }
+
+    [Fact]
+    public void LibraryStore_PersistsEarTrainingStatsRoundTrip()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "XianpuEarTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
+        Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
+        try
+        {
+            var store = new LibraryStore();
+            var lib = new LibraryData
+            {
+                EarTotalAttempts = 25,
+                EarTotalCorrect = 22,
+                EarBestStreak = 11
+            };
+            store.Save(lib);
+
+            var reloaded = store.Load();
+            Assert.Equal(25, reloaded.EarTotalAttempts);
+            Assert.Equal(22, reloaded.EarTotalCorrect);
+            Assert.Equal(11, reloaded.EarBestStreak);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

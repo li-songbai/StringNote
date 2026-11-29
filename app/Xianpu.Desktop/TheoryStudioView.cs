@@ -77,11 +77,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Button _roseWoodBtn = null!;
     private Button _muteBtn = null!;
 
-    // Bottom 5-tab underline navigation
-    private readonly Button[] _tabButtons = new Button[5];
-    private readonly Border[] _tabIndicators = new Border[5];
-    private readonly UIElement[] _tabPages = new UIElement[5];
+    // Bottom 6-tab underline navigation
+    private readonly Button[] _tabButtons = new Button[6];
+    private readonly Border[] _tabIndicators = new Border[6];
+    private readonly UIElement[] _tabPages = new UIElement[6];
     private ScaleDrillStageView _drillStage = null!;
+    private EarTrainerStageView _earStage = null!;
     private int _activeTab;
 
     // Tab 0: Lessons (8 Units · 24 Interactive Practical Guitar Theory Lessons)
@@ -117,10 +118,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private int _activeLessonIndex; // Start at Lesson 01
     private int _activeStepIndex;
 
-    // Tab 1: Chord Anatomy
+    // Tab 1: Chord Anatomy & Reverse Chord Finder
+    private bool _reverseFinderMode;
+    private VoicingLensKind _activeVoicingLens = VoicingLensKind.AllPositions;
     private bool _chordDiatonicMode = true;
     private bool _chordExploreMode;
     private bool _showChordFingers = true;
+    private Button _chordForwardModeBtn = null!;
+    private Button _chordReverseModeBtn = null!;
+    private StackPanel _chordForwardPanel = null!;
+    private StackPanel _chordReversePanel = null!;
+    private WrapPanel _reverseStringStripWrap = null!;
+    private StackPanel _reverseCandidatesPanel = null!;
+    private WrapPanel _voicingLensWrap = null!;
+    private StackPanel _chordGallerySection = null!;
     private Button _chordDiatonicBtn = null!;
     private Button _chordFreeBtn = null!;
     private Button _chordBasicBtn = null!;
@@ -132,6 +143,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private WrapPanel _chordVariationsWrap = null!;
     private TextBlock _chordAnatomyTitle = null!;
     private TextBlock _chordAnatomySub = null!;
+    private Border _chordPagerBox = null!;
     private TextBlock _chordVoicingCounter = null!;
     private ChordDiagramView _chordDiagramView = null!;
     private Grid _chordDecodeGrid = null!;
@@ -142,8 +154,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private string _activeChordSymbol = "C";
     private IReadOnlyList<CagedChordVoicing> _chordVoicings = [];
     private int _chordCandidateIdx;
+    private IReadOnlyList<ReverseChordMatch> _reverseMatches = [];
+    private int _selectedReverseMatchIdx;
 
     // Tab 2: Progression & Jam Target Notes
+    private VoicingLensKind _voiceLeadLens = VoicingLensKind.Triads234;
+    private int _voiceLeadAnchorFret = 5;
+    private GrooveCategory? _grooveCategoryFilter;
+    private string _selectedGrooveId = "fs_53231323";
+    private readonly DispatcherTimer _groovePlayTimer = new();
+    private List<TabPlaybackStep> _groovePlaySteps = [];
+    private int _groovePlayIdx;
+    private bool _groovePlaying;
+    private Button? _groovePlayBtn;
+    private ScaleDrillStageView.DrillTabSurface? _grooveTabSurface;
     private WrapPanel _progPresetPillsWrap = null!;
     private string _activePresetId = "pop_1564";
     private Button _progPlayBtn = null!;
@@ -202,6 +226,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _setStatus?.Invoke($"指板发声：{note}（{6 - stringIdx}弦 {fret}品 · 当前调内音级：{deg}）");
             if (_activeTab == 0)
                 HandleLessonQuizFretClick(stringIdx, fret, midi);
+            else if (_activeTab == 4)
+                _earStage?.OnFretboardClicked(stringIdx, fret, midi);
         };
 
         _fretboard.CagedBadgeClicked += letter =>
@@ -245,7 +271,14 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             }
         };
 
+        _fretboard.ReversePickedChanged += () =>
+        {
+            if (_activeTab == 1 && _reverseFinderMode)
+                RefreshReverseChordFinder(autoAudition: false);
+        };
+
         _progBeatTimer.Tick += OnProgressionBeatTick;
+        _groovePlayTimer.Tick += OnGroovePlayTick;
         _noteAutoSaveTimer.Interval = TimeSpan.FromMilliseconds(550);
         _noteAutoSaveTimer.Tick += (_, _) =>
         {
@@ -289,7 +322,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     {
         FlushPendingNoteSave();
         StopProgressionPlayback();
+        StopGroovePreviewPlayback();
         _drillStage?.StopPlayback();
+        _earStage?.StopPlayback();
         _fretboard.StopAnimations();
         _audio.Stop();
     }
@@ -304,6 +339,18 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             PlayActiveChord(arpeggio: false);
         else if (_activeTab == 0)
             PlayAnimatedFretboardSequence();
+    }
+
+    public void OpenChordInAnatomy(string chordSymbol)
+    {
+        if (string.IsNullOrWhiteSpace(chordSymbol)) return;
+        _reverseFinderMode = false;
+        _activeVoicingLens = VoicingLensKind.AllPositions;
+        SyncWithCurrentSong(silent: true);
+        SwitchTab(1);
+        SelectChordBySymbol(chordSymbol, syncToFretboard: true, autoAudition: true);
+        RebuildChordRootButtons();
+        RebuildChordQualityButtons();
     }
 
     public void SyncWithCurrentSong(bool silent = false)
@@ -442,15 +489,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         quickSaveSnapBtn.Margin = new Thickness(0, 0, 0, 6);
         quickSaveSnapBtn.Click += (_, _) =>
         {
-            SwitchTab(4);
+            SwitchTab(5);
             CreateTheoryNoteFromCurrentFretboard();
         };
         DockPanel.SetDock(quickSaveSnapBtn, Dock.Right);
         navDock.Children.Add(quickSaveSnapBtn);
 
         var tabBar = new StackPanel { Orientation = Orientation.Horizontal };
-        string[] tabLabels = ["📖 互动乐理与 CAGED 课", "🎸 和弦解剖库", "🎵 和弦进行 & 靶向音", "⚡ 指板练功房", "🗂 我的乐理收集本"];
-        for (var i = 0; i < 5; i++)
+        string[] tabLabels = ["📖 互动乐理与 CAGED 课", "🎸 和弦解剖库", "🎵 和弦进行 & 靶向音", "⚡ 指板练功房", "👂 练耳扒谱室", "🗂 我的乐理收集本"];
+        for (var i = 0; i < 6; i++)
         {
             var idx = i;
             var wrapper = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
@@ -496,12 +543,30 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             },
             msg => _setStatus?.Invoke(msg));
 
+        _earStage = new EarTrainerStageView(
+            _fretboard,
+            _audio,
+            () => _getLibrary?.Invoke(),
+            () => _onLibraryMutated?.Invoke(),
+            exportedSteps =>
+            {
+                StopProgressionPlayback();
+                _progressionSteps = exportedSteps;
+                RebuildProgressionTimeline();
+                UpdateProgressionLivePanel(_progressionSteps.FirstOrDefault());
+                SwitchTab(2);
+                ActivateProgressionStep(0, playSound: true);
+                _setStatus?.Invoke($"已从「练耳扒谱室」将 4 小节和弦走向导入进行台：{string.Join(" → ", exportedSteps.Select(s => s.ChordName))}");
+            },
+            msg => _setStatus?.Invoke(msg));
+
         var tabHost = new Grid();
         _tabPages[0] = BuildLessonsTab();
         _tabPages[1] = BuildChordAnatomyTab();
         _tabPages[2] = BuildProgressionTab();
         _tabPages[3] = _drillStage;
-        _tabPages[4] = BuildNotebookTab();
+        _tabPages[4] = _earStage;
+        _tabPages[5] = BuildNotebookTab();
         foreach (var page in _tabPages)
             tabHost.Children.Add(page);
 
@@ -1113,9 +1178,25 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.46, GridUnitType.Star) });
 
-        // Left: Tactile Chord Picker
+        // Left: Tactile Chord Picker + Reverse Fretboard Chord Identifier
         var leftScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var leftStack = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
+
+        // Top Mode Switcher: Forward Chord Lookup vs Reverse Fretboard Click Identifier
+        var topModeSeg = CreateSegmentedContainer();
+        topModeSeg.HorizontalAlignment = HorizontalAlignment.Left;
+        topModeSeg.Margin = new Thickness(0, 0, 0, 10);
+        var topModeStack = (StackPanel)topModeSeg.Child;
+        _chordForwardModeBtn = CreateSegButton("📖 查和弦指法", minWidth: 104);
+        _chordForwardModeBtn.Click += (_, _) => SetReverseFinderMode(false);
+        _chordReverseModeBtn = CreateSegButton("🔍 点弦识和弦", minWidth: 104);
+        _chordReverseModeBtn.Click += (_, _) => SetReverseFinderMode(true);
+        topModeStack.Children.Add(_chordForwardModeBtn);
+        topModeStack.Children.Add(_chordReverseModeBtn);
+        leftStack.Children.Add(topModeSeg);
+
+        // ── Forward Mode Panel ──
+        _chordForwardPanel = new StackPanel();
 
         var filterBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10), VerticalAlignment = VerticalAlignment.Center };
 
@@ -1141,15 +1222,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         qualStack.Children.Add(_chordExploreBtn);
         filterBar.Children.Add(qualSeg);
 
-        leftStack.Children.Add(filterBar);
+        _chordForwardPanel.Children.Add(filterBar);
 
-        leftStack.Children.Add(new TextBlock { Text = "根音（点击自动试听并高亮指板）", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 0, 0, 5) });
+        _chordForwardPanel.Children.Add(new TextBlock { Text = "根音（点击自动试听并高亮指板）", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 0, 0, 5) });
         _chordRootWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        leftStack.Children.Add(_chordRootWrap);
+        _chordForwardPanel.Children.Add(_chordRootWrap);
 
-        leftStack.Children.Add(new TextBlock { Text = "性质与色彩", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 0, 0, 5) });
+        _chordForwardPanel.Children.Add(new TextBlock { Text = "性质与色彩", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 0, 0, 5) });
         _chordQualityWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        leftStack.Children.Add(_chordQualityWrap);
+        _chordForwardPanel.Children.Add(_chordQualityWrap);
 
         var searchRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
         var searchBtn = CreatePillButton("解剖", isPrimary: true);
@@ -1180,8 +1261,93 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             }
         };
         searchRow.Children.Add(_chordCustomSearchBox);
-        leftStack.Children.Add(new TextBlock { Text = "自由输入任意延伸 / 转位和弦（回车即查）", FontSize = 11, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 2, 0, 4) });
-        leftStack.Children.Add(searchRow);
+        _chordForwardPanel.Children.Add(new TextBlock { Text = "自由输入任意延伸 / 转位和弦（回车即查）", FontSize = 11, Foreground = AppDialogs.MutedBrush, Margin = new Thickness(0, 2, 0, 4) });
+        _chordForwardPanel.Children.Add(searchRow);
+        leftStack.Children.Add(_chordForwardPanel);
+
+        // ── Reverse Chord Finder Panel ──
+        _chordReversePanel = new StackPanel { Visibility = Visibility.Collapsed };
+        var revGuideCard = new Border
+        {
+            Background = AppDialogs.AccentLightBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = new TextBlock
+            {
+                Text = "👆 在上方指板直接点击各弦按品（再次点击同一品格变为哑音 ×；点击指板最左侧 6E~1e 圆标可切换「空弦 ○ / 哑音 ×」）。支持 Drop D / DADGAD 等任意特殊调弦与变调夹实时识别！",
+                FontSize = 11,
+                Foreground = AppDialogs.AccentHoverBrush,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.5
+            }
+        };
+        _chordReversePanel.Children.Add(revGuideCard);
+
+        _reverseStringStripWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        _chordReversePanel.Children.Add(_reverseStringStripWrap);
+
+        var revActionRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var revStrumBtn = CreatePillButton("▶ 扫弦所点音", isPrimary: true);
+        revStrumBtn.FontSize = 11;
+        revStrumBtn.Margin = new Thickness(0, 2, 5, 2);
+        revStrumBtn.Click += (_, _) => PlayActiveChord(arpeggio: false);
+
+        var revAllOpenBtn = CreatePillButton("全空弦 ○", isPrimary: false);
+        revAllOpenBtn.FontSize = 11;
+        revAllOpenBtn.Margin = new Thickness(0, 2, 5, 2);
+        revAllOpenBtn.Click += (_, _) =>
+        {
+            for (var s = 0; s < 6; s++) _fretboard.ReversePickedRelFrets[s] = 0;
+            _fretboard.Refresh();
+            RefreshReverseChordFinder(autoAudition: true);
+        };
+
+        var revAllMuteBtn = CreatePillButton("全哑音 ×", isPrimary: false);
+        revAllMuteBtn.FontSize = 11;
+        revAllMuteBtn.Margin = new Thickness(0, 2, 5, 2);
+        revAllMuteBtn.Click += (_, _) =>
+        {
+            for (var s = 0; s < 6; s++) _fretboard.ReversePickedRelFrets[s] = null;
+            _fretboard.Refresh();
+            RefreshReverseChordFinder(autoAudition: false);
+        };
+
+        var revFromCurBtn = CreatePillButton("载入当前和弦", isPrimary: false);
+        revFromCurBtn.FontSize = 11;
+        revFromCurBtn.Margin = new Thickness(0, 2, 0, 2);
+        revFromCurBtn.Click += (_, _) =>
+        {
+            var cur = _chordVoicings.Count > 0
+                ? _chordVoicings[Math.Clamp(_chordCandidateIdx, 0, _chordVoicings.Count - 1)].Shape
+                : ChordCatalog.ByName(_activeChordSymbol);
+            if (cur is not null)
+            {
+                for (var s = 0; s < 6; s++) _fretboard.ReversePickedRelFrets[s] = cur.Frets[s];
+                _fretboard.Refresh();
+                RefreshReverseChordFinder(autoAudition: true);
+            }
+        };
+
+        revActionRow.Children.Add(revStrumBtn);
+        revActionRow.Children.Add(revAllOpenBtn);
+        revActionRow.Children.Add(revAllMuteBtn);
+        revActionRow.Children.Add(revFromCurBtn);
+        _chordReversePanel.Children.Add(revActionRow);
+
+        _chordReversePanel.Children.Add(new TextBlock
+        {
+            Text = "识别候选（按根音完整度、低音位置与和声常见度智能排序）",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.MutedBrush,
+            Margin = new Thickness(0, 0, 0, 5)
+        });
+        _reverseCandidatesPanel = new StackPanel();
+        _chordReversePanel.Children.Add(_reverseCandidatesPanel);
+        leftStack.Children.Add(_chordReversePanel);
 
         // Lower-left fill: Harmonic Function Card + Same-Root Color Variations
         var funcCard = new Border
@@ -1255,8 +1421,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         fingerCheck.Checked += (_, _) => { _showChordFingers = true; RefreshChordAnatomyDisplay(); };
         fingerCheck.Unchecked += (_, _) => { _showChordFingers = false; RefreshChordAnatomyDisplay(); };
 
-        var pagerBox = CreateSegmentedContainer();
-        var pagerStack = (StackPanel)pagerBox.Child;
+        _chordPagerBox = CreateSegmentedContainer();
+        var pagerStack = (StackPanel)_chordPagerBox.Child;
         var prevV = CreateSegButton("‹", minWidth: 24);
         prevV.Click += (_, _) => CycleChordCandidate(-1);
         _chordVoicingCounter = new TextBlock { Text = "1 / 1", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.TitleBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
@@ -1267,7 +1433,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         pagerStack.Children.Add(nextV);
 
         voicingCtrl.Children.Add(fingerCheck);
-        voicingCtrl.Children.Add(pagerBox);
+        voicingCtrl.Children.Add(_chordPagerBox);
         DockPanel.SetDock(voicingCtrl, Dock.Right);
         headDock.Children.Add(voicingCtrl);
 
@@ -1361,14 +1527,18 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         actionWrap.Children.Add(pinCustomBtn);
         rightStack.Children.Add(actionWrap);
 
-        // Visual CAGED & Multi-Position Hand-Shape Gallery (fills lower workspace!)
+        // Visual CAGED, Close-Voice Triads & R-3-7 Shell Hand-Shape Gallery
+        _chordGallerySection = new StackPanel();
         var gallerySep = new Border
         {
             Height = 1,
             Background = new SolidColorBrush(Color.FromRgb(226, 232, 228)),
             Margin = new Thickness(0, 12, 0, 10)
         };
-        rightStack.Children.Add(gallerySep);
+        _chordGallerySection.Children.Add(gallerySep);
+
+        _voicingLensWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+        _chordGallerySection.Children.Add(_voicingLensWrap);
 
         _chordGalleryHeader = new TextBlock
         {
@@ -1378,16 +1548,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Foreground = AppDialogs.BodyBrush,
             Margin = new Thickness(2, 0, 0, 8)
         };
-        rightStack.Children.Add(_chordGalleryHeader);
+        _chordGallerySection.Children.Add(_chordGalleryHeader);
 
         _chordGalleryWrap = new WrapPanel();
-        rightStack.Children.Add(_chordGalleryWrap);
+        _chordGallerySection.Children.Add(_chordGalleryWrap);
+        rightStack.Children.Add(_chordGallerySection);
 
         rightScroll.Content = rightStack;
         rightCard.Child = rightScroll;
         Grid.SetColumn(rightCard, 2);
         grid.Children.Add(rightCard);
 
+        StyleSegButton(_chordForwardModeBtn, !_reverseFinderMode);
+        StyleSegButton(_chordReverseModeBtn, _reverseFinderMode);
+        RebuildVoicingLensBar();
         RebuildChordRootButtons();
         RebuildChordQualityButtons();
         return grid;
@@ -1458,9 +1632,19 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         row1.Children.Add(smootherBtn);
 
         var richerBtn = CreatePillButton("✨ 更丰富", isPrimary: false, toolTip: "推荐 7 / maj7 / add9 / 6 色彩升级");
-        richerBtn.Margin = new Thickness(0, 2, 8, 2);
+        richerBtn.Margin = new Thickness(0, 2, 6, 2);
         richerBtn.Click += (_, _) => ShowProgressionSuggestions(isRicher: true);
         row1.Children.Add(richerBtn);
+
+        var voiceLeadBtn = CreatePillButton("🔗 同把位连接", isPrimary: false, toolTip: "三弦组三和弦 / R-3-7 壳和弦同把位最小位移声部连接（Voice Leading）");
+        voiceLeadBtn.Margin = new Thickness(0, 2, 6, 2);
+        voiceLeadBtn.Click += (_, _) => ShowVoiceLeadingCoach();
+        row1.Children.Add(voiceLeadBtn);
+
+        var grooveBtn = CreatePillButton("🥁 伴奏律动工坊", isPrimary: false, toolTip: "16 套指弹分解 / 扫弦 / 打板 / R&B 伴奏织体实时配和弦试听，并可一键生成六线谱插入当前曲谱！");
+        grooveBtn.Margin = new Thickness(0, 2, 8, 2);
+        grooveBtn.Click += (_, _) => ShowGrooveWorkshop();
+        row1.Children.Add(grooveBtn);
 
         _progJamColorsBtn = CreatePillButton("🎯 四色靶向音", isPrimary: false, toolTip: "播放时在指板上用红/金/蓝/灰四色标注当前和弦落点");
         _progJamColorsBtn.Margin = new Thickness(0, 2, 0, 2);
@@ -1882,13 +2066,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     private void SwitchTab(int idx)
     {
-        _activeTab = Math.Clamp(idx, 0, 4);
+        _activeTab = Math.Clamp(idx, 0, 5);
         if (_activeTab != 2)
+        {
             StopProgressionPlayback();
+            StopGroovePreviewPlayback();
+        }
         if (_activeTab != 3)
             _drillStage?.StopPlayback();
+        if (_activeTab != 4)
+            _earStage?.StopPlayback();
 
-        for (var i = 0; i < 5; i++)
+        _fretboard.ReversePickMode = _activeTab == 1 && _reverseFinderMode;
+
+        for (var i = 0; i < 6; i++)
         {
             var sel = i == _activeTab;
             _tabPages[i].Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
@@ -1900,12 +2091,19 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         if (_activeTab == 0)
             LoadLesson(_activeLessonIndex, _activeStepIndex, applyToFretboard: true);
         else if (_activeTab == 1)
-            RefreshChordAnatomyDisplay(syncToFretboard: true);
+        {
+            if (_reverseFinderMode)
+                RefreshReverseChordFinder(autoAudition: false);
+            else
+                RefreshChordAnatomyDisplay(syncToFretboard: true);
+        }
         else if (_activeTab == 2)
             RebuildProgressionQuickAddBar();
         else if (_activeTab == 3)
             _drillStage?.OnTabActivated();
         else if (_activeTab == 4)
+            _earStage?.OnTabActivated();
+        else if (_activeTab == 5)
             RefreshNotesList();
     }
 
@@ -1914,7 +2112,17 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         UpdateSummaryAndLegend();
         RebuildLessonPracticePanels();
         RebuildChordRootButtons();
-        RefreshChordAnatomyDisplay(syncToFretboard: _activeTab == 1);
+        if (_reverseFinderMode)
+        {
+            if (_activeTab == 1)
+                RefreshReverseChordFinder(autoAudition: false);
+        }
+        else
+        {
+            _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+            _chordCandidateIdx = Math.Clamp(_chordCandidateIdx, 0, Math.Max(0, _chordVoicings.Count - 1));
+            RefreshChordAnatomyDisplay(syncToFretboard: _activeTab == 1);
+        }
         RebuildProgressionQuickAddBar();
         if (_activeTab == 3)
             _drillStage?.OnFretboardParametersChanged();
@@ -2026,7 +2234,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         var subParts = new List<string>();
         if (_fretboard.Capo > 0) subParts.Add($"Capo {_fretboard.Capo}");
-        if (_fretboard.ShowThreeNpsBoxes)
+        if (_fretboard.ReversePickMode)
+            subParts.Add("🔍 点弦识和弦（点击弦品或左侧弦标）");
+        else if (_fretboard.ShowThreeNpsBoxes)
             subParts.Add(_fretboard.ActiveThreeNpsPosition == 0 ? "3NPS 每弦三音全 7 把位" : $"3NPS 第 {_fretboard.ActiveThreeNpsPosition} 把位");
         else if (_fretboard.ShowCagedBoxes)
             subParts.Add(_fretboard.ActiveCagedFilter == "ALL" ? "CAGED 全指板（点顶标可聚焦）" : $"聚焦 {_fretboard.ActiveCagedFilter} 形");
@@ -2806,10 +3016,261 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
     }
 
+    private void SetReverseFinderMode(bool reverse)
+    {
+        _reverseFinderMode = reverse;
+        StyleSegButton(_chordForwardModeBtn, !_reverseFinderMode);
+        StyleSegButton(_chordReverseModeBtn, _reverseFinderMode);
+        _chordForwardPanel.Visibility = _reverseFinderMode ? Visibility.Collapsed : Visibility.Visible;
+        _chordReversePanel.Visibility = _reverseFinderMode ? Visibility.Visible : Visibility.Collapsed;
+        _chordGallerySection.Visibility = _reverseFinderMode ? Visibility.Collapsed : Visibility.Visible;
+        _chordPagerBox.Visibility = _reverseFinderMode ? Visibility.Collapsed : Visibility.Visible;
+
+        _fretboard.ReversePickMode = _activeTab == 1 && _reverseFinderMode;
+        if (_reverseFinderMode)
+        {
+            _fretboard.HighlightedChord = null;
+            _fretboard.JamTargetColorMode = false;
+            RefreshReverseChordFinder(autoAudition: false);
+            _setStatus?.Invoke("已开启「🔍 点弦识和弦」：在上方指板直接点击各弦品位（或左侧弦标切换空弦/哑音），下方实时推算所有可能和弦名！");
+        }
+        else
+        {
+            _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+            _chordCandidateIdx = Math.Clamp(_chordCandidateIdx, 0, Math.Max(0, _chordVoicings.Count - 1));
+            RefreshChordAnatomyDisplay(syncToFretboard: true);
+        }
+        _fretboard.Refresh();
+    }
+
+    private void RebuildVoicingLensBar()
+    {
+        if (_voicingLensWrap is null) return;
+        _voicingLensWrap.Children.Clear();
+        _voicingLensWrap.Children.Add(new TextBlock
+        {
+            Text = "把位透镜：",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 6, 0)
+        });
+
+        (VoicingLensKind Lens, string Label, string Tip)[] items =
+        [
+            (VoicingLensKind.AllPositions, "全部把位 (CAGED/调弦)", "展示全弦 CAGED 五手型或当前特殊调弦（Drop D / DADGAD 等）实时推导把位"),
+            (VoicingLensKind.Triads123, "1-2-3弦三和弦", "高音三弦组紧排三和弦（原位 / 第一转位 / 第二转位）—— 主音加花与 Funk 伴奏利器"),
+            (VoicingLensKind.Triads234, "2-3-4弦三和弦", "中音三弦组紧排三和弦（原位 / 第一转位 / 第二转位）—— 流行/摇滚最饱满的核心律动区"),
+            (VoicingLensKind.Triads345, "3-4-5弦三和弦", "中低音三弦组紧排三和弦（原位 / 第一转位 / 第二转位）—— 温暖厚实的铺底声部"),
+            (VoicingLensKind.ShellVoicings, "R-3-7 壳和弦", "省略五音、仅保留根音+三音+七音的 Neo-Soul / 爵士 / 现代流行极简透明把位")
+        ];
+
+        foreach (var (lens, label, tip) in items)
+        {
+            var targetLens = lens;
+            var isSel = _activeVoicingLens == targetLens;
+            var btn = CreatePillButton(label, isPrimary: false, toolTip: tip);
+            btn.FontSize = 11;
+            btn.Padding = new Thickness(8, 2.5, 8, 2.5);
+            btn.Margin = new Thickness(0, 2, 5, 2);
+            StyleTogglePill(btn, isSel);
+            btn.Click += (_, _) =>
+            {
+                _activeVoicingLens = targetLens;
+                RebuildVoicingLensBar();
+                _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+                _chordCandidateIdx = 0;
+                RefreshChordAnatomyDisplay(syncToFretboard: true);
+                PlayActiveChord(arpeggio: false);
+            };
+            _voicingLensWrap.Children.Add(btn);
+        }
+    }
+
+    private void RefreshReverseChordFinder(bool autoAudition)
+    {
+        if (_reverseStringStripWrap is null || _reverseCandidatesPanel is null) return;
+
+        // 1. Rebuild 6-string quick status strip
+        _reverseStringStripWrap.Children.Clear();
+        string[] strNames = ["6弦", "5弦", "4弦", "3弦", "2弦", "1弦"];
+        for (var s = 0; s < 6; s++)
+        {
+            var idx = s;
+            var rel = _fretboard.ReversePickedRelFrets[s];
+            var valText = rel is null ? "× 哑" : (rel.Value == 0 ? "○ 空" : $"{rel.Value}品");
+            var chip = new Border
+            {
+                Background = rel is null
+                    ? new SolidColorBrush(Color.FromRgb(254, 242, 242))
+                    : AppDialogs.AccentLightBrush,
+                BorderBrush = rel is null
+                    ? new SolidColorBrush(Color.FromRgb(252, 165, 165))
+                    : new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(0, 2, 4, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = "点击切换此弦「空弦 ○ / 哑音 ×」"
+            };
+            var st = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            st.Children.Add(new TextBlock { Text = strNames[s], FontSize = 9.5, Foreground = AppDialogs.MutedBrush, HorizontalAlignment = HorizontalAlignment.Center });
+            st.Children.Add(new TextBlock
+            {
+                Text = valText,
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = rel is null ? AppDialogs.DangerBrush : AppDialogs.AccentHoverBrush,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            chip.Child = st;
+            chip.MouseLeftButtonDown += (_, _) =>
+            {
+                _fretboard.ReversePickedRelFrets[idx] = _fretboard.ReversePickedRelFrets[idx] is null ? 0 : null;
+                if (_fretboard.ReversePickedRelFrets[idx] == 0)
+                    _audio.PlayNote(_fretboard.Tuning.OpenMidi[idx] + _fretboard.Capo);
+                _fretboard.Refresh();
+                RefreshReverseChordFinder(autoAudition: false);
+            };
+            _reverseStringStripWrap.Children.Add(chip);
+        }
+
+        // 2. Identify chord candidates
+        var preferFlats = MusicTheoryCatalog.PreferFlatsForTonic(_fretboard.TonicPitch);
+        _reverseMatches = ChordVoicingEngine.IdentifyChordFromFrets(
+            _fretboard.ReversePickedRelFrets,
+            _fretboard.Tuning,
+            _fretboard.Capo,
+            preferFlats,
+            maxResults: 6);
+        _selectedReverseMatchIdx = Math.Clamp(_selectedReverseMatchIdx, 0, Math.Max(0, _reverseMatches.Count - 1));
+
+        _reverseCandidatesPanel.Children.Clear();
+        if (_reverseMatches.Count == 0)
+        {
+            _reverseCandidatesPanel.Children.Add(new Border
+            {
+                Background = SoftSurface,
+                BorderBrush = CardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 10, 10, 10),
+                Child = new TextBlock
+                {
+                    Text = "请至少点亮 2 个不同音名的琴弦，即可实时解算和弦名称与转位结构。",
+                    FontSize = 11.5,
+                    Foreground = AppDialogs.MutedBrush,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+            _chordAnatomyTitle.Text = "待点弦";
+            _chordAnatomySub.Text = "至少点选 2 个不同音";
+            _chordDiagramView.Shape = null;
+            _chordDecodeGrid.Children.Clear();
+            return;
+        }
+
+        for (var i = 0; i < _reverseMatches.Count; i++)
+        {
+            var mIdx = i;
+            var match = _reverseMatches[i];
+            var isSel = mIdx == _selectedReverseMatchIdx;
+            var card = new Border
+            {
+                Background = isSel ? AppDialogs.AccentLightBrush : Brushes.White,
+                BorderBrush = isSel ? AppDialogs.AccentBrush : CardBorder,
+                BorderThickness = new Thickness(isSel ? 1.6 : 1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 6),
+                Cursor = Cursors.Hand
+            };
+            var dock = new DockPanel();
+            var rightTag = new Border
+            {
+                Background = mIdx == 0 ? AppDialogs.AccentBrush : SoftSurface,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = mIdx == 0 ? "最佳匹配" : (match.FormulaLabel.Contains("省略") ? "省音壳" : "同音异解"),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = mIdx == 0 ? Brushes.White : AppDialogs.MutedBrush
+                }
+            };
+            DockPanel.SetDock(rightTag, Dock.Right);
+            dock.Children.Add(rightTag);
+
+            var info = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = match.Symbol,
+                FontSize = 14.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = isSel ? AppDialogs.AccentHoverBrush : AppDialogs.TitleBrush
+            });
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = $"  ·  {match.FormulaLabel}",
+                FontSize = 11,
+                Foreground = AppDialogs.BodyBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            info.Children.Add(titleRow);
+            info.Children.Add(new TextBlock
+            {
+                Text = match.Explanation,
+                FontSize = 10.5,
+                Foreground = AppDialogs.MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            dock.Children.Add(info);
+            card.Child = dock;
+
+            card.MouseLeftButtonDown += (_, _) =>
+            {
+                _selectedReverseMatchIdx = mIdx;
+                RefreshReverseChordFinder(autoAudition: true);
+            };
+            _reverseCandidatesPanel.Children.Add(card);
+        }
+
+        var activeMatch = _reverseMatches[_selectedReverseMatchIdx];
+        _activeChordSymbol = activeMatch.Symbol;
+        _chordAnatomyTitle.Text = activeMatch.Symbol;
+        _chordAnatomySub.Text = $"{activeMatch.FormulaLabel} · 逆向点弦识别";
+        _chordDiagramView.Shape = PrepareDiagramShape(activeMatch.BuiltShape);
+        BuildChordDecodeTable(activeMatch.BuiltShape);
+        RebuildChordFunctionAndVariations();
+        UpdateSummaryAndLegend();
+
+        if (autoAudition)
+            PlayActiveChord(arpeggio: false);
+    }
+
+    private ChordShape? GetCurrentActiveChordShape()
+    {
+        if (_reverseFinderMode && _reverseMatches.Count > 0)
+            return _reverseMatches[Math.Clamp(_selectedReverseMatchIdx, 0, _reverseMatches.Count - 1)].BuiltShape;
+
+        return _chordVoicings.Count > 0
+            ? _chordVoicings[Math.Clamp(_chordCandidateIdx, 0, _chordVoicings.Count - 1)].Shape
+            : ChordCatalog.ByName(_activeChordSymbol);
+    }
+
     private void SelectChordBySymbol(string chordSymbol, bool syncToFretboard, bool autoAudition)
     {
         var normalized = ChordCatalog.NormalizeChordName(chordSymbol);
         if (string.IsNullOrWhiteSpace(normalized)) return;
+
+        if (_reverseFinderMode)
+            SetReverseFinderMode(false);
 
         _activeChordSymbol = normalized;
         _chordCustomSearchBox.Text = normalized;
@@ -2819,7 +3280,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _selectedChordQuality = parsed.CanonicalQuality;
         }
 
-        _chordVoicings = MusicTheoryCatalog.GetCagedChordVoicings(normalized);
+        _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(normalized, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+        if (_chordVoicings.Count == 0 && _activeVoicingLens != VoicingLensKind.AllPositions)
+        {
+            _activeVoicingLens = VoicingLensKind.AllPositions;
+            RebuildVoicingLensBar();
+            _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(normalized, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+        }
         _chordCandidateIdx = 0;
         RefreshChordAnatomyDisplay(syncToFretboard);
         if (autoAudition)
@@ -2903,9 +3370,16 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _chordGalleryWrap.Children.Clear();
 
         var hasCaged = _chordVoicings.Any(v => v.CagedLetter is not null);
-        _chordGalleryHeader.Text = hasCaged
-            ? $"「{_activeChordSymbol}」CAGED 全指板把位手型（共 {_chordVoicings.Count} 个把位 · 点哪张手型卡，上方指板亮哪块）"
-            : $"「{_activeChordSymbol}」可用指法把位一览（共 {_chordVoicings.Count} 个把位 · 点击切换并在指板高亮）";
+        _chordGalleryHeader.Text = _activeVoicingLens switch
+        {
+            VoicingLensKind.Triads123 => $"「{_activeChordSymbol}」1-2-3 高音三弦组紧排三和弦（原位 / 第一转位 / 第二转位 · 共 {_chordVoicings.Count} 个把位）",
+            VoicingLensKind.Triads234 => $"「{_activeChordSymbol}」2-3-4 中音三弦组紧排三和弦（原位 / 第一转位 / 第二转位 · 共 {_chordVoicings.Count} 个把位）",
+            VoicingLensKind.Triads345 => $"「{_activeChordSymbol}」3-4-5 中低三弦组紧排三和弦（原位 / 第一转位 / 第二转位 · 共 {_chordVoicings.Count} 个把位）",
+            VoicingLensKind.ShellVoicings => $"「{_activeChordSymbol}」R-3-7 壳和弦极简透明把位（省去五音突显声部走向 · 共 {_chordVoicings.Count} 个把位）",
+            _ => hasCaged
+                ? $"「{_activeChordSymbol}」CAGED 全指板把位手型（共 {_chordVoicings.Count} 个把位 · 点哪张手型卡，上方指板亮哪块）"
+                : $"「{_activeChordSymbol}」{_fretboard.Tuning.Name} 可用指法把位一览（共 {_chordVoicings.Count} 个把位 · 点击切换并在指板高亮）"
+        };
 
         for (var i = 0; i < _chordVoicings.Count; i++)
         {
@@ -3025,9 +3499,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private void PinActiveChordToLibraryCustomChords()
     {
         var lib = _getLibrary?.Invoke();
-        var shape = _chordVoicings.Count > 0
-            ? _chordVoicings[Math.Clamp(_chordCandidateIdx, 0, _chordVoicings.Count - 1)].Shape
-            : ChordCatalog.ByName(_activeChordSymbol);
+        var shape = GetCurrentActiveChordShape();
         if (lib is null || shape is null) return;
 
         var tonicName = MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, MusicTheoryCatalog.PreferFlatsForTonic(_fretboard.TonicPitch));
@@ -3201,13 +3673,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     private void PlayActiveChord(bool arpeggio)
     {
-        var shape = _chordVoicings.Count > 0
-            ? _chordVoicings[Math.Clamp(_chordCandidateIdx, 0, _chordVoicings.Count - 1)].Shape
-            : ChordCatalog.ByName(_activeChordSymbol);
+        var shape = GetCurrentActiveChordShape();
         if (shape is null) return;
         var notes = MusicTheoryCatalog.GetChordMidiNotes(shape, _fretboard.Tuning, _fretboard.Capo);
         _audio.PlayChord(notes, arpeggio);
-        _fretboard.FlashChordShape(shape, arpeggio);
+        if (!_reverseFinderMode)
+            _fretboard.FlashChordShape(shape, arpeggio);
     }
 
     // ─── Progression & Beat LED Logic ─────────────────────────────────────────────────
@@ -3694,6 +4165,422 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _progSuggestionCard.Visibility = Visibility.Visible;
     }
 
+    private void ShowVoiceLeadingCoach()
+    {
+        var rawChords = _progressionSteps.Select(s => s.ChordName).ToList();
+        _progSuggestionList.Children.Clear();
+
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var closeBtn = CreatePillButton("收起", isPrimary: false);
+        closeBtn.Padding = new Thickness(8, 2, 8, 2);
+        closeBtn.Click += (_, _) => _progSuggestionCard.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+        hdr.Children.Add(new TextBlock
+        {
+            Text = "🔗 同把位最小位移连接（Voice Leading）· 告别全指板大跳换和弦",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.AccentHoverBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _progSuggestionList.Children.Add(hdr);
+
+        if (rawChords.Count == 0)
+        {
+            _progSuggestionList.Children.Add(new TextBlock
+            {
+                Text = "当前进行为空，请先选择预设或添加几个和弦小节。",
+                FontSize = 12,
+                Foreground = AppDialogs.MutedBrush
+            });
+            _progSuggestionCard.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var steps = MusicTheoryCatalog.ComputeVoiceLedProgression(
+            rawChords,
+            _fretboard.Tuning,
+            _fretboard.Capo,
+            _voiceLeadAnchorFret,
+            _voiceLeadLens);
+
+        // Lens & Anchor Zone selector strip + Play Sequence button
+        var ctrlWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+        (VoicingLensKind Lens, string Label)[] lenses =
+        [
+            (VoicingLensKind.Triads234, "2-3-4弦三和弦"),
+            (VoicingLensKind.Triads123, "1-2-3弦三和弦"),
+            (VoicingLensKind.Triads345, "3-4-5弦三和弦"),
+            (VoicingLensKind.ShellVoicings, "R-3-7 壳和弦")
+        ];
+        foreach (var (ln, lb) in lenses)
+        {
+            var targetLn = ln;
+            var pill = CreatePillButton(lb, isPrimary: false);
+            pill.FontSize = 11;
+            pill.Padding = new Thickness(8, 2, 8, 2);
+            pill.Margin = new Thickness(0, 2, 5, 2);
+            StyleTogglePill(pill, _voiceLeadLens == targetLn);
+            pill.Click += (_, _) =>
+            {
+                _voiceLeadLens = targetLn;
+                ShowVoiceLeadingCoach();
+            };
+            ctrlWrap.Children.Add(pill);
+        }
+
+        (int Fret, string ZoneLabel)[] zones = [(2, "低把位 ~2品"), (5, "黄金区 ~5品"), (8, "高把位 ~8品")];
+        foreach (var (fr, zlb) in zones)
+        {
+            var targetFr = fr;
+            var zPill = CreatePillButton(zlb, isPrimary: false);
+            zPill.FontSize = 11;
+            zPill.Padding = new Thickness(8, 2, 8, 2);
+            zPill.Margin = new Thickness(4, 2, 2, 2);
+            StyleTogglePill(zPill, _voiceLeadAnchorFret == targetFr);
+            zPill.Click += (_, _) =>
+            {
+                _voiceLeadAnchorFret = targetFr;
+                ShowVoiceLeadingCoach();
+            };
+            ctrlWrap.Children.Add(zPill);
+        }
+
+        if (steps.Count > 0)
+        {
+            var playFirstBtn = CreatePillButton("▶ 试听首把位", isPrimary: true);
+            playFirstBtn.FontSize = 11;
+            playFirstBtn.Padding = new Thickness(9, 2.5, 9, 2.5);
+            playFirstBtn.Margin = new Thickness(8, 2, 0, 2);
+            playFirstBtn.Click += (_, _) =>
+            {
+                var first = steps[0].Voicing.Shape;
+                _fretboard.JamTargetColorMode = false;
+                _fretboard.HighlightedChord = first;
+                UpdateSummaryAndLegend();
+                _fretboard.Refresh();
+                _audio.PlayChord(MusicTheoryCatalog.GetChordMidiNotes(first, _fretboard.Tuning, _fretboard.Capo), _progArpeggio);
+                _fretboard.FlashChordShape(first, _progArpeggio);
+            };
+            ctrlWrap.Children.Add(playFirstBtn);
+        }
+
+        _progSuggestionList.Children.Add(ctrlWrap);
+
+        var cardsWrap = new WrapPanel();
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            var card = new Border
+            {
+                Width = 114,
+                Background = Brushes.White,
+                BorderBrush = CardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(6, 6, 6, 6),
+                Margin = new Thickness(0, 0, 8, 6),
+                Cursor = Cursors.Hand,
+                ToolTip = $"点击在指板高亮并试听 {step.ChordName}（{step.Voicing.Shape.Label}）"
+            };
+            var st = new StackPanel();
+            var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+            var shiftTxt = new TextBlock
+            {
+                Text = i == 0 ? step.Voicing.PositionHint : $"Δ{step.FretShiftFromPrev:0.#}品",
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = step.FretShiftFromPrev <= 1.5 ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(shiftTxt, Dock.Right);
+            topDock.Children.Add(shiftTxt);
+            topDock.Children.Add(new TextBlock
+            {
+                Text = step.ChordName,
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = AppDialogs.TitleBrush
+            });
+            st.Children.Add(topDock);
+
+            st.Children.Add(new TextBlock
+            {
+                Text = step.Voicing.BadgeText,
+                FontSize = 10,
+                Foreground = AppDialogs.AccentHoverBrush,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+
+            var mini = new ChordDiagramView
+            {
+                Width = 86,
+                Height = 96,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Shape = step.Voicing.Shape,
+                IsHitTestVisible = false
+            };
+            st.Children.Add(mini);
+            card.Child = st;
+
+            card.MouseLeftButtonDown += (_, _) =>
+            {
+                var sh = step.Voicing.Shape;
+                _fretboard.JamTargetColorMode = false;
+                _fretboard.HighlightedChord = sh;
+                UpdateSummaryAndLegend();
+                _fretboard.Refresh();
+                _audio.PlayChord(MusicTheoryCatalog.GetChordMidiNotes(sh, _fretboard.Tuning, _fretboard.Capo), _progArpeggio);
+                _fretboard.FlashChordShape(sh, _progArpeggio);
+                _setStatus?.Invoke($"同把位声部连接：{step.ChordName} · {sh.Label}");
+            };
+            cardsWrap.Children.Add(card);
+        }
+        _progSuggestionList.Children.Add(cardsWrap);
+        _progSuggestionCard.Visibility = Visibility.Visible;
+    }
+
+    private void ShowGrooveWorkshop()
+    {
+        StopProgressionPlayback();
+        StopGroovePreviewPlayback();
+        _progSuggestionList.Children.Clear();
+
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var closeBtn = CreatePillButton("收起", isPrimary: false);
+        closeBtn.Padding = new Thickness(8, 2, 8, 2);
+        closeBtn.Click += (_, _) =>
+        {
+            StopGroovePreviewPlayback();
+            _progSuggestionCard.Visibility = Visibility.Collapsed;
+        };
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+        hdr.Children.Add(new TextBlock
+        {
+            Text = "🥁 右手伴奏律动工坊 · 将当前和弦走向自动编配为指弹分解 / 扫弦打板六线谱",
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.AccentHoverBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _progSuggestionList.Children.Add(hdr);
+
+        // Category Filter Row
+        var catWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
+        (GrooveCategory? Cat, string Label)[] cats =
+        [
+            (null, "全部 16 套织体"),
+            (GrooveCategory.Fingerstyle, "分解指弹 (6)"),
+            (GrooveCategory.Strumming, "扫弦与打板 (6)"),
+            (GrooveCategory.GrooveAndBossa, "R&B / Bossa 切分 (4)")
+        ];
+        foreach (var (cat, lb) in cats)
+        {
+            var targetCat = cat;
+            var btn = CreatePillButton(lb, isPrimary: false);
+            btn.FontSize = 11;
+            btn.Padding = new Thickness(9, 2.5, 9, 2.5);
+            btn.Margin = new Thickness(0, 2, 5, 2);
+            StyleTogglePill(btn, _grooveCategoryFilter == targetCat);
+            btn.Click += (_, _) =>
+            {
+                _grooveCategoryFilter = targetCat;
+                ShowGrooveWorkshop();
+            };
+            catWrap.Children.Add(btn);
+        }
+        _progSuggestionList.Children.Add(catWrap);
+
+        // Preset Pills Row
+        var presetsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var filtered = GroovePatternCatalog.Presets
+            .Where(p => _grooveCategoryFilter is null || p.Category == _grooveCategoryFilter)
+            .ToList();
+        if (!filtered.Any(p => p.Id == _selectedGrooveId) && filtered.Count > 0)
+            _selectedGrooveId = filtered[0].Id;
+
+        foreach (var preset in filtered)
+        {
+            var p = preset;
+            var chip = CreatePillButton(p.Name, isPrimary: false, toolTip: $"{p.FormulaBadge}\n{p.CoachingTip}");
+            chip.FontSize = 11;
+            chip.Padding = new Thickness(9, 3, 9, 3);
+            chip.Margin = new Thickness(0, 2, 5, 4);
+            StyleTogglePill(chip, string.Equals(p.Id, _selectedGrooveId, StringComparison.OrdinalIgnoreCase));
+            chip.Click += (_, _) =>
+            {
+                _selectedGrooveId = p.Id;
+                ShowGrooveWorkshop();
+            };
+            presetsWrap.Children.Add(chip);
+        }
+        _progSuggestionList.Children.Add(presetsWrap);
+
+        var activePreset = GroovePatternCatalog.GetById(_selectedGrooveId);
+        var generatedSec = GroovePatternCatalog.GenerateTabSection(
+            activePreset,
+            _progressionSteps,
+            _fretboard.Tuning,
+            _fretboard.Capo,
+            TabSectionKind.Intro);
+
+        // Formula + Audition + 1-Click Insert Bar
+        var actionBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var rightBtns = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        _groovePlayBtn = CreatePillButton("▶ 试听律动伴奏", isPrimary: true);
+        _groovePlayBtn.Margin = new Thickness(0, 2, 6, 2);
+        _groovePlayBtn.Click += (_, _) => ToggleGroovePreviewPlayback(generatedSec, activePreset);
+        rightBtns.Children.Add(_groovePlayBtn);
+
+        (TabSectionKind Kind, string BtnLabel)[] targets =
+        [
+            (TabSectionKind.Intro, "📥 插入曲谱：前奏"),
+            (TabSectionKind.Interlude, "📥 插入：间奏"),
+            (TabSectionKind.Outro, "📥 插入：尾奏")
+        ];
+        foreach (var (k, blb) in targets)
+        {
+            var targetKind = k;
+            var insBtn = CreatePillButton(blb, isPrimary: false, toolTip: "一键将当前编配好的伴奏六线谱插入正在编辑的主曲谱（支持随时在六线谱编辑器微调或打印导出）");
+            insBtn.FontSize = 11;
+            insBtn.Margin = new Thickness(0, 2, 5, 2);
+            insBtn.Click += (_, _) => InsertGrooveIntoCurrentSong(activePreset, targetKind);
+            rightBtns.Children.Add(insBtn);
+        }
+        DockPanel.SetDock(rightBtns, Dock.Right);
+        actionBar.Children.Add(rightBtns);
+
+        var metaStack = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        metaStack.Children.Add(new TextBlock
+        {
+            Text = $"律动口诀：{activePreset.FormulaBadge}   （拍号 {activePreset.TimeSignature} · 建议 {activePreset.SuggestedBpm} BPM）",
+            FontSize = 12,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush
+        });
+        metaStack.Children.Add(new TextBlock
+        {
+            Text = activePreset.CoachingTip,
+            FontSize = 11,
+            Foreground = AppDialogs.MutedBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+        actionBar.Children.Add(metaStack);
+        _progSuggestionList.Children.Add(actionBar);
+
+        // Live Vector TAB Preview Surface
+        _grooveTabSurface = new ScaleDrillStageView.DrillTabSurface();
+        _grooveTabSurface.SetSection(generatedSec, new TabPlayheadState());
+        var tabBox = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(8, 6, 8, 6),
+            MaxHeight = 250,
+            Child = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _grooveTabSurface
+            }
+        };
+        _progSuggestionList.Children.Add(tabBox);
+        _progSuggestionCard.Visibility = Visibility.Visible;
+    }
+
+    private void ToggleGroovePreviewPlayback(TabSection section, GroovePatternPreset preset)
+    {
+        if (_groovePlaying)
+        {
+            StopGroovePreviewPlayback();
+            return;
+        }
+
+        _groovePlaySteps = TabPainter.BuildPlaybackSteps(section, _fretboard.Tuning, _fretboard.Capo);
+        if (_groovePlaySteps.Count == 0) return;
+
+        _groovePlaying = true;
+        _groovePlayIdx = 0;
+        if (_groovePlayBtn is not null) _groovePlayBtn.Content = "■ 停止试听";
+        TriggerCurrentGrooveStep(preset);
+    }
+
+    private void TriggerCurrentGrooveStep(GroovePatternPreset preset)
+    {
+        if (!_groovePlaying || _groovePlaySteps.Count == 0)
+        {
+            StopGroovePreviewPlayback();
+            return;
+        }
+
+        if (_groovePlayIdx >= _groovePlaySteps.Count)
+        {
+            if (_progLoop)
+                _groovePlayIdx = 0;
+            else
+            {
+                StopGroovePreviewPlayback();
+                return;
+            }
+        }
+
+        var step = _groovePlaySteps[_groovePlayIdx++];
+        _grooveTabSurface?.SetPlayhead(new TabPlayheadState(step.BarIndex, step.Column));
+
+        var bpm = Math.Clamp(_progBpm, 45, 190);
+        var colsPerBeat = preset.ColumnsPerBar >= 16 ? 4.0 : 2.0;
+        var colMs = 60000.0 / bpm / colsPerBeat;
+        var stepMs = Math.Clamp((int)Math.Round(step.StepColumns * colMs), 95, 2200);
+
+        _audio.PlayTabStep(step, Math.Min(stepMs + 160, 1400));
+        _groovePlayTimer.Interval = TimeSpan.FromMilliseconds(stepMs);
+        _groovePlayTimer.Start();
+    }
+
+    private void OnGroovePlayTick(object? sender, EventArgs e)
+    {
+        _groovePlayTimer.Stop();
+        TriggerCurrentGrooveStep(GroovePatternCatalog.GetById(_selectedGrooveId));
+    }
+
+    private void StopGroovePreviewPlayback()
+    {
+        _groovePlaying = false;
+        _groovePlayTimer.Stop();
+        if (_groovePlayBtn is not null) _groovePlayBtn.Content = "▶ 试听律动伴奏";
+        _grooveTabSurface?.SetPlayhead(new TabPlayheadState());
+    }
+
+    private void InsertGrooveIntoCurrentSong(GroovePatternPreset preset, TabSectionKind kind)
+    {
+        var song = _getCurrentSong?.Invoke();
+        if (song is null)
+        {
+            _setStatus?.Invoke("当前未打开曲谱，请先在左侧选择或新建一首曲谱。");
+            return;
+        }
+
+        var sec = GroovePatternCatalog.GenerateTabSection(preset, _progressionSteps, _fretboard.Tuning, _fretboard.Capo, kind);
+        sec.InsertAfterLineIndex = kind switch
+        {
+            TabSectionKind.Intro => -1,
+            TabSectionKind.Outro => Math.Max(-1, song.Lines.Count - 1),
+            _ => song.Lines.Count > 0 ? Math.Min(3, song.Lines.Count - 1) : -1
+        };
+
+        song.TabSections.Add(sec);
+        song.ShowTabSections = true;
+        song.UpdatedAt = DateTime.Now;
+        _onSongMutated?.Invoke();
+        _onLibraryMutated?.Invoke();
+        _setStatus?.Invoke($"✓ 已将伴奏六线谱「{sec.Title}」（共 {sec.Bars.Count} 小节）插入《{song.Title}》，切回「编辑制谱」即可查看、微调或打印！");
+    }
+
     // ─── Personal Theory Notebook Logic (Auto-Save + Starter Templates) ───────────────
 
     private void CreateTheoryNoteFromCurrentFretboard()
@@ -4112,8 +4999,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
         _progBeatTimer.Stop();
+        _groovePlayTimer.Stop();
         _noteAutoSaveTimer.Stop();
         _drillStage?.Dispose();
+        _earStage?.Dispose();
         _fretboard.StopAnimations();
         _audio.Dispose();
     }

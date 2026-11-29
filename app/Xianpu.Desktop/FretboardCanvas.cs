@@ -106,14 +106,18 @@ public sealed class FretboardCanvas : FrameworkElement
     public int ActiveThreeNpsPosition { get; set; } = 0;   // 0 = ALL, 1..7 = Pos 1..7
     public bool ShowCapsules { get; set; } = false;
     public ChordShape? HighlightedChord { get; set; }
+    public bool ReversePickMode { get; set; }
+    public int?[] ReversePickedRelFrets { get; } = [null, 3, 2, 0, 1, 0];
     public bool JamTargetColorMode { get; set; }
     public string? JamActiveChordName { get; set; }
     public (int StringIdx, int Fret, bool IsAccent)? DrillCurrentSpot { get; set; }
+    public (int StringIdx, int Fret)? DrillCurrentSecondarySpot { get; set; }
     public (int StringIdx, int Fret)? DrillNextSpot { get; set; }
 
     public event Action<int, int, int>? FretClicked;          // (stringIndex 0..5, fret 0..17, midiNote)
     public event Action<string>? CagedBadgeClicked;           // ("C" | "A" | "G" | "E" | "D")
     public event Action<int>? ThreeNpsBadgeClicked;           // (1..7)
+    public event Action? ReversePickedChanged;
 
     public FretboardCanvas()
     {
@@ -160,15 +164,24 @@ public sealed class FretboardCanvas : FrameworkElement
         _seqAnimQueue.Clear();
         _seqAnimIndex = 0;
         DrillCurrentSpot = null;
+        DrillCurrentSecondarySpot = null;
         DrillNextSpot = null;
     }
 
-    public void SetDrillLookahead((int StringIdx, int Fret, bool IsAccent)? current, (int StringIdx, int Fret)? next)
+    public void SetDrillLookahead(
+        (int StringIdx, int Fret, bool IsAccent)? current,
+        (int StringIdx, int Fret)? next,
+        (int StringIdx, int Fret)? secondaryCurrent = null)
     {
         DrillCurrentSpot = current;
+        DrillCurrentSecondarySpot = secondaryCurrent;
         DrillNextSpot = next;
         if (current is { } cur)
+        {
             AddRipple(cur.StringIdx, cur.Fret, cur.IsAccent ? 460 : 300);
+            if (secondaryCurrent is { } sec)
+                AddRipple(sec.StringIdx, sec.Fret, cur.IsAccent ? 460 : 300);
+        }
         else
             InvalidateVisual();
     }
@@ -549,14 +562,24 @@ public sealed class FretboardCanvas : FrameworkElement
         {
             var openName = MusicTheoryCatalog.NoteName(Tuning.OpenMidi[s], preferFlats);
             var badgeRect = new Rect(6, _stringY[s] - 10, 36, 20);
+            var isMutedInReverse = ReversePickMode && ReversePickedRelFrets[s] is null;
+            var isOpenInReverse = ReversePickMode && ReversePickedRelFrets[s] == 0;
             dc.DrawRoundedRectangle(
-                new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                new Pen(new SolidColorBrush(Color.FromRgb(226, 232, 240)), 0.9),
+                isMutedInReverse
+                    ? new SolidColorBrush(Color.FromRgb(254, 226, 226))
+                    : (isOpenInReverse ? new SolidColorBrush(Color.FromRgb(220, 252, 231)) : new SolidColorBrush(Color.FromRgb(241, 245, 249))),
+                new Pen(
+                    isMutedInReverse
+                        ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
+                        : (isOpenInReverse ? new SolidColorBrush(Color.FromRgb(34, 197, 94)) : new SolidColorBrush(Color.FromRgb(226, 232, 240))),
+                    ReversePickMode ? 1.2 : 0.9),
                 badgeRect,
                 6,
                 6);
-            var numFt = CreateText($"{6 - s}", 9.5, MonoTypeface, AppDialogs.MutedBrush);
-            var noteFt = CreateText(openName, 10.5, DotTypeface, AppDialogs.TitleBrush);
+            var numFt = CreateText(isMutedInReverse ? "×" : $"{6 - s}", 9.5, MonoTypeface,
+                isMutedInReverse ? new SolidColorBrush(Color.FromRgb(185, 28, 28)) : AppDialogs.MutedBrush);
+            var noteFt = CreateText(openName, 10.5, DotTypeface,
+                isMutedInReverse ? AppDialogs.MutedBrush : AppDialogs.TitleBrush);
             dc.DrawText(numFt, new Point(badgeRect.Left + 5, _stringY[s] - numFt.Height / 2));
             dc.DrawText(noteFt, new Point(badgeRect.Right - noteFt.Width - 5, _stringY[s] - noteFt.Height / 2));
         }
@@ -633,7 +656,19 @@ public sealed class FretboardCanvas : FrameworkElement
         var triadSet = new HashSet<int>(Scale.TriadIntervals.Select(iv => (TonicPitch + iv) % 12));
 
         var highlightedFretSet = new HashSet<(int Str, int Fret)>();
-        if (HighlightedChord is not null)
+        if (ReversePickMode)
+        {
+            for (var s = 0; s < 6; s++)
+            {
+                if (ReversePickedRelFrets[s] is { } relFret)
+                {
+                    var absFret = Capo + relFret;
+                    if (absFret >= Capo && absFret <= TotalFrets)
+                        highlightedFretSet.Add((s, absFret));
+                }
+            }
+        }
+        else if (HighlightedChord is not null)
         {
             for (var s = 0; s < 6; s++)
             {
@@ -699,6 +734,7 @@ public sealed class FretboardCanvas : FrameworkElement
                 var pc = ((midi % 12) + 12) % 12;
                 var isChordSpot = highlightedFretSet.Contains((s, f));
                 var isDrillSpot = (DrillCurrentSpot is { } dcs && dcs.StringIdx == s && dcs.Fret == f) ||
+                                  (DrillCurrentSecondarySpot is { } dsec && dsec.StringIdx == s && dsec.Fret == f) ||
                                   (DrillNextSpot is { } dns && dns.StringIdx == s && dns.Fret == f);
                 var inScale = scaleSet.Contains(pc);
                 var ripple = _activeRipples.FirstOrDefault(r => r.StringIdx == s && r.Fret == f && r.ExpireAt > nowUtc);
@@ -899,6 +935,20 @@ public sealed class FretboardCanvas : FrameworkElement
                     new Point(cx1, cy1),
                     15.0,
                     15.0);
+            }
+
+            if (DrillCurrentSecondarySpot is { } secSpot && secSpot.Fret >= Capo && secSpot.Fret <= TotalFrets)
+            {
+                var sx2 = GetFretCenterX(secSpot.Fret);
+                var sy2 = _stringY[secSpot.StringIdx];
+                var dyadPen = new Pen(new SolidColorBrush(Color.FromArgb(195, 245, 158, 11)), 2.4);
+                dc.DrawLine(dyadPen, new Point(cx1, cy1), new Point(sx2, sy2));
+                dc.DrawEllipse(
+                    new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
+                    new Pen(curSpot.IsAccent ? new SolidColorBrush(Color.FromRgb(245, 158, 11)) : Brushes.White, 2.8),
+                    new Point(sx2, sy2),
+                    15.5,
+                    15.5);
             }
         }
 
@@ -1184,6 +1234,34 @@ public sealed class FretboardCanvas : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         var pos = e.GetPosition(this);
 
+        if (ReversePickMode && pos.X is >= 4 and <= 46 && pos.Y >= _boardTop - 12 && pos.Y <= _boardTop + _boardHeight + 12)
+        {
+            var bestS = -1;
+            var bestD = double.MaxValue;
+            for (var s = 0; s < 6; s++)
+            {
+                var d = Math.Abs(pos.Y - _stringY[s]);
+                if (d < bestD) { bestD = d; bestS = s; }
+            }
+            if (bestS >= 0 && bestD <= 16)
+            {
+                if (ReversePickedRelFrets[bestS] is null)
+                {
+                    ReversePickedRelFrets[bestS] = 0;
+                    AddRipple(bestS, Capo, 360);
+                    FretClicked?.Invoke(bestS, Capo, Tuning.OpenMidi[bestS] + Capo);
+                }
+                else
+                {
+                    ReversePickedRelFrets[bestS] = null;
+                    InvalidateVisual();
+                }
+                ReversePickedChanged?.Invoke();
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (HitTestBadge(pos) is { } badgeLetter)
         {
             if (badgeLetter.StartsWith("3NPS:", StringComparison.Ordinal) &&
@@ -1202,6 +1280,24 @@ public sealed class FretboardCanvas : FrameworkElement
         var hit = HitTest(pos);
         if (hit is { } spot && spot.Fret >= Capo)
         {
+            if (ReversePickMode)
+            {
+                var rel = spot.Fret - Capo;
+                if (ReversePickedRelFrets[spot.StringIdx] == rel)
+                {
+                    ReversePickedRelFrets[spot.StringIdx] = null;
+                    InvalidateVisual();
+                }
+                else
+                {
+                    ReversePickedRelFrets[spot.StringIdx] = rel;
+                    TriggerSpotPluck(spot);
+                }
+                ReversePickedChanged?.Invoke();
+                e.Handled = true;
+                return;
+            }
+
             _isDraggingPluck = true;
             _lastDragSpot = spot;
             CaptureMouse();

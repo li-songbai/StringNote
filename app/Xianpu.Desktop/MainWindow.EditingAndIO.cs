@@ -211,6 +211,57 @@ public partial class MainWindow
         SetStatus($"已将全谱和弦从 {fromKey} 调移至 {song.SelectedKey} 调。");
     }
 
+    private void SmartHarmony_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is not { } song) return;
+        CommitFields();
+
+        var result = HarmonyAssistantDialog.Show(this, song);
+        if (result.AppliedCapoPlan && !string.IsNullOrWhiteSpace(result.TargetKey))
+        {
+            var prevSheetKey = !string.IsNullOrWhiteSpace(song.SelectedKey)
+                ? song.SelectedKey
+                : (!string.IsNullOrWhiteSpace(song.OriginalKey) ? song.OriginalKey : "C");
+            var prevCapo = GuitarAudioService.ParseCapoFret(song.Capo);
+
+            // Preserve true concert OriginalKey if it was blank before applying Capo
+            if (string.IsNullOrWhiteSpace(song.OriginalKey) && ChordTranspose.ReadKey(prevSheetKey) is { } parsedPrev)
+            {
+                song.OriginalKey = ChordTranspose.ShiftKey(prevSheetKey, prevCapo);
+                _ = parsedPrev;
+            }
+
+            RecordUndoSnapshotIfChanged();
+            ChordTranspose.TransposeSongKeys(song, prevSheetKey, result.TargetKey);
+            song.Capo = result.CapoText ?? "";
+
+            _initializing = true;
+            OriginalKeyBox.Text = song.OriginalKey;
+            SelectedKeyBox.Text = song.SelectedKey;
+            CapoBox.Text = string.IsNullOrWhiteSpace(song.Capo) ? "不夹" : song.Capo;
+            _initializing = false;
+
+            RefreshQuickChordBar();
+            ScoreSurface.Rebuild();
+            UpdateViewportScale();
+            SaveLibraryQuietly();
+            RefreshLibraryList();
+            UpdateActionStates();
+            ScoreSurface.Focus();
+
+            var capoMsg = string.IsNullOrWhiteSpace(song.Capo) ? "不夹变调夹" : $"变调夹 {song.Capo}";
+            SetStatus($"已应用智能省力方案：选 {song.SelectedKey} 调 · {capoMsg}（实际音高保持不变，可按 Ctrl+Z 撤销）。");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.OpenChordInTheorySymbol))
+        {
+            if (!_vm.IsTheoryMode)
+                _vm.ToggleTheoryModeCommand.Execute(null);
+            TheoryStudio.OpenChordInAnatomy(result.OpenChordInTheorySymbol);
+        }
+    }
+
     private void EditAllLyrics_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;
