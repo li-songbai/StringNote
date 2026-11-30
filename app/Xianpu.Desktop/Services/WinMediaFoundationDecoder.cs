@@ -164,8 +164,10 @@ public static class WinMediaFoundationDecoder
             var maxFrames = (int)Math.Ceiling(sampleRate * Math.Clamp(maxSeconds, 5.0, 60.0));
             var mono = new List<float>(Math.Min(maxFrames, sampleRate * 30));
             var scratch = Array.Empty<byte>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var emptySampleSpins = 0;
 
-            while (mono.Count < maxFrames)
+            while (mono.Count < maxFrames && sw.ElapsedMilliseconds < 8000 && emptySampleSpins < 64)
             {
                 hr = reader.ReadSample(
                     audioStreamIndex,
@@ -184,9 +186,33 @@ public static class WinMediaFoundationDecoder
                     break;
                 }
 
-                if (sample is null)
-                    continue;
+                // MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED = 0x20: refresh format parameters if decoder renegotiated
+                if ((streamFlags & 0x20) != 0)
+                {
+                    SafeRelease(actualType);
+                    if (reader.GetCurrentMediaType(audioStreamIndex, out actualType) == 0 && actualType is not null)
+                    {
+                        _ = actualType.GetUINT32(ref keyCh, out channels);
+                        _ = actualType.GetUINT32(ref keySr, out sr);
+                        _ = actualType.GetUINT32(ref keyBits, out bits);
+                        _ = actualType.GetGUID(ref keySub, out actualSub);
+                        if (channels > 0 && sr >= 8000 && (bits == 16 || bits == 24 || bits == 32))
+                        {
+                            sampleRate = (int)sr;
+                            isFloat = actualSub == MfAudioFormatFloat && bits == 32;
+                            bytesPerSample = (int)(bits / 8);
+                            frameStride = (int)channels * bytesPerSample;
+                        }
+                    }
+                }
 
+                if (sample is null)
+                {
+                    emptySampleSpins++;
+                    continue;
+                }
+
+                emptySampleSpins = 0;
                 IMFMediaBuffer? buffer = null;
                 try
                 {
