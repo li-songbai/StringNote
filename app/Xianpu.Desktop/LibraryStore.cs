@@ -38,11 +38,15 @@ public sealed class LibraryStore
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private readonly string? _overrideDataDirectory;
     private AppSettings _settings;
     private DateTime _lastAutoBackupUtc = DateTime.MinValue;
 
-    public LibraryStore()
+    public LibraryStore(string? overrideDataDirectory = null)
     {
+        _overrideDataDirectory = string.IsNullOrWhiteSpace(overrideDataDirectory)
+            ? null
+            : Path.GetFullPath(overrideDataDirectory.Trim());
         _settings = LoadSettings();
         MediaAssets = new MediaAssetStore(() => DataDirectory, () => LibraryPath);
     }
@@ -59,7 +63,7 @@ public sealed class LibraryStore
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XIANPU_DATA_DIR"));
 
     public bool IsUsingCustomDataDirectory =>
-        !IsDataDirOverriddenByEnv && !string.IsNullOrWhiteSpace(_settings.CustomDataDirectory);
+        _overrideDataDirectory is null && !IsDataDirOverriddenByEnv && !string.IsNullOrWhiteSpace(_settings.CustomDataDirectory);
 
     public int MaxRollingBackups =>
         Math.Clamp(_settings.MaxRollingBackups <= 0 ? DefaultMaxRollingBackups : _settings.MaxRollingBackups, 1, 20);
@@ -68,6 +72,9 @@ public sealed class LibraryStore
     {
         get
         {
+            if (!string.IsNullOrWhiteSpace(_overrideDataDirectory))
+                return _overrideDataDirectory;
+
             var overrideDirectory = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
             if (!string.IsNullOrWhiteSpace(overrideDirectory))
                 return overrideDirectory.Trim();

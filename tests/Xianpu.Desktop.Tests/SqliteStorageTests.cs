@@ -19,11 +19,9 @@ public sealed class SqliteStorageTests
     public void LegacyJsonLibrary_AutoMigratesToSqlite_WithPreMigrationBackupAndFullFidelity()
     {
         var tempDir = CreateIsolatedDir();
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
 
             // Write a realistic legacy library.json before stringnote.db exists
             var legacy = new LibraryData
@@ -91,7 +89,6 @@ public sealed class SqliteStorageTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
@@ -100,11 +97,9 @@ public sealed class SqliteStorageTests
     public void IncrementalSongUpsertDelete_EarStatsAndFtsSearch_WorkCorrectly()
     {
         var tempDir = CreateIsolatedDir();
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
 
             var song1 = new SongModel
             {
@@ -166,7 +161,6 @@ public sealed class SqliteStorageTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
@@ -176,11 +170,9 @@ public sealed class SqliteStorageTests
     {
         var tempDir = CreateIsolatedDir();
         var externalDir = CreateIsolatedDir();
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
             store.Save(new LibraryData());
 
             var wavBytes = GuitarAudioService.SynthesizeMixedNotes([(48, 0, 500), (52, 0, 500), (55, 0, 500)]);
@@ -237,7 +229,6 @@ public sealed class SqliteStorageTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
             try { if (Directory.Exists(externalDir)) Directory.Delete(externalDir, recursive: true); } catch { }
         }
@@ -247,11 +238,9 @@ public sealed class SqliteStorageTests
     public void SqliteOnlineSnapshotBackup_ExportsAndRestoresCleanly()
     {
         var tempDir = CreateIsolatedDir();
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
             store.Save(new LibraryData { Songs = [new SongModel { Title = "快照测试曲", SelectedKey = "D" }] });
 
             var exportDb = Path.Combine(tempDir, "exported-snapshot.db");
@@ -270,7 +259,6 @@ public sealed class SqliteStorageTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
