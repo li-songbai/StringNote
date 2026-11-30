@@ -24,24 +24,24 @@ internal static class SettingsDialog
         Action<LibraryData, string> applyLoadedLibrary)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(580, Math.Min(700, workArea.Width * 0.84));
-        var winHeight = Math.Max(480, Math.Min(620, workArea.Height * 0.86));
+        var winWidth = Math.Max(600, Math.Min(720, workArea.Width * 0.85));
+        var winHeight = Math.Max(520, Math.Min(680, workArea.Height * 0.88));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
             "设置与曲库备份",
-            "自定义曲库数据存放路径（支持网盘同步目录），管理自动历史快照与整库备份恢复",
+            "自定义曲库数据存放路径（支持网盘同步目录），管理 SQLite 数据库、托管音频资源与历史快照",
             winWidth,
             winHeight,
             resizable: true,
             out var root,
             badgeText: "设");
 
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory section
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory + Storage KPIs
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 1: Backup section
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Footer
 
-        // ─── Section 1: Data Directory ───────────────────────────────────────────────
+        // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
         var pathSection = new Border
         {
             Background = AppDialogs.SubtleSurfaceBrush,
@@ -54,7 +54,7 @@ internal static class SettingsDialog
         var pathStack = new StackPanel();
         pathStack.Children.Add(new TextBlock
         {
-            Text = "曲库数据存放路径",
+            Text = "曲库数据存放路径与存储引擎",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
@@ -84,7 +84,7 @@ internal static class SettingsDialog
         };
         pathStack.Children.Add(pathBox);
 
-        var pathBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var pathBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         var changeDirBtn = AppDialogs.CreateAccentOutlineButton(owner, "更改目录...", minWidth: 102);
         changeDirBtn.Margin = new Thickness(0, 0, 8, 4);
         var resetDirBtn = AppDialogs.CreateSecondaryButton(owner, "恢复默认", minWidth: 88);
@@ -100,13 +100,40 @@ internal static class SettingsDialog
         pathBtnRow.Children.Add(cleanupAssetsBtn);
         pathStack.Children.Add(pathBtnRow);
 
-        var storageSummaryText = new TextBlock
+        // Two side-by-side Storage Engine KPI Cards
+        var kpiGrid = new Grid();
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var dbKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.AccentHoverBrush, Text = "🗄 SQLite 结构化主库 (WAL + FTS5)" };
+        var dbKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var dbKpiCard = new Border
         {
-            FontSize = 11.5,
-            Foreground = AppDialogs.BodyBrush,
-            TextWrapping = TextWrapping.Wrap
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = new StackPanel { Children = { dbKpiTitle, dbKpiValue } }
         };
-        pathStack.Children.Add(storageSummaryText);
+        Grid.SetColumn(dbKpiCard, 0);
+        kpiGrid.Children.Add(dbKpiCard);
+
+        var mediaKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.TitleBrush, Text = "🎧 受控音频资源仓库 (assets/audio)" };
+        var mediaKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var mediaKpiCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = new StackPanel { Children = { mediaKpiTitle, mediaKpiValue } }
+        };
+        Grid.SetColumn(mediaKpiCard, 2);
+        kpiGrid.Children.Add(mediaKpiCard);
+        pathStack.Children.Add(kpiGrid);
 
         pathSection.Child = pathStack;
         Grid.SetRow(pathSection, 0);
@@ -231,12 +258,15 @@ internal static class SettingsDialog
             }
 
             var dbSizeKb = File.Exists(store.LibraryPath) ? Math.Max(1, (int)Math.Round(new FileInfo(store.LibraryPath).Length / 1024.0)) : 0;
+            var songCount = getCurrentLibrary().Songs.Count;
+            dbKpiValue.Text = $"stringnote.db · {songCount} 首曲谱 · {dbSizeKb} KB";
+
             var media = store.MediaAssets.GetStorageSummary();
             var mediaMb = media.TotalBytes / (1024.0 * 1024.0);
             var orphanText = media.OrphanCount > 0
-                ? $"（含 {media.OrphanCount} 个未引用文件，可释放 {media.OrphanBytes / (1024.0 * 1024.0):0.00} MB）"
-                : "（无冗余文件）";
-            storageSummaryText.Text = $"🗄 SQLite 主库：stringnote.db ({dbSizeKb} KB)   ·   🎧 托管音频仓库：{media.AssetCount} 项 / {mediaMb:0.00} MB {orphanText}";
+                ? $" · 含 {media.OrphanCount} 项冗余 ({media.OrphanBytes / (1024.0 * 1024.0):0.00} MB)"
+                : " · SHA-256 去重无冗余";
+            mediaKpiValue.Text = $"{media.AssetCount} 个音频 / {mediaMb:0.00} MB{orphanText}";
             cleanupAssetsBtn.IsEnabled = media.OrphanCount > 0;
         }
 

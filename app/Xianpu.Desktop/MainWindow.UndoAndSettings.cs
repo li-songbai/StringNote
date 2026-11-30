@@ -88,6 +88,18 @@ public partial class MainWindow
             }
         }
 
+        if (e.Key == Key.Enter &&
+            Keyboard.Modifiers == ModifierKeys.None &&
+            _vm.IsTheoryMode &&
+            Keyboard.FocusedElement is not TextBoxBase)
+        {
+            if (TheoryStudio?.HandleEnterKey() == true)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (!_vm.IsTheoryMode &&
             (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
             (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.None)

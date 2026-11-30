@@ -334,7 +334,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     public void HandleSpaceKey()
     {
-        if (_activeTab == 3)
+        if (_activeTab == 4)
+            _earStage?.HandleSpaceKey();
+        else if (_activeTab == 3)
             _drillStage?.TogglePlaybackFromShortcut();
         else if (_activeTab == 2)
             ToggleProgressionPlayback();
@@ -342,6 +344,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             PlayActiveChord(arpeggio: false);
         else if (_activeTab == 0)
             PlayAnimatedFretboardSequence();
+    }
+
+    public bool HandleEnterKey()
+    {
+        if (_activeTab == 4)
+            return _earStage?.HandleEnterKey() == true;
+        return false;
     }
 
     public void OpenChordInAnatomy(string chordSymbol)

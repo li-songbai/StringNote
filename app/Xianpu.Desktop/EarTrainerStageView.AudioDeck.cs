@@ -29,8 +29,11 @@ public sealed partial class EarTrainerStageView
 
     // Deck UI references
     private TextBlock? _deckFileText;
+    private Border? _deckEmptyDropZone;
     private Button? _deckPlayPauseBtn;
     private Slider? _deckSeekSlider;
+    private Grid? _deckLoopTrackGrid;
+    private Border? _deckLoopRangeBar;
     private TextBlock? _deckTimeText;
     private TextBlock? _deckLoopStatusText;
     private TextBlock? _deckFretHintText;
@@ -100,7 +103,7 @@ public sealed partial class EarTrainerStageView
         _deckAnalyzeBtn.Click += (_, _) => RunDeckKeyAnalysisAsync();
         _replayBarWrap.Children.Add(_deckAnalyzeBtn);
 
-        // Drop-zone & Player card
+        // Drop-zone & Player card with active drag-over highlight
         var deckCard = new Border
         {
             Background = SoftSurface,
@@ -110,6 +113,21 @@ public sealed partial class EarTrainerStageView
             Padding = new Thickness(14, 12, 14, 12),
             AllowDrop = true
         };
+        deckCard.DragEnter += (_, e) =>
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                deckCard.Background = SoftHoverBg;
+                deckCard.BorderBrush = AppDialogs.AccentBrush;
+                deckCard.BorderThickness = new Thickness(1.8);
+            }
+        };
+        deckCard.DragLeave += (_, _) =>
+        {
+            deckCard.Background = SoftSurface;
+            deckCard.BorderBrush = CardBorder;
+            deckCard.BorderThickness = new Thickness(1);
+        };
         deckCard.DragOver += (_, e) =>
         {
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
@@ -117,6 +135,9 @@ public sealed partial class EarTrainerStageView
         };
         deckCard.Drop += (_, e) =>
         {
+            deckCard.Background = SoftSurface;
+            deckCard.BorderBrush = CardBorder;
+            deckCard.BorderThickness = new Thickness(1);
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
                 ImportAndLoadDeckAudioFile(files[0]);
         };
@@ -138,9 +159,43 @@ public sealed partial class EarTrainerStageView
         st.Children.Add(savedHost);
         RebuildSavedDeckTracksStrip();
 
+        // Empty-state drop prompt (shown until a track is loaded)
+        _deckEmptyDropZone = new Border
+        {
+            Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Visible : Visibility.Collapsed,
+            Background = Brushes.White,
+            BorderBrush = SoftHoverBorder,
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 14, 16, 14),
+            Margin = new Thickness(0, 0, 0, 10),
+            Cursor = Cursors.Hand
+        };
+        _deckEmptyDropZone.MouseLeftButtonUp += (_, _) => OpenLocalAudioFileDialog();
+        var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        emptyStack.Children.Add(new TextBlock
+        {
+            Text = "🎵 拖入 MP3 / WAV / M4A 歌曲文件到此处，或点击导入",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.AccentHoverBrush,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        emptyStack.Children.Add(new TextBlock
+        {
+            Text = "自动按 SHA-256 去重存入软件内资源仓库 · 播放时点上方 2D 指板实时叠音找主音「1」",
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 0)
+        });
+        _deckEmptyDropZone.Child = emptyStack;
+        st.Children.Add(_deckEmptyDropZone);
+
         _deckFileText = new TextBlock
         {
             Text = FormatCurrentDeckFileLabel(),
+            Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Collapsed : Visibility.Visible,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
@@ -149,26 +204,43 @@ public sealed partial class EarTrainerStageView
         };
         st.Children.Add(_deckFileText);
 
-        // Transport + Seek row
+        // Transport + Quick Scrub (-5s/+5s) + Seek + Visual A-B Loop Range Bar
         var transportDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var leftTransport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+
+        var back5Btn = CreatePillBtn("⏪ -5s", isPrimary: false, toolTip: "后退 5 秒");
+        back5Btn.Padding = new Thickness(8, 4, 8, 4);
+        back5Btn.Margin = new Thickness(0, 0, 5, 0);
+        back5Btn.Click += (_, _) => ScrubDeckSeconds(-5);
+
         _deckPlayPauseBtn = CreatePillBtn(_deckIsPlaying ? "⏸ 暂停" : "▶ 播放原曲", isPrimary: true);
-        _deckPlayPauseBtn.Margin = new Thickness(0, 0, 10, 0);
+        _deckPlayPauseBtn.Margin = new Thickness(0, 0, 5, 0);
         _deckPlayPauseBtn.Click += (_, _) => ToggleDeckPlayPause();
-        DockPanel.SetDock(_deckPlayPauseBtn, Dock.Left);
-        transportDock.Children.Add(_deckPlayPauseBtn);
+
+        var fwd5Btn = CreatePillBtn("+5s ⏩", isPrimary: false, toolTip: "前进 5 秒");
+        fwd5Btn.Padding = new Thickness(8, 4, 8, 4);
+        fwd5Btn.Click += (_, _) => ScrubDeckSeconds(5);
+
+        leftTransport.Children.Add(back5Btn);
+        leftTransport.Children.Add(_deckPlayPauseBtn);
+        leftTransport.Children.Add(fwd5Btn);
+        DockPanel.SetDock(leftTransport, Dock.Left);
+        transportDock.Children.Add(leftTransport);
 
         _deckTimeText = new TextBlock
         {
             Text = FormatDeckTime(),
             FontSize = 11.5,
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
-            MinWidth = 88
+            MinWidth = 92
         };
         DockPanel.SetDock(_deckTimeText, Dock.Right);
         transportDock.Children.Add(_deckTimeText);
 
+        var sliderStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         _deckSeekSlider = new Slider
         {
             Minimum = 0,
@@ -189,7 +261,27 @@ public sealed partial class EarTrainerStageView
             if (!_deckDraggingSlider && _deckPlayer is not null && _deckDurationSec > 0)
                 _deckPlayer.Position = TimeSpan.FromSeconds(Math.Clamp(_deckSeekSlider.Value, 0, _deckDurationSec));
         };
-        transportDock.Children.Add(_deckSeekSlider);
+        sliderStack.Children.Add(_deckSeekSlider);
+
+        // Visual A-B Loop Range Indicator Track
+        _deckLoopTrackGrid = new Grid { Height = 5, Margin = new Thickness(6, 2, 6, 0) };
+        _deckLoopTrackGrid.Children.Add(new Border
+        {
+            Background = SegTrackBg,
+            CornerRadius = new CornerRadius(2.5)
+        });
+        _deckLoopRangeBar = new Border
+        {
+            Background = AppDialogs.AccentBrush,
+            CornerRadius = new CornerRadius(2.5),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Visibility = Visibility.Collapsed
+        };
+        _deckLoopTrackGrid.Children.Add(_deckLoopRangeBar);
+        _deckLoopTrackGrid.SizeChanged += (_, _) => UpdateDeckLoopRangeVisual();
+        sliderStack.Children.Add(_deckLoopTrackGrid);
+
+        transportDock.Children.Add(sliderStack);
         st.Children.Add(transportDock);
 
         // Speed + A-B Loop controls
@@ -393,8 +485,9 @@ public sealed partial class EarTrainerStageView
                 Foreground = isCurrent ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(0, 0, 4, 0),
-                Cursor = Cursors.Hand
+                Padding = new Thickness(4, 1, 4, 1),
+                Cursor = Cursors.Hand,
+                Template = BuildRoundedButtonTemplate(SoftHoverBg, null, cornerRadius: 8)
             };
             openBtn.Click += (_, _) => LoadManagedDeckTrack(item);
 
@@ -405,9 +498,10 @@ public sealed partial class EarTrainerStageView
                 Foreground = AppDialogs.MutedBrush,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(4, 0, 4, 0),
+                Padding = new Thickness(4, 1, 4, 1),
                 Cursor = Cursors.Hand,
-                ToolTip = "从真歌定调历史移除（可在设置中清理未引用音频文件）"
+                ToolTip = "从真歌定调历史移除（可在设置中清理未引用音频文件）",
+                Template = BuildRoundedButtonTemplate(WrongCardBg, null, cornerRadius: 8)
             };
             delBtn.Click += (_, _) =>
             {
@@ -415,6 +509,9 @@ public sealed partial class EarTrainerStageView
                 {
                     StopAudioDeckPlayback();
                     _deckActiveTrack = null;
+                    _deckFilePath = "";
+                    if (_deckEmptyDropZone is not null) _deckEmptyDropZone.Visibility = Visibility.Visible;
+                    if (_deckFileText is not null) _deckFileText.Visibility = Visibility.Collapsed;
                 }
                 store?.MediaAssets.DeleteDeckTrack(item.Id);
                 RebuildSavedDeckTracksStrip();
@@ -518,8 +615,13 @@ public sealed partial class EarTrainerStageView
             if (_deckLoopEnabled && _deckLoopA.HasValue)
                 _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
 
+            if (_deckEmptyDropZone is not null)
+                _deckEmptyDropZone.Visibility = Visibility.Collapsed;
             if (_deckFileText is not null)
+            {
                 _deckFileText.Text = FormatCurrentDeckFileLabel();
+                _deckFileText.Visibility = Visibility.Visible;
+            }
             if (_deckModeToggleBtn is not null)
                 _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
 
@@ -569,6 +671,41 @@ public sealed partial class EarTrainerStageView
         RebuildSavedDeckTracksStrip();
     }
 
+    private void ScrubDeckSeconds(double deltaSeconds)
+    {
+        if (_deckPlayer is null || _deckDurationSec <= 0) return;
+        var next = Math.Clamp(_deckPlayer.Position.TotalSeconds + deltaSeconds, 0, _deckDurationSec);
+        _deckPlayer.Position = TimeSpan.FromSeconds(next);
+        if (_deckSeekSlider is not null)
+            _deckSeekSlider.Value = next;
+        if (_deckTimeText is not null)
+            _deckTimeText.Text = FormatDeckTime();
+    }
+
+    private void UpdateDeckLoopRangeVisual()
+    {
+        if (_deckLoopTrackGrid is null || _deckLoopRangeBar is null) return;
+        var width = _deckLoopTrackGrid.ActualWidth;
+        if (width <= 4 || _deckDurationSec <= 0 || !_deckLoopA.HasValue)
+        {
+            _deckLoopRangeBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var startRatio = Math.Clamp(_deckLoopA.Value / _deckDurationSec, 0, 1);
+        var endSec = _deckLoopB ?? Math.Min(_deckDurationSec, _deckLoopA.Value + 2.0);
+        var endRatio = Math.Clamp(endSec / _deckDurationSec, startRatio, 1);
+
+        var leftPx = startRatio * width;
+        var barWidth = Math.Max(8, (endRatio - startRatio) * width);
+        _deckLoopRangeBar.Margin = new Thickness(leftPx, 0, 0, 0);
+        _deckLoopRangeBar.Width = Math.Min(barWidth, Math.Max(0, width - leftPx));
+        _deckLoopRangeBar.Background = _deckLoopEnabled
+            ? AppDialogs.AccentBrush
+            : new SolidColorBrush(Color.FromRgb(217, 119, 6));
+        _deckLoopRangeBar.Visibility = Visibility.Visible;
+    }
+
     private void OnDeckMediaOpened(object? sender, EventArgs e)
     {
         if (_deckPlayer is null) return;
@@ -580,6 +717,7 @@ public sealed partial class EarTrainerStageView
         }
         if (_deckTimeText is not null)
             _deckTimeText.Text = FormatDeckTime();
+        UpdateDeckLoopRangeVisual();
     }
 
     private void OnDeckMediaEnded(object? sender, EventArgs e)
@@ -667,13 +805,16 @@ public sealed partial class EarTrainerStageView
 
     private void RefreshDeckLoopStatus()
     {
-        if (_deckLoopStatusText is null) return;
-        if (_deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue)
-            _deckLoopStatusText.Text = $"🔁 A–B 循环中：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss} → {TimeSpan.FromSeconds(_deckLoopB.Value):mm\\:ss}";
-        else if (_deckLoopA.HasValue)
-            _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
-        else
-            _deckLoopStatusText.Text = "提示：听到副歌时点「设为 A 点 / B 点」可循环并自动保存点位";
+        if (_deckLoopStatusText is not null)
+        {
+            if (_deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue)
+                _deckLoopStatusText.Text = $"🔁 A–B 循环中：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss} → {TimeSpan.FromSeconds(_deckLoopB.Value):mm\\:ss}";
+            else if (_deckLoopA.HasValue)
+                _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
+            else
+                _deckLoopStatusText.Text = "提示：听到副歌时点「设为 A 点 / B 点」可循环并自动保存点位";
+        }
+        UpdateDeckLoopRangeVisual();
     }
 
     private void RefreshDeckFretHint()
