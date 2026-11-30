@@ -21,12 +21,61 @@ public sealed class MediaAssetStore
     public string AssetsDirectory => Path.Combine(_getDataDir(), "assets");
     public string AudioDirectory => Path.Combine(AssetsDirectory, "audio");
 
+    public static (bool IsEncryptedDrm, string? DrmKind, string? RealExtension) InspectAudioHeader(string filePath)
+    {
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        if (ext is ".ncm" or ".qmc0" or ".qmc3" or ".qmcflac" or ".qmcogg" or ".kgm" or ".kgma" or ".vpr" or ".kwm" or ".mflac" or ".mgg" or ".bkcmp3")
+            return (true, $"平台加密格式（{ext}）", null);
+
+        try
+        {
+            Span<byte> header = stackalloc byte[16];
+            using var fs = File.OpenRead(filePath);
+            var read = fs.Read(header);
+            if (read < 8)
+                return (false, null, null);
+
+            // NetEase Cloud Music NCM magic: "CTENFDAM"
+            if (header[..8].SequenceEqual("CTENFDAM"u8))
+                return (true, "网易云音乐加密格式（NCM，即使改后缀为 .mp3 也无法直接解码）", null);
+
+            // Kuwo KWM magic: "yeelion-kuwo"
+            if (read >= 12 && header[..12].SequenceEqual("yeelion-kuwo"u8))
+                return (true, "酷我音乐加密格式（KWM）", null);
+
+            // Kugou KGM / VPR magic bytes
+            if ((header[0] == 0x7C && header[1] == 0xD5 && header[2] == 0x32 && header[3] == 0xEB) ||
+                (header[0] == 0x05 && header[1] == 0x28 && header[2] == 0xBC && header[3] == 0x96))
+                return (true, "酷狗音乐加密格式（KGM/VPR）", null);
+
+            // Detect real unencrypted container if misnamed (e.g. FLAC saved as .mp3)
+            if (header[..4].SequenceEqual("fLaC"u8))
+                return (false, null, ".flac");
+            if (header[..4].SequenceEqual("OggS"u8))
+                return (false, null, ".ogg");
+            if (header[..4].SequenceEqual("RIFF"u8) && header.Slice(8, 4).SequenceEqual("WAVE"u8))
+                return (false, null, ".wav");
+            if (header.Slice(4, 4).SequenceEqual("ftyp"u8))
+                return (false, null, ".m4a");
+        }
+        catch
+        {
+            // Fall through to normal file handling
+        }
+
+        return (false, null, null);
+    }
+
     public (MediaAssetRecord Asset, string AbsolutePath, bool WasDeduplicated) ImportAudioFile(
         string sourceFilePath,
         double durationSec = 0)
     {
         if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
             throw new FileNotFoundException("找不到要导入的音频文件。", sourceFilePath);
+
+        var (isDrm, drmKind, realExt) = InspectAudioHeader(sourceFilePath);
+        if (isDrm)
+            throw new InvalidDataException($"检测到该文件为{drmKind}，受平台版权加密保护，无法作为标准音频解码播放。请导出/下载标准未加密的 MP3 / WAV / FLAC / M4A 文件后再导入。");
 
         var dbPath = _getDbPath();
         var sha = ComputeFileSha256(sourceFilePath);
@@ -39,7 +88,9 @@ public sealed class MediaAssetStore
         }
 
         Directory.CreateDirectory(AudioDirectory);
-        var ext = Path.GetExtension(sourceFilePath).ToLowerInvariant();
+        var ext = !string.IsNullOrWhiteSpace(realExt)
+            ? realExt
+            : Path.GetExtension(sourceFilePath).ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(ext) || ext.Length > 10)
             ext = ".audio";
 

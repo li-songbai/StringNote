@@ -346,21 +346,33 @@ public static class EarTrainerEngine
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             return new AudioKeyEstimateResult(false, "找不到指定的音频文件。", [], new double[12], 0);
 
+        var (isDrm, drmKind, _) = Services.MediaAssetStore.InspectAudioHeader(filePath);
+        if (isDrm)
+            return new AudioKeyEstimateResult(
+                false,
+                $"检测到该文件为{drmKind}，受平台版权加密保护，无法直接解码。请使用标准未加密的 MP3 / WAV / FLAC / M4A 文件。",
+                [],
+                new double[12],
+                0);
+
         var ext = Path.GetExtension(filePath).ToLowerInvariant();
         if (ext == ".wav")
         {
-            if (TryReadWavMono(filePath, out var samples, out var sampleRate, out var err))
+            if (TryReadWavMono(filePath, out var samples, out var sampleRate, out _))
                 return EstimateKeyFromSamples(samples, sampleRate);
-            return new AudioKeyEstimateResult(false, err ?? "WAV 文件解析失败。", [], new double[12], 0);
         }
 
-        // For MP3 / M4A / FLAC / WMA: try silent ffmpeg decode if available on PATH
+        // Primary native decoder on Windows: Media Foundation Source Reader (zero external dependencies!)
+        if (Services.WinMediaFoundationDecoder.TryDecodeMonoSamples(filePath, maxSeconds: 45.0, out var mfSamples, out var mfSr, out _))
+            return EstimateKeyFromSamples(mfSamples, mfSr);
+
+        // Secondary fallback: ffmpeg if installed on PATH
         if (TryDecodeViaFfmpeg(filePath, out var decoded, out var sr))
             return EstimateKeyFromSamples(decoded, sr);
 
         return new AudioKeyEstimateResult(
             false,
-            "当前音频已可正常播放、A–B 循环与指板叠音定调！若需启用「自动算法参考定调」，请导入 WAV 文件（或在本机安装 ffmpeg 后自动支持 MP3/M4A 检测）。",
+            "当前系统解码器暂未能读取该音频的原始采样（请确认文件未损坏，或使用标准 MP3 / WAV / FLAC / M4A 格式）。",
             [],
             new double[12],
             0);

@@ -19,7 +19,7 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
@@ -35,8 +35,8 @@ StringNote/
 │   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：37 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
 │   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
 │   ├── GroovePatternCatalog.cs  # 右手伴奏律动型工坊引擎：16 套指弹分解 / 民谣扫弦 / 打板切音 / 闷音驱动 / R&B 与 Bossa 切分自动编配 TAB
-│   ├── EarTrainerEngine.cs      # 练耳与扒谱核心算法引擎（听音定调、音级倾向解决、曲库真歌盲扒抽取、零依赖 WAV/Chroma 调性检测）
-│   ├── EarTrainerStageView.cs   # 「👂 练耳扒谱室」五阶盲听与真歌定调实战台（含 EarTrainerStageView.AudioDeck.cs 本地音频 A–B 循环定调台、Drone 持续音、贝斯滤镜、A/B 色彩对比与每日 5 分钟热身）
+│   ├── EarTrainerEngine.cs      # 练耳与扒谱核心算法引擎（听音定调、音级倾向解决、曲库真歌盲扒抽取、零依赖 WAV + Media Foundation Chroma 调性检测）
+│   ├── EarTrainerStageView.cs   # 「👂 练耳扒谱室」五阶盲听与真歌定调实战台（含 EarTrainerStageView.AudioDeck.cs 左右分栏真歌定调台、Drone 持续音、贝斯滤镜、A/B 色彩对比与每日 5 分钟热身）
 │   ├── DrillWorkbookDialog.cs   # 多课合集指板练习册 A4 防断行分页打印 / PDF / 长图导出弹窗
 │   ├── TheoryStudioView.cs      # 「🎼 乐理指板」六标签主视图（互动乐理课 / 点弦与和弦解剖 / 进行与伴奏工坊 / 指板练功房 / 练耳扒谱室 / 乐理收集本）
 │   ├── ChordDiagramView.cs      # 六弦和弦指法图渲染组件

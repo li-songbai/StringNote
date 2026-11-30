@@ -12,7 +12,8 @@ public enum EarTrainerMode
     ScaleDegreeHunt = 1,
     ChordQualityQuiz = 2,
     ProgressionTranscriber = 3,
-    NonDiatonicRadar = 4
+    NonDiatonicRadar = 4,
+    RealSongDeck = 5
 }
 
 public enum EarDifficulty
@@ -24,7 +25,8 @@ public enum EarDifficulty
 
 /// <summary>
 /// Interactive Acoustic Guitar Ear-Training &amp; Song-Transcribing Stage ("👂 练耳扒谱室"):
-/// - Mode 0: Key &amp; Tonic Finder (Blind Quiz + Real-Song Local Audio Key-Finding Deck with A-B loop &amp; Chroma detector)
+/// - Mode 0: Key &amp; Tonic Finder (Blind Quiz)
+/// - Mode 5 (Top Bar #2): Real-Song Key-Finding Deck (Master-Detail Track Library + Dual-Engine Player + Native Chroma Detector)
 /// - Mode 1: Scale Degree &amp; Fretboard Note Hunt (Tonic Drone mode + Tendency Resolution playback)
 /// - Mode 2: Chord Quality Blind Ear Quiz (Same-root Warmup Strip + Wrong-Answer A/B Comparison Lab)
 /// - Mode 3: 4-Bar Chord Progression Transcriber (Full / Bass-Boost / Bass-Only Filter + User Library Real Songs)
@@ -58,7 +60,6 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private EarTrainerMode _mode = EarTrainerMode.KeyFinder;
     private EarDifficulty _difficulty = EarDifficulty.Beginner;
     private bool _fixedKeyRoot = true;
-    private bool _keyFinderRealSongDeck;
     private bool _useDroneInDegreeHunt = true;
     private BassFilterMode _bassFilter = BassFilterMode.Full;
     private bool _useLibrarySongsInProgression;
@@ -85,6 +86,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     // UI Controls
     private readonly Dictionary<EarTrainerMode, Button> _modeBtns = [];
     private readonly Dictionary<EarDifficulty, Button> _diffBtns = [];
+    private Border _diffSegBorder = null!;
     private Button _fixedRootToggleBtn = null!;
     private Button _warmupToggleBtn = null!;
     private Border _warmupBanner = null!;
@@ -180,7 +182,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _fretboard.JamTargetColorMode = false;
         _fretboard.Refresh();
         RefreshStatsBadge();
-        if (_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck)
+        if (_mode == EarTrainerMode.RealSongDeck)
             return;
         if (_progQuizBars.Count == 0 && _mode == EarTrainerMode.ProgressionTranscriber)
             GenerateNewQuestion(playAudio: false);
@@ -198,7 +200,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
     public void HandleSpaceKey()
     {
-        if (_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck)
+        if (_mode == EarTrainerMode.RealSongDeck)
         {
             ToggleDeckPlayPause();
             return;
@@ -208,7 +210,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
     public bool HandleEnterKey()
     {
-        if (_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck)
+        if (_mode == EarTrainerMode.RealSongDeck)
             return false;
         if (_questionSolved)
         {
@@ -220,13 +222,14 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
     public void OnFretboardClicked(int stringIdx, int fret, int midi)
     {
+        if (_mode == EarTrainerMode.RealSongDeck)
+        {
+            OnRealSongDeckFretClicked(midi);
+            return;
+        }
+
         if (_mode == EarTrainerMode.KeyFinder)
         {
-            if (_keyFinderRealSongDeck)
-            {
-                OnRealSongDeckFretClicked(midi);
-                return;
-            }
             if (!_questionSolved)
             {
                 var pc = ((midi % 12) + 12) % 12;
@@ -251,7 +254,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var root = new StackPanel();
 
-        // ─── Top Bar: 5 Modes + Difficulty + Daily Warmup + Stats Badge ──────────
+        // ─── Top Bar: 6 Modes (incl. Real-Song Deck) + Difficulty + Daily Warmup + Stats Badge ─
         var topBar = new Border
         {
             Background = SoftSurface,
@@ -298,6 +301,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         (EarTrainerMode Mode, string Label)[] modes =
         [
             (EarTrainerMode.KeyFinder, "🧭 听音定调"),
+            (EarTrainerMode.RealSongDeck, "🎧 真歌定调台"),
             (EarTrainerMode.ScaleDegreeHunt, "🎯 音级寻音"),
             (EarTrainerMode.ChordQualityQuiz, "🎸 色彩盲听"),
             (EarTrainerMode.ProgressionTranscriber, "🎼 级数扒谱"),
@@ -312,16 +316,16 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 if (_warmupActive) StopDailyWarmup();
                 _mode = targetM;
                 UpdateModeAndDifficultyStyles();
-                GenerateNewQuestion(playAudio: !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck));
+                GenerateNewQuestion(playAudio: _mode != EarTrainerMode.RealSongDeck);
             };
             _modeBtns[m] = btn;
             modeStack.Children.Add(btn);
         }
         leftControls.Children.Add(modeSeg);
 
-        var diffSeg = CreateSegContainer();
-        diffSeg.Margin = new Thickness(0, 2, 10, 2);
-        var diffStack = (StackPanel)diffSeg.Child;
+        _diffSegBorder = CreateSegContainer();
+        _diffSegBorder.Margin = new Thickness(0, 2, 10, 2);
+        var diffStack = (StackPanel)_diffSegBorder.Child;
         (EarDifficulty Diff, string Label)[] diffs =
         [
             (EarDifficulty.Beginner, "入门"),
@@ -336,12 +340,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             {
                 _difficulty = targetD;
                 UpdateModeAndDifficultyStyles();
-                GenerateNewQuestion(playAudio: !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck));
+                GenerateNewQuestion(playAudio: _mode != EarTrainerMode.RealSongDeck);
             };
             _diffBtns[d] = btn;
             diffStack.Children.Add(btn);
         }
-        leftControls.Children.Add(diffSeg);
+        leftControls.Children.Add(_diffSegBorder);
 
         _fixedRootToggleBtn = CreatePillBtn("⚓ 锚定当前调号", isPrimary: false,
             toolTip: "色彩盲听开启时固定围绕当前指板调号根音出题；关闭时随机 12 音根音盲测");
@@ -531,7 +535,6 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _warmupActive = true;
         _warmupIndex = 0;
         _warmupCorrect = 0;
-        _keyFinderRealSongDeck = false;
         _mode = WarmupPlan[0];
         UpdateModeAndDifficultyStyles();
         UpdateWarmupBanner();
@@ -581,7 +584,6 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             if (_warmupIndex + 1 < WarmupPlan.Length)
             {
                 _warmupIndex++;
-                _keyFinderRealSongDeck = false;
                 _mode = WarmupPlan[_warmupIndex];
                 UpdateModeAndDifficultyStyles();
                 UpdateWarmupBanner();
@@ -598,7 +600,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             return;
         }
 
-        GenerateNewQuestion(playAudio: !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck));
+        GenerateNewQuestion(playAudio: _mode != EarTrainerMode.RealSongDeck);
     }
 
     // ─── Question Generation & Audio Playback ────────────────────────────────────
@@ -615,18 +617,19 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _fretboard.HighlightedChord = null;
         _fretboard.Refresh();
 
-        var isAudioDeck = _mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck;
+        var isAudioDeck = _mode == EarTrainerMode.RealSongDeck;
         _nextQuestionBtn.Visibility = isAudioDeck ? Visibility.Collapsed : Visibility.Visible;
+        _replayBarWrap.Visibility = isAudioDeck ? Visibility.Collapsed : Visibility.Visible;
         if (_shortcutHintText is not null)
             _shortcutHintText.Text = isAudioDeck ? "Space 播放/暂停原曲" : "Space 重听 · Enter 下一题";
 
         switch (_mode)
         {
             case EarTrainerMode.KeyFinder:
-                if (_keyFinderRealSongDeck)
-                    BuildRealSongKeyDeckUi();
-                else
-                    SetupKeyFinderQuizQuestion();
+                SetupKeyFinderQuizQuestion();
+                break;
+            case EarTrainerMode.RealSongDeck:
+                BuildRealSongKeyDeckUi();
                 break;
             case EarTrainerMode.ScaleDegreeHunt:
                 SetupScaleDegreeQuestion();
@@ -642,7 +645,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 break;
         }
 
-        if (playAudio && !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck))
+        if (playAudio && _mode != EarTrainerMode.RealSongDeck)
             PlayCurrentQuestionAudio();
     }
 
@@ -653,8 +656,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         switch (_mode)
         {
             case EarTrainerMode.KeyFinder:
-                if (!_keyFinderRealSongDeck)
-                    PlayChordBarSequence(_keyChallengeBars, updateSlotsVisual: false, BassFilterMode.Full);
+                PlayChordBarSequence(_keyChallengeBars, updateSlotsVisual: false, BassFilterMode.Full);
                 break;
 
             case EarTrainerMode.ScaleDegreeHunt:
@@ -732,37 +734,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             _seqTimer.Stop();
     }
 
-    // ─── Mode 0: Key & Tonic Finder (Blind Quiz + Real-Song Deck) ────────────────
-
-    private void BuildKeyFinderSubModeBar()
-    {
-        var subSeg = CreateSegContainer();
-        subSeg.Margin = new Thickness(0, 0, 10, 4);
-        var subStack = (StackPanel)subSeg.Child;
-
-        var quizBtn = CreateSegBtn("🎯 盲听定调闯关");
-        StyleSegBtn(quizBtn, !_keyFinderRealSongDeck);
-        quizBtn.Click += (_, _) =>
-        {
-            if (!_keyFinderRealSongDeck) return;
-            _keyFinderRealSongDeck = false;
-            GenerateNewQuestion(playAudio: true);
-        };
-
-        var deckBtn = CreateSegBtn("🎧 真歌导入定调台");
-        StyleSegBtn(deckBtn, _keyFinderRealSongDeck);
-        deckBtn.Click += (_, _) =>
-        {
-            if (_keyFinderRealSongDeck) return;
-            if (_warmupActive) StopDailyWarmup();
-            _keyFinderRealSongDeck = true;
-            GenerateNewQuestion(playAudio: false);
-        };
-
-        subStack.Children.Add(quizBtn);
-        subStack.Children.Add(deckBtn);
-        _replayBarWrap.Children.Add(subSeg);
-    }
+    // ─── Mode 0: Key & Tonic Finder (Blind Quiz) ─────────────────────────────────
 
     private void SetupKeyFinderQuizQuestion()
     {
@@ -791,7 +763,6 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _questionSubText.Text = "先听这段 4 小节进行，用嘴哼出最稳、最像收尾落脚的「1 级主音」——然后直接点击上方 2D 指板或下方音名按钮锁定调号！";
 
         _replayBarWrap.Children.Clear();
-        BuildKeyFinderSubModeBar();
 
         var playBtn = CreatePillBtn("🔊 播放 4 小节进行", isPrimary: true);
         playBtn.Margin = new Thickness(0, 0, 8, 4);
@@ -799,11 +770,23 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
         var bassBtn = CreatePillBtn("🔈 仅听贝斯低音线", isPrimary: false,
             toolTip: "听不清主音时，先抓最低音（贝斯线）的落脚点");
-        bassBtn.Margin = new Thickness(0, 0, 0, 4);
+        bassBtn.Margin = new Thickness(0, 0, 8, 4);
         bassBtn.Click += (_, _) => PlayChordBarSequence(_keyChallengeBars, updateSlotsVisual: false, BassFilterMode.BassOnly);
+
+        var openDeckBtn = CreatePillBtn("🎧 去真歌定调台 →", isPrimary: false,
+            toolTip: "切换到顶部「真歌定调台」，导入本地歌曲 A–B 循环慢放与自动检测参考调性");
+        openDeckBtn.Margin = new Thickness(0, 0, 0, 4);
+        openDeckBtn.Click += (_, _) =>
+        {
+            if (_warmupActive) StopDailyWarmup();
+            _mode = EarTrainerMode.RealSongDeck;
+            UpdateModeAndDifficultyStyles();
+            GenerateNewQuestion(playAudio: false);
+        };
 
         _replayBarWrap.Children.Add(playBtn);
         _replayBarWrap.Children.Add(bassBtn);
+        _replayBarWrap.Children.Add(openDeckBtn);
 
         _workspacePanel.Children.Clear();
         _keyTonicBtns.Clear();
@@ -1864,7 +1847,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                     _mode = targetMode;
                     UpdateModeAndDifficultyStyles();
                     RefreshStatsBadge();
-                    GenerateNewQuestion(playAudio: !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck));
+                    GenerateNewQuestion(playAudio: _mode != EarTrainerMode.RealSongDeck);
                 };
                 _skillRadarWrap.Children.Add(chip);
             }
@@ -1875,6 +1858,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     {
         foreach (var (m, b) in _modeBtns) StyleSegBtn(b, m == _mode);
         foreach (var (d, b) in _diffBtns) StyleSegBtn(b, d == _difficulty);
+        if (_diffSegBorder is not null)
+            _diffSegBorder.Visibility = _mode == EarTrainerMode.RealSongDeck ? Visibility.Collapsed : Visibility.Visible;
         if (_fixedRootToggleBtn is not null)
         {
             _fixedRootToggleBtn.Visibility = _mode == EarTrainerMode.ChordQualityQuiz ? Visibility.Visible : Visibility.Collapsed;

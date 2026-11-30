@@ -141,4 +141,78 @@ public sealed class EarTrainerEngineTests
             Assert.Equal((byte)'F', buf[3]);
         }
     }
+
+    [Fact]
+    public void MediaAssetStore_InspectAudioHeader_DetectsDisguisedNcmAndMisnamedFlac()
+    {
+        var tempDisguisedNcm = Path.Combine(Path.GetTempPath(), $"fake_mp3_{Guid.NewGuid():N}.mp3");
+        var tempMisnamedFlac = Path.Combine(Path.GetTempPath(), $"flac_as_mp3_{Guid.NewGuid():N}.mp3");
+        var tempStoreDir = Path.Combine(Path.GetTempPath(), $"xianpu_store_hdr_{Guid.NewGuid():N}");
+
+        try
+        {
+            // 1. NetEase Cloud Music NCM magic header "CTENFDAM" renamed to .mp3
+            File.WriteAllBytes(tempDisguisedNcm, "CTENFDAM\x01\x02\x03\x04\x05\x06\x07\x08"u8.ToArray());
+            var (isDrm, drmKind, _) = Xianpu.Desktop.Services.MediaAssetStore.InspectAudioHeader(tempDisguisedNcm);
+            Assert.True(isDrm);
+            Assert.Contains("NCM", drmKind);
+
+            // MediaAssetStore.ImportAudioFile must refuse to import disguised DRM
+            var store = new LibraryStore(tempStoreDir);
+            Assert.Throws<InvalidDataException>(() => store.MediaAssets.ImportAudioFile(tempDisguisedNcm));
+
+            // 2. Real FLAC header "fLaC" saved with .mp3 extension -> canonicalizes to .flac
+            File.WriteAllBytes(tempMisnamedFlac, "fLaC\x00\x00\x00\x22\x10\x00\x10\x00\x00\x00\x00\x00"u8.ToArray());
+            var (flacDrm, _, realExt) = Xianpu.Desktop.Services.MediaAssetStore.InspectAudioHeader(tempMisnamedFlac);
+            Assert.False(flacDrm);
+            Assert.Equal(".flac", realExt);
+        }
+        finally
+        {
+            if (File.Exists(tempDisguisedNcm)) File.Delete(tempDisguisedNcm);
+            if (File.Exists(tempMisnamedFlac)) File.Delete(tempMisnamedFlac);
+            if (Directory.Exists(tempStoreDir)) Directory.Delete(tempStoreDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WinMediaFoundationDecoder_DecodesAudioStreamOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // Synthesize a G major progression WAV and decode via Media Foundation Source Reader
+        var gMajEvents = new List<(int Midi, int OffsetMs, int DurationMs)>
+        {
+            (55, 0, 1000), (59, 0, 1000), (62, 0, 1000),
+            (48, 1000, 1000), (52, 1000, 1000), (55, 1000, 1000),
+            (50, 2000, 1000), (54, 2000, 1000), (57, 2000, 1000),
+            (55, 3000, 1200), (59, 3000, 1200), (62, 3000, 1200)
+        };
+        var wavBytes = GuitarAudioService.SynthesizeMixedNotes(gMajEvents, masterVolume: 0.85);
+        // Save with .wma/.audio-neutral extension or .wav to exercise WinMediaFoundationDecoder directly
+        var tempPath = Path.Combine(Path.GetTempPath(), $"xianpu_mf_test_{Guid.NewGuid():N}.wav");
+        try
+        {
+            File.WriteAllBytes(tempPath, wavBytes);
+            var ok = Xianpu.Desktop.Services.WinMediaFoundationDecoder.TryDecodeMonoSamples(
+                tempPath,
+                maxSeconds: 10.0,
+                out var mono,
+                out var sr,
+                out var err);
+
+            Assert.True(ok, err ?? "WinMediaFoundationDecoder failed");
+            Assert.True(sr >= 22050);
+            Assert.True(mono.Length > sr * 2);
+
+            var keyRes = EarTrainerEngine.EstimateKeyFromSamples(mono, sr);
+            Assert.True(keyRes.Success, keyRes.Message);
+            Assert.Equal(7, keyRes.Candidates[0].TonicPitch); // G major
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
 }

@@ -6,19 +6,20 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
 public sealed partial class EarTrainerStageView
 {
-    private MediaPlayer? _deckPlayer;
+    private readonly WinAudioDeckBackend _deckBackend = new();
     private readonly DispatcherTimer _deckTimer = new();
     private string _deckFilePath = "";
     private AudioDeckTrackRecord? _deckActiveTrack;
-    private bool _deckIsPlaying;
     private bool _deckDraggingSlider;
     private double _deckDurationSec;
     private double _deckSpeed = 1.0;
+    private double _deckVolume = 0.92;
     private double? _deckLoopA;
     private double? _deckLoopB;
     private bool _deckLoopEnabled;
@@ -27,19 +28,28 @@ public sealed partial class EarTrainerStageView
     private AudioKeyEstimateResult? _deckAnalysisResult;
     private bool _deckAnalyzing;
     private bool _deckImporting;
+    private string _deckSearchQuery = "";
+    private string _deckErrorMessage = "";
 
-    // Deck UI references
-    private TextBlock? _deckFileText;
+    // Master-Detail Deck UI references
+    private TextBlock? _deckLibraryCountText;
+    private StackPanel? _deckTrackListPanel;
+    private TextBox? _deckSearchBox;
     private Border? _deckEmptyDropZone;
+    private StackPanel? _deckActiveWorkspaceStack;
+    private TextBlock? _deckFileText;
+    private TextBlock? _deckFileMetaText;
+    private Border? _deckErrorBanner;
+    private TextBlock? _deckErrorText;
     private Button? _deckPlayPauseBtn;
     private Slider? _deckSeekSlider;
+    private Slider? _deckVolumeSlider;
     private Grid? _deckLoopTrackGrid;
     private Border? _deckLoopRangeBar;
     private TextBlock? _deckTimeText;
     private TextBlock? _deckLoopStatusText;
     private TextBlock? _deckFretHintText;
     private StackPanel? _deckAnalysisHost;
-    private WrapPanel? _deckSavedTracksWrap;
     private Button? _deckAnalyzeBtn;
     private Button? _deckModeToggleBtn;
     private readonly Dictionary<double, Button> _deckSpeedBtns = [];
@@ -48,33 +58,23 @@ public sealed partial class EarTrainerStageView
     {
         _deckTimer.Interval = TimeSpan.FromMilliseconds(120);
         _deckTimer.Tick += OnDeckTimerTick;
+
+        _deckBackend.MediaReady += OnDeckBackendMediaReady;
+        _deckBackend.MediaEnded += OnDeckBackendMediaEnded;
+        _deckBackend.MediaError += OnDeckBackendMediaError;
     }
 
     private void DisposeAudioDeck()
     {
         _deckTimer.Stop();
-        if (_deckPlayer is not null)
-        {
-            try
-            {
-                _deckPlayer.Stop();
-                _deckPlayer.Close();
-            }
-            catch
-            {
-                // Ignore cleanup exceptions
-            }
-            _deckPlayer = null;
-        }
-        _deckIsPlaying = false;
+        _deckBackend.Dispose();
     }
 
     private void StopAudioDeckPlayback()
     {
-        if (_deckPlayer is not null && _deckIsPlaying)
+        if (_deckBackend.IsPlayingOrPending)
         {
-            try { _deckPlayer.Pause(); } catch { }
-            _deckIsPlaying = false;
+            _deckBackend.Pause();
             _deckTimer.Stop();
             if (_deckPlayPauseBtn is not null)
                 _deckPlayPauseBtn.Content = "▶ 播放原曲";
@@ -83,146 +83,294 @@ public sealed partial class EarTrainerStageView
 
     private void BuildRealSongKeyDeckUi()
     {
-        _questionTitleText.Text = "🎧 真歌定调工作台（托管音频库 · 支持 MP3 / WAV / M4A）";
-        _questionSubText.Text = "导入的音频会自动按内容去重存入软件内资源仓库（原文件移动或删除也不会失效），并持久化记住你框好的 A–B 副歌循环点、倍速与定调结果！";
+        _questionTitleText.Text = "🎧 真歌定调工作台（托管歌曲库 · A–B 副歌循环 · 原生色度定调）";
+        _questionSubText.Text = "导入 MP3 / FLAC / WAV / M4A / AAC 自动按内容去重托管到软件资源库；左侧随时切歌，右侧一键慢放、框选副歌循环、点上方 2D 指板叠音定调！";
 
         _replayBarWrap.Children.Clear();
         _workspacePanel.Children.Clear();
         _deckSpeedBtns.Clear();
 
-        // Top sub-mode switcher inside KeyFinder
-        BuildKeyFinderSubModeBar();
+        // Master-Detail 2-Column Layout (consistent with Theory Notebook & Lessons)
+        var outerGrid = new Grid
+        {
+            AllowDrop = true
+        };
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(252) });
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var importBtn = CreatePillBtn("📂 导入本地歌曲 (自动托管入库)", isPrimary: true);
-        importBtn.Margin = new Thickness(0, 0, 8, 4);
-        importBtn.Click += (_, _) => OpenLocalAudioFileDialog();
-        _replayBarWrap.Children.Add(importBtn);
-
-        _deckAnalyzeBtn = CreatePillBtn("🔍 自动检测参考调性", isPrimary: false,
-            toolTip: "纯本地算法分析 12 音色度分布，估算最可能的大/小调（WAV 原生支持；MP3/M4A 需本机已装 ffmpeg）");
-        _deckAnalyzeBtn.Margin = new Thickness(0, 0, 8, 4);
-        _deckAnalyzeBtn.Click += (_, _) => RunDeckKeyAnalysisAsync();
-        _replayBarWrap.Children.Add(_deckAnalyzeBtn);
-
-        // Drop-zone & Player card with active drag-over highlight
-        var deckCard = new Border
+        // ─── LEFT SIDEBAR: Managed Real-Song Track Library ───────────────────────
+        var sidebarCard = new Border
         {
             Background = SoftSurface,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12, 14, 12),
-            AllowDrop = true
-        };
-        deckCard.DragEnter += (_, e) =>
-        {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            {
-                deckCard.Background = SoftHoverBg;
-                deckCard.BorderBrush = AppDialogs.AccentBrush;
-                deckCard.BorderThickness = new Thickness(1.8);
-            }
-        };
-        deckCard.DragLeave += (_, _) =>
-        {
-            deckCard.Background = SoftSurface;
-            deckCard.BorderBrush = CardBorder;
-            deckCard.BorderThickness = new Thickness(1);
-        };
-        deckCard.DragOver += (_, e) =>
-        {
-            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-            e.Handled = true;
-        };
-        deckCard.Drop += (_, e) =>
-        {
-            deckCard.Background = SoftSurface;
-            deckCard.BorderBrush = CardBorder;
-            deckCard.BorderThickness = new Thickness(1);
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-            {
-                e.Handled = true;
-                ImportAndLoadDeckAudioFile(files[0]);
-            }
+            Padding = new Thickness(10, 10, 10, 10)
         };
 
-        var st = new StackPanel();
+        var leftGrid = new Grid();
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Saved Managed Audio Tracks Strip (from SQLite audio_deck_tracks)
-        var savedHost = new Border
+        // Row 0: Header + Import Button
+        var libHeaderDock = new DockPanel { Margin = new Thickness(2, 0, 2, 8) };
+        var importBtn = CreatePillBtn("＋ 导入歌曲", isPrimary: true,
+            toolTip: "导入本地 MP3 / FLAC / WAV / M4A / AAC（支持多选，自动去重托管入库）");
+        importBtn.Padding = new Thickness(10, 4, 10, 4);
+        importBtn.FontSize = 11.5;
+        importBtn.Click += (_, _) => OpenLocalAudioFileDialog();
+        DockPanel.SetDock(importBtn, Dock.Right);
+        libHeaderDock.Children.Add(importBtn);
+
+        _deckLibraryCountText = new TextBlock
+        {
+            Text = "📚 已存真歌库",
+            FontSize = 12.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        libHeaderDock.Children.Add(_deckLibraryCountText);
+        Grid.SetRow(libHeaderDock, 0);
+        leftGrid.Children.Add(libHeaderDock);
+
+        // Row 1: Quick Search Filter Box
+        var searchBorder = new Border
         {
             Background = Brushes.White,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var searchDock = new DockPanel();
+        searchDock.Children.Add(new TextBlock
+        {
+            Text = "🔍",
+            FontSize = 11,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 5, 0)
+        });
+        _deckSearchBox = new TextBox
+        {
+            Text = _deckSearchQuery,
+            FontSize = 11.5,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Tag = "搜索歌名或调号..."
+        };
+        _deckSearchBox.TextChanged += (_, _) =>
+        {
+            _deckSearchQuery = _deckSearchBox.Text.Trim();
+            RebuildSavedDeckTracksList();
+        };
+        searchDock.Children.Add(_deckSearchBox);
+        searchBorder.Child = searchDock;
+        Grid.SetRow(searchBorder, 1);
+        leftGrid.Children.Add(searchBorder);
+
+        // Row 3: Scrollable Vertical Track Cards
+        _deckTrackListPanel = new StackPanel();
+        var listScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = 360,
+            MinHeight = 230,
+            Content = _deckTrackListPanel
+        };
+        Grid.SetRow(listScroll, 3);
+        leftGrid.Children.Add(listScroll);
+
+        sidebarCard.Child = leftGrid;
+        Grid.SetColumn(sidebarCard, 0);
+        outerGrid.Children.Add(sidebarCard);
+
+        // ─── RIGHT WORKSPACE: Active Song Transport, A–B Loop & Key Finder ───────
+        var rightCard = new Border
+        {
+            Background = SoftSurface,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 14, 16, 14)
+        };
+
+        // Drag-and-drop highlight on the entire outerGrid
+        outerGrid.DragEnter += (_, e) =>
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                rightCard.Background = SoftHoverBg;
+                rightCard.BorderBrush = AppDialogs.AccentBrush;
+            }
+        };
+        outerGrid.DragLeave += (_, _) =>
+        {
+            rightCard.Background = SoftSurface;
+            rightCard.BorderBrush = CardBorder;
+        };
+        outerGrid.DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        };
+        outerGrid.Drop += (_, e) =>
+        {
+            rightCard.Background = SoftSurface;
+            rightCard.BorderBrush = CardBorder;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
+            {
+                e.Handled = true;
+                ImportAndLoadMultipleAudioFiles(files);
+            }
+        };
+
+        var rightRoot = new StackPanel();
+
+        // Inline Error / Format Diagnostic Banner (visible directly inside card if playback/import fails!)
+        _deckErrorBanner = new Border
+        {
+            Visibility = string.IsNullOrEmpty(_deckErrorMessage) ? Visibility.Collapsed : Visibility.Visible,
+            Background = WrongCardBg,
+            BorderBrush = WrongCardBorder,
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 6, 10, 6),
+            Padding = new Thickness(12, 8, 12, 8),
             Margin = new Thickness(0, 0, 0, 10)
         };
-        _deckSavedTracksWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        savedHost.Child = _deckSavedTracksWrap;
-        st.Children.Add(savedHost);
-        RebuildSavedDeckTracksStrip();
+        _deckErrorText = new TextBlock
+        {
+            Text = _deckErrorMessage,
+            FontSize = 12,
+            Foreground = AppDialogs.DangerBrush,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18
+        };
+        _deckErrorBanner.Child = _deckErrorText;
+        rightRoot.Children.Add(_deckErrorBanner);
 
-        // Empty-state drop prompt (shown until a track is loaded)
+        // Empty-state drop zone (shown when no track is currently loaded)
         _deckEmptyDropZone = new Border
         {
             Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Visible : Visibility.Collapsed,
             Background = Brushes.White,
             BorderBrush = SoftHoverBorder,
-            BorderThickness = new Thickness(1.2),
+            BorderThickness = new Thickness(1.4),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(16, 14, 16, 14),
-            Margin = new Thickness(0, 0, 0, 10),
+            Padding = new Thickness(24, 38, 24, 38),
             Cursor = Cursors.Hand
         };
         _deckEmptyDropZone.MouseLeftButtonUp += (_, _) => OpenLocalAudioFileDialog();
         var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
         emptyStack.Children.Add(new TextBlock
         {
-            Text = "🎵 拖入 MP3 / WAV / M4A 歌曲文件到此处，或点击导入",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
+            Text = "🎵 点击此处或将 MP3 / FLAC / WAV / M4A 歌曲拖入工作台",
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
-            HorizontalAlignment = HorizontalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
         });
         emptyStack.Children.Add(new TextBlock
         {
-            Text = "自动按 SHA-256 去重存入软件内资源仓库 · 播放时点上方 2D 指板实时叠音找主音「1」",
-            FontSize = 11.5,
+            Text = "支持一次拖入多首歌曲 · 自动去重托管入库 · 记住每首歌的 A–B 副歌循环点与定调结果",
+            FontSize = 12,
             Foreground = AppDialogs.MutedBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 4, 0, 0)
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0)
         });
         _deckEmptyDropZone.Child = emptyStack;
-        st.Children.Add(_deckEmptyDropZone);
+        rightRoot.Children.Add(_deckEmptyDropZone);
 
+        // Active Song Player & Key-Finding Controls (shown when a track is loaded)
+        _deckActiveWorkspaceStack = new StackPanel
+        {
+            Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Collapsed : Visibility.Visible
+        };
+
+        // 1. Song Title Header + Auto Chroma Key Detect Button
+        var songHeaderCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var songHeaderDock = new DockPanel();
+        _deckAnalyzeBtn = CreatePillBtn("🔍 自动检测参考调性", isPrimary: false,
+            toolTip: "内置 Windows Media Foundation 原生解码 + 12 音色度相关性算法，无需安装任何插件即可分析 MP3 / FLAC / WAV / M4A 的参考大/小调");
+        _deckAnalyzeBtn.VerticalAlignment = VerticalAlignment.Center;
+        _deckAnalyzeBtn.Margin = new Thickness(10, 0, 0, 0);
+        _deckAnalyzeBtn.Click += (_, _) => RunDeckKeyAnalysisAsync();
+        DockPanel.SetDock(_deckAnalyzeBtn, Dock.Right);
+        songHeaderDock.Children.Add(_deckAnalyzeBtn);
+
+        var songTitleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         _deckFileText = new TextBlock
         {
-            Text = FormatCurrentDeckFileLabel(),
-            Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Collapsed : Visibility.Visible,
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
+            Text = FormatCurrentDeckTitle(),
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.TitleBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 0, 0, 8)
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
-        st.Children.Add(_deckFileText);
+        _deckFileMetaText = new TextBlock
+        {
+            Text = FormatCurrentDeckMeta(),
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            Margin = new Thickness(0, 3, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        songTitleStack.Children.Add(_deckFileText);
+        songTitleStack.Children.Add(_deckFileMetaText);
+        songHeaderDock.Children.Add(songTitleStack);
+        songHeaderCard.Child = songHeaderDock;
+        _deckActiveWorkspaceStack.Children.Add(songHeaderCard);
 
-        // Transport + Quick Scrub (-5s/+5s) + Seek + Visual A-B Loop Range Bar
-        var transportDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var leftTransport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        // 2. Transport + Seek Slider + Volume + A–B Loop Controls Card
+        var playerBox = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(14, 12, 14, 12),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var playerStack = new StackPanel();
+
+        var transportDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var leftTransport = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0)
+        };
 
         var back5Btn = CreatePillBtn("⏪ -5s", isPrimary: false, toolTip: "后退 5 秒");
-        back5Btn.Padding = new Thickness(8, 4, 8, 4);
-        back5Btn.Margin = new Thickness(0, 0, 5, 0);
+        back5Btn.Padding = new Thickness(9, 5, 9, 5);
+        back5Btn.Margin = new Thickness(0, 0, 6, 0);
         back5Btn.Click += (_, _) => ScrubDeckSeconds(-5);
 
-        _deckPlayPauseBtn = CreatePillBtn(_deckIsPlaying ? "⏸ 暂停" : "▶ 播放原曲", isPrimary: true);
-        _deckPlayPauseBtn.Margin = new Thickness(0, 0, 5, 0);
+        _deckPlayPauseBtn = CreatePillBtn(_deckBackend.IsPlaying ? "⏸ 暂停" : "▶ 播放原曲", isPrimary: true);
+        _deckPlayPauseBtn.Padding = new Thickness(14, 5, 14, 5);
+        _deckPlayPauseBtn.Margin = new Thickness(0, 0, 6, 0);
         _deckPlayPauseBtn.Click += (_, _) => ToggleDeckPlayPause();
 
         var fwd5Btn = CreatePillBtn("+5s ⏩", isPrimary: false, toolTip: "前进 5 秒");
-        fwd5Btn.Padding = new Thickness(8, 4, 8, 4);
+        fwd5Btn.Padding = new Thickness(9, 5, 9, 5);
         fwd5Btn.Click += (_, _) => ScrubDeckSeconds(5);
 
         leftTransport.Children.Add(back5Btn);
@@ -231,25 +379,60 @@ public sealed partial class EarTrainerStageView
         DockPanel.SetDock(leftTransport, Dock.Left);
         transportDock.Children.Add(leftTransport);
 
+        // Right: Time Counter + Volume Slider
+        var rightTimeVol = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
         _deckTimeText = new TextBlock
         {
             Text = FormatDeckTime(),
-            FontSize = 11.5,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
             FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 94
+        };
+        rightTimeVol.Children.Add(_deckTimeText);
+
+        rightTimeVol.Children.Add(new TextBlock
+        {
+            Text = "🔊",
+            FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 0, 0),
-            MinWidth = 92
+            Margin = new Thickness(8, 0, 4, 0)
+        });
+        _deckVolumeSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 1.0,
+            Value = _deckVolume,
+            Width = 68,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsMoveToPointEnabled = true,
+            ToolTip = "调节原曲音量（方便与上方吉他指板试弹音量平衡）"
         };
-        DockPanel.SetDock(_deckTimeText, Dock.Right);
-        transportDock.Children.Add(_deckTimeText);
+        _deckVolumeSlider.ValueChanged += (_, _) =>
+        {
+            _deckVolume = _deckVolumeSlider.Value;
+            _deckBackend.Volume = _deckVolume;
+        };
+        rightTimeVol.Children.Add(_deckVolumeSlider);
 
+        DockPanel.SetDock(rightTimeVol, Dock.Right);
+        transportDock.Children.Add(rightTimeVol);
+
+        // Center: Seek Slider + Visual A–B Loop Track
         var sliderStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         _deckSeekSlider = new Slider
         {
             Minimum = 0,
             Maximum = Math.Max(1, _deckDurationSec),
-            Value = _deckPlayer is not null ? _deckPlayer.Position.TotalSeconds : 0,
+            Value = Math.Clamp(_deckBackend.PositionSeconds, 0, Math.Max(1, _deckDurationSec)),
             VerticalAlignment = VerticalAlignment.Center,
             IsMoveToPointEnabled = true
         };
@@ -257,17 +440,16 @@ public sealed partial class EarTrainerStageView
         _deckSeekSlider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
         {
             _deckDraggingSlider = false;
-            if (_deckPlayer is not null && _deckDurationSec > 0)
-                _deckPlayer.Position = TimeSpan.FromSeconds(Math.Clamp(_deckSeekSlider.Value, 0, _deckDurationSec));
+            if (_deckDurationSec > 0)
+                _deckBackend.Seek(_deckSeekSlider.Value);
         }));
         _deckSeekSlider.PreviewMouseLeftButtonUp += (_, _) =>
         {
-            if (!_deckDraggingSlider && _deckPlayer is not null && _deckDurationSec > 0)
-                _deckPlayer.Position = TimeSpan.FromSeconds(Math.Clamp(_deckSeekSlider.Value, 0, _deckDurationSec));
+            if (!_deckDraggingSlider && _deckDurationSec > 0)
+                _deckBackend.Seek(_deckSeekSlider.Value);
         };
         sliderStack.Children.Add(_deckSeekSlider);
 
-        // Visual A-B Loop Range Indicator Track
         _deckLoopTrackGrid = new Grid { Height = 5, Margin = new Thickness(6, 2, 6, 0) };
         _deckLoopTrackGrid.Children.Add(new Border
         {
@@ -286,13 +468,12 @@ public sealed partial class EarTrainerStageView
         sliderStack.Children.Add(_deckLoopTrackGrid);
 
         transportDock.Children.Add(sliderStack);
-        st.Children.Add(transportDock);
+        playerStack.Children.Add(transportDock);
 
-        // Speed + A-B Loop controls
-        var ctrlWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-
+        // Speed + A–B Loop Row
+        var ctrlWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var speedSeg = CreateSegContainer();
-        speedSeg.Margin = new Thickness(0, 0, 10, 4);
+        speedSeg.Margin = new Thickness(0, 2, 10, 2);
         var speedStack = (StackPanel)speedSeg.Child;
         foreach (var sp in new[] { 0.75, 0.85, 1.0 })
         {
@@ -306,44 +487,47 @@ public sealed partial class EarTrainerStageView
         ctrlWrap.Children.Add(speedSeg);
 
         var setABtn = CreatePillBtn("设为 A 点", isPrimary: false);
-        setABtn.Margin = new Thickness(0, 0, 6, 4);
+        setABtn.Padding = new Thickness(10, 4, 10, 4);
+        setABtn.Margin = new Thickness(0, 2, 6, 2);
         setABtn.Click += (_, _) =>
         {
-            if (_deckPlayer is null) return;
-            _deckLoopA = _deckPlayer.Position.TotalSeconds;
+            if (!_deckBackend.HasMedia) return;
+            _deckLoopA = _deckBackend.PositionSeconds;
             if (_deckLoopB.HasValue && _deckLoopB <= _deckLoopA) _deckLoopB = null;
             RefreshDeckLoopStatus();
-            PersistActiveDeckTrackState();
+            PersistActiveDeckTrackState(refreshSidebar: false);
         };
         ctrlWrap.Children.Add(setABtn);
 
         var setBBtn = CreatePillBtn("设为 B 点并循环", isPrimary: false);
-        setBBtn.Margin = new Thickness(0, 0, 6, 4);
+        setBBtn.Padding = new Thickness(10, 4, 10, 4);
+        setBBtn.Margin = new Thickness(0, 2, 6, 2);
         setBBtn.Click += (_, _) =>
         {
-            if (_deckPlayer is null) return;
-            var pos = _deckPlayer.Position.TotalSeconds;
+            if (!_deckBackend.HasMedia) return;
+            var pos = _deckBackend.PositionSeconds;
             _deckLoopA ??= Math.Max(0, pos - 12);
             if (pos <= _deckLoopA.Value + 1.0)
-                _deckLoopB = Math.Min(_deckDurationSec, _deckLoopA.Value + 12);
+                _deckLoopB = _deckDurationSec > 0 ? Math.Min(_deckDurationSec, _deckLoopA.Value + 12) : _deckLoopA.Value + 12;
             else
                 _deckLoopB = pos;
             _deckLoopEnabled = true;
-            _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
+            _deckBackend.Seek(_deckLoopA.Value);
             RefreshDeckLoopStatus();
-            PersistActiveDeckTrackState();
+            PersistActiveDeckTrackState(refreshSidebar: false);
         };
         ctrlWrap.Children.Add(setBBtn);
 
         var clearLoopBtn = CreatePillBtn("清除循环", isPrimary: false);
-        clearLoopBtn.Margin = new Thickness(0, 0, 10, 4);
+        clearLoopBtn.Padding = new Thickness(10, 4, 10, 4);
+        clearLoopBtn.Margin = new Thickness(0, 2, 10, 2);
         clearLoopBtn.Click += (_, _) =>
         {
             _deckLoopA = null;
             _deckLoopB = null;
             _deckLoopEnabled = false;
             RefreshDeckLoopStatus();
-            PersistActiveDeckTrackState();
+            PersistActiveDeckTrackState(refreshSidebar: false);
         };
         ctrlWrap.Children.Add(clearLoopBtn);
 
@@ -351,21 +535,25 @@ public sealed partial class EarTrainerStageView
         {
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 2)
         };
         RefreshDeckLoopStatus();
         ctrlWrap.Children.Add(_deckLoopStatusText);
-        st.Children.Add(ctrlWrap);
+        playerStack.Children.Add(ctrlWrap);
 
-        // Live Fretboard Overlay Tonic-Picking Helper
+        playerBox.Child = playerStack;
+        _deckActiveWorkspaceStack.Children.Add(playerBox);
+
+        // 3. Live Fretboard Tonic-Picking & Apply Bar
         var fretBox = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = CardBorder,
+            Background = WarmPaperBg,
+            BorderBrush = WarmPaperBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 8, 12, 8),
-            Margin = new Thickness(0, 2, 0, 8)
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(14, 9, 14, 9),
+            Margin = new Thickness(0, 0, 0, 10)
         };
         var fretDock = new DockPanel();
         var applyWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -377,7 +565,7 @@ public sealed partial class EarTrainerStageView
             _deckPickedMinor = !_deckPickedMinor;
             _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
             RefreshDeckFretHint();
-            PersistActiveDeckTrackState();
+            PersistActiveDeckTrackState(refreshSidebar: true);
         };
         applyWrap.Children.Add(_deckModeToggleBtn);
 
@@ -386,10 +574,10 @@ public sealed partial class EarTrainerStageView
         {
             if (!_deckLastFretPc.HasValue)
             {
-                _setStatus("请先在上方 2D 指板上点选你听出的主音「1」！(或先运行自动检测)");
+                _setStatus("请先在上方 2D 指板上点选你听出的主音「1」，或点右上角「自动检测参考调性」！");
                 return;
             }
-            PersistActiveDeckTrackState();
+            PersistActiveDeckTrackState(refreshSidebar: true);
             ApplyKeyToFretboard(_deckLastFretPc.Value, _deckPickedMinor);
         };
         applyWrap.Children.Add(applyToFretBtn);
@@ -407,179 +595,308 @@ public sealed partial class EarTrainerStageView
         RefreshDeckFretHint();
         fretDock.Children.Add(_deckFretHintText);
         fretBox.Child = fretDock;
-        st.Children.Add(fretBox);
+        _deckActiveWorkspaceStack.Children.Add(fretBox);
 
-        // Auto Key Analysis Result Area (Top-3 candidates + 12-bin Chroma bar)
+        // 4. Auto Key Analysis Result Area (Top-3 candidates + 12-bin Chroma bar)
         _deckAnalysisHost = new StackPanel();
         RenderDeckAnalysisResult();
-        st.Children.Add(_deckAnalysisHost);
+        _deckActiveWorkspaceStack.Children.Add(_deckAnalysisHost);
 
-        deckCard.Child = st;
-        _workspacePanel.Children.Add(deckCard);
+        rightRoot.Children.Add(_deckActiveWorkspaceStack);
+        rightCard.Child = rightRoot;
+        Grid.SetColumn(rightCard, 2);
+        outerGrid.Children.Add(rightCard);
+
+        _workspacePanel.Children.Add(outerGrid);
+
+        // Auto-select the most recently played track on first entry so the workspace isn't blank when tracks exist
+        if (string.IsNullOrEmpty(_deckFilePath))
+        {
+            var latest = _getStore?.Invoke()?.MediaAssets.ListDeckTracks().FirstOrDefault();
+            if (latest is not null)
+                LoadManagedDeckTrack(latest, autoPlay: false);
+        }
+
+        RebuildSavedDeckTracksList();
     }
 
-    private string FormatCurrentDeckFileLabel()
+    private string FormatCurrentDeckTitle()
+    {
+        if (_deckActiveTrack is not null)
+            return $"🎵 {_deckActiveTrack.Title}";
+        return string.IsNullOrEmpty(_deckFilePath)
+            ? "未选择曲目"
+            : $"🎵 {Path.GetFileNameWithoutExtension(_deckFilePath)}";
+    }
+
+    private string FormatCurrentDeckMeta()
     {
         if (_deckActiveTrack is not null)
         {
-            var keyBadge = !string.IsNullOrWhiteSpace(_deckActiveTrack.UserKey)
-                ? $" · 已定调：{_deckActiveTrack.UserKey}"
-                : (!string.IsNullOrWhiteSpace(_deckActiveTrack.DetectedKey) ? $" · 参考调：{_deckActiveTrack.DetectedKey}" : "");
-            return $"🎵 当前托管曲目：{_deckActiveTrack.Title}{keyBadge}";
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_deckActiveTrack.UserKey))
+                parts.Add($"已定调：{_deckActiveTrack.UserKey}");
+            else if (!string.IsNullOrWhiteSpace(_deckActiveTrack.DetectedKey))
+                parts.Add($"算法参考：{_deckActiveTrack.DetectedKey}");
+            else
+                parts.Add("待定调（播放时点上方指板找主音，或点右侧自动检测）");
+
+            if (_deckActiveTrack.SizeBytes > 0)
+                parts.Add($"{_deckActiveTrack.SizeBytes / (1024.0 * 1024.0):0.1} MB · 已托管入库");
+            return string.Join("  ·  ", parts);
         }
-        return string.IsNullOrEmpty(_deckFilePath)
-            ? "未加载音频 — 点上方「导入本地歌曲」或直接把 MP3 / WAV / M4A 文件拖拽到此卡片（自动入库保存）"
-            : $"🎵 当前曲目：{Path.GetFileName(_deckFilePath)}";
+
+        return string.IsNullOrEmpty(_deckFilePath) ? "" : Path.GetFileName(_deckFilePath);
     }
 
-    private void RebuildSavedDeckTracksStrip()
+    private void RebuildSavedDeckTracksList()
     {
-        if (_deckSavedTracksWrap is null) return;
-        _deckSavedTracksWrap.Children.Clear();
+        if (_deckTrackListPanel is null) return;
+        _deckTrackListPanel.Children.Clear();
 
         var store = _getStore?.Invoke();
-        var tracks = store?.MediaAssets.ListDeckTracks() ?? [];
+        var allTracks = store?.MediaAssets.ListDeckTracks() ?? [];
+        if (_deckLibraryCountText is not null)
+            _deckLibraryCountText.Text = $"📚 真歌库 ({allTracks.Count})";
 
-        _deckSavedTracksWrap.Children.Add(new TextBlock
-        {
-            Text = $"📚 已存真歌库（{tracks.Count}）：",
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 2)
-        });
+        var filtered = string.IsNullOrWhiteSpace(_deckSearchQuery)
+            ? allTracks
+            : allTracks.Where(t =>
+                t.Title.Contains(_deckSearchQuery, StringComparison.OrdinalIgnoreCase) ||
+                t.UserKey.Contains(_deckSearchQuery, StringComparison.OrdinalIgnoreCase) ||
+                t.DetectedKey.Contains(_deckSearchQuery, StringComparison.OrdinalIgnoreCase)).ToList();
 
-        if (tracks.Count == 0)
+        if (filtered.Count == 0)
         {
-            _deckSavedTracksWrap.Children.Add(new TextBlock
+            _deckTrackListPanel.Children.Add(new Border
             {
-                Text = "尚未入库任何音频，导入后会自动保存到软件内资源库并记住 A–B 循环与定调。",
-                FontSize = 11.5,
-                Foreground = AppDialogs.MutedBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                Background = Brushes.White,
+                BorderBrush = CardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 18, 12, 18),
+                Child = new TextBlock
+                {
+                    Text = allTracks.Count == 0
+                        ? "暂未导入真歌。\n点击右上角「＋ 导入歌曲」或把音频拖入右侧即可永久托管保存。"
+                        : "没有匹配的曲目。",
+                    FontSize = 11.5,
+                    Foreground = AppDialogs.MutedBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 18,
+                    TextAlignment = TextAlignment.Center
+                }
             });
             return;
         }
 
-        foreach (var tr in tracks.Take(10))
+        foreach (var tr in filtered)
         {
             var item = tr;
             var isCurrent = _deckActiveTrack is not null && string.Equals(_deckActiveTrack.Id, item.Id, StringComparison.Ordinal);
-            var keySuffix = !string.IsNullOrWhiteSpace(item.UserKey)
-                ? $" [{item.UserKey}]"
-                : (!string.IsNullOrWhiteSpace(item.DetectedKey) ? $" [{item.DetectedKey}]" : "");
+            var keyText = !string.IsNullOrWhiteSpace(item.UserKey)
+                ? item.UserKey
+                : (!string.IsNullOrWhiteSpace(item.DetectedKey) ? $"参考 {item.DetectedKey}" : "待定调");
+            var hasKey = !string.IsNullOrWhiteSpace(item.UserKey) || !string.IsNullOrWhiteSpace(item.DetectedKey);
 
-            var chipBorder = new Border
+            var card = new Border
             {
-                Background = isCurrent ? AppDialogs.AccentLightBrush : SoftSurface,
+                Background = isCurrent ? AppDialogs.AccentLightBrush : Brushes.White,
                 BorderBrush = isCurrent ? AppDialogs.AccentBrush : CardBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(8, 2, 4, 2),
-                Margin = new Thickness(0, 2, 6, 2)
+                BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 8, 7),
+                Margin = new Thickness(0, 0, 0, 6),
+                Cursor = Cursors.Hand
             };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            var openBtn = new Button
-            {
-                Content = $"{item.Title}{keySuffix}",
-                FontSize = 11,
-                FontWeight = isCurrent ? FontWeights.Bold : FontWeights.Normal,
-                Foreground = isCurrent ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(4, 1, 4, 1),
-                Cursor = Cursors.Hand,
-                Template = BuildRoundedButtonTemplate(SoftHoverBg, null, cornerRadius: 8)
-            };
-            openBtn.Click += (_, _) => LoadManagedDeckTrack(item);
-
+            var rowDock = new DockPanel();
             var delBtn = new Button
             {
                 Content = "×",
-                FontSize = 11,
+                FontSize = 13,
                 Foreground = AppDialogs.MutedBrush,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(4, 1, 4, 1),
+                Padding = new Thickness(6, 2, 6, 2),
+                VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand,
-                ToolTip = "从真歌定调历史移除（可在设置中清理未引用音频文件）",
-                Template = BuildRoundedButtonTemplate(WrongCardBg, null, cornerRadius: 8)
+                ToolTip = "从真歌库移除此曲目",
+                Template = BuildRoundedButtonTemplate(WrongCardBg, null, cornerRadius: 6)
             };
-            delBtn.Click += (_, _) =>
+            delBtn.Click += (_, e) =>
             {
-                if (_deckActiveTrack?.Id == item.Id)
-                {
-                    StopAudioDeckPlayback();
-                    try { _deckPlayer?.Close(); } catch { }
-                    _deckActiveTrack = null;
-                    _deckFilePath = "";
-                    _deckDurationSec = 0;
-                    _deckLoopA = null;
-                    _deckLoopB = null;
-                    _deckLoopEnabled = false;
-                    _deckAnalysisResult = null;
-                    if (_deckSeekSlider is not null) _deckSeekSlider.Value = 0;
-                    if (_deckTimeText is not null) _deckTimeText.Text = FormatDeckTime();
-                    if (_deckEmptyDropZone is not null) _deckEmptyDropZone.Visibility = Visibility.Visible;
-                    if (_deckFileText is not null) _deckFileText.Visibility = Visibility.Collapsed;
-                    RefreshDeckLoopStatus();
-                    RenderDeckAnalysisResult();
-                }
-                store?.MediaAssets.DeleteDeckTrack(item.Id);
-                RebuildSavedDeckTracksStrip();
-                if (_deckFileText is not null)
-                    _deckFileText.Text = FormatCurrentDeckFileLabel();
-                _setStatus($"已从真歌定调库移除「{item.Title}」。");
+                e.Handled = true;
+                DeleteDeckTrackItem(item);
             };
+            DockPanel.SetDock(delBtn, Dock.Right);
+            rowDock.Children.Add(delBtn);
 
-            row.Children.Add(openBtn);
-            row.Children.Add(delBtn);
-            chipBorder.Child = row;
-            _deckSavedTracksWrap.Children.Add(chipBorder);
+            var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = (isCurrent ? "▶ " : "") + item.Title,
+                FontSize = 12,
+                FontWeight = isCurrent ? FontWeights.Bold : FontWeights.SemiBold,
+                Foreground = isCurrent ? AppDialogs.AccentHoverBrush : AppDialogs.TitleBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = item.Title
+            });
+
+            var metaRow = new WrapPanel { Margin = new Thickness(0, 3, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            metaRow.Children.Add(new Border
+            {
+                Background = hasKey ? CorrectCardBg : SegTrackBg,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(0, 0, 6, 0),
+                Child = new TextBlock
+                {
+                    Text = keyText,
+                    FontSize = 10,
+                    FontWeight = hasKey ? FontWeights.Bold : FontWeights.Normal,
+                    Foreground = hasKey ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush
+                }
+            });
+
+            if (item.LoopASec.HasValue && item.LoopBSec.HasValue)
+            {
+                metaRow.Children.Add(new TextBlock
+                {
+                    Text = "🔁 A–B",
+                    FontSize = 10,
+                    Foreground = AppDialogs.MutedBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            infoStack.Children.Add(metaRow);
+            rowDock.Children.Add(infoStack);
+            card.Child = rowDock;
+
+            card.MouseEnter += (_, _) =>
+            {
+                if (!isCurrent) card.Background = SoftHoverBg;
+            };
+            card.MouseLeave += (_, _) =>
+            {
+                if (!isCurrent) card.Background = Brushes.White;
+            };
+            card.MouseLeftButtonUp += (_, _) => LoadManagedDeckTrack(item, autoPlay: true);
+
+            _deckTrackListPanel.Children.Add(card);
         }
+    }
+
+    private void DeleteDeckTrackItem(AudioDeckTrackRecord item)
+    {
+        var store = _getStore?.Invoke();
+        var wasActive = _deckActiveTrack?.Id == item.Id;
+
+        store?.MediaAssets.DeleteDeckTrack(item.Id);
+
+        if (wasActive)
+        {
+            StopAudioDeckPlayback();
+            _deckBackend.Close();
+            _deckActiveTrack = null;
+            _deckFilePath = "";
+            _deckDurationSec = 0;
+            _deckLoopA = null;
+            _deckLoopB = null;
+            _deckLoopEnabled = false;
+            _deckAnalysisResult = null;
+            ShowDeckError("");
+
+            var nextTrack = store?.MediaAssets.ListDeckTracks().FirstOrDefault();
+            if (nextTrack is not null)
+            {
+                LoadManagedDeckTrack(nextTrack, autoPlay: false);
+            }
+            else
+            {
+                if (_deckSeekSlider is not null) _deckSeekSlider.Value = 0;
+                if (_deckTimeText is not null) _deckTimeText.Text = FormatDeckTime();
+                if (_deckEmptyDropZone is not null) _deckEmptyDropZone.Visibility = Visibility.Visible;
+                if (_deckActiveWorkspaceStack is not null) _deckActiveWorkspaceStack.Visibility = Visibility.Collapsed;
+                RefreshDeckLoopStatus();
+                RenderDeckAnalysisResult();
+            }
+        }
+
+        RebuildSavedDeckTracksList();
+        _setStatus($"已从真歌定调库移除「{item.Title}」。");
     }
 
     private void OpenLocalAudioFileDialog()
     {
         var dlg = new OpenFileDialog
         {
-            Title = "选择要练习定调的本地音频",
-            Filter = "音频文件 (*.mp3;*.wav;*.m4a;*.wma)|*.mp3;*.wav;*.m4a;*.wma|WAV 音频 (*.wav)|*.wav|所有文件 (*.*)|*.*"
+            Title = "选择要练习定调的本地歌曲（支持多选）",
+            Multiselect = true,
+            Filter = "音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.wma)|*.mp3;*.flac;*.wav;*.m4a;*.aac;*.wma|WAV / FLAC 无损 (*.wav;*.flac)|*.wav;*.flac|所有文件 (*.*)|*.*"
         };
-        if (dlg.ShowDialog() == true)
-            ImportAndLoadDeckAudioFile(dlg.FileName);
+        if (dlg.ShowDialog() == true && dlg.FileNames.Length > 0)
+            ImportAndLoadMultipleAudioFiles(dlg.FileNames);
     }
 
-    private async void ImportAndLoadDeckAudioFile(string path)
+    private async void ImportAndLoadMultipleAudioFiles(IReadOnlyList<string> paths)
     {
-        if (_disposed || _deckImporting || string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        if (_disposed || _deckImporting || paths.Count == 0) return;
+        var validPaths = paths.Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p)).ToList();
+        if (validPaths.Count == 0) return;
 
         _deckImporting = true;
+        ShowDeckError("");
         try
         {
             var store = _getStore?.Invoke();
             if (store is not null)
             {
-                _setStatus($"正在导入并托管音频：{Path.GetFileName(path)} ...");
-                try
+                AudioDeckTrackRecord? lastImported = null;
+                var errors = new List<string>();
+
+                _setStatus(validPaths.Count == 1
+                    ? $"正在导入并校验音频：{Path.GetFileName(validPaths[0])} ..."
+                    : $"正在批量导入 {validPaths.Count} 首音频...");
+
+                await Task.Run(() =>
                 {
-                    var track = await Task.Run(() => store.MediaAssets.ImportAndRegisterAudioDeckTrack(path));
-                    if (_disposed) return;
-                    LoadManagedDeckTrack(track);
+                    foreach (var p in validPaths)
+                    {
+                        try
+                        {
+                            lastImported = store.MediaAssets.ImportAndRegisterAudioDeckTrack(p);
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"{Path.GetFileName(p)}：{ex.Message}");
+                        }
+                    }
+                });
+
+                if (_disposed) return;
+
+                if (errors.Count > 0)
+                {
+                    var errMsg = string.Join("\n", errors);
+                    ShowDeckError(errMsg);
+                    _setStatus(errors[0]);
+                }
+
+                if (lastImported is not null)
+                {
+                    LoadManagedDeckTrack(lastImported, autoPlay: true);
                     return;
                 }
-                catch (Exception ex)
-                {
-                    if (_disposed) return;
-                    _setStatus($"音频入库失败，改为直接播放原路径：{ex.Message}");
-                }
+
+                if (errors.Count > 0)
+                    return; // Encrypted/invalid file — do not attempt raw open
             }
 
             if (_disposed) return;
             _deckActiveTrack = null;
-            LoadDeckAudioFileCore(path, loopA: null, loopB: null, speed: _deckSpeed, keyHint: "");
+            LoadDeckAudioFileCore(validPaths[0], loopA: null, loopB: null, speed: _deckSpeed, keyHint: "", autoPlay: true);
         }
         finally
         {
@@ -587,7 +904,7 @@ public sealed partial class EarTrainerStageView
         }
     }
 
-    private void LoadManagedDeckTrack(AudioDeckTrackRecord track)
+    private void LoadManagedDeckTrack(AudioDeckTrackRecord track, bool autoPlay)
     {
         var store = _getStore?.Invoke();
         if (store is null) return;
@@ -595,7 +912,22 @@ public sealed partial class EarTrainerStageView
         var absPath = store.MediaAssets.ResolveAssetPath(track.RelativePath);
         if (!File.Exists(absPath))
         {
-            _setStatus($"找不到托管音频文件：{track.Title}（可能已被手动删除）");
+            ShowDeckError($"找不到托管音频文件：{track.Title}（路径：{absPath}）");
+            return;
+        }
+
+        // Verify previously imported file isn't a disguised encrypted NCM/KGM file
+        var (isDrm, drmKind, _) = MediaAssetStore.InspectAudioHeader(absPath);
+        if (isDrm)
+        {
+            StopAudioDeckPlayback();
+            _deckBackend.Close();
+            _deckActiveTrack = null;
+            _deckFilePath = "";
+            if (_deckEmptyDropZone is not null) _deckEmptyDropZone.Visibility = Visibility.Visible;
+            if (_deckActiveWorkspaceStack is not null) _deckActiveWorkspaceStack.Visibility = Visibility.Collapsed;
+            ShowDeckError($"「{track.Title}」实为{drmKind}，无法解码播放。请点左侧该曲目右侧的 × 移除后，重新导入标准未加密音频！");
+            RebuildSavedDeckTracksList();
             return;
         }
 
@@ -603,13 +935,15 @@ public sealed partial class EarTrainerStageView
         store.MediaAssets.SaveDeckTrack(_deckActiveTrack);
 
         var keyHint = !string.IsNullOrWhiteSpace(track.UserKey) ? track.UserKey : track.DetectedKey;
-        LoadDeckAudioFileCore(absPath, track.LoopASec, track.LoopBSec, track.SpeedRatio, keyHint);
-        RebuildSavedDeckTracksStrip();
+        LoadDeckAudioFileCore(absPath, track.LoopASec, track.LoopBSec, track.SpeedRatio, keyHint, autoPlay);
+        RebuildSavedDeckTracksList();
     }
 
-    private void LoadDeckAudioFileCore(string path, double? loopA, double? loopB, double speed, string keyHint)
+    private void LoadDeckAudioFileCore(string path, double? loopA, double? loopB, double speed, string keyHint, bool autoPlay)
     {
         StopAudioDeckPlayback();
+        ShowDeckError("");
+
         _deckFilePath = path;
         _deckLoopA = loopA;
         _deckLoopB = loopB;
@@ -628,55 +962,100 @@ public sealed partial class EarTrainerStageView
             _deckLastFretPc = null;
         }
 
-        _deckPlayer ??= new MediaPlayer();
-        _deckPlayer.MediaOpened -= OnDeckMediaOpened;
-        _deckPlayer.MediaEnded -= OnDeckMediaEnded;
-        _deckPlayer.MediaFailed -= OnDeckMediaFailed;
-        _deckPlayer.MediaOpened += OnDeckMediaOpened;
-        _deckPlayer.MediaEnded += OnDeckMediaEnded;
-        _deckPlayer.MediaFailed += OnDeckMediaFailed;
+        if (_deckEmptyDropZone is not null)
+            _deckEmptyDropZone.Visibility = Visibility.Collapsed;
+        if (_deckActiveWorkspaceStack is not null)
+            _deckActiveWorkspaceStack.Visibility = Visibility.Visible;
+        if (_deckFileText is not null)
+            _deckFileText.Text = FormatCurrentDeckTitle();
+        if (_deckFileMetaText is not null)
+            _deckFileMetaText.Text = FormatCurrentDeckMeta();
+        if (_deckModeToggleBtn is not null)
+            _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
 
-        try
+        UpdateDeckSpeedStyles();
+        RefreshDeckLoopStatus();
+        RefreshDeckFretHint();
+        RenderDeckAnalysisResult();
+
+        if (_deckSeekSlider is not null)
         {
-            _deckPlayer.Open(new Uri(Path.GetFullPath(path)));
-            _deckPlayer.SpeedRatio = _deckSpeed;
-            if (_deckLoopEnabled && _deckLoopA.HasValue)
-                _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
-
-            if (_deckEmptyDropZone is not null)
-                _deckEmptyDropZone.Visibility = Visibility.Collapsed;
-            if (_deckFileText is not null)
-            {
-                _deckFileText.Text = FormatCurrentDeckFileLabel();
-                _deckFileText.Visibility = Visibility.Visible;
-            }
-            if (_deckModeToggleBtn is not null)
-                _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
-
-            UpdateDeckSpeedStyles();
-            RefreshDeckLoopStatus();
-            RefreshDeckFretHint();
-            RenderDeckAnalysisResult();
-            _setStatus(_deckActiveTrack is not null
-                ? $"已加载托管曲目「{_deckActiveTrack.Title}」（A–B 循环与定调记录已自动同步到 SQLite）"
-                : $"已加载本地曲目：{Path.GetFileName(path)}");
+            _deckSeekSlider.Maximum = 1;
+            _deckSeekSlider.Value = 0;
         }
-        catch (Exception ex)
-        {
-            _setStatus($"音频加载失败：{ex.Message}");
-        }
+
+        var initialSeek = _deckLoopEnabled && _deckLoopA.HasValue ? _deckLoopA.Value : (double?)null;
+        _deckBackend.Volume = _deckVolume;
+        _deckBackend.Open(path, initialSpeed: _deckSpeed, initialSeekSec: initialSeek, autoPlay: autoPlay);
+        _deckTimer.Start();
+
+        if (_deckPlayPauseBtn is not null)
+            _deckPlayPauseBtn.Content = autoPlay ? "⏸ 暂停" : "▶ 播放原曲";
+
+        if (_deckTimeText is not null)
+            _deckTimeText.Text = FormatDeckTime();
+
+        _setStatus(_deckActiveTrack is not null
+            ? $"已就绪：「{_deckActiveTrack.Title}」{(autoPlay ? "（正在播放，点上方 2D 指板可叠音找主音）" : "（按 Space 即可播放）")}"
+            : $"已加载本地曲目：{Path.GetFileName(path)}");
     }
 
-    private void OnDeckMediaFailed(object? sender, ExceptionEventArgs e)
+    private void OnDeckBackendMediaReady(double durationSec)
     {
-        _deckIsPlaying = false;
+        if (_disposed) return;
+        if (durationSec > 0)
+        {
+            _deckDurationSec = durationSec;
+            if (_deckSeekSlider is not null)
+            {
+                _deckSeekSlider.Maximum = Math.Max(1, _deckDurationSec);
+                _deckSeekSlider.Value = Math.Clamp(_deckBackend.PositionSeconds, 0, Math.Max(1, _deckDurationSec));
+            }
+            if (!_deckBackend.IsPlaying)
+                _deckTimer.Stop();
+        }
+        if (_deckPlayPauseBtn is not null)
+            _deckPlayPauseBtn.Content = _deckBackend.IsPlaying ? "⏸ 暂停" : "▶ 播放原曲";
+        if (_deckTimeText is not null)
+            _deckTimeText.Text = FormatDeckTime();
+        UpdateDeckLoopRangeVisual();
+    }
+
+    private void OnDeckBackendMediaEnded()
+    {
+        if (_disposed) return;
+        if (_deckLoopEnabled && _deckLoopA.HasValue)
+        {
+            _deckBackend.Seek(_deckLoopA.Value);
+            _deckBackend.Play();
+            return;
+        }
         _deckTimer.Stop();
         if (_deckPlayPauseBtn is not null)
             _deckPlayPauseBtn.Content = "▶ 播放原曲";
-        _setStatus($"音频无法解码播放（可能是加密或损坏格式）：{e.ErrorException?.Message ?? "未知格式"}");
     }
 
-    private void PersistActiveDeckTrackState()
+    private void OnDeckBackendMediaError(string message)
+    {
+        if (_disposed) return;
+        _deckTimer.Stop();
+        if (_deckPlayPauseBtn is not null)
+            _deckPlayPauseBtn.Content = "▶ 播放原曲";
+        ShowDeckError(message);
+        _setStatus(message);
+    }
+
+    private void ShowDeckError(string message)
+    {
+        _deckErrorMessage = message ?? "";
+        if (_deckErrorBanner is not null && _deckErrorText is not null)
+        {
+            _deckErrorText.Text = _deckErrorMessage;
+            _deckErrorBanner.Visibility = string.IsNullOrWhiteSpace(_deckErrorMessage) ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    private void PersistActiveDeckTrackState(bool refreshSidebar)
     {
         var store = _getStore?.Invoke();
         if (store is null || _deckActiveTrack is null) return;
@@ -703,18 +1082,23 @@ public sealed partial class EarTrainerStageView
             LastPlayedAt = DateTime.Now
         };
         store.MediaAssets.SaveDeckTrack(_deckActiveTrack);
+
         if (_deckFileText is not null)
-            _deckFileText.Text = FormatCurrentDeckFileLabel();
-        RebuildSavedDeckTracksStrip();
+            _deckFileText.Text = FormatCurrentDeckTitle();
+        if (_deckFileMetaText is not null)
+            _deckFileMetaText.Text = FormatCurrentDeckMeta();
+        if (refreshSidebar)
+            RebuildSavedDeckTracksList();
     }
 
     private void ScrubDeckSeconds(double deltaSeconds)
     {
-        if (_deckPlayer is null || _deckDurationSec <= 0) return;
-        var next = Math.Clamp(_deckPlayer.Position.TotalSeconds + deltaSeconds, 0, _deckDurationSec);
-        _deckPlayer.Position = TimeSpan.FromSeconds(next);
+        if (!_deckBackend.HasMedia) return;
+        var max = _deckDurationSec > 0 ? _deckDurationSec : 3600;
+        var next = Math.Clamp(_deckBackend.PositionSeconds + deltaSeconds, 0, max);
+        _deckBackend.Seek(next);
         if (_deckSeekSlider is not null)
-            _deckSeekSlider.Value = next;
+            _deckSeekSlider.Value = Math.Clamp(next, 0, Math.Max(1, _deckDurationSec));
         if (_deckTimeText is not null)
             _deckTimeText.Text = FormatDeckTime();
     }
@@ -743,56 +1127,26 @@ public sealed partial class EarTrainerStageView
         _deckLoopRangeBar.Visibility = Visibility.Visible;
     }
 
-    private void OnDeckMediaOpened(object? sender, EventArgs e)
-    {
-        if (_deckPlayer is null) return;
-        if (_deckPlayer.NaturalDuration.HasTimeSpan)
-        {
-            _deckDurationSec = _deckPlayer.NaturalDuration.TimeSpan.TotalSeconds;
-            if (_deckSeekSlider is not null)
-                _deckSeekSlider.Maximum = Math.Max(1, _deckDurationSec);
-        }
-        if (_deckTimeText is not null)
-            _deckTimeText.Text = FormatDeckTime();
-        UpdateDeckLoopRangeVisual();
-    }
-
-    private void OnDeckMediaEnded(object? sender, EventArgs e)
-    {
-        if (_deckPlayer is null) return;
-        if (_deckLoopEnabled && _deckLoopA.HasValue)
-        {
-            _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
-            _deckPlayer.Play();
-            return;
-        }
-        _deckIsPlaying = false;
-        _deckTimer.Stop();
-        if (_deckPlayPauseBtn is not null)
-            _deckPlayPauseBtn.Content = "▶ 播放原曲";
-    }
-
     private void ToggleDeckPlayPause()
     {
-        if (string.IsNullOrEmpty(_deckFilePath) || _deckPlayer is null)
+        if (string.IsNullOrEmpty(_deckFilePath) || !_deckBackend.HasMedia)
         {
             OpenLocalAudioFileDialog();
             return;
         }
 
-        if (_deckIsPlaying)
+        if (_deckBackend.IsPlayingOrPending)
         {
-            _deckPlayer.Pause();
-            _deckIsPlaying = false;
+            _deckBackend.Pause();
             _deckTimer.Stop();
             if (_deckPlayPauseBtn is not null)
                 _deckPlayPauseBtn.Content = "▶ 播放原曲";
         }
         else
         {
-            _deckPlayer.SpeedRatio = _deckSpeed;
-            _deckPlayer.Play();
-            _deckIsPlaying = true;
+            ShowDeckError("");
+            _deckBackend.SpeedRatio = _deckSpeed;
+            _deckBackend.Play();
             _deckTimer.Start();
             if (_deckPlayPauseBtn is not null)
                 _deckPlayPauseBtn.Content = "⏸ 暂停";
@@ -802,12 +1156,9 @@ public sealed partial class EarTrainerStageView
     private void SetDeckSpeed(double speed)
     {
         _deckSpeed = speed;
-        if (_deckPlayer is not null)
-        {
-            try { _deckPlayer.SpeedRatio = speed; } catch { }
-        }
+        _deckBackend.SpeedRatio = speed;
         UpdateDeckSpeedStyles();
-        PersistActiveDeckTrackState();
+        PersistActiveDeckTrackState(refreshSidebar: false);
     }
 
     private void UpdateDeckSpeedStyles()
@@ -818,12 +1169,15 @@ public sealed partial class EarTrainerStageView
 
     private void OnDeckTimerTick(object? sender, EventArgs e)
     {
-        if (_deckPlayer is null || !_deckIsPlaying) return;
-        var pos = _deckPlayer.Position.TotalSeconds;
+        if (!_deckBackend.HasMedia) return;
+        _deckBackend.PollTick();
+
+        if (!_deckBackend.IsPlaying) return;
+        var pos = _deckBackend.PositionSeconds;
 
         if (_deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue && pos >= _deckLoopB.Value)
         {
-            _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
+            _deckBackend.Seek(_deckLoopA.Value);
             pos = _deckLoopA.Value;
         }
 
@@ -835,8 +1189,8 @@ public sealed partial class EarTrainerStageView
 
     private string FormatDeckTime()
     {
-        var cur = _deckPlayer is not null ? _deckPlayer.Position : TimeSpan.Zero;
-        var tot = TimeSpan.FromSeconds(_deckDurationSec);
+        var cur = TimeSpan.FromSeconds(Math.Max(0, _deckBackend.PositionSeconds));
+        var tot = TimeSpan.FromSeconds(Math.Max(0, _deckDurationSec));
         return $"{cur:mm\\:ss} / {tot:mm\\:ss}";
     }
 
@@ -849,7 +1203,7 @@ public sealed partial class EarTrainerStageView
             else if (_deckLoopA.HasValue)
                 _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
             else
-                _deckLoopStatusText.Text = "提示：听到副歌时点「设为 A 点 / B 点」可循环并自动保存点位";
+                _deckLoopStatusText.Text = "听到副歌时点「设为 A 点 / B 点」自动循环记忆";
         }
         UpdateDeckLoopRangeVisual();
     }
@@ -871,7 +1225,7 @@ public sealed partial class EarTrainerStageView
     {
         _deckLastFretPc = ((midi % 12) + 12) % 12;
         RefreshDeckFretHint();
-        PersistActiveDeckTrackState();
+        PersistActiveDeckTrackState(refreshSidebar: true);
     }
 
     private async void RunDeckKeyAnalysisAsync()
@@ -879,7 +1233,7 @@ public sealed partial class EarTrainerStageView
         if (_deckAnalyzing || _disposed) return;
         if (string.IsNullOrEmpty(_deckFilePath) || !File.Exists(_deckFilePath))
         {
-            _setStatus("请先导入一首本地音频再检测参考调性！");
+            _setStatus("请先在左侧选择或导入一首本地音频再检测参考调性！");
             return;
         }
 
@@ -896,7 +1250,6 @@ public sealed partial class EarTrainerStageView
             var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(analyzedPath));
             if (_disposed) return;
 
-            // Discard stale result if the user switched tracks or cleared the deck while analyzing
             if (!string.Equals(_deckFilePath, analyzedPath, StringComparison.OrdinalIgnoreCase))
                 return;
 
@@ -908,14 +1261,17 @@ public sealed partial class EarTrainerStageView
                 if (_deckModeToggleBtn is not null)
                     _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
                 RefreshDeckFretHint();
-                PersistActiveDeckTrackState();
+                PersistActiveDeckTrackState(refreshSidebar: true);
             }
             RenderDeckAnalysisResult();
         }
         catch (Exception ex)
         {
             if (!_disposed)
+            {
+                ShowDeckError($"调性分析失败：{ex.Message}");
                 _setStatus($"调性分析失败：{ex.Message}");
+            }
         }
         finally
         {
@@ -936,17 +1292,17 @@ public sealed partial class EarTrainerStageView
 
         var box = new Border
         {
-            Background = _deckAnalysisResult.Success ? WarmPaperBg : new SolidColorBrush(Color.FromRgb(255, 251, 235)),
-            BorderBrush = _deckAnalysisResult.Success ? WarmPaperBorder : new SolidColorBrush(Color.FromRgb(252, 211, 77)),
+            Background = _deckAnalysisResult.Success ? Brushes.White : new SolidColorBrush(Color.FromRgb(255, 251, 235)),
+            BorderBrush = _deckAnalysisResult.Success ? CardBorder : new SolidColorBrush(Color.FromRgb(252, 211, 77)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 9, 12, 9)
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(14, 10, 14, 10)
         };
         var st = new StackPanel();
         st.Children.Add(new TextBlock
         {
             Text = _deckAnalysisResult.Success
-                ? $"🎯 算法参考定调（已分析前 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒，点任意候选可直接套用到指板）"
+                ? $"🎯 算法参考定调（已分析前 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒，点击任意候选直接同步到指板）"
                 : "ℹ 调性检测说明",
             FontSize = 12,
             FontWeight = FontWeights.Bold,
@@ -980,7 +1336,7 @@ public sealed partial class EarTrainerStageView
                     if (_deckModeToggleBtn is not null)
                         _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
                     RefreshDeckFretHint();
-                    PersistActiveDeckTrackState();
+                    PersistActiveDeckTrackState(refreshSidebar: true);
                     ApplyKeyToFretboard(c.TonicPitch, c.IsMinor);
                 };
                 candWrap.Children.Add(btn);
