@@ -141,4 +141,90 @@ public sealed class EarTrainerEngineTests
             Assert.Equal((byte)'F', buf[3]);
         }
     }
+
+    [Fact]
+    public void PlatformEncryptedAudioExtensions_AreDetectedAndGuidedCleanly()
+    {
+        Assert.True(EarTrainerEngine.IsPlatformEncryptedAudioExtension("song.ncm"));
+        Assert.True(EarTrainerEngine.IsPlatformEncryptedAudioExtension("C:\\Music\\track.QMCFLAC"));
+        Assert.True(EarTrainerEngine.IsPlatformEncryptedAudioExtension("demo.kgm"));
+        Assert.False(EarTrainerEngine.IsPlatformEncryptedAudioExtension("song.mp3"));
+        Assert.False(EarTrainerEngine.IsPlatformEncryptedAudioExtension("song.flac"));
+        Assert.False(EarTrainerEngine.IsPlatformEncryptedAudioExtension("song.wav"));
+        Assert.False(EarTrainerEngine.IsPlatformEncryptedAudioExtension("song.aac"));
+
+        var tempNcm = Path.Combine(Path.GetTempPath(), $"xianpu_enc_test_{Guid.NewGuid():N}.ncm");
+        try
+        {
+            File.WriteAllBytes(tempNcm, [0x43, 0x54, 0x45, 0x4E]);
+            var res = EarTrainerEngine.AnalyzeAudioFile(tempNcm);
+            Assert.False(res.Success);
+            Assert.Contains("监听电脑正在播放", res.Message);
+        }
+        finally
+        {
+            if (File.Exists(tempNcm)) File.Delete(tempNcm);
+        }
+    }
+
+    [Fact]
+    public void LoopbackRecorder_EncodeMonoPcm16Wav_RoundTripsIntoGMajorKeyDetection()
+    {
+        const int sr = 22050;
+        var totalSamples = sr * 4;
+        var mono = new float[totalSamples];
+
+        // 4 seconds of G major progression: G (0..1s), C (1..2s), D (2..3s), G (3..4s)
+        int[][] chords =
+        [
+            [55, 59, 62, 67], // G major
+            [48, 52, 55, 60], // C major
+            [50, 54, 57, 62], // D major
+            [55, 59, 62, 67]  // G major
+        ];
+        for (var seg = 0; seg < 4; seg++)
+        {
+            var start = seg * sr;
+            var notes = chords[seg];
+            for (var i = 0; i < sr; i++)
+            {
+                double v = 0;
+                var t = (double)i / sr;
+                foreach (var midi in notes)
+                {
+                    var freq = 440.0 * Math.Pow(2.0, (midi - 69) / 12.0);
+                    v += Math.Sin(2.0 * Math.PI * freq * t);
+                }
+                mono[start + i] = (float)(v / notes.Length * 0.6);
+            }
+        }
+
+        var wavBytes = Xianpu.Desktop.Services.SystemAudioLoopbackRecorder.EncodeMonoPcm16Wav(mono, sr);
+        Assert.Equal(44 + totalSamples * 2, wavBytes.Length);
+
+        var tempWav = Path.Combine(Path.GetTempPath(), $"xianpu_loopback_test_{Guid.NewGuid():N}.wav");
+        try
+        {
+            File.WriteAllBytes(tempWav, wavBytes);
+            var analysis = EarTrainerEngine.AnalyzeAudioFile(tempWav);
+            Assert.True(analysis.Success, analysis.Message);
+            Assert.NotEmpty(analysis.Candidates);
+            Assert.Equal(7, analysis.Candidates[0].TonicPitch); // G
+            Assert.False(analysis.Candidates[0].IsMinor);       // Major
+        }
+        finally
+        {
+            if (File.Exists(tempWav)) File.Delete(tempWav);
+        }
+    }
+
+    [Fact]
+    public void LoopbackRecorder_ListCandidateAudioSources_AlwaysIncludesDefaultOption()
+    {
+        var sources = Xianpu.Desktop.Services.SystemAudioLoopbackRecorder.ListCandidateAudioSources();
+        Assert.NotEmpty(sources);
+        Assert.Equal(Xianpu.Desktop.Services.SystemAudioLoopbackRecorder.DefaultAllExcludeSelfId, sources[0].Id);
+        Assert.True(sources[0].ExcludeSelf);
+        Assert.Null(sources[0].TargetProcessId);
+    }
 }
