@@ -58,16 +58,41 @@ public static class WinMediaFoundationDecoder
             }
             startedMf = true;
 
-            hr = MFCreateSourceReaderFromURL(Path.GetFullPath(filePath), IntPtr.Zero, out reader);
+            var fileUri = new Uri(Path.GetFullPath(filePath), UriKind.Absolute).AbsoluteUri;
+            hr = MFCreateSourceReaderFromURL(fileUri, IntPtr.Zero, out reader);
             if (hr != 0 || reader is null)
             {
-                error = $"无法读取音频流 (0x{hr:X8})";
-                return false;
+                hr = MFCreateSourceReaderFromURL(Path.GetFullPath(filePath), IntPtr.Zero, out reader);
+                if (hr != 0 || reader is null)
+                {
+                    error = $"无法读取音频流 (0x{hr:X8})";
+                    return false;
+                }
             }
 
-            // Deselect video/other streams, select only first audio stream
-            _ = reader.SetStreamSelection(StreamIndexAllStreams, false);
-            hr = reader.SetStreamSelection(StreamIndexFirstAudio, true);
+            // Locate the first audio stream index explicitly (0..7) so stream index constants never fail across Windows Server/Desktop SKUs
+            uint audioStreamIndex = StreamIndexFirstAudio;
+            for (uint s = 0; s < 8; s++)
+            {
+                if (reader.GetCurrentMediaType(s, out var probeType) == 0 && probeType is not null)
+                {
+                    try
+                    {
+                        if (probeType.GetMajorType(out var major) == 0 && major == MfMediaTypeAudio)
+                        {
+                            audioStreamIndex = s;
+                            break;
+                        }
+                    }
+                    finally
+                    {
+                        SafeRelease(probeType);
+                    }
+                }
+            }
+
+            _ = reader.SetStreamSelection(StreamIndexAllStreams, 0);
+            hr = reader.SetStreamSelection(audioStreamIndex, 1);
             if (hr != 0)
             {
                 error = $"未检测到可解码的音频轨 (0x{hr:X8})";
@@ -91,22 +116,28 @@ public static class WinMediaFoundationDecoder
             _ = reqType.SetGUID(ref keySub, ref subPcm);
             _ = reqType.SetUINT32(ref keyBits, 16);
 
-            hr = reader.SetCurrentMediaType(StreamIndexFirstAudio, IntPtr.Zero, reqType);
+            hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
             if (hr != 0)
             {
-                // Fallback: request 32-bit float PCM
+                // Fallback: request 32-bit float PCM (or let MF pick default bit depth)
                 var subFloat = MfAudioFormatFloat;
                 _ = reqType.SetGUID(ref keySub, ref subFloat);
                 _ = reqType.SetUINT32(ref keyBits, 32);
-                hr = reader.SetCurrentMediaType(StreamIndexFirstAudio, IntPtr.Zero, reqType);
+                hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
                 if (hr != 0)
                 {
-                    error = $"音频编码不受系统支持 (0x{hr:X8})";
-                    return false;
+                    _ = reqType.DeleteItem(ref keyBits);
+                    _ = reqType.SetGUID(ref keySub, ref subPcm);
+                    hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
+                    if (hr != 0)
+                    {
+                        error = $"音频编码不受系统支持 (0x{hr:X8})";
+                        return false;
+                    }
                 }
             }
 
-            hr = reader.GetCurrentMediaType(StreamIndexFirstAudio, out actualType);
+            hr = reader.GetCurrentMediaType(audioStreamIndex, out actualType);
             if (hr != 0 || actualType is null)
             {
                 error = "无法读取解码后的音频参数。";
@@ -120,7 +151,7 @@ public static class WinMediaFoundationDecoder
             _ = actualType.GetUINT32(ref keyBits, out var bits);
             _ = actualType.GetGUID(ref keySub, out var actualSub);
 
-            if (channels == 0 || sr < 8000 || (bits != 16 && bits != 32))
+            if (channels == 0 || sr < 8000 || (bits != 16 && bits != 24 && bits != 32))
             {
                 error = "解码输出参数异常。";
                 return false;
@@ -137,7 +168,7 @@ public static class WinMediaFoundationDecoder
             while (mono.Count < maxFrames)
             {
                 hr = reader.ReadSample(
-                    StreamIndexFirstAudio,
+                    audioStreamIndex,
                     0,
                     out _,
                     out var streamFlags,
@@ -179,9 +210,14 @@ public static class WinMediaFoundationDecoder
                                     for (var c = 0; c < channels; c++)
                                     {
                                         var pos = baseIdx + c * bytesPerSample;
-                                        double v = isFloat
-                                            ? BitConverter.ToSingle(scratch, pos)
-                                            : BitConverter.ToInt16(scratch, pos) / 32768.0;
+                                        double v = (isFloat, bits) switch
+                                        {
+                                            (true, 32) => BitConverter.ToSingle(scratch, pos),
+                                            (false, 16) => BitConverter.ToInt16(scratch, pos) / 32768.0,
+                                            (false, 24) => (scratch[pos] | (scratch[pos + 1] << 8) | ((sbyte)scratch[pos + 2] << 16)) / 8388608.0,
+                                            (false, 32) => BitConverter.ToInt32(scratch, pos) / 2147483648.0,
+                                            _ => 0.0
+                                        };
                                         sum += v;
                                     }
                                     mono.Add((float)(sum / channels));
@@ -302,8 +338,8 @@ public static class WinMediaFoundationDecoder
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMFSourceReader
     {
-        [PreserveSig] int GetStreamSelection(uint dwStreamIndex, [MarshalAs(UnmanagedType.Bool)] out bool pfSelected);
-        [PreserveSig] int SetStreamSelection(uint dwStreamIndex, [MarshalAs(UnmanagedType.Bool)] bool fSelected);
+        [PreserveSig] int GetStreamSelection(uint dwStreamIndex, out int pfSelected);
+        [PreserveSig] int SetStreamSelection(uint dwStreamIndex, int fSelected);
         [PreserveSig] int GetNativeMediaType(uint dwStreamIndex, uint dwMediaTypeIndex, out IMFMediaType ppMediaType);
         [PreserveSig] int GetCurrentMediaType(uint dwStreamIndex, out IMFMediaType ppMediaType);
         [PreserveSig] int SetCurrentMediaType(uint dwStreamIndex, IntPtr pdwStreamIndex, IMFMediaType pMediaType);
