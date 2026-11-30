@@ -38,7 +38,7 @@
 ### 5. 本地曲库、练琴辅助与高清输出
 - **谱头信息**：在谱面顶部直接编辑歌名、原唱、原调 / 选调 / 变调夹与可选 BPM，导出 PNG / 打印时一并呈现。
 - **可折叠本地曲库**：支持按歌名、原唱、调号、分类或歌词关键词实时搜索，支持 `★ 收藏`、自定义分类、新建/副本/重命名/批量改词/删除。
-- **自定义数据路径 & 自动历史快照**：默认存放于 `%LocalAppData%\Xianpu\library.json`，可在「设置与备份」中自由切换存放目录（支持直接指向网盘同步盘实现多设备同步）；每次保存自动在 `backups/` 保留最近 5 份历史快照，并支持**一键导出整库 / 从备份恢复**。
+- **SQLite 结构化曲库、受控音频资源库 & 自动历史快照**：底层采用本地 **SQLite（`%LocalAppData%\Xianpu\stringnote.db`，WAL 模式 + FTS5 全文检索 + 单曲 O(1) 增量落盘）** 轻松支撑万级曲库，老版本 `library.json` 启动时自动无损迁移并归档备份；导入的练耳/扒谱音频自动按 SHA-256 去重托管在 `assets/audio/` 中（支持一键清理未引用资源）；「设置与备份」支持自由切换数据目录，并在 `backups/` 自动滚动保留最近 5 份 `.db` 在线快照，同时兼容 `.db` 与 `.xianpu-library.json` 导出恢复。
 - **A4 分页打印 / 导出 PDF & 高清 PNG**：支持智能防断行分页打印 A4 曲谱或调用 `Microsoft Print to PDF` 输出矢量 PDF；一键导出高清无选中框 PNG 图片，也支持 `.xianpu.json` 单曲分享。
 - **练琴专注模式（`F5`）**：一键隐藏编辑栏、放大谱面，并浮出自动滚屏与节拍器控制条，再按 `F5` 返回编辑。
 - **看谱自动滚屏 & 内置节拍器**：集成多档速度自动滚屏（`Space` 空格随时暂停/继续）与零依赖木鱼音色节拍器（联动谱头 `BPM`，支持 `4/4`、`3/4`、`6/8` 拍号切换）。
@@ -106,7 +106,7 @@ pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
 
 ## 开发说明
 
-- 架构：WPF + 渐进式 MVVM（`CommunityToolkit.Mvvm`），视图模型位于 `app/Xianpu.Desktop/ViewModels/`，纯逻辑服务位于 `Services/`。
+- 架构：WPF + 渐进式 MVVM（`CommunityToolkit.Mvvm`）+ 本地 SQLite（`Microsoft.Data.Sqlite`），视图模型位于 `app/Xianpu.Desktop/ViewModels/`，持久化与资源服务位于 `Services/`。
 - 单元测试：`dotnet test tests/Xianpu.Desktop.Tests`（覆盖移调、LRC 导入、段落分析、AI 导入、曲库备份与视图模型）。
 - 每次 Push / PR 会在 GitHub Actions `windows-latest` 上自动构建并运行测试；`main` 分支要求 `build-windows` 检查通过后才能合并。
 - 更多协作约定见 [AGENTS.md](AGENTS.md)。

@@ -24,24 +24,24 @@ internal static class SettingsDialog
         Action<LibraryData, string> applyLoadedLibrary)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(580, Math.Min(700, workArea.Width * 0.84));
-        var winHeight = Math.Max(480, Math.Min(620, workArea.Height * 0.86));
+        var winWidth = Math.Max(600, Math.Min(720, workArea.Width * 0.85));
+        var winHeight = Math.Max(520, Math.Min(680, workArea.Height * 0.88));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
             "设置与曲库备份",
-            "自定义曲库数据存放路径（支持网盘同步目录），管理自动历史快照与整库备份恢复",
+            "自定义曲库数据存放路径（支持网盘同步目录），管理 SQLite 数据库、托管音频资源与历史快照",
             winWidth,
             winHeight,
             resizable: true,
             out var root,
             badgeText: "设");
 
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory section
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory + Storage KPIs
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 1: Backup section
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Footer
 
-        // ─── Section 1: Data Directory ───────────────────────────────────────────────
+        // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
         var pathSection = new Border
         {
             Background = AppDialogs.SubtleSurfaceBrush,
@@ -54,7 +54,7 @@ internal static class SettingsDialog
         var pathStack = new StackPanel();
         pathStack.Children.Add(new TextBlock
         {
-            Text = "曲库数据存放路径",
+            Text = "曲库数据存放路径与存储引擎",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
@@ -84,18 +84,56 @@ internal static class SettingsDialog
         };
         pathStack.Children.Add(pathBox);
 
-        var pathBtnRow = new WrapPanel();
+        var pathBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         var changeDirBtn = AppDialogs.CreateAccentOutlineButton(owner, "更改目录...", minWidth: 102);
         changeDirBtn.Margin = new Thickness(0, 0, 8, 4);
         var resetDirBtn = AppDialogs.CreateSecondaryButton(owner, "恢复默认", minWidth: 88);
         resetDirBtn.Margin = new Thickness(0, 0, 8, 4);
         var openDirBtn = AppDialogs.CreateSecondaryButton(owner, "打开目录", minWidth: 88);
-        openDirBtn.Margin = new Thickness(0, 0, 0, 4);
+        openDirBtn.Margin = new Thickness(0, 0, 8, 4);
+        var cleanupAssetsBtn = AppDialogs.CreateSecondaryButton(owner, "清理未引用音频", minWidth: 112);
+        cleanupAssetsBtn.Margin = new Thickness(0, 0, 0, 4);
 
         pathBtnRow.Children.Add(changeDirBtn);
         pathBtnRow.Children.Add(resetDirBtn);
         pathBtnRow.Children.Add(openDirBtn);
+        pathBtnRow.Children.Add(cleanupAssetsBtn);
         pathStack.Children.Add(pathBtnRow);
+
+        // Two side-by-side Storage Engine KPI Cards
+        var kpiGrid = new Grid();
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var dbKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.AccentHoverBrush, Text = "🗄 SQLite 结构化主库 (WAL + FTS5)" };
+        var dbKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var dbKpiCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = new StackPanel { Children = { dbKpiTitle, dbKpiValue } }
+        };
+        Grid.SetColumn(dbKpiCard, 0);
+        kpiGrid.Children.Add(dbKpiCard);
+
+        var mediaKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.TitleBrush, Text = "🎧 受控音频资源仓库 (assets/audio)" };
+        var mediaKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var mediaKpiCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = new StackPanel { Children = { mediaKpiTitle, mediaKpiValue } }
+        };
+        Grid.SetColumn(mediaKpiCard, 2);
+        kpiGrid.Children.Add(mediaKpiCard);
+        pathStack.Children.Add(kpiGrid);
 
         pathSection.Child = pathStack;
         Grid.SetRow(pathSection, 0);
@@ -214,10 +252,22 @@ internal static class SettingsDialog
             }
             else
             {
-                pathHint.Text = "当前使用默认数据目录（与安装程序分离，卸载重装或自动更新均不会覆盖曲谱）。可切换至网盘同步盘实现多设备同步。";
+                pathHint.Text = "结构化曲库已采用本地 SQLite（stringnote.db · WAL 模式），音频等资源托管在 assets/ 目录，升级重装均不覆盖。";
                 changeDirBtn.IsEnabled = true;
                 resetDirBtn.IsEnabled = false;
             }
+
+            var dbSizeKb = File.Exists(store.LibraryPath) ? Math.Max(1, (int)Math.Round(new FileInfo(store.LibraryPath).Length / 1024.0)) : 0;
+            var songCount = getCurrentLibrary().Songs.Count;
+            dbKpiValue.Text = $"stringnote.db · {songCount} 首曲谱 · {dbSizeKb} KB";
+
+            var media = store.MediaAssets.GetStorageSummary();
+            var mediaMb = media.TotalBytes / (1024.0 * 1024.0);
+            var orphanText = media.OrphanCount > 0
+                ? $" · 含 {media.OrphanCount} 项冗余 ({media.OrphanBytes / (1024.0 * 1024.0):0.00} MB)"
+                : " · SHA-256 去重无冗余";
+            mediaKpiValue.Text = $"{media.AssetCount} 个音频 / {mediaMb:0.00} MB{orphanText}";
+            cleanupAssetsBtn.IsEnabled = media.OrphanCount > 0;
         }
 
         void RefreshBackupsUi()
@@ -277,10 +327,13 @@ internal static class SettingsDialog
                 return;
             }
 
-            var targetLibraryPath = Path.Combine(normalizedTarget, "library.json");
-            var existingCount = LibraryStore.PeekLibrarySongCount(targetLibraryPath);
+            var previousDataDir = store.DataDirectory;
+            var previousDbPath = store.LibraryPath;
+            var previousCustomDir = store.IsUsingCustomDataDirectory ? store.DataDirectory : null;
 
-            if (existingCount.HasValue)
+            var (targetLibraryPath, existingCount) = LibraryStore.PeekDirectoryLibrary(normalizedTarget);
+
+            if (existingCount.HasValue && targetLibraryPath is not null)
             {
                 var choice = ShowTargetConflictDialog(window, normalizedTarget, existingCount.Value, getCurrentLibrary().Songs.Count);
                 if (choice == TargetLibraryConflictChoice.Cancel)
@@ -290,8 +343,8 @@ internal static class SettingsDialog
                 {
                     if (choice == TargetLibraryConflictChoice.LoadExisting)
                     {
-                        var loaded = LibraryStore.LoadLibraryBackup(targetLibraryPath);
                         store.SetCustomDataDirectory(normalizedTarget);
+                        var loaded = store.Load();
                         applyLoadedLibrary(loaded, $"已切换数据目录并加载目标曲库（共 {loaded.Songs.Count} 首）。");
                     }
                     else
@@ -301,6 +354,7 @@ internal static class SettingsDialog
                         store.SetCustomDataDirectory(normalizedTarget);
                         store.CreateManualSnapshot("before-overwrite");
                         store.Save(currentLib);
+                        store.MediaAssets.CopyAssetsAndTracksFrom(previousDataDir, previousDbPath);
                         applyLoadedLibrary(currentLib, $"已切换数据目录并保存当前曲库（共 {currentLib.Songs.Count} 首）。");
                     }
                     RefreshPathUi();
@@ -309,6 +363,7 @@ internal static class SettingsDialog
                 }
                 catch (Exception ex)
                 {
+                    store.SetCustomDataDirectory(previousCustomDir);
                     AppDialogs.ShowError(window, "切换目录失败", ex.Message);
                 }
             }
@@ -318,7 +373,7 @@ internal static class SettingsDialog
                 if (!AppDialogs.Confirm(
                         window,
                         "切换数据存放目录",
-                        $"将把当前曲库（共 {currentCount} 首）复制到新目录并立即切换：\n{normalizedTarget}\n\n原目录文件会保留作为兜底备份，不会删除。",
+                        $"将把当前曲库（共 {currentCount} 首）与托管音频资源复制到新目录并立即切换：\n{normalizedTarget}\n\n原目录文件会保留作为兜底备份，不会删除。",
                         "确定切换"))
                 {
                     return;
@@ -329,13 +384,16 @@ internal static class SettingsDialog
                     var currentLib = getCurrentLibrary();
                     store.SetCustomDataDirectory(normalizedTarget);
                     store.Save(currentLib);
-                    applyLoadedLibrary(currentLib, $"已切换数据目录至 {store.DataDirectory}（共 {currentLib.Songs.Count} 首）。");
+                    var migratedTracks = store.MediaAssets.CopyAssetsAndTracksFrom(previousDataDir, previousDbPath);
+                    var mediaNote = migratedTracks > 0 ? $"，同步迁移 {migratedTracks} 首托管真歌" : "";
+                    applyLoadedLibrary(currentLib, $"已切换数据目录至 {store.DataDirectory}（共 {currentLib.Songs.Count} 首{mediaNote}）。");
                     RefreshPathUi();
                     RefreshBackupsUi();
                     statusText.Text = $"已切换数据目录至：{store.DataDirectory}";
                 }
                 catch (Exception ex)
                 {
+                    store.SetCustomDataDirectory(previousCustomDir);
                     AppDialogs.ShowError(window, "切换目录失败", ex.Message);
                 }
             }
@@ -360,6 +418,7 @@ internal static class SettingsDialog
                 store.CreateManualSnapshot("before-restore");
                 store.Save(backupLib);
                 applyLoadedLibrary(backupLib, $"已从备份恢复整库（共 {backupLib.Songs.Count} 首曲谱）。");
+                RefreshPathUi();
                 RefreshBackupsUi();
                 statusText.Text = $"已恢复整库（共 {backupLib.Songs.Count} 首），旧曲库已自动留存快照。";
             }
@@ -410,21 +469,34 @@ internal static class SettingsDialog
             }
         };
 
+        cleanupAssetsBtn.Click += (_, _) =>
+        {
+            var (removed, freed) = store.MediaAssets.CleanupOrphanedAssets();
+            RefreshPathUi();
+            statusText.Text = removed > 0
+                ? $"已清理 {removed} 个未引用音频资源，释放 {freed / (1024.0 * 1024.0):0.00} MB 空间。"
+                : "没有需要清理的冗余音频资源。";
+        };
+
         exportAllBtn.Click += (_, _) =>
         {
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
             var dialog = new SaveFileDialog
             {
                 Title = "导出完整曲库备份",
-                Filter = "弦笺曲库备份 (*.xianpu-library.json)|*.xianpu-library.json|JSON 文件 (*.json)|*.json",
-                FileName = $"StringNote-Library-{stamp}.xianpu-library.json"
+                Filter = "SQLite 数据库快照 (*.db)|*.db|弦笺 JSON 曲库备份 (*.xianpu-library.json)|*.xianpu-library.json|JSON 文件 (*.json)|*.json",
+                FileName = $"StringNote-Library-{stamp}.db"
             };
             if (dialog.ShowDialog(window) != true) return;
 
             try
             {
                 var lib = getCurrentLibrary();
-                LibraryStore.ExportLibraryBackup(lib, dialog.FileName);
+                if (string.Equals(Path.GetExtension(dialog.FileName), ".db", StringComparison.OrdinalIgnoreCase))
+                    store.ExportSqliteSnapshot(dialog.FileName);
+                else
+                    LibraryStore.ExportLibraryBackup(lib, dialog.FileName);
+
                 statusText.Text = $"已导出整库备份（共 {lib.Songs.Count} 首）：{Path.GetFileName(dialog.FileName)}";
                 AppDialogs.ShowInfo(window, "整库导出成功", $"已导出完整曲库（共 {lib.Songs.Count} 首曲谱、{lib.Categories.Count} 个分类）至：\n{dialog.FileName}");
             }
@@ -438,8 +510,8 @@ internal static class SettingsDialog
         {
             var dialog = new OpenFileDialog
             {
-                Title = "选择整库备份文件",
-                Filter = "弦笺曲库备份 (*.xianpu-library.json;*.json)|*.xianpu-library.json;*.json|所有文件 (*.*)|*.*"
+                Title = "选择整库备份文件（支持 SQLite .db 与旧版 JSON）",
+                Filter = "弦笺曲库备份 (*.db;*.xianpu-library.json;*.json)|*.db;*.xianpu-library.json;*.json|所有文件 (*.*)|*.*"
             };
             if (dialog.ShowDialog(window) != true) return;
             RestoreFromBackupFile(dialog.FileName, $"文件 {Path.GetFileName(dialog.FileName)}");
@@ -450,8 +522,8 @@ internal static class SettingsDialog
             var created = store.CreateManualSnapshot("manual");
             RefreshBackupsUi();
             statusText.Text = created is not null
-                ? $"已创建手动快照：{Path.GetFileName(created)}"
-                : "当前尚未生成 library.json，请先保存曲谱后再创建快照。";
+                ? $"已创建 SQLite 安全快照：{Path.GetFileName(created)}"
+                : "当前尚未生成 stringnote.db，请先保存曲谱后再创建快照。";
         };
 
         restoreSnapshotBtn.Click += (_, _) =>

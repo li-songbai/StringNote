@@ -38,6 +38,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private static readonly Brush SegTrackBg = Freeze(new SolidColorBrush(Color.FromRgb(236, 240, 238)));
     private static readonly Brush WarmPaperBg = Freeze(new SolidColorBrush(Color.FromRgb(253, 251, 246)));
     private static readonly Brush WarmPaperBorder = Freeze(new SolidColorBrush(Color.FromRgb(232, 226, 211)));
+    private static readonly Brush SoftHoverBg = Freeze(new SolidColorBrush(Color.FromRgb(234, 243, 237)));
+    private static readonly Brush SoftHoverBorder = Freeze(new SolidColorBrush(Color.FromRgb(148, 191, 164)));
+    private static readonly Brush CorrectCardBg = Freeze(new SolidColorBrush(Color.FromRgb(232, 246, 237)));
+    private static readonly Brush WrongCardBg = Freeze(new SolidColorBrush(Color.FromRgb(254, 242, 242)));
+    private static readonly Brush WrongCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
 
     private readonly FretboardCanvas _fretboard;
     private readonly GuitarAudioService _audio;
@@ -46,6 +51,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private readonly Action<List<ProgressionStep>> _exportToProgressionTab;
     private readonly Action<string> _setStatus;
     private readonly Action? _syncTopControlsFromFretboard;
+    private readonly Func<LibraryStore?>? _getStore;
     private readonly Random _rng = new();
     private readonly DispatcherTimer _seqTimer = new();
 
@@ -58,6 +64,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private bool _useLibrarySongsInProgression;
     private int _currentStreak;
     private bool _questionSolved;
+    private bool _questionMissedOnce;
 
     // Daily 5-minute 8-question mixed warmup state
     private bool _warmupActive;
@@ -82,10 +89,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private Button _warmupToggleBtn = null!;
     private Border _warmupBanner = null!;
     private TextBlock _warmupBannerText = null!;
+    private StackPanel _warmupDotsPanel = null!;
+    private WrapPanel _skillRadarWrap = null!;
     private Border _statsPill = null!;
     private TextBlock _statsBadgeText = null!;
     private TextBlock _questionTitleText = null!;
     private TextBlock _questionSubText = null!;
+    private TextBlock _shortcutHintText = null!;
     private WrapPanel _replayBarWrap = null!;
     private StackPanel _workspacePanel = null!;
     private Border _feedbackBanner = null!;
@@ -144,7 +154,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         Action onLibraryMutated,
         Action<List<ProgressionStep>> exportToProgressionTab,
         Action<string> setStatus,
-        Action? syncTopControlsFromFretboard = null)
+        Action? syncTopControlsFromFretboard = null,
+        Func<LibraryStore?>? getStore = null)
     {
         _fretboard = fretboard;
         _audio = audio;
@@ -153,6 +164,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _exportToProgressionTab = exportToProgressionTab;
         _setStatus = setStatus;
         _syncTopControlsFromFretboard = syncTopControlsFromFretboard;
+        _getStore = getStore;
 
         _seqTimer.Tick += OnSequenceTimerTick;
         InitAudioDeckTimer();
@@ -182,6 +194,28 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         StopAudioDeckPlayback();
         if (_mode == EarTrainerMode.ProgressionTranscriber && _progSlotsWrap is not null)
             RebuildProgressionSlotsVisual();
+    }
+
+    public void HandleSpaceKey()
+    {
+        if (_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck)
+        {
+            ToggleDeckPlayPause();
+            return;
+        }
+        PlayCurrentQuestionAudio();
+    }
+
+    public bool HandleEnterKey()
+    {
+        if (_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck)
+            return false;
+        if (_questionSolved)
+        {
+            AdvanceNextQuestion();
+            return true;
+        }
+        return false;
     }
 
     public void OnFretboardClicked(int stringIdx, int fret, int midi)
@@ -325,24 +359,36 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         topBar.Child = topDock;
         root.Children.Add(topBar);
 
-        // ─── Daily 5-Minute Warmup Progress Banner ───────────────────────────────
+        // ─── Daily 5-Minute Warmup Progress Banner (with 8-Dot Step Track) ───────
         _warmupBanner = new Border
         {
             Visibility = Visibility.Collapsed,
             Background = AppDialogs.AccentLightBrush,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+            BorderBrush = SoftHoverBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 8, 14, 8),
             Margin = new Thickness(0, 0, 0, 10)
         };
+        var warmupDock = new DockPanel();
+        _warmupDotsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        DockPanel.SetDock(_warmupDotsPanel, Dock.Right);
+        warmupDock.Children.Add(_warmupDotsPanel);
+
         _warmupBannerText = new TextBlock
         {
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.AccentHoverBrush
+            Foreground = AppDialogs.AccentHoverBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0)
         };
-        _warmupBanner.Child = _warmupBannerText;
+        warmupDock.Children.Add(_warmupBannerText);
+        _warmupBanner.Child = warmupDock;
         root.Children.Add(_warmupBanner);
 
         // ─── Main Interactive Challenge Card ─────────────────────────────────────
@@ -352,16 +398,39 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(18, 16, 18, 16)
+            Padding = new Thickness(20, 16, 20, 18),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 14,
+                ShadowDepth = 2,
+                Opacity = 0.06,
+                Color = Color.FromRgb(15, 23, 42)
+            }
         };
         var mainStack = new StackPanel();
 
         var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var rightHeaderStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        _shortcutHintText = new TextBlock
+        {
+            Text = "Space 重听 · Enter 下一题",
+            FontSize = 10.5,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        rightHeaderStack.Children.Add(_shortcutHintText);
+
         _nextQuestionBtn = CreatePillBtn("下一题 →", isPrimary: true);
-        _nextQuestionBtn.Padding = new Thickness(14, 6, 14, 6);
+        _nextQuestionBtn.Padding = new Thickness(15, 6, 15, 6);
         _nextQuestionBtn.Click += (_, _) => AdvanceNextQuestion();
-        DockPanel.SetDock(_nextQuestionBtn, Dock.Right);
-        headerDock.Children.Add(_nextQuestionBtn);
+        rightHeaderStack.Children.Add(_nextQuestionBtn);
+        DockPanel.SetDock(rightHeaderStack, Dock.Right);
+        headerDock.Children.Add(rightHeaderStack);
 
         var titleStack = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         _questionTitleText = new TextBlock
@@ -375,7 +444,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             FontSize = 12,
             Foreground = AppDialogs.MutedBrush,
             Margin = new Thickness(0, 4, 0, 0),
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18
         };
         titleStack.Children.Add(_questionTitleText);
         titleStack.Children.Add(_questionSubText);
@@ -398,7 +468,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             BorderBrush = WarmPaperBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 10, 14, 10)
+            Padding = new Thickness(14, 11, 14, 11)
         };
         var fbDock = new DockPanel();
         _revealDiagram = new ChordDiagramView { Width = 92, Height = 110 };
@@ -429,6 +499,20 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
         mainCard.Child = mainStack;
         root.Children.Add(mainCard);
+
+        // ─── Bottom 5-Stage Accuracy Radar Strip (Quick-Jump to Weak Spots) ──────
+        var radarCard = new Border
+        {
+            Background = SoftSurface,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 10, 0, 4)
+        };
+        _skillRadarWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        radarCard.Child = _skillRadarWrap;
+        root.Children.Add(radarCard);
 
         scroll.Content = root;
         return scroll;
@@ -470,7 +554,24 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             return;
         }
         _warmupBanner.Visibility = Visibility.Visible;
-        _warmupBannerText.Text = $"⏱ 每日 5 分钟综合热身 · 第 {_warmupIndex + 1} / {WarmupPlan.Length} 题（本轮已一次命中：{_warmupCorrect} 题） · 完成当前题后点右上角「下一题 →」";
+        _warmupBannerText.Text = $"⏱ 每日 5 分钟综合热身 · 第 {_warmupIndex + 1} / {WarmupPlan.Length} 题（命中 {_warmupCorrect} 题）";
+
+        _warmupDotsPanel.Children.Clear();
+        for (var i = 0; i < WarmupPlan.Length; i++)
+        {
+            var isDone = i < _warmupIndex || (i == _warmupIndex && _questionSolved);
+            var isCurrent = i == _warmupIndex;
+            _warmupDotsPanel.Children.Add(new Border
+            {
+                Width = isCurrent ? 18 : 8,
+                Height = 8,
+                CornerRadius = new CornerRadius(4),
+                Margin = new Thickness(3, 0, 0, 0),
+                Background = isDone
+                    ? AppDialogs.AccentBrush
+                    : (isCurrent ? new SolidColorBrush(Color.FromRgb(217, 119, 6)) : new SolidColorBrush(Color.FromRgb(203, 213, 225)))
+            });
+        }
     }
 
     private void AdvanceNextQuestion()
@@ -506,6 +607,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     {
         StopPlayback();
         _questionSolved = false;
+        _questionMissedOnce = false;
         _feedbackBanner.Visibility = Visibility.Collapsed;
         _feedbackActionsWrap.Children.Clear();
         _feedbackActionsWrap.Visibility = Visibility.Collapsed;
@@ -513,9 +615,10 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _fretboard.HighlightedChord = null;
         _fretboard.Refresh();
 
-        _nextQuestionBtn.Visibility = _mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        var isAudioDeck = _mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck;
+        _nextQuestionBtn.Visibility = isAudioDeck ? Visibility.Collapsed : Visibility.Visible;
+        if (_shortcutHintText is not null)
+            _shortcutHintText.Text = isAudioDeck ? "Space 播放/暂停原曲" : "Space 重听 · Enter 下一题";
 
         switch (_mode)
         {
@@ -926,7 +1029,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             var noteName = MusicTheoryCatalog.NoteName((tonic + semi) % 12, pf);
             var isTarget = semi == pick.Semi;
             var btn = CreateAnswerCardButton($"{deg} 级", $"({noteName})", minWidth: 74);
-            btn.Click += (_, _) => SubmitDegreeGuess(deg, isTarget, fromFretboard: false, clickedMidi: _anchorTonicMidi + semi);
+            btn.Click += (_, _) =>
+            {
+                if (_questionSolved) return;
+                MarkAnswerCardState(btn, isTarget);
+                SubmitDegreeGuess(deg, isTarget, fromFretboard: false, clickedMidi: _anchorTonicMidi + semi);
+            };
             btnWrap.Children.Add(btn);
         }
         _workspacePanel.Children.Add(btnWrap);
@@ -1105,6 +1213,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 if (_questionSolved) return;
                 if (isMatch)
                 {
+                    MarkAnswerCardState(btn, isCorrect: true);
                     _questionSolved = true;
                     RecordAttempt(EarTrainerMode.ChordQualityQuiz, true);
                     if (_quizChordShape is not null)
@@ -1120,6 +1229,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 }
                 else
                 {
+                    MarkAnswerCardState(btn, isCorrect: false);
                     RecordAttempt(EarTrainerMode.ChordQualityQuiz, false);
                     var wrongSym = rootName + optItem.Suffix;
                     var wrongShape = ResolveChordShape(wrongSym);
@@ -1389,11 +1499,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             {
                 Content = "▶ 单听",
                 FontSize = 10,
-                Padding = new Thickness(5, 1, 5, 1),
+                Padding = new Thickness(6, 2, 6, 2),
                 Background = Brushes.White,
                 BorderBrush = CardBorder,
                 BorderThickness = new Thickness(1),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Template = BuildRoundedButtonTemplate(SoftHoverBg, SoftHoverBorder, cornerRadius: 6)
             };
             soloBtn.Click += (_, e) =>
             {
@@ -1561,6 +1672,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 if (_questionSolved) return;
                 if (string.Equals(opt.Tag, _radarCorrectTag, StringComparison.Ordinal))
                 {
+                    MarkAnswerCardState(btn, isCorrect: true);
                     _questionSolved = true;
                     RecordAttempt(EarTrainerMode.NonDiatonicRadar, true);
                     var revealChords = string.Join(" → ", _radarBars.Select(b => $"{b.ChordSymbol}({b.Roman})"));
@@ -1581,6 +1693,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 }
                 else
                 {
+                    MarkAnswerCardState(btn, isCorrect: false);
                     RecordAttempt(EarTrainerMode.NonDiatonicRadar, false);
                     ShowFeedback(false, "× 还差一点！再重听一次第 2～4 小节的色彩转折点：",
                         "提示：第 2 小节突然变亮并吸向伤感小和弦多半是 V7/vi；结尾大四级突然变暗叹息多半是 iv 小调借用！");
@@ -1630,12 +1743,14 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             _currentStreak++;
             if (_warmupActive)
             {
-                _warmupCorrect++;
+                if (!_questionMissedOnce)
+                    _warmupCorrect++;
                 UpdateWarmupBanner();
             }
         }
         else
         {
+            _questionMissedOnce = true;
             _currentStreak = 0;
         }
 
@@ -1658,7 +1773,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             if (correct)
                 stat.Correct++;
 
-            _onLibraryMutated();
+            var store = _getStore?.Invoke();
+            if (store is not null)
+                store.SaveEarStats(lib);
+            else
+                _onLibraryMutated();
         }
         RefreshStatsBadge();
     }
@@ -1673,26 +1792,82 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var rate = total > 0 ? (int)Math.Round(100.0 * ok / total) : 0;
         _statsBadgeText.Text = $"🔥 连对 {_currentStreak}（最高 {best}） · 总正确率 {rate}% ({ok}/{total})";
 
+        (EarTrainerMode M, string ShortName, string FullName)[] labels =
+        [
+            (EarTrainerMode.KeyFinder, "🧭 定调", "🧭 听音定调"),
+            (EarTrainerMode.ScaleDegreeHunt, "🎯 音级", "🎯 音级寻音"),
+            (EarTrainerMode.ChordQualityQuiz, "🎸 色彩", "🎸 色彩盲听"),
+            (EarTrainerMode.ProgressionTranscriber, "🎼 扒谱", "🎼 级数扒谱"),
+            (EarTrainerMode.NonDiatonicRadar, "⚡ 离调", "⚡ 离调雷达")
+        ];
+
         if (_statsPill is not null)
         {
-            (EarTrainerMode M, string Name)[] labels =
-            [
-                (EarTrainerMode.KeyFinder, "🧭 听音定调"),
-                (EarTrainerMode.ScaleDegreeHunt, "🎯 音级寻音"),
-                (EarTrainerMode.ChordQualityQuiz, "🎸 色彩盲听"),
-                (EarTrainerMode.ProgressionTranscriber, "🎼 级数扒谱"),
-                (EarTrainerMode.NonDiatonicRadar, "⚡ 离调雷达")
-            ];
-            var lines = new List<string> { "分项命中率雷达：" };
-            foreach (var (m, name) in labels)
+            var lines = new List<string> { "分项命中率雷达（点击底部胶囊可直达对应阶段）：" };
+            foreach (var (m, _, fullName) in labels)
             {
                 var st = lib?.EarStatsByMode.TryGetValue(m.ToString(), out var s) == true ? s : null;
                 if (st is not null && st.Attempts > 0)
-                    lines.Add($"  {name}：{(int)Math.Round(100.0 * st.Correct / st.Attempts)}% ({st.Correct}/{st.Attempts})");
+                    lines.Add($"  {fullName}：{(int)Math.Round(100.0 * st.Correct / st.Attempts)}% ({st.Correct}/{st.Attempts})");
                 else
-                    lines.Add($"  {name}：尚未练习");
+                    lines.Add($"  {fullName}：尚未练习");
             }
             _statsPill.ToolTip = string.Join("\n", lines);
+        }
+
+        if (_skillRadarWrap is not null)
+        {
+            _skillRadarWrap.Children.Clear();
+            _skillRadarWrap.Children.Add(new TextBlock
+            {
+                Text = "📊 五阶能力雷达：",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+
+            foreach (var (m, shortName, fullName) in labels)
+            {
+                var targetMode = m;
+                var st = lib?.EarStatsByMode.TryGetValue(m.ToString(), out var s) == true ? s : null;
+                var hasData = st is not null && st.Attempts > 0;
+                var pct = hasData ? (int)Math.Round(100.0 * st!.Correct / st.Attempts) : -1;
+                var isCurrent = m == _mode;
+
+                var text = hasData ? $"{shortName} {pct}% ({st!.Correct}/{st.Attempts})" : $"{shortName} 待练";
+                var chip = new Button
+                {
+                    Content = text,
+                    FontSize = 11,
+                    FontWeight = isCurrent ? FontWeights.Bold : FontWeights.Medium,
+                    Padding = new Thickness(9, 3, 9, 3),
+                    Margin = new Thickness(0, 2, 6, 2),
+                    Background = isCurrent
+                        ? AppDialogs.AccentLightBrush
+                        : (pct >= 80 ? CorrectCardBg : (pct >= 0 && pct < 60 ? WrongCardBg : Brushes.White)),
+                    Foreground = isCurrent
+                        ? AppDialogs.AccentHoverBrush
+                        : (pct >= 0 && pct < 60 ? AppDialogs.DangerBrush : AppDialogs.BodyBrush),
+                    BorderBrush = isCurrent
+                        ? AppDialogs.AccentBrush
+                        : (pct >= 0 && pct < 60 ? WrongCardBorder : CardBorder),
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"点击切换到「{fullName}」强化练习",
+                    Template = BuildRoundedButtonTemplate(SoftHoverBg, SoftHoverBorder, cornerRadius: 12)
+                };
+                chip.Click += (_, _) =>
+                {
+                    if (_warmupActive) StopDailyWarmup();
+                    _mode = targetMode;
+                    UpdateModeAndDifficultyStyles();
+                    RefreshStatsBadge();
+                    GenerateNewQuestion(playAudio: !(_mode == EarTrainerMode.KeyFinder && _keyFinderRealSongDeck));
+                };
+                _skillRadarWrap.Children.Add(chip);
+            }
         }
     }
 
@@ -1710,6 +1885,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             StyleTogglePill(_warmupToggleBtn, _warmupActive);
             _warmupToggleBtn.Content = _warmupActive ? "⏹ 结束热身" : "⏱ 每日 5 分钟热身";
         }
+        RefreshStatsBadge();
     }
 
     private static void StyleTogglePill(Button btn, bool active)
@@ -1720,11 +1896,52 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         btn.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
     }
 
+    private static void MarkAnswerCardState(Button btn, bool isCorrect)
+    {
+        btn.Background = isCorrect ? CorrectCardBg : WrongCardBg;
+        btn.BorderBrush = isCorrect ? AppDialogs.AccentBrush : WrongCardBorder;
+        btn.BorderThickness = new Thickness(1.8);
+    }
+
+    private static ControlTemplate BuildRoundedButtonTemplate(Brush hoverBg, Brush? hoverBorder, double cornerRadius)
+    {
+        var template = new ControlTemplate(typeof(Button));
+        var chrome = new FrameworkElementFactory(typeof(Border), "Chrome");
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        chrome.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+        chrome.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+        chrome.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        chrome.AppendChild(presenter);
+
+        template.VisualTree = chrome;
+
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, hoverBg, "Chrome"));
+        if (hoverBorder is not null)
+            hover.Setters.Add(new Setter(Border.BorderBrushProperty, hoverBorder, "Chrome"));
+        template.Triggers.Add(hover);
+
+        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.84, "Chrome"));
+        template.Triggers.Add(pressed);
+
+        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.48, "Chrome"));
+        template.Triggers.Add(disabled);
+
+        return template;
+    }
+
     private static Border CreateSegContainer() => new()
     {
         Background = SegTrackBg,
         CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(2),
+        Padding = new Thickness(3),
         Child = new StackPanel { Orientation = Orientation.Horizontal }
     };
 
@@ -1732,11 +1949,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     {
         Content = text,
         FontSize = 11.5,
-        Padding = new Thickness(9, 4, 9, 4),
+        Padding = new Thickness(10, 4, 10, 4),
         BorderThickness = new Thickness(0),
         Background = Brushes.Transparent,
         Foreground = AppDialogs.MutedBrush,
-        Cursor = Cursors.Hand
+        Cursor = Cursors.Hand,
+        Template = BuildRoundedButtonTemplate(SoftHoverBg, null, cornerRadius: 6)
     };
 
     private static void StyleSegBtn(Button btn, bool active)
@@ -1757,7 +1975,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         BorderBrush = isPrimary ? AppDialogs.AccentBrush : CardBorder,
         BorderThickness = new Thickness(1),
         Cursor = Cursors.Hand,
-        ToolTip = toolTip
+        ToolTip = toolTip,
+        Template = BuildRoundedButtonTemplate(
+            isPrimary ? AppDialogs.AccentHoverBrush : SoftHoverBg,
+            isPrimary ? AppDialogs.AccentHoverBrush : SoftHoverBorder,
+            cornerRadius: 8)
     };
 
     private static Button CreateAnswerCardButton(string mainText, string subText, double minWidth)
@@ -1784,12 +2006,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         {
             Content = st,
             MinWidth = minWidth,
-            Padding = new Thickness(12, 8, 12, 8),
+            Padding = new Thickness(13, 9, 13, 9),
             Margin = new Thickness(0, 0, 8, 8),
             Background = SoftSurface,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1.2),
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Hand,
+            Template = BuildRoundedButtonTemplate(SoftHoverBg, SoftHoverBorder, cornerRadius: 10)
         };
     }
 
