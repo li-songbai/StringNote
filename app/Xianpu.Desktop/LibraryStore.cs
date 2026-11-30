@@ -172,6 +172,9 @@ public sealed class LibraryStore
                 StringComparer.OrdinalIgnoreCase);
             loaded.WorkoutLogs ??= [];
             loaded.CompletedTheoryLessons ??= [];
+            loaded.EarStatsByMode = new Dictionary<string, EarModeStat>(
+                loaded.EarStatsByMode ?? new Dictionary<string, EarModeStat>(),
+                StringComparer.OrdinalIgnoreCase);
             if (applyCustomChords)
                 ChordCatalog.LoadCustomData(loaded.CustomChordsByKey, loaded.CustomChordShapes);
             foreach (var song in loaded.Songs)

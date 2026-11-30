@@ -558,7 +558,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 ActivateProgressionStep(0, playSound: true);
                 _setStatus?.Invoke($"已从「练耳扒谱室」将 4 小节和弦走向导入进行台：{string.Join(" → ", exportedSteps.Select(s => s.ChordName))}");
             },
-            msg => _setStatus?.Invoke(msg));
+            msg => _setStatus?.Invoke(msg),
+            SyncTopControlsFromFretboard);
 
         var tabHost = new Grid();
         _tabPages[0] = BuildLessonsTab();
