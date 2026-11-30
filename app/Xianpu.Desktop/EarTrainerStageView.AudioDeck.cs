@@ -26,6 +26,7 @@ public sealed partial class EarTrainerStageView
     private bool _deckPickedMinor;
     private AudioKeyEstimateResult? _deckAnalysisResult;
     private bool _deckAnalyzing;
+    private bool _deckImporting;
 
     // Deck UI references
     private TextBlock? _deckFileText;
@@ -139,7 +140,10 @@ public sealed partial class EarTrainerStageView
             deckCard.BorderBrush = CardBorder;
             deckCard.BorderThickness = new Thickness(1);
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                e.Handled = true;
                 ImportAndLoadDeckAudioFile(files[0]);
+            }
         };
 
         var st = new StackPanel();
@@ -548,27 +552,39 @@ public sealed partial class EarTrainerStageView
             ImportAndLoadDeckAudioFile(dlg.FileName);
     }
 
-    private void ImportAndLoadDeckAudioFile(string path)
+    private async void ImportAndLoadDeckAudioFile(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        if (_disposed || _deckImporting || string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
-        var store = _getStore?.Invoke();
-        if (store is not null)
+        _deckImporting = true;
+        try
         {
-            try
+            var store = _getStore?.Invoke();
+            if (store is not null)
             {
-                var track = store.MediaAssets.ImportAndRegisterAudioDeckTrack(path);
-                LoadManagedDeckTrack(track);
-                return;
+                _setStatus($"正在导入并托管音频：{Path.GetFileName(path)} ...");
+                try
+                {
+                    var track = await Task.Run(() => store.MediaAssets.ImportAndRegisterAudioDeckTrack(path));
+                    if (_disposed) return;
+                    LoadManagedDeckTrack(track);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (_disposed) return;
+                    _setStatus($"音频入库失败，改为直接播放原路径：{ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                _setStatus($"音频入库失败，改为直接播放原路径：{ex.Message}");
-            }
-        }
 
-        _deckActiveTrack = null;
-        LoadDeckAudioFileCore(path, loopA: null, loopB: null, speed: _deckSpeed, keyHint: "");
+            if (_disposed) return;
+            _deckActiveTrack = null;
+            LoadDeckAudioFileCore(path, loopA: null, loopB: null, speed: _deckSpeed, keyHint: "");
+        }
+        finally
+        {
+            _deckImporting = false;
+        }
     }
 
     private void LoadManagedDeckTrack(AudioDeckTrackRecord track)
@@ -615,12 +631,14 @@ public sealed partial class EarTrainerStageView
         _deckPlayer ??= new MediaPlayer();
         _deckPlayer.MediaOpened -= OnDeckMediaOpened;
         _deckPlayer.MediaEnded -= OnDeckMediaEnded;
+        _deckPlayer.MediaFailed -= OnDeckMediaFailed;
         _deckPlayer.MediaOpened += OnDeckMediaOpened;
         _deckPlayer.MediaEnded += OnDeckMediaEnded;
+        _deckPlayer.MediaFailed += OnDeckMediaFailed;
 
         try
         {
-            _deckPlayer.Open(new Uri(path));
+            _deckPlayer.Open(new Uri(Path.GetFullPath(path)));
             _deckPlayer.SpeedRatio = _deckSpeed;
             if (_deckLoopEnabled && _deckLoopA.HasValue)
                 _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
@@ -647,6 +665,15 @@ public sealed partial class EarTrainerStageView
         {
             _setStatus($"音频加载失败：{ex.Message}");
         }
+    }
+
+    private void OnDeckMediaFailed(object? sender, ExceptionEventArgs e)
+    {
+        _deckIsPlaying = false;
+        _deckTimer.Stop();
+        if (_deckPlayPauseBtn is not null)
+            _deckPlayPauseBtn.Content = "▶ 播放原曲";
+        _setStatus($"音频无法解码播放（可能是加密或损坏格式）：{e.ErrorException?.Message ?? "未知格式"}");
     }
 
     private void PersistActiveDeckTrackState()

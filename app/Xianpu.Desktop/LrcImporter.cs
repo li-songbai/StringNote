@@ -34,13 +34,23 @@ public static partial class LrcImporter
     [GeneratedRegex(@"^(?:主歌|副歌|预副歌|导歌|桥段|尾声|尾奏|前奏|引子|间奏|过渡|段落|重复|Part|Verse|Chorus|Pre-?Chorus|Bridge|Outro|Intro|Hook|Refrain|[A-Za-z]段)(?:[\s\-_#]*[0-9A-Za-z一二三四五六七八九十]+)?(?:\s*[（(].*?[)）])?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SectionNameRegex();
 
+    private const long MaxLyricFileBytes = 2L * 1024 * 1024;
+
     public static string ReadFile(string path)
     {
+        var info = new FileInfo(path);
+        if (info.Length > MaxLyricFileBytes)
+            throw new InvalidDataException($"歌词文件过大（{info.Length / (1024.0 * 1024.0):0.1} MB，上限 2 MB）。请确认选择的是纯文本 .lrc / .txt 歌词文件，而非音频或二进制文件。");
+
         var bytes = File.ReadAllBytes(path);
         if (bytes.AsSpan().StartsWith(new byte[] { 255, 254 }))
             return Encoding.Unicode.GetString(bytes);
         if (bytes.AsSpan().StartsWith(new byte[] { 254, 255 }))
             return Encoding.BigEndianUnicode.GetString(bytes);
+
+        if (LooksLikeBinaryPayload(bytes))
+            throw new InvalidDataException("检测到该文件是音频或二进制文件，无法作为歌词文本导入。");
+
         if (bytes.AsSpan().StartsWith(new byte[] { 239, 187, 191 }))
             return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
         try
@@ -52,6 +62,24 @@ public static partial class LrcImporter
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             return Encoding.GetEncoding("GB18030").GetString(bytes);
         }
+    }
+
+    private static bool LooksLikeBinaryPayload(byte[] bytes)
+    {
+        var sampleLen = Math.Min(bytes.Length, 4096);
+        if (sampleLen == 0) return false;
+
+        var controlCount = 0;
+        for (var i = 0; i < sampleLen; i++)
+        {
+            var b = bytes[i];
+            if (b == 0x00)
+                return true;
+            if (b < 0x20 && b != (byte)'\r' && b != (byte)'\n' && b != (byte)'\t')
+                controlCount++;
+        }
+
+        return controlCount * 10 > sampleLen;
     }
 
     public static SongModel Import(string content, string fileName) =>

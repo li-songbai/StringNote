@@ -69,7 +69,7 @@ public static class PartAnalyzer
             int? dupOf = null;
             int? simOf = null;
 
-            if (!cur.IsReference)
+            if (!cur.IsReference && rawBlocks.Count <= 200)
             {
                 for (var prev = 0; prev < i; prev++)
                 {
@@ -116,7 +116,7 @@ public static class PartAnalyzer
 
     public static void AutoSegment(IList<LyricLine> lines)
     {
-        if (lines.Count < 4) return;
+        if (lines.Count < 4 || lines.Count > 600) return;
 
         var norm = lines.Select(l => l.IsReferenceLine ? "" : NormalizeComparable(l.Text)).ToList();
         var boundaries = new HashSet<int> { 0 };
