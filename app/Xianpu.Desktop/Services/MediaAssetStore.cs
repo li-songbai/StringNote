@@ -62,7 +62,62 @@ public sealed class MediaAssetStore
             CreatedAt: existing?.CreatedAt ?? DateTime.Now);
 
         SqliteLibraryRepository.UpsertMediaAsset(dbPath, record);
-        return (record, targetAbs, WasDeduplicated: existing is not null);
+        var persisted = SqliteLibraryRepository.FindMediaAssetBySha256(dbPath, sha) ?? record;
+        return (persisted, targetAbs, WasDeduplicated: existing is not null);
+    }
+
+    /// <summary>
+    /// Migrates managed audio files and SQLite media_assets / audio_deck_tracks bookmarks
+    /// from a previous data directory into the current active data directory (e.g. when user switches directories).
+    /// </summary>
+    public int CopyAssetsAndTracksFrom(string sourceDataDir, string sourceDbPath)
+    {
+        if (string.IsNullOrWhiteSpace(sourceDataDir) || string.IsNullOrWhiteSpace(sourceDbPath))
+            return 0;
+        if (!File.Exists(sourceDbPath) || !SqliteLibraryRepository.IsSqliteFile(sourceDbPath))
+            return 0;
+
+        var targetDbPath = _getDbPath();
+        if (string.Equals(Path.GetFullPath(sourceDbPath), Path.GetFullPath(targetDbPath), StringComparison.OrdinalIgnoreCase))
+            return 0;
+
+        var srcAssets = SqliteLibraryRepository.ListAllMediaAssets(sourceDbPath);
+        var srcTracks = SqliteLibraryRepository.ListAudioDeckTracks(sourceDbPath);
+        if (srcAssets.Count == 0 && srcTracks.Count == 0)
+            return 0;
+
+        var assetIdMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var copiedTracks = 0;
+
+        foreach (var asset in srcAssets)
+        {
+            var srcNormRel = asset.RelativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+            var srcAbs = Path.Combine(sourceDataDir, srcNormRel);
+            var dstAbs = ResolveAssetPath(asset.RelativePath);
+
+            if (File.Exists(srcAbs))
+            {
+                var dstDir = Path.GetDirectoryName(dstAbs);
+                if (!string.IsNullOrWhiteSpace(dstDir))
+                    Directory.CreateDirectory(dstDir);
+                if (!File.Exists(dstAbs))
+                    File.Copy(srcAbs, dstAbs, overwrite: false);
+            }
+
+            SqliteLibraryRepository.UpsertMediaAsset(targetDbPath, asset);
+            var canonical = SqliteLibraryRepository.FindMediaAssetBySha256(targetDbPath, asset.Sha256) ?? asset;
+            assetIdMap[asset.Id] = canonical.Id;
+        }
+
+        foreach (var track in srcTracks)
+        {
+            if (!assetIdMap.TryGetValue(track.AssetId, out var mappedAssetId))
+                continue;
+            SqliteLibraryRepository.UpsertAudioDeckTrack(targetDbPath, track with { AssetId = mappedAssetId });
+            copiedTracks++;
+        }
+
+        return copiedTracks;
     }
 
     public AudioDeckTrackRecord ImportAndRegisterAudioDeckTrack(string sourceFilePath)

@@ -629,9 +629,18 @@ public static class EarTrainerEngine
             using var proc = Process.Start(psi);
             if (proc is null) return false;
 
+            // Drain stderr asynchronously so ffmpeg can never deadlock on a full 4KB error pipe
+            proc.ErrorDataReceived += (_, _) => { };
+            proc.BeginErrorReadLine();
+
             using var ms = new MemoryStream();
-            proc.StandardOutput.BaseStream.CopyTo(ms);
-            if (!proc.WaitForExit(8000) || proc.ExitCode != 0) return false;
+            var copyTask = proc.StandardOutput.BaseStream.CopyToAsync(ms);
+            if (!copyTask.Wait(8000) || !proc.WaitForExit(2000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return false;
+            }
+            if (proc.ExitCode != 0) return false;
 
             var bytes = ms.ToArray();
             if (bytes.Length < 4096) return false;

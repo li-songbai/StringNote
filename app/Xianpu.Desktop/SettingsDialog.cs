@@ -327,6 +327,10 @@ internal static class SettingsDialog
                 return;
             }
 
+            var previousDataDir = store.DataDirectory;
+            var previousDbPath = store.LibraryPath;
+            var previousCustomDir = store.IsUsingCustomDataDirectory ? store.DataDirectory : null;
+
             var (targetLibraryPath, existingCount) = LibraryStore.PeekDirectoryLibrary(normalizedTarget);
 
             if (existingCount.HasValue && targetLibraryPath is not null)
@@ -350,6 +354,7 @@ internal static class SettingsDialog
                         store.SetCustomDataDirectory(normalizedTarget);
                         store.CreateManualSnapshot("before-overwrite");
                         store.Save(currentLib);
+                        store.MediaAssets.CopyAssetsAndTracksFrom(previousDataDir, previousDbPath);
                         applyLoadedLibrary(currentLib, $"已切换数据目录并保存当前曲库（共 {currentLib.Songs.Count} 首）。");
                     }
                     RefreshPathUi();
@@ -358,6 +363,7 @@ internal static class SettingsDialog
                 }
                 catch (Exception ex)
                 {
+                    store.SetCustomDataDirectory(previousCustomDir);
                     AppDialogs.ShowError(window, "切换目录失败", ex.Message);
                 }
             }
@@ -367,7 +373,7 @@ internal static class SettingsDialog
                 if (!AppDialogs.Confirm(
                         window,
                         "切换数据存放目录",
-                        $"将把当前曲库（共 {currentCount} 首）复制到新目录并立即切换：\n{normalizedTarget}\n\n原目录文件会保留作为兜底备份，不会删除。",
+                        $"将把当前曲库（共 {currentCount} 首）与托管音频资源复制到新目录并立即切换：\n{normalizedTarget}\n\n原目录文件会保留作为兜底备份，不会删除。",
                         "确定切换"))
                 {
                     return;
@@ -378,13 +384,16 @@ internal static class SettingsDialog
                     var currentLib = getCurrentLibrary();
                     store.SetCustomDataDirectory(normalizedTarget);
                     store.Save(currentLib);
-                    applyLoadedLibrary(currentLib, $"已切换数据目录至 {store.DataDirectory}（共 {currentLib.Songs.Count} 首）。");
+                    var migratedTracks = store.MediaAssets.CopyAssetsAndTracksFrom(previousDataDir, previousDbPath);
+                    var mediaNote = migratedTracks > 0 ? $"，同步迁移 {migratedTracks} 首托管真歌" : "";
+                    applyLoadedLibrary(currentLib, $"已切换数据目录至 {store.DataDirectory}（共 {currentLib.Songs.Count} 首{mediaNote}）。");
                     RefreshPathUi();
                     RefreshBackupsUi();
                     statusText.Text = $"已切换数据目录至：{store.DataDirectory}";
                 }
                 catch (Exception ex)
                 {
+                    store.SetCustomDataDirectory(previousCustomDir);
                     AppDialogs.ShowError(window, "切换目录失败", ex.Message);
                 }
             }

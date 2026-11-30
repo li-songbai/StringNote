@@ -262,4 +262,42 @@ public sealed class SqliteStorageTests
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void MediaAssetStore_CopyAssetsAndTracksFrom_MigratesFilesAndLoopBookmarks()
+    {
+        var dirA = CreateIsolatedDir();
+        var dirB = CreateIsolatedDir();
+        var externalDir = CreateIsolatedDir();
+        try
+        {
+            var storeA = new LibraryStore(dirA);
+            storeA.Save(new LibraryData());
+
+            var wavBytes = GuitarAudioService.SynthesizeMixedNotes([(52, 0, 400), (55, 0, 400)]);
+            var srcWav = Path.Combine(externalDir, "迁移测试曲.wav");
+            File.WriteAllBytes(srcWav, wavBytes);
+
+            var trackA = storeA.MediaAssets.ImportAndRegisterAudioDeckTrack(srcWav);
+            storeA.MediaAssets.SaveDeckTrack(trackA with { LoopASec = 12.0, LoopBSec = 28.5, UserKey = "G 大调" });
+
+            var storeB = new LibraryStore(dirB);
+            storeB.Save(new LibraryData());
+            var copied = storeB.MediaAssets.CopyAssetsAndTracksFrom(storeA.DataDirectory, storeA.LibraryPath);
+
+            Assert.Equal(1, copied);
+            var tracksB = storeB.MediaAssets.ListDeckTracks();
+            Assert.Single(tracksB);
+            Assert.Equal(12.0, tracksB[0].LoopASec);
+            Assert.Equal(28.5, tracksB[0].LoopBSec);
+            Assert.Equal("G 大调", tracksB[0].UserKey);
+            Assert.True(File.Exists(storeB.MediaAssets.ResolveAssetPath(tracksB[0].RelativePath)));
+        }
+        finally
+        {
+            try { if (Directory.Exists(dirA)) Directory.Delete(dirA, recursive: true); } catch { }
+            try { if (Directory.Exists(dirB)) Directory.Delete(dirB, recursive: true); } catch { }
+            try { if (Directory.Exists(externalDir)) Directory.Delete(externalDir, recursive: true); } catch { }
+        }
+    }
 }

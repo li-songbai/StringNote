@@ -64,6 +64,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private bool _useLibrarySongsInProgression;
     private int _currentStreak;
     private bool _questionSolved;
+    private bool _questionMissedOnce;
 
     // Daily 5-minute 8-question mixed warmup state
     private bool _warmupActive;
@@ -606,6 +607,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     {
         StopPlayback();
         _questionSolved = false;
+        _questionMissedOnce = false;
         _feedbackBanner.Visibility = Visibility.Collapsed;
         _feedbackActionsWrap.Children.Clear();
         _feedbackActionsWrap.Visibility = Visibility.Collapsed;
@@ -1741,12 +1743,14 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             _currentStreak++;
             if (_warmupActive)
             {
-                _warmupCorrect++;
+                if (!_questionMissedOnce)
+                    _warmupCorrect++;
                 UpdateWarmupBanner();
             }
         }
         else
         {
+            _questionMissedOnce = true;
             _currentStreak = 0;
         }
 

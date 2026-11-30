@@ -508,10 +508,20 @@ public sealed partial class EarTrainerStageView
                 if (_deckActiveTrack?.Id == item.Id)
                 {
                     StopAudioDeckPlayback();
+                    try { _deckPlayer?.Close(); } catch { }
                     _deckActiveTrack = null;
                     _deckFilePath = "";
+                    _deckDurationSec = 0;
+                    _deckLoopA = null;
+                    _deckLoopB = null;
+                    _deckLoopEnabled = false;
+                    _deckAnalysisResult = null;
+                    if (_deckSeekSlider is not null) _deckSeekSlider.Value = 0;
+                    if (_deckTimeText is not null) _deckTimeText.Text = FormatDeckTime();
                     if (_deckEmptyDropZone is not null) _deckEmptyDropZone.Visibility = Visibility.Visible;
                     if (_deckFileText is not null) _deckFileText.Visibility = Visibility.Collapsed;
+                    RefreshDeckLoopStatus();
+                    RenderDeckAnalysisResult();
                 }
                 store?.MediaAssets.DeleteDeckTrack(item.Id);
                 RebuildSavedDeckTracksStrip();
@@ -839,7 +849,7 @@ public sealed partial class EarTrainerStageView
 
     private async void RunDeckKeyAnalysisAsync()
     {
-        if (_deckAnalyzing) return;
+        if (_deckAnalyzing || _disposed) return;
         if (string.IsNullOrEmpty(_deckFilePath) || !File.Exists(_deckFilePath))
         {
             _setStatus("请先导入一首本地音频再检测参考调性！");
@@ -853,27 +863,42 @@ public sealed partial class EarTrainerStageView
             _deckAnalyzeBtn.Content = "⏳ 正在分析色度...";
         }
 
-        var path = _deckFilePath;
-        var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(path));
-
-        _deckAnalyzing = false;
-        if (_deckAnalyzeBtn is not null)
+        var analyzedPath = _deckFilePath;
+        try
         {
-            _deckAnalyzeBtn.IsEnabled = true;
-            _deckAnalyzeBtn.Content = "🔍 自动检测参考调性";
-        }
+            var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(analyzedPath));
+            if (_disposed) return;
 
-        _deckAnalysisResult = result;
-        if (result.Success && result.Candidates.Count > 0)
-        {
-            _deckLastFretPc = result.Candidates[0].TonicPitch;
-            _deckPickedMinor = result.Candidates[0].IsMinor;
-            if (_deckModeToggleBtn is not null)
-                _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
-            RefreshDeckFretHint();
-            PersistActiveDeckTrackState();
+            // Discard stale result if the user switched tracks or cleared the deck while analyzing
+            if (!string.Equals(_deckFilePath, analyzedPath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _deckAnalysisResult = result;
+            if (result.Success && result.Candidates.Count > 0)
+            {
+                _deckLastFretPc = result.Candidates[0].TonicPitch;
+                _deckPickedMinor = result.Candidates[0].IsMinor;
+                if (_deckModeToggleBtn is not null)
+                    _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
+                RefreshDeckFretHint();
+                PersistActiveDeckTrackState();
+            }
+            RenderDeckAnalysisResult();
         }
-        RenderDeckAnalysisResult();
+        catch (Exception ex)
+        {
+            if (!_disposed)
+                _setStatus($"调性分析失败：{ex.Message}");
+        }
+        finally
+        {
+            _deckAnalyzing = false;
+            if (!_disposed && _deckAnalyzeBtn is not null)
+            {
+                _deckAnalyzeBtn.IsEnabled = true;
+                _deckAnalyzeBtn.Content = "🔍 自动检测参考调性";
+            }
+        }
     }
 
     private void RenderDeckAnalysisResult()
