@@ -19,6 +19,13 @@ public sealed class LibraryData
     public int EarTotalCorrect { get; set; }
     public int EarTotalAttempts { get; set; }
     public int EarBestStreak { get; set; }
+    public Dictionary<string, EarModeStat> EarStatsByMode { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class EarModeStat
+{
+    public int Correct { get; set; }
+    public int Attempts { get; set; }
 }
 
 public sealed class DrillBpmHistoryEntry

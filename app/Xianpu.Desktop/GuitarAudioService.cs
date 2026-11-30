@@ -57,6 +57,141 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
+    public void PlayNoteSequence(IReadOnlyList<int> midiNotes, int stepMs = 290, int noteDurationMs = 740)
+    {
+        if (_disposed || IsMuted || midiNotes.Count == 0) return;
+        var events = new List<(int Midi, int OffsetMs, int DurationMs)>(midiNotes.Count);
+        for (var i = 0; i < midiNotes.Count; i++)
+            events.Add((midiNotes[i], i * stepMs, noteDurationMs));
+
+        var wav = SynthesizeMixedNotes(events, Volume);
+        PlayWavBytes(wav);
+    }
+
+    public void PlayChordWithBassMode(IReadOnlyList<int> midiNotes, BassFilterMode bassMode, bool arpeggio = false)
+    {
+        if (_disposed || IsMuted || midiNotes.Count == 0) return;
+        var wav = SynthesizeChordWithBassModeWav(midiNotes, bassMode, arpeggio, Volume);
+        PlayWavBytes(wav);
+    }
+
+    public static byte[] SynthesizeChordWithBassModeWav(
+        IReadOnlyList<int> midiNotes,
+        BassFilterMode bassMode,
+        bool arpeggio = false,
+        double masterVolume = 0.78)
+    {
+        if (midiNotes.Count == 0)
+            return SynthesizeMixedNotes([(48, 0, 200)], masterVolume);
+
+        if (bassMode == BassFilterMode.Full)
+        {
+            var stepMs = arpeggio ? 155 : 32;
+            var tailMs = arpeggio ? 1100 : 1450;
+            var events = new List<(int Midi, int OffsetMs, int DurationMs)>(midiNotes.Count);
+            for (var i = 0; i < midiNotes.Count; i++)
+                events.Add((midiNotes[i], i * stepMs, tailMs));
+            return SynthesizeMixedNotes(events, masterVolume);
+        }
+
+        var sorted = midiNotes.OrderBy(m => m).ToList();
+        var bassMidi = sorted[0];
+
+        if (bassMode == BassFilterMode.BassOnly)
+        {
+            // Keep bass in warm low guitar register (E2..E3) so root movement stands out clearly
+            var warmBass = bassMidi > 55 ? bassMidi - 12 : bassMidi;
+            return SynthesizeMixedNotes([(warmBass, 0, 1280)], Math.Clamp(masterVolume * 1.05, 0.05, 1.0));
+        }
+
+        // BassBoost: prominent bass root + gentle upper voices
+        var step = arpeggio ? 145 : 28;
+        var totalMs = Math.Clamp((sorted.Count - 1) * step + 1450, 300, 4000);
+        var totalSamples = (int)(SampleRate * totalMs / 1000.0);
+        var mix = new double[totalSamples];
+
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var freq = 440.0 * Math.Pow(2.0, (sorted[i] - 69) / 12.0);
+            if (freq is < 55.0 or > 2200.0) continue;
+
+            var startSample = Math.Max(0, (int)(SampleRate * (i * step) / 1000.0));
+            var lenSamples = Math.Min(totalSamples - startSample, (int)(SampleRate * 1.38));
+            if (lenSamples <= 16) continue;
+
+            var gain = i == 0 ? 0.88 : 0.24;
+            RenderKarplusStrongPluck(mix, startSample, lenSamples, freq, gain);
+        }
+
+        return NormalizeAndEncodeWav(mix, masterVolume);
+    }
+
+    /// <summary>
+    /// Plays a warm sustained tonic drone (tonic + soft 5th harmonic pad) and overlays a clear plucked target note
+    /// so the listener feels the exact scale-degree gravity and tension.
+    /// </summary>
+    public void PlayTonicDroneWithTarget(int tonicMidi, int targetMidi)
+    {
+        if (_disposed || IsMuted) return;
+        var wav = SynthesizeTonicDroneWithTargetWav(tonicMidi, targetMidi, Volume);
+        PlayWavBytes(wav);
+    }
+
+    public static byte[] SynthesizeTonicDroneWithTargetWav(int tonicMidi, int targetMidi, double masterVolume = 0.78)
+    {
+        const int totalMs = 2250;
+        var totalSamples = (int)(SampleRate * totalMs / 1000.0);
+        var mix = new double[totalSamples];
+
+        var droneRoot = tonicMidi > 55 ? tonicMidi - 12 : tonicMidi;
+        var fRoot = 440.0 * Math.Pow(2.0, (droneRoot - 69) / 12.0);
+        var fFifth = fRoot * 1.5;
+
+        // Warm mellow organ/tanpura-like tonic pad envelope
+        for (var i = 0; i < totalSamples; i++)
+        {
+            var t = (double)i / SampleRate;
+            var attack = Math.Min(1.0, t / 0.14);
+            var release = t > 1.75 ? Math.Max(0.0, (totalMs / 1000.0 - t) / 0.50) : 1.0;
+            var env = attack * release;
+
+            var pad = Math.Sin(2.0 * Math.PI * fRoot * t) * 0.26
+                    + Math.Sin(2.0 * Math.PI * fRoot * 2.0 * t) * 0.08
+                    + Math.Sin(2.0 * Math.PI * fFifth * t) * 0.09;
+            mix[i] += pad * env;
+        }
+
+        // Overlay crisp acoustic guitar pluck for the target note at 420ms
+        var targetFreq = 440.0 * Math.Pow(2.0, (targetMidi - 69) / 12.0);
+        if (targetFreq is >= 55.0 and <= 2200.0)
+        {
+            var startSample = (int)(SampleRate * 0.42);
+            var lenSamples = Math.Max(0, totalSamples - startSample);
+            if (lenSamples > 16)
+                RenderKarplusStrongPluck(mix, startSample, lenSamples, targetFreq, 0.72);
+        }
+
+        return NormalizeAndEncodeWav(mix, masterVolume);
+    }
+
+    private static byte[] NormalizeAndEncodeWav(double[] mix, double masterVolume)
+    {
+        var totalSamples = mix.Length;
+        var peak = 0.001;
+        for (var i = 0; i < totalSamples; i++)
+        {
+            var abs = Math.Abs(mix[i]);
+            if (abs > peak) peak = abs;
+        }
+        var normGain = Math.Clamp(masterVolume, 0.0, 1.0) * (peak > 0.92 ? 0.92 / peak : 1.0);
+
+        var fadeSamples = Math.Min(totalSamples, SampleRate * 16 / 1000);
+        for (var i = 0; i < fadeSamples; i++)
+            mix[totalSamples - fadeSamples + i] *= 1.0 - (double)i / fadeSamples;
+
+        return EncodePcm16Wav(mix, normGain);
+    }
+
     public static int ParseCapoFret(string? capoText)
     {
         if (string.IsNullOrWhiteSpace(capoText) || capoText.Contains("不夹", StringComparison.Ordinal))
