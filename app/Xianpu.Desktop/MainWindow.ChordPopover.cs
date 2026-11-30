@@ -710,11 +710,45 @@ public partial class MainWindow
         }
     }
 
-    private void LoadFromFilePath(string filePath)
+    private static readonly HashSet<string> SupportedLyricTextExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".lrc", ".txt", ".md"
+    };
+
+    private static readonly HashSet<string> AudioFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp3", ".wav", ".flac", ".m4a", ".aac", ".wma", ".ogg", ".ncm", ".qmc0", ".qmc3", ".qmcflac", ".kgm"
+    };
+
+    private bool LoadFromFilePath(string filePath)
     {
         if (filePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
             OpenProjectFile(filePath);
-        else
+            return true;
+        }
+
+        var ext = Path.GetExtension(filePath);
+        if (SupportedLyricTextExtensions.Contains(ext))
+        {
             ImportLrcFile(filePath);
+            return true;
+        }
+
+        if (AudioFileExtensions.Contains(ext))
+        {
+            SetStatus("音频文件不能作为歌词谱导入：请进入「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌导入定调台」中导入或拖入音频卡片！");
+            AppDialogs.ShowInfo(
+                this,
+                "音频文件请在练耳扒谱室导入",
+                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请先切到「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌导入定调台」再拖入或导入音频。");
+            return false;
+        }
+
+        AppDialogs.ShowError(
+            this,
+            "不支持的文件格式",
+            $"主谱面仅支持拖入 .xianpu.json 曲谱或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
+        return false;
     }
 }

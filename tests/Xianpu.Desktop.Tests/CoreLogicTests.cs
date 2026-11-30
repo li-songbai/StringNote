@@ -1215,4 +1215,46 @@ public sealed class CoreLogicTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void LrcImporter_ReadFile_RejectsBinaryMp3Payload()
+    {
+        var tempMp3 = Path.Combine(Path.GetTempPath(), $"xianpu_fake_mp3_{Guid.NewGuid():N}.mp3");
+        try
+        {
+            // Simulated ID3v2 header + MP3 frame bytes containing NULs
+            var bytes = new byte[1024];
+            bytes[0] = (byte)'I';
+            bytes[1] = (byte)'D';
+            bytes[2] = (byte)'3';
+            bytes[3] = 0x03;
+            bytes[4] = 0x00; // NUL byte
+            bytes[10] = 0xFF;
+            bytes[11] = 0xFB;
+            File.WriteAllBytes(tempMp3, bytes);
+
+            var ex = Assert.Throws<InvalidDataException>(() => LrcImporter.ReadFile(tempMp3));
+            Assert.Contains("二进制", ex.Message);
+        }
+        finally
+        {
+            if (File.Exists(tempMp3)) File.Delete(tempMp3);
+        }
+    }
+
+    [Fact]
+    public void PartAnalyzer_HandlesAbnormallyLargeLineCountWithoutCpuSpike()
+    {
+        var lines = Enumerable.Range(0, 1500)
+            .Select(i => new LyricLine { Text = $"测试歌词第 {i} 行内容" })
+            .ToList();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        PartAnalyzer.AutoSegment(lines);
+        var parts = PartAnalyzer.BuildParts(lines);
+        sw.Stop();
+
+        Assert.NotEmpty(parts);
+        Assert.True(sw.ElapsedMilliseconds < 1500, $"PartAnalyzer took too long: {sw.ElapsedMilliseconds}ms");
+    }
 }
