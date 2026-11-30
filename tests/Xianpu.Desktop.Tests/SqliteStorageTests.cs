@@ -44,14 +44,37 @@ public sealed class SqliteStorageTests
                             new LyricLine
                             {
                                 Text = "你在南方的艳阳里大雪纷飞",
+                                AltLyrics = ["我在北方的寒夜里四季如春"],
+                                PartTitle = "主歌",
                                 Chords =
                                 [
                                     new ChordPlacement { Position = 0, Name = "G" },
                                     new ChordPlacement { Position = 6, Name = "Em7" }
                                 ]
                             }
+                        ],
+                        TabSections =
+                        [
+                            new TabSection
+                            {
+                                Kind = TabSectionKind.Intro,
+                                Title = "前奏",
+                                Bars = [new TabBar { Notes = [new TabNote { Column = 0, StringIndex = 5, Fret = "3" }] }]
+                            }
                         ]
                     }
+                ],
+                CustomChordsByKey = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["G"] = ["Gadd9"]
+                },
+                CustomChordShapes =
+                [
+                    new CustomChordDefinition { Name = "Gadd9", BaseFret = 1, Frets = [3, 0, 0, 2, 0, 3], Fingers = [2, 0, 0, 1, 0, 3], Label = "自定义" }
+                ],
+                TheoryNotes =
+                [
+                    new TheoryNoteItem { Title = "CAGED 笔记", Tag = "CAGED", Content = "重点把位", TonicPitch = 7, ScaleId = "major", ShowCaged = true }
                 ],
                 EarTotalCorrect = 18,
                 EarTotalAttempts = 20,
@@ -62,6 +85,14 @@ public sealed class SqliteStorageTests
                     ["ChordQualityQuiz"] = new EarModeStat { Correct = 10, Attempts = 11 }
                 },
                 DrillBestBpms = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["spider-1234"] = 128 },
+                DrillBpmHistory = new Dictionary<string, List<DrillBpmHistoryEntry>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["spider-1234"] = [new DrillBpmHistoryEntry { RecordedAt = new DateTime(2026, 5, 1, 20, 0, 0), Bpm = 110 }, new DrillBpmHistoryEntry { RecordedAt = new DateTime(2026, 5, 8, 20, 0, 0), Bpm = 128 }]
+                },
+                WorkoutLogs =
+                [
+                    new WorkoutLogEntry { DateKey = "2026-05-08", Minutes = 15, CompletedDrills = 4 }
+                ],
                 CompletedTheoryLessons = ["L01", "L02"]
             };
             File.WriteAllText(store.LegacyJsonLibraryPath, JsonSerializer.Serialize(legacy));
@@ -76,16 +107,30 @@ public sealed class SqliteStorageTests
             Assert.Equal(8, loaded.EarStatsByMode["KeyFinder"].Correct);
             Assert.Equal(128, loaded.DrillBestBpms["spider-1234"]);
 
-            // Safety archive of original library.json must exist in backups/
+            // Safety archive of original library.json must exist in backups/ and original library.json stays intact
+            Assert.True(File.Exists(store.LegacyJsonLibraryPath));
             Assert.True(Directory.Exists(store.BackupsDirectory));
             var preMigrateBackups = Directory.GetFiles(store.BackupsDirectory, "library-pre-sqlite-*.json");
             Assert.NotEmpty(preMigrateBackups);
 
-            // Second load reads directly from SQLite (no re-migration)
+            // Second load reads directly from SQLite and preserves 100% of historical fields
             var reloaded = store.Load();
             Assert.False(store.MigratedFromLegacyJsonOnLastLoad);
             Assert.Single(reloaded.Songs);
             Assert.Equal("Em7", reloaded.Songs[0].Lines[0].Chords[1].Name);
+            Assert.Single(reloaded.Songs[0].Lines[0].AltLyrics);
+            Assert.Equal("我在北方的寒夜里四季如春", reloaded.Songs[0].Lines[0].AltLyrics[0]);
+            Assert.Single(reloaded.Songs[0].TabSections);
+            Assert.Equal("3", reloaded.Songs[0].TabSections[0].Bars[0].Notes[0].Fret);
+            Assert.Contains("Gadd9", reloaded.CustomChordsByKey["G"]);
+            Assert.Single(reloaded.CustomChordShapes);
+            Assert.Single(reloaded.TheoryNotes);
+            Assert.Equal("CAGED 笔记", reloaded.TheoryNotes[0].Title);
+            Assert.Equal(2, reloaded.DrillBpmHistory["spider-1234"].Count);
+            Assert.Equal(110, reloaded.DrillBpmHistory["spider-1234"][0].Bpm);
+            Assert.Single(reloaded.WorkoutLogs);
+            Assert.Equal(15, reloaded.WorkoutLogs[0].Minutes);
+            Assert.Equal(["L01", "L02"], reloaded.CompletedTheoryLessons.OrderBy(x => x).ToArray());
         }
         finally
         {

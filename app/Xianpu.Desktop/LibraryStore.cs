@@ -165,7 +165,7 @@ public sealed class LibraryStore
             return loaded;
         }
 
-        // Seamless one-time migration from legacy library.json -> stringnote.db
+        // Seamless one-time migration from legacy library.json -> stringnote.db (crash-safe atomic staging)
         if (File.Exists(LegacyJsonLibraryPath))
         {
             var legacy = LoadFromJsonFile(LegacyJsonLibraryPath, applyCustomChords: true);
@@ -181,7 +181,30 @@ public sealed class LibraryStore
                 // Archive best-effort; never block migration
             }
 
-            SqliteLibraryRepository.SaveFullLibrary(LibraryPath, legacy);
+            var stagingDb = LibraryPath + ".migrating";
+            var finalStaging = LibraryPath + ".migrating.clean";
+            try
+            {
+                if (File.Exists(stagingDb)) File.Delete(stagingDb);
+                if (File.Exists(finalStaging)) File.Delete(finalStaging);
+
+                SqliteLibraryRepository.SaveFullLibrary(stagingDb, legacy);
+                // Flatten WAL into a single self-contained SQLite file before atomic rename
+                SqliteLibraryRepository.CreateOnlineBackup(stagingDb, finalStaging);
+                File.Move(finalStaging, LibraryPath, overwrite: true);
+            }
+            catch
+            {
+                // Ensure no half-migrated stringnote.db blocks a clean retry on next launch
+                try { if (File.Exists(finalStaging)) File.Delete(finalStaging); } catch { }
+                throw;
+            }
+            finally
+            {
+                try { if (File.Exists(stagingDb)) File.Delete(stagingDb); } catch { }
+                CleanupSqliteSidecars(stagingDb);
+            }
+
             MigratedFromLegacyJsonOnLastLoad = true;
             return legacy;
         }
