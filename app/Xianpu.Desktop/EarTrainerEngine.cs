@@ -341,10 +341,30 @@ public static class EarTrainerEngine
 
     // ─── Zero-Dependency Audio Key Detector (WAV Native + Optional FFmpeg) ───────
 
+    private static readonly HashSet<string> EncryptedPlatformExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ncm", ".qmc0", ".qmc3", ".qmcflac", ".qmcogg", ".kgm", ".kgma", ".vpr", ".kwm", ".mflac", ".mgg", ".bkcmp3"
+    };
+
+    public static bool IsPlatformEncryptedAudioExtension(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return false;
+        var ext = Path.GetExtension(filePath).Trim();
+        return !string.IsNullOrEmpty(ext) && EncryptedPlatformExtensions.Contains(ext);
+    }
+
     public static AudioKeyEstimateResult AnalyzeAudioFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             return new AudioKeyEstimateResult(false, "找不到指定的音频文件。", [], new double[12], 0);
+
+        if (IsPlatformEncryptedAudioExtension(filePath))
+            return new AudioKeyEstimateResult(
+                false,
+                $"检测到平台加密缓存格式（{Path.GetExtension(filePath)}），无法直接读取。推荐使用上方「🎙 监听电脑正在播放」——直接在网易云音乐/QQ音乐里播放原曲，一键截取副歌即可实时定调与 A–B 循环！",
+                [],
+                new double[12],
+                0);
 
         var ext = Path.GetExtension(filePath).ToLowerInvariant();
         if (ext == ".wav")
@@ -354,13 +374,13 @@ public static class EarTrainerEngine
             return new AudioKeyEstimateResult(false, err ?? "WAV 文件解析失败。", [], new double[12], 0);
         }
 
-        // For MP3 / M4A / FLAC / WMA: try silent ffmpeg decode if available on PATH
+        // For MP3 / FLAC / M4A / AAC / WMA: try silent ffmpeg decode if available on PATH
         if (TryDecodeViaFfmpeg(filePath, out var decoded, out var sr))
             return EstimateKeyFromSamples(decoded, sr);
 
         return new AudioKeyEstimateResult(
             false,
-            "当前音频已可正常播放、A–B 循环与指板叠音定调！若需启用「自动算法参考定调」，请导入 WAV 文件（或在本机安装 ffmpeg 后自动支持 MP3/M4A 检测）。",
+            "当前音频已可正常播放、A–B 循环与指板叠音定调！若需启用「自动算法参考定调」，推荐直接点上方「🎙 监听电脑正在播放」截取副歌（原生零依赖实时检测），或导入 WAV / 本机安装 ffmpeg 后检测 MP3/FLAC。",
             [],
             new double[12],
             0);

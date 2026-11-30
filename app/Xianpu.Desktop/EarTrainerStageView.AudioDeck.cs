@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
@@ -13,7 +14,9 @@ public sealed partial class EarTrainerStageView
 {
     private MediaPlayer? _deckPlayer;
     private readonly DispatcherTimer _deckTimer = new();
+    private readonly SystemAudioLoopbackRecorder _loopbackRecorder = new();
     private string _deckFilePath = "";
+    private string _deckLiveCaptureLabel = "";
     private AudioDeckTrackRecord? _deckActiveTrack;
     private bool _deckIsPlaying;
     private bool _deckDraggingSlider;
@@ -26,6 +29,7 @@ public sealed partial class EarTrainerStageView
     private bool _deckPickedMinor;
     private AudioKeyEstimateResult? _deckAnalysisResult;
     private bool _deckAnalyzing;
+    private string _selectedLoopbackSourceId = SystemAudioLoopbackRecorder.DefaultAllExcludeSelfId;
 
     // Deck UI references
     private TextBlock? _deckFileText;
@@ -41,6 +45,13 @@ public sealed partial class EarTrainerStageView
     private WrapPanel? _deckSavedTracksWrap;
     private Button? _deckAnalyzeBtn;
     private Button? _deckModeToggleBtn;
+    private Button? _deckLiveListenBtn;
+    private ComboBox? _deckSourceCombo;
+    private Button? _deckSourceRefreshBtn;
+    private Border? _deckLiveCapturePanel;
+    private TextBlock? _deckLiveStatusText;
+    private Grid? _deckLevelTrackGrid;
+    private Border? _deckLevelFillBar;
     private readonly Dictionary<double, Button> _deckSpeedBtns = [];
 
     private void InitAudioDeckTimer()
@@ -52,6 +63,7 @@ public sealed partial class EarTrainerStageView
     private void DisposeAudioDeck()
     {
         _deckTimer.Stop();
+        _loopbackRecorder.Dispose();
         if (_deckPlayer is not null)
         {
             try
@@ -70,6 +82,9 @@ public sealed partial class EarTrainerStageView
 
     private void StopAudioDeckPlayback()
     {
+        if (_loopbackRecorder.IsCapturing)
+            _loopbackRecorder.RequestStop();
+
         if (_deckPlayer is not null && _deckIsPlaying)
         {
             try { _deckPlayer.Pause(); } catch { }
@@ -82,24 +97,88 @@ public sealed partial class EarTrainerStageView
 
     private void BuildRealSongKeyDeckUi()
     {
-        _questionTitleText.Text = "🎧 真歌定调工作台（托管音频库 · 支持 MP3 / WAV / M4A）";
-        _questionSubText.Text = "导入的音频会自动按内容去重存入软件内资源仓库（原文件移动或删除也不会失效），并持久化记住你框好的 A–B 副歌循环点、倍速与定调结果！";
+        _questionTitleText.Text = "🎧 真歌定调工作台（本地导歌 / 实时监听网易云 · QQ音乐 · B站）";
+        _questionSubText.Text = "既可导入本地 MP3 / FLAC / WAV / M4A / AAC 自动去重托管入库，也可直接播放网易云/QQ音乐/B站并一键监听截取副歌（自动屏蔽弦笺吉他声，支持定向只听单个播放器，零依赖自动定调与 A–B 循环）！";
 
         _replayBarWrap.Children.Clear();
         _workspacePanel.Children.Clear();
         _deckSpeedBtns.Clear();
 
-        // Top sub-mode switcher inside KeyFinder
-        BuildKeyFinderSubModeBar();
-
-        var importBtn = CreatePillBtn("📂 导入本地歌曲 (自动托管入库)", isPrimary: true);
+        var importBtn = CreatePillBtn("📂 导入本地歌曲", isPrimary: true,
+            toolTip: "支持 MP3 / FLAC / WAV / M4A / AAC，导入后自动按内容去重托管到软件资源库");
         importBtn.Margin = new Thickness(0, 0, 8, 4);
         importBtn.Click += (_, _) => OpenLocalAudioFileDialog();
         _replayBarWrap.Children.Add(importBtn);
 
+        _deckLiveListenBtn = CreatePillBtn(
+            _loopbackRecorder.IsCapturing ? "⏹ 停止监听并定调" : "🎙 监听电脑正在播放",
+            isPrimary: false,
+            toolTip: "零依赖 WASAPI 环回监听（最长 20 秒）：直接截取网易云音乐 / QQ音乐 / B站正在播放的副歌并实时检测调性，无需转换 .ncm 加密文件");
+        _deckLiveListenBtn.Margin = new Thickness(0, 0, 6, 4);
+        StyleLiveListenButton(_loopbackRecorder.IsCapturing);
+        _deckLiveListenBtn.Click += (_, _) => ToggleLiveLoopbackCaptureAsync();
+        _replayBarWrap.Children.Add(_deckLiveListenBtn);
+
+        // Process-level target source selector (Exclude StringNote or target a single player)
+        var sourceBox = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(4, 1, 4, 1),
+            Margin = new Thickness(0, 0, 8, 4),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var sourceRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _deckSourceCombo = new ComboBox
+        {
+            MinWidth = 210,
+            MaxWidth = 250,
+            FontSize = 11.5,
+            DisplayMemberPath = nameof(LoopbackSourceOption.DisplayName),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = SystemAudioLoopbackRecorder.IsProcessLoopbackSupported()
+                ? "选择监听音源：默认自动屏蔽弦笺自身吉他声；也可定向只听网易云/QQ音乐/浏览器，隔绝微信提示音"
+                : "当前 Windows 版本使用系统共享混音监听（升级至 Win10 21H2+ / Win11 可解锁单应用定向监听）"
+        };
+        _deckSourceCombo.DropDownOpened += (_, _) => RefreshLoopbackSources();
+        _deckSourceCombo.SelectionChanged += (_, _) =>
+        {
+            if (_deckSourceCombo.SelectedItem is LoopbackSourceOption opt)
+                _selectedLoopbackSourceId = opt.Id;
+        };
+        RefreshLoopbackSources();
+
+        _deckSourceRefreshBtn = new Button
+        {
+            Content = "↻",
+            FontSize = 12,
+            Foreground = AppDialogs.MutedBrush,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(5, 1, 5, 1),
+            Cursor = Cursors.Hand,
+            ToolTip = "刷新当前正在运行的音乐软件列表（新打开网易云/QQ音乐后点此刷新）",
+            Template = BuildRoundedButtonTemplate(SoftHoverBg, null, cornerRadius: 6)
+        };
+        _deckSourceRefreshBtn.Click += (_, _) =>
+        {
+            RefreshLoopbackSources();
+            _setStatus("已刷新可定向监听的音乐软件列表。");
+        };
+
+        sourceRow.Children.Add(_deckSourceCombo);
+        sourceRow.Children.Add(_deckSourceRefreshBtn);
+        sourceBox.Child = sourceRow;
+        _replayBarWrap.Children.Add(sourceBox);
+
         _deckAnalyzeBtn = CreatePillBtn("🔍 自动检测参考调性", isPrimary: false,
-            toolTip: "纯本地算法分析 12 音色度分布，估算最可能的大/小调（WAV 原生支持；MP3/M4A 需本机已装 ffmpeg）");
-        _deckAnalyzeBtn.Margin = new Thickness(0, 0, 8, 4);
+            toolTip: "纯本地算法分析 12 音色度分布，估算最可能的大/小调（WAV 与实时监听片段原生零依赖支持；MP3/FLAC 需本机已装 ffmpeg）");
+        _deckAnalyzeBtn.Margin = new Thickness(0, 0, 0, 4);
         _deckAnalyzeBtn.Click += (_, _) => RunDeckKeyAnalysisAsync();
         _replayBarWrap.Children.Add(_deckAnalyzeBtn);
 
@@ -144,6 +223,50 @@ public sealed partial class EarTrainerStageView
 
         var st = new StackPanel();
 
+        // Live WASAPI Loopback Capture Banner + RMS Level Meter (visible only during capture)
+        _deckLiveCapturePanel = new Border
+        {
+            Visibility = _loopbackRecorder.IsCapturing ? Visibility.Visible : Visibility.Collapsed,
+            Background = new SolidColorBrush(Color.FromRgb(254, 242, 242)),
+            BorderBrush = WrongCardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var liveStack = new StackPanel();
+        _deckLiveStatusText = new TextBlock
+        {
+            Text = "🎙 正在监听电脑播放的音乐：0.0s / 20.0s（随时点「停止监听并定调」立刻分析）",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.DangerBrush,
+            TextWrapping = TextWrapping.Wrap
+        };
+        liveStack.Children.Add(_deckLiveStatusText);
+
+        _deckLevelTrackGrid = new Grid
+        {
+            Height = 6,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        _deckLevelTrackGrid.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(254, 226, 226)),
+            CornerRadius = new CornerRadius(3)
+        });
+        _deckLevelFillBar = new Border
+        {
+            Background = AppDialogs.AccentBrush,
+            CornerRadius = new CornerRadius(3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = 8
+        };
+        _deckLevelTrackGrid.Children.Add(_deckLevelFillBar);
+        liveStack.Children.Add(_deckLevelTrackGrid);
+        _deckLiveCapturePanel.Child = liveStack;
+        st.Children.Add(_deckLiveCapturePanel);
+
         // Saved Managed Audio Tracks Strip (from SQLite audio_deck_tracks)
         var savedHost = new Border
         {
@@ -175,18 +298,20 @@ public sealed partial class EarTrainerStageView
         var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
         emptyStack.Children.Add(new TextBlock
         {
-            Text = "🎵 拖入 MP3 / WAV / M4A 歌曲文件到此处，或点击导入",
+            Text = "🎵 拖入 MP3 / FLAC / WAV / M4A / AAC 到此处导入，或点上方「🎙 监听电脑正在播放」",
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.AccentHoverBrush,
-            HorizontalAlignment = HorizontalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
         });
         emptyStack.Children.Add(new TextBlock
         {
-            Text = "自动按 SHA-256 去重存入软件内资源仓库 · 播放时点上方 2D 指板实时叠音找主音「1」",
+            Text = "网易云 / QQ音乐 / B站无需转换加密格式，直接播放原曲点监听即可自动定调与 A–B 循环（支持定向只听单个播放器）",
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 0)
         });
         _deckEmptyDropZone.Child = emptyStack;
@@ -414,6 +539,145 @@ public sealed partial class EarTrainerStageView
         _workspacePanel.Children.Add(deckCard);
     }
 
+    private void RefreshLoopbackSources()
+    {
+        if (_deckSourceCombo is null) return;
+        var items = SystemAudioLoopbackRecorder.ListCandidateAudioSources();
+        _deckSourceCombo.ItemsSource = items;
+        var match = items.FirstOrDefault(x => string.Equals(x.Id, _selectedLoopbackSourceId, StringComparison.Ordinal))
+            ?? items.FirstOrDefault();
+        _deckSourceCombo.SelectedItem = match;
+        if (match is not null)
+            _selectedLoopbackSourceId = match.Id;
+    }
+
+    private void StyleLiveListenButton(bool isCapturing)
+    {
+        if (_deckLiveListenBtn is null) return;
+        if (isCapturing)
+        {
+            _deckLiveListenBtn.Content = "⏹ 停止监听并定调";
+            _deckLiveListenBtn.Background = AppDialogs.DangerBrush;
+            _deckLiveListenBtn.BorderBrush = AppDialogs.DangerBrush;
+            _deckLiveListenBtn.Foreground = Brushes.White;
+            _deckLiveListenBtn.FontWeight = FontWeights.Bold;
+            _deckLiveListenBtn.Template = BuildRoundedButtonTemplate(AppDialogs.DangerHoverBrush, AppDialogs.DangerHoverBrush, cornerRadius: 8);
+        }
+        else
+        {
+            _deckLiveListenBtn.Content = "🎙 监听电脑正在播放";
+            _deckLiveListenBtn.Background = AppDialogs.AccentLightBrush;
+            _deckLiveListenBtn.BorderBrush = SoftHoverBorder;
+            _deckLiveListenBtn.Foreground = AppDialogs.AccentHoverBrush;
+            _deckLiveListenBtn.FontWeight = FontWeights.Bold;
+            _deckLiveListenBtn.Template = BuildRoundedButtonTemplate(SoftHoverBg, AppDialogs.AccentBrush, cornerRadius: 8);
+        }
+    }
+
+    private async void ToggleLiveLoopbackCaptureAsync()
+    {
+        if (_disposed) return;
+
+        if (_loopbackRecorder.IsCapturing)
+        {
+            _loopbackRecorder.RequestStop();
+            if (_deckLiveListenBtn is not null)
+                _deckLiveListenBtn.Content = "⏳ 正在分析调性...";
+            return;
+        }
+
+        // Pause our own deck playback so we start clean
+        StopAudioDeckPlayback();
+
+        var chosenSource = _deckSourceCombo?.SelectedItem as LoopbackSourceOption
+            ?? SystemAudioLoopbackRecorder.DefaultSourceOption;
+
+        StyleLiveListenButton(isCapturing: true);
+        if (_deckSourceCombo is not null) _deckSourceCombo.IsEnabled = false;
+        if (_deckSourceRefreshBtn is not null) _deckSourceRefreshBtn.IsEnabled = false;
+        if (_deckLiveCapturePanel is not null) _deckLiveCapturePanel.Visibility = Visibility.Visible;
+        if (_deckLevelFillBar is not null) _deckLevelFillBar.Width = 6;
+        if (_deckLiveStatusText is not null)
+            _deckLiveStatusText.Text = $"🎙 正在监听【{chosenSource.DisplayName}】：0.0s / {SystemAudioLoopbackRecorder.MaxCaptureSeconds:0.0}s（请在播放器里播放副歌，随时点停止）";
+        _setStatus($"已开始实时监听【{chosenSource.DisplayName}】，播放副歌 6~15 秒后点「停止监听并定调」即可！");
+
+        try
+        {
+            var res = await _loopbackRecorder.StartCaptureAsync(
+                onProgress: (sec, rms) =>
+                {
+                    if (_disposed) return;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_disposed || _deckLiveStatusText is null) return;
+                        _deckLiveStatusText.Text =
+                            $"🎙 正在监听【{chosenSource.DisplayName}】：{sec:0.1}s / {SystemAudioLoopbackRecorder.MaxCaptureSeconds:0.0}s（点「停止监听并定调」可立即结束）";
+                        if (_deckLevelTrackGrid is not null && _deckLevelFillBar is not null)
+                        {
+                            var trackW = Math.Max(40, _deckLevelTrackGrid.ActualWidth);
+                            var levelRatio = Math.Clamp(rms * 4.5, 0.02, 1.0);
+                            _deckLevelFillBar.Width = Math.Round(trackW * levelRatio);
+                        }
+                    });
+                },
+                maxSeconds: SystemAudioLoopbackRecorder.MaxCaptureSeconds,
+                source: chosenSource);
+
+            if (_disposed) return;
+
+            if (!res.Success || string.IsNullOrEmpty(res.TempWavPath))
+            {
+                _deckAnalysisResult = new AudioKeyEstimateResult(false, res.Message, [], new double[12], 0);
+                RenderDeckAnalysisResult();
+                _setStatus(res.Message);
+                return;
+            }
+
+            if (_deckLiveStatusText is not null)
+                _deckLiveStatusText.Text = "🔍 采集完成，正在本地计算 12 音色度并估算调性...";
+
+            var analysis = await Task.Run(() => EarTrainerEngine.EstimateKeyFromSamples(res.MonoSamples, res.SampleRate));
+            if (_disposed) return;
+
+            var topKey = analysis is { Success: true, Candidates.Count: > 0 }
+                ? analysis.Candidates[0].DisplayName
+                : "";
+            var sourceTag = chosenSource.TargetProcessId.HasValue && !chosenSource.ExcludeSelf
+                ? chosenSource.DisplayName.Replace("🎯 仅监听：", "")
+                : (res.UsedProcessLoopback ? "电脑播放（已屏蔽弦笺自身）" : "电脑播放");
+
+            _deckActiveTrack = null;
+            _deckLiveCaptureLabel = $"🎙 实时监听副歌：{sourceTag}（{res.CapturedSeconds:0.1}s · 已自动框选 A–B 循环）";
+            LoadDeckAudioFileCore(res.TempWavPath, loopA: 0, loopB: res.CapturedSeconds, speed: _deckSpeed, keyHint: topKey);
+
+            // Restore our freshly computed Chroma result (LoadDeckAudioFileCore resets _deckAnalysisResult)
+            _deckAnalysisResult = analysis;
+            RenderDeckAnalysisResult();
+            _setStatus(analysis is { Success: true, Candidates.Count: > 0 }
+                ? $"{res.Message} 最高置信候选：{analysis.Candidates[0].DisplayName} ({analysis.Candidates[0].ConfidencePercent}%)，按 Space 可循环回听副歌！"
+                : res.Message);
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed)
+            {
+                _deckAnalysisResult = new AudioKeyEstimateResult(false, $"实时监听失败：{ex.Message}", [], new double[12], 0);
+                RenderDeckAnalysisResult();
+                _setStatus($"实时监听失败：{ex.Message}");
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                StyleLiveListenButton(isCapturing: false);
+                if (_deckSourceCombo is not null) _deckSourceCombo.IsEnabled = true;
+                if (_deckSourceRefreshBtn is not null) _deckSourceRefreshBtn.IsEnabled = true;
+                if (_deckLiveCapturePanel is not null) _deckLiveCapturePanel.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
     private string FormatCurrentDeckFileLabel()
     {
         if (_deckActiveTrack is not null)
@@ -423,8 +687,10 @@ public sealed partial class EarTrainerStageView
                 : (!string.IsNullOrWhiteSpace(_deckActiveTrack.DetectedKey) ? $" · 参考调：{_deckActiveTrack.DetectedKey}" : "");
             return $"🎵 当前托管曲目：{_deckActiveTrack.Title}{keyBadge}";
         }
+        if (!string.IsNullOrEmpty(_deckLiveCaptureLabel))
+            return _deckLiveCaptureLabel;
         return string.IsNullOrEmpty(_deckFilePath)
-            ? "未加载音频 — 点上方「导入本地歌曲」或直接把 MP3 / WAV / M4A 文件拖拽到此卡片（自动入库保存）"
+            ? "未加载音频 — 点上方「导入本地歌曲」或「🎙 监听电脑正在播放」"
             : $"🎵 当前曲目：{Path.GetFileName(_deckFilePath)}";
     }
 
@@ -510,6 +776,7 @@ public sealed partial class EarTrainerStageView
                     StopAudioDeckPlayback();
                     try { _deckPlayer?.Close(); } catch { }
                     _deckActiveTrack = null;
+                    _deckLiveCaptureLabel = "";
                     _deckFilePath = "";
                     _deckDurationSec = 0;
                     _deckLoopA = null;
@@ -542,7 +809,7 @@ public sealed partial class EarTrainerStageView
         var dlg = new OpenFileDialog
         {
             Title = "选择要练习定调的本地音频",
-            Filter = "音频文件 (*.mp3;*.wav;*.m4a;*.wma)|*.mp3;*.wav;*.m4a;*.wma|WAV 音频 (*.wav)|*.wav|所有文件 (*.*)|*.*"
+            Filter = "音频文件 (*.mp3;*.flac;*.wav;*.m4a;*.aac;*.wma)|*.mp3;*.flac;*.wav;*.m4a;*.aac;*.wma|无损与 WAV (*.flac;*.wav)|*.flac;*.wav|所有文件 (*.*)|*.*"
         };
         if (dlg.ShowDialog() == true)
             ImportAndLoadDeckAudioFile(dlg.FileName);
@@ -552,6 +819,16 @@ public sealed partial class EarTrainerStageView
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
+        // Intercept platform-encrypted cache formats (.ncm / .qmc* / .kgm etc.) and guide user to Live Loopback
+        if (EarTrainerEngine.IsPlatformEncryptedAudioExtension(path))
+        {
+            _deckAnalysisResult = EarTrainerEngine.AnalyzeAudioFile(path);
+            RenderDeckAnalysisResult();
+            _setStatus($"检测到平台加密格式（{Path.GetExtension(path)}），无法直接导入——请直接点上方「🎙 监听电脑正在播放」边听网易云/QQ音乐边定调！");
+            return;
+        }
+
+        _deckLiveCaptureLabel = "";
         var store = _getStore?.Invoke();
         if (store is not null)
         {
@@ -582,6 +859,8 @@ public sealed partial class EarTrainerStageView
             _setStatus($"找不到托管音频文件：{track.Title}（可能已被手动删除）");
             return;
         }
+
+        _deckLiveCaptureLabel = "";
 
         _deckActiveTrack = track with { LastPlayedAt = DateTime.Now };
         store.MediaAssets.SaveDeckTrack(_deckActiveTrack);
