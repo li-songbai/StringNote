@@ -15,6 +15,7 @@ public static class WinMediaFoundationDecoder
     private const uint MfStartupLight = 1;                  // MFSTARTUP_LITE (no sockets needed)
     private const uint StreamIndexFirstAudio = 0xFFFFFFFC;  // MF_SOURCE_READER_FIRST_AUDIO_STREAM
     private const uint StreamIndexAllStreams = 0xFFFFFFFE;  // MF_SOURCE_READER_ALL_STREAMS
+    private const uint StreamIndexMediaSource = 0xFFFFFFFF; // MF_SOURCE_READER_MEDIASOURCE
     private const int SourceReaderEndOfStream = 1;          // MF_SOURCE_READERF_ENDOFSTREAM
 
     private static readonly Guid MfMtMajorType = new("48EBA18E-F8C9-4687-BF11-0A74C9F96A8F");
@@ -25,16 +26,37 @@ public static class WinMediaFoundationDecoder
     private static readonly Guid MfMtAudioNumChannels = new("37E48BF5-645E-4C5B-89DE-ADA9E29B696A");
     private static readonly Guid MfMtAudioSamplesPerSecond = new("5FAEEAE7-0290-4C31-9E8A-C534F68D9DBA");
     private static readonly Guid MfMtAudioBitsPerSample = new("F2DEB57F-40FA-4764-AA33-ED4F2D1FF669");
+    private static readonly Guid MfPdDuration = new("6C990D33-BB8E-477A-8598-0D5D96FCD88A");
 
     public static bool TryDecodeMonoSamples(
         string filePath,
         double maxSeconds,
         out float[] monoSamples,
         out int sampleRate,
+        out string? error) =>
+        TryDecodeMonoRange(
+            filePath,
+            startSeconds: 0,
+            maxDurationSeconds: maxSeconds,
+            targetMaxSampleRate: 0,
+            out monoSamples,
+            out sampleRate,
+            out _,
+            out error);
+
+    public static bool TryDecodeMonoRange(
+        string filePath,
+        double startSeconds,
+        double maxDurationSeconds,
+        int targetMaxSampleRate,
+        out float[] monoSamples,
+        out int sampleRate,
+        out double totalDurationSeconds,
         out string? error)
     {
         monoSamples = [];
         sampleRate = 0;
+        totalDurationSeconds = 0;
         error = null;
 
         if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
@@ -157,17 +179,38 @@ public static class WinMediaFoundationDecoder
                 return false;
             }
 
-            sampleRate = (int)sr;
+            var rawSr = (int)sr;
+            var decimFactor = targetMaxSampleRate >= 8000 && rawSr > targetMaxSampleRate * 1.5
+                ? Math.Max(1, rawSr / targetMaxSampleRate)
+                : 1;
+            sampleRate = rawSr / decimFactor;
+
+            // Query total presentation duration if available (in 100-ns units)
+            totalDurationSeconds = TryReadDurationSeconds(reader);
+
+            // Seek to startSeconds if requested (e.g., user's A-B chorus loop)
+            var safeStartSec = Math.Max(0, startSeconds);
+            var seekSucceeded = false;
+            if (safeStartSec >= 0.35)
+                seekSucceeded = TrySeekReader(reader, safeStartSec);
+
+            var skipRawFramesRemaining = !seekSucceeded && safeStartSec >= 0.35
+                ? (long)Math.Round(rawSr * safeStartSec)
+                : 0L;
+
             var isFloat = actualSub == MfAudioFormatFloat && bits == 32;
             var bytesPerSample = (int)(bits / 8);
             var frameStride = (int)channels * bytesPerSample;
-            var maxFrames = (int)Math.Ceiling(sampleRate * Math.Clamp(maxSeconds, 5.0, 60.0));
-            var mono = new List<float>(Math.Min(maxFrames, sampleRate * 30));
+            var clampedDurSec = Math.Clamp(maxDurationSeconds, 3.0, 270.0);
+            var maxOutFrames = (int)Math.Ceiling(sampleRate * clampedDurSec);
+            var mono = new List<float>(Math.Min(maxOutFrames, sampleRate * 45));
             var scratch = Array.Empty<byte>();
+            var decimAcc = 0.0;
+            var decimCount = 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var emptySampleSpins = 0;
 
-            while (mono.Count < maxFrames && sw.ElapsedMilliseconds < 8000 && emptySampleSpins < 64)
+            while (mono.Count < maxOutFrames && sw.ElapsedMilliseconds < 9500 && emptySampleSpins < 64)
             {
                 hr = reader.ReadSample(
                     audioStreamIndex,
@@ -198,7 +241,11 @@ public static class WinMediaFoundationDecoder
                         _ = actualType.GetGUID(ref keySub, out actualSub);
                         if (channels > 0 && sr >= 8000 && (bits == 16 || bits == 24 || bits == 32))
                         {
-                            sampleRate = (int)sr;
+                            rawSr = (int)sr;
+                            decimFactor = targetMaxSampleRate >= 8000 && rawSr > targetMaxSampleRate * 1.5
+                                ? Math.Max(1, rawSr / targetMaxSampleRate)
+                                : 1;
+                            sampleRate = rawSr / decimFactor;
                             isFloat = actualSub == MfAudioFormatFloat && bits == 32;
                             bytesPerSample = (int)(bits / 8);
                             frameStride = (int)channels * bytesPerSample;
@@ -223,13 +270,27 @@ public static class WinMediaFoundationDecoder
                             try
                             {
                                 var totalFramesInBuf = (int)(curLen / frameStride);
-                                var takeFrames = Math.Min(totalFramesInBuf, maxFrames - mono.Count);
-                                var copyBytes = takeFrames * frameStride;
+                                if (skipRawFramesRemaining >= totalFramesInBuf)
+                                {
+                                    skipRawFramesRemaining -= totalFramesInBuf;
+                                    continue;
+                                }
+
+                                var startFrameInBuf = (int)skipRawFramesRemaining;
+                                skipRawFramesRemaining = 0;
+
+                                var neededRaw = (long)(maxOutFrames - mono.Count) * decimFactor;
+                                var availRaw = totalFramesInBuf - startFrameInBuf;
+                                var takeRaw = (int)Math.Min(availRaw, neededRaw);
+                                if (takeRaw <= 0)
+                                    continue;
+
+                                var copyBytes = (startFrameInBuf + takeRaw) * frameStride;
                                 if (scratch.Length < copyBytes)
                                     scratch = new byte[copyBytes];
                                 Marshal.Copy(dataPtr, scratch, 0, copyBytes);
 
-                                for (var f = 0; f < takeFrames; f++)
+                                for (var f = startFrameInBuf; f < startFrameInBuf + takeRaw; f++)
                                 {
                                     double sum = 0;
                                     var baseIdx = f * frameStride;
@@ -246,7 +307,25 @@ public static class WinMediaFoundationDecoder
                                         };
                                         sum += v;
                                     }
-                                    mono.Add((float)(sum / channels));
+
+                                    var monoSample = sum / channels;
+                                    if (decimFactor == 1)
+                                    {
+                                        mono.Add((float)monoSample);
+                                    }
+                                    else
+                                    {
+                                        decimAcc += monoSample;
+                                        decimCount++;
+                                        if (decimCount >= decimFactor)
+                                        {
+                                            mono.Add((float)(decimAcc / decimCount));
+                                            decimAcc = 0;
+                                            decimCount = 0;
+                                            if (mono.Count >= maxOutFrames)
+                                                break;
+                                        }
+                                    }
                                 }
                             }
                             finally
@@ -263,7 +342,7 @@ public static class WinMediaFoundationDecoder
                 }
             }
 
-            if (mono.Count < 2048)
+            if (mono.Count < 1024)
             {
                 error = "未解码出足够长度的音频采样。";
                 return false;
@@ -286,6 +365,58 @@ public static class WinMediaFoundationDecoder
             {
                 try { _ = MFShutdown(); } catch { }
             }
+        }
+    }
+
+    private static double TryReadDurationSeconds(IMFSourceReader reader)
+    {
+        var pv = Marshal.AllocHGlobal(24);
+        try
+        {
+            for (var i = 0; i < 24; i++) Marshal.WriteByte(pv, i, 0);
+            var keyDur = MfPdDuration;
+            var hr = reader.GetPresentationAttribute(StreamIndexMediaSource, ref keyDur, pv);
+            if (hr != 0) return 0;
+            var vt = (ushort)Marshal.ReadInt16(pv, 0);
+            // VT_UI8 = 21, VT_I8 = 20
+            if (vt is 20 or 21)
+            {
+                var hns = Marshal.ReadInt64(pv, 8);
+                if (hns > 0)
+                    return hns / 10_000_000.0;
+            }
+            return 0;
+        }
+        catch
+        {
+            return 0;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pv);
+        }
+    }
+
+    private static bool TrySeekReader(IMFSourceReader reader, double startSeconds)
+    {
+        var pv = Marshal.AllocHGlobal(24);
+        try
+        {
+            for (var i = 0; i < 24; i++) Marshal.WriteByte(pv, i, 0);
+            Marshal.WriteInt16(pv, 0, 20); // VT_I8 = 20
+            var hns = (long)Math.Round(Math.Max(0, startSeconds) * 10_000_000.0);
+            Marshal.WriteInt64(pv, 8, hns);
+            var guidNull = Guid.Empty;
+            var hr = reader.SetCurrentPosition(ref guidNull, pv);
+            return hr == 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pv);
         }
     }
 

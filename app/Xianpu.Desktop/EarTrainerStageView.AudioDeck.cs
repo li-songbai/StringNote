@@ -1196,6 +1196,7 @@ public sealed partial class EarTrainerStageView
 
     private void RefreshDeckLoopStatus()
     {
+        var hasValidLoop = _deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue && _deckLoopB.Value - _deckLoopA.Value >= 2.5;
         if (_deckLoopStatusText is not null)
         {
             if (_deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue)
@@ -1204,6 +1205,10 @@ public sealed partial class EarTrainerStageView
                 _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
             else
                 _deckLoopStatusText.Text = "听到副歌时点「设为 A 点 / B 点」自动循环记忆";
+        }
+        if (_deckAnalyzeBtn is not null && !_deckAnalyzing)
+        {
+            _deckAnalyzeBtn.Content = hasValidLoop ? "🔍 检测 A–B 选段调性" : "🔍 自动检测参考调性";
         }
         UpdateDeckLoopRangeVisual();
     }
@@ -1245,9 +1250,11 @@ public sealed partial class EarTrainerStageView
         }
 
         var analyzedPath = _deckFilePath;
+        var loopA = _deckLoopEnabled ? _deckLoopA : null;
+        var loopB = _deckLoopEnabled ? _deckLoopB : null;
         try
         {
-            var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(analyzedPath));
+            var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(analyzedPath, loopA, loopB));
             if (_disposed) return;
 
             if (!string.Equals(_deckFilePath, analyzedPath, StringComparison.OrdinalIgnoreCase))
@@ -1262,6 +1269,7 @@ public sealed partial class EarTrainerStageView
                     _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
                 RefreshDeckFretHint();
                 PersistActiveDeckTrackState(refreshSidebar: true);
+                ApplyKeyToFretboard(result.Candidates[0].TonicPitch, result.Candidates[0].IsMinor);
             }
             RenderDeckAnalysisResult();
         }
@@ -1279,9 +1287,27 @@ public sealed partial class EarTrainerStageView
             if (!_disposed && _deckAnalyzeBtn is not null)
             {
                 _deckAnalyzeBtn.IsEnabled = true;
-                _deckAnalyzeBtn.Content = "🔍 自动检测参考调性";
+                var hasValidLoop = _deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue && _deckLoopB.Value - _deckLoopA.Value >= 2.5;
+                _deckAnalyzeBtn.Content = hasValidLoop ? "🔍 检测 A–B 选段调性" : "🔍 自动检测参考调性";
             }
         }
+    }
+
+    private void AuditionCandidateTonicChord(int tonicPitch, bool isMinor)
+    {
+        var pf = MusicTheoryCatalog.PreferFlatsForTonic(tonicPitch);
+        var chordSym = MusicTheoryCatalog.NoteName(tonicPitch, pf) + (isMinor ? "m" : "");
+        var shape = ChordCatalog.ByName(chordSym)
+            ?? ChordVoicingEngine.DeriveCandidatesForTuning(chordSym, _fretboard.Tuning, _fretboard.Capo, 1).FirstOrDefault();
+        if (shape is null) return;
+
+        ApplyKeyToFretboard(tonicPitch, isMinor);
+        _fretboard.HighlightedChord = shape;
+        _fretboard.Refresh();
+
+        var notes = MusicTheoryCatalog.GetChordMidiNotes(shape, _fretboard.Tuning, _fretboard.Capo);
+        _audio.PlayChord(notes, arpeggio: false);
+        _setStatus($"🎸 正在叠听主和弦「{chordSym}」：请对比原曲收尾处是否具有稳定落叶归根感！");
     }
 
     private void RenderDeckAnalysisResult()
@@ -1290,23 +1316,30 @@ public sealed partial class EarTrainerStageView
         _deckAnalysisHost.Children.Clear();
         if (_deckAnalysisResult is null) return;
 
+        var warnTone = !_deckAnalysisResult.Success || _deckAnalysisResult.IsLowConfidence;
         var box = new Border
         {
-            Background = _deckAnalysisResult.Success ? Brushes.White : new SolidColorBrush(Color.FromRgb(255, 251, 235)),
-            BorderBrush = _deckAnalysisResult.Success ? CardBorder : new SolidColorBrush(Color.FromRgb(252, 211, 77)),
+            Background = warnTone ? new SolidColorBrush(Color.FromRgb(255, 251, 235)) : Brushes.White,
+            BorderBrush = warnTone ? new SolidColorBrush(Color.FromRgb(252, 211, 77)) : CardBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             Padding = new Thickness(14, 10, 14, 10)
         };
         var st = new StackPanel();
+        var scopeLabel = _deckAnalysisResult.UsedLoopWindow
+            ? $"已定向分析 A–B 选段 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒"
+            : $"已扫描全曲 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒 · 融合高精色度 + 贝斯根音 + 收尾终止式";
+
         st.Children.Add(new TextBlock
         {
             Text = _deckAnalysisResult.Success
-                ? $"🎯 算法参考定调（已分析前 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒，点击任意候选直接同步到指板）"
+                ? (_deckAnalysisResult.IsLowConfidence
+                    ? $"⚠️ 调性特征偏弱（{scopeLabel}）"
+                    : $"🎯 多特征参考定调（{scopeLabel}）")
                 : "ℹ 调性检测说明",
             FontSize = 12,
             FontWeight = FontWeights.Bold,
-            Foreground = AppDialogs.TitleBrush,
+            Foreground = warnTone ? new SolidColorBrush(Color.FromRgb(180, 83, 9)) : AppDialogs.TitleBrush,
             Margin = new Thickness(0, 0, 0, 6)
         });
 
@@ -1323,12 +1356,17 @@ public sealed partial class EarTrainerStageView
         }
         else
         {
-            var candWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            // Candidate Key Pills
+            var candWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
             for (var i = 0; i < _deckAnalysisResult.Candidates.Count; i++)
             {
                 var c = _deckAnalysisResult.Candidates[i];
-                var btn = CreatePillBtn($"{(i == 0 ? "★ " : "")}{c.DisplayName} ({c.ConfidencePercent}%)", isPrimary: i == 0);
+                var badgePrefix = i == 0
+                    ? (_deckAnalysisResult.IsAmbiguousRelativePair ? "⇄ " : "★ ")
+                    : (i == 1 && _deckAnalysisResult.IsAmbiguousRelativePair ? "⇄ " : "");
+                var btn = CreatePillBtn($"{badgePrefix}{c.DisplayName} ({c.ConfidencePercent}%)", isPrimary: i == 0 && !_deckAnalysisResult.IsLowConfidence);
                 btn.Margin = new Thickness(0, 0, 8, 4);
+                btn.ToolTip = "点击将此调同步到上方 2D 指板并设为当前曲目定调";
                 btn.Click += (_, _) =>
                 {
                     _deckLastFretPc = c.TonicPitch;
@@ -1342,6 +1380,77 @@ public sealed partial class EarTrainerStageView
                 candWrap.Children.Add(btn);
             }
             st.Children.Add(candWrap);
+
+            // 1-Click Acoustic Tonic Chord Ear-Verification Strip (Top 2 candidates)
+            var verifyWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+            verifyWrap.Children.Add(new TextBlock
+            {
+                Text = "耳朵终审对比：",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 4)
+            });
+            for (var i = 0; i < Math.Min(2, _deckAnalysisResult.Candidates.Count); i++)
+            {
+                var c = _deckAnalysisResult.Candidates[i];
+                var pf = MusicTheoryCatalog.PreferFlatsForTonic(c.TonicPitch);
+                var chordSym = MusicTheoryCatalog.NoteName(c.TonicPitch, pf) + (c.IsMinor ? "m" : "");
+                var audBtn = CreatePillBtn($"🎸 叠听 {chordSym} 主和弦归宿", isPrimary: false,
+                    toolTip: $"扫弦试听 {chordSym} 主和弦并在上方指板高亮，边播原曲边听它是否有“彻底收尾回家”的稳定感");
+                audBtn.FontSize = 11;
+                audBtn.Padding = new Thickness(9, 3, 9, 3);
+                audBtn.Margin = new Thickness(0, 0, 6, 4);
+                audBtn.Click += (_, _) => AuditionCandidateTonicChord(c.TonicPitch, c.IsMinor);
+                verifyWrap.Children.Add(audBtn);
+            }
+            st.Children.Add(verifyWrap);
+
+            // Modulation Alert Banner (if mid/late song key change detected!)
+            if (!string.IsNullOrWhiteSpace(_deckAnalysisResult.ModulationHint))
+            {
+                st.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(254, 243, 199)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    Child = new TextBlock
+                    {
+                        Text = _deckAnalysisResult.ModulationHint,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(146, 64, 14)),
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 17.5
+                    }
+                });
+            }
+
+            // Anti-Misleading Guitar Teacher Verification Tip
+            if (!string.IsNullOrWhiteSpace(_deckAnalysisResult.VerificationTip))
+            {
+                st.Children.Add(new Border
+                {
+                    Background = SoftSurface,
+                    BorderBrush = CardBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(10, 7, 10, 7),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    Child = new TextBlock
+                    {
+                        Text = _deckAnalysisResult.VerificationTip,
+                        FontSize = 11.5,
+                        Foreground = AppDialogs.BodyBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 18
+                    }
+                });
+            }
 
             // 12-pitch Chroma energy mini bar chart
             var chromaGrid = new Grid { Height = 44, Margin = new Thickness(0, 2, 0, 0) };
