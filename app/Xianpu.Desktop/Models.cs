@@ -28,6 +28,38 @@ public sealed class EarModeStat
     public int Attempts { get; set; }
 }
 
+public sealed record MediaAssetRecord(
+    string Id,
+    string Kind,
+    string Sha256,
+    string OriginalName,
+    string RelativePath,
+    long SizeBytes,
+    double DurationSec,
+    DateTime CreatedAt);
+
+public sealed record AudioDeckTrackRecord(
+    string Id,
+    string AssetId,
+    string SongId,
+    string Title,
+    double? LoopASec,
+    double? LoopBSec,
+    double SpeedRatio,
+    string DetectedKey,
+    string UserKey,
+    bool IsMinor,
+    DateTime LastPlayedAt,
+    string RelativePath = "",
+    long SizeBytes = 0);
+
+public sealed record MediaStorageSummary(
+    int AssetCount,
+    long TotalBytes,
+    int TrackCount,
+    int OrphanCount,
+    long OrphanBytes);
+
 public sealed class DrillBpmHistoryEntry
 {
     public DateTime RecordedAt { get; set; } = DateTime.Now;

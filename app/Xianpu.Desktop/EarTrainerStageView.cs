@@ -46,6 +46,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private readonly Action<List<ProgressionStep>> _exportToProgressionTab;
     private readonly Action<string> _setStatus;
     private readonly Action? _syncTopControlsFromFretboard;
+    private readonly Func<LibraryStore?>? _getStore;
     private readonly Random _rng = new();
     private readonly DispatcherTimer _seqTimer = new();
 
@@ -144,7 +145,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         Action onLibraryMutated,
         Action<List<ProgressionStep>> exportToProgressionTab,
         Action<string> setStatus,
-        Action? syncTopControlsFromFretboard = null)
+        Action? syncTopControlsFromFretboard = null,
+        Func<LibraryStore?>? getStore = null)
     {
         _fretboard = fretboard;
         _audio = audio;
@@ -153,6 +155,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _exportToProgressionTab = exportToProgressionTab;
         _setStatus = setStatus;
         _syncTopControlsFromFretboard = syncTopControlsFromFretboard;
+        _getStore = getStore;
 
         _seqTimer.Tick += OnSequenceTimerTick;
         InitAudioDeckTimer();
@@ -1658,7 +1661,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             if (correct)
                 stat.Correct++;
 
-            _onLibraryMutated();
+            var store = _getStore?.Invoke();
+            if (store is not null)
+                store.SaveEarStats(lib);
+            else
+                _onLibraryMutated();
         }
         RefreshStatsBadge();
     }

@@ -9,7 +9,7 @@
 - **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
 - **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
 - **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入微软官方 `CommunityToolkit.Mvvm` 支撑渐进式 MVVM）
+- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入微软官方 `CommunityToolkit.Mvvm` 与 `Microsoft.Data.Sqlite`）
 
 ---
 
@@ -19,9 +19,9 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SongUndoManager（撤销/重做）、IDialogService / WpfDialogService（弹窗抽象）
-│   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote 等
-│   ├── LibraryStore.cs          # 本地曲库持久化（%LocalAppData%\Xianpu\library.json，支持 XIANPU_DATA_DIR 覆盖）与 .xianpu.json 导入导出
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
+│   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
 │   ├── ScoreSurface.cs          # 核心自绘谱面画布（流式合行/单行/双栏、原位歌词坐标映射、和弦拖拽、键盘走位、叠行歌词、六线谱嵌入与 PNG 导出；拆分 ScoreSurface.Printing.cs 处理 A4 分页打印）
 │   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分算法
@@ -80,11 +80,11 @@ StringNote/
   - 文本层级：标题 `#1E293B`、正文 `#334155`、次要 `#64748B`
   - 警示色：`#DC2626`（Hover `#B91C1C`）
 - **弹窗规范**：新弹窗统一使用 `AppDialogs.CreateCardWindow(...)` 创建无边框圆角卡片窗口，并按 `SystemParameters.WorkArea` 限制最大宽高，保证 13 寸小屏（如 1366×768 / 125%–150% 缩放）完整可见。
-- **最小化 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm` 外，仅使用 .NET 10 BCL + WPF + WinForms；新增第三方包前需充分评估，以保持单文件体积精简。
+- **最小化 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm` 与 `Microsoft.Data.Sqlite` 外，仅使用 .NET 10 BCL + WPF + WinForms；新增第三方包前需充分评估，以保持单文件体积精简。
 
 ### 3.2 数据与兼容性
-- **本地数据路径**：默认 `%LocalAppData%\Xianpu\library.json`，测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。
-- **JSON 演进**：修改 `Models.cs` 时务必为新增属性提供合理默认值，并在 `LibraryStore.NormalizeSong` 中做好旧版 `.xianpu.json` / `library.json` 的向后兼容。
+- **本地数据路径**：默认 `%LocalAppData%\Xianpu\stringnote.db`（WAL 模式 + FTS5 索引），托管音频等二进制资源存放于 `assets/` 目录（按 SHA-256 去重）；检测到旧版 `library.json` 时自动无损迁移并归档至 `backups/`；测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。
+- **Schema 与 JSON 演进**：修改 `Models.cs` 或 SQLite 表结构时务必通过 `schema_meta` 保持向后兼容，并在 `LibraryStore.NormalizeSong` 中做好旧版 `.xianpu.json` / `library.json` 的兼容。
 - **WPF / WinForms 命名空间冲突**：`.csproj` 已移除 `System.Windows.Forms` 与 `System.Drawing` 的隐式 `Using`，如个别文件需要 WinForms API（如托盘），请显式限定命名空间。
 
 ### 3.3 谱面与绘制原则

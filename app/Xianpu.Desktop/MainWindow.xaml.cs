@@ -102,7 +102,8 @@ public partial class MainWindow : Window
                 RefreshLibraryList();
                 UpdateActionStates();
                 UpdateViewportScale();
-            });
+            },
+            store: _store);
         ApplyAdaptiveInitialWindowSize();
         LoadWindowIcon();
 
@@ -118,7 +119,7 @@ public partial class MainWindow : Window
         _headerSaveDebounceTimer.Tick += (_, _) =>
         {
             _headerSaveDebounceTimer.Stop();
-            SaveLibraryQuietly();
+            SaveSelectedSongQuietly();
             RefreshLibraryList();
         };
         _metronome.BeatTick += OnMetronomeBeatTick;
@@ -147,7 +148,7 @@ public partial class MainWindow : Window
 
         ScoreSurface.Changed += () =>
         {
-            SaveLibraryQuietly();
+            SaveSelectedSongQuietly();
             RefreshLibraryList();
             UpdateActionStates();
             UpdateViewportScale();
@@ -249,7 +250,11 @@ public partial class MainWindow : Window
         var initialSong = _library.Songs.OrderByDescending(x => x.UpdatedAt).First();
         SelectSong(initialSong);
         if (loadedSuccessfully)
+        {
             SaveLibraryQuietly();
+            if (_store.MigratedFromLegacyJsonOnLastLoad)
+                SetStatus($"已自动将旧版 library.json 升级迁移至 SQLite 数据库（共 {_library.Songs.Count} 首曲谱，原文件已备份至 backups 目录）。");
+        }
         RefreshLibraryList();
     }
 
@@ -576,6 +581,28 @@ public partial class MainWindow : Window
         {
             LibraryStore.AppendCrashLog("SaveLibraryQuietly", ex);
             SetStatus($"警告：本地曲库保存失败（{ex.Message}），请检查数据目录权限或导出备份。");
+        }
+    }
+
+    private void SaveSelectedSongQuietly()
+    {
+        if (_selectedSong is null)
+        {
+            SaveLibraryQuietly();
+            return;
+        }
+
+        try
+        {
+            _selectedSong.UpdatedAt = DateTime.Now;
+            RecordUndoSnapshotIfChanged();
+            var idx = _library.Songs.IndexOf(_selectedSong);
+            _store.SaveSong(_selectedSong, fallbackLibrary: _library, sortOrder: idx);
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.AppendCrashLog("SaveSelectedSongQuietly", ex);
+            SetStatus($"警告：曲谱增量保存失败（{ex.Message}），请检查数据目录权限或导出备份。");
         }
     }
 }

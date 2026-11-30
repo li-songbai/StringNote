@@ -14,6 +14,7 @@ public sealed partial class EarTrainerStageView
     private MediaPlayer? _deckPlayer;
     private readonly DispatcherTimer _deckTimer = new();
     private string _deckFilePath = "";
+    private AudioDeckTrackRecord? _deckActiveTrack;
     private bool _deckIsPlaying;
     private bool _deckDraggingSlider;
     private double _deckDurationSec;
@@ -34,7 +35,9 @@ public sealed partial class EarTrainerStageView
     private TextBlock? _deckLoopStatusText;
     private TextBlock? _deckFretHintText;
     private StackPanel? _deckAnalysisHost;
+    private WrapPanel? _deckSavedTracksWrap;
     private Button? _deckAnalyzeBtn;
+    private Button? _deckModeToggleBtn;
     private readonly Dictionary<double, Button> _deckSpeedBtns = [];
 
     private void InitAudioDeckTimer()
@@ -76,8 +79,8 @@ public sealed partial class EarTrainerStageView
 
     private void BuildRealSongKeyDeckUi()
     {
-        _questionTitleText.Text = "🎧 真歌定调工作台（导入本地 MP3 / WAV / M4A）";
-        _questionSubText.Text = "像高手一样实战定调：拖入或导入任意歌曲 → 框选副歌 10~15 秒开启 A–B 循环 → 播放时直接点击上方 2D 指板叠音试找最稳的「1 级回家音」，再点自动检测参考调性核对！";
+        _questionTitleText.Text = "🎧 真歌定调工作台（托管音频库 · 支持 MP3 / WAV / M4A）";
+        _questionSubText.Text = "导入的音频会自动按内容去重存入软件内资源仓库（原文件移动或删除也不会失效），并持久化记住你框好的 A–B 副歌循环点、倍速与定调结果！";
 
         _replayBarWrap.Children.Clear();
         _workspacePanel.Children.Clear();
@@ -86,7 +89,7 @@ public sealed partial class EarTrainerStageView
         // Top sub-mode switcher inside KeyFinder
         BuildKeyFinderSubModeBar();
 
-        var importBtn = CreatePillBtn("📂 导入本地歌曲 (MP3 / WAV / M4A)", isPrimary: true);
+        var importBtn = CreatePillBtn("📂 导入本地歌曲 (自动托管入库)", isPrimary: true);
         importBtn.Margin = new Thickness(0, 0, 8, 4);
         importBtn.Click += (_, _) => OpenLocalAudioFileDialog();
         _replayBarWrap.Children.Add(importBtn);
@@ -115,16 +118,29 @@ public sealed partial class EarTrainerStageView
         deckCard.Drop += (_, e) =>
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-                LoadDeckAudioFile(files[0]);
+                ImportAndLoadDeckAudioFile(files[0]);
         };
 
         var st = new StackPanel();
 
+        // Saved Managed Audio Tracks Strip (from SQLite audio_deck_tracks)
+        var savedHost = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        _deckSavedTracksWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        savedHost.Child = _deckSavedTracksWrap;
+        st.Children.Add(savedHost);
+        RebuildSavedDeckTracksStrip();
+
         _deckFileText = new TextBlock
         {
-            Text = string.IsNullOrEmpty(_deckFilePath)
-                ? "未加载音频 — 点上方「导入本地歌曲」或直接把 MP3 / WAV / M4A 文件拖拽到此卡片"
-                : $"🎵 当前曲目：{Path.GetFileName(_deckFilePath)}",
+            Text = FormatCurrentDeckFileLabel(),
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
@@ -201,6 +217,7 @@ public sealed partial class EarTrainerStageView
             _deckLoopA = _deckPlayer.Position.TotalSeconds;
             if (_deckLoopB.HasValue && _deckLoopB <= _deckLoopA) _deckLoopB = null;
             RefreshDeckLoopStatus();
+            PersistActiveDeckTrackState();
         };
         ctrlWrap.Children.Add(setABtn);
 
@@ -218,6 +235,7 @@ public sealed partial class EarTrainerStageView
             _deckLoopEnabled = true;
             _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
             RefreshDeckLoopStatus();
+            PersistActiveDeckTrackState();
         };
         ctrlWrap.Children.Add(setBBtn);
 
@@ -229,6 +247,7 @@ public sealed partial class EarTrainerStageView
             _deckLoopB = null;
             _deckLoopEnabled = false;
             RefreshDeckLoopStatus();
+            PersistActiveDeckTrackState();
         };
         ctrlWrap.Children.Add(clearLoopBtn);
 
@@ -255,15 +274,16 @@ public sealed partial class EarTrainerStageView
         var fretDock = new DockPanel();
         var applyWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-        var modeBtn = CreatePillBtn(_deckPickedMinor ? "调式：小调" : "调式：大调", isPrimary: false);
-        modeBtn.Margin = new Thickness(0, 0, 6, 0);
-        modeBtn.Click += (_, _) =>
+        _deckModeToggleBtn = CreatePillBtn(_deckPickedMinor ? "调式：小调" : "调式：大调", isPrimary: false);
+        _deckModeToggleBtn.Margin = new Thickness(0, 0, 6, 0);
+        _deckModeToggleBtn.Click += (_, _) =>
         {
             _deckPickedMinor = !_deckPickedMinor;
-            modeBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
+            _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
             RefreshDeckFretHint();
+            PersistActiveDeckTrackState();
         };
-        applyWrap.Children.Add(modeBtn);
+        applyWrap.Children.Add(_deckModeToggleBtn);
 
         var applyToFretBtn = CreatePillBtn("📌 同步此调号到指板", isPrimary: true);
         applyToFretBtn.Click += (_, _) =>
@@ -273,6 +293,7 @@ public sealed partial class EarTrainerStageView
                 _setStatus("请先在上方 2D 指板上点选你听出的主音「1」！(或先运行自动检测)");
                 return;
             }
+            PersistActiveDeckTrackState();
             ApplyKeyToFretboard(_deckLastFretPc.Value, _deckPickedMinor);
         };
         applyWrap.Children.Add(applyToFretBtn);
@@ -301,6 +322,114 @@ public sealed partial class EarTrainerStageView
         _workspacePanel.Children.Add(deckCard);
     }
 
+    private string FormatCurrentDeckFileLabel()
+    {
+        if (_deckActiveTrack is not null)
+        {
+            var keyBadge = !string.IsNullOrWhiteSpace(_deckActiveTrack.UserKey)
+                ? $" · 已定调：{_deckActiveTrack.UserKey}"
+                : (!string.IsNullOrWhiteSpace(_deckActiveTrack.DetectedKey) ? $" · 参考调：{_deckActiveTrack.DetectedKey}" : "");
+            return $"🎵 当前托管曲目：{_deckActiveTrack.Title}{keyBadge}";
+        }
+        return string.IsNullOrEmpty(_deckFilePath)
+            ? "未加载音频 — 点上方「导入本地歌曲」或直接把 MP3 / WAV / M4A 文件拖拽到此卡片（自动入库保存）"
+            : $"🎵 当前曲目：{Path.GetFileName(_deckFilePath)}";
+    }
+
+    private void RebuildSavedDeckTracksStrip()
+    {
+        if (_deckSavedTracksWrap is null) return;
+        _deckSavedTracksWrap.Children.Clear();
+
+        var store = _getStore?.Invoke();
+        var tracks = store?.MediaAssets.ListDeckTracks() ?? [];
+
+        _deckSavedTracksWrap.Children.Add(new TextBlock
+        {
+            Text = $"📚 已存真歌库（{tracks.Count}）：",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 2)
+        });
+
+        if (tracks.Count == 0)
+        {
+            _deckSavedTracksWrap.Children.Add(new TextBlock
+            {
+                Text = "尚未入库任何音频，导入后会自动保存到软件内资源库并记住 A–B 循环与定调。",
+                FontSize = 11.5,
+                Foreground = AppDialogs.MutedBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return;
+        }
+
+        foreach (var tr in tracks.Take(10))
+        {
+            var item = tr;
+            var isCurrent = _deckActiveTrack is not null && string.Equals(_deckActiveTrack.Id, item.Id, StringComparison.Ordinal);
+            var keySuffix = !string.IsNullOrWhiteSpace(item.UserKey)
+                ? $" [{item.UserKey}]"
+                : (!string.IsNullOrWhiteSpace(item.DetectedKey) ? $" [{item.DetectedKey}]" : "");
+
+            var chipBorder = new Border
+            {
+                Background = isCurrent ? AppDialogs.AccentLightBrush : SoftSurface,
+                BorderBrush = isCurrent ? AppDialogs.AccentBrush : CardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(8, 2, 4, 2),
+                Margin = new Thickness(0, 2, 6, 2)
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            var openBtn = new Button
+            {
+                Content = $"{item.Title}{keySuffix}",
+                FontSize = 11,
+                FontWeight = isCurrent ? FontWeights.Bold : FontWeights.Normal,
+                Foreground = isCurrent ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand
+            };
+            openBtn.Click += (_, _) => LoadManagedDeckTrack(item);
+
+            var delBtn = new Button
+            {
+                Content = "×",
+                FontSize = 11,
+                Foreground = AppDialogs.MutedBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(4, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "从真歌定调历史移除（可在设置中清理未引用音频文件）"
+            };
+            delBtn.Click += (_, _) =>
+            {
+                if (_deckActiveTrack?.Id == item.Id)
+                {
+                    StopAudioDeckPlayback();
+                    _deckActiveTrack = null;
+                }
+                store?.MediaAssets.DeleteDeckTrack(item.Id);
+                RebuildSavedDeckTracksStrip();
+                if (_deckFileText is not null)
+                    _deckFileText.Text = FormatCurrentDeckFileLabel();
+                _setStatus($"已从真歌定调库移除「{item.Title}」。");
+            };
+
+            row.Children.Add(openBtn);
+            row.Children.Add(delBtn);
+            chipBorder.Child = row;
+            _deckSavedTracksWrap.Children.Add(chipBorder);
+        }
+    }
+
     private void OpenLocalAudioFileDialog()
     {
         var dlg = new OpenFileDialog
@@ -309,20 +438,72 @@ public sealed partial class EarTrainerStageView
             Filter = "音频文件 (*.mp3;*.wav;*.m4a;*.wma)|*.mp3;*.wav;*.m4a;*.wma|WAV 音频 (*.wav)|*.wav|所有文件 (*.*)|*.*"
         };
         if (dlg.ShowDialog() == true)
-            LoadDeckAudioFile(dlg.FileName);
+            ImportAndLoadDeckAudioFile(dlg.FileName);
     }
 
-    private void LoadDeckAudioFile(string path)
+    private void ImportAndLoadDeckAudioFile(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
+        var store = _getStore?.Invoke();
+        if (store is not null)
+        {
+            try
+            {
+                var track = store.MediaAssets.ImportAndRegisterAudioDeckTrack(path);
+                LoadManagedDeckTrack(track);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _setStatus($"音频入库失败，改为直接播放原路径：{ex.Message}");
+            }
+        }
+
+        _deckActiveTrack = null;
+        LoadDeckAudioFileCore(path, loopA: null, loopB: null, speed: _deckSpeed, keyHint: "");
+    }
+
+    private void LoadManagedDeckTrack(AudioDeckTrackRecord track)
+    {
+        var store = _getStore?.Invoke();
+        if (store is null) return;
+
+        var absPath = store.MediaAssets.ResolveAssetPath(track.RelativePath);
+        if (!File.Exists(absPath))
+        {
+            _setStatus($"找不到托管音频文件：{track.Title}（可能已被手动删除）");
+            return;
+        }
+
+        _deckActiveTrack = track with { LastPlayedAt = DateTime.Now };
+        store.MediaAssets.SaveDeckTrack(_deckActiveTrack);
+
+        var keyHint = !string.IsNullOrWhiteSpace(track.UserKey) ? track.UserKey : track.DetectedKey;
+        LoadDeckAudioFileCore(absPath, track.LoopASec, track.LoopBSec, track.SpeedRatio, keyHint);
+        RebuildSavedDeckTracksStrip();
+    }
+
+    private void LoadDeckAudioFileCore(string path, double? loopA, double? loopB, double speed, string keyHint)
+    {
         StopAudioDeckPlayback();
         _deckFilePath = path;
-        _deckLoopA = null;
-        _deckLoopB = null;
-        _deckLoopEnabled = false;
+        _deckLoopA = loopA;
+        _deckLoopB = loopB;
+        _deckLoopEnabled = loopA.HasValue && loopB.HasValue && loopB > loopA;
+        _deckSpeed = speed is >= 0.5 and <= 1.25 ? speed : 1.0;
         _deckDurationSec = 0;
         _deckAnalysisResult = null;
+
+        if (!string.IsNullOrWhiteSpace(keyHint) && EarTrainerEngine.TryParseKeyName(keyHint, out var pc, out var isMin))
+        {
+            _deckLastFretPc = pc;
+            _deckPickedMinor = isMin;
+        }
+        else
+        {
+            _deckLastFretPc = null;
+        }
 
         _deckPlayer ??= new MediaPlayer();
         _deckPlayer.MediaOpened -= OnDeckMediaOpened;
@@ -334,16 +515,58 @@ public sealed partial class EarTrainerStageView
         {
             _deckPlayer.Open(new Uri(path));
             _deckPlayer.SpeedRatio = _deckSpeed;
+            if (_deckLoopEnabled && _deckLoopA.HasValue)
+                _deckPlayer.Position = TimeSpan.FromSeconds(_deckLoopA.Value);
+
             if (_deckFileText is not null)
-                _deckFileText.Text = $"🎵 当前曲目：{Path.GetFileName(path)}";
+                _deckFileText.Text = FormatCurrentDeckFileLabel();
+            if (_deckModeToggleBtn is not null)
+                _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
+
+            UpdateDeckSpeedStyles();
             RefreshDeckLoopStatus();
+            RefreshDeckFretHint();
             RenderDeckAnalysisResult();
-            _setStatus($"已加载本地曲目：{Path.GetFileName(path)}（可直接播放并点击上方指板叠音找 1 级主音）");
+            _setStatus(_deckActiveTrack is not null
+                ? $"已加载托管曲目「{_deckActiveTrack.Title}」（A–B 循环与定调记录已自动同步到 SQLite）"
+                : $"已加载本地曲目：{Path.GetFileName(path)}");
         }
         catch (Exception ex)
         {
             _setStatus($"音频加载失败：{ex.Message}");
         }
+    }
+
+    private void PersistActiveDeckTrackState()
+    {
+        var store = _getStore?.Invoke();
+        if (store is null || _deckActiveTrack is null) return;
+
+        var userKeyText = "";
+        if (_deckLastFretPc.HasValue)
+        {
+            var pf = MusicTheoryCatalog.PreferFlatsForTonic(_deckLastFretPc.Value);
+            userKeyText = $"{MusicTheoryCatalog.NoteName(_deckLastFretPc.Value, pf)} {(_deckPickedMinor ? "小调" : "大调")}";
+        }
+
+        var detected = _deckAnalysisResult is { Success: true, Candidates.Count: > 0 }
+            ? _deckAnalysisResult.Candidates[0].DisplayName
+            : _deckActiveTrack.DetectedKey;
+
+        _deckActiveTrack = _deckActiveTrack with
+        {
+            LoopASec = _deckLoopA,
+            LoopBSec = _deckLoopB,
+            SpeedRatio = _deckSpeed,
+            DetectedKey = detected,
+            UserKey = userKeyText,
+            IsMinor = _deckPickedMinor,
+            LastPlayedAt = DateTime.Now
+        };
+        store.MediaAssets.SaveDeckTrack(_deckActiveTrack);
+        if (_deckFileText is not null)
+            _deckFileText.Text = FormatCurrentDeckFileLabel();
+        RebuildSavedDeckTracksStrip();
     }
 
     private void OnDeckMediaOpened(object? sender, EventArgs e)
@@ -409,6 +632,7 @@ public sealed partial class EarTrainerStageView
             try { _deckPlayer.SpeedRatio = speed; } catch { }
         }
         UpdateDeckSpeedStyles();
+        PersistActiveDeckTrackState();
     }
 
     private void UpdateDeckSpeedStyles()
@@ -449,7 +673,7 @@ public sealed partial class EarTrainerStageView
         else if (_deckLoopA.HasValue)
             _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
         else
-            _deckLoopStatusText.Text = "提示：听到副歌时点「设为 A 点 / B 点」可循环听辨";
+            _deckLoopStatusText.Text = "提示：听到副歌时点「设为 A 点 / B 点」可循环并自动保存点位";
     }
 
     private void RefreshDeckFretHint()
@@ -469,6 +693,7 @@ public sealed partial class EarTrainerStageView
     {
         _deckLastFretPc = ((midi % 12) + 12) % 12;
         RefreshDeckFretHint();
+        PersistActiveDeckTrackState();
     }
 
     private async void RunDeckKeyAnalysisAsync()
@@ -502,7 +727,10 @@ public sealed partial class EarTrainerStageView
         {
             _deckLastFretPc = result.Candidates[0].TonicPitch;
             _deckPickedMinor = result.Candidates[0].IsMinor;
+            if (_deckModeToggleBtn is not null)
+                _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
             RefreshDeckFretHint();
+            PersistActiveDeckTrackState();
         }
         RenderDeckAnalysisResult();
     }
@@ -556,7 +784,10 @@ public sealed partial class EarTrainerStageView
                 {
                     _deckLastFretPc = c.TonicPitch;
                     _deckPickedMinor = c.IsMinor;
+                    if (_deckModeToggleBtn is not null)
+                        _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
                     RefreshDeckFretHint();
+                    PersistActiveDeckTrackState();
                     ApplyKeyToFretboard(c.TonicPitch, c.IsMinor);
                 };
                 candWrap.Children.Add(btn);

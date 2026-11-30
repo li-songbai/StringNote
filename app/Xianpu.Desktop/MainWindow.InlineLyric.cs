@@ -260,7 +260,7 @@ public partial class MainWindow
 
             if (changed)
             {
-                SaveLibraryQuietly();
+                SaveSelectedSongQuietly();
                 RefreshLibraryList();
                 UpdatePartArrangeButtonCue();
                 UpdateActionStates();
@@ -397,7 +397,7 @@ public partial class MainWindow
             nextLineIndex = LyricLineEditHelper.SplitLineAt(_selectedSong, active.LineIndex, currentText, caret);
             ScoreSurface.Rebuild();
             UpdateViewportScale();
-            SaveLibraryQuietly();
+            SaveSelectedSongQuietly();
             RefreshLibraryList();
             UpdatePartArrangeButtonCue();
             UpdateActionStates();

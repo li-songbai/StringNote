@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
@@ -42,7 +44,10 @@ public sealed class LibraryStore
     public LibraryStore()
     {
         _settings = LoadSettings();
+        MediaAssets = new MediaAssetStore(() => DataDirectory, () => LibraryPath);
     }
+
+    public MediaAssetStore MediaAssets { get; }
 
     public static string DefaultDataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Xianpu");
@@ -74,9 +79,18 @@ public sealed class LibraryStore
         }
     }
 
-    public string LibraryPath => Path.Combine(DataDirectory, "library.json");
+    /// <summary>Primary SQLite structured library database (stringnote.db).</summary>
+    public string LibraryPath => Path.Combine(DataDirectory, "stringnote.db");
+
+    /// <summary>Legacy JSON library path used for seamless automatic one-time migration.</summary>
+    public string LegacyJsonLibraryPath => Path.Combine(DataDirectory, "library.json");
+
+    /// <summary>Managed internal binary asset directory (e.g. assets/audio/).</summary>
+    public string AssetsDirectory => Path.Combine(DataDirectory, "assets");
 
     public string BackupsDirectory => Path.Combine(DataDirectory, "backups");
+
+    public bool MigratedFromLegacyJsonOnLastLoad { get; private set; }
 
     public void SetCustomDataDirectory(string? directoryPath)
     {
@@ -133,17 +147,59 @@ public sealed class LibraryStore
         }
     }
 
-    public LibraryData Load() => LoadFromFile(LibraryPath, applyCustomChords: true);
+    public LibraryData Load()
+    {
+        MigratedFromLegacyJsonOnLastLoad = false;
+
+        if (File.Exists(LibraryPath))
+        {
+            var loaded = SqliteLibraryRepository.LoadLibrary(LibraryPath);
+            NormalizeLoadedLibrary(loaded, applyCustomChords: true);
+            return loaded;
+        }
+
+        // Seamless one-time migration from legacy library.json -> stringnote.db
+        if (File.Exists(LegacyJsonLibraryPath))
+        {
+            var legacy = LoadFromJsonFile(LegacyJsonLibraryPath, applyCustomChords: true);
+            try
+            {
+                Directory.CreateDirectory(BackupsDirectory);
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                var archivePath = Path.Combine(BackupsDirectory, $"library-pre-sqlite-{stamp}.json");
+                File.Copy(LegacyJsonLibraryPath, archivePath, overwrite: true);
+            }
+            catch
+            {
+                // Archive best-effort; never block migration
+            }
+
+            SqliteLibraryRepository.SaveFullLibrary(LibraryPath, legacy);
+            MigratedFromLegacyJsonOnLastLoad = true;
+            return legacy;
+        }
+
+        var empty = new LibraryData();
+        ChordCatalog.LoadCustomData(empty.CustomChordsByKey, empty.CustomChordShapes);
+        return empty;
+    }
 
     public static LibraryData LoadLibraryBackup(string filePath)
     {
         if (!File.Exists(filePath))
             throw new FileNotFoundException("找不到指定的曲库备份文件。", filePath);
 
-        return LoadFromFile(filePath, applyCustomChords: false);
+        if (SqliteLibraryRepository.IsSqliteFile(filePath))
+        {
+            var dbLib = SqliteLibraryRepository.LoadLibrary(filePath);
+            NormalizeLoadedLibrary(dbLib, applyCustomChords: false);
+            return dbLib;
+        }
+
+        return LoadFromJsonFile(filePath, applyCustomChords: false);
     }
 
-    private static LibraryData LoadFromFile(string filePath, bool applyCustomChords)
+    private static LibraryData LoadFromJsonFile(string filePath, bool applyCustomChords)
     {
         try
         {
@@ -157,28 +213,7 @@ public sealed class LibraryStore
             var raw = File.ReadAllText(filePath);
             var loaded = JsonSerializer.Deserialize<LibraryData>(raw, JsonOptions)
                          ?? throw new InvalidDataException("曲库文件内容为空或格式无效。");
-            loaded.Categories ??= [];
-            loaded.Songs ??= [];
-            loaded.CustomChordsByKey = new Dictionary<string, List<string>>(
-                loaded.CustomChordsByKey ?? new Dictionary<string, List<string>>(),
-                StringComparer.OrdinalIgnoreCase);
-            loaded.CustomChordShapes ??= [];
-            loaded.TheoryNotes ??= [];
-            loaded.DrillBestBpms = new Dictionary<string, int>(
-                loaded.DrillBestBpms ?? new Dictionary<string, int>(),
-                StringComparer.OrdinalIgnoreCase);
-            loaded.DrillBpmHistory = new Dictionary<string, List<DrillBpmHistoryEntry>>(
-                loaded.DrillBpmHistory ?? new Dictionary<string, List<DrillBpmHistoryEntry>>(),
-                StringComparer.OrdinalIgnoreCase);
-            loaded.WorkoutLogs ??= [];
-            loaded.CompletedTheoryLessons ??= [];
-            loaded.EarStatsByMode = new Dictionary<string, EarModeStat>(
-                loaded.EarStatsByMode ?? new Dictionary<string, EarModeStat>(),
-                StringComparer.OrdinalIgnoreCase);
-            if (applyCustomChords)
-                ChordCatalog.LoadCustomData(loaded.CustomChordsByKey, loaded.CustomChordShapes);
-            foreach (var song in loaded.Songs)
-                NormalizeSong(song);
+            NormalizeLoadedLibrary(loaded, applyCustomChords);
             return loaded;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -187,12 +222,60 @@ public sealed class LibraryStore
         }
     }
 
+    private static void NormalizeLoadedLibrary(LibraryData loaded, bool applyCustomChords)
+    {
+        loaded.Categories ??= [];
+        loaded.Songs ??= [];
+        loaded.CustomChordsByKey = new Dictionary<string, List<string>>(
+            loaded.CustomChordsByKey ?? new Dictionary<string, List<string>>(),
+            StringComparer.OrdinalIgnoreCase);
+        loaded.CustomChordShapes ??= [];
+        loaded.TheoryNotes ??= [];
+        loaded.DrillBestBpms = new Dictionary<string, int>(
+            loaded.DrillBestBpms ?? new Dictionary<string, int>(),
+            StringComparer.OrdinalIgnoreCase);
+        loaded.DrillBpmHistory = new Dictionary<string, List<DrillBpmHistoryEntry>>(
+            loaded.DrillBpmHistory ?? new Dictionary<string, List<DrillBpmHistoryEntry>>(),
+            StringComparer.OrdinalIgnoreCase);
+        loaded.WorkoutLogs ??= [];
+        loaded.CompletedTheoryLessons ??= [];
+        loaded.EarStatsByMode = new Dictionary<string, EarModeStat>(
+            loaded.EarStatsByMode ?? new Dictionary<string, EarModeStat>(),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (applyCustomChords)
+            ChordCatalog.LoadCustomData(loaded.CustomChordsByKey, loaded.CustomChordShapes);
+        foreach (var song in loaded.Songs)
+            NormalizeSong(song);
+    }
+
+    public static (string? FilePath, int? SongCount) PeekDirectoryLibrary(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath))
+            return (null, null);
+
+        var dbPath = Path.Combine(directoryPath, "stringnote.db");
+        var dbCount = PeekLibrarySongCount(dbPath);
+        if (dbCount.HasValue)
+            return (dbPath, dbCount);
+
+        var jsonPath = Path.Combine(directoryPath, "library.json");
+        var jsonCount = PeekLibrarySongCount(jsonPath);
+        if (jsonCount.HasValue)
+            return (jsonPath, jsonCount);
+
+        return (null, null);
+    }
+
     public static int? PeekLibrarySongCount(string libraryFilePath)
     {
         try
         {
             if (!File.Exists(libraryFilePath))
                 return null;
+
+            if (SqliteLibraryRepository.IsSqliteFile(libraryFilePath))
+                return SqliteLibraryRepository.PeekSongCount(libraryFilePath);
 
             using var doc = JsonDocument.Parse(File.ReadAllText(libraryFilePath));
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
@@ -219,26 +302,54 @@ public sealed class LibraryStore
         var directory = Path.GetDirectoryName(LibraryPath)!;
         Directory.CreateDirectory(directory);
         TryCreateRollingBackup();
+        SqliteLibraryRepository.SaveFullLibrary(LibraryPath, library);
+    }
 
-        var json = JsonSerializer.Serialize(library, JsonOptions);
-        var tempPath = LibraryPath + ".tmp";
-        try
+    /// <summary>
+    /// Fast O(1) incremental single-song persistence (updates only 1 SQLite row + FTS5 entry).
+    /// Falls back to full save if the SQLite database has not been initialized yet.
+    /// </summary>
+    public void SaveSong(SongModel song, LibraryData? fallbackLibrary = null, int sortOrder = -1)
+    {
+        Directory.CreateDirectory(DataDirectory);
+        if (!File.Exists(LibraryPath))
         {
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, LibraryPath, overwrite: true);
+            if (fallbackLibrary is not null)
+                Save(fallbackLibrary);
+            else
+                SqliteLibraryRepository.UpsertSong(LibraryPath, song, sortOrder);
+            return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        TryCreateRollingBackup();
+        SqliteLibraryRepository.UpsertSong(LibraryPath, song, sortOrder);
+    }
+
+    public void DeleteSong(string songId)
+    {
+        if (!File.Exists(LibraryPath)) return;
+        SqliteLibraryRepository.DeleteSong(LibraryPath, songId);
+    }
+
+    public void SaveEarStats(LibraryData library)
+    {
+        Directory.CreateDirectory(DataDirectory);
+        if (!File.Exists(LibraryPath))
         {
-            File.WriteAllText(LibraryPath, json);
-            try
-            {
-                if (File.Exists(tempPath)) File.Delete(tempPath);
-            }
-            catch
-            {
-                // Ignore cleanup failure on temp file
-            }
+            Save(library);
+            return;
         }
+        SqliteLibraryRepository.SaveEarStats(LibraryPath, library);
+    }
+
+    public List<string> SearchSongIds(string query, int limit = 200) =>
+        SqliteLibraryRepository.SearchSongIds(LibraryPath, query, limit);
+
+    public void ExportSqliteSnapshot(string destinationPath)
+    {
+        if (!File.Exists(LibraryPath))
+            throw new FileNotFoundException("当前尚未生成 SQLite 数据库文件。", LibraryPath);
+        SqliteLibraryRepository.CreateOnlineBackup(LibraryPath, destinationPath);
     }
 
     public static string CrashLogPath =>
@@ -246,33 +357,50 @@ public sealed class LibraryStore
 
     public string? QuarantineCorruptedLibrary()
     {
+        SqliteConnection.ClearAllPools();
+        var targetPath = File.Exists(LibraryPath)
+            ? LibraryPath
+            : (File.Exists(LegacyJsonLibraryPath) ? LegacyJsonLibraryPath : null);
+        if (targetPath is null)
+            return null;
+
+        var isDb = string.Equals(Path.GetExtension(targetPath), ".db", StringComparison.OrdinalIgnoreCase);
+        var directory = Path.GetDirectoryName(targetPath)!;
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var dest = Path.Combine(directory, isDb
+            ? $"stringnote.corrupted-{stamp}.db"
+            : $"library.corrupted-{stamp}.json");
+
         try
         {
-            if (!File.Exists(LibraryPath))
-                return null;
-
-            var directory = Path.GetDirectoryName(LibraryPath)!;
-            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            var dest = Path.Combine(directory, $"library.corrupted-{stamp}.json");
-            File.Move(LibraryPath, dest, overwrite: true);
+            File.Move(targetPath, dest, overwrite: true);
+            if (isDb)
+                CleanupSqliteSidecars(targetPath);
             return dest;
         }
         catch
         {
             try
             {
-                if (!File.Exists(LibraryPath))
-                    return null;
-                var directory = Path.GetDirectoryName(LibraryPath)!;
-                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                var dest = Path.Combine(directory, $"library.corrupted-{stamp}.json");
-                File.Copy(LibraryPath, dest, overwrite: true);
+                File.Copy(targetPath, dest, overwrite: true);
+                try { File.Delete(targetPath); } catch { }
+                if (isDb)
+                    CleanupSqliteSidecars(targetPath);
                 return dest;
             }
             catch
             {
                 return null;
             }
+        }
+    }
+
+    private static void CleanupSqliteSidecars(string dbPath)
+    {
+        foreach (var suffix in new[] { "-wal", "-shm" })
+        {
+            var sidecar = dbPath + suffix;
+            try { if (File.Exists(sidecar)) File.Delete(sidecar); } catch { }
         }
     }
 
@@ -310,8 +438,8 @@ public sealed class LibraryStore
             Directory.CreateDirectory(BackupsDirectory);
             var safeTag = string.IsNullOrWhiteSpace(tag) ? "manual" : tag.Trim();
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            var dest = Path.Combine(BackupsDirectory, $"library-{stamp}-{safeTag}.json");
-            File.Copy(LibraryPath, dest, overwrite: true);
+            var dest = Path.Combine(BackupsDirectory, $"stringnote-{stamp}-{safeTag}.db");
+            SqliteLibraryRepository.CreateOnlineBackup(LibraryPath, dest);
             PruneRollingBackups();
             return dest;
         }
@@ -328,7 +456,10 @@ public sealed class LibraryStore
             if (!Directory.Exists(BackupsDirectory))
                 return [];
 
-            return Directory.GetFiles(BackupsDirectory, "library-*.json")
+            var dbFiles = Directory.GetFiles(BackupsDirectory, "stringnote-*.db");
+            var legacyJsonFiles = Directory.GetFiles(BackupsDirectory, "library-*.json");
+
+            return dbFiles.Concat(legacyJsonFiles)
                 .Select(path =>
                 {
                     var info = new FileInfo(path);
@@ -352,7 +483,7 @@ public sealed class LibraryStore
     {
         try
         {
-            if (!File.Exists(LibraryPath))
+            if (!File.Exists(LibraryPath) || !SqliteLibraryRepository.IsSqliteFile(LibraryPath))
                 return;
 
             var nowUtc = DateTime.UtcNow;
@@ -361,8 +492,8 @@ public sealed class LibraryStore
 
             Directory.CreateDirectory(BackupsDirectory);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            var backupPath = Path.Combine(BackupsDirectory, $"library-{stamp}.json");
-            File.Copy(LibraryPath, backupPath, overwrite: true);
+            var backupPath = Path.Combine(BackupsDirectory, $"stringnote-{stamp}.db");
+            SqliteLibraryRepository.CreateOnlineBackup(LibraryPath, backupPath);
             _lastAutoBackupUtc = nowUtc;
             PruneRollingBackups();
         }
@@ -379,8 +510,9 @@ public sealed class LibraryStore
             if (!Directory.Exists(BackupsDirectory))
                 return;
 
-            var files = new DirectoryInfo(BackupsDirectory)
-                .GetFiles("library-*.json")
+            var dirInfo = new DirectoryInfo(BackupsDirectory);
+            var files = dirInfo.GetFiles("stringnote-*.db")
+                .Concat(dirInfo.GetFiles("library-*.json").Where(f => !f.Name.StartsWith("library-pre-sqlite-", StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToList();
 

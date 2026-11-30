@@ -56,6 +56,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Action? _onLibraryMutated;
     private Action? _onSongMutated;
     private Action<string>? _setStatus;
+    private LibraryStore? _store;
 
     // Top fretboard bar controls
     private TextBlock _summaryKeyText = null!;
@@ -298,13 +299,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Func<LibraryData> getLibrary,
         Action onLibraryMutated,
         Action<string> setStatus,
-        Action? onSongMutated = null)
+        Action? onSongMutated = null,
+        LibraryStore? store = null)
     {
         _getCurrentSong = getCurrentSong;
         _getLibrary = getLibrary;
         _onLibraryMutated = onLibraryMutated;
         _onSongMutated = onSongMutated;
         _setStatus = setStatus;
+        _store = store;
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
@@ -559,7 +562,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 _setStatus?.Invoke($"已从「练耳扒谱室」将 4 小节和弦走向导入进行台：{string.Join(" → ", exportedSteps.Select(s => s.ChordName))}");
             },
             msg => _setStatus?.Invoke(msg),
-            SyncTopControlsFromFretboard);
+            SyncTopControlsFromFretboard,
+            () => _store);
 
         var tabHost = new Grid();
         _tabPages[0] = BuildLessonsTab();
