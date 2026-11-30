@@ -41,7 +41,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     private const double StackedFullCellWidth = 25.0;
     private const double NameMarkerHeight = 28;
     private const double DiagramMarkerHeight = 74;
-    private const double DiagramMarkerScale = 0.62;
+    private const double DiagramMarkerScale = 0.68;
     private const double DiagramWidth = 96 * DiagramMarkerScale;
     private const double DiagramHeight = 88 * DiagramMarkerScale;
     private const double DiagramMinGap = 14.0;

@@ -49,34 +49,42 @@ public static class ChordDiagramPainter
 
     public static void Draw(DrawingContext dc, ChordShape shape, Point origin, double scale, bool showCaption, double pixelsPerDip)
     {
-        var dx = 12.5 * scale;
-        var dy = 13 * scale;
-        var x0 = origin.X + 15 * scale;
-        var y0 = origin.Y + 25 * scale;
-        DrawText(dc, shape.Name, origin.X + 48 * scale, origin.Y + 1 * scale, 12 * scale, Bold, Ink, pixelsPerDip, TextAlignment.Center);
+        var dx = 11.8 * scale;
+        var dy = 12.6 * scale;
+        var x0 = origin.X + 28.0 * scale;
+        var y0 = origin.Y + 31.0 * scale;
+        var gridCenterX = x0 + 2.5 * dx;
+
+        var nameSize = Math.Max(10.8, 13.2 * scale);
+        var markSize = Math.Max(8.4, 9.8 * scale);
+        var fingerSize = Math.Max(6.8, 7.6 * scale);
+        var dotRadius = 4.45 * scale;
+
+        DrawText(dc, shape.Name, gridCenterX, origin.Y, nameSize, Bold, Ink, pixelsPerDip, TextAlignment.Center);
 
         for (var i = 0; i < 6; i++)
         {
             var mark = shape.Frets[i] switch { null => "×", 0 => "○", _ => "" };
             if (mark.Length > 0)
-                DrawText(dc, mark, x0 + i * dx, y0 - 15 * scale, 9.5 * scale, Sans, Muted, pixelsPerDip, TextAlignment.Center);
+                DrawText(dc, mark, new Point(x0 + i * dx, y0 - 6.2 * scale), markSize, Sans, Muted, pixelsPerDip);
         }
 
-        var hairline = new Pen(Grid, 1 * scale);
+        var hairline = new Pen(Grid, Math.Max(0.85, 1.0 * scale));
         for (var i = 0; i < 6; i++) dc.DrawLine(hairline, new Point(x0 + i * dx, y0), new Point(x0 + i * dx, y0 + dy * 4));
         for (var i = 0; i <= 4; i++)
         {
-            var pen = new Pen(i == 0 && shape.BaseFret == 1 ? Ink : Grid, i == 0 && shape.BaseFret == 1 ? 2.1 * scale : 1 * scale);
+            var isNut = i == 0 && shape.BaseFret == 1;
+            var pen = new Pen(isNut ? Ink : Grid, isNut ? 2.2 * scale : Math.Max(0.85, 1.0 * scale));
             dc.DrawLine(pen, new Point(x0, y0 + i * dy), new Point(x0 + 5 * dx, y0 + i * dy));
         }
 
         if (shape.Barre is { } barre)
         {
             var y = y0 + (barre.Fret - shape.BaseFret + .5) * dy;
-            var rect = new Rect(x0 + barre.FromString * dx - 4 * scale, y - 4 * scale,
-                (barre.EndString - barre.FromString) * dx + 8 * scale, 8 * scale);
-            dc.DrawRoundedRectangle(Green, null, rect, 4 * scale, 4 * scale);
-            DrawText(dc, "1", new Point(rect.Left + 4 * scale, y - 3.5 * scale), 6.6 * scale, Bold, White, pixelsPerDip);
+            var rect = new Rect(x0 + barre.FromString * dx - dotRadius, y - dotRadius,
+                (barre.EndString - barre.FromString) * dx + dotRadius * 2, dotRadius * 2);
+            dc.DrawRoundedRectangle(Green, null, rect, dotRadius, dotRadius);
+            DrawText(dc, "1", new Point(rect.Left + dotRadius, y), fingerSize, Bold, White, pixelsPerDip);
         }
 
         for (var i = 0; i < 6; i++)
@@ -84,15 +92,21 @@ public static class ChordDiagramPainter
             var fret = shape.Frets[i];
             if (fret is null or 0 || shape.Barre is { } b && shape.Fingers[i] == 1 && fret == b.Fret) continue;
             var center = new Point(x0 + i * dx, y0 + (fret.Value - shape.BaseFret + .5) * dy);
-            dc.DrawEllipse(Green, null, center, 4.25 * scale, 4.25 * scale);
+            dc.DrawEllipse(Green, null, center, dotRadius, dotRadius);
             if (shape.Fingers[i] > 0)
-                DrawText(dc, shape.Fingers[i].ToString(CultureInfo.InvariantCulture), center, 6.3 * scale, Bold, White, pixelsPerDip);
+                DrawText(dc, shape.Fingers[i].ToString(CultureInfo.InvariantCulture), center, fingerSize, Bold, White, pixelsPerDip);
         }
 
         if (shape.BaseFret > 1)
-            DrawText(dc, $"{shape.BaseFret}品", new Point(origin.X + 1 * scale, y0 + 1 * scale), 7.5 * scale, Sans, Muted, pixelsPerDip);
+        {
+            var fretLabelSize = Math.Max(10.5, 12.2 * scale);
+            var fretText = CreateText($"{shape.BaseFret}品", fretLabelSize, Bold, Ink, pixelsPerDip);
+            var rightEdge = x0 - (dotRadius + 2.6 * scale);
+            var centerY = y0 + 0.5 * dy;
+            dc.DrawText(fretText, new Point(rightEdge - fretText.Width, centerY - fretText.Height / 2));
+        }
         if (showCaption && !string.IsNullOrWhiteSpace(shape.Label))
-            DrawText(dc, shape.Label, origin.X + 48 * scale, origin.Y + 101 * scale, 8.5 * scale, Sans, Muted, pixelsPerDip, TextAlignment.Center);
+            DrawText(dc, shape.Label, gridCenterX, origin.Y + 95 * scale, Math.Max(8.5, 9.0 * scale), Sans, Muted, pixelsPerDip, TextAlignment.Center);
     }
 
     public static FormattedText CreateText(string text, double size, Typeface typeface, Brush brush, double pixelsPerDip) =>
