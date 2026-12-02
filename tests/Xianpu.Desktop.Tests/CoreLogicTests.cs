@@ -1055,6 +1055,31 @@ public sealed class CoreLogicTests
                 surface.Rebuild();
                 Assert.Equal(8, surface.ChordGuideCount);
                 Assert.True(surface.Height > heightWithoutGuide + 60.0);
+
+                // First-diagram mode keeps first appearance as full diagram and collapses repeated lines cleanly
+                song.ShowChordGuide = false;
+                for (var r = 0; r < 4; r++)
+                {
+                    song.Lines.Add(new LyricLine
+                    {
+                        Text = $"同样的旋律第{r + 1}次再次响起在安静的夜里",
+                        Chords =
+                        [
+                            new ChordPlacement { Position = 0, Name = "C" },
+                            new ChordPlacement { Position = 5, Name = "Am7" },
+                            new ChordPlacement { Position = 10, Name = "Dm7" },
+                            new ChordPlacement { Position = 14, Name = "G7" }
+                        ]
+                    });
+                }
+                song.ChordDisplayMode = "diagram";
+                surface.Rebuild();
+                var fullDiagramHeight = surface.Height;
+
+                song.ChordDisplayMode = "first-diagram";
+                surface.Rebuild();
+                var firstDiagramHeight = surface.Height;
+                Assert.True(firstDiagramHeight < fullDiagramHeight);
             }
             catch (Exception ex)
             {

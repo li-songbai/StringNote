@@ -607,6 +607,150 @@ public partial class MainWindow
         _popoverAnchor = null;
     }
 
+    private void OpenChordVoicingPicker(int lineIndex, int chordIndex)
+    {
+        if (_selectedSong is null || lineIndex < 0 || lineIndex >= _selectedSong.Lines.Count)
+            return;
+        var line = _selectedSong.Lines[lineIndex];
+        if (chordIndex < 0 || chordIndex >= line.Chords.Count)
+            return;
+
+        var targetChord = line.Chords[chordIndex];
+        var orderedLine = line.Chords
+            .Select((c, idx) => (Chord: c, Index: idx))
+            .OrderBy(x => x.Chord.Position)
+            .ThenBy(x => x.Chord.BeforeChar ? 0 : 1)
+            .ToList();
+        var posInLine = orderedLine.FindIndex(x => x.Index == chordIndex);
+
+        ChordShape? prevShape = null;
+        if (posInLine > 0)
+        {
+            var prev = orderedLine[posInLine - 1].Chord;
+            prevShape = ChordCatalog.ByShapeId(prev.ShapeId) ?? ChordCatalog.ByName(prev.Name);
+        }
+        else if (lineIndex > 0)
+        {
+            var prevLine = _selectedSong.Lines[lineIndex - 1];
+            var prev = prevLine.Chords.OrderBy(c => c.Position).LastOrDefault();
+            if (prev is not null)
+                prevShape = ChordCatalog.ByShapeId(prev.ShapeId) ?? ChordCatalog.ByName(prev.Name);
+        }
+
+        ChordShape? nextShape = null;
+        if (posInLine >= 0 && posInLine + 1 < orderedLine.Count)
+        {
+            var next = orderedLine[posInLine + 1].Chord;
+            nextShape = ChordCatalog.ByShapeId(next.ShapeId) ?? ChordCatalog.ByName(next.Name);
+        }
+        else if (lineIndex + 1 < _selectedSong.Lines.Count)
+        {
+            var nextLine = _selectedSong.Lines[lineIndex + 1];
+            var next = nextLine.Chords.OrderBy(c => c.Position).FirstOrDefault();
+            if (next is not null)
+                nextShape = ChordCatalog.ByShapeId(next.ShapeId) ?? ChordCatalog.ByName(next.Name);
+        }
+
+        var normalizedTarget = ChordCatalog.NormalizeChordName(targetChord.Name);
+        var occurrenceCount = _selectedSong.Lines
+            .SelectMany(l => l.Chords)
+            .Count(c => string.Equals(ChordCatalog.NormalizeChordName(c.Name), normalizedTarget, StringComparison.OrdinalIgnoreCase));
+
+        var picked = ChordVoicingPickerDialog.Show(
+            this,
+            targetChord.Name,
+            targetChord.ShapeId,
+            prevShape,
+            nextShape,
+            AuditionChordShape,
+            occurrenceCount: occurrenceCount,
+            defaultApplyToAll: false);
+
+        if (picked is null)
+            return;
+
+        var changed = 0;
+        if (picked.ApplyToAllOccurrences)
+        {
+            foreach (var l in _selectedSong.Lines)
+            {
+                foreach (var c in l.Chords)
+                {
+                    if (string.Equals(ChordCatalog.NormalizeChordName(c.Name), normalizedTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        c.ShapeId = picked.SelectedShape.Id;
+                        changed++;
+                    }
+                }
+            }
+        }
+        else
+        {
+            targetChord.ShapeId = picked.SelectedShape.Id;
+            changed = 1;
+        }
+
+        ScoreSurface.Rebuild();
+        UpdateActionStates();
+        RecordUndoSnapshotIfChanged();
+        SaveLibraryQuietly();
+        AuditionChordShape(picked.SelectedShape);
+        SetStatus(picked.ApplyToAllOccurrences
+            ? $"已将全曲 {changed} 处「{targetChord.Name}」切换至「{picked.SelectedShape.Label}」。"
+            : $"已将「{targetChord.Name}」切换至「{picked.SelectedShape.Label}」。");
+    }
+
+    private void OpenChordGuideVoicingPicker(ChordShape guideShape)
+    {
+        if (_selectedSong is null)
+            return;
+
+        var normalizedTarget = ChordCatalog.NormalizeChordName(guideShape.Name);
+        var matchingChords = _selectedSong.Lines
+            .SelectMany(l => l.Chords)
+            .Where(c => string.Equals(ChordCatalog.NormalizeChordName(c.Name), normalizedTarget, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var picked = ChordVoicingPickerDialog.Show(
+            this,
+            guideShape.Name,
+            guideShape.Id,
+            prevNeighbor: null,
+            nextNeighbor: null,
+            AuditionChordShape,
+            occurrenceCount: matchingChords.Count,
+            defaultApplyToAll: true);
+
+        if (picked is null)
+            return;
+
+        var changed = 0;
+        foreach (var c in matchingChords)
+        {
+            if (picked.ApplyToAllOccurrences || string.Equals(c.ShapeId, guideShape.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                c.ShapeId = picked.SelectedShape.Id;
+                changed++;
+            }
+        }
+
+        if (changed == 0 && matchingChords.Count > 0)
+        {
+            foreach (var c in matchingChords)
+            {
+                c.ShapeId = picked.SelectedShape.Id;
+                changed++;
+            }
+        }
+
+        ScoreSurface.Rebuild();
+        UpdateActionStates();
+        RecordUndoSnapshotIfChanged();
+        SaveLibraryQuietly();
+        AuditionChordShape(picked.SelectedShape);
+        SetStatus($"已将全曲 {changed} 处「{guideShape.Name}」把位更新为「{picked.SelectedShape.Label}」。");
+    }
+
     private void NewSong_Click(object sender, RoutedEventArgs e)
     {
         var song = new SongModel

@@ -210,6 +210,7 @@ public partial class MainWindow
         var isTheory = _vm.IsTheoryMode;
         var isPractice = _vm.IsPracticeMode && !isTheory;
         var isEdit = !isPractice && !isTheory;
+        ScoreSurface.PracticeMode = isPractice;
 
         if (!isEdit)
         {

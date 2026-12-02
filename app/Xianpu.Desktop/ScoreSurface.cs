@@ -76,12 +76,14 @@ public sealed partial class ScoreSurface : FrameworkElement
     private static readonly Pen VerseBracketPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(184, 206, 188))), 1.5));
     private static readonly Pen ChordAnchorUnderlinePen = FreezeRoundedPen(Freeze(new SolidColorBrush(Color.FromRgb(47, 107, 72))), 1.8);
     private static readonly Pen SelectedAnchorUnderlinePen = FreezeRoundedPen(SelectedChordInk, 2.4);
+    private static readonly Pen TrailingAnchorUnderlinePen = FreezeDashedPen(Freeze(new SolidColorBrush(Color.FromArgb(165, 47, 107, 72))), 1.4, [2.5, 2.5]);
     private static readonly Pen DiagramConnectorPen = FreezeRoundedPen(Freeze(new SolidColorBrush(Color.FromRgb(184, 206, 188))), 1.0);
     private static readonly Pen ColumnRulePen = FreezePen(new Pen(ColumnRule, 1));
 
     private readonly List<RowLayout> _rows = [];
     private readonly List<TabSectionLayout> _tabLayouts = [];
     private readonly List<(ChordShape Shape, Rect Bounds, Point Origin)> _chordGuideItems = [];
+    private readonly HashSet<(int LineIndex, int ChordIndex)> _firstDiagramPlacements = [];
     private Rect _chordGuideBounds = Rect.Empty;
     private double _pixelsPerDip = 1;
     private int _columnCount = 1;
@@ -90,6 +92,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     private double _twoColDividerBottom = HeaderHeight + 4;
     private Point? _pressPoint;
     private Hit? _pressedChord;
+    private Hit? _hoverChordHit;
     private bool _draggingChord;
     private ChordAnchor? _dragTarget;
     private ChordAnchor? _caret;
@@ -109,6 +112,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     public string? ActiveChordBrush { get; set; }
     public bool ContinuousPaintMode { get; set; }
     public bool LyricEditMode { get; set; }
+    public bool PracticeMode { get; set; }
     public (int LineIndex, int VerseIndex)? ActiveInlineLyricEdit { get; set; }
     public int? SelectedLineIndex { get; private set; }
     public bool IsExporting { get; set; }
@@ -147,6 +151,8 @@ public sealed partial class ScoreSurface : FrameworkElement
     public event Action<TabSectionKind, int>? TabSectionInsertRequested;
     public event Action<TabSection>? TabSectionPreviewRequested;
     public event Action<ChordShape>? ChordAuditionRequested;
+    public event Action<int, int>? VoicingPickerRequested;
+    public event Action<ChordShape>? ChordGuideVoicingPickerRequested;
     public event Action<int>? AddAltLyricRequested;
     public event Action? PartArrangeRequested;
     public event Action<int>? InsertPartAfterRequested;
@@ -191,6 +197,105 @@ public sealed partial class ScoreSurface : FrameworkElement
         };
         pen.Freeze();
         return pen;
+    }
+
+    private static Pen FreezeDashedPen(Brush brush, double thickness, double[] dashes)
+    {
+        var pen = new Pen(brush, thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            DashCap = PenLineCap.Round,
+            DashStyle = new DashStyle(dashes, 0)
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    private void ComputeFirstDiagramPlacements(SongModel song)
+    {
+        _firstDiagramPlacements.Clear();
+        if (song.ChordDisplayMode != "first-diagram")
+            return;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var lineIdx = 0; lineIdx < song.Lines.Count; lineIdx++)
+        {
+            var line = song.Lines[lineIdx];
+            if (line.IsReferenceLine || line.Chords.Count == 0)
+                continue;
+
+            var ordered = line.Chords
+                .Select((c, idx) => (Chord: c, Index: idx))
+                .OrderBy(x => x.Chord.Position)
+                .ThenBy(x => x.Chord.BeforeChar ? 0 : 1);
+
+            foreach (var (chord, chordIdx) in ordered)
+            {
+                var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+                if (shape is null) continue;
+                var key = $"{ChordCatalog.NormalizeChordName(chord.Name)}|{shape.Id}";
+                if (seen.Add(key))
+                    _firstDiagramPlacements.Add((lineIdx, chordIdx));
+            }
+        }
+    }
+
+    private bool ShouldDrawDiagramFor(int lineIndex, int chordIndex) =>
+        Song?.ChordDisplayMode == "diagram" ||
+        (Song?.ChordDisplayMode == "first-diagram" && _firstDiagramPlacements.Contains((lineIndex, chordIndex)));
+
+    private bool LineHasAnyDiagram(int lineIndex)
+    {
+        if (Song is null || lineIndex < 0 || lineIndex >= Song.Lines.Count)
+            return false;
+        if (Song.ChordDisplayMode == "diagram")
+            return true;
+        if (Song.ChordDisplayMode != "first-diagram")
+            return false;
+        var line = Song.Lines[lineIndex];
+        for (var ci = 0; ci < line.Chords.Count; ci++)
+        {
+            if (_firstDiagramPlacements.Contains((lineIndex, ci)))
+                return true;
+        }
+        return false;
+    }
+
+    private void UpdateChordHoverToolTip(Hit? chordHit)
+    {
+        if (chordHit == _hoverChordHit)
+            return;
+        _hoverChordHit = chordHit;
+
+        if (chordHit is null || Song is null ||
+            chordHit.LineIndex < 0 || chordHit.LineIndex >= Song.Lines.Count ||
+            chordHit.ChordIndex < 0 || chordHit.ChordIndex >= Song.Lines[chordHit.LineIndex].Chords.Count)
+        {
+            ToolTip = null;
+            return;
+        }
+
+        var chord = Song.Lines[chordHit.LineIndex].Chords[chordHit.ChordIndex];
+        var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+        if (shape is null)
+        {
+            ToolTip = chord.Name;
+            return;
+        }
+
+        var fretStr = string.Join(" ", shape.Frets.Select(f => f.HasValue ? f.Value.ToString() : "x"));
+        var toneLine = "";
+        if (ChordVoicingEngine.TryParseChord(chord.Name, out var parsed))
+        {
+            var preferFlats = chord.Name.Contains('b');
+            var tones = parsed.AllPitches
+                .OrderBy(p => ((p - parsed.RootPitch) % 12 + 12) % 12)
+                .Select(p => MusicTheoryCatalog.NoteName(p, preferFlats));
+            toneLine = $"\n构成音：{string.Join(" · ", tones)}";
+        }
+
+        ToolTip = $"{chord.Name} · {shape.Label}（{fretStr}）{toneLine}\nAlt+单击试听 · 右键选择把位图";
     }
 
     public ScoreSurface()
@@ -295,7 +400,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             return;
         }
 
-        var markerHeight = Song.ChordDisplayMode == "diagram" ? DiagramMarkerHeight : NameMarkerHeight;
+        ComputeFirstDiagramPlacements(Song);
         var usableWidth = PaperWidthCurrent - _pageMarginCurrent * 2;
         var columnWidth = _columnCount == 2
             ? (usableWidth - TwoColumnGap) / 2
@@ -363,12 +468,13 @@ public sealed partial class ScoreSurface : FrameworkElement
         }
         else
         {
-            var estDiagramMode = Song.ChordDisplayMode == "diagram";
             var estHeights = new double[Song.Lines.Count];
             var totalEstHeight = 0d;
             for (var i = 0; i < Song.Lines.Count; i++)
             {
                 var l = Song.Lines[i];
+                var estDiagramMode = LineHasAnyDiagram(i);
+                var estMarkerHeight = estDiagramMode ? DiagramMarkerHeight : NameMarkerHeight;
                 var hasHdr = !l.IsReferenceLine && (!string.IsNullOrWhiteSpace(l.PartTitle) || l.RepeatCount > 1);
                 var h = hasHdr ? PartHeaderHeight + (i > 0 ? PartHeaderTopGap : 0d) : 0d;
                 if (l.IsReferenceLine)
@@ -378,12 +484,12 @@ public sealed partial class ScoreSurface : FrameworkElement
                 else if (l.HasStackedLyrics)
                 {
                     var wrapped = WrapStacked(l, Math.Max(120, columnWidth - VerseBadgeWidth), estDiagramMode);
-                    h += wrapped.Count * (markerHeight + LyricLineHeight + l.AltLyrics.Count * AltLyricLineHeight) + StackedRowBottomGap;
+                    h += wrapped.Count * (estMarkerHeight + LyricLineHeight + l.AltLyrics.Count * AltLyricLineHeight) + StackedRowBottomGap;
                 }
                 else
                 {
                     var wrapped = Wrap(l, columnWidth, estDiagramMode);
-                    h += wrapped.Count * (markerHeight + LyricLineHeight) + RowBottomGap;
+                    h += wrapped.Count * (estMarkerHeight + LyricLineHeight) + RowBottomGap;
                 }
                 if (interludesByLine.TryGetValue(i, out var lineInterludes))
                 {
@@ -453,7 +559,8 @@ public sealed partial class ScoreSurface : FrameworkElement
             List<TextChunk> chunks;
             var height = headerReserve;
 
-            var isDiagramMode = Song.ChordDisplayMode == "diagram";
+            var isDiagramMode = LineHasAnyDiagram(index);
+            var markerHeight = isDiagramMode ? DiagramMarkerHeight : NameMarkerHeight;
 
             if (line.IsReferenceLine)
             {
@@ -788,7 +895,9 @@ public sealed partial class ScoreSurface : FrameworkElement
             var charCenterX = anchorX + charWidth / 2;
             var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
             double drawX;
-            if (Song?.ChordDisplayMode == "diagram" && shape is not null)
+            var drawDiagram = ShouldDrawDiagramFor(lineIndex, chordIndex) && shape is not null;
+            var drawY = rowTop + chunk.Top;
+            if (drawDiagram)
             {
                 var idealOriginX = chord.BeforeChar
                     ? anchorX - DiagramWidth / 2 - 4
@@ -822,8 +931,12 @@ public sealed partial class ScoreSurface : FrameworkElement
                 if (prevRightByChunk.TryGetValue(chunkIndex, out var prevRight) && drawX < prevRight + 8)
                     drawX = prevRight + 8;
                 prevRightByChunk[chunkIndex] = drawX + textWidth;
+
+                // On mixed rows (first-diagram mode), hug text-only chords right above the lyric line
+                if (chunk.LyricTop - chunk.Top > NameMarkerHeight + 10)
+                    drawY = rowTop + chunk.LyricTop - NameMarkerHeight;
             }
-            placements.Add(new Placement(lineIndex, chordIndex, chord, drawX, anchorX, charWidth, targetChar, rowTop + chunk.Top, chunkIndex));
+            placements.Add(new Placement(lineIndex, chordIndex, chord, drawX, anchorX, charWidth, targetChar, drawY, chunkIndex));
         }
         return placements;
     }
@@ -1578,6 +1691,20 @@ public sealed partial class ScoreSurface : FrameworkElement
         }
 
         var hitChord = FindChord(point);
+        if (hitChord is not null && (PracticeMode || (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt) && Song is not null)
+        {
+            var chord = Song.Lines[hitChord.LineIndex].Chords[hitChord.ChordIndex];
+            var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+            if (shape is not null)
+            {
+                _selectedPlaced = hitChord;
+                SelectedLineIndex = hitChord.LineIndex;
+                InvalidateVisual();
+                ChordAuditionRequested?.Invoke(shape);
+                e.Handled = true;
+                return;
+            }
+        }
         var hitGuide = hitChord is null ? FindChordGuideItem(point) : null;
         var hitLyric = hitChord is null && hitGuide is null && LyricEditMode ? GetLyricTargetAt(point) : null;
         var hitAnchor = hitChord is null && hitGuide is null && hitLyric is null ? GetAnchorAt(point) : null;
@@ -1610,7 +1737,9 @@ public sealed partial class ScoreSurface : FrameworkElement
         var point = e.GetPosition(this);
         if (_pressPoint is not { } origin || e.LeftButton != MouseButtonState.Pressed)
         {
-            var overChord = FindChord(point) is not null;
+            var chordHit = FindChord(point);
+            var overChord = chordHit is not null;
+            UpdateChordHoverToolTip(chordHit);
             var guideHover = !overChord ? FindChordGuideItem(point) : null;
             var nextGuideId = guideHover?.Id;
 
@@ -1815,6 +1944,13 @@ public sealed partial class ScoreSurface : FrameworkElement
         base.OnMouseRightButtonDown(e);
         var point = e.GetPosition(this);
         var hit = FindChord(point);
+        if (hit is null && FindChordGuideItem(point) is { } guideShape)
+        {
+            Focus();
+            ChordGuideVoicingPickerRequested?.Invoke(guideShape);
+            e.Handled = true;
+            return;
+        }
         if (hit is not null && Song is not null)
         {
             Focus();
@@ -1846,6 +1982,15 @@ public sealed partial class ScoreSurface : FrameworkElement
             menu.Items.Add(editItem);
 
             var voicingCandidates = ChordCatalog.GetCandidates(chord.Name);
+            if (voicingCandidates.Count >= 1)
+            {
+                var pickerItem = new System.Windows.Controls.MenuItem
+                {
+                    Header = $"🎸 可视化选择把位图（{voicingCandidates.Count} 种把位）..."
+                };
+                pickerItem.Click += (_, _) => VoicingPickerRequested?.Invoke(hit.LineIndex, hit.ChordIndex);
+                menu.Items.Add(pickerItem);
+            }
             if (voicingCandidates.Count >= 2)
             {
                 var currentShape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
@@ -2177,7 +2322,7 @@ public sealed partial class ScoreSurface : FrameworkElement
         DrawChordAnchorMark(dc, placement, selected, lyricBaseline);
 
         var shape = ChordCatalog.ByShapeId(placement.Chord.ShapeId) ?? ChordCatalog.ByName(placement.Chord.Name);
-        if (Song?.ChordDisplayMode == "diagram" && shape is not null)
+        if (ShouldDrawDiagramFor(placement.LineIndex, placement.ChordIndex) && shape is not null)
         {
             var origin = new Point(placement.X, placement.Y + 2);
             var diagramCenterX = origin.X + DiagramWidth / 2;
@@ -2217,7 +2362,10 @@ public sealed partial class ScoreSurface : FrameworkElement
 
     private void DrawChordAnchorMark(DrawingContext dc, Placement placement, bool selected, double lyricBaseline)
     {
-        var pen = selected ? SelectedAnchorUnderlinePen : ChordAnchorUnderlinePen;
+        var isTrailingEmptySlot = string.IsNullOrEmpty(placement.TargetChar);
+        var pen = selected
+            ? SelectedAnchorUnderlinePen
+            : (isTrailingEmptySlot && !placement.Chord.BeforeChar ? TrailingAnchorUnderlinePen : ChordAnchorUnderlinePen);
         var underlineY = lyricBaseline + 24.5;
 
         if (placement.Chord.BeforeChar)
@@ -2226,6 +2374,13 @@ public sealed partial class ScoreSurface : FrameworkElement
             var startX = Math.Max(4.0, stopX - 10.5);
             dc.DrawLine(pen, new Point(startX, underlineY), new Point(stopX, underlineY));
             dc.DrawLine(pen, new Point(stopX, lyricBaseline + 16.0), new Point(stopX, underlineY));
+        }
+        else if (isTrailingEmptySlot)
+        {
+            // Subtle dashed tail beat mark for trailing chords placed past the last lyric character
+            var startX = placement.AnchorX + 3.0;
+            var endX = startX + 12.0;
+            dc.DrawLine(pen, new Point(startX, underlineY - 1.5), new Point(endX, underlineY - 1.5));
         }
         else
         {
@@ -2510,7 +2665,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             {
                 var shape = ChordCatalog.ByShapeId(placement.Chord.ShapeId) ?? ChordCatalog.ByName(placement.Chord.Name);
                 Rect rect;
-                if (Song?.ChordDisplayMode == "diagram" && shape is not null)
+                if (ShouldDrawDiagramFor(placement.LineIndex, placement.ChordIndex) && shape is not null)
                 {
                     rect = new Rect(placement.X - 3, placement.Y, DiagramWidth + 6, DiagramHeight + 6);
                 }

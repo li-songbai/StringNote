@@ -445,9 +445,10 @@
                                 <ComboBoxItem Content="双栏对照" Tag="2" />
                             </ComboBox>
 
-                            <ComboBox x:Name="ChordDisplayBox" Width="78" Height="26" Padding="8,2" SelectedValuePath="Tag" Margin="0,2,5,2" SelectionChanged="ChordDisplay_Changed" ToolTip="切换显示和弦名称、六弦指法图或级数">
+                            <ComboBox x:Name="ChordDisplayBox" Width="96" Height="26" Padding="8,2" SelectedValuePath="Tag" Margin="0,2,5,2" SelectionChanged="ChordDisplay_Changed" ToolTip="切换显示和弦名称、六弦指法图、首现指法图或级数">
                                 <ComboBoxItem Content="和弦名" Tag="name" />
                                 <ComboBoxItem Content="指法图" Tag="diagram" />
+                                <ComboBoxItem Content="首现指法图" Tag="first-diagram" />
                                 <ComboBoxItem Content="级数" Tag="degree" />
                             </ComboBox>
 

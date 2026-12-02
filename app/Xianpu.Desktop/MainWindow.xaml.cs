@@ -164,6 +164,8 @@ public partial class MainWindow : Window
         ScoreSurface.TabSectionInsertRequested += InsertNewTabSection;
         ScoreSurface.TabSectionPreviewRequested += ToggleMainScoreTabPreview;
         ScoreSurface.ChordAuditionRequested += AuditionChordShape;
+        ScoreSurface.VoicingPickerRequested += OpenChordVoicingPicker;
+        ScoreSurface.ChordGuideVoicingPickerRequested += OpenChordGuideVoicingPicker;
         ScoreSurface.AddAltLyricRequested += AddAltLyricInline;
         ScoreSurface.PartArrangeRequested += OpenPartArrangeDialog;
         ScoreSurface.InsertPartAfterRequested += OpenInsertPartDialog;
