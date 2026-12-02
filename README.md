@@ -3,14 +3,14 @@
 **弦笺 (StringNote)** 是一款面向 Windows 的轻量原生吉他记谱桌面应用，专注于**弹唱谱与指弹六线谱的极简制作、排版与高清导出**。
 
 🌐 **项目主页**：[https://li-songbai.github.io/StringNote/](https://li-songbai.github.io/StringNote/)  
-📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.5.6）
+📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.5.7）
 
 ---
 
 ## 核心特性
 
 ### 1. 智能导入与 AI 识谱
-- **AI 识谱导入**：内置「弹唱谱（歌词 + 和弦）」与「指弹谱（纯六线谱 / 多页）」两套专属 Prompt。一键复制 Prompt 连同曲谱图片发给任意多模态 AI，将返回的 JSON 直接粘贴即可自动解析导入，支持新建曲谱或追加到当前曲谱。
+- **外挂式 AI 识谱导入（三套专属 Prompt）**：无需配置 API Key，内置 **「弹唱谱（歌词 + 和弦）」**、**「指弹谱（纯六线谱 / 多页）」** 与 **「电吉他 Solo（弹唱谱 → 主旋律加花）」** 三套专属 Prompt 模板（完整覆盖 `artist` / `bpm`、打板 `slap`、点弦 `tap`、跳房子 `1./2.`、三连音与重音记号）。一键复制 Prompt 连同曲谱图片发给任意多模态 AI，将返回的 JSON 直接粘贴即可解析导入，支持新建曲谱或追加到当前曲谱；电吉他 Solo 模式支持自选风格、把位区间与加花密度，也可从「🎼 乐理指板」工作台一键带入当前调性/音阶/CAGED 或 3NPS 把位区间联动生成，并在导入后自动执行跨把大跳同音重排与调内音体检。
 - **LRC / 文本歌词导入**：自动识别 UTF-8 / GBK / GB18030 编码，提取 `[ti:]` 歌名、`[ar:]` 原唱与 `原调 / 选调 / 变调夹` 信息，自动过滤作词/作曲/编曲等制作人员行并清理逐字时间戳。
 - **拖拽即开**：支持直接将 `.lrc`、`.txt`、`.xianpu.json` 文件拖入主窗口打开。
 

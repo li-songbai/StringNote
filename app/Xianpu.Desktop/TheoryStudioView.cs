@@ -56,6 +56,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Action? _onLibraryMutated;
     private Action? _onSongMutated;
     private Action<string>? _setStatus;
+    private Action<ElectricSoloFretboardContext>? _onOpenElectricSoloImport;
     private LibraryStore? _store;
 
     // Top fretboard bar controls
@@ -300,7 +301,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Action onLibraryMutated,
         Action<string> setStatus,
         Action? onSongMutated = null,
-        LibraryStore? store = null)
+        LibraryStore? store = null,
+        Action<ElectricSoloFretboardContext>? onOpenElectricSoloImport = null)
     {
         _getCurrentSong = getCurrentSong;
         _getLibrary = getLibrary;
@@ -308,6 +310,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _onSongMutated = onSongMutated;
         _setStatus = setStatus;
         _store = store;
+        _onOpenElectricSoloImport = onOpenElectricSoloImport;
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
@@ -413,6 +416,68 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             var capoHint = _fretboard.Capo > 0 ? $" · Capo {_fretboard.Capo}" : "";
             _setStatus?.Invoke($"已同步当前曲谱《{song.Title}》调性：{MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, MusicTheoryCatalog.PreferFlatsForTonic(_fretboard.TonicPitch))} {_fretboard.Scale.Name}{capoHint}。");
         }
+    }
+
+    private ElectricSoloFretboardContext BuildCurrentFretboardSoloContext()
+    {
+        var tonic = ((_fretboard.TonicPitch % 12) + 12) % 12;
+        var preferFlats = MusicTheoryCatalog.PreferFlatsForTonic(tonic);
+        var isMinor = _fretboard.Scale.IsMinorFamily;
+        var keyLabel = MusicTheoryCatalog.NoteName(tonic, preferFlats) + (isMinor ? "m" : "");
+        var tuning = _fretboard.Tuning;
+
+        var posLabel = "中把位甜区 (5–12品)";
+        var minFret = 5;
+        var maxFret = 12;
+
+        if (_fretboard.ShowThreeNpsBoxes && _fretboard.ActiveThreeNpsPosition is >= 1 and <= 7)
+        {
+            var npsBoxes = MusicTheoryCatalog.ComputeThreeNpsBoxes(tonic, _fretboard.Scale, tuning, FretboardCanvas.TotalFrets);
+            var matched = npsBoxes
+                .Where(b => b.PositionNumber == _fretboard.ActiveThreeNpsPosition)
+                .OrderBy(b => Math.Abs((b.MinFret + b.MaxFret) * 0.5 - 8.5))
+                .FirstOrDefault();
+            if (matched is not null)
+            {
+                minFret = matched.MinFret;
+                maxFret = matched.MaxFret;
+                posLabel = $"3NPS 第 {matched.PositionNumber} 把位 ({minFret}–{maxFret}品)";
+            }
+        }
+        else if (_fretboard.ShowCagedBoxes &&
+                 !string.IsNullOrWhiteSpace(_fretboard.ActiveCagedFilter) &&
+                 !string.Equals(_fretboard.ActiveCagedFilter, "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var cagedBoxes = MusicTheoryCatalog.ComputeCagedBoxes(tonic, isMinor, tuning, FretboardCanvas.TotalFrets);
+            var matched = cagedBoxes
+                .Where(b => string.Equals(b.ShapeLetter, _fretboard.ActiveCagedFilter, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(b => Math.Abs((b.MinFret + b.MaxFret) * 0.5 - 8.5))
+                .FirstOrDefault();
+            if (matched is not null)
+            {
+                minFret = matched.MinFret;
+                maxFret = matched.MaxFret;
+                posLabel = $"CAGED {matched.ShapeLetter} 形 ({minFret}–{maxFret}品)";
+            }
+        }
+
+        var currentSong = _getCurrentSong?.Invoke();
+        IReadOnlyList<string>? progChords = _activeTab == 2 && _progressionSteps.Count > 0
+            ? _progressionSteps.Select(s => s.ChordName).ToList()
+            : null;
+
+        return new ElectricSoloFretboardContext(
+            TonicPitch: tonic,
+            KeyLabel: keyLabel,
+            IsMinor: isMinor,
+            ScaleName: _fretboard.Scale.Name,
+            TuningId: tuning.Id,
+            TuningName: tuning.Name,
+            PositionLabel: posLabel,
+            MinFret: minFret,
+            MaxFret: maxFret,
+            SourceSongTitle: currentSong is { Title.Length: > 0 } && currentSong.Title != "未命名歌曲" ? currentSong.Title : null,
+            ProgressionChords: progChords);
     }
 
     // ─── Top-Level Visual Architecture ────────────────────────────────────────────────
@@ -530,15 +595,33 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         var navDock = new DockPanel();
 
+        var navRightActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 6)
+        };
+
+        var soloFromBoardBtn = CreatePillButton("⚡ 按当前把位编 Solo", isPrimary: false,
+            toolTip: "把当前指板的调性、音阶、调弦与 CAGED/3NPS 把位区间带入「AI 识谱导入 · 电吉他 Solo」，一键生成专属 Prompt");
+        soloFromBoardBtn.Margin = new Thickness(0, 0, 6, 0);
+        soloFromBoardBtn.Click += (_, _) =>
+        {
+            var ctx = BuildCurrentFretboardSoloContext();
+            _onOpenElectricSoloImport?.Invoke(ctx);
+        };
+        navRightActions.Children.Add(soloFromBoardBtn);
+
         var quickSaveSnapBtn = CreatePillButton("★ 收藏当前指板", isPrimary: false, toolTip: "随时把上方指板的调号、CAGED 把位与和弦拍成快照存入「我的乐理收集本」");
-        quickSaveSnapBtn.Margin = new Thickness(0, 0, 0, 6);
         quickSaveSnapBtn.Click += (_, _) =>
         {
             SwitchTab(5);
             CreateTheoryNoteFromCurrentFretboard();
         };
-        DockPanel.SetDock(quickSaveSnapBtn, Dock.Right);
-        navDock.Children.Add(quickSaveSnapBtn);
+        navRightActions.Children.Add(quickSaveSnapBtn);
+
+        DockPanel.SetDock(navRightActions, Dock.Right);
+        navDock.Children.Add(navRightActions);
 
         var tabBar = new StackPanel { Orientation = Orientation.Horizontal };
         string[] tabLabels = ["📖 互动乐理与 CAGED 课", "🎸 和弦解剖库", "🎵 和弦进行 & 靶向音", "⚡ 指板练功房", "👂 练耳扒谱室", "🗂 我的乐理收集本"];

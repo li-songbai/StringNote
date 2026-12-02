@@ -11,16 +11,20 @@ internal sealed record AiImportDialogResult(bool Accepted, bool AppendToCurrent,
 
 internal static class AiImportDialog
 {
-    public static AiImportDialogResult Show(Window? owner, bool hasCurrentSong)
+    public static AiImportDialogResult Show(
+        Window? owner,
+        bool hasCurrentSong,
+        AiImportMode initialMode = AiImportMode.Vocal,
+        ElectricSoloFretboardContext? fretboardContext = null)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(680, Math.Min(880, workArea.Width * 0.86));
-        var winHeight = Math.Max(540, Math.Min(700, workArea.Height * 0.88));
+        var winWidth = Math.Max(700, Math.Min(920, workArea.Width * 0.88));
+        var winHeight = Math.Max(560, Math.Min(730, workArea.Height * 0.89));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
             "AI 识谱导入",
-            "先复制专属 Prompt 连同图片发给任意 AI，再把 AI 返回的 JSON 粘贴到下方即可直接导入",
+            "外挂式 Prompt 协作：复制专属 Prompt 连同乐谱图片发给任意 AI，再把返回的 JSON 粘贴到下方直接导入",
             winWidth,
             winHeight,
             resizable: true,
@@ -28,10 +32,11 @@ internal static class AiImportDialog
             badgeText: "AI");
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Mode & Copy Prompt
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Prompt preview
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Paste header
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 3: JSON input
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 4: Status & Footer
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Type 3 Solo Options Bar (collapsible)
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Prompt preview
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 3: Paste header
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 4: JSON input
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 5: Status & Footer
 
         AiImportResult? parsedResult = null;
         var appendChosen = false;
@@ -60,38 +65,126 @@ internal static class AiImportDialog
         {
             Content = "类型 1：弹唱谱（歌词 + 和弦）",
             GroupName = "AiImportMode",
-            IsChecked = true,
+            IsChecked = initialMode == AiImportMode.Vocal,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.AccentHoverBrush,
+            Foreground = AppDialogs.BodyBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 14, 2),
+            Margin = new Thickness(0, 2, 12, 2),
             Cursor = Cursors.Hand
         };
         var fingerstyleRadio = new RadioButton
         {
             Content = "类型 2：指弹谱（纯六线谱 / 多页）",
             GroupName = "AiImportMode",
-            IsChecked = false,
+            IsChecked = initialMode == AiImportMode.Fingerstyle,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.BodyBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 8, 2),
+            Margin = new Thickness(0, 2, 12, 2),
+            Cursor = Cursors.Hand
+        };
+        var soloRadio = new RadioButton
+        {
+            Content = "类型 3：电吉他 Solo（弹唱谱 → 主旋律加花）",
+            GroupName = "AiImportMode",
+            IsChecked = initialMode == AiImportMode.ElectricSolo,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 2, 6, 2),
             Cursor = Cursors.Hand
         };
         modePanel.Children.Add(vocalRadio);
         modePanel.Children.Add(fingerstyleRadio);
+        modePanel.Children.Add(soloRadio);
         step1Bar.Children.Add(modePanel);
 
         Grid.SetRow(step1Bar, 0);
         root.Children.Add(step1Bar);
 
-        // ─── Row 1: Prompt Preview ────────────────────────────────────────────────────
+        // ─── Row 1: Type 3 Electric Solo Parameter Strip (Collapsed for Type 1/2) ─────
+        var soloOptionsBorder = new Border
+        {
+            Background = AppDialogs.AccentLightBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(186, 214, 196)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = initialMode == AiImportMode.ElectricSolo ? Visibility.Visible : Visibility.Collapsed
+        };
+
+        var soloWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        static TextBlock MakeOptLabel(string text) => new()
+        {
+            Text = text,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.AccentHoverBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 2, 5, 2)
+        };
+
+        soloWrap.Children.Add(MakeOptLabel("风格"));
+        var styleBox = new ComboBox { Width = 104, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 12, 2) };
+        foreach (var s in new[] { "流行抒情", "港摇经典", "Blues 蓝调", "日系华丽" })
+            styleBox.Items.Add(new ComboBoxItem { Content = s, Tag = s });
+        styleBox.SelectedIndex = 0;
+        soloWrap.Children.Add(styleBox);
+
+        soloWrap.Children.Add(MakeOptLabel("把位"));
+        var posBox = new ComboBox { MinWidth = 148, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 12, 2) };
+        if (fretboardContext is not null)
+            posBox.Items.Add(new ComboBoxItem { Content = $"📌 指板：{fretboardContext.PositionLabel}", Tag = "fretboard" });
+        posBox.Items.Add(new ComboBoxItem { Content = "中把位甜区 (5–12品)", Tag = "mid" });
+        posBox.Items.Add(new ComboBoxItem { Content = "高把位张力 (10–17品)", Tag = "high" });
+        posBox.Items.Add(new ComboBoxItem { Content = "低中把位温暖 (3–9品)", Tag = "lowmid" });
+        posBox.SelectedIndex = 0;
+        soloWrap.Children.Add(posBox);
+
+        soloWrap.Children.Add(MakeOptLabel("加花密度"));
+        var densityBox = new ComboBox { Width = 118, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
+        densityBox.Items.Add(new ComboBoxItem { Content = "原味轻饰（保旋律）", Tag = "light" });
+        densityBox.Items.Add(new ComboBoxItem { Content = "标准主奏（级数加花）", Tag = "standard" });
+        densityBox.Items.Add(new ComboBoxItem { Content = "华丽炫技（快句双音）", Tag = "rich" });
+        densityBox.SelectedIndex = 1;
+        soloWrap.Children.Add(densityBox);
+
+        if (fretboardContext is not null)
+        {
+            var fbPill = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(0, 2, 0, 2),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            fbPill.Child = new TextBlock
+            {
+                Text = $"🎯 {fretboardContext.KeyLabel} · {fretboardContext.ScaleName}",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.AccentHoverBrush
+            };
+            soloWrap.Children.Add(fbPill);
+        }
+
+        soloOptionsBorder.Child = soloWrap;
+        Grid.SetRow(soloOptionsBorder, 1);
+        root.Children.Add(soloOptionsBorder);
+
+        // ─── Row 2: Prompt Preview ────────────────────────────────────────────────────
         var promptBox = new TextBox
         {
             MinHeight = 76,
-            MaxHeight = 120,
+            MaxHeight = 128,
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -102,13 +195,12 @@ internal static class AiImportDialog
             BorderBrush = AppDialogs.SubtleBorderBrush,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(9, 7, 9, 7),
-            Margin = new Thickness(0, 0, 0, 10),
-            Text = AiScoreImporter.VocalPrompt
+            Margin = new Thickness(0, 0, 0, 10)
         };
-        Grid.SetRow(promptBox, 1);
+        Grid.SetRow(promptBox, 2);
         root.Children.Add(promptBox);
 
-        // ─── Row 2: Step 2 Paste Header + Actions ─────────────────────────────────────
+        // ─── Row 3: Step 2 Paste Header + Actions ─────────────────────────────────────
         var step2Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = true };
         var pasteActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
         var pasteBtn = AppDialogs.CreateSecondaryButton(owner, "粘贴剪贴板", minWidth: 86);
@@ -134,10 +226,10 @@ internal static class AiImportDialog
         };
         step2Bar.Children.Add(step2Label);
 
-        Grid.SetRow(step2Bar, 2);
+        Grid.SetRow(step2Bar, 3);
         root.Children.Add(step2Bar);
 
-        // ─── Row 3: JSON Input Box ────────────────────────────────────────────────────
+        // ─── Row 4: JSON Input Box ────────────────────────────────────────────────────
         var inputBox = new TextBox
         {
             MinHeight = 110,
@@ -154,16 +246,18 @@ internal static class AiImportDialog
             Padding = new Thickness(9, 7, 9, 7),
             ToolTip = "直接粘贴 AI 输出（带不带 ```json ``` 代码块或前后说明文字都可以）"
         };
-        Grid.SetRow(inputBox, 3);
+        Grid.SetRow(inputBox, 4);
         root.Children.Add(inputBox);
 
-        // ─── Row 4: Status Bar + Footer Buttons ───────────────────────────────────────
+        // ─── Row 5: Status Bar + Footer Buttons ───────────────────────────────────────
         var bottomStack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         var statusText = new TextBlock
         {
-            Text = hasCurrentSong
-                ? "提示：多页长谱可先导入第 1 页为新曲谱，再逐页粘贴后点「追加到当前曲谱」拼接。"
-                : "提示：可先测试粘贴 AI 返回的 ```json ... ``` 内容并点击「导入为新曲谱」。",
+            Text = initialMode == AiImportMode.ElectricSolo
+                ? "提示：上传带简谱/主旋律的弹唱谱或指弹谱效果最佳；导入后软件会自动进行跨把跳跃同音优化与调内音体检。"
+                : hasCurrentSong
+                    ? "提示：多页长谱可先导入第 1 页为新曲谱，再逐页粘贴后点「追加到当前曲谱」拼接。"
+                    : "提示：可先测试粘贴 AI 返回的 ```json ... ``` 内容并点击「导入为新曲谱」。",
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -183,7 +277,7 @@ internal static class AiImportDialog
         var appendBtn = AppDialogs.CreateSecondaryButton(owner, "追加到当前曲谱", minWidth: 118);
         appendBtn.IsEnabled = hasCurrentSong;
         appendBtn.Margin = new Thickness(0, 0, 8, 0);
-        appendBtn.ToolTip = "保留当前打开的曲谱，将本次导入的歌词段落或指弹小节接在末尾";
+        appendBtn.ToolTip = "保留当前打开的曲谱，将本次导入的歌词段落、指弹或 Solo 小节接在末尾";
 
         var importNewBtn = AppDialogs.CreatePrimaryButton(owner, "导入为新曲谱", minWidth: 118);
 
@@ -193,20 +287,42 @@ internal static class AiImportDialog
         footer.Children.Add(rightBtns);
         bottomStack.Children.Add(footer);
 
-        Grid.SetRow(bottomStack, 4);
+        Grid.SetRow(bottomStack, 5);
         root.Children.Add(bottomStack);
 
         // ─── Wiring ───────────────────────────────────────────────────────────────────
+        ElectricSoloPromptOptions ReadSoloOptions()
+        {
+            var style = (styleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "流行抒情";
+            var pos = (posBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "mid";
+            var density = (densityBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "standard";
+            return new ElectricSoloPromptOptions(style, pos, density, fretboardContext);
+        }
+
         void SyncModePrompt()
         {
             var isFingerstyle = fingerstyleRadio.IsChecked == true;
-            promptBox.Text = isFingerstyle ? AiScoreImporter.FingerstylePrompt : AiScoreImporter.VocalPrompt;
-            vocalRadio.Foreground = isFingerstyle ? AppDialogs.BodyBrush : AppDialogs.AccentHoverBrush;
+            var isSolo = soloRadio.IsChecked == true;
+
+            soloOptionsBorder.Visibility = isSolo ? Visibility.Visible : Visibility.Collapsed;
+            promptBox.Text = isSolo
+                ? AiScoreImporter.BuildElectricSoloPrompt(ReadSoloOptions())
+                : isFingerstyle
+                    ? AiScoreImporter.FingerstylePrompt
+                    : AiScoreImporter.VocalPrompt;
+
+            vocalRadio.Foreground = (!isFingerstyle && !isSolo) ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
             fingerstyleRadio.Foreground = isFingerstyle ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
+            soloRadio.Foreground = isSolo ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
         }
 
         vocalRadio.Checked += (_, _) => SyncModePrompt();
         fingerstyleRadio.Checked += (_, _) => SyncModePrompt();
+        soloRadio.Checked += (_, _) => SyncModePrompt();
+        styleBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        posBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        densityBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        SyncModePrompt();
 
         var copyResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.8) };
         copyResetTimer.Tick += (_, _) =>
@@ -224,7 +340,11 @@ internal static class AiImportDialog
                 copyPromptBtn.Content = "✓ 已复制到剪贴板";
                 copyResetTimer.Stop();
                 copyResetTimer.Start();
-                var modeName = fingerstyleRadio.IsChecked == true ? "指弹谱" : "弹唱谱";
+                var modeName = soloRadio.IsChecked == true
+                    ? "电吉他 Solo"
+                    : fingerstyleRadio.IsChecked == true
+                        ? "指弹谱"
+                        : "弹唱谱";
                 statusText.Foreground = AppDialogs.AccentHoverBrush;
                 statusText.Text = $"已复制【{modeName}】专属 Prompt，请连同乐谱图片发给任意 AI，再把回复粘贴到下方。";
             }

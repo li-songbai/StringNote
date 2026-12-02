@@ -1504,7 +1504,7 @@ public static class TabPainter
 
                 if (midis.Count == 0 && isStrum && !isSlap)
                 {
-                    var chordSym = activeChordName ?? "C";
+                    var chordSym = ExtractBaseChordSymbol(activeChordName) ?? "C";
                     var shape = isStandardZeroCapo
                         ? ChordCatalog.ByName(chordSym)
                         : (ChordVoicingEngine.DeriveCandidatesForTuning(chordSym, tuning, capo, 1).FirstOrDefault() ?? ChordCatalog.ByName(chordSym));
@@ -1598,6 +1598,15 @@ public static class TabPainter
         var i = 0;
         while (i < fret.Length && char.IsDigit(fret[i])) i++;
         return i > 0 && int.TryParse(fret[..i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var val) ? val : null;
+    }
+
+    internal static string? ExtractBaseChordSymbol(string? markText)
+    {
+        if (string.IsNullOrWhiteSpace(markText)) return null;
+        var trimmed = markText.Trim();
+        var parenIdx = trimmed.IndexOfAny(['(', '（', ' ']);
+        var head = parenIdx > 0 ? trimmed[..parenIdx].Trim() : trimmed;
+        return string.IsNullOrWhiteSpace(head) ? null : head;
     }
 
     private static void DrawEmptyRow(DrawingContext dc, double left, double y, double availableWidth, double pixelsPerDip)

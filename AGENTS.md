@@ -51,8 +51,8 @@ StringNote/
 │   ├── StackedLyricDialog.cs    # 多段歌词叠行排版与字位对齐编辑器
 │   ├── TabEditorWindow.cs       # 独立六线谱（TAB）编辑器（节奏时值、扫弦、技巧标注、反复记号、联动编辑）
 │   ├── TabPainter.cs            # 六线谱矢量绘制引擎（供编辑器与主谱面/PNG 导出共用）
-│   ├── AiScoreImporter.cs       # AI 识谱 Prompt 模板（弹唱谱 / 指弹谱）与容错 JSON 解析器
-│   ├── AiImportDialog.cs        # AI 识谱导入引导弹窗（一键复制 Prompt → 粘贴 JSON 导入/追加）
+│   ├── AiScoreImporter.cs       # 外挂式 AI 识谱 Prompt 模板（弹唱谱 / 指弹谱 / 电吉他主旋律加花 Solo）、容错 JSON 解析器与 Solo 本地跨把/调内音体检
+│   ├── AiImportDialog.cs        # AI 识谱导入引导弹窗（三模式切换、Solo 风格/把位/密度参数条、支持乐理指板把位上下文联动）
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
 │   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（颜色、按钮、圆角、阴影）

@@ -105,7 +105,8 @@ public partial class MainWindow : Window
                 UpdateActionStates();
                 UpdateViewportScale();
             },
-            store: _store);
+            store: _store,
+            onOpenElectricSoloImport: ctx => OpenAiImportDialog(AiImportMode.ElectricSolo, ctx));
         ApplyAdaptiveInitialWindowSize();
         LoadWindowIcon();
 

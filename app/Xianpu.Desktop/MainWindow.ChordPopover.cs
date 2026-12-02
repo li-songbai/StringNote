@@ -847,9 +847,27 @@ public partial class MainWindow
 
     private void AiImport_Click(object sender, RoutedEventArgs e)
     {
-        var result = AiImportDialog.Show(this, hasCurrentSong: _selectedSong is not null);
+        OpenAiImportDialog(AiImportMode.Vocal, null);
+    }
+
+    private void OpenAiImportDialog(AiImportMode initialMode, ElectricSoloFretboardContext? soloContext)
+    {
+        var result = AiImportDialog.Show(this, hasCurrentSong: _selectedSong is not null, initialMode, soloContext);
         if (result is not { Accepted: true, Parsed: { } parsed })
             return;
+
+        if (_vm.IsTheoryMode)
+        {
+            _vm.IsTheoryMode = false;
+            _vm.IsPracticeMode = false;
+        }
+
+        var auditNotes = new List<string>();
+        if (parsed.RefingeredCount > 0)
+            auditNotes.Add($"已同音重排 {parsed.RefingeredCount} 处大跨把");
+        if (parsed.Warnings is { Count: > 0 })
+            auditNotes.AddRange(parsed.Warnings);
+        var auditSuffix = auditNotes.Count > 0 ? $" | {string.Join("；", auditNotes)}" : "";
 
         if (result.AppendToCurrent && _selectedSong is not null)
         {
@@ -860,14 +878,15 @@ public partial class MainWindow
             RefreshQuickChordBar();
             UpdateViewportScale();
             UpdateActionStates();
+            RecordUndoSnapshotIfChanged();
             SaveLibraryQuietly();
             RefreshLibraryList();
-            SetStatus($"AI 追加导入成功（+{parsed.LineCount} 句歌词、+{parsed.ChordCount} 个和弦、+{parsed.TabBarCount} 个六线谱小节，支持 Ctrl+Z 撤销）。");
+            SetStatus($"AI 追加导入成功（+{parsed.LineCount} 句歌词、+{parsed.ChordCount} 个和弦、+{parsed.TabBarCount} 个六线谱小节，支持 Ctrl+Z 撤销）{auditSuffix}");
         }
         else
         {
             SelectSong(parsed.Song);
-            SetStatus($"AI 导入成功：《{parsed.Song.Title}》（{parsed.DetectedKind} · {parsed.LineCount} 句歌词、{parsed.ChordCount} 个和弦、{parsed.TabBarCount} 个六线谱小节），点击「保存」可加入本地曲库。");
+            SetStatus($"AI 导入成功：《{parsed.Song.Title}》（{parsed.DetectedKind} · {parsed.LineCount} 句歌词、{parsed.ChordCount} 个和弦、{parsed.TabBarCount} 个六线谱小节），点击「保存」可加入本地曲库{auditSuffix}");
         }
     }
 

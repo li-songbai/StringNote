@@ -1570,4 +1570,194 @@ public sealed class CoreLogicTests
         Assert.Equal(TabSectionKind.Interlude, target.TabSections[0].Kind);
         Assert.Equal(0, target.TabSections[0].InsertAfterLineIndex);
     }
+
+    [Fact]
+    public void AiScoreImporter_ParsesExtendedVocalAndFingerstyleFields_IncludingArtistBpmSlapTapVoltaAndFallbackLink()
+    {
+        const string vocalJson = """
+            {
+              "mode": "vocal",
+              "title": "夜空中最亮的星",
+              "artist": "逃跑计划",
+              "bpm": 76,
+              "originalKey": "B",
+              "selectedKey": "G",
+              "capo": "4品",
+              "parts": [
+                {
+                  "title": "副歌",
+                  "repeat": 2,
+                  "lines": [
+                    { "main": "[Em]给我再去相[C]信的勇气" }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var vocal = AiScoreImporter.Parse(vocalJson);
+        Assert.Equal("夜空中最亮的星", vocal.Song.Title);
+        Assert.Equal("逃跑计划", vocal.Song.Artist);
+        Assert.Equal(76, vocal.Song.Bpm);
+        Assert.Equal("B", vocal.Song.OriginalKey);
+        Assert.Equal("G", vocal.Song.SelectedKey);
+        Assert.Equal("4品", vocal.Song.Capo);
+
+        const string fingerJson = """
+            {
+              "mode": "fingerstyle",
+              "title": "指弹全特性测试",
+              "artist": "测试编曲",
+              "bpm": "84 BPM",
+              "sections": [
+                {
+                  "title": "A段 (1-2小节)",
+                  "time": "4/4",
+                  "cols": 8,
+                  "bars": [
+                    {
+                      "repeatStart": true,
+                      "repeatEnd": true,
+                      "repeatCount": 3,
+                      "ending": 1,
+                      "chords": [[0, "C"]],
+                      "notes": [
+                        [0, 1, "5", "h"],
+                        [1, 1, "7", "t"],
+                        [2, 2, "5", "", "p"]
+                      ],
+                      "metas": [
+                        { "col": 0, "dur": "8", "strum": "slap", "accent": true, "letRing": true, "tuplet": 3 }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var fs = AiScoreImporter.Parse(fingerJson);
+        Assert.Equal("指弹谱", fs.DetectedKind);
+        Assert.Equal("测试编曲", fs.Song.Artist);
+        Assert.Equal(84, fs.Song.Bpm);
+        var bar = Assert.Single(fs.Song.TabSections[0].Bars);
+        Assert.True(bar.RepeatStart);
+        Assert.True(bar.RepeatEnd);
+        Assert.Equal(3, bar.RepeatCount);
+        Assert.Equal(1, bar.AlternateEnding);
+        // 4-item [0, 1, "5", "h"] falls back cleanly to LinkToNext = HammerOn
+        Assert.Equal(TabLinkKind.HammerOn, bar.Notes[0].LinkToNext);
+        Assert.Equal(TabNoteTechnique.Tap, bar.Notes[1].Technique);
+        Assert.Equal(TabLinkKind.PullOff, bar.Notes[2].LinkToNext);
+        var meta = Assert.Single(bar.ColumnMetas);
+        Assert.Equal(TabStrumKind.Slap, meta.Strum);
+        Assert.True(meta.Accent);
+        Assert.True(meta.LetRing);
+        Assert.Equal(3, meta.TupletGroup);
+    }
+
+    [Fact]
+    public void AiScoreImporter_ParsesElectricSoloJson_MergesDegreesRefingersExtremeLeapAndDetectsOutOfKey()
+    {
+        // In B major (standard tuning):
+        // col 0: 2nd string (B3=59) fret 7 => F#4 (MIDI 66, in B major)
+        // col 2: 3rd string (G3=55) fret 18 => C#5 (MIDI 73, in B major) -> 11-fret jump from fret 7!
+        //        Same MIDI 73 exists on 1st string (E4=64) fret 9 (|9-7|=2, inside 5-12 range)!
+        // col 4: 1st string (E4=64) fret 10 => D5 (MIDI 74, pitch class D = 2 -> OUT of B major & G#m!)
+        const string soloJson = """
+            ```json
+            {
+              "mode": "electric_solo",
+              "title": "夜空中最亮的星 (电吉他 Solo)",
+              "artist": "逃跑计划",
+              "originalKey": "B",
+              "selectedKey": "B",
+              "capo": "",
+              "bpm": 76,
+              "style": "流行抒情",
+              "positionRange": "5-12品",
+              "sections": [
+                {
+                  "title": "主歌 Solo",
+                  "time": "4/4",
+                  "cols": 8,
+                  "bars": [
+                    {
+                      "lyric": "夜空中最亮的星",
+                      "chords": [[0, "B"], [4, "G#m"]],
+                      "degrees": [[0, "I"], [4, "vi"]],
+                      "melody": "5 2 3 -",
+                      "notes": [
+                        [0, 2, "7"],
+                        [2, 3, "18"],
+                        [4, 1, "10", "~"]
+                      ],
+                      "metas": [
+                        { "col": 0, "dur": "4", "accent": true },
+                        { "col": 4, "dur": "4" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            ```
+            """;
+
+        var result = AiScoreImporter.Parse(soloJson);
+        Assert.Equal("电吉他 Solo", result.DetectedKind);
+        Assert.Equal("B", result.Song.SelectedKey);
+        Assert.Equal("", result.Song.Capo);
+        Assert.Equal(76, result.Song.Bpm);
+
+        var bar = Assert.Single(result.Song.TabSections[0].Bars);
+        Assert.Equal("B (I)", bar.ChordMarks[0].Text);
+        Assert.Equal("G#m (vi)", bar.ChordMarks[1].Text);
+        Assert.Equal("B", TabPainter.ExtractBaseChordSymbol(bar.ChordMarks[0].Text));
+
+        // Verify extreme un-slid leap was auto-refingered while preserving exact MIDI 73 (C#5)
+        Assert.Equal(1, result.RefingeredCount);
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var movedNote = bar.Notes.First(n => n.Column == 2);
+        var actualMidi = std.OpenMidi[5 - movedNote.StringIndex] + int.Parse(movedNote.Fret);
+        Assert.Equal(73, actualMidi);
+        Assert.InRange(int.Parse(movedNote.Fret), 5, 12);
+
+        // Verify out-of-key note D5 (1st string fret 10) triggered advisory diagnostic warning
+        Assert.NotNull(result.Warnings);
+        Assert.Contains(result.Warnings!, w => w.Contains("调内音体检") && w.Contains("1弦10品"));
+    }
+
+    [Fact]
+    public void AiScoreImporter_BuildElectricSoloPrompt_EmbedsOptionsAndFretboardContext()
+    {
+        var fbCtx = new ElectricSoloFretboardContext(
+            TonicPitch: 11,
+            KeyLabel: "B",
+            IsMinor: false,
+            ScaleName: "大调五声音阶",
+            TuningId: "standard",
+            TuningName: "标准调弦 (EADGBE)",
+            PositionLabel: "CAGED E 形 (7–10品)",
+            MinFret: 7,
+            MaxFret: 10,
+            SourceSongTitle: "夜空中最亮的星",
+            ProgressionChords: ["B", "F#", "G#m", "E"]);
+
+        var prompt = AiScoreImporter.BuildElectricSoloPrompt(new ElectricSoloPromptOptions(
+            Style: "港摇经典",
+            PositionPreset: "fretboard",
+            Density: "rich",
+            FretboardContext: fbCtx));
+
+        Assert.Contains("\"mode\": \"electric_solo\"", prompt);
+        Assert.Contains("港摇经典", prompt);
+        Assert.Contains("华丽炫技", prompt);
+        Assert.Contains("CAGED E 形 (7–10品)", prompt);
+        Assert.Contains("7-10品", prompt);
+        Assert.Contains("B → F# → G#m → E", prompt);
+        Assert.Contains("《夜空中最亮的星》", prompt);
+        Assert.Contains("degrees", prompt);
+        Assert.Contains("melody", prompt);
+    }
 }

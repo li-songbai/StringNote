@@ -60,7 +60,7 @@ public partial class MainWindow
         lrcItem.Click += ImportLrc_Click;
         menu.Items.Add(lrcItem);
 
-        var aiItem = new MenuItem { Header = "✨ AI 识谱导入（弹唱谱 / 指弹谱）..." };
+        var aiItem = new MenuItem { Header = "✨ AI 识谱导入（弹唱 / 指弹 / 电吉他 Solo）..." };
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
 
