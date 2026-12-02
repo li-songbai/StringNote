@@ -147,7 +147,7 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
 
         var hasAnyChords = _selectedSong?.Lines.Any(l => l.Chords.Count > 0) == true;
-        var resetVoicingItem = new MenuItem { Header = "✨ 重置全曲和弦为推荐把位", IsEnabled = hasAnyChords };
+        var resetVoicingItem = new MenuItem { Header = "✨ 智能顺畅编配全曲把位（易按 + 衔接）", IsEnabled = hasAnyChords };
         resetVoicingItem.Click += ResetChordVoicings_Click;
         menu.Items.Add(resetVoicingItem);
 

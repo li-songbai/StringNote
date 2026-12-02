@@ -27,6 +27,7 @@ StringNote/
 │   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分算法
 │   ├── ChordCatalog.cs          # 各调常用和弦、开放/横按指法库、候选把位集合与按调自定义和弦持久化
 │   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析、逆向点弦识和弦（IdentifyChordFromFrets）与全调弦人体工学把位推导引擎
+│   ├── ChordVoicingOptimizer.cs # 上下文感知全曲和弦把位联合寻优器（Viterbi 动态规划：兼顾单和弦易按度与相邻和弦换把位移/同品横按/保留指衔接）
 │   ├── SongHarmonyAnalyzer.cs   # 全曲和声功能透视（顺阶/副属离调/同主音借用/经典套路识别）与零大横按最佳变调夹选调优化引擎
 │   ├── HarmonyAssistantDialog.cs # 谱头「★ 选调/和声」智能变调夹推荐与全曲和声透视弹窗
 │   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎：9 种调弦、21 种音阶、CAGED 五色拼图/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、24 节互动乐理与扒谱课

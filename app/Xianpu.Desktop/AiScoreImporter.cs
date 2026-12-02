@@ -361,6 +361,7 @@ internal static class AiScoreImporter
 
         song.ShowTabSections = song.TabSections.Count > 0;
         LibraryStore.NormalizeSong(song);
+        ChordVoicingOptimizer.OptimizeSong(song);
 
         var kindLabel = song.Lines.Count > 0 && song.TabSections.Count > 0
             ? "弹唱谱（含六线谱）"

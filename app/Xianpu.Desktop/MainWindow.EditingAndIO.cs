@@ -591,30 +591,21 @@ public partial class MainWindow
     private void ResetChordVoicings_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;
-        var updated = 0;
-        foreach (var line in _selectedSong.Lines)
-        {
-            foreach (var chord in line.Chords)
-            {
-                var best = ChordCatalog.ByName(chord.Name);
-                if (best is not null && !string.Equals(chord.ShapeId, best.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    chord.ShapeId = best.Id;
-                    updated++;
-                }
-            }
-        }
+        var result = ChordVoicingOptimizer.OptimizeSong(_selectedSong);
+        if (result.TotalChords == 0)
+            return;
 
-        if (updated == 0)
+        if (result.ChangedCount == 0)
         {
-            SetStatus("当前曲谱的全部和弦已是推荐把位。");
+            SetStatus($"当前曲谱全部 {result.TotalChords} 处和弦已是易按且衔接顺畅的最优把位（相邻平均换把 {result.AfterAvgFretShift:F1} 品）。");
             return;
         }
 
         ScoreSurface.Rebuild();
         UpdateActionStates();
+        RecordUndoSnapshotIfChanged();
         SaveLibraryQuietly();
-        SetStatus($"已将全曲 {updated} 处和弦指法重置为推荐 CAGED 把位。");
+        SetStatus($"已智能编配全曲 {result.ChangedCount}/{result.TotalChords} 处和弦把位，相邻平均换把位移：{result.BeforeAvgFretShift:F1} 品 → {result.AfterAvgFretShift:F1} 品。");
     }
 
     private void ClearAllChords_Click(object sender, RoutedEventArgs e)

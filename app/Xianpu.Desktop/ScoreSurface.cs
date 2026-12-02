@@ -19,7 +19,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     private const double FlowPaperWidth = 1120;
     private const double FlowMargin = 56;
     private const double PhraseGap = 48;
-    private const double DiagramFlowPhraseGap = 64;
+    private const double DiagramFlowPhraseGap = 48;
     private const double StackedColumnGap = 52;
     private const int MaxPhrasesPerRow = 3;
     private const double SingleColumnPaperWidth = 920;
@@ -518,7 +518,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                     if (canFlow)
                     {
                         var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked, isDiagramMode);
-                        if (isStacked && footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count < 3))
+                        if (isStacked && footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count <= 5))
                         {
                             rowWidth = footprint;
                             phrasesInRow = 1;
@@ -552,7 +552,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                 else if (canFlow && isStacked)
                 {
                     var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked: true, isDiagramMode);
-                    var canPackStacked = !isDiagramMode || (rowChordCount < 3 && line.Chords.Count < 3 && rowChordCount + line.Chords.Count <= 4);
+                    var canPackStacked = !isDiagramMode || (rowChordCount + line.Chords.Count <= 6);
                     if (phrasesInRow == 1 && rowIsStacked && canPackStacked && footprint <= stackedHalfWidth)
                     {
                         rowLeft = _pageMarginCurrent + stackedHalfWidth + StackedColumnGap;
@@ -567,7 +567,7 @@ public sealed partial class ScoreSurface : FrameworkElement
                         FlushFlowRow();
                         rowLeft = _pageMarginCurrent;
                         rowTop = curY;
-                        if (footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count < 3))
+                        if (footprint <= stackedHalfWidth && (!isDiagramMode || line.Chords.Count <= 5))
                         {
                             rowWidth = footprint;
                             phrasesInRow = 1;
@@ -586,11 +586,20 @@ public sealed partial class ScoreSurface : FrameworkElement
                 else if (canFlow && !isStacked)
                 {
                     var footprint = MeasureSingleChunkFootprint(line, chunks[0], isStacked: false, isDiagramMode);
-                    var canPackDiagram = !isDiagramMode || (rowChordCount < 3 && line.Chords.Count < 3 && rowChordCount + line.Chords.Count <= 4);
-                    if (phrasesInRow > 0 && !rowIsStacked && phrasesInRow < MaxPhrasesPerRow && canPackDiagram &&
-                        curX + flowGap + footprint <= _pageMarginCurrent + usableWidth)
+                    var maxPhrases = isDiagramMode ? 2 : MaxPhrasesPerRow;
+                    var canPackDiagram = !isDiagramMode || (rowChordCount + line.Chords.Count <= 6);
+                    var candidateLeft = curX + flowGap;
+                    if (isDiagramMode && phrasesInRow == 1)
                     {
-                        rowLeft = curX + flowGap;
+                        var halfColLeft = _pageMarginCurrent + (usableWidth + flowGap) / 2;
+                        if (halfColLeft >= candidateLeft && halfColLeft + footprint <= _pageMarginCurrent + usableWidth)
+                            candidateLeft = halfColLeft;
+                    }
+
+                    if (phrasesInRow > 0 && !rowIsStacked && phrasesInRow < maxPhrases && canPackDiagram &&
+                        candidateLeft + footprint <= _pageMarginCurrent + usableWidth)
+                    {
+                        rowLeft = candidateLeft;
                         rowTop = curY + rowHeaderReserve;
                         rowWidth = footprint;
                         curX = rowLeft + footprint;

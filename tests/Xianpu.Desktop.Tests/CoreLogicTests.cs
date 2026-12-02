@@ -486,6 +486,60 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void ChordVoicingOptimizer_BalancesPlayabilityAndSmoothLeftHandTransitions()
+    {
+        // 1. E-major progression: C#m(4) -> F#9(2) -> F#m7(2) -> B(2) locks left hand at fret 2 for 3 consecutive chords
+        var eProg = ChordVoicingOptimizer.OptimizeChordSequence(["C#m", "F#9", "F#m7", "B"]);
+        Assert.Equal(4, eProg.Count);
+        Assert.Equal([null, 4, 6, 6, 5, 4], eProg[0].Frets);
+        Assert.Equal([2, 4, 2, 3, 2, 4], eProg[1].Frets);
+        Assert.Equal([2, 4, 2, 2, 2, 2], eProg[2].Frets);
+        Assert.Equal([null, 2, 4, 4, 4, 2], eProg[3].Frets);
+
+        // 2. Context-aware adaptation: when F#9 sits between 4th-fret chords (C#m -> F#9 -> B/D#),
+        //    optimizer adapts to 4th-fret zero-barre D9 shape [x,x,4,3,5,4] instead of jumping 4 -> 2 -> 4
+        var fret4Context = ChordVoicingOptimizer.OptimizeChordSequence(["G#m", "C#m", "F#9", "B/D#"]);
+        Assert.Equal(4, fret4Context.Count);
+        Assert.Equal([4, 6, 6, 4, 4, 4], fret4Context[0].Frets);
+        Assert.Equal([null, 4, 6, 6, 5, 4], fret4Context[1].Frets);
+        Assert.Equal([null, null, 4, 3, 5, 4], fret4Context[2].Frets);
+        Assert.Equal([null, 6, 4, 4, 4, null], fret4Context[3].Frets);
+
+        // 3. Open C-major progression stays classic open chords + 1st-fret F
+        var cProg = ChordVoicingOptimizer.OptimizeChordSequence(["C", "G", "Am", "F", "Dm", "G7", "C"]);
+        Assert.Equal(7, cProg.Count);
+        Assert.Equal("open", cProg[0].Type);
+        Assert.Equal("open", cProg[1].Type);
+        Assert.Equal("open", cProg[2].Type);
+        Assert.Equal([1, 3, 3, 2, 1, 1], cProg[3].Frets);
+        Assert.Equal("open", cProg[4].Type);
+
+        // 4. Song-level optimization reduces hand travel dramatically from legacy high-fret barres
+        var legacySong = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "这样子单方面的守候还能多久",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 4, Name = "C#m", ShapeId = "barre-Em-C#" }, // 9th fret
+                        new ChordPlacement { Position = 9, Name = "F#m7", ShapeId = "F#m7" },       // 2nd fret
+                        new ChordPlacement { Position = 12, Name = "B", ShapeId = "barre-E-B" }     // 7th fret
+                    ]
+                }
+            ]
+        };
+
+        var result = ChordVoicingOptimizer.OptimizeSong(legacySong);
+        Assert.Equal(3, result.TotalChords);
+        Assert.True(result.ChangedCount >= 2);
+        Assert.True(result.AfterAvgFretShift < result.BeforeAvgFretShift);
+        Assert.True(result.AfterAvgFretShift <= 1.5);
+    }
+
+    [Fact]
     public void ChordVoicingEngine_EnforcesSlashChordBassAndProducesMultipleCandidates()
     {
         int[] openPitches = [4, 9, 2, 7, 11, 4];

@@ -88,6 +88,8 @@ public static class ChordTranspose
 
         if (updateSelectedKey)
             song.SelectedKey = targetKey;
+
+        ChordVoicingOptimizer.OptimizeSong(song);
     }
 
     public static bool TransposeSongKeys(SongModel song, string fromKey, string toKey)
@@ -118,6 +120,7 @@ public static class ChordTranspose
         song.SelectedKey = toMatch.Success
             ? char.ToUpperInvariant(toMatch.Groups[1].Value[0]) + toMatch.Groups[2].Value + toMatch.Groups[3].Value
             : ShiftKey(toKey, 0);
+        ChordVoicingOptimizer.OptimizeSong(song);
         return true;
     }
 
