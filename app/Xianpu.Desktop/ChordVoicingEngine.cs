@@ -404,218 +404,385 @@ internal static class ChordVoicingEngine
         var list = new List<(ChordShape, double)>();
         var q = parsed.CanonicalQuality;
 
-        // 6th-string root (E-shape family)
+        // 1. E-shape family (6th-string root = fret eFret)
         var eFret = (parsed.RootPitch - OpenPitches[0] + 12) % 12;
         if (eFret >= 1 && eFret <= 10)
         {
-            AddMovableIfMatches(list, parsed, displayName, q, eFret, isAShape: false);
+            AddMovableFamily(list, parsed, displayName, q, eFret, "E");
         }
 
-        // 5th-string root (A-shape family)
+        // 2. A-shape family (5th-string root = fret aFret)
         var aFret = (parsed.RootPitch - OpenPitches[1] + 12) % 12;
         if (aFret >= 1 && aFret <= 10)
         {
-            AddMovableIfMatches(list, parsed, displayName, q, aFret, isAShape: true);
+            AddMovableFamily(list, parsed, displayName, q, aFret, "A");
+        }
+
+        // 3. C-shape family (5th-string root = fret cFret >= 4 so base fret >= 1)
+        if (aFret >= 4 && aFret <= 11)
+        {
+            AddMovableFamily(list, parsed, displayName, q, aFret, "C");
+        }
+
+        // 4. D-shape family (4th-string root = fret dFret)
+        var dFret = (parsed.RootPitch - OpenPitches[2] + 12) % 12;
+        if (dFret >= 1 && dFret <= 10)
+        {
+            AddMovableFamily(list, parsed, displayName, q, dFret, "D");
+        }
+
+        // 5. G-shape family (6th-string root = fret gFret >= 4 so base fret >= 1)
+        if (eFret >= 4 && eFret <= 11)
+        {
+            AddMovableFamily(list, parsed, displayName, q, eFret, "G");
         }
 
         return list;
     }
 
-    private static void AddMovableIfMatches(
+    private static void AddMovableFamily(
         List<(ChordShape Shape, double Score)> list,
         ParsedChord parsed,
         string displayName,
         string q,
         int f,
-        bool isAShape)
+        string family)
     {
         int?[]? frets = null;
         int[]? fingers = null;
         BarreShape? barre = null;
         string? label = null;
+        var familyBias = 0.0;
 
-        if (!isAShape)
+        switch (family)
         {
-            // E-shape family (6th string root = fret f)
-            switch (q)
-            {
-                case "":
-                    frets = [f, f + 2, f + 2, f + 1, f, f];
-                    fingers = [1, 3, 4, 2, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "E 形横按";
-                    break;
-                case "m":
-                    frets = [f, f + 2, f + 2, f, f, f];
-                    fingers = [1, 3, 4, 1, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "Em 形横按";
-                    break;
-                case "7":
-                    frets = [f, f + 2, f, f + 1, f, f];
-                    fingers = [1, 3, 1, 2, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "E7 形横按";
-                    break;
-                case "m7":
-                    frets = [f, f + 2, f, f, f, f];
-                    fingers = [1, 3, 1, 1, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "Em7 形横按";
-                    break;
-                case "maj7":
-                    frets = [f, null, f + 1, f + 1, f, null];
-                    fingers = [1, 0, 3, 4, 2, 0];
-                    label = $"{f}品把位";
-                    break;
-                case "sus4":
-                    frets = [f, f + 2, f + 2, f + 2, f, f];
-                    fingers = [1, 2, 3, 4, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "Esus4 形横按";
-                    break;
-                case "7sus4":
-                    frets = [f, f + 2, f, f + 2, f, f];
-                    fingers = [1, 3, 1, 4, 1, 1];
-                    barre = new(f, 0, 5);
-                    label = "E7sus4 形横按";
-                    break;
-                case "m7b5" when f >= 2:
-                    frets = [f, null, f, f, f - 1, null];
-                    fingers = [2, 0, 3, 4, 1, 0];
-                    label = "半减七把位";
-                    break;
-                case "dim7" when f >= 2:
-                    frets = [f, null, f - 1, f, f - 1, null];
-                    fingers = [2, 0, 1, 3, 1, 0];
-                    label = "减七把位";
-                    break;
-                case "6" when f >= 2:
-                    frets = [f, null, f - 1, f + 1, f, null];
-                    fingers = [2, 0, 1, 4, 3, 0];
-                    label = $"{f}品把位";
-                    break;
-                case "m6" when f >= 2:
-                    frets = [f, null, f - 1, f, f, null];
-                    fingers = [2, 0, 1, 3, 4, 0];
-                    label = $"{f}品把位";
-                    break;
-                case "5":
-                    frets = [f, f + 2, f + 2, null, null, null];
-                    fingers = [1, 3, 4, 0, 0, 0];
-                    label = "强力和弦";
-                    break;
-            }
-        }
-        else
-        {
-            // A-shape family (5th string root = fret f)
-            switch (q)
-            {
-                case "":
-                    frets = [null, f, f + 2, f + 2, f + 2, f];
-                    fingers = [0, 1, 3, 3, 3, 1];
-                    barre = new(f, 1, 5);
-                    label = "A 形横按";
-                    break;
-                case "m":
-                    frets = [null, f, f + 2, f + 2, f + 1, f];
-                    fingers = [0, 1, 3, 4, 2, 1];
-                    barre = new(f, 1, 5);
-                    label = "Am 形横按";
-                    break;
-                case "7":
-                    frets = [null, f, f + 2, f, f + 2, f];
-                    fingers = [0, 1, 3, 1, 4, 1];
-                    barre = new(f, 1, 5);
-                    label = "A7 形横按";
-                    break;
-                case "m7":
-                    frets = [null, f, f + 2, f, f + 1, f];
-                    fingers = [0, 1, 3, 1, 2, 1];
-                    barre = new(f, 1, 5);
-                    label = "Am7 形横按";
-                    break;
-                case "maj7":
-                    frets = [null, f, f + 2, f + 1, f + 2, f];
-                    fingers = [0, 1, 3, 2, 4, 1];
-                    barre = new(f, 1, 5);
-                    label = "Amaj7 形横按";
-                    break;
-                case "sus2":
-                    frets = [null, f, f + 2, f + 2, f, f];
-                    fingers = [0, 1, 3, 4, 1, 1];
-                    barre = new(f, 1, 5);
-                    label = "Asus2 形横按";
-                    break;
-                case "sus4":
-                    frets = [null, f, f + 2, f + 2, f + 3, f];
-                    fingers = [0, 1, 2, 3, 4, 1];
-                    barre = new(f, 1, 5);
-                    label = "Asus4 形横按";
-                    break;
-                case "7sus4":
-                    frets = [null, f, f + 2, f, f + 3, f];
-                    fingers = [0, 1, 3, 1, 4, 1];
-                    barre = new(f, 1, 5);
-                    label = "A7sus4 形横按";
-                    break;
-                case "9" when f >= 2:
-                    frets = [null, f, f - 1, f, f, f];
-                    fingers = [0, 2, 1, 3, 3, 3];
-                    label = "C9 形把位";
-                    break;
-                case "m9" when f >= 3:
-                    frets = [null, f, f - 2, f, f, null];
-                    fingers = [0, 2, 1, 3, 4, 0];
-                    label = "Dm9 形把位";
-                    break;
-                case "maj9" when f >= 2:
-                    frets = [null, f, f - 1, f + 1, f, null];
-                    fingers = [0, 2, 1, 4, 3, 0];
-                    label = "Cmaj9 形把位";
-                    break;
-                case "m7b5":
-                    frets = [null, f, f + 1, f, f + 1, null];
-                    fingers = [0, 1, 3, 2, 4, 0];
-                    label = "半减七把位";
-                    break;
-                case "dim7" when f >= 2:
-                    frets = [null, f, f + 1, f - 1, f + 1, null];
-                    fingers = [0, 2, 3, 1, 4, 0];
-                    label = "减七把位";
-                    break;
-                case "aug" when f >= 3:
-                    frets = [null, f, f - 1, f - 2, f - 2, null];
-                    fingers = [0, 3, 2, 1, 1, 0];
-                    barre = new(f - 2, 3, 4);
-                    label = "增三把位";
-                    break;
-                case "5":
-                    frets = [null, f, f + 2, f + 2, null, null];
-                    fingers = [0, 1, 3, 4, 0, 0];
-                    label = "强力和弦";
-                    break;
-            }
+            case "E":
+                familyBias = 0.0;
+                switch (q)
+                {
+                    case "":
+                        frets = [f, f + 2, f + 2, f + 1, f, f];
+                        fingers = [1, 3, 4, 2, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "E 形横按";
+                        break;
+                    case "m":
+                        frets = [f, f + 2, f + 2, f, f, f];
+                        fingers = [1, 3, 4, 1, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "Em 形横按";
+                        break;
+                    case "7":
+                        frets = [f, f + 2, f, f + 1, f, f];
+                        fingers = [1, 3, 1, 2, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "E7 形横按";
+                        break;
+                    case "m7":
+                        frets = [f, f + 2, f, f, f, f];
+                        fingers = [1, 3, 1, 1, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "Em7 形横按";
+                        break;
+                    case "maj7":
+                        frets = [f, null, f + 1, f + 1, f, null];
+                        fingers = [1, 0, 3, 4, 2, 0];
+                        label = $"E 形大七 ({f}品)";
+                        break;
+                    case "9":
+                        frets = [f, f + 2, f, f + 1, f, f + 2];
+                        fingers = [1, 3, 1, 2, 1, 4];
+                        barre = new(f, 0, 5);
+                        label = "E9 形横按";
+                        break;
+                    case "m9":
+                        frets = [f, f + 2, f, f, f, f + 2];
+                        fingers = [1, 3, 1, 1, 1, 4];
+                        barre = new(f, 0, 5);
+                        label = "Em9 形横按";
+                        break;
+                    case "13":
+                        frets = [f, null, f, f + 1, f + 2, null];
+                        fingers = [1, 0, 2, 3, 4, 0];
+                        label = $"E13 形 ({f}品)";
+                        break;
+                    case "sus4":
+                        frets = [f, f + 2, f + 2, f + 2, f, f];
+                        fingers = [1, 2, 3, 4, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "Esus4 形横按";
+                        break;
+                    case "7sus4":
+                        frets = [f, f + 2, f, f + 2, f, f];
+                        fingers = [1, 3, 1, 4, 1, 1];
+                        barre = new(f, 0, 5);
+                        label = "E7sus4 形横按";
+                        break;
+                    case "m7b5" when f >= 2:
+                        frets = [f, null, f, f, f - 1, null];
+                        fingers = [2, 0, 3, 4, 1, 0];
+                        label = "半减七把位";
+                        break;
+                    case "dim7" when f >= 2:
+                        frets = [f, null, f - 1, f, f - 1, null];
+                        fingers = [2, 0, 1, 3, 1, 0];
+                        label = "减七把位";
+                        break;
+                    case "6" when f >= 2:
+                        frets = [f, null, f - 1, f + 1, f, null];
+                        fingers = [2, 0, 1, 4, 3, 0];
+                        label = $"E6 形 ({f}品)";
+                        break;
+                    case "m6" when f >= 2:
+                        frets = [f, null, f - 1, f, f, null];
+                        fingers = [2, 0, 1, 3, 4, 0];
+                        label = $"Em6 形 ({f}品)";
+                        break;
+                    case "5":
+                        frets = [f, f + 2, f + 2, null, null, null];
+                        fingers = [1, 3, 4, 0, 0, 0];
+                        label = "强力和弦";
+                        break;
+                }
+                break;
+
+            case "A":
+                familyBias = 0.2;
+                switch (q)
+                {
+                    case "":
+                        frets = [null, f, f + 2, f + 2, f + 2, f];
+                        fingers = [0, 1, 3, 3, 3, 1];
+                        barre = new(f, 1, 5);
+                        label = "A 形横按";
+                        break;
+                    case "m":
+                        frets = [null, f, f + 2, f + 2, f + 1, f];
+                        fingers = [0, 1, 3, 4, 2, 1];
+                        barre = new(f, 1, 5);
+                        label = "Am 形横按";
+                        break;
+                    case "7":
+                        frets = [null, f, f + 2, f, f + 2, f];
+                        fingers = [0, 1, 3, 1, 4, 1];
+                        barre = new(f, 1, 5);
+                        label = "A7 形横按";
+                        break;
+                    case "m7":
+                        frets = [null, f, f + 2, f, f + 1, f];
+                        fingers = [0, 1, 3, 1, 2, 1];
+                        barre = new(f, 1, 5);
+                        label = "Am7 形横按";
+                        break;
+                    case "maj7":
+                        frets = [null, f, f + 2, f + 1, f + 2, f];
+                        fingers = [0, 1, 3, 2, 4, 1];
+                        barre = new(f, 1, 5);
+                        label = "Amaj7 形横按";
+                        break;
+                    case "sus2":
+                        frets = [null, f, f + 2, f + 2, f, f];
+                        fingers = [0, 1, 3, 4, 1, 1];
+                        barre = new(f, 1, 5);
+                        label = "Asus2 形横按";
+                        break;
+                    case "sus4":
+                        frets = [null, f, f + 2, f + 2, f + 3, f];
+                        fingers = [0, 1, 2, 3, 4, 1];
+                        barre = new(f, 1, 5);
+                        label = "Asus4 形横按";
+                        break;
+                    case "7sus4":
+                        frets = [null, f, f + 2, f, f + 3, f];
+                        fingers = [0, 1, 3, 1, 4, 1];
+                        barre = new(f, 1, 5);
+                        label = "A7sus4 形横按";
+                        break;
+                    case "6":
+                        frets = [null, f, f + 2, f + 2, f + 2, f + 2];
+                        fingers = [0, 1, 3, 3, 3, 3];
+                        label = "A6 形把位";
+                        break;
+                    case "m6":
+                        frets = [null, f, f + 2, f + 2, f + 1, f + 2];
+                        fingers = [0, 1, 3, 3, 2, 4];
+                        label = "Am6 形把位";
+                        break;
+                    case "9" when f >= 2:
+                        frets = [null, f, f - 1, f, f, f];
+                        fingers = [0, 2, 1, 3, 3, 3];
+                        label = "C9 形把位";
+                        break;
+                    case "m9" when f >= 3:
+                        frets = [null, f, f - 2, f, f, null];
+                        fingers = [0, 2, 1, 3, 4, 0];
+                        label = "Dm9 形把位";
+                        break;
+                    case "maj9" when f >= 2:
+                        frets = [null, f, f - 1, f + 1, f, null];
+                        fingers = [0, 2, 1, 4, 3, 0];
+                        label = "Cmaj9 形把位";
+                        break;
+                    case "7#9" when f >= 2:
+                        frets = [null, f, f - 1, f, f + 1, null];
+                        fingers = [0, 2, 1, 3, 4, 0];
+                        label = "7#9 经典把位";
+                        break;
+                    case "7b9" when f >= 2:
+                        frets = [null, f, f - 1, f, f - 1, null];
+                        fingers = [0, 2, 1, 3, 1, 0];
+                        label = "7b9 经典把位";
+                        break;
+                    case "m7b5":
+                        frets = [null, f, f + 1, f, f + 1, null];
+                        fingers = [0, 1, 3, 2, 4, 0];
+                        label = "半减七把位";
+                        break;
+                    case "dim7" when f >= 2:
+                        frets = [null, f, f + 1, f - 1, f + 1, null];
+                        fingers = [0, 2, 3, 1, 4, 0];
+                        label = "减七把位";
+                        break;
+                    case "aug" when f >= 3:
+                        frets = [null, f, f - 1, f - 2, f - 2, null];
+                        fingers = [0, 3, 2, 1, 1, 0];
+                        barre = new(f - 2, 3, 4);
+                        label = "增三把位";
+                        break;
+                    case "5":
+                        frets = [null, f, f + 2, f + 2, null, null];
+                        fingers = [0, 1, 3, 4, 0, 0];
+                        label = "强力和弦";
+                        break;
+                }
+                break;
+
+            case "C":
+                familyBias = 1.6;
+                switch (q)
+                {
+                    case "":
+                        frets = [null, f, f - 1, f - 3, f - 2, f - 3];
+                        fingers = [0, 4, 3, 1, 2, 1];
+                        barre = new(f - 3, 3, 5);
+                        label = "C 形横按";
+                        break;
+                    case "7":
+                        frets = [null, f, f - 1, f, f - 2, null];
+                        fingers = [0, 3, 2, 4, 1, 0];
+                        label = "C7 形把位";
+                        break;
+                    case "maj7":
+                        frets = [null, f, f - 1, f - 3, f - 3, f - 3];
+                        fingers = [0, 4, 3, 1, 1, 1];
+                        barre = new(f - 3, 3, 5);
+                        label = "Cmaj7 形横按";
+                        break;
+                    case "add9":
+                        frets = [null, f, f - 1, f - 3, f, null];
+                        fingers = [0, 3, 2, 1, 4, 0];
+                        label = "Cadd9 形把位";
+                        break;
+                }
+                break;
+
+            case "D":
+                familyBias = 2.2;
+                switch (q)
+                {
+                    case "":
+                        frets = [null, null, f, f + 2, f + 3, f + 2];
+                        fingers = [0, 0, 1, 2, 4, 3];
+                        label = "D 形把位";
+                        break;
+                    case "m":
+                        frets = [null, null, f, f + 2, f + 3, f + 1];
+                        fingers = [0, 0, 1, 3, 4, 2];
+                        label = "Dm 形把位";
+                        break;
+                    case "7":
+                        frets = [null, null, f, f + 2, f + 1, f + 2];
+                        fingers = [0, 0, 1, 3, 2, 4];
+                        label = "D7 形把位";
+                        break;
+                    case "m7":
+                        frets = [null, null, f, f + 2, f + 1, f + 1];
+                        fingers = [0, 0, 1, 3, 2, 2];
+                        label = "Dm7 形把位";
+                        break;
+                    case "maj7":
+                        frets = [null, null, f, f + 2, f + 2, f + 2];
+                        fingers = [0, 0, 1, 2, 3, 4];
+                        label = "Dmaj7 形把位";
+                        break;
+                    case "9" when f >= 2:
+                        frets = [null, null, f, f - 1, f + 1, f];
+                        fingers = [0, 0, 2, 1, 4, 3];
+                        label = "D9 形把位";
+                        break;
+                    case "sus4":
+                        frets = [null, null, f, f + 2, f + 3, f + 3];
+                        fingers = [0, 0, 1, 2, 3, 4];
+                        label = "Dsus4 形把位";
+                        break;
+                    case "dim7":
+                        frets = [null, null, f, f + 1, f, f + 1];
+                        fingers = [0, 0, 1, 3, 2, 4];
+                        label = "Ddim7 形把位";
+                        break;
+                    case "m7b5":
+                        frets = [null, null, f, f + 1, f + 1, f + 1];
+                        fingers = [0, 0, 1, 2, 3, 4];
+                        label = "Dm7b5 形把位";
+                        break;
+                }
+                break;
+
+            case "G":
+                familyBias = 2.6;
+                switch (q)
+                {
+                    case "":
+                        frets = [f, f - 1, f - 3, f - 3, f - 3, null];
+                        fingers = [4, 3, 1, 1, 1, 0];
+                        barre = new(f - 3, 2, 4);
+                        label = "G 形把位";
+                        break;
+                }
+                break;
         }
 
         if (frets is null || fingers is null)
             return;
 
-        // Verify pitch integrity and diagram 4-fret fit
+        // Verify pitch integrity, required pitches, bass pitch, and diagram 4-fret fit
         var minFret = 99;
         var maxFret = 0;
+        var lowestStr = -1;
+        var pitchMask = 0;
         for (var s = 0; s < 6; s++)
         {
             if (frets[s] is not { } fr) continue;
             if (fr < 0 || fr > 15) return;
+            if (lowestStr < 0) lowestStr = s;
             var pc = (OpenPitches[s] + fr) % 12;
             if (!parsed.AllPitches.Contains(pc)) return;
+            pitchMask |= 1 << pc;
             if (fr > 0)
             {
                 if (fr < minFret) minFret = fr;
                 if (fr > maxFret) maxFret = fr;
             }
+        }
+
+        if (lowestStr < 0)
+            return;
+        if ((OpenPitches[lowestStr] + frets[lowestStr]!.Value) % 12 != parsed.BassPitch)
+            return;
+        foreach (var req in parsed.RequiredPitches)
+        {
+            if ((pitchMask & (1 << req)) == 0)
+                return;
         }
 
         if (maxFret - minFret > 3)
@@ -624,7 +791,7 @@ internal static class ChordVoicingEngine
         var baseFret = maxFret <= 4 ? 1 : minFret;
         var shape = new ChordShape
         {
-            Id = $"template-{(isAShape ? "A" : "E")}-{displayName}",
+            Id = $"template-{family}-{displayName}",
             Name = displayName,
             Type = barre is not null ? "barre" : "auto",
             Frets = frets,
@@ -634,8 +801,8 @@ internal static class ChordVoicingEngine
             Label = label ?? "自动推导"
         };
 
-        // Give curated movable templates a slight ergonomic preference over generic solver voicings at similar fret heights
-        var score = minFret * 2.8 + (barre is not null ? 1.5 : 0.0) + (isAShape ? 0.3 : 0.0);
+        // Curated CAGED movable shapes are strongly preferred over ad-hoc solver voicings at comparable frets
+        var score = minFret * 1.45 + familyBias;
         list.Add((shape, score));
     }
 
@@ -790,13 +957,36 @@ internal static class ChordVoicingEngine
         }
 
         // Ergonomic cost scoring (lower = better guitarist voicing)
-        var baseFret = frettedCount == 0 || maxFret <= 4 ? 1 : minFret;
+        var fretSum = 0;
+        for (var s = 0; s < 6; s++)
+        {
+            if (current[s] is > 0 and var fr)
+                fretSum += fr;
+        }
+        var avgFret = frettedCount > 0 ? (double)fretSum / frettedCount : 0.0;
+        var lowestFret = current[lowestStr]!.Value;
+        var isEasyOpen = openCount >= 1 && maxFret <= 3 && span <= 2 && !needsBarre;
         var score = 0.0;
 
-        // Strong preference for low / open positions
-        score += baseFret == 1 ? 0.0 : (minFret * 3.6);
+        // Smooth fret-height cost (no artificial cliff at maxFret == 4 that rewards awkward 1-4 fret contortions)
+        if (isEasyOpen)
+            score += avgFret * 0.9;
+        else
+            score += minFret * 2.2 + (avgFret - minFret) * 0.6;
+
         score += span * 2.1;
         score -= openCount * 1.4;
+
+        // Heavy penalty for wide stretches on the widest low frets (1-4 / 2-5) and reverse-claw bass stretches
+        if (minFret == 1 && span >= 3)
+            score += 7.5;
+        else if (minFret == 2 && span >= 3)
+            score += 3.5;
+
+        if (lowestFret == maxFret && span >= 3)
+            score += 6.5;
+        else if (lowestFret == maxFret && span == 2 && openCount > 0)
+            score += 2.5;
 
         // Prefer fuller 4–6 string voicings (except power chords which prefer 2–3 strings)
         if (parsed.IsPowerChord)
@@ -828,9 +1018,9 @@ internal static class ChordVoicingEngine
         score += needsBarre ? 2.4 : 0.0;
         score += frettedCount * 0.55;
 
-        // Slight bonus for root in open string or low fret
-        if (baseFret == 1 && openCount > 0 && !needsBarre)
-            score -= 2.2;
+        // Bonus only for genuinely comfortable open-position voicings
+        if (isEasyOpen)
+            score -= 2.4;
 
         var fp = Fingerprint(current);
         if (!outCandidates.TryGetValue(fp, out var existing) || score < existing.Score)
@@ -930,6 +1120,7 @@ internal static class ChordVoicingEngine
         aboveMinCount = 0;
         var firstMin = -1;
         var lastMin = -1;
+        var hasFrettedBelowFirstMin = false;
         for (var s = 0; s < 6; s++)
         {
             if (frets[s] == minFret)
@@ -946,12 +1137,46 @@ internal static class ChordVoicingEngine
         if (firstMin < 0 || lastMin <= firstMin)
             return false;
 
+        for (var s = 0; s < firstMin; s++)
+        {
+            if (frets[s] is > 0)
+            {
+                hasFrettedBelowFirstMin = true;
+                break;
+            }
+        }
+
+        var hasInterleavedHigherFret = false;
         // No open string can sound underneath an index barre
         for (var s = firstMin; s <= lastMin; s++)
         {
             if (frets[s] == 0)
                 return false;
+            if (frets[s] is > 0 and var f && f > minFret)
+                hasInterleavedHigherFret = true;
         }
+
+        var hasOpenAboveBarre = false;
+        for (var s = lastMin + 1; s < 6; s++)
+        {
+            if (frets[s] == 0)
+            {
+                hasOpenAboveBarre = true;
+                break;
+            }
+        }
+
+        // Reject physically awkward middle-string barres with a higher-fret bass note overhanging on thicker strings
+        // (allow clean treble mini-barres like F/C [x,3,3,2,1,1] or Dm7 [x,x,0,2,1,1] on adjacent top strings)
+        if (hasFrettedBelowFirstMin)
+        {
+            if (hasInterleavedHigherFret || hasOpenAboveBarre || firstMin < 3 || lastMin - firstMin > 2)
+                return false;
+        }
+
+        // Reject barres that bridge across higher-fret strings while expecting an open treble string past the barre
+        if (hasInterleavedHigherFret && hasOpenAboveBarre)
+            return false;
 
         return true;
     }

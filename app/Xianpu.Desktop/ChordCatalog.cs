@@ -14,7 +14,75 @@ public static class ChordCatalog
     private static readonly Dictionary<string, ChordShape> ById = Shapes.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, ChordShape> FirstByName = Shapes
         .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
+        .ToDictionary(
+            x => x.Key,
+            x => x.OrderBy(GetCuratedRank).First(),
+            StringComparer.OrdinalIgnoreCase);
+
+    private static int GetCuratedRank(ChordShape shape)
+    {
+        // Open chords always come first, followed by lowest-fret CAGED barre positions
+        var typePenalty = string.Equals(shape.Type, "open", StringComparison.OrdinalIgnoreCase) ? 0 : 100;
+        var aShapeTieBreaker = shape.Id.StartsWith("barre-A", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        return typePenalty + shape.BaseFret * 10 + aShapeTieBreaker;
+    }
+
+    private static string? GetEnharmonicEquivalentName(string normalized)
+    {
+        var match = Regex.Match(normalized, @"^([A-G][#b])(.*?)(?:/([A-G][#b]?))?$");
+        if (!match.Success) return null;
+        var altRoot = match.Groups[1].Value switch
+        {
+            "C#" => "Db",
+            "Db" => "C#",
+            "D#" => "Eb",
+            "Eb" => "D#",
+            "F#" => "Gb",
+            "Gb" => "F#",
+            "G#" => "Ab",
+            "Ab" => "G#",
+            "A#" => "Bb",
+            "Bb" => "A#",
+            _ => null
+        };
+        if (altRoot is null) return null;
+        var quality = match.Groups[2].Value;
+        return match.Groups[3].Success && !string.IsNullOrEmpty(match.Groups[3].Value)
+            ? $"{altRoot}{quality}/{match.Groups[3].Value}"
+            : $"{altRoot}{quality}";
+    }
+
+    private static ChordShape WithDisplayName(ChordShape shape, string displayName) =>
+        string.Equals(shape.Name, displayName, StringComparison.Ordinal)
+            ? shape
+            : new ChordShape
+            {
+                Id = shape.Id,
+                Name = displayName,
+                Type = shape.Type,
+                Frets = shape.Frets,
+                Fingers = shape.Fingers,
+                BaseFret = shape.BaseFret,
+                Barre = shape.Barre,
+                Label = shape.Label
+            };
+
+    private static bool TryGetBuiltInFirst(string normalized, out ChordShape shape)
+    {
+        if (FirstByName.TryGetValue(normalized, out var direct))
+        {
+            shape = direct;
+            return true;
+        }
+        if (GetEnharmonicEquivalentName(normalized) is { } alt &&
+            FirstByName.TryGetValue(alt, out var enharmonic))
+        {
+            shape = WithDisplayName(enharmonic, normalized);
+            return true;
+        }
+        shape = null!;
+        return false;
+    }
 
     private static readonly Dictionary<string, List<string>> CustomChordsByKey = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, ChordShape> CustomByName = new(StringComparer.OrdinalIgnoreCase);
@@ -48,7 +116,7 @@ public static class ChordCatalog
         if (string.IsNullOrWhiteSpace(name)) return null;
         var normalized = NormalizeChordName(name);
         if (CustomByName.TryGetValue(normalized, out var custom)) return custom;
-        if (FirstByName.TryGetValue(normalized, out var shape)) return shape;
+        if (TryGetBuiltInFirst(normalized, out var shape)) return shape;
         return ChordVoicingEngine.DeriveCandidates(normalized, maxResults: 1).FirstOrDefault();
     }
 
@@ -56,7 +124,7 @@ public static class ChordCatalog
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         var normalized = NormalizeChordName(name);
-        if (FirstByName.TryGetValue(normalized, out var shape)) return shape;
+        if (TryGetBuiltInFirst(normalized, out var shape)) return shape;
         return ChordVoicingEngine.DeriveCandidates(normalized, maxResults: 1).FirstOrDefault();
     }
 
@@ -64,7 +132,7 @@ public static class ChordCatalog
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
         var normalized = NormalizeChordName(name);
-        return FirstByName.ContainsKey(normalized);
+        return TryGetBuiltInFirst(normalized, out _);
     }
 
     public static bool HasCustomShape(string? name)
@@ -93,10 +161,16 @@ public static class ChordCatalog
         if (CustomByName.TryGetValue(normalized, out var custom))
             TryAdd(custom);
 
-        foreach (var builtIn in Shapes)
+        var altName = GetEnharmonicEquivalentName(normalized);
+        var builtInMatches = Shapes
+            .Where(s => string.Equals(s.Name, normalized, StringComparison.OrdinalIgnoreCase) ||
+                        (altName is not null && string.Equals(s.Name, altName, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(GetCuratedRank);
+
+        foreach (var builtIn in builtInMatches)
         {
-            if (string.Equals(builtIn.Name, normalized, StringComparison.OrdinalIgnoreCase))
-                TryAdd(builtIn);
+            if (list.Count >= maxResults) break;
+            TryAdd(WithDisplayName(builtIn, normalized));
         }
 
         foreach (var derived in ChordVoicingEngine.DeriveCandidates(normalized, maxResults))
@@ -297,7 +371,13 @@ public static class ChordCatalog
         Add("Fmaj7", "Fmaj7", "open", [null, null, 3, 2, 1, 0], [0, 0, 3, 2, 1, 0]);
         Add("Gmaj7", "Gmaj7", "open", [3, 2, 0, 0, 0, 2], [2, 1, 0, 0, 0, 3]);
         Add("Dmaj7", "Dmaj7", "open", [null, null, 0, 2, 2, 2], [0, 0, 0, 1, 2, 3]);
+        Add("Emaj7", "Emaj7", "open", [0, 2, 1, 1, 0, 0], [0, 3, 1, 2, 0, 0]);
         Add("Amaj7", "Amaj7", "open", [null, 0, 2, 1, 2, 0], [0, 0, 2, 1, 3, 0]);
+        Add("E9", "E9", "open", [0, 2, 0, 1, 0, 2], [0, 2, 0, 1, 0, 3]);
+        Add("E6", "E6", "open", [0, 2, 2, 1, 2, 0], [0, 2, 3, 1, 4, 0]);
+        Add("A6", "A6", "open", [null, 0, 2, 2, 2, 2], [0, 0, 1, 1, 1, 1], 1, new(2, 2, 5));
+        Add("D6", "D6", "open", [null, null, 0, 2, 0, 2], [0, 0, 0, 1, 0, 2]);
+        Add("B/D#", "B/D#", "barre", [null, 6, 4, 4, 4, null], [0, 3, 1, 1, 1, 0], 4, new(4, 2, 4), "转位和弦");
         Add("Cadd9", "Cadd9", "open", [null, 3, 2, 0, 3, 0], [0, 2, 1, 0, 3, 0]);
         Add("Fadd9", "Fadd9", "open", [null, null, 3, 2, 1, 3], [0, 0, 3, 2, 1, 4]);
         Add("G/B", "G/B", "open", [null, 2, 0, 0, 3, 3], [0, 1, 0, 0, 3, 4], 1, null, "转位和弦");

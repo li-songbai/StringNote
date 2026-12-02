@@ -146,6 +146,11 @@ public partial class MainWindow
 
         menu.Items.Add(new Separator());
 
+        var hasAnyChords = _selectedSong?.Lines.Any(l => l.Chords.Count > 0) == true;
+        var resetVoicingItem = new MenuItem { Header = "✨ 重置全曲和弦为推荐把位", IsEnabled = hasAnyChords };
+        resetVoicingItem.Click += ResetChordVoicings_Click;
+        menu.Items.Add(resetVoicingItem);
+
         var removeItem = new MenuItem { Header = "删除选中和弦 (Delete)", IsEnabled = ScoreSurface.HasSelectedChord };
         removeItem.Click += RemoveChord_Click;
         menu.Items.Add(removeItem);

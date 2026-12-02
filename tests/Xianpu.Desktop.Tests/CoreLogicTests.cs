@@ -424,6 +424,68 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void ChordCatalog_PicksErgonomicLowFretCagedVoicingsAndEnharmonics()
+    {
+        // Previously E-shape barres were picked before lower A-shape barres (e.g. B at fret 7, C#m at fret 9)
+        var b = ChordCatalog.ByName("B");
+        Assert.NotNull(b);
+        Assert.Equal([null, 2, 4, 4, 4, 2], b!.Frets);
+        Assert.Equal(2, b.BaseFret);
+
+        var cSharpMinor = ChordCatalog.ByName("C#m");
+        Assert.NotNull(cSharpMinor);
+        Assert.Equal([null, 4, 6, 6, 5, 4], cSharpMinor!.Frets);
+        Assert.Equal(4, cSharpMinor.BaseFret);
+
+        var bm = ChordCatalog.ByName("Bm");
+        Assert.NotNull(bm);
+        Assert.Equal([null, 2, 4, 4, 3, 2], bm!.Frets);
+
+        var bb = ChordCatalog.ByName("Bb");
+        Assert.NotNull(bb);
+        Assert.Equal([null, 1, 3, 3, 3, 1], bb!.Frets);
+
+        var cm = ChordCatalog.ByName("Cm");
+        Assert.NotNull(cm);
+        Assert.Equal([null, 3, 5, 5, 4, 3], cm!.Frets);
+
+        // Enharmonic sharp/flat spellings resolve to standard CAGED barre instead of awkward 4-fret open stretches
+        var gSharpMinor = ChordCatalog.ByName("G#m");
+        Assert.NotNull(gSharpMinor);
+        Assert.Equal("G#m", gSharpMinor!.Name);
+        Assert.Equal([4, 6, 6, 4, 4, 4], gSharpMinor.Frets);
+
+        var abMinor = ChordCatalog.ByName("Abm");
+        Assert.NotNull(abMinor);
+        Assert.Equal(gSharpMinor.Frets, abMinor!.Frets);
+
+        var dSharpMinor = ChordCatalog.ByName("D#m");
+        Assert.NotNull(dSharpMinor);
+        Assert.Equal([null, 6, 8, 8, 7, 6], dSharpMinor!.Frets);
+
+        // F#9 uses standard E9 barre [2,4,2,3,2,4] rather than an unplayable middle-barre + bass overhang
+        var fSharp9 = ChordCatalog.ByName("F#9");
+        Assert.NotNull(fSharp9);
+        Assert.Equal([2, 4, 2, 3, 2, 4], fSharp9!.Frets);
+        Assert.Equal(1, fSharp9.BaseFret);
+        Assert.NotNull(fSharp9.Barre);
+        Assert.Equal(2, fSharp9.Barre!.Fret);
+
+        var fSharp9Candidates = ChordCatalog.GetCandidates("F#9", maxResults: 6);
+        Assert.True(fSharp9Candidates.Count >= 2);
+        Assert.DoesNotContain(fSharp9Candidates, c => c.Frets.SequenceEqual([2, 1, 2, 1, 2, 0]));
+
+        // Emaj7 & B/D# in E major
+        var eMaj7 = ChordCatalog.ByName("Emaj7");
+        Assert.NotNull(eMaj7);
+        Assert.Equal([0, 2, 1, 1, 0, 0], eMaj7!.Frets);
+
+        var bOverDSharp = ChordCatalog.ByName("B/D#");
+        Assert.NotNull(bOverDSharp);
+        Assert.Equal([null, 6, 4, 4, 4, null], bOverDSharp!.Frets);
+    }
+
+    [Fact]
     public void ChordVoicingEngine_EnforcesSlashChordBassAndProducesMultipleCandidates()
     {
         int[] openPitches = [4, 9, 2, 7, 11, 4];

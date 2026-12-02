@@ -588,6 +588,35 @@ public partial class MainWindow
         SetStatus("已删除选中的和弦。");
     }
 
+    private void ResetChordVoicings_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        var updated = 0;
+        foreach (var line in _selectedSong.Lines)
+        {
+            foreach (var chord in line.Chords)
+            {
+                var best = ChordCatalog.ByName(chord.Name);
+                if (best is not null && !string.Equals(chord.ShapeId, best.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    chord.ShapeId = best.Id;
+                    updated++;
+                }
+            }
+        }
+
+        if (updated == 0)
+        {
+            SetStatus("当前曲谱的全部和弦已是推荐把位。");
+            return;
+        }
+
+        ScoreSurface.Rebuild();
+        UpdateActionStates();
+        SaveLibraryQuietly();
+        SetStatus($"已将全曲 {updated} 处和弦指法重置为推荐 CAGED 把位。");
+    }
+
     private void ClearAllChords_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;
