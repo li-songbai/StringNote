@@ -146,12 +146,14 @@ internal sealed class WinAudioDeckBackend : IDisposable
         if (!_mediaReady)
             return; // Will auto-start inside OnWmpMediaOpened or SwitchToMciFallback!
 
+        var nearEnd = _durationSec > 0.5 && PositionSeconds >= _durationSec - 0.35;
         if (_usingMci)
         {
-            var err = MciExec($"play {_mciAlias}");
+            var err = nearEnd ? MciExec($"play {_mciAlias} from 0") : MciExec($"play {_mciAlias}");
             if (err != 0)
             {
                 _isPlaying = false;
+                _wantPlay = false;
                 MediaError?.Invoke($"音频播放启动失败（MCI 错误码 {err}），请确认文件未损坏且非平台加密缓存。");
                 return;
             }
@@ -161,6 +163,8 @@ internal sealed class WinAudioDeckBackend : IDisposable
         {
             try
             {
+                if (nearEnd)
+                    _wmp.Position = TimeSpan.Zero;
                 _wmp.Volume = _volume;
                 _wmp.SpeedRatio = _speedRatio;
                 _wmp.Play();
@@ -231,11 +235,10 @@ internal sealed class WinAudioDeckBackend : IDisposable
 
             if (_isPlaying && MciQuery($"status {_mciAlias} mode", out var mode))
             {
-                if (mode.Equals("stopped", StringComparison.OrdinalIgnoreCase) &&
-                    _durationSec > 0 &&
-                    PositionSeconds >= _durationSec - 0.35)
+                if (mode.Equals("stopped", StringComparison.OrdinalIgnoreCase))
                 {
                     _isPlaying = false;
+                    _wantPlay = false;
                     MediaEnded?.Invoke();
                 }
             }
@@ -303,6 +306,7 @@ internal sealed class WinAudioDeckBackend : IDisposable
     {
         if (_disposed || _usingMci) return;
         _isPlaying = false;
+        _wantPlay = false;
         MediaEnded?.Invoke();
     }
 
@@ -332,6 +336,7 @@ internal sealed class WinAudioDeckBackend : IDisposable
             _usingMci = false;
             _mediaReady = false;
             _isPlaying = false;
+            _wantPlay = false;
             var ext = System.IO.Path.GetExtension(_currentPath);
             MediaError?.Invoke($"无法解码该音频文件（{ext}，原因：{reason} / MCI={err}）。请确认文件是标准 MP3/WAV/M4A，而非网易云 .ncm 或 QQ 音乐加密缓存改后缀的文件！");
             return;

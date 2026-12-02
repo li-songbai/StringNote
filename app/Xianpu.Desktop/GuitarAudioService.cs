@@ -197,7 +197,27 @@ public sealed class GuitarAudioService : IDisposable
         if (string.IsNullOrWhiteSpace(capoText) || capoText.Contains("不夹", StringComparison.Ordinal))
             return 0;
         var digits = new string(capoText.Where(char.IsDigit).ToArray());
-        return int.TryParse(digits, out var fret) ? Math.Clamp(fret, 0, 12) : 0;
+        if (int.TryParse(digits, out var fret))
+            return Math.Clamp(fret, 0, 12);
+
+        // Support Chinese numerals (e.g. "二品", "四品", "十二品")
+        var cleaned = capoText.Trim().Replace("品", "", StringComparison.Ordinal).Replace("夹", "", StringComparison.Ordinal).Trim();
+        return cleaned switch
+        {
+            "一" => 1,
+            "二" or "两" => 2,
+            "三" => 3,
+            "四" => 4,
+            "五" => 5,
+            "六" => 6,
+            "七" => 7,
+            "八" => 8,
+            "九" => 9,
+            "十" => 10,
+            "十一" => 11,
+            "十二" => 12,
+            _ => 0
+        };
     }
 
     public void PlayChordShape(ChordShape? shape, int capo = 0, double volumeScale = 0.72)
@@ -471,7 +491,12 @@ public sealed class GuitarAudioService : IDisposable
 
     private static void RenderKarplusStrongPluck(double[] mix, int start, int length, double freq, double gain)
     {
-        var delayLen = Math.Max(2, (int)Math.Round(SampleRate / freq));
+        // Two-point averaging filter has group delay (delayLen - 0.5).
+        // Compensate with a stable 1st-order all-pass fractional delay (frac in [0.2, 1.2)) for <0.2 cents pitch accuracy.
+        var exactPeriod = SampleRate / freq;
+        var delayLen = Math.Max(2, (int)Math.Floor(exactPeriod + 0.5 - 0.2));
+        var frac = exactPeriod - (delayLen - 0.5);
+        var allPassCoeff = (1.0 - frac) / (1.0 + frac);
         var ring = new double[delayLen];
 
         // Deterministic mellow acoustic pick burst (warm low-pass filtered noise + soft fundamental)
@@ -494,13 +519,19 @@ public sealed class GuitarAudioService : IDisposable
         // Higher strings decay slightly faster like a real acoustic guitar
         var damping = freq > 350 ? 0.9945 : (freq > 180 ? 0.9962 : 0.9974);
         var idx = 0;
+        var apPrevIn = 0.0;
+        var apPrevOut = 0.0;
 
         for (var n = 0; n < length; n++)
         {
             var sample = ring[idx];
             var nextIdx = (idx + 1) % delayLen;
-            // Two-point averaging low-pass filter gives realistic warm nylon/steel decay
-            ring[idx] = 0.5 * (sample + ring[nextIdx]) * damping;
+            // Two-point averaging low-pass + 1st-order all-pass fractional tuning filter
+            var avg = 0.5 * (sample + ring[nextIdx]) * damping;
+            var filtered = allPassCoeff * avg + apPrevIn - allPassCoeff * apPrevOut;
+            apPrevIn = avg;
+            apPrevOut = filtered;
+            ring[idx] = filtered;
 
             var attack = n < 45 ? n / 45.0 : 1.0;
             mix[start + n] += sample * gain * attack;

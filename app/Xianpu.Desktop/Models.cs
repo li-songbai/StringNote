@@ -118,12 +118,12 @@ public sealed class SongModel : INotifyPropertyChanged
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Title { get => _title; set => Set(ref _title, value); }
-    public string Artist { get => _artist; set { if (Set(ref _artist, value)) OnPropertyChanged(nameof(ListSummary)); } }
+    public string Artist { get => _artist; set { if (Set(ref _artist, value)) { OnPropertyChanged(nameof(ListSummary)); OnPropertyChanged(nameof(ListMetaSubtitle)); } } }
     public string OriginalKey { get => _originalKey; set => Set(ref _originalKey, value); }
-    public string SelectedKey { get => _selectedKey; set { if (Set(ref _selectedKey, value)) OnPropertyChanged(nameof(ListSummary)); } }
-    public string Capo { get => _capo; set { if (Set(ref _capo, value)) OnPropertyChanged(nameof(ListSummary)); } }
+    public string SelectedKey { get => _selectedKey; set { if (Set(ref _selectedKey, value)) { OnPropertyChanged(nameof(ListSummary)); OnPropertyChanged(nameof(KeyCapoBadge)); } } }
+    public string Capo { get => _capo; set { if (Set(ref _capo, value)) { OnPropertyChanged(nameof(ListSummary)); OnPropertyChanged(nameof(KeyCapoBadge)); } } }
     public int Bpm { get => _bpm; set => Set(ref _bpm, value); }
-    public string Category { get => _category; set { if (Set(ref _category, value)) OnPropertyChanged(nameof(ListSummary)); } }
+    public string Category { get => _category; set { if (Set(ref _category, value)) { OnPropertyChanged(nameof(ListSummary)); OnPropertyChanged(nameof(ListMetaSubtitle)); } } }
     public bool Favorite { get => _favorite; set => Set(ref _favorite, value); }
     public string ChordDisplayMode { get => _chordDisplayMode; set => Set(ref _chordDisplayMode, value); }
     public int ColumnMode { get => _columnMode; set => Set(ref _columnMode, value); }
@@ -133,6 +133,16 @@ public sealed class SongModel : INotifyPropertyChanged
     public ObservableCollection<LyricLine> Lines { get; set; } = [];
     public ObservableCollection<TabSection> TabSections { get; set; } = [];
     public string ListSummary => string.Join(" · ", new[] { Artist, Category, SelectedKey, Capo }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    public string ListMetaSubtitle => string.Join(" · ", new[] { Artist, Category }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    public string KeyCapoBadge
+    {
+        get
+        {
+            var key = string.IsNullOrWhiteSpace(SelectedKey) ? "C" : SelectedKey.Trim();
+            var capo = string.IsNullOrWhiteSpace(Capo) ? "" : Capo.Trim().Replace(" ", "");
+            return string.IsNullOrEmpty(capo) ? key : $"{key} · {capo}";
+        }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

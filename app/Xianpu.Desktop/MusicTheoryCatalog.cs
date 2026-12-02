@@ -526,11 +526,11 @@ public static class MusicTheoryCatalog
             if (!ChordVoicingEngine.TryParseChord(smoothB[i + 1], out var next)) continue;
             if (curr.HasSlashBass) continue;
 
-            // If curr -> next jumps by 4–5 semitones, invert curr on its 3rd or 5th closer to next bass
-            var third = curr.AllPitches.FirstOrDefault(p => ((p - curr.RootPitch + 12) % 12) is 3 or 4);
-            if (third != curr.RootPitch && CircularDist(third, next.BassPitch) is 1 or 2 && CircularDist(curr.BassPitch, next.BassPitch) > 2)
+            // If curr -> next jumps by 4–5 semitones, invert curr on its 3rd closer to next bass
+            int? third = curr.ThirdInterval is 3 or 4 ? (curr.RootPitch + curr.ThirdInterval.Value) % 12 : null;
+            if (third is { } tPc && tPc != curr.RootPitch && CircularDist(tPc, next.BassPitch) is 1 or 2 && CircularDist(curr.BassPitch, next.BassPitch) > 2)
             {
-                smoothB[i] = $"{curr.DisplayName}/{NoteName(third, preferFlats)}";
+                smoothB[i] = $"{curr.DisplayName}/{NoteName(tPc, preferFlats)}";
                 changedB++;
                 break;
             }
@@ -570,11 +570,15 @@ public static class MusicTheoryCatalog
             {
                 if (matchedDiatonic is not null)
                 {
-                    if (matchedDiatonic.DegreeNumber == 5)
-                        return addNinthStyle ? $"{matchedDiatonic.RootName}6" : $"{matchedDiatonic.RootName}7";
+                    if (matchedDiatonic.DegreeNumber == 5 || (isMinor && matchedDiatonic.DegreeNumber == 7))
+                        return addNinthStyle ? $"{matchedDiatonic.RootName}9" : $"{matchedDiatonic.RootName}7";
                     if (matchedDiatonic.DegreeNumber is 1 or 4)
                         return addNinthStyle ? $"{matchedDiatonic.RootName}add9" : $"{matchedDiatonic.RootName}maj7";
                 }
+                // Secondary dominants in major keys (II / III / VI major triads) take dominant 7th rather than maj7
+                var semi = ((parsed.RootPitch - tonicPitch) % 12 + 12) % 12;
+                if (!isMinor && semi is 2 or 4 or 9)
+                    return addNinthStyle ? $"{raw}9" : $"{raw}7";
                 return addNinthStyle ? $"{raw}add9" : $"{raw}maj7";
             }
             if (parsed.CanonicalQuality == "m")
@@ -1317,6 +1321,50 @@ public static class MusicTheoryCatalog
             extraIndex++;
         }
 
+        // Promote user custom voicing or primary curated shape to index 0 while retaining CAGED badge if frets match
+        var primary = ChordCatalog.ByName(normalized);
+        if (primary is not null)
+        {
+            var primaryFp = string.Join(",", primary.Frets.Select(f => f?.ToString() ?? "x"));
+            var matchIdx = results.FindIndex(r =>
+                string.Equals(string.Join(",", r.Shape.Frets.Select(f => f?.ToString() ?? "x")), primaryFp, StringComparison.Ordinal));
+            if (matchIdx > 0)
+            {
+                var matched = results[matchIdx];
+                if (string.Equals(primary.Type, "custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = matched with
+                    {
+                        Shape = primary,
+                        BadgeText = string.IsNullOrWhiteSpace(matched.CagedLetter) ? "自定义" : $"{matched.CagedLetter}形 · 自定义"
+                    };
+                }
+                results.RemoveAt(matchIdx);
+                results.Insert(0, matched);
+            }
+            else if (matchIdx == 0 && string.Equals(primary.Type, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                var first = results[0];
+                results[0] = first with
+                {
+                    Shape = primary,
+                    BadgeText = string.IsNullOrWhiteSpace(first.CagedLetter) ? "自定义" : $"{first.CagedLetter}形 · 自定义"
+                };
+            }
+            else if (matchIdx < 0)
+            {
+                var isCustom = string.Equals(primary.Type, "custom", StringComparison.OrdinalIgnoreCase);
+                results.Insert(0, new CagedChordVoicing(
+                    primary,
+                    CagedLetter: null,
+                    BadgeText: isCustom ? "自定义" : (!string.IsNullOrWhiteSpace(primary.Label) ? primary.Label : "常用指法"),
+                    PositionHint: FormatPositionHint(primary.Frets),
+                    ColorHex: "#2F6B48"));
+                if (results.Count > 8)
+                    results.RemoveAt(results.Count - 1);
+            }
+        }
+
         return results;
     }
 
@@ -1385,8 +1433,8 @@ public static class MusicTheoryCatalog
                             barre = d > 0 ? new(d, 1, 5) : null;
                             break;
                         case "G":
-                            frets = [d + 3, d + 1, d, d, null, d + 3];
-                            fingers = d == 0 ? [3, 1, 0, 0, 0, 4] : [3, 2, 1, 1, 0, 4];
+                            frets = [d + 3, d + 1, d, d, null, null];
+                            fingers = d == 0 ? [3, 1, 0, 0, 0, 0] : [4, 2, 1, 1, 0, 0];
                             barre = d > 0 ? new(d, 2, 3) : null;
                             break;
                         case "E":
@@ -1415,7 +1463,7 @@ public static class MusicTheoryCatalog
                             break;
                         case "G":
                             frets = d == 0 ? [3, 2, 0, 0, 0, 1] : [d + 3, null, d + 3, d + 4, d + 3, null];
-                            fingers = d == 0 ? [3, 2, 0, 0, 0, 1] : [2, 0, 3, 4, 1, 0];
+                            fingers = d == 0 ? [3, 2, 0, 0, 0, 1] : [1, 0, 2, 4, 3, 0];
                             break;
                         case "E":
                             frets = [d, d + 2, d, d + 1, d, d];
@@ -1624,15 +1672,15 @@ public static class MusicTheoryCatalog
         string setLabel)
     {
         var rPc = parsed.RootPitch;
-        var thirdOffset = parsed.AllPitches.Contains((rPc + 3) % 12) ? 3
-            : parsed.AllPitches.Contains((rPc + 4) % 12) ? 4
-            : parsed.AllPitches.Contains((rPc + 2) % 12) ? 2
-            : parsed.AllPitches.Contains((rPc + 5) % 12) ? 5 : 4;
-        var fifthOffset = parsed.AllPitches.Contains((rPc + 6) % 12) ? 6
-            : parsed.AllPitches.Contains((rPc + 8) % 12) ? 8 : 7;
+        if (parsed.IsPowerChord || parsed.ThirdInterval is null)
+            return [];
+        var thirdOffset = parsed.ThirdInterval.Value;
+        var fifthOffset = parsed.FifthInterval ?? 7;
 
         var tPc = (rPc + thirdOffset) % 12;
         var fPc = (rPc + fifthOffset) % 12;
+        var maxRelFret = Math.Max(4, Math.Min(15, FretboardCanvas.TotalFrets - capo));
+        var maxLowFret = Math.Min(13, maxRelFret);
 
         (string Badge, string Sub, string Hex, int[] Order)[] inversions =
         [
@@ -1646,17 +1694,17 @@ public static class MusicTheoryCatalog
 
         foreach (var (badge, sub, hex, pcs) in inversions)
         {
-            for (var f0 = 0; f0 <= 13; f0++)
+            for (var f0 = 0; f0 <= maxLowFret; f0++)
             {
                 var m0 = tuning.OpenMidi[sLow] + capo + f0;
                 if (((m0 % 12) + 12) % 12 != pcs[0]) continue;
 
-                for (var f1 = 0; f1 <= 15; f1++)
+                for (var f1 = 0; f1 <= maxRelFret; f1++)
                 {
                     var m1 = tuning.OpenMidi[sMid] + capo + f1;
                     if (m1 <= m0 || m1 - m0 > 6 || ((m1 % 12) + 12) % 12 != pcs[1]) continue;
 
-                    for (var f2 = 0; f2 <= 15; f2++)
+                    for (var f2 = 0; f2 <= maxRelFret; f2++)
                     {
                         var m2 = tuning.OpenMidi[sHigh] + capo + f2;
                         if (m2 <= m1 || m2 - m1 > 6 || ((m2 % 12) + 12) % 12 != pcs[2]) continue;
@@ -1695,15 +1743,23 @@ public static class MusicTheoryCatalog
         int capo)
     {
         var rPc = parsed.RootPitch;
-        var guide3 = parsed.AllPitches.Contains((rPc + 3) % 12) ? (rPc + 3) % 12
-            : parsed.AllPitches.Contains((rPc + 4) % 12) ? (rPc + 4) % 12
-            : parsed.AllPitches.Contains((rPc + 5) % 12) ? (rPc + 5) % 12
-            : (rPc + 2) % 12;
+        if (parsed.IsPowerChord || parsed.ThirdInterval is null)
+            return [];
+        var thirdIv = parsed.ThirdInterval.Value;
+        var guide3 = (rPc + thirdIv) % 12;
+        var g3Label = thirdIv switch
+        {
+            3 => "b3",
+            4 => "3",
+            5 => "4",
+            2 => "2",
+            _ => "3"
+        };
 
         var guide7 = parsed.AllPitches.Contains((rPc + 10) % 12) ? (rPc + 10) % 12
             : parsed.AllPitches.Contains((rPc + 11) % 12) ? (rPc + 11) % 12
             : parsed.AllPitches.Contains((rPc + 9) % 12) ? (rPc + 9) % 12
-            : (rPc + 7) % 12;
+            : (rPc + (parsed.FifthInterval ?? 7)) % 12;
 
         var g7Label = ((guide7 - rPc + 12) % 12) switch
         {
@@ -1713,6 +1769,7 @@ public static class MusicTheoryCatalog
             _ => "5"
         };
 
+        var maxRelFret = Math.Max(4, Math.Min(14, FretboardCanvas.TotalFrets - capo));
         (int sRoot, int sA, int sB, string SetName)[] sets =
         [
             (0, 2, 3, "6弦根音壳和弦"),
@@ -1726,23 +1783,23 @@ public static class MusicTheoryCatalog
         {
             (string Tag, string Hex, int pA, int pB)[] orders =
             [
-                ($"R-3-{g7Label}", "#2563EB", guide3, guide7),
-                ($"R-{g7Label}-3", "#0891B2", guide7, guide3)
+                ($"R-{g3Label}-{g7Label}", "#2563EB", guide3, guide7),
+                ($"R-{g7Label}-{g3Label}", "#0891B2", guide7, guide3)
             ];
 
             foreach (var (tag, hex, pA, pB) in orders)
             {
-                for (var fR = 0; fR <= 12; fR++)
+                for (var fR = 0; fR <= Math.Min(12, maxRelFret); fR++)
                 {
                     var mR = tuning.OpenMidi[sR] + capo + fR;
                     if (((mR % 12) + 12) % 12 != rPc) continue;
 
-                    for (var fA = 0; fA <= 13; fA++)
+                    for (var fA = 0; fA <= Math.Min(13, maxRelFret); fA++)
                     {
                         var mA = tuning.OpenMidi[sA] + capo + fA;
                         if (mA <= mR || ((mA % 12) + 12) % 12 != pA) continue;
 
-                        for (var fB = 0; fB <= 14; fB++)
+                        for (var fB = 0; fB <= maxRelFret; fB++)
                         {
                             var mB = tuning.OpenMidi[sB] + capo + fB;
                             if (mB <= mA || ((mB % 12) + 12) % 12 != pB) continue;

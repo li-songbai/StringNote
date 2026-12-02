@@ -648,6 +648,10 @@ internal static class AppDialogs
         pressedTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.82, "Chrome"));
         template.Triggers.Add(pressedTrigger);
 
+        var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+        disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.42, "Chrome"));
+        template.Triggers.Add(disabledTrigger);
+
         return template;
     }
 }

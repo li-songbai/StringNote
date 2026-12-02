@@ -186,11 +186,13 @@ public sealed class LibraryStore
             try
             {
                 if (File.Exists(stagingDb)) File.Delete(stagingDb);
+                CleanupSqliteSidecars(stagingDb);
                 if (File.Exists(finalStaging)) File.Delete(finalStaging);
 
                 SqliteLibraryRepository.SaveFullLibrary(stagingDb, legacy);
                 // Flatten WAL into a single self-contained SQLite file before atomic rename
                 SqliteLibraryRepository.CreateOnlineBackup(stagingDb, finalStaging);
+                CleanupSqliteSidecars(LibraryPath);
                 File.Move(finalStaging, LibraryPath, overwrite: true);
             }
             catch
@@ -221,7 +223,7 @@ public sealed class LibraryStore
 
         if (SqliteLibraryRepository.IsSqliteFile(filePath))
         {
-            var dbLib = SqliteLibraryRepository.LoadLibrary(filePath);
+            var dbLib = SqliteLibraryRepository.LoadLibrary(filePath, readOnly: true);
             NormalizeLoadedLibrary(dbLib, applyCustomChords: false);
             return dbLib;
         }
@@ -405,7 +407,7 @@ public sealed class LibraryStore
         {
             File.Move(targetPath, dest, overwrite: true);
             if (isDb)
-                CleanupSqliteSidecars(targetPath);
+                MoveSqliteSidecars(targetPath, dest);
             return dest;
         }
         catch
@@ -413,15 +415,48 @@ public sealed class LibraryStore
             try
             {
                 File.Copy(targetPath, dest, overwrite: true);
-                try { File.Delete(targetPath); } catch { }
                 if (isDb)
-                    CleanupSqliteSidecars(targetPath);
+                    CopyThenCleanSqliteSidecars(targetPath, dest);
+                try { File.Delete(targetPath); } catch { }
                 return dest;
             }
             catch
             {
                 return null;
             }
+        }
+    }
+
+    private static void MoveSqliteSidecars(string srcDbPath, string dstDbPath)
+    {
+        foreach (var suffix in new[] { "-wal", "-shm" })
+        {
+            var src = srcDbPath + suffix;
+            var dst = dstDbPath + suffix;
+            try
+            {
+                if (File.Exists(src))
+                    File.Move(src, dst, overwrite: true);
+            }
+            catch { }
+        }
+    }
+
+    private static void CopyThenCleanSqliteSidecars(string srcDbPath, string dstDbPath)
+    {
+        foreach (var suffix in new[] { "-wal", "-shm" })
+        {
+            var src = srcDbPath + suffix;
+            var dst = dstDbPath + suffix;
+            try
+            {
+                if (File.Exists(src))
+                {
+                    File.Copy(src, dst, overwrite: true);
+                    try { File.Delete(src); } catch { }
+                }
+            }
+            catch { }
         }
     }
 
@@ -533,6 +568,9 @@ public sealed class LibraryStore
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex UntaggedRollingDbRegex =
+        new(@"^stringnote-\d{8}-\d{6}\.db$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private void PruneRollingBackups()
     {
         try
@@ -541,15 +579,31 @@ public sealed class LibraryStore
                 return;
 
             var dirInfo = new DirectoryInfo(BackupsDirectory);
-            var files = dirInfo.GetFiles("stringnote-*.db")
+            var allDb = dirInfo.GetFiles("stringnote-*.db");
+
+            // 1. Prune untagged periodic rolling backups strictly to MaxRollingBackups
+            var rollingFiles = allDb
+                .Where(f => UntaggedRollingDbRegex.IsMatch(f.Name))
                 .Concat(dirInfo.GetFiles("library-*.json").Where(f => !f.Name.StartsWith("library-pre-sqlite-", StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToList();
 
             var keep = MaxRollingBackups;
-            for (var i = keep; i < files.Count; i++)
+            for (var i = keep; i < rollingFiles.Count; i++)
             {
-                try { files[i].Delete(); } catch { }
+                try { rollingFiles[i].Delete(); } catch { }
+            }
+
+            // 2. Keep tagged manual/safety snapshots (before-restore, before-overwrite, manual) in a separate pool (15)
+            var safetyFiles = allDb
+                .Where(f => !UntaggedRollingDbRegex.IsMatch(f.Name))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ToList();
+
+            const int maxSafetySnapshots = 15;
+            for (var i = maxSafetySnapshots; i < safetyFiles.Count; i++)
+            {
+                try { safetyFiles[i].Delete(); } catch { }
             }
         }
         catch
@@ -608,9 +662,24 @@ public sealed class LibraryStore
 
     public static void NormalizeSong(SongModel song)
     {
+        song.Id = string.IsNullOrWhiteSpace(song.Id) ? Guid.NewGuid().ToString("N") : song.Id.Trim();
+        song.Title = string.IsNullOrWhiteSpace(song.Title) ? "未命名歌曲" : song.Title.Trim();
         song.Artist = (song.Artist ?? "").Trim();
+        song.OriginalKey = string.IsNullOrWhiteSpace(song.OriginalKey) ? "C" : song.OriginalKey.Trim();
+        song.SelectedKey = string.IsNullOrWhiteSpace(song.SelectedKey) ? "C" : song.SelectedKey.Trim();
+        song.Capo = (song.Capo ?? "").Trim();
+        song.Category = (song.Category ?? "").Trim();
+        song.ChordDisplayMode = song.ChordDisplayMode is "name" or "diagram" or "first-diagram" or "degree"
+            ? song.ChordDisplayMode
+            : "name";
+        song.ColumnMode = Math.Clamp(song.ColumnMode, 0, 2);
         song.Bpm = song.Bpm <= 0 ? 0 : Math.Clamp(song.Bpm, 30, 240);
         song.Lines ??= [];
+        for (var i = song.Lines.Count - 1; i >= 0; i--)
+        {
+            if (song.Lines[i] is null)
+                song.Lines.RemoveAt(i);
+        }
         foreach (var line in song.Lines)
         {
             line.Text ??= "";
@@ -618,6 +687,7 @@ public sealed class LibraryStore
             line.RepeatCount = Math.Clamp(line.RepeatCount <= 0 ? 1 : line.RepeatCount, 1, 16);
             line.AltLyrics ??= [];
             line.Chords ??= [];
+            line.Chords.RemoveAll(c => c is null);
 
             if (line.IsReferenceLine)
             {
@@ -644,9 +714,16 @@ public sealed class LibraryStore
                 if (string.IsNullOrWhiteSpace(chord.ShapeId))
                     chord.ShapeId = ChordCatalog.ByName(chord.Name)?.Id ?? "";
             }
+            if (line.Chords.Count > 1)
+                line.Chords = line.Chords.OrderBy(c => c.Position).ThenBy(c => c.BeforeChar ? 0 : 1).ToList();
         }
 
         song.TabSections ??= [];
+        for (var i = song.TabSections.Count - 1; i >= 0; i--)
+        {
+            if (song.TabSections[i] is null)
+                song.TabSections.RemoveAt(i);
+        }
         foreach (var section in song.TabSections)
         {
             section.Id = string.IsNullOrWhiteSpace(section.Id) ? Guid.NewGuid().ToString("N") : section.Id;

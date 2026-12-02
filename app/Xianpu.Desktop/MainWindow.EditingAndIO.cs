@@ -112,7 +112,7 @@ public partial class MainWindow
         CommitFields();
         ChordTranspose.TransposeSongInPlace(_selectedSong, semitones, updateSelectedKey: true);
         _initializing = true;
-        SelectedKeyBox.Text = _selectedSong.SelectedKey;
+        SyncKeyAndCapoBoxesFromSong(_selectedSong);
         _initializing = false;
         RefreshQuickChordBar();
         ScoreSurface.Rebuild();
@@ -151,8 +151,8 @@ public partial class MainWindow
         var fromBox = new ComboBox
         {
             ItemsSource = KeyNames,
-            IsEditable = true,
-            Text = string.IsNullOrWhiteSpace(song.SelectedKey) ? "C" : song.SelectedKey
+            IsEditable = false,
+            SelectedItem = ResolveKeyOption(string.IsNullOrWhiteSpace(song.SelectedKey) ? "C" : song.SelectedKey)
         };
         row1.Children.Add(fromBox);
         Grid.SetRow(row1, 0);
@@ -169,8 +169,8 @@ public partial class MainWindow
         var toBox = new ComboBox
         {
             ItemsSource = KeyNames,
-            IsEditable = true,
-            Text = string.IsNullOrWhiteSpace(song.SelectedKey) ? "G" : song.SelectedKey
+            IsEditable = false,
+            SelectedItem = ResolveKeyOption(string.IsNullOrWhiteSpace(song.SelectedKey) ? "G" : song.SelectedKey)
         };
         row2.Children.Add(toBox);
         Grid.SetRow(row2, 1);
@@ -194,8 +194,8 @@ public partial class MainWindow
         root.Children.Add(buttons);
 
         if (dialog.ShowDialog() != true) return;
-        var fromKey = fromBox.Text.Trim();
-        var toKey = toBox.Text.Trim();
+        var fromKey = (fromBox.SelectedItem as string ?? fromBox.Text).Trim();
+        var toKey = (toBox.SelectedItem as string ?? toBox.Text).Trim();
         if (!ChordTranspose.TransposeSongKeys(song, fromKey, toKey))
         {
             AppDialogs.ShowInfo(this, "移调提示", "请输入有效的调名（例如 C → G 或 Am → Em）。");
@@ -203,7 +203,7 @@ public partial class MainWindow
         }
 
         _initializing = true;
-        SelectedKeyBox.Text = song.SelectedKey;
+        SyncKeyAndCapoBoxesFromSong(song);
         _initializing = false;
         RefreshQuickChordBar();
         ScoreSurface.Rebuild();
@@ -231,14 +231,11 @@ public partial class MainWindow
                 _ = parsedPrev;
             }
 
-            RecordUndoSnapshotIfChanged();
             ChordTranspose.TransposeSongKeys(song, prevSheetKey, result.TargetKey);
             song.Capo = result.CapoText ?? "";
 
             _initializing = true;
-            OriginalKeyBox.Text = song.OriginalKey;
-            SelectedKeyBox.Text = song.SelectedKey;
-            CapoBox.Text = string.IsNullOrWhiteSpace(song.Capo) ? "不夹" : song.Capo;
+            SyncKeyAndCapoBoxesFromSong(song);
             _initializing = false;
 
             RefreshQuickChordBar();
@@ -480,8 +477,18 @@ public partial class MainWindow
             }
             else
             {
-                var foundIdx = oldLines.FindIndex(x => x.Text == text);
-                if (foundIdx >= 0 && !usedOldIndices.Contains(foundIdx))
+                // Skip already-used indices so repeated chorus lines preserve their own chords & AltLyrics
+                var foundIdx = -1;
+                for (var j = 0; j < oldLines.Count; j++)
+                {
+                    if (!usedOldIndices.Contains(j) && oldLines[j].Text == text)
+                    {
+                        foundIdx = j;
+                        break;
+                    }
+                }
+
+                if (foundIdx >= 0)
                 {
                     matched = oldLines[foundIdx];
                     usedOldIndices.Add(foundIdx);
@@ -489,9 +496,7 @@ public partial class MainWindow
                 else if (i < oldLines.Count && !usedOldIndices.Contains(i) && oldLines.Count == incomingLines.Count)
                 {
                     matched = oldLines[i];
-                    matched.Text = text;
-                    foreach (var c in matched.Chords)
-                        c.Position = Math.Clamp(c.Position, 0, text.Length);
+                    LyricLineEditHelper.ApplyMainLyricEdit(matched, text);
                     usedOldIndices.Add(i);
                 }
             }
@@ -511,6 +516,7 @@ public partial class MainWindow
         song.Lines.Clear();
         foreach (var line in result)
             song.Lines.Add(line);
+        PartAnalyzer.RemapTabSections(song, oldLines, song.Lines);
         LibraryStore.NormalizeSong(song);
     }
 
@@ -539,6 +545,7 @@ public partial class MainWindow
             .Where(x => x.Length > 0)
             .ToList();
 
+        var oldLinesSnapshot = _selectedSong.Lines.ToList();
         if (newLines.Count == 0)
         {
             var carryPartTitle = oldLine.PartTitle;
@@ -554,14 +561,12 @@ public partial class MainWindow
         }
         else
         {
-            oldLine.Text = newLines[0];
-            foreach (var chord in oldLine.Chords)
-                chord.Position = Math.Clamp(chord.Position, 0, oldLine.Text.Length);
-
+            LyricLineEditHelper.ApplyMainLyricEdit(oldLine, newLines[0]);
             for (var i = 1; i < newLines.Count; i++)
                 _selectedSong.Lines.Insert(index + i, new LyricLine { Text = newLines[i] });
         }
 
+        PartAnalyzer.RemapTabSections(_selectedSong, oldLinesSnapshot, _selectedSong.Lines);
         LibraryStore.NormalizeSong(_selectedSong);
         ScoreSurface.SetSong(_selectedSong);
         UpdateViewportScale();
@@ -824,6 +829,72 @@ public partial class MainWindow
         SetStatus($"已删除六线谱段落「{section.Title}」。");
     }
 
+    private CancellationTokenSource? _lineAuditionCts;
+
+    private void StopLineProgressionAudition()
+    {
+        if (_lineAuditionCts is null) return;
+        try { _lineAuditionCts.Cancel(); } catch { }
+        _lineAuditionCts.Dispose();
+        _lineAuditionCts = null;
+    }
+
+    private async void AuditionLineProgression(int lineIndex)
+    {
+        if (_selectedSong is null || lineIndex < 0 || lineIndex >= _selectedSong.Lines.Count)
+            return;
+
+        var line = _selectedSong.Lines[lineIndex];
+        var ordered = line.Chords
+            .Select((c, idx) => (Chord: c, Index: idx))
+            .OrderBy(x => x.Chord.Position)
+            .ThenBy(x => x.Chord.BeforeChar ? 0 : 1)
+            .ToList();
+
+        if (ordered.Count == 0)
+            return;
+
+        StopLineProgressionAudition();
+        var cts = new CancellationTokenSource();
+        _lineAuditionCts = cts;
+        var token = cts.Token;
+
+        var bpm = _selectedSong.Bpm > 0 ? _selectedSong.Bpm : 85;
+        var stepMs = Math.Clamp((int)Math.Round(120000.0 / bpm), 650, 1500);
+        var summary = string.Join(" → ", ordered.Select(x => x.Chord.Name));
+        SetStatus($"正在试听本句和弦进行：{summary}");
+
+        try
+        {
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                if (token.IsCancellationRequested) break;
+                var (chord, chordIdx) = ordered[i];
+                var shape = ChordCatalog.ByShapeId(chord.ShapeId) ?? ChordCatalog.ByName(chord.Name);
+                if (shape is not null)
+                {
+                    ScoreSurface.HighlightPlayingChord(lineIndex, chordIdx);
+                    AuditionChordShape(shape);
+                }
+
+                if (i + 1 < ordered.Count)
+                    await Task.Delay(stepMs, token);
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Cancelled by a newer audition or song switch
+        }
+        finally
+        {
+            if (ReferenceEquals(_lineAuditionCts, cts))
+            {
+                _lineAuditionCts = null;
+                cts.Dispose();
+            }
+        }
+    }
+
     private void AuditionChordShape(ChordShape? shape)
     {
         if (shape is null) return;
@@ -929,44 +1000,96 @@ public partial class MainWindow
             _selectedSong.Title = TitleBox.Text;
     }
 
+    private void ArtistPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ArtistBox is null) return;
+        if (e.OriginalSource is DependencyObject src && IsInsideElement(src, ArtistBox))
+            return;
+        ArtistBox.Focus();
+        ArtistBox.CaretIndex = ArtistBox.Text.Length;
+        e.Handled = true;
+    }
+
+    private void BpmPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (BpmBox is null) return;
+        if (e.OriginalSource is DependencyObject src && IsInsideElement(src, BpmBox))
+            return;
+        BpmBox.Focus();
+        BpmBox.SelectAll();
+        e.Handled = true;
+    }
+
+    private void OriginalKeyPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (OriginalKeyBox is null) return;
+        if (e.OriginalSource is DependencyObject src && IsInsideElement(src, OriginalKeyBox))
+            return;
+        OriginalKeyBox.Focus();
+        OriginalKeyBox.IsDropDownOpen = !OriginalKeyBox.IsDropDownOpen;
+        e.Handled = true;
+    }
+
+    private void SelectedKeyLabel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (SelectedKeyBox is null) return;
+        SelectedKeyBox.Focus();
+        SelectedKeyBox.IsDropDownOpen = !SelectedKeyBox.IsDropDownOpen;
+        e.Handled = true;
+    }
+
     private void OriginalKeyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || _selectedSong is null) return;
         if (OriginalKeyBox.SelectedItem is string val)
-            _selectedSong.OriginalKey = val.Trim();
-    }
-
-    private void OriginalKeyBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_initializing || _selectedSong is null) return;
-        _selectedSong.OriginalKey = OriginalKeyBox.Text.Trim();
+        {
+            var next = val.Trim();
+            if (!string.Equals(_selectedSong.OriginalKey, next, StringComparison.Ordinal))
+            {
+                _selectedSong.OriginalKey = next;
+                SaveLibraryQuietly();
+            }
+        }
     }
 
     private void SelectedKeyBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || _selectedSong is null) return;
         if (SelectedKeyBox.SelectedItem is string val)
-            _selectedSong.SelectedKey = val.Trim();
+        {
+            var next = val.Trim();
+            if (!string.Equals(_selectedSong.SelectedKey, next, StringComparison.Ordinal))
+            {
+                _selectedSong.SelectedKey = next;
+                SaveLibraryQuietly();
+            }
+        }
     }
 
-    private void SelectedKeyBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void CapoPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_initializing || _selectedSong is null) return;
-        _selectedSong.SelectedKey = SelectedKeyBox.Text.Trim();
+        if (CapoBox is null) return;
+        // Clicking the label/padding outside the ComboBox itself opens the dropdown directly
+        if (e.OriginalSource is DependencyObject src && IsInsideElement(src, CapoBox))
+            return;
+        CapoBox.Focus();
+        CapoBox.IsDropDownOpen = !CapoBox.IsDropDownOpen;
+        e.Handled = true;
     }
 
     private void CapoBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || _selectedSong is null) return;
         if (CapoBox.SelectedItem is string val)
-            _selectedSong.Capo = val == "不夹" ? "" : val.Trim();
-    }
-
-    private void CapoBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_initializing || _selectedSong is null) return;
-        var text = CapoBox.Text.Trim();
-        _selectedSong.Capo = text == "不夹" ? "" : text;
+        {
+            var nextCapo = val == "不夹" ? "" : val.Trim();
+            if (!string.Equals(_selectedSong.Capo, nextCapo, StringComparison.Ordinal))
+            {
+                _selectedSong.Capo = nextCapo;
+                SaveLibraryQuietly();
+                SetStatus(string.IsNullOrEmpty(nextCapo) ? "已取消变调夹（标准原把位）。" : $"已设置变调夹：{nextCapo}（和弦试听已同步移高）。");
+            }
+        }
     }
 
     private void InlineSheetHeader_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1011,9 +1134,11 @@ public partial class MainWindow
         _selectedSong.Title = TitleBox.Text.Trim();
         if (ArtistBox is not null)
             _selectedSong.Artist = ArtistBox.Text.Trim();
-        _selectedSong.OriginalKey = OriginalKeyBox.Text.Trim();
-        _selectedSong.SelectedKey = SelectedKeyBox.Text.Trim();
-        var capo = CapoBox.Text.Trim();
+        if (OriginalKeyBox.SelectedItem is string origKey)
+            _selectedSong.OriginalKey = origKey.Trim();
+        if (SelectedKeyBox.SelectedItem is string selKey)
+            _selectedSong.SelectedKey = selKey.Trim();
+        var capo = (CapoBox.SelectedItem as string ?? "").Trim();
         _selectedSong.Capo = capo == "不夹" ? "" : capo;
         if (BpmBox is not null)
         {

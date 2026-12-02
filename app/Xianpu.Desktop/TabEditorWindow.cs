@@ -17,7 +17,7 @@ public sealed record TabEditorResult(bool Saved, bool Deleted, TabSection? Secti
 internal static class TabEditorWindow
 {
     private static readonly string[] StringNames = ["1弦 (e)", "2弦 (B)", "3弦 (G)", "4弦 (D)", "5弦 (A)", "6弦 (E)"];
-    private static readonly string[] TimeSignatures = ["4/4", "3/4", "6/8", "2/4"];
+    private static readonly string[] TimeSignatures = ["4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"];
     private static readonly int[] ColumnOptions = [4, 6, 8, 12, 16];
     private static readonly int[] RepeatCountOptions = [2, 3, 4, 6];
 
@@ -55,7 +55,7 @@ internal static class TabEditorWindow
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Meta bar
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Bar & preset toolbar
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Cell + keypad + chord mark
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Interactive canvas
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 190 }); // Interactive canvas
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
 
         var syncing = false;
@@ -101,9 +101,13 @@ internal static class TabEditorWindow
         metaPanel.Children.Add(insertAfterBox);
 
         metaPanel.Children.Add(MakeCaption("拍号"));
-        var timeSigBox = new ComboBox { Width = 68, IsEditable = true, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
+        var timeSigBox = new ComboBox { Width = 68, IsEditable = false, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
         foreach (var ts in TimeSignatures) timeSigBox.Items.Add(ts);
-        timeSigBox.Text = working.TimeSignature;
+        var initialTs = TabPainter.TryParseTimeSignature(working.TimeSignature, out var tTop, out var tBot) ? $"{tTop}/{tBot}" : "4/4";
+        if (!TimeSignatures.Contains(initialTs, StringComparer.Ordinal))
+            timeSigBox.Items.Add(initialTs);
+        timeSigBox.SelectedItem = initialTs;
+        working.TimeSignature = initialTs;
         metaPanel.Children.Add(timeSigBox);
 
         metaPanel.Children.Add(MakeCaption("每小节格数"));
@@ -247,6 +251,9 @@ internal static class TabEditorWindow
 
         insertSlotBtn.ToolTip = "在当前拍位插入 1 个空拍，当前拍及后续所有音符跨小节自动后移 (Insert)";
         deleteSlotBtn.ToolTip = "删除当前拍位，后续所有音符跨小节自动前移 1 格 (Shift+Delete / Ctrl+Backspace)";
+        var redoBtn = MakeSmallBtn(owner, "↪ 重做");
+        redoBtn.IsEnabled = false;
+        redoBtn.ToolTip = "重做刚才撤销的六线谱编辑 (Ctrl+Y / Ctrl+Shift+Z)";
         undoBtn.ToolTip = "撤销上一步六线谱编辑 (Ctrl+Z)";
         copyBarBtn.ToolTip = "复制当前小节全部音符、时值、扫弦与和弦标注 (Ctrl+C)";
         pasteBarBtn.ToolTip = "将已复制的小节内容粘贴覆盖到当前小节 (Ctrl+V)";
@@ -270,6 +277,7 @@ internal static class TabEditorWindow
         barToolbar.Children.Add(insertSlotBtn);
         barToolbar.Children.Add(deleteSlotBtn);
         barToolbar.Children.Add(undoBtn);
+        barToolbar.Children.Add(redoBtn);
         barToolbar.Children.Add(new Border { Width = 1, Height = 18, Background = AppDialogs.SubtleBorderBrush, Margin = new Thickness(3, 2, 7, 2) });
         barToolbar.Children.Add(copyBarBtn);
         barToolbar.Children.Add(pasteBarBtn);
@@ -527,19 +535,17 @@ internal static class TabEditorWindow
         root.Children.Add(canvasBorder);
 
         // ─── Row 4: Footer ────────────────────────────────────────────────────────────
-        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = false };
+        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = true };
         var helpText = new TextBlock
         {
-            Text = "提示：0-9/x 填谱，5 s 7 倚音，b 推弦，t 点弦，n 泛音，~/v 揉弦，r 休止，l 延音，> 重音，F5 试听，Ctrl+Z 撤销。",
+            Text = "提示：0-9/x 填谱，5 s 7 倚音，b 推弦，t 点弦，n 泛音，~/v 揉弦，r 休止，l 延音，> 重音，F5 试听，Ctrl+Z/Y 撤销重做。",
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        DockPanel.SetDock(helpText, Dock.Left);
-        footer.Children.Add(helpText);
 
-        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 0, 0) };
         DockPanel.SetDock(rightBtns, Dock.Right);
 
         var tabAudio = new GuitarAudioService();
@@ -649,13 +655,7 @@ internal static class TabEditorWindow
         }
 
         var cancelBtn = AppDialogs.CreateSecondaryButton(owner, "取消", minWidth: 74);
-        cancelBtn.IsCancel = true;
         cancelBtn.Margin = new Thickness(0, 0, 8, 0);
-        cancelBtn.Click += (_, _) =>
-        {
-            StopTabPreview();
-            AppDialogs.CloseWithResult(window, false);
-        };
 
         var saveBtn = AppDialogs.CreatePrimaryButton(owner, "保存并应用", minWidth: 102);
         saveBtn.Click += (_, _) =>
@@ -669,13 +669,14 @@ internal static class TabEditorWindow
                     _ => "间奏"
                 }
                 : titleBox.Text.Trim();
-            working.TimeSignature = string.IsNullOrWhiteSpace(timeSigBox.Text) ? "4/4" : timeSigBox.Text.Trim();
+            working.TimeSignature = timeSigBox.SelectedItem as string ?? "4/4";
             AppDialogs.CloseWithResult(window, true);
         };
 
         rightBtns.Children.Add(cancelBtn);
         rightBtns.Children.Add(saveBtn);
         footer.Children.Add(rightBtns);
+        footer.Children.Add(helpText);
         Grid.SetRow(footer, 4);
         root.Children.Add(footer);
 
@@ -688,30 +689,97 @@ internal static class TabEditorWindow
         }
 
         TabBar? copiedBar = null;
-        var undoHistory = new List<List<TabBar>>();
+        var undoHistory = new List<TabSection>();
+        var redoHistory = new List<TabSection>();
+        var hasDirtyEdits = false;
 
         void PushUndo()
         {
+            StopTabPreview();
             if (undoHistory.Count >= 50)
                 undoHistory.RemoveAt(0);
-            undoHistory.Add(working.Bars.Select(b => b.Clone()).ToList());
+            undoHistory.Add(working.Clone());
+            redoHistory.Clear();
+            hasDirtyEdits = true;
             undoBtn.IsEnabled = true;
+            redoBtn.IsEnabled = false;
+        }
+
+        void RestoreWorkingFromSnapshot(TabSection snapshot)
+        {
+            working.TimeSignature = snapshot.TimeSignature;
+            working.ColumnsPerBar = snapshot.ColumnsPerBar;
+            working.ShowRhythmStems = snapshot.ShowRhythmStems;
+            working.Bars.Clear();
+            working.Bars.AddRange(snapshot.Bars.Select(b => b.Clone()));
+            if (working.Bars.Count == 0)
+                working.Bars.Add(new TabBar { ColumnCount = working.ColumnsPerBar });
+            syncing = true;
+            try
+            {
+                if (timeSigBox.Items.Contains(working.TimeSignature))
+                    timeSigBox.SelectedItem = working.TimeSignature;
+                if (ColumnOptions.Contains(working.ColumnsPerBar))
+                    colsBox.SelectedItem = working.ColumnsPerBar;
+                showRhythmCheck.IsChecked = working.ShowRhythmStems;
+            }
+            finally
+            {
+                syncing = false;
+            }
+            canvas.ClampCursor();
+            canvas.RebuildLayout();
+            SyncCellHeader();
         }
 
         void PerformUndo()
         {
             if (undoHistory.Count == 0) return;
+            StopTabPreview();
+            redoHistory.Add(working.Clone());
             var snapshot = undoHistory[^1];
             undoHistory.RemoveAt(undoHistory.Count - 1);
-            working.Bars.Clear();
-            working.Bars.AddRange(snapshot);
-            if (working.Bars.Count == 0)
-                working.Bars.Add(new TabBar { ColumnCount = working.ColumnsPerBar });
+            RestoreWorkingFromSnapshot(snapshot);
             undoBtn.IsEnabled = undoHistory.Count > 0;
-            canvas.ClampCursor();
-            canvas.RebuildLayout();
-            SyncCellHeader();
+            redoBtn.IsEnabled = redoHistory.Count > 0;
         }
+
+        void PerformRedo()
+        {
+            if (redoHistory.Count == 0) return;
+            StopTabPreview();
+            undoHistory.Add(working.Clone());
+            var snapshot = redoHistory[^1];
+            redoHistory.RemoveAt(redoHistory.Count - 1);
+            RestoreWorkingFromSnapshot(snapshot);
+            undoBtn.IsEnabled = undoHistory.Count > 0;
+            redoBtn.IsEnabled = redoHistory.Count > 0;
+        }
+
+        void TryCancelEditor()
+        {
+            StopTabPreview();
+            if (hasDirtyEdits &&
+                !AppDialogs.Confirm(window, "放弃六线谱修改", "当前六线谱有尚未保存的编辑，确定放弃并关闭编辑器吗？", "放弃并关闭", isDanger: true))
+            {
+                canvas.Focus();
+                return;
+            }
+            AppDialogs.CloseWithResult(window, false);
+        }
+
+        cancelBtn.Click += (_, _) => TryCancelEditor();
+        redoBtn.Click += (_, _) => { PerformRedo(); canvas.Focus(); };
+        window.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape &&
+                Keyboard.FocusedElement is not TextBoxBase &&
+                Keyboard.FocusedElement is not ComboBox)
+            {
+                e.Handled = true;
+                TryCancelEditor();
+            }
+        };
 
         void InsertSlotRipple()
         {
@@ -829,6 +897,7 @@ internal static class TabEditorWindow
         canvas.InsertSlotRequested += InsertSlotRipple;
         canvas.DeleteSlotRequested += DeleteSlotRipple;
         canvas.UndoRequested += PerformUndo;
+        canvas.RedoRequested += PerformRedo;
         canvas.TogglePlaybackRequested += ToggleTabPreview;
 
         playTabBtn.Click += (_, _) => { ToggleTabPreview(); canvas.Focus(); };
@@ -850,15 +919,11 @@ internal static class TabEditorWindow
             if (syncing) return;
             if (timeSigBox.SelectedItem is string ts && !string.IsNullOrWhiteSpace(ts))
             {
+                PushUndo();
                 working.TimeSignature = ts.Trim();
                 canvas.InvalidateVisual();
+                canvas.Focus();
             }
-        };
-        timeSigBox.LostFocus += (_, _) =>
-        {
-            if (syncing) return;
-            working.TimeSignature = string.IsNullOrWhiteSpace(timeSigBox.Text) ? "4/4" : timeSigBox.Text.Trim();
-            canvas.InvalidateVisual();
         };
 
         kindBox.SelectionChanged += (_, _) =>
@@ -889,12 +954,14 @@ internal static class TabEditorWindow
                     : -1
             };
             SyncInsertVisibility();
+            canvas.Focus();
         };
 
         insertAfterBox.SelectionChanged += (_, _) =>
         {
             if (working.Kind == TabSectionKind.Interlude && insertAfterBox.SelectedValue is int idx)
                 working.InsertAfterLineIndex = idx;
+            canvas.Focus();
         };
 
         colsBox.SelectionChanged += (_, _) =>
@@ -912,6 +979,7 @@ internal static class TabEditorWindow
             canvas.ClampCursor();
             canvas.RebuildLayout();
             SyncCellHeader();
+            canvas.Focus();
         };
 
         chordMarkBox.TextChanged += (_, _) =>
@@ -950,6 +1018,7 @@ internal static class TabEditorWindow
 
         addBarBtn.Click += (_, _) =>
         {
+            PushUndo();
             working.Bars.Add(new TabBar { ColumnCount = working.ColumnsPerBar });
             canvas.SelectCell(working.Bars.Count - 1, 0, canvas.ActiveCell.StringIndex);
             canvas.RebuildLayout();
@@ -1417,6 +1486,7 @@ internal static class TabEditorWindow
     private static void ApplyArpeggioPattern(TabBar bar, int[] stringOrder1To6)
     {
         bar.Notes.Clear();
+        bar.ColumnMetas.Clear();
         var count = Math.Min(bar.ColumnCount, stringOrder1To6.Length);
         for (var c = 0; c < count; c++)
         {
@@ -1657,6 +1727,7 @@ internal static class TabEditorWindow
         public event Action? InsertSlotRequested;
         public event Action? DeleteSlotRequested;
         public event Action? UndoRequested;
+        public event Action? RedoRequested;
         public event Action? TogglePlaybackRequested;
 
         public TabEditorCanvas(TabSection section)
@@ -2132,7 +2203,8 @@ internal static class TabEditorWindow
                         prevBar: prevBar,
                         nextBar: nextBar,
                         prevBarSameRow: i > 0,
-                        nextBarSameRow: i + 1 < countInRow);
+                        nextBarSameRow: i + 1 < countInRow,
+                        timeSignature: _section.TimeSignature);
 
                     if (!bar.RepeatEnd)
                         dc.DrawLine(BarPen, new Point(barRight, staffTop), new Point(barRight, staffBottom));
@@ -2276,7 +2348,16 @@ internal static class TabEditorWindow
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control &&
                 (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.None)
             {
-                if (e.Key == Key.Z) { UndoRequested?.Invoke(); e.Handled = true; return; }
+                if (e.Key == Key.Z)
+                {
+                    if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+                        RedoRequested?.Invoke();
+                    else
+                        UndoRequested?.Invoke();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == Key.Y) { RedoRequested?.Invoke(); e.Handled = true; return; }
                 if (e.Key == Key.C) { CopyBarRequested?.Invoke(); e.Handled = true; return; }
                 if (e.Key == Key.V) { PasteBarRequested?.Invoke(); e.Handled = true; return; }
                 if (e.Key == Key.D) { DuplicateBarRequested?.Invoke(); e.Handled = true; return; }

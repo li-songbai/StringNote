@@ -11,7 +11,9 @@ internal sealed record ParsedChord(
     string CanonicalQuality,
     HashSet<int> AllPitches,
     HashSet<int> RequiredPitches,
-    bool IsPowerChord);
+    bool IsPowerChord,
+    int? ThirdInterval = null,
+    int? FifthInterval = null);
 
 public sealed record ReverseChordMatch(
     string Symbol,
@@ -26,6 +28,8 @@ internal static class ChordVoicingEngine
     private static readonly int[] OpenPitches = [4, 9, 2, 7, 11, 4];
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<ChordShape>> Cache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, IReadOnlyList<ChordShape>> TuningCache =
         new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly (string Suffix, string Label, int[] Required, int[] Optional)[] ReverseTemplates =
@@ -93,7 +97,7 @@ internal static class ChordVoicingEngine
             .Replace("(", "", StringComparison.Ordinal)
             .Replace(")", "", StringComparison.Ordinal);
 
-        if (!TryParseSuffixIntervals(suffix, out var intervals, out var omissible, out var canonicalQuality, out var isPower))
+        if (!TryParseSuffixIntervals(suffix, out var intervals, out var omissible, out var canonicalQuality, out var isPower, out var thirdIv, out var fifthIv))
             return false;
 
         var allPitches = new HashSet<int>();
@@ -120,7 +124,9 @@ internal static class ChordVoicingEngine
             CanonicalQuality: canonicalQuality,
             AllPitches: allPitches,
             RequiredPitches: requiredPitches,
-            IsPowerChord: isPower);
+            IsPowerChord: isPower,
+            ThirdInterval: thirdIv,
+            FifthInterval: fifthIv);
         return true;
     }
 
@@ -154,13 +160,15 @@ internal static class ChordVoicingEngine
         if (isStandardZeroCapo)
             return DeriveCandidates(normalized, maxResults);
 
-        var effOpenPitches = new int[6];
-        for (var s = 0; s < 6; s++)
-            effOpenPitches[s] = ((tuning.OpenMidi[s] + capo) % 12 + 12) % 12;
-
-        // Note: when capo > 0, ChordShape.Name represents the fingered shape or sounding chord;
-        // in TheoryStudio Chord Anatomy, chordSymbol is the sounding chord name!
-        return ComputeCandidates(normalized, effOpenPitches, includeStandardTemplates: false, maxResults);
+        var cacheKey = $"{tuning.Id}|{capo}|{normalized}";
+        var cached = TuningCache.GetOrAdd(cacheKey, _ =>
+        {
+            var effOpenPitches = new int[6];
+            for (var s = 0; s < 6; s++)
+                effOpenPitches[s] = ((tuning.OpenMidi[s] + capo) % 12 + 12) % 12;
+            return ComputeCandidates(normalized, effOpenPitches, includeStandardTemplates: false, 6);
+        });
+        return cached.Count <= maxResults ? cached : cached.Take(maxResults).ToList();
     }
 
     /// <summary>
@@ -1222,12 +1230,16 @@ internal static class ChordVoicingEngine
         out HashSet<int> intervals,
         out HashSet<int> omissible,
         out string canonicalQuality,
-        out bool isPower)
+        out bool isPower,
+        out int? thirdInterval,
+        out int? fifthInterval)
     {
         intervals = [0];
         omissible = [];
         canonicalQuality = "";
         isPower = false;
+        thirdInterval = 4;
+        fifthInterval = 7;
 
         var s = suffix.Trim();
         if (s.Length == 0 || s.Equals("maj", StringComparison.OrdinalIgnoreCase))
@@ -1243,6 +1255,8 @@ internal static class ChordVoicingEngine
             intervals = [0, 7];
             canonicalQuality = "5";
             isPower = true;
+            thirdInterval = null;
+            fifthInterval = 7;
             return true;
         }
 
@@ -1388,7 +1402,8 @@ internal static class ChordVoicingEngine
             extraIntervals.Add(seventh);
             if (extension >= 9)
                 extraIntervals.Add(2);
-            if (extension >= 11)
+            // Natural 11th clashes a minor 9th against major 3rd in Dom13/Maj13 (avoid note); only include on 11th or minor 13th
+            if (extension == 11 || (extension >= 13 && isMinor))
                 extraIntervals.Add(5);
             if (extension >= 13)
                 extraIntervals.Add(9);
@@ -1509,6 +1524,8 @@ internal static class ChordVoicingEngine
             return false;
 
         intervals = [0];
+        thirdInterval = hasThird ? third : null;
+        fifthInterval = hasFifth ? fifth : null;
         if (hasThird) intervals.Add(third);
         if (hasFifth) intervals.Add(fifth);
         foreach (var ex in extraIntervals)
@@ -1520,6 +1537,9 @@ internal static class ChordVoicingEngine
         // For 11th / 13th chords, natural 9th is also commonly omitted on 6 strings
         if (extension >= 11 && intervals.Contains(2))
             omissible.Add(2);
+        // For minor 13th chords, natural 11th is also omissible on 6 strings
+        if (extension >= 13 && intervals.Contains(5))
+            omissible.Add(5);
         // For 11th dominant chords, major 3rd often clashes with 11th (4th) and may be omitted
         if (extension == 11 && !isMinor && intervals.Contains(4) && intervals.Contains(5))
             omissible.Add(4);

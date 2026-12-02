@@ -27,6 +27,7 @@ public sealed partial class EarTrainerStageView
     private bool _deckPickedMinor;
     private AudioKeyEstimateResult? _deckAnalysisResult;
     private bool _deckAnalyzing;
+    private int _deckAnalysisGeneration;
     private bool _deckImporting;
     private string _deckSearchQuery = "";
     private string _deckErrorMessage = "";
@@ -79,6 +80,25 @@ public sealed partial class EarTrainerStageView
             if (_deckPlayPauseBtn is not null)
                 _deckPlayPauseBtn.Content = "▶ 播放原曲";
         }
+    }
+
+    internal void ResetAudioDeckForLibraryChange()
+    {
+        _deckAnalysisGeneration++;
+        StopAudioDeckPlayback();
+        _deckTimer.Stop();
+        _deckBackend.Close();
+        _deckActiveTrack = null;
+        _deckFilePath = "";
+        _deckAnalysisResult = null;
+        _deckDurationSec = 0;
+        _deckLoopA = null;
+        _deckLoopB = null;
+        _deckLoopEnabled = false;
+        _deckLastFretPc = null;
+        _deckErrorMessage = "";
+        if (_mode == EarTrainerMode.RealSongDeck)
+            BuildRealSongKeyDeckUi();
     }
 
     private void BuildRealSongKeyDeckUi()
@@ -156,6 +176,17 @@ public sealed partial class EarTrainerStageView
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 5, 0)
         });
+        var searchInputGrid = new Grid();
+        var searchPlaceholder = new TextBlock
+        {
+            Text = "搜索歌名或调号...",
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3, 0, 0, 0),
+            IsHitTestVisible = false,
+            Visibility = string.IsNullOrEmpty(_deckSearchQuery) ? Visibility.Visible : Visibility.Collapsed
+        };
         _deckSearchBox = new TextBox
         {
             Text = _deckSearchQuery,
@@ -169,9 +200,20 @@ public sealed partial class EarTrainerStageView
         _deckSearchBox.TextChanged += (_, _) =>
         {
             _deckSearchQuery = _deckSearchBox.Text.Trim();
+            searchPlaceholder.Visibility = string.IsNullOrEmpty(_deckSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
             RebuildSavedDeckTracksList();
         };
-        searchDock.Children.Add(_deckSearchBox);
+        _deckSearchBox.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        };
+        searchInputGrid.Children.Add(searchPlaceholder);
+        searchInputGrid.Children.Add(_deckSearchBox);
+        searchDock.Children.Add(searchInputGrid);
         searchBorder.Child = searchDock;
         Grid.SetRow(searchBorder, 1);
         leftGrid.Children.Add(searchBorder);
@@ -441,12 +483,20 @@ public sealed partial class EarTrainerStageView
         {
             _deckDraggingSlider = false;
             if (_deckDurationSec > 0)
+            {
                 _deckBackend.Seek(_deckSeekSlider.Value);
+                if (_deckTimeText is not null)
+                    _deckTimeText.Text = FormatDeckTime();
+            }
         }));
         _deckSeekSlider.PreviewMouseLeftButtonUp += (_, _) =>
         {
             if (!_deckDraggingSlider && _deckDurationSec > 0)
+            {
                 _deckBackend.Seek(_deckSeekSlider.Value);
+                if (_deckTimeText is not null)
+                    _deckTimeText.Text = FormatDeckTime();
+            }
         };
         sliderStack.Children.Add(_deckSeekSlider);
 
@@ -493,7 +543,11 @@ public sealed partial class EarTrainerStageView
         {
             if (!_deckBackend.HasMedia) return;
             _deckLoopA = _deckBackend.PositionSeconds;
-            if (_deckLoopB.HasValue && _deckLoopB <= _deckLoopA) _deckLoopB = null;
+            if (_deckLoopB.HasValue && _deckLoopB <= _deckLoopA + 0.5)
+            {
+                _deckLoopB = null;
+                _deckLoopEnabled = false;
+            }
             RefreshDeckLoopStatus();
             PersistActiveDeckTrackState(refreshSidebar: false);
         };
@@ -507,12 +561,23 @@ public sealed partial class EarTrainerStageView
             if (!_deckBackend.HasMedia) return;
             var pos = _deckBackend.PositionSeconds;
             _deckLoopA ??= Math.Max(0, pos - 12);
-            if (pos <= _deckLoopA.Value + 1.0)
+            if (_deckDurationSec > 2.0 && _deckLoopA.Value >= _deckDurationSec - 1.5)
+                _deckLoopA = Math.Max(0, _deckDurationSec - 6.0);
+            if (pos <= _deckLoopA.Value + 1.5)
                 _deckLoopB = _deckDurationSec > 0 ? Math.Min(_deckDurationSec, _deckLoopA.Value + 12) : _deckLoopA.Value + 12;
             else
                 _deckLoopB = pos;
+            if (_deckLoopB.Value - _deckLoopA.Value < 1.5)
+            {
+                _deckLoopEnabled = false;
+                RefreshDeckLoopStatus();
+                _setStatus("选段过短（至少需 1.5 秒），请延后设置 B 点。");
+                return;
+            }
             _deckLoopEnabled = true;
             _deckBackend.Seek(_deckLoopA.Value);
+            if (_deckTimeText is not null)
+                _deckTimeText.Text = FormatDeckTime();
             RefreshDeckLoopStatus();
             PersistActiveDeckTrackState(refreshSidebar: false);
         };
@@ -877,26 +942,38 @@ public sealed partial class EarTrainerStageView
 
                 if (_disposed) return;
 
+                if (lastImported is not null)
+                {
+                    LoadManagedDeckTrack(lastImported, autoPlay: true);
+                    if (errors.Count > 0)
+                    {
+                        var errMsg = string.Join("\n", errors);
+                        ShowDeckError(errMsg);
+                        _setStatus($"部分音频导入失败：{errors[0]}");
+                    }
+                    return;
+                }
+
                 if (errors.Count > 0)
                 {
                     var errMsg = string.Join("\n", errors);
                     ShowDeckError(errMsg);
                     _setStatus(errors[0]);
-                }
-
-                if (lastImported is not null)
-                {
-                    LoadManagedDeckTrack(lastImported, autoPlay: true);
-                    return;
-                }
-
-                if (errors.Count > 0)
                     return; // Encrypted/invalid file — do not attempt raw open
+                }
             }
 
             if (_disposed) return;
             _deckActiveTrack = null;
             LoadDeckAudioFileCore(validPaths[0], loopA: null, loopB: null, speed: _deckSpeed, keyHint: "", autoPlay: true);
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed)
+            {
+                ShowDeckError($"导入音频失败：{ex.Message}");
+                _setStatus($"导入音频失败：{ex.Message}");
+            }
         }
         finally
         {
@@ -906,6 +983,7 @@ public sealed partial class EarTrainerStageView
 
     private void LoadManagedDeckTrack(AudioDeckTrackRecord track, bool autoPlay)
     {
+        Keyboard.ClearFocus();
         var store = _getStore?.Invoke();
         if (store is null) return;
 
@@ -941,6 +1019,7 @@ public sealed partial class EarTrainerStageView
 
     private void LoadDeckAudioFileCore(string path, double? loopA, double? loopB, double speed, string keyHint, bool autoPlay)
     {
+        _deckAnalysisGeneration++;
         StopAudioDeckPlayback();
         ShowDeckError("");
 
@@ -1159,6 +1238,10 @@ public sealed partial class EarTrainerStageView
         _deckBackend.SpeedRatio = speed;
         UpdateDeckSpeedStyles();
         PersistActiveDeckTrackState(refreshSidebar: false);
+        if (Math.Abs(speed - 1.0) > 0.01)
+            _setStatus($"⚠ 当前慢放速度 {speed:0.##}x（系统原生播放器会连带降低音高，精确对音定调时请切回 1x 原速！）");
+        else
+            _setStatus("已恢复 1x 原速原调播放。");
     }
 
     private void UpdateDeckSpeedStyles()
@@ -1228,6 +1311,7 @@ public sealed partial class EarTrainerStageView
 
     private void OnRealSongDeckFretClicked(int midi)
     {
+        Keyboard.ClearFocus();
         _deckLastFretPc = ((midi % 12) + 12) % 12;
         RefreshDeckFretHint();
         PersistActiveDeckTrackState(refreshSidebar: true);
@@ -1243,6 +1327,7 @@ public sealed partial class EarTrainerStageView
         }
 
         _deckAnalyzing = true;
+        var generation = ++_deckAnalysisGeneration;
         if (_deckAnalyzeBtn is not null)
         {
             _deckAnalyzeBtn.IsEnabled = false;
@@ -1257,19 +1342,24 @@ public sealed partial class EarTrainerStageView
             var result = await Task.Run(() => EarTrainerEngine.AnalyzeAudioFile(analyzedPath, loopA, loopB));
             if (_disposed) return;
 
-            if (!string.Equals(_deckFilePath, analyzedPath, StringComparison.OrdinalIgnoreCase))
+            if (generation != _deckAnalysisGeneration ||
+                !string.Equals(_deckFilePath, analyzedPath, StringComparison.OrdinalIgnoreCase))
                 return;
 
             _deckAnalysisResult = result;
             if (result.Success && result.Candidates.Count > 0)
             {
-                _deckLastFretPc = result.Candidates[0].TonicPitch;
-                _deckPickedMinor = result.Candidates[0].IsMinor;
-                if (_deckModeToggleBtn is not null)
-                    _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
-                RefreshDeckFretHint();
+                var hasConfirmedUserKey = !string.IsNullOrWhiteSpace(_deckActiveTrack?.UserKey) && _deckLastFretPc.HasValue;
+                if (!hasConfirmedUserKey)
+                {
+                    _deckLastFretPc = result.Candidates[0].TonicPitch;
+                    _deckPickedMinor = result.Candidates[0].IsMinor;
+                    if (_deckModeToggleBtn is not null)
+                        _deckModeToggleBtn.Content = _deckPickedMinor ? "调式：小调" : "调式：大调";
+                    RefreshDeckFretHint();
+                    ApplyKeyToFretboard(result.Candidates[0].TonicPitch, result.Candidates[0].IsMinor);
+                }
                 PersistActiveDeckTrackState(refreshSidebar: true);
-                ApplyKeyToFretboard(result.Candidates[0].TonicPitch, result.Candidates[0].IsMinor);
             }
             RenderDeckAnalysisResult();
         }
@@ -1297,8 +1387,7 @@ public sealed partial class EarTrainerStageView
     {
         var pf = MusicTheoryCatalog.PreferFlatsForTonic(tonicPitch);
         var chordSym = MusicTheoryCatalog.NoteName(tonicPitch, pf) + (isMinor ? "m" : "");
-        var shape = ChordCatalog.ByName(chordSym)
-            ?? ChordVoicingEngine.DeriveCandidatesForTuning(chordSym, _fretboard.Tuning, _fretboard.Capo, 1).FirstOrDefault();
+        var shape = ResolveChordShape(chordSym);
         if (shape is null) return;
 
         ApplyKeyToFretboard(tonicPitch, isMinor);

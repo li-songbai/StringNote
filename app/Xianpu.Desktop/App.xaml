@@ -152,6 +152,10 @@
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Border" Property="BorderBrush" Value="#2F6B48" />
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Border" Property="Opacity" Value="0.52" />
+                                <Setter TargetName="Border" Property="Background" Value="#F8FAFC" />
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -290,6 +294,9 @@
                             <Trigger Property="IsDropDownOpen" Value="True">
                                 <Setter TargetName="OuterBorder" Property="BorderBrush" Value="#2F6B48" />
                             </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="OuterBorder" Property="BorderBrush" Value="#2F6B48" />
+                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="OuterBorder" Property="Opacity" Value="0.45" />
                             </Trigger>
@@ -354,10 +361,14 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
                             </Trigger>
-                            <Trigger Property="IsHighlighted" Value="True">
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsHighlighted" Value="True" />
+                                    <Condition Property="IsEnabled" Value="True" />
+                                </MultiTrigger.Conditions>
                                 <Setter TargetName="ItemBorder" Property="Background" Value="#EAF3ED" />
                                 <Setter Property="Foreground" Value="#245538" />
-                            </Trigger>
+                            </MultiTrigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="#94A3B8" />
                                 <Setter TargetName="ItemBorder" Property="Opacity" Value="0.65" />

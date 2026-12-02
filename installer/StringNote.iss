@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.5.2"
+  #define AppVersion "1.5.6"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\app\Xianpu.Desktop\bin\Release\net10.0-windows\win-x64\publish"
@@ -48,3 +48,22 @@ Root: HKA; Subkey: "Software\Classes\StringNote.Score\shell\open\command"; Value
 
 [Run]
 Filename: "{app}\Xianpu.Desktop.exe"; Description: "{cm:LaunchProgram,弦笺 (StringNote)}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Xianpu.Desktop.exe"; Flags: nowait postinstall; Check: ShouldLaunchAfterSilentUpdate
+
+[Code]
+function ShouldLaunchAfterSilentUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if not WizardSilent then
+    Exit;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), '/LAUNCHAFTERUPDATE') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;

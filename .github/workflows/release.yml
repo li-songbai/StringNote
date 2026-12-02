@@ -43,6 +43,11 @@ jobs:
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "Resolved version: $ver"
 
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          dotnet test tests/Xianpu.Desktop.Tests/Xianpu.Desktop.Tests.csproj -c Release
+
       - name: Publish self-contained win-x64
         shell: pwsh
         run: |
@@ -61,7 +66,12 @@ jobs:
         run: |
           $ver = "${{ steps.version.outputs.version }}"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Compress-Archive -Path "publish-win-x64\*" -DestinationPath "dist\StringNote-Portable-win-x64-$ver.zip" -Force
+          $portableStage = "portable-win-x64"
+          if (Test-Path $portableStage) { Remove-Item -Path $portableStage -Recurse -Force }
+          Copy-Item -Path "publish-win-x64" -Destination $portableStage -Recurse -Force
+          Copy-Item -Path "README.md" -Destination (Join-Path $portableStage "README.txt") -Force
+          Copy-Item -LiteralPath "启动弦谱.cmd" -Destination (Join-Path $portableStage "Start-Xianpu.cmd") -Force
+          Compress-Archive -Path "$portableStage\*" -DestinationPath "dist\StringNote-Portable-win-x64-$ver.zip" -Force
 
       - name: Ensure Inno Setup 6 and build installer
         shell: pwsh

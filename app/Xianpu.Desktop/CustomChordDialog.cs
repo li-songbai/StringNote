@@ -26,7 +26,7 @@ internal static class CustomChordDialog
 
         var workArea = SystemParameters.WorkArea;
         var winWidth = Math.Min(600, Math.Max(480, workArea.Width * 0.85));
-        var winHeight = Math.Min(490, Math.Max(420, workArea.Height * 0.85));
+        var winHeight = Math.Min(490, Math.Max(360, workArea.Height * 0.86));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -34,7 +34,7 @@ internal static class CustomChordDialog
             "添加后将出现在对应调的常用和弦栏与填谱弹窗中，并自动保存",
             winWidth,
             winHeight,
-            resizable: false,
+            resizable: true,
             out var root,
             badgeText: "弦");
 
@@ -46,12 +46,15 @@ internal static class CustomChordDialog
         var topRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12), VerticalAlignment = VerticalAlignment.Center };
 
         topRow.Children.Add(MakeCaption("所属调性"));
+        var keyItems = keyOptions.Contains(normalizedKey, StringComparer.OrdinalIgnoreCase)
+            ? keyOptions.ToList()
+            : [normalizedKey, .. keyOptions];
         var keyBox = new ComboBox
         {
             Width = 92,
-            IsEditable = true,
-            ItemsSource = keyOptions,
-            Text = normalizedKey,
+            IsEditable = false,
+            ItemsSource = keyItems,
+            SelectedItem = keyItems.FirstOrDefault(k => string.Equals(k, normalizedKey, StringComparison.OrdinalIgnoreCase)) ?? normalizedKey,
             IsEnabled = !lockChordName,
             Margin = new Thickness(0, 2, 16, 2),
             FontSize = 12.5
@@ -185,8 +188,15 @@ internal static class CustomChordDialog
         Grid.SetColumn(previewCard, 1);
         editorGrid.Children.Add(previewCard);
 
-        Grid.SetRow(editorGrid, 1);
-        root.Children.Add(editorGrid);
+        var editorScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(0, 0, 2, 0),
+            Content = editorGrid
+        };
+        Grid.SetRow(editorScroll, 1);
+        root.Children.Add(editorScroll);
 
         // ─── Row 2: Footer ────────────────────────────────────────────────────────────
         var footer = new StackPanel
@@ -399,7 +409,7 @@ internal static class CustomChordDialog
         if (window.ShowDialog() != true)
             return new CustomChordDialogResult(false, normalizedKey, "", null);
 
-        var finalKey = ChordCatalog.NormalizeKeyBucket(keyBox.Text);
+        var finalKey = ChordCatalog.NormalizeKeyBucket(keyBox.SelectedItem as string ?? normalizedKey);
         var finalName = ChordCatalog.NormalizeChordName(nameBox.Text);
 
         CustomChordDefinition? customDef = null;

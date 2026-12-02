@@ -69,7 +69,10 @@ public static class SongHarmonyAnalyzer
         var isDomChord = q is "7" or "9" or "13" or "7sus4" or "7b9" or "7#9";
         var isHalfDim = q is "m7b5";
         var isDim = q is "dim" or "dim7";
-        var isMajorOrDomTriad = !isMinorChord && !isHalfDim && !isDim;
+        var isSusOrPower = q is "sus2" or "sus4" or "5" || parsed.IsPowerChord;
+        var isMaj7Family = q.StartsWith("maj", StringComparison.Ordinal);
+        var isMajorOrDomTriad = !isMinorChord && !isHalfDim && !isDim && !isSusOrPower && !isMaj7Family;
+        var isMajorFamily = !isMinorChord && !isHalfDim && !isDim;
 
         string SlashSuffix()
         {
@@ -155,21 +158,26 @@ public static class SongHarmonyAnalyzer
                     $"【{passLabel} 半音经过减七】夹在相邻顺阶和弦之间做半音爬升连接，声部极度丝滑{SlashSuffix()}。");
             }
 
-            // 3. Standard Diatonic Degrees in Major Key
+            // 3. Standard Diatonic Degrees in Major Key (verify chord quality matches diatonic expectation!)
             var roleKind = parsed.HasSlashBass ? HarmonicRoleKind.SlashInversion : HarmonicRoleKind.Diatonic;
             var badge = parsed.HasSlashBass ? "转位连接" : "调内顺阶";
-            return semiFromTonic switch
-            {
-                0 => ("I" + FormatQualityTag(q), roleKind, badge, $"【I 级主和弦】全曲调性中心与最稳归宿点{SlashSuffix()}。"),
-                2 => ("ii" + FormatMinorQualityTag(q), roleKind, badge, $"【ii 级下属功能】柔和推进桥梁，常接 V 级构成黄金 ii–V–I{SlashSuffix()}。"),
-                4 => ("iii" + FormatMinorQualityTag(q), roleKind, badge, $"【iii 级中音和弦】带淡淡抒情色彩，常承接 I→iii→IV 或 4536 走向{SlashSuffix()}。"),
-                5 => ("IV" + FormatQualityTag(q), roleKind, badge, $"【IV 级下属和弦】开阔明亮的情绪展开点，副歌起句高频首选{SlashSuffix()}。"),
-                7 => ("V" + FormatQualityTag(q), roleKind, badge, $"【V 级属和弦】全调最强回归张力，牵引旋律解决回 I 级主和弦{SlashSuffix()}。"),
-                9 => ("vi" + FormatMinorQualityTag(q), roleKind, badge, $"【vi 级关系小调主】叙事与感伤核心，可与 I 级代理互换{SlashSuffix()}。"),
-                11 => ("vii°", roleKind, badge, $"【vii° 级导音减和弦】内含三全音张力，弹唱中常与 V/7 第一转位互换{SlashSuffix()}。"),
-                _ => (ChordTranspose.ToDegree(chordSymbol, MusicTheoryCatalog.NoteName(relMajorTonic, preferFlats)),
-                    HarmonicRoleKind.ChromaticColor, "离调色彩", $"调外色彩过渡和弦，制造意外和声转折{SlashSuffix()}。")
-            };
+            if (semiFromTonic == 0 && isMajorFamily)
+                return ("I" + FormatQualityTag(q), roleKind, badge, $"【I 级主和弦】全曲调性中心与最稳归宿点{SlashSuffix()}。");
+            if (semiFromTonic == 2 && (isMinorChord || isSusOrPower))
+                return ("ii" + FormatMinorQualityTag(q), roleKind, badge, $"【ii 级下属功能】柔和推进桥梁，常接 V 级构成黄金 ii–V–I{SlashSuffix()}。");
+            if (semiFromTonic == 4 && (isMinorChord || isSusOrPower))
+                return ("iii" + FormatMinorQualityTag(q), roleKind, badge, $"【iii 级中音和弦】带淡淡抒情色彩，常承接 I→iii→IV 或 4536 走向{SlashSuffix()}。");
+            if (semiFromTonic == 5 && isMajorFamily)
+                return ("IV" + FormatQualityTag(q), roleKind, badge, $"【IV 级下属和弦】开阔明亮的情绪展开点，副歌起句高频首选{SlashSuffix()}。");
+            if (semiFromTonic == 7 && isMajorFamily)
+                return ("V" + FormatQualityTag(q), roleKind, badge, $"【V 级属和弦】全调最强回归张力，牵引旋律解决回 I 级主和弦{SlashSuffix()}。");
+            if (semiFromTonic == 9 && (isMinorChord || isSusOrPower))
+                return ("vi" + FormatMinorQualityTag(q), roleKind, badge, $"【vi 级关系小调主】叙事与感伤核心，可与 I 级代理互换{SlashSuffix()}。");
+            if (semiFromTonic == 11 && (isHalfDim || isDim))
+                return ("vii°", roleKind, badge, $"【vii° 级导音减和弦】内含三全音张力，弹唱中常与 V/7 第一转位互换{SlashSuffix()}。");
+
+            return (ChordTranspose.ToDegree(chordSymbol, MusicTheoryCatalog.NoteName(relMajorTonic, preferFlats)),
+                HarmonicRoleKind.ChromaticColor, "离调色彩", $"调外色彩过渡或同主音变化和弦，制造意外和声转折{SlashSuffix()}。");
         }
 
         // Minor Key Classification
@@ -193,18 +201,23 @@ public static class SongHarmonyAnalyzer
 
         var minorRoleKind = parsed.HasSlashBass ? HarmonicRoleKind.SlashInversion : HarmonicRoleKind.Diatonic;
         var minorBadge = parsed.HasSlashBass ? "转位连接" : "小调顺阶";
-        return semiFromTonic switch
-        {
-            0 => ("i" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【i 级小调主和弦】全曲深沉稳定的调性中心{SlashSuffix()}。"),
-            2 => (isHalfDim || isDim ? "ii°" : "ii", minorRoleKind, minorBadge, $"【ii° 级小调二级】半减张力极适合衔接 V7 → i 小调 2-5-1{SlashSuffix()}。"),
-            3 => ("III" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【III 级关系大调主】小调中豁然开朗的明亮色彩支点{SlashSuffix()}。"),
-            5 => ("iv" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【iv 级小调下属】浓郁抒情的展开和弦{SlashSuffix()}。"),
-            7 => ("v" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【v 级自然小调属】比大三 V7 更柔和内敛的回归感{SlashSuffix()}。"),
-            8 => ("VI" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【VI 级小调六级】大气恢弘，常用于 i–VI–III–VII 或 i–VII–VI–V7{SlashSuffix()}。"),
-            10 => ("VII" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【VII 级小调七级】现代流行/摇滚小调顺滑推进核心{SlashSuffix()}。"),
-            _ => (ChordTranspose.ToDegree(chordSymbol, MusicTheoryCatalog.NoteName(tonicPitch, preferFlats) + "m"),
-                HarmonicRoleKind.ChromaticColor, "离调色彩", $"调外经过或借用色彩和弦{SlashSuffix()}。")
-        };
+        if (semiFromTonic == 0 && (isMinorChord || isSusOrPower))
+            return ("i" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【i 级小调主和弦】全曲深沉稳定的调性中心{SlashSuffix()}。");
+        if (semiFromTonic == 2 && (isHalfDim || isDim || isMinorChord))
+            return (isHalfDim || isDim ? "ii°" : "ii", minorRoleKind, minorBadge, $"【ii° 级小调二级】半减张力极适合衔接 V7 → i 小调 2-5-1{SlashSuffix()}。");
+        if (semiFromTonic == 3 && isMajorFamily)
+            return ("bIII" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【bIII 级关系大调主】小调中豁然开朗的明亮色彩支点{SlashSuffix()}。");
+        if (semiFromTonic == 5 && (isMinorChord || isSusOrPower))
+            return ("iv" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【iv 级小调下属】浓郁抒情的展开和弦{SlashSuffix()}。");
+        if (semiFromTonic == 7 && (isMinorChord || isSusOrPower))
+            return ("v" + FormatMinorQualityTag(q), minorRoleKind, minorBadge, $"【v 级自然小调属】比大三 V7 更柔和内敛的回归感{SlashSuffix()}。");
+        if (semiFromTonic == 8 && isMajorFamily)
+            return ("bVI" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【bVI 级小调六级】大气恢弘，常用于 i–bVI–bIII–bVII 或 i–bVII–bVI–V7{SlashSuffix()}。");
+        if (semiFromTonic == 10 && isMajorFamily)
+            return ("bVII" + FormatQualityTag(q), minorRoleKind, minorBadge, $"【bVII 级小调七级】现代流行/摇滚小调顺滑推进核心{SlashSuffix()}。");
+
+        return (ChordTranspose.ToDegree(chordSymbol, MusicTheoryCatalog.NoteName(tonicPitch, preferFlats) + "m"),
+            HarmonicRoleKind.ChromaticColor, "离调色彩", $"调外经过或借用色彩和弦{SlashSuffix()}。");
     }
 
     private static string FormatQualityTag(string q) => q switch
@@ -346,7 +359,7 @@ public static class SongHarmonyAnalyzer
                 var shape = ChordCatalog.ByName(norm);
                 if (shape is not null)
                 {
-                    if (shape.Type == "barre" || shape.Barre is not null)
+                    if (IsFullBarreShape(shape))
                     {
                         barreOccurrences++;
                         uniqueBarreSet.Add(norm);
@@ -419,19 +432,19 @@ public static class SongHarmonyAnalyzer
             }
         }
 
-        var chain = string.Join("-", degSeq);
+        var chain = "-" + string.Join("-", degSeq) + "-";
 
-        if (chain.Contains("0-7-9-5", StringComparison.Ordinal))
+        if (chain.Contains("-0-7-9-5-", StringComparison.Ordinal))
             found.Add("🌟 1–5–6–4 流行黄金四和弦循环");
-        if (chain.Contains("5-7-4-9", StringComparison.Ordinal))
+        if (chain.Contains("-5-7-4-9-", StringComparison.Ordinal))
             found.Add("🍂 4–5–3–6 华语/日系王道抒情走向");
-        if (chain.Contains("0-7-9-4-5-0", StringComparison.Ordinal))
+        if (chain.Contains("-0-7-9-4-5-0-", StringComparison.Ordinal))
             found.Add("🎻 1–5–6–3–4–1 卡农（Canon）经典级进");
-        if (chain.Contains("9-5-0-7", StringComparison.Ordinal))
+        if (chain.Contains("-9-5-0-7-", StringComparison.Ordinal))
             found.Add("🔥 6–4–1–5 燃系副歌和声循环");
-        if (chain.Contains("2-7-0", StringComparison.Ordinal))
+        if (chain.Contains("-2-7-0-", StringComparison.Ordinal))
             found.Add("🎷 2–5–1（ii–V–I）黄金功能终止式");
-        if (chain.Contains("9-7-5-4", StringComparison.Ordinal))
+        if (chain.Contains("-9-7-5-4-", StringComparison.Ordinal))
             found.Add("💃 6–5–4–3（i–bVII–bVI–V）安达卢西亚下行");
 
         // Check IV -> iv -> I minor plagal cadence
@@ -450,11 +463,13 @@ public static class SongHarmonyAnalyzer
         return found;
     }
 
-    private static bool IsBarreChord(string chordName)
-    {
-        var shape = ChordCatalog.ByName(chordName);
-        return shape is not null && (shape.Type == "barre" || shape.Barre is not null);
-    }
+    private static bool IsBarreChord(string chordName) =>
+        IsFullBarreShape(ChordCatalog.ByName(chordName));
+
+    private static bool IsFullBarreShape(ChordShape? shape) =>
+        shape is not null &&
+        (string.Equals(shape.Type, "barre", StringComparison.OrdinalIgnoreCase) ||
+         (shape.Barre is { } b && b.EndString - b.FromString >= 3));
 
     private static string BuildKeyName(int pitch, bool isMinor)
     {

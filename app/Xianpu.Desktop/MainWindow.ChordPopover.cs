@@ -85,7 +85,7 @@ public partial class MainWindow
 
         ApplyCustomChordResult(result);
 
-        if (applyToPopoverAnchor is { } anchor && ChordPopover.IsOpen)
+        if (applyToPopoverAnchor is { } anchor)
         {
             ScoreSurface.SetChordAt(anchor, result.ChordName);
             ChordPopover.IsOpen = false;
@@ -126,6 +126,29 @@ public partial class MainWindow
         {
             _library.CustomChordShapes.RemoveAll(s => string.Equals(s.Name, result.ChordName, StringComparison.OrdinalIgnoreCase));
             _library.CustomChordShapes.Add(result.CustomShape);
+
+            // Sync existing matching chords in the current song that still use default/old-custom ShapeId
+            if (_selectedSong is not null)
+            {
+                var customId = $"custom-{result.ChordName}";
+                var defaultBuiltIn = ChordCatalog.GetCandidates(result.ChordName, 8)
+                    .FirstOrDefault(s => !string.Equals(s.Type, "custom", StringComparison.OrdinalIgnoreCase));
+                foreach (var line in _selectedSong.Lines)
+                {
+                    foreach (var cp in line.Chords)
+                    {
+                        if (!string.Equals(ChordCatalog.NormalizeChordName(cp.Name), result.ChordName, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (string.IsNullOrWhiteSpace(cp.ShapeId)
+                            || cp.ShapeId.StartsWith("custom-", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(cp.ShapeId, result.ChordName, StringComparison.OrdinalIgnoreCase)
+                            || (defaultBuiltIn is not null && string.Equals(cp.ShapeId, defaultBuiltIn.Id, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            cp.ShapeId = customId;
+                        }
+                    }
+                }
+            }
         }
 
         ChordCatalog.LoadCustomData(_library.CustomChordsByKey, _library.CustomChordShapes);
@@ -306,7 +329,7 @@ public partial class MainWindow
             BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
             ToolTip = $"在 {ChordCatalog.NormalizeKeyBucket(key)} 调下新增左手和弦并填入"
         };
-        addPopoverChordBtn.Click += (_, _) => AddCustomChordForKey(key, anchor);
+        addPopoverChordBtn.Click += (_, _) => AddCustomChordForKey(key, _popoverAnchor ?? anchor);
         PopoverChordWrap.Children.Add(addPopoverChordBtn);
 
         InlineChordBox.Text = initialText;
@@ -751,6 +774,50 @@ public partial class MainWindow
         SetStatus($"已将全曲 {changed} 处「{guideShape.Name}」把位更新为「{picked.SelectedShape.Label}」。");
     }
 
+    private void BatchReplaceChordInSong(string sourceChordName)
+    {
+        if (_selectedSong is null || string.IsNullOrWhiteSpace(sourceChordName))
+            return;
+
+        var normalizedSource = ChordCatalog.NormalizeChordName(sourceChordName);
+        var matching = _selectedSong.Lines
+            .SelectMany(l => l.Chords)
+            .Where(c => string.Equals(ChordCatalog.NormalizeChordName(c.Name), normalizedSource, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matching.Count == 0)
+            return;
+
+        var input = PromptSingleLine(
+            "批量替换全曲和弦",
+            $"将全曲全部 {matching.Count} 处「{normalizedSource}」统一替换为（例如 F#7、G#m7）：",
+            normalizedSource);
+
+        if (string.IsNullOrWhiteSpace(input))
+            return;
+
+        var normalizedTarget = ChordCatalog.NormalizeChordName(input);
+        if (string.IsNullOrWhiteSpace(normalizedTarget) ||
+            string.Equals(normalizedTarget, normalizedSource, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var targetShape = ChordCatalog.ByName(normalizedTarget);
+        var targetShapeId = targetShape?.Id ?? "";
+        foreach (var chord in matching)
+        {
+            chord.Name = normalizedTarget;
+            chord.ShapeId = targetShapeId;
+        }
+
+        ScoreSurface.Rebuild();
+        UpdateActionStates();
+        RecordUndoSnapshotIfChanged();
+        SaveLibraryQuietly();
+        if (targetShape is not null)
+            AuditionChordShape(targetShape);
+        SetStatus($"已将全曲 {matching.Count} 处「{normalizedSource}」批量替换为「{normalizedTarget}」（可 Ctrl+Z 撤销）。");
+    }
+
     private void NewSong_Click(object sender, RoutedEventArgs e)
     {
         var song = new SongModel
@@ -788,8 +855,14 @@ public partial class MainWindow
         {
             CommitFields();
             AiScoreImporter.MergeIntoSong(_selectedSong, parsed.Song);
-            SelectSong(_selectedSong);
-            SetStatus($"AI 追加导入成功（+{parsed.LineCount} 句歌词、+{parsed.ChordCount} 个和弦、+{parsed.TabBarCount} 个六线谱小节），点击「保存」可更新到本地曲库。");
+            ScoreSurface.SetSong(_selectedSong);
+            UpdatePartArrangeButtonCue();
+            RefreshQuickChordBar();
+            UpdateViewportScale();
+            UpdateActionStates();
+            SaveLibraryQuietly();
+            RefreshLibraryList();
+            SetStatus($"AI 追加导入成功（+{parsed.LineCount} 句歌词、+{parsed.ChordCount} 个和弦、+{parsed.TabBarCount} 个六线谱小节，支持 Ctrl+Z 撤销）。");
         }
         else
         {

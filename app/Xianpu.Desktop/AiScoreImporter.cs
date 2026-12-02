@@ -241,6 +241,12 @@ internal static class AiScoreImporter
                 cloned.Kind = TabSectionKind.Intro;
                 cloned.InsertAfterLineIndex = -1;
             }
+            else if (lineOffset > 0 && cloned.Kind == TabSectionKind.Intro)
+            {
+                // Appending a subsequent page whose TAB defaulted to Intro: place it after the existing page's last line
+                cloned.Kind = TabSectionKind.Interlude;
+                cloned.InsertAfterLineIndex = lineOffset - 1;
+            }
             else if (cloned.InsertAfterLineIndex >= 0)
             {
                 cloned.InsertAfterLineIndex += lineOffset;
@@ -408,6 +414,11 @@ internal static class AiScoreImporter
                     ShapeId = ChordCatalog.ByName(normalized)?.Id ?? ""
                 });
             }
+            mainChords.Sort((a, b) =>
+            {
+                var cmp = a.Position.CompareTo(b.Position);
+                return cmp != 0 ? cmp : (a.BeforeChar == b.BeforeChar ? 0 : (a.BeforeChar ? -1 : 1));
+            });
         }
 
         var altLyrics = new List<string>();

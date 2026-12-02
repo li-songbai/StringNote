@@ -549,7 +549,7 @@ internal static class SettingsDialog
         var dialog = AppDialogs.CreateCardWindow(
             owner,
             "目标目录已有曲库",
-            "请选择如何处理目标目录中已存在的 library.json",
+            "请选择如何处理目标目录中已存在的曲库数据（stringnote.db）",
             480,
             null,
             resizable: false,

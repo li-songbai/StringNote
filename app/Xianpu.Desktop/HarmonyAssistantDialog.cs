@@ -359,7 +359,14 @@ internal static class HarmonyAssistantDialog
         Grid.SetRow(scroll, 0);
         root.Children.Add(scroll);
 
-        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = false };
+        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = true };
+        var closeBtn = AppDialogs.CreateSecondaryButton(owner, "关闭", minWidth: 82);
+        closeBtn.IsCancel = true;
+        closeBtn.Margin = new Thickness(12, 0, 0, 0);
+        closeBtn.Click += (_, _) => AppDialogs.CloseWithResult(window, false);
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        footer.Children.Add(closeBtn);
+
         var hint = new TextBlock
         {
             Text = "提示：黄色标签代表「副属离调（V/x）」，紫色标签代表「同主音借用（如 iv / bVII）」，正是流行歌好听的和声密码。",
@@ -368,14 +375,7 @@ internal static class HarmonyAssistantDialog
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        DockPanel.SetDock(hint, Dock.Left);
         footer.Children.Add(hint);
-
-        var closeBtn = AppDialogs.CreateSecondaryButton(owner, "关闭", minWidth: 82);
-        closeBtn.IsCancel = true;
-        closeBtn.Click += (_, _) => AppDialogs.CloseWithResult(window, false);
-        DockPanel.SetDock(closeBtn, Dock.Right);
-        footer.Children.Add(closeBtn);
 
         Grid.SetRow(footer, 1);
         root.Children.Add(footer);

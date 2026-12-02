@@ -53,10 +53,12 @@ public static class ChordVoicingOptimizer
         if (slots.Count == 0)
             return new VoicingOptimizationResult(0, 0, 0, 0);
 
-        var beforeShift = ComputeAverageFretShift(
-            slots.Select(s => (
-                Shape: ChordCatalog.ByShapeId(s.Placement.ShapeId) ?? ChordCatalog.ByName(s.Placement.Name),
-                s.LineIndex)).ToList());
+        var beforeShapes = slots
+            .Select(s => (
+                Shape: ChordCatalog.Resolve(s.Placement.ShapeId, s.Placement.Name),
+                s.LineIndex))
+            .ToList();
+        var beforeShift = ComputeAverageFretShift(beforeShapes);
 
         var n = slots.Count;
         var dp = new double[n][];
@@ -128,11 +130,10 @@ public static class ChordVoicingOptimizer
         {
             var chosen = slots[i].Candidates[chosenIndices[i]];
             afterShapes.Add((chosen, slots[i].LineIndex));
-            if (!string.Equals(slots[i].Placement.ShapeId, chosen.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                slots[i].Placement.ShapeId = chosen.Id;
+            var beforeId = beforeShapes[i].Shape?.Id;
+            if (!string.Equals(beforeId, chosen.Id, StringComparison.OrdinalIgnoreCase))
                 changed++;
-            }
+            slots[i].Placement.ShapeId = chosen.Id;
         }
 
         var afterShift = ComputeAverageFretShift(afterShapes);

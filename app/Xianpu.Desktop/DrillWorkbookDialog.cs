@@ -207,9 +207,16 @@ public static class DrillWorkbookDialog
             };
             if (sfd.ShowDialog() != true) return;
 
-            ExportWorkbookPng(sfd.FileName, $"弦笺 · 吉他指板内化训练册（{MusicTheoryCatalog.NoteName(tonicPitch, pf)} 调基准）", items);
-            setStatus?.Invoke($"已导出 {items.Count} 课合集高清长图：{sfd.FileName}");
-            AppDialogs.CloseWithResult(dialog, true);
+            try
+            {
+                ExportWorkbookPng(sfd.FileName, $"弦笺 · 吉他指板内化训练册（{MusicTheoryCatalog.NoteName(tonicPitch, pf)} 调基准）", items);
+                setStatus?.Invoke($"已导出 {items.Count} 课合集高清长图：{sfd.FileName}");
+                AppDialogs.CloseWithResult(dialog, true);
+            }
+            catch (Exception ex)
+            {
+                AppDialogs.ShowError(dialog, "导出练习册长图失败", $"{ex.Message}\n\n建议：课数较多时优先点击「🖨 打印 / 导出 A4 PDF」分页输出，清晰度更高且不占内存。");
+            }
         };
         DockPanel.SetDock(pngBtn, Dock.Right);
 
@@ -229,27 +236,54 @@ public static class DrillWorkbookDialog
     {
         const double width = 980;
         const double pad = 34;
-        const double dpiScale = 2.0;
         var contentW = width - pad * 2;
-
-        double totalH = pad + 56;
-        foreach (var (_, drill) in items)
-            totalH += 34 + TabPainter.MeasureSectionHeight(drill.Section, contentW) + 18;
-        totalH += pad;
 
         var titleFace = new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
         var bodyFace = new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+
+        // Pre-measure actual wrapped text heights so long titles/tips never clip the bottom
+        var preTitle = new FormattedText(workbookTitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, titleFace, 20, AppDialogs.TitleBrush, 1.0)
+        {
+            MaxTextWidth = contentW
+        };
+        var preSub = new FormattedText($"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm}  ·  共收录 {items.Count} 套渐进练习", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bodyFace, 11.5, AppDialogs.MutedBrush, 1.0)
+        {
+            MaxTextWidth = contentW
+        };
+        var headerHeight = preTitle.Height + preSub.Height + 18;
+        var totalH = pad + headerHeight;
+        foreach (var (preset, drill) in items)
+        {
+            var itemTitleMeasure = new FormattedText($"[{preset.CodeBadge}] {preset.Title}  （建议 {preset.SuggestedBpm} BPM）— {preset.CoachingTip}",
+                CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bodyFace, 11.5, AppDialogs.BodyBrush, 1.0)
+            {
+                MaxTextWidth = contentW
+            };
+            totalH += itemTitleMeasure.Height + 6 + TabPainter.MeasureSectionHeight(drill.Section, contentW) + 18;
+        }
+        totalH += pad;
+
+        // Automatically scale down DPI if total bitmap pixel height would exceed safe WIC limits
+        var dpiScale = totalH * 2.0 <= 14000 ? 2.0 : (totalH * 1.5 <= 14000 ? 1.5 : 1.0);
+        if (totalH * dpiScale > 18000)
+            throw new InvalidOperationException($"所选 {items.Count} 课合集总高度（{(int)totalH}px）超出单张 PNG 安全尺寸上限。");
 
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
             dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, totalH));
-            var hFt = new FormattedText(workbookTitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, titleFace, 20, AppDialogs.TitleBrush, dpiScale);
+            var hFt = new FormattedText(workbookTitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, titleFace, 20, AppDialogs.TitleBrush, dpiScale)
+            {
+                MaxTextWidth = contentW
+            };
             dc.DrawText(hFt, new Point(pad, pad));
-            var subFt = new FormattedText($"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm}  ·  共收录 {items.Count} 套渐进练习", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bodyFace, 11.5, AppDialogs.MutedBrush, dpiScale);
-            dc.DrawText(subFt, new Point(pad, pad + 28));
+            var subFt = new FormattedText($"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm}  ·  共收录 {items.Count} 套渐进练习", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bodyFace, 11.5, AppDialogs.MutedBrush, dpiScale)
+            {
+                MaxTextWidth = contentW
+            };
+            dc.DrawText(subFt, new Point(pad, pad + hFt.Height + 4));
 
-            var y = pad + 56.0;
+            var y = pad + headerHeight;
             foreach (var (preset, drill) in items)
             {
                 var itemTitle = new FormattedText($"[{preset.CodeBadge}] {preset.Title}  （建议 {preset.SuggestedBpm} BPM）— {preset.CoachingTip}",
@@ -265,7 +299,7 @@ public static class DrillWorkbookDialog
             }
         }
 
-        var rtb = new RenderTargetBitmap((int)(width * dpiScale), (int)(totalH * dpiScale), 96 * dpiScale, 96 * dpiScale, PixelFormats.Pbgra32);
+        var rtb = new RenderTargetBitmap((int)Math.Ceiling(width * dpiScale), (int)Math.Ceiling(totalH * dpiScale), 96 * dpiScale, 96 * dpiScale, PixelFormats.Pbgra32);
         rtb.Render(dv);
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(rtb));
@@ -313,7 +347,13 @@ public static class DrillWorkbookDialog
 
             foreach (var entry in _items)
             {
-                var h = 36 + TabPainter.MeasureSectionHeight(entry.Drill.Section, contentW) + 14;
+                var tipMeasure = new FormattedText(
+                    $"[{entry.Preset.CodeBadge}] {entry.Preset.Title}（建议 {entry.Preset.SuggestedBpm} BPM）— {entry.Preset.CoachingTip}",
+                    CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BodyFace, 10.5, AppDialogs.BodyBrush, 1.0)
+                {
+                    MaxTextWidth = contentW
+                };
+                var h = tipMeasure.Height + 5 + TabPainter.MeasureSectionHeight(entry.Drill.Section, contentW) + 14;
                 if (current.Count > 0 && used + h > budget)
                 {
                     _pages.Add(current);
@@ -349,11 +389,17 @@ public static class DrillWorkbookDialog
 
                 if (pageNumber == 0)
                 {
-                    var hFt = new FormattedText(_title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, 17, AppDialogs.TitleBrush, 1.0);
+                    var hFt = new FormattedText(_title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, 17, AppDialogs.TitleBrush, 1.0)
+                    {
+                        MaxTextWidth = contentW
+                    };
                     dc.DrawText(hFt, new Point(MarginX, y));
-                    var subFt = new FormattedText($"打印日期：{DateTime.Now:yyyy-MM-dd}  ·  共 {_items.Count} 套练习", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BodyFace, 10.5, AppDialogs.MutedBrush, 1.0);
-                    dc.DrawText(subFt, new Point(MarginX, y + 24));
-                    y += 50;
+                    var subFt = new FormattedText($"打印日期：{DateTime.Now:yyyy-MM-dd}  ·  共 {_items.Count} 套练习", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, BodyFace, 10.5, AppDialogs.MutedBrush, 1.0)
+                    {
+                        MaxTextWidth = contentW
+                    };
+                    dc.DrawText(subFt, new Point(MarginX, y + hFt.Height + 4));
+                    y += hFt.Height + subFt.Height + 14;
                 }
 
                 foreach (var (preset, drill) in _pages[pageNumber])

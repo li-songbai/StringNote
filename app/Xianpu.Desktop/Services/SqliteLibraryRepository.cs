@@ -221,13 +221,35 @@ public static class SqliteLibraryRepository
                 FOREIGN KEY (asset_id) REFERENCES media_assets(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_deck_tracks_last_played ON audio_deck_tracks(last_played_at DESC);
-
-            INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '1');
             """;
         cmd.ExecuteNonQuery();
+
+        using var checkCmd = conn.CreateCommand();
+        checkCmd.CommandText = "SELECT value FROM schema_meta WHERE key = 'schema_version';";
+        var existingRaw = checkCmd.ExecuteScalar() as string;
+        if (int.TryParse(existingRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var existingVer))
+        {
+            if (existingVer > CurrentSchemaVersion)
+                throw new InvalidDataException($"当前曲库由更新版本的弦笺创建（Schema v{existingVer} > v{CurrentSchemaVersion}），请升级弦笺后再打开。");
+        }
+        else
+        {
+            using var insertVer = conn.CreateCommand();
+            insertVer.CommandText = "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', $ver);";
+            insertVer.Parameters.AddWithValue("$ver", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture));
+            insertVer.ExecuteNonQuery();
+        }
     }
 
-    public static LibraryData LoadLibrary(string dbPath)
+    private static bool TableExists(SqliteConnection conn, string tableName)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
+        cmd.Parameters.AddWithValue("$name", tableName);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    public static LibraryData LoadLibrary(string dbPath, bool readOnly = false)
     {
         if (!File.Exists(dbPath))
             return new LibraryData();
@@ -237,8 +259,11 @@ public static class SqliteLibraryRepository
 
         try
         {
-            using var conn = OpenConnection(dbPath, readOnly: false);
-            EnsureSchema(conn);
+            using var conn = OpenConnection(dbPath, readOnly: readOnly);
+            if (!readOnly)
+                EnsureSchema(conn);
+            else if (!TableExists(conn, "songs"))
+                throw new InvalidDataException($"数据库文件缺少核心曲库表：{dbPath}");
 
             var data = new LibraryData
             {
@@ -247,6 +272,7 @@ public static class SqliteLibraryRepository
             };
 
             // 1. Categories
+            if (!readOnly || TableExists(conn, "categories"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT name FROM categories ORDER BY sort_order ASC, name ASC;";
@@ -300,6 +326,7 @@ public static class SqliteLibraryRepository
             }
 
             // 3. Custom chords by key
+            if (!readOnly || TableExists(conn, "custom_chords_by_key"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT key_name, chord_name FROM custom_chords_by_key ORDER BY key_name ASC, sort_order ASC;";
@@ -318,6 +345,7 @@ public static class SqliteLibraryRepository
             }
 
             // 4. Custom chord shapes
+            if (!readOnly || TableExists(conn, "custom_chord_shapes"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT name, base_fret, frets_json, fingers_json, label FROM custom_chord_shapes;";
@@ -336,6 +364,7 @@ public static class SqliteLibraryRepository
             }
 
             // 5. Theory notes
+            if (!readOnly || TableExists(conn, "theory_notes"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = """
@@ -370,6 +399,7 @@ public static class SqliteLibraryRepository
             }
 
             // 6. Completed theory lessons
+            if (!readOnly || TableExists(conn, "completed_theory_lessons"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT lesson_id FROM completed_theory_lessons;";
@@ -379,6 +409,7 @@ public static class SqliteLibraryRepository
             }
 
             // 7. Drill best BPMs & history
+            if (!readOnly || TableExists(conn, "drill_best_bpms"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT drill_id, best_bpm FROM drill_best_bpms;";
@@ -387,6 +418,7 @@ public static class SqliteLibraryRepository
                     data.DrillBestBpms[r.GetString(0)] = r.GetInt32(1);
             }
 
+            if (!readOnly || TableExists(conn, "drill_bpm_history"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT drill_id, recorded_at, bpm FROM drill_bpm_history ORDER BY id ASC;";
@@ -408,6 +440,7 @@ public static class SqliteLibraryRepository
             }
 
             // 8. Workout logs
+            if (!readOnly || TableExists(conn, "workout_logs"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT date_key, minutes, completed_drills FROM workout_logs ORDER BY date_key ASC;";
@@ -424,6 +457,7 @@ public static class SqliteLibraryRepository
             }
 
             // 9. Ear training totals & per-mode breakdown
+            if (!readOnly || TableExists(conn, "ear_meta"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT key, int_value FROM ear_meta;";
@@ -438,6 +472,7 @@ public static class SqliteLibraryRepository
                 }
             }
 
+            if (!readOnly || TableExists(conn, "ear_stats_by_mode"))
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "SELECT mode, correct_count, attempt_count FROM ear_stats_by_mode;";
@@ -625,6 +660,9 @@ public static class SqliteLibraryRepository
     /// </summary>
     public static void UpsertSong(string dbPath, SongModel song, int sortOrder = -1)
     {
+        if (string.IsNullOrWhiteSpace(song.Id))
+            song.Id = Guid.NewGuid().ToString("N");
+
         using var conn = OpenConnection(dbPath, readOnly: false);
         EnsureSchema(conn);
         using var tx = conn.BeginTransaction();
@@ -741,17 +779,33 @@ public static class SqliteLibraryRepository
 
     public static void CreateOnlineBackup(string dbPath, string destPath)
     {
-        var destDir = Path.GetDirectoryName(destPath);
+        var fullSrc = Path.GetFullPath(dbPath);
+        var fullDst = Path.GetFullPath(destPath);
+        if (string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("备份目标路径不能与当前活跃曲库文件相同，请选择其他文件名或目录。");
+
+        var destDir = Path.GetDirectoryName(fullDst);
         if (!string.IsNullOrWhiteSpace(destDir))
             Directory.CreateDirectory(destDir);
-        if (File.Exists(destPath))
-            File.Delete(destPath);
 
-        using var conn = OpenConnection(dbPath, readOnly: false);
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "VACUUM INTO $dest;";
-        cmd.Parameters.AddWithValue("$dest", destPath);
-        cmd.ExecuteNonQuery();
+        var tempDest = $"{fullDst}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var conn = OpenConnection(fullSrc, readOnly: false))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "VACUUM INTO $dest;";
+                cmd.Parameters.AddWithValue("$dest", tempDest);
+                cmd.ExecuteNonQuery();
+            }
+
+            File.Move(tempDest, fullDst, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempDest)) File.Delete(tempDest); } catch { }
+            throw;
+        }
     }
 
     // ─── Managed Media Assets & Real-Song Audio Deck Bookmarks ───────────────────

@@ -69,6 +69,82 @@ public sealed class FretboardCanvas : FrameworkElement
     private static readonly Brush CapoVeilBrush = Freeze(new SolidColorBrush(Color.FromArgb(118, 15, 23, 42)));
     private static readonly Brush HoverPillBg = Freeze(new SolidColorBrush(Color.FromArgb(232, 22, 30, 42)));
 
+    // Pre-frozen static theme brushes & pens for zero-allocation OnRender
+    private static readonly Brush MapleWoodBrush = Freeze(new LinearGradientBrush
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(0, 1),
+        GradientStops = [new GradientStop(MapleTop, 0), new GradientStop(MapleMid, 0.52), new GradientStop(MapleBot, 1)]
+    });
+    private static readonly Brush RoseWoodBrush = Freeze(new LinearGradientBrush
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(0, 1),
+        GradientStops = [new GradientStop(RoseTop, 0), new GradientStop(RoseMid, 0.52), new GradientStop(RoseBot, 1)]
+    });
+    private static readonly Pen MapleBindingPen = Freeze(new Pen(MapleBinding, 1.8));
+    private static readonly Pen RoseBindingPen = Freeze(new Pen(RoseBinding, 1.8));
+    private static readonly Pen MapleGrainPen = Freeze(new Pen(MapleGrain, 1.0));
+    private static readonly Pen RoseGrainPen = Freeze(new Pen(RoseGrain, 1.0));
+    private static readonly Brush OpenColLightBrush = Freeze(new SolidColorBrush(Color.FromArgb(22, 100, 116, 139)));
+    private static readonly Brush OpenColDarkBrush = Freeze(new SolidColorBrush(Color.FromArgb(26, 30, 41, 59)));
+    private static readonly Pen InlayRimLightPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(50, 255, 255, 255))), 0.8));
+    private static readonly Pen InlayRimDarkPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255))), 0.8));
+    private static readonly Pen WireShadowLightPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(55, 15, 23, 42))), 2.2));
+    private static readonly Pen WireShadowDarkPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(95, 15, 23, 42))), 2.2));
+    private static readonly Pen WireMetalLightPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(176, 166, 150))), 1.5));
+    private static readonly Pen WireMetalDarkPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(204, 198, 190))), 1.5));
+    private static readonly Pen WireShinePen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(145, 255, 255, 255))), 0.7));
+    private static readonly Brush NutLightBrush = Freeze(new LinearGradientBrush(Color.FromRgb(74, 85, 104), Color.FromRgb(45, 55, 72), 0));
+    private static readonly Brush NutDarkBrush = Freeze(new LinearGradientBrush(Color.FromRgb(248, 241, 224), Color.FromRgb(220, 208, 184), 0));
+    private static readonly Pen NutBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(90, 15, 23, 42))), 0.9));
+    private static readonly Brush KeyFretPillBrush = Freeze(new SolidColorBrush(Color.FromRgb(234, 243, 237)));
+    private static readonly Brush ReverseMuteFill = Freeze(new SolidColorBrush(Color.FromRgb(254, 226, 226)));
+    private static readonly Brush ReverseOpenFill = Freeze(new SolidColorBrush(Color.FromRgb(220, 252, 231)));
+    private static readonly Brush OpenBadgeDefaultFill = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+    private static readonly Brush ReverseMuteText = Freeze(new SolidColorBrush(Color.FromRgb(185, 28, 28)));
+    private static readonly Pen ReverseMuteBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113))), 1.2));
+    private static readonly Pen ReverseOpenBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(34, 197, 94))), 1.2));
+    private static readonly Pen OpenBadgeBorderDefaultPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240))), 0.9));
+    private static readonly Pen OpenBadgeBorderReversePen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240))), 1.2));
+    private static readonly Pen CapoClampPen = Freeze(new Pen(CapoAccentBrush, 1.5));
+    private static readonly Pen CapoBarPen = Freeze(new Pen(CapoAccentBrush, 2.0));
+    private static readonly Pen ScaleNoteBorderPen = Freeze(new Pen(ScaleNoteBorder, 1.3));
+    private static readonly Pen WhiteChordRingPen = Freeze(new Pen(Brushes.White, 2.6));
+    private static readonly Pen WhiteDrillRingPen = Freeze(new Pen(Brushes.White, 2.8));
+    private static readonly Brush DotGlossBrush = Freeze(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)));
+    private static readonly Brush DrillNextFill = Freeze(new SolidColorBrush(Color.FromArgb(30, 37, 99, 235)));
+    private static readonly Pen DrillNextPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(210, 37, 99, 235))), 2.0) { DashStyle = DashStyles.Dash });
+    private static readonly Pen DrillArcPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(195, 37, 99, 235))), 2.0) { DashStyle = DashStyles.Dash });
+    private static readonly Pen DrillHeadPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(225, 37, 99, 235))), 2.1));
+    private static readonly Brush DrillAccentFill = Freeze(new SolidColorBrush(Color.FromArgb(55, 245, 158, 11)));
+    private static readonly Brush DrillAccentText = Freeze(new SolidColorBrush(Color.FromRgb(217, 119, 6)));
+    private static readonly Pen DrillAccentPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11))), 3.0));
+    private static readonly Pen DrillAccentSecPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11))), 2.8));
+    private static readonly Brush DrillDyadFill = Freeze(new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)));
+    private static readonly Pen DrillDyadPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(195, 245, 158, 11))), 2.4));
+
+    private static readonly Pen[] StringShadowPens = Enumerable.Range(0, 6)
+        .Select(s => Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(45, 15, 23, 42))), 1.0 + (5 - s) * 0.32)))
+        .ToArray();
+    private static readonly Pen[] StringLightPens = Enumerable.Range(0, 6)
+        .Select(s => Freeze(new Pen(Freeze(new SolidColorBrush(s <= 2 ? Color.FromRgb(148, 114, 72) : Color.FromRgb(112, 122, 134))), 1.0 + (5 - s) * 0.32)))
+        .ToArray();
+    private static readonly Pen[] StringDarkPens = Enumerable.Range(0, 6)
+        .Select(s => Freeze(new Pen(Freeze(new SolidColorBrush(s <= 2 ? Color.FromRgb(224, 192, 146) : Color.FromRgb(232, 236, 242))), 1.0 + (5 - s) * 0.32)))
+        .ToArray();
+
+    // Cached theory data invalidated only when fretboard parameters change
+    private (int Tonic, bool Minor, string TuningId)? _cachedCagedKey;
+    private List<CagedBoxInstance> _cachedCagedBoxes = [];
+    private (int Tonic, string ScaleId, string TuningId)? _cachedThreeNpsKey;
+    private List<ThreeNpsBoxInstance> _cachedThreeNpsBoxes = [];
+    private (int Tonic, string ScaleId)? _cachedScaleSetsKey;
+    private HashSet<int> _cachedScaleSet = [];
+    private HashSet<int> _cachedTriadSet = [];
+    private string? _cachedJamChordName;
+    private ParsedChord? _cachedJamChord;
+
     private sealed record BadgeHitRegion(string ShapeLetter, Rect Bounds);
 
     private double _pixelsPerDip = 1.0;
@@ -121,8 +197,8 @@ public sealed class FretboardCanvas : FrameworkElement
 
     public FretboardCanvas()
     {
-        MinHeight = 224;
-        Height = 244;
+        MinHeight = 168;
+        Height = 232;
         Cursor = Cursors.Hand;
         SnapsToDevicePixels = true;
         ClipToBounds = false;
@@ -154,12 +230,15 @@ public sealed class FretboardCanvas : FrameworkElement
             _pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             InvalidateVisual();
         };
+        Unloaded += (_, _) => StopAnimations();
     }
 
     public void Refresh() => InvalidateVisual();
 
     public void StopAnimations()
     {
+        _rippleTimer.Stop();
+        _activeRipples.Clear();
         _seqAnimTimer.Stop();
         _seqAnimQueue.Clear();
         _seqAnimIndex = 0;
@@ -475,19 +554,10 @@ public sealed class FretboardCanvas : FrameworkElement
         dc.DrawRoundedRectangle(SoftShadowBrush, null, new Rect(woodRect.X + 2, woodRect.Y + 4, woodRect.Width, woodRect.Height), 7, 7);
 
         // ─── 2. Fretboard Wood Body + Subtle Grain + Edge Binding ─────────────────
-        var woodBrush = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(0, 1),
-            GradientStops = DarkRosewood
-                ? [new GradientStop(RoseTop, 0), new GradientStop(RoseMid, 0.52), new GradientStop(RoseBot, 1)]
-                : [new GradientStop(MapleTop, 0), new GradientStop(MapleMid, 0.52), new GradientStop(MapleBot, 1)]
-        };
-        var bindingBrush = DarkRosewood ? RoseBinding : MapleBinding;
-        dc.DrawRoundedRectangle(woodBrush, new Pen(bindingBrush, 1.8), woodRect, 6, 6);
+        dc.DrawRoundedRectangle(DarkRosewood ? RoseWoodBrush : MapleWoodBrush, DarkRosewood ? RoseBindingPen : MapleBindingPen, woodRect, 6, 6);
 
         // Subtle horizontal wood grain streaks
-        var grainPen = new Pen(DarkRosewood ? RoseGrain : MapleGrain, 1.0);
+        var grainPen = DarkRosewood ? RoseGrainPen : MapleGrainPen;
         for (var i = 1; i <= 7; i++)
         {
             var gy = _boardTop + _boardHeight * (i / 8.0);
@@ -497,7 +567,7 @@ public sealed class FretboardCanvas : FrameworkElement
         // Open-string headstock/nut column subtle pill
         var openColRect = new Rect(_boardLeft, _boardTop + 1, _fretX[0] - _boardLeft - 2, _boardHeight - 2);
         dc.DrawRoundedRectangle(
-            DarkRosewood ? new SolidColorBrush(Color.FromArgb(26, 30, 41, 59)) : new SolidColorBrush(Color.FromArgb(22, 100, 116, 139)),
+            DarkRosewood ? OpenColDarkBrush : OpenColLightBrush,
             null,
             openColRect,
             5,
@@ -505,7 +575,7 @@ public sealed class FretboardCanvas : FrameworkElement
 
         // ─── 3. Pearl Fret Inlay Markers (3, 5, 7, 9, 12 double, 15, 17) ──────────
         var inlayBrush = DarkRosewood ? RoseInlay : MapleInlay;
-        var inlayRim = new Pen(DarkRosewood ? new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)), 0.8);
+        var inlayRim = DarkRosewood ? InlayRimDarkPen : InlayRimLightPen;
         int[] singleDots = [3, 5, 7, 9, 15, 17];
         var midY = _boardTop + _boardHeight / 2.0;
         foreach (var f in singleDots)
@@ -521,24 +591,19 @@ public sealed class FretboardCanvas : FrameworkElement
         }
 
         // ─── 4. Metallic Fret Wires (with specular highlight) + Bone Nut ──────────
-        var wireShadowPen = new Pen(new SolidColorBrush(Color.FromArgb(DarkRosewood ? (byte)95 : (byte)55, 15, 23, 42)), 2.2);
-        var wireMetalPen = new Pen(DarkRosewood ? new SolidColorBrush(Color.FromRgb(204, 198, 190)) : new SolidColorBrush(Color.FromRgb(176, 166, 150)), 1.5);
-        var wireShinePen = new Pen(new SolidColorBrush(Color.FromArgb(145, 255, 255, 255)), 0.7);
+        var wireShadowPen = DarkRosewood ? WireShadowDarkPen : WireShadowLightPen;
+        var wireMetalPen = DarkRosewood ? WireMetalDarkPen : WireMetalLightPen;
         for (var f = 1; f <= TotalFrets; f++)
         {
             var x = _fretX[f];
             dc.DrawLine(wireShadowPen, new Point(x + 1.1, _boardTop + 2), new Point(x + 1.1, _boardTop + _boardHeight - 2));
             dc.DrawLine(wireMetalPen, new Point(x, _boardTop + 2), new Point(x, _boardTop + _boardHeight - 2));
-            dc.DrawLine(wireShinePen, new Point(x - 0.5, _boardTop + 2), new Point(x - 0.5, _boardTop + _boardHeight - 2));
+            dc.DrawLine(WireShinePen, new Point(x - 0.5, _boardTop + 2), new Point(x - 0.5, _boardTop + _boardHeight - 2));
         }
 
         // Bone Nut (ivory block with crisp border)
         var nutRect = new Rect(_fretX[0] - 3.5, _boardTop - 0.5, 7, _boardHeight + 1);
-        var nutBrush = new LinearGradientBrush(
-            DarkRosewood ? Color.FromRgb(248, 241, 224) : Color.FromRgb(74, 85, 104),
-            DarkRosewood ? Color.FromRgb(220, 208, 184) : Color.FromRgb(45, 55, 72),
-            0);
-        dc.DrawRoundedRectangle(nutBrush, new Pen(new SolidColorBrush(Color.FromArgb(90, 15, 23, 42)), 0.9), nutRect, 2.2, 2.2);
+        dc.DrawRoundedRectangle(DarkRosewood ? NutDarkBrush : NutLightBrush, NutBorderPen, nutRect, 2.2, 2.2);
 
         // ─── 5. Fret Numbers & Left Open-String Badges ────────────────────────────
         for (var f = 1; f <= TotalFrets; f++)
@@ -553,7 +618,7 @@ public sealed class FretboardCanvas : FrameworkElement
             if (isKeyFret)
             {
                 var pill = new Rect(cx - 11, _boardTop + _boardHeight + 5, 22, 16);
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(234, 243, 237)), null, pill, 8, 8);
+                dc.DrawRoundedRectangle(KeyFretPillBrush, null, pill, 8, 8);
             }
             dc.DrawText(numText, new Point(cx - numText.Width / 2, _boardTop + _boardHeight + 5.5));
         }
@@ -565,19 +630,13 @@ public sealed class FretboardCanvas : FrameworkElement
             var isMutedInReverse = ReversePickMode && ReversePickedRelFrets[s] is null;
             var isOpenInReverse = ReversePickMode && ReversePickedRelFrets[s] == 0;
             dc.DrawRoundedRectangle(
-                isMutedInReverse
-                    ? new SolidColorBrush(Color.FromRgb(254, 226, 226))
-                    : (isOpenInReverse ? new SolidColorBrush(Color.FromRgb(220, 252, 231)) : new SolidColorBrush(Color.FromRgb(241, 245, 249))),
-                new Pen(
-                    isMutedInReverse
-                        ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
-                        : (isOpenInReverse ? new SolidColorBrush(Color.FromRgb(34, 197, 94)) : new SolidColorBrush(Color.FromRgb(226, 232, 240))),
-                    ReversePickMode ? 1.2 : 0.9),
+                isMutedInReverse ? ReverseMuteFill : (isOpenInReverse ? ReverseOpenFill : OpenBadgeDefaultFill),
+                isMutedInReverse ? ReverseMuteBorderPen : (isOpenInReverse ? ReverseOpenBorderPen : (ReversePickMode ? OpenBadgeBorderReversePen : OpenBadgeBorderDefaultPen)),
                 badgeRect,
                 6,
                 6);
             var numFt = CreateText(isMutedInReverse ? "×" : $"{6 - s}", 9.5, MonoTypeface,
-                isMutedInReverse ? new SolidColorBrush(Color.FromRgb(185, 28, 28)) : AppDialogs.MutedBrush);
+                isMutedInReverse ? ReverseMuteText : AppDialogs.MutedBrush);
             var noteFt = CreateText(openName, 10.5, DotTypeface,
                 isMutedInReverse ? AppDialogs.MutedBrush : AppDialogs.TitleBrush);
             dc.DrawText(numFt, new Point(badgeRect.Left + 5, _stringY[s] - numFt.Height / 2));
@@ -585,33 +644,53 @@ public sealed class FretboardCanvas : FrameworkElement
         }
 
         // ─── 6. Strings with Subtle Cast Shadow ───────────────────────────────────
+        var stringPens = DarkRosewood ? StringDarkPens : StringLightPens;
         for (var s = 0; s < 6; s++)
         {
-            var thickness = 1.0 + (5 - s) * 0.32;
             var y = _stringY[s];
-            dc.DrawLine(new Pen(new SolidColorBrush(Color.FromArgb(45, 15, 23, 42)), thickness),
+            dc.DrawLine(StringShadowPens[s],
                 new Point(_boardLeft + 2, y + 1.4), new Point(_fretX[TotalFrets] - 1, y + 1.4));
-
-            var stringColor = DarkRosewood
-                ? (s <= 2 ? Color.FromRgb(224, 192, 146) : Color.FromRgb(232, 236, 242))
-                : (s <= 2 ? Color.FromRgb(148, 114, 72) : Color.FromRgb(112, 122, 134));
-            dc.DrawLine(new Pen(new SolidColorBrush(stringColor), thickness),
+            dc.DrawLine(stringPens[s],
                 new Point(_boardLeft + 2, y), new Point(_fretX[TotalFrets] - 1, y));
         }
 
         // ─── 7. CAGED 5-Color Interlocking Outlines OR 3NPS 7-Position Runways ────
-        var cagedBoxes = (ShowCagedBoxes && !ShowThreeNpsBoxes)
-            ? MusicTheoryCatalog.ComputeCagedBoxes(TonicPitch, Scale.IsMinorFamily, Tuning, TotalFrets)
-            : [];
+        List<CagedBoxInstance> cagedBoxes;
+        if (ShowCagedBoxes && !ShowThreeNpsBoxes)
+        {
+            var cagedKey = (TonicPitch, Scale.IsMinorFamily, Tuning.Id);
+            if (_cachedCagedKey != cagedKey)
+            {
+                _cachedCagedBoxes = MusicTheoryCatalog.ComputeCagedBoxes(TonicPitch, Scale.IsMinorFamily, Tuning, TotalFrets);
+                _cachedCagedKey = cagedKey;
+            }
+            cagedBoxes = _cachedCagedBoxes;
+        }
+        else
+        {
+            cagedBoxes = [];
+        }
         var visibleBoxes = cagedBoxes
             .Where(b => b.MaxFret >= Capo &&
                         (string.Equals(ActiveCagedFilter, "ALL", StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(b.ShapeLetter, ActiveCagedFilter, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
-        var threeNpsBoxes = ShowThreeNpsBoxes
-            ? MusicTheoryCatalog.ComputeThreeNpsBoxes(TonicPitch, Scale, Tuning, TotalFrets)
-            : [];
+        List<ThreeNpsBoxInstance> threeNpsBoxes;
+        if (ShowThreeNpsBoxes)
+        {
+            var npsKey = (TonicPitch, Scale.Id, Tuning.Id);
+            if (_cachedThreeNpsKey != npsKey)
+            {
+                _cachedThreeNpsBoxes = MusicTheoryCatalog.ComputeThreeNpsBoxes(TonicPitch, Scale, Tuning, TotalFrets);
+                _cachedThreeNpsKey = npsKey;
+            }
+            threeNpsBoxes = _cachedThreeNpsBoxes;
+        }
+        else
+        {
+            threeNpsBoxes = [];
+        }
         var visibleThreeNps = threeNpsBoxes
             .Where(b => b.MaxFret >= Capo && (ActiveThreeNpsPosition == 0 || b.PositionNumber == ActiveThreeNpsPosition))
             .ToList();
@@ -642,8 +721,8 @@ public sealed class FretboardCanvas : FrameworkElement
 
             var clampRect = new Rect(capoX - 6.5, _boardTop - 7, 13, _boardHeight + 14);
             dc.DrawRoundedRectangle(ShadowBrush, null, new Rect(clampRect.X + 2, clampRect.Y + 2, clampRect.Width, clampRect.Height), 6, 6);
-            dc.DrawRoundedRectangle(CapoBodyBrush, new Pen(CapoAccentBrush, 1.5), clampRect, 6, 6);
-            dc.DrawLine(new Pen(CapoAccentBrush, 2.0), new Point(capoX, _boardTop + 5), new Point(capoX, _boardTop + _boardHeight - 5));
+            dc.DrawRoundedRectangle(CapoBodyBrush, CapoClampPen, clampRect, 6, 6);
+            dc.DrawLine(CapoBarPen, new Point(capoX, _boardTop + 5), new Point(capoX, _boardTop + _boardHeight - 5));
 
             var capoTag = CreateText($"Capo {Capo}", 10, DotTypeface, Brushes.White);
             var capoPill = new Rect(capoX - capoTag.Width / 2 - 7, _boardTop - 27, capoTag.Width + 14, 18);
@@ -652,8 +731,15 @@ public sealed class FretboardCanvas : FrameworkElement
         }
 
         // ─── 9. Scale / Chord / Jam Target Note Dots ──────────────────────────────
-        var scaleSet = new HashSet<int>(Scale.Intervals.Select(iv => (TonicPitch + iv) % 12));
-        var triadSet = new HashSet<int>(Scale.TriadIntervals.Select(iv => (TonicPitch + iv) % 12));
+        var scaleKey = (TonicPitch, Scale.Id);
+        if (_cachedScaleSetsKey != scaleKey)
+        {
+            _cachedScaleSet = new HashSet<int>(Scale.Intervals.Select(iv => (TonicPitch + iv) % 12));
+            _cachedTriadSet = new HashSet<int>(Scale.TriadIntervals.Select(iv => (TonicPitch + iv) % 12));
+            _cachedScaleSetsKey = scaleKey;
+        }
+        var scaleSet = _cachedScaleSet;
+        var triadSet = _cachedTriadSet;
 
         var highlightedFretSet = new HashSet<(int Str, int Fret)>();
         if (ReversePickMode)
@@ -682,10 +768,14 @@ public sealed class FretboardCanvas : FrameworkElement
         }
 
         ParsedChord? jamChord = null;
-        if (JamTargetColorMode && !string.IsNullOrWhiteSpace(JamActiveChordName) &&
-            ChordVoicingEngine.TryParseChord(JamActiveChordName, out var parsedJam))
+        if (JamTargetColorMode && !string.IsNullOrWhiteSpace(JamActiveChordName))
         {
-            jamChord = parsedJam;
+            if (!string.Equals(_cachedJamChordName, JamActiveChordName, StringComparison.Ordinal))
+            {
+                _cachedJamChordName = JamActiveChordName;
+                _cachedJamChord = ChordVoicingEngine.TryParseChord(JamActiveChordName, out var parsedJam) ? parsedJam : null;
+            }
+            jamChord = _cachedJamChord;
         }
 
         HashSet<(int Str, int Fret)>? focusedBoxNotes = null;
@@ -804,7 +894,7 @@ public sealed class FretboardCanvas : FrameworkElement
                     {
                         fill = DarkRosewood ? ScaleNoteFillDark : ScaleNoteFillLight;
                         textBrush = ScaleNoteText;
-                        borderPen = new Pen(ScaleNoteBorder, 1.3);
+                        borderPen = ScaleNoteBorderPen;
                         radius = 9.8;
                     }
                 }
@@ -832,16 +922,22 @@ public sealed class FretboardCanvas : FrameworkElement
                     var remRatio = Math.Clamp((ripple.ExpireAt - nowUtc).TotalMilliseconds / 420.0, 0, 1);
                     var expand = (1.0 - remRatio) * 10.5;
                     var alpha = (byte)(remRatio * 170);
+                    var rippleFill = new SolidColorBrush(Color.FromArgb((byte)(alpha / 2), RootColor.R, RootColor.G, RootColor.B));
+                    rippleFill.Freeze();
+                    var rippleStroke = new SolidColorBrush(Color.FromArgb(alpha, RootColor.R, RootColor.G, RootColor.B));
+                    rippleStroke.Freeze();
+                    var ripplePen = new Pen(rippleStroke, 2.0);
+                    ripplePen.Freeze();
                     dc.DrawEllipse(
-                        new SolidColorBrush(Color.FromArgb((byte)(alpha / 2), RootColor.R, RootColor.G, RootColor.B)),
-                        new Pen(new SolidColorBrush(Color.FromArgb(alpha, RootColor.R, RootColor.G, RootColor.B)), 2.0),
+                        rippleFill,
+                        ripplePen,
                         new Point(cx, cy),
                         radius + 2.5 + expand,
                         radius + 2.5 + expand);
                 }
                 else if (isChordSpot)
                 {
-                    dc.DrawEllipse(null, new Pen(Brushes.White, 2.6), new Point(cx, cy), radius + 2.4, radius + 2.4);
+                    dc.DrawEllipse(null, WhiteChordRingPen, new Point(cx, cy), radius + 2.4, radius + 2.4);
                 }
 
                 // Micro drop shadow for tactile 3D button feel
@@ -851,7 +947,7 @@ public sealed class FretboardCanvas : FrameworkElement
                 // Subtle top gloss highlight on colored badges
                 if (borderPen is null)
                 {
-                    dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), null,
+                    dc.DrawEllipse(DotGlossBrush, null,
                         new Point(cx, cy - radius * 0.34), radius * 0.56, radius * 0.28);
                 }
 
@@ -877,8 +973,7 @@ public sealed class FretboardCanvas : FrameworkElement
                 var cy2 = _stringY[nxtSpot.StringIdx];
 
                 // Next-note ghost preview ring
-                var nextPen = new Pen(new SolidColorBrush(Color.FromArgb(210, 37, 99, 235)), 2.0) { DashStyle = DashStyles.Dash };
-                dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(30, 37, 99, 235)), nextPen, new Point(cx2, cy2), 15.5, 15.5);
+                dc.DrawEllipse(DrillNextFill, DrillNextPen, new Point(cx2, cy2), 15.5, 15.5);
 
                 // Curved trajectory arrow from current note -> next note
                 var dx = cx2 - cx1;
@@ -900,8 +995,7 @@ public sealed class FretboardCanvas : FrameworkElement
                         ctx.QuadraticBezierTo(ctrl, pEnd, isStroked: true, isSmoothJoin: true);
                     }
                     arcGeo.Freeze();
-                    var arcPen = new Pen(new SolidColorBrush(Color.FromArgb(195, 37, 99, 235)), 2.0) { DashStyle = DashStyles.Dash };
-                    dc.DrawGeometry(null, arcPen, arcGeo);
+                    dc.DrawGeometry(null, DrillArcPen, arcGeo);
 
                     // Arrowhead at pEnd
                     var tx = pEnd.X - ctrl.X;
@@ -909,43 +1003,31 @@ public sealed class FretboardCanvas : FrameworkElement
                     var tLen = Math.Max(0.001, Math.Sqrt(tx * tx + ty * ty));
                     tx /= tLen;
                     ty /= tLen;
-                    var headPen = new Pen(new SolidColorBrush(Color.FromArgb(225, 37, 99, 235)), 2.1);
-                    dc.DrawLine(headPen, pEnd, new Point(pEnd.X - tx * 7 - ty * 4.2, pEnd.Y - ty * 7 + tx * 4.2));
-                    dc.DrawLine(headPen, pEnd, new Point(pEnd.X - tx * 7 + ty * 4.2, pEnd.Y - ty * 7 - tx * 4.2));
+                    dc.DrawLine(DrillHeadPen, pEnd, new Point(pEnd.X - tx * 7 - ty * 4.2, pEnd.Y - ty * 7 + tx * 4.2));
+                    dc.DrawLine(DrillHeadPen, pEnd, new Point(pEnd.X - tx * 7 + ty * 4.2, pEnd.Y - ty * 7 - tx * 4.2));
                 }
             }
 
             // Current active note focus ring / blazing gold accent halo
             if (curSpot.IsAccent)
             {
-                dc.DrawEllipse(
-                    new SolidColorBrush(Color.FromArgb(55, 245, 158, 11)),
-                    new Pen(new SolidColorBrush(Color.FromRgb(245, 158, 11)), 3.0),
-                    new Point(cx1, cy1),
-                    17.5,
-                    17.5);
-                var accBadge = CreateText(">", 12, DotTypeface, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
+                dc.DrawEllipse(DrillAccentFill, DrillAccentPen, new Point(cx1, cy1), 17.5, 17.5);
+                var accBadge = CreateText(">", 12, DotTypeface, DrillAccentText);
                 dc.DrawText(accBadge, new Point(cx1 - accBadge.Width / 2, cy1 - 28));
             }
             else
             {
-                dc.DrawEllipse(
-                    null,
-                    new Pen(Brushes.White, 2.8),
-                    new Point(cx1, cy1),
-                    15.0,
-                    15.0);
+                dc.DrawEllipse(null, WhiteDrillRingPen, new Point(cx1, cy1), 15.0, 15.0);
             }
 
             if (DrillCurrentSecondarySpot is { } secSpot && secSpot.Fret >= Capo && secSpot.Fret <= TotalFrets)
             {
                 var sx2 = GetFretCenterX(secSpot.Fret);
                 var sy2 = _stringY[secSpot.StringIdx];
-                var dyadPen = new Pen(new SolidColorBrush(Color.FromArgb(195, 245, 158, 11)), 2.4);
-                dc.DrawLine(dyadPen, new Point(cx1, cy1), new Point(sx2, sy2));
+                dc.DrawLine(DrillDyadPen, new Point(cx1, cy1), new Point(sx2, sy2));
                 dc.DrawEllipse(
-                    new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)),
-                    new Pen(curSpot.IsAccent ? new SolidColorBrush(Color.FromRgb(245, 158, 11)) : Brushes.White, 2.8),
+                    DrillDyadFill,
+                    curSpot.IsAccent ? DrillAccentSecPen : WhiteDrillRingPen,
                     new Point(sx2, sy2),
                     15.5,
                     15.5);
@@ -1315,6 +1397,13 @@ public sealed class FretboardCanvas : FrameworkElement
             _lastDragSpot = null;
             ReleaseMouseCapture();
         }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        _isDraggingPluck = false;
+        _lastDragSpot = null;
     }
 
     private FormattedText CreateText(string text, double size, Typeface typeface, Brush brush) =>

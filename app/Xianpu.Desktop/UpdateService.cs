@@ -55,7 +55,7 @@ public static class UpdateService
             : $"https://api.github.com/repos/{DefaultOwner}/{DefaultRepo}/releases/latest";
 
     public static string ReleasesApiListUrl =>
-        $"https://api.github.com/repos/{DefaultOwner}/{DefaultRepo}/releases?per_page=1";
+        $"https://api.github.com/repos/{DefaultOwner}/{DefaultRepo}/releases?per_page=10";
 
     public static async Task<UpdateCheckResult?> CheckForUpdatesAsync(
         HttpMessageHandler? handler = null,
@@ -89,8 +89,19 @@ public static class UpdateService
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Array)
             {
-                if (root.GetArrayLength() == 0) return null;
-                root = root[0];
+                JsonElement? stableRelease = null;
+                foreach (var rel in root.EnumerateArray())
+                {
+                    var isDraft = rel.TryGetProperty("draft", out var dProp) && dProp.ValueKind == JsonValueKind.True;
+                    var isPre = rel.TryGetProperty("prerelease", out var pProp) && pProp.ValueKind == JsonValueKind.True;
+                    if (!isDraft && !isPre)
+                    {
+                        stableRelease = rel;
+                        break;
+                    }
+                }
+                if (stableRelease is null) return null;
+                root = stableRelease.Value;
             }
 
             var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? "" : "";
@@ -188,6 +199,13 @@ public static class UpdateService
         IProgress<double>? progress = null,
         CancellationToken ct = default)
     {
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) ||
+            (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !(HasCustomUpdateUrl && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))))
+        {
+            throw new InvalidOperationException("更新下载链接无效，仅支持 HTTPS 安全地址。");
+        }
+
         var safeFileName = Path.GetFileName(fileName);
         if (string.IsNullOrWhiteSpace(safeFileName))
             safeFileName = "StringNote-Update.bin";
@@ -195,32 +213,60 @@ public static class UpdateService
         var updateDir = Path.Combine(Path.GetTempPath(), "StringNote-Updates");
         Directory.CreateDirectory(updateDir);
         var targetPath = Path.Combine(updateDir, safeFileName);
+        var partPath = targetPath + $".{Guid.NewGuid():N}.part";
 
-        using var client = new HttpClient();
+        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StringNote-Updater/1.0");
 
-        using var response = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        var totalBytes = response.Content.Headers.ContentLength;
-        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var destination = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-
-        var buffer = new byte[81920];
-        long totalRead = 0;
-        int bytesRead;
-        while ((bytesRead = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        try
         {
-            await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
-            totalRead += bytesRead;
-            if (totalBytes is > 0)
-            {
-                progress?.Report(Math.Clamp((double)totalRead / totalBytes.Value, 0.0, 1.0));
-            }
-        }
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
 
-        progress?.Report(1.0);
-        return targetPath;
+            var totalBytes = response.Content.Headers.ContentLength;
+            await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using (var destination = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                var buffer = new byte[81920];
+                long totalRead = 0;
+                int bytesRead;
+                while ((bytesRead = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
+                    totalRead += bytesRead;
+                    if (totalBytes is > 0)
+                        progress?.Report(Math.Clamp((double)totalRead / totalBytes.Value, 0.0, 1.0));
+                }
+                await destination.FlushAsync(ct).ConfigureAwait(false);
+            }
+
+            File.Move(partPath, targetPath, overwrite: true);
+            progress?.Report(1.0);
+            return targetPath;
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            TryDeleteFile(partPath);
+            throw new TimeoutException("更新包下载超时，请检查网络连接后重试。", ex);
+        }
+        catch
+        {
+            TryDeleteFile(partPath);
+            throw;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // Ignore temp cleanup failures.
+        }
     }
 
     public static void LaunchInstallerAndExit(string installerPath)
@@ -228,7 +274,7 @@ public static class UpdateService
         var ext = Path.GetExtension(installerPath);
         if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
         {
-            Process.Start(new ProcessStartInfo(installerPath, "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS")
+            Process.Start(new ProcessStartInfo(installerPath, "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /LAUNCHAFTERUPDATE")
             {
                 UseShellExecute = true
             });

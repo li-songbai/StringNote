@@ -186,6 +186,8 @@ public partial class MainWindow
         if (isTheory)
         {
             StopAutoScroll(clearSession: false);
+            StopMainScoreTabPreview();
+            StopLineProgressionAudition();
             TheoryStudio?.OnEnteredStudio();
         }
         else

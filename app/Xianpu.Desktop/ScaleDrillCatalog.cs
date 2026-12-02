@@ -303,7 +303,8 @@ public static class ScaleDrillCatalog
             colsPerBar,
             colDuration,
             subdivision,
-            accentMode);
+            accentMode,
+            capo);
     }
 
     private static GeneratedScaleDrill GenerateSlideHighwayDrill(
@@ -361,7 +362,7 @@ public static class ScaleDrillCatalog
         {
             var cur = steps[i];
             var nxt = steps[i - 1];
-            var slideBack = cur.Str == nxt.Str && Math.Abs(cur.Fret - nxt.Fret) >= 2 && (upCount - i) % 3 == 0;
+            var slideBack = cur.Str == nxt.Str && Math.Abs(cur.Fret - nxt.Fret) >= 2 && (upCount - i) % 3 == 1;
             steps.Add((cur.Str, cur.Fret, cur.Midi, slideBack, i == upCount - 2 ? "斜向滑回低把" : null));
         }
 
@@ -382,12 +383,13 @@ public static class ScaleDrillCatalog
             if (!string.IsNullOrWhiteSpace(item.Tag))
                 bar.ChordMarks.Add(new TabChordMark { Column = col, Text = item.Tag! });
 
+            var canSlideInBar = item.SlideToNext && col < colsPerBar - 1 && i + 1 < steps.Count && steps[i + 1].Str == item.Str;
             bar.Notes.Add(new TabNote
             {
                 Column = col,
                 StringIndex = 5 - item.Str,
-                Fret = item.Fret.ToString(),
-                LinkToNext = item.SlideToNext ? TabLinkKind.Slide : TabLinkKind.None
+                Fret = Math.Max(0, item.Fret - capo).ToString(),
+                LinkToNext = canSlideInBar ? TabLinkKind.Slide : TabLinkKind.None
             });
             bar.ColumnMetas.Add(new TabColumnMeta
             {
@@ -526,13 +528,13 @@ public static class ScaleDrillCatalog
             {
                 Column = col,
                 StringIndex = 5 - highStr,
-                Fret = d.HighFret.ToString()
+                Fret = Math.Max(0, d.HighFret - capo).ToString()
             });
             bar.Notes.Add(new TabNote
             {
                 Column = col,
                 StringIndex = 5 - lowStr,
-                Fret = d.LowFret.ToString()
+                Fret = Math.Max(0, d.LowFret - capo).ToString()
             });
 
             bar.ColumnMetas.Add(new TabColumnMeta
@@ -649,7 +651,8 @@ public static class ScaleDrillCatalog
             colsPerBar,
             colDuration,
             subdivision,
-            accentMode);
+            accentMode,
+            capo);
     }
 
     private static GeneratedScaleDrill GenerateCircleOfFifthsInPosition(
@@ -737,7 +740,7 @@ public static class ScaleDrillCatalog
                     {
                         Column = col,
                         StringIndex = 5 - item.Str,
-                        Fret = item.Fret.ToString()
+                        Fret = Math.Max(0, item.Fret - capo).ToString()
                     });
                     bar.ColumnMetas.Add(new TabColumnMeta
                     {
@@ -1124,7 +1127,8 @@ public static class ScaleDrillCatalog
         int colsPerBar,
         TabDuration colDuration,
         DrillSubdivision subdivision,
-        DrillAccentMode accentMode)
+        DrillAccentMode accentMode,
+        int capo = 0)
     {
         var bars = new List<TabBar>();
         var events = new List<DrillStepEvent>(raw.Count);
@@ -1147,7 +1151,7 @@ public static class ScaleDrillCatalog
             {
                 Column = col,
                 StringIndex = 5 - item.Str,
-                Fret = item.Fret.ToString()
+                Fret = Math.Max(0, item.Fret - capo).ToString()
             });
             bar.ColumnMetas.Add(new TabColumnMeta
             {

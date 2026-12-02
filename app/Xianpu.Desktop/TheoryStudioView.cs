@@ -332,18 +332,34 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _audio.Stop();
     }
 
-    public void HandleSpaceKey()
+    public bool HandleSpaceKey()
     {
         if (_activeTab == 4)
+        {
             _earStage?.HandleSpaceKey();
-        else if (_activeTab == 3)
+            return true;
+        }
+        if (_activeTab == 3)
+        {
             _drillStage?.TogglePlaybackFromShortcut();
-        else if (_activeTab == 2)
+            return true;
+        }
+        if (_activeTab == 2)
+        {
             ToggleProgressionPlayback();
-        else if (_activeTab == 1)
+            return true;
+        }
+        if (_activeTab == 1)
+        {
             PlayActiveChord(arpeggio: false);
-        else if (_activeTab == 0)
+            return true;
+        }
+        if (_activeTab == 0)
+        {
             PlayAnimatedFretboardSequence();
+            return true;
+        }
+        return false;
     }
 
     public bool HandleEnterKey()
@@ -370,18 +386,21 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var song = _getCurrentSong?.Invoke();
         if (song is null) return;
 
-        var keyStr = !string.IsNullOrWhiteSpace(song.SelectedKey) ? song.SelectedKey : song.OriginalKey;
+        var hasSelectedKey = !string.IsNullOrWhiteSpace(song.SelectedKey);
+        var keyStr = hasSelectedKey ? song.SelectedKey : song.OriginalKey;
+        var capo = MusicTheoryCatalog.ParseCapoNumber(song.Capo);
         var parsedKey = ChordTranspose.ReadKey(keyStr);
         if (parsedKey is { } pk)
         {
-            _fretboard.TonicPitch = pk.Pitch;
+            // SelectedKey is the fingering/play key on the score; concert pitch on FretboardCanvas shifts by Capo.
+            _fretboard.TonicPitch = hasSelectedKey ? ((pk.Pitch + capo) % 12 + 12) % 12 : pk.Pitch;
             if (pk.Minor && !_fretboard.Scale.IsMinorFamily)
                 _fretboard.Scale = MusicTheoryCatalog.GetScale("natural_minor");
             else if (!pk.Minor && _fretboard.Scale.IsMinorFamily)
                 _fretboard.Scale = MusicTheoryCatalog.GetScale("major");
         }
 
-        _fretboard.Capo = MusicTheoryCatalog.ParseCapoNumber(song.Capo);
+        _fretboard.Capo = capo;
         _fretboard.HighlightedChord = null;
         _fretboard.JamTargetColorMode = false;
         SyncTopControlsFromFretboard();
@@ -427,6 +446,19 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         syncSongBtn.Margin = new Thickness(0, 0, 6, 0);
         syncSongBtn.Click += (_, _) => SyncWithCurrentSong(silent: false);
 
+        var isCompactScreen = SystemParameters.WorkArea.Height <= 760;
+        _fretboard.Height = isCompactScreen ? 182 : 228;
+
+        var compactBtn = CreatePillButton(isCompactScreen ? "⇕ 展开指板" : "⇕ 精简指板", isPrimary: false, toolTip: "在小屏上收紧或展开指板高度，留出更多下方学习与练功房空间");
+        compactBtn.Margin = new Thickness(0, 0, 6, 0);
+        var isCompactBoard = isCompactScreen;
+        compactBtn.Click += (_, _) =>
+        {
+            isCompactBoard = !isCompactBoard;
+            _fretboard.Height = isCompactBoard ? 172 : 232;
+            compactBtn.Content = isCompactBoard ? "⇕ 展开指板" : "⇕ 精简指板";
+        };
+
         _muteBtn = CreatePillButton("🔊", isPrimary: false, toolTip: "静音 / 取消静音");
         _muteBtn.Padding = new Thickness(9, 4, 9, 4);
         _muteBtn.Click += (_, _) =>
@@ -439,6 +471,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         rightActions.Children.Add(playShapeBtn);
         rightActions.Children.Add(playTriadBtn);
         rightActions.Children.Add(syncSongBtn);
+        rightActions.Children.Add(compactBtn);
         rightActions.Children.Add(_muteBtn);
         DockPanel.SetDock(rightActions, Dock.Right);
         topStrip.Children.Add(rightActions);
@@ -536,7 +569,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             wrapper.Children.Add(indicator);
             tabBar.Children.Add(wrapper);
         }
-        navDock.Children.Add(tabBar);
+        var tabBarScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = tabBar
+        };
+        navDock.Children.Add(tabBarScroll);
         navBorder.Child = navDock;
         Grid.SetRow(navBorder, 0);
         studioGrid.Children.Add(navBorder);
@@ -1515,7 +1554,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         addToProgBtn.Margin = new Thickness(0, 2, 8, 2);
         addToProgBtn.Click += (_, _) =>
         {
-            var deg = ChordTranspose.ToDegree(_activeChordSymbol, MusicTheoryCatalog.NoteName(_fretboard.TonicPitch));
+            var pf = MusicTheoryCatalog.PreferFlatsForTonic(_fretboard.TonicPitch);
+            var keyStr = MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, pf) + (_fretboard.Scale.IsMinorFamily ? "m" : "");
+            var deg = ChordTranspose.ToDegree(_activeChordSymbol, keyStr);
             _progressionSteps.Add(new ProgressionStep(_activeChordSymbol, deg, 4));
             RebuildProgressionTimeline();
             _setStatus?.Invoke($"已将「{_activeChordSymbol}」加入和弦进行末尾。");
@@ -2109,7 +2150,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             if (_reverseFinderMode)
                 RefreshReverseChordFinder(autoAudition: false);
             else
+            {
+                if (_chordAnatomyDirty)
+                {
+                    _chordAnatomyDirty = false;
+                    _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+                    _chordCandidateIdx = Math.Clamp(_chordCandidateIdx, 0, Math.Max(0, _chordVoicings.Count - 1));
+                }
                 RefreshChordAnatomyDisplay(syncToFretboard: true);
+            }
         }
         else if (_activeTab == 2)
             RebuildProgressionQuickAddBar();
@@ -2121,21 +2170,38 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             RefreshNotesList();
     }
 
+    private bool _chordAnatomyDirty;
+    private readonly List<List<Border>> _progStepLeds = [];
+    private static readonly Brush LedPassedBrush = FreezeBrush(Color.FromRgb(148, 191, 164));
+    private static readonly Brush LedIdleBrush = FreezeBrush(Color.FromRgb(218, 224, 228));
+
+    private static Brush FreezeBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
     private void NotifyFretboardManualChange()
     {
         UpdateSummaryAndLegend();
         RebuildLessonPracticePanels();
         RebuildChordRootButtons();
-        if (_reverseFinderMode)
+        if (_activeTab == 1)
         {
-            if (_activeTab == 1)
+            if (_reverseFinderMode)
                 RefreshReverseChordFinder(autoAudition: false);
+            else
+            {
+                _chordAnatomyDirty = false;
+                _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
+                _chordCandidateIdx = Math.Clamp(_chordCandidateIdx, 0, Math.Max(0, _chordVoicings.Count - 1));
+                RefreshChordAnatomyDisplay(syncToFretboard: true);
+            }
         }
         else
         {
-            _chordVoicings = MusicTheoryCatalog.GetVoicingsByLens(_activeChordSymbol, _fretboard.Tuning, _fretboard.Capo, _activeVoicingLens);
-            _chordCandidateIdx = Math.Clamp(_chordCandidateIdx, 0, Math.Max(0, _chordVoicings.Count - 1));
-            RefreshChordAnatomyDisplay(syncToFretboard: _activeTab == 1);
+            _chordAnatomyDirty = true;
         }
         RebuildProgressionQuickAddBar();
         if (_activeTab == 3)
@@ -3512,6 +3578,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     private void PinActiveChordToLibraryCustomChords()
     {
+        if (_fretboard.Capo > 0 || !string.Equals(_fretboard.Tuning.Id, "standard", StringComparison.OrdinalIgnoreCase))
+        {
+            _setStatus?.Invoke("提示：曲谱全局自定义和弦仅适用于「标准调弦 + 无变调夹 (Capo 0)」，请先切回标准调弦与 0 品变调夹后再收录。");
+            return;
+        }
+
         var lib = _getLibrary?.Invoke();
         var shape = GetCurrentActiveChordShape();
         if (lib is null || shape is null) return;
@@ -3821,6 +3893,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private void RebuildProgressionTimeline()
     {
         _progTimelineWrap.Children.Clear();
+        _progStepLeds.Clear();
         if (_progressionSteps.Count == 0)
         {
             _progTimelineWrap.Children.Add(new TextBlock
@@ -3910,22 +3983,24 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             botDock.Children.Add(beatToggle);
 
             var leds = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var stepLedList = new List<Border>(step.Beats);
             for (var b = 0; b < step.Beats; b++)
             {
                 var lit = isCurrent && _progPlaying && b == _progCurrentBeat;
                 var passed = isCurrent && _progPlaying && b < _progCurrentBeat;
-                leds.Children.Add(new Border
+                var led = new Border
                 {
                     Width = lit ? 8 : 6,
                     Height = lit ? 8 : 6,
                     CornerRadius = new CornerRadius(4),
-                    Background = lit ? AppDialogs.AccentBrush
-                        : passed ? new SolidColorBrush(Color.FromRgb(148, 191, 164))
-                        : new SolidColorBrush(Color.FromRgb(218, 224, 228)),
+                    Background = lit ? AppDialogs.AccentBrush : (passed ? LedPassedBrush : LedIdleBrush),
                     Margin = new Thickness(0, 0, 4, 0),
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                stepLedList.Add(led);
+                leds.Children.Add(led);
             }
+            _progStepLeds.Add(stepLedList);
             botDock.Children.Add(leds);
             st.Children.Add(botDock);
 
@@ -3939,12 +4014,33 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
     }
 
+    private ChordShape? ResolveProgressionStepShape(int index, string chordName)
+    {
+        var isStandardZeroCapo = _fretboard.Capo == 0
+            && string.Equals(_fretboard.Tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
+
+        if (!isStandardZeroCapo)
+        {
+            return ChordVoicingEngine.DeriveCandidatesForTuning(chordName, _fretboard.Tuning, _fretboard.Capo, 1).FirstOrDefault()
+                ?? ChordCatalog.ByName(chordName);
+        }
+
+        if (_progressionSteps.Count >= 2 && index >= 0 && index < _progressionSteps.Count)
+        {
+            var optimized = ChordVoicingOptimizer.OptimizeChordSequence(_progressionSteps.Select(s => s.ChordName).ToList());
+            if (index < optimized.Count && optimized[index] is { } optShape)
+                return optShape;
+        }
+
+        return ChordCatalog.ByName(chordName);
+    }
+
     private void ActivateProgressionStep(int index, bool playSound)
     {
         if (index < 0 || index >= _progressionSteps.Count) return;
         _progPlayIndex = index;
         var step = _progressionSteps[index];
-        var shape = ChordCatalog.ByName(step.ChordName);
+        var shape = ResolveProgressionStepShape(index, step.ChordName);
 
         _progActiveBanner.Text = $"正在高亮：{step.Roman}  {step.ChordName}  ·  红=根音（拍头稳）  金=和弦音（停住稳）  蓝=色彩音（加味道）";
         _fretboard.JamActiveChordName = step.ChordName;
@@ -3953,7 +4049,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         UpdateSummaryAndLegend();
         _fretboard.Refresh();
         RebuildProgressionTimeline();
-        UpdateProgressionLivePanel(step);
+        UpdateProgressionLivePanel(step, index);
 
         if (playSound && shape is not null)
         {
@@ -3964,7 +4060,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
     }
 
-    private void UpdateProgressionLivePanel(ProgressionStep? step)
+    private void UpdateProgressionLivePanel(ProgressionStep? step, int stepIndex = -1)
     {
         if (_progLiveDiagram is null || _progLiveTargetPanel is null) return;
         _progLiveTargetPanel.Children.Clear();
@@ -3977,7 +4073,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             return;
         }
 
-        var shape = ChordCatalog.ByName(step.ChordName);
+        var shape = ResolveProgressionStepShape(stepIndex, step.ChordName);
         _progLiveDiagram.Shape = shape;
         _progLiveChordTitle.Text = $"{step.ChordName}  ({step.Roman})";
 
@@ -4050,6 +4146,28 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _fretboard.Refresh();
     }
 
+    private void UpdateProgressionBeatLedsInPlace()
+    {
+        if (_progStepLeds.Count != _progressionSteps.Count)
+        {
+            RebuildProgressionTimeline();
+            return;
+        }
+        for (var i = 0; i < _progStepLeds.Count; i++)
+        {
+            var isCurrent = i == _progPlayIndex;
+            var leds = _progStepLeds[i];
+            for (var b = 0; b < leds.Count; b++)
+            {
+                var lit = isCurrent && _progPlaying && b == _progCurrentBeat;
+                var passed = isCurrent && _progPlaying && b < _progCurrentBeat;
+                leds[b].Width = lit ? 8 : 6;
+                leds[b].Height = lit ? 8 : 6;
+                leds[b].Background = lit ? AppDialogs.AccentBrush : (passed ? LedPassedBrush : LedIdleBrush);
+            }
+        }
+    }
+
     private void ToggleProgressionPlayback()
     {
         if (_progPlaying)
@@ -4059,6 +4177,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
         if (_progressionSteps.Count == 0) return;
 
+        StopGroovePreviewPlayback();
         _progPlaying = true;
         _progPlayIndex = 0;
         _progCurrentBeat = 0;
@@ -4080,7 +4199,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var currentStep = _progressionSteps[Math.Clamp(_progPlayIndex, 0, _progressionSteps.Count - 1)];
         if (_progCurrentBeat < currentStep.Beats)
         {
-            RebuildProgressionTimeline();
+            UpdateProgressionBeatLedsInPlace();
             return;
         }
 
@@ -4156,7 +4275,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             var applyBtn = CreatePillButton("✓ 应用并试听", isPrimary: true);
             applyBtn.Click += (_, _) =>
             {
-                var keyStr = MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, preferFlats);
+                var keyStr = MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, preferFlats) + (_fretboard.Scale.IsMinorFamily ? "m" : "");
                 _progressionSteps = item.Chords.Select(c => new ProgressionStep(c, ChordTranspose.ToDegree(c, keyStr), 4)).ToList();
                 RebuildProgressionTimeline();
                 _progSuggestionCard.Visibility = Visibility.Collapsed;
@@ -4515,6 +4634,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             return;
         }
 
+        StopProgressionPlayback();
         _groovePlaySteps = TabPainter.BuildPlaybackSteps(section, _fretboard.Tuning, _fretboard.Capo);
         if (_groovePlaySteps.Count == 0) return;
 
@@ -5008,10 +5128,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         return freezable;
     }
 
+    public void OnLibraryReplaced()
+    {
+        _noteAutoSaveTimer.Stop();
+        _progBeatTimer.Stop();
+        _groovePlayTimer.Stop();
+        _earStage?.OnLibraryReplaced();
+        RefreshNotesList();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        FlushPendingNoteSave();
         _progBeatTimer.Stop();
         _groovePlayTimer.Stop();
         _noteAutoSaveTimer.Stop();

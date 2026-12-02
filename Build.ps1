@@ -1,12 +1,23 @@
 ﻿param(
     [switch]$SelfContained,
-    [string]$Version = '1.0.0'
+    [string]$Version = '',
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectPath = Join-Path $repoRoot 'app\Xianpu.Desktop\Xianpu.Desktop.csproj'
+$testProjectPath = Join-Path $repoRoot 'tests\Xianpu.Desktop.Tests\Xianpu.Desktop.Tests.csproj'
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$csprojXml = Get-Content -LiteralPath $projectPath -Raw
+    $Version = ($csprojXml.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        $Version = '1.0.0'
+    }
+}
+$Version = $Version.Trim() -replace '^v', ''
+Write-Host "弦笺 (StringNote) 构建版本：v$Version"
 $publishPath = if ($SelfContained) {
     Join-Path $repoRoot 'app\Xianpu.Desktop\bin\Release\net10.0-windows\win-x64\publish'
 } else {
@@ -32,6 +43,13 @@ if ($LASTEXITCODE -ne 0) {
     throw "弦笺 (StringNote) 依赖还原失败，dotnet 退出码：$LASTEXITCODE"
 }
 
+if (-not $SkipTests -and (Test-Path $testProjectPath)) {
+    dotnet test $testProjectPath -c Release
+    if ($LASTEXITCODE -ne 0) {
+        throw "弦笺 (StringNote) 单元测试失败，dotnet 退出码：$LASTEXITCODE"
+    }
+}
+
 if ($SelfContained) {
     dotnet publish $projectPath -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$Version --no-restore -o $publishPath
 } else {
@@ -41,12 +59,18 @@ if ($LASTEXITCODE -ne 0) {
     throw "弦笺 (StringNote) 发布失败，dotnet 退出码：$LASTEXITCODE"
 }
 
-Copy-Item (Join-Path $repoRoot 'README.md') (Join-Path $publishPath 'README.txt') -Force
 New-Item -ItemType Directory -Path $distPath -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot '启动弦谱.cmd') -Destination (Join-Path $publishPath 'Start-Xianpu.cmd') -Force
+$portableStage = Join-Path $distPath 'portable-stage'
+if (Test-Path $portableStage) {
+    Remove-Item -Path $portableStage -Recurse -Force
+}
+Copy-Item -Path $publishPath -Destination $portableStage -Recurse -Force
+Copy-Item (Join-Path $repoRoot 'README.md') (Join-Path $portableStage 'README.txt') -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot '启动弦谱.cmd') -Destination (Join-Path $portableStage 'Start-Xianpu.cmd') -Force
 
-$zipPath = Join-Path $distPath 'StringNote-Portable-win-x64.zip'
-Compress-Archive -Path (Join-Path $publishPath '*') -DestinationPath $zipPath -Force
+$zipPath = Join-Path $distPath "StringNote-Portable-win-x64-$Version.zip"
+Compress-Archive -Path (Join-Path $portableStage '*') -DestinationPath $zipPath -Force
+Remove-Item -Path $portableStage -Recurse -Force
 
 Write-Host "发布完成：$publishPath\Xianpu.Desktop.exe"
 Write-Host "便携压缩包：$zipPath"

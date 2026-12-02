@@ -78,25 +78,25 @@
       label: 'C 调',
       capo: '不夹',
       chords: ['C', 'G', 'Am', 'Em', 'F', 'C', 'Dm', 'G'],
-      harmonyTip: '原调 C（含 1 个大横按 F）· 推荐换 G 调夹 5 品即可实现 0 大横按开放弹唱！'
+      harmonyTip: '原调 C（卡农骨架 I–V–vi–iii–IV–I–ii–V）· 可一键切换 G/D 等常用调性对比指法与把位。'
     },
     G: {
       label: 'G 调',
       capo: '夹 5 品',
       chords: ['G', 'D', 'Em', 'Bm', 'C', 'G', 'Am', 'D'],
-      harmonyTip: '★ 黄金开放调性 G 调（卡农骨架 I–V–vi–iii–IV–I–ii–V），空弦共鸣饱满！'
+      harmonyTip: '★ 黄金弹唱调性 G 调（夹 5 品保持原调 C 实际音高），开放空弦共鸣饱满！'
     },
     F: {
       label: 'F 调',
       capo: '夹 7 品',
       chords: ['F', 'C', 'Dm', 'Am', 'Bb', 'F', 'Gm', 'C'],
-      harmonyTip: 'F 调含 F / Bb / Gm 三个横按 · 谱头「★ 选调/和声」可一键测算最佳免横按夹品方案。'
+      harmonyTip: 'F 调含 F / Bb / Gm 三个横按 · 谱头「★ 选调/和声」可一键对比多把位与变调夹方案。'
     },
     D: {
       label: 'D 调',
-      capo: '夹 2 品',
+      capo: '不夹（升全音）',
       chords: ['D', 'A', 'Bm', 'F#m', 'G', 'D', 'Em', 'A'],
-      harmonyTip: '明亮通透的 D 调指法（I–V–vi–iii–IV–I–ii–V），高音弦旋律线条清晰。'
+      harmonyTip: '明亮通透的 D 调指法（比原调 C 升高全音），高音弦旋律线条清晰。'
     }
   };
 
@@ -161,6 +161,24 @@
       svg += `<line x1="${x}" y1="${top}" x2="${x}" y2="${top + rowGap * 4}" stroke="#8FA097" stroke-width="0.85" />`;
     }
 
+    let barreStart = -1;
+    let barreEnd = -1;
+    if (shape.barre) {
+      shape.frets.forEach((f, idx) => {
+        if (f === shape.barre) {
+          if (barreStart === -1) barreStart = idx;
+          barreEnd = idx;
+        }
+      });
+      const relBarre = shape.barre - base + 1;
+      if (barreStart >= 0 && barreEnd > barreStart && relBarre >= 1 && relBarre <= 4) {
+        const bx = left + barreStart * colGap - 2.5;
+        const bw = (barreEnd - barreStart) * colGap + 5;
+        const by = top + (relBarre - 0.5) * rowGap - 2.5;
+        svg += `<rect x="${bx}" y="${by}" width="${bw}" height="5" rx="2.5" ry="2.5" fill="#2F6B48" />`;
+      }
+    }
+
     shape.frets.forEach((fret, sIdx) => {
       const x = left + sIdx * colGap;
       if (fret === null) {
@@ -168,6 +186,7 @@
       } else if (fret === 0) {
         svg += `<circle cx="${x}" cy="${top - 5}" r="2" fill="none" stroke="#66776E" stroke-width="0.9" />`;
       } else {
+        if (shape.barre && fret === shape.barre && sIdx >= barreStart && sIdx <= barreEnd) return;
         const relFret = fret - base + 1;
         if (relFret >= 1 && relFret <= 4) {
           const cy = top + (relFret - 0.5) * rowGap;

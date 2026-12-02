@@ -89,7 +89,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
     private ScrollViewer _tabScroll = null!;
     private TextBlock _drillTitleText = null!;
     private TextBlock _coachingTipText = null!;
-    private StackPanel _bpmHistoryPanel = null!;
+    private WrapPanel _bpmHistoryPanel = null!;
     private TextBlock _liveKeyHudText = null!;
     private Border _cofOptionsBar = null!;
 
@@ -393,12 +393,13 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         var bannerInfoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         _drillTitleText = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.Bold, Foreground = AppDialogs.TitleBrush, TextTrimming = TextTrimming.CharacterEllipsis };
         _coachingTipText = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        _bpmHistoryPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+        _bpmHistoryPanel = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
         _liveKeyHudText = new TextBlock
         {
             Visibility = Visibility.Collapsed,
             FontSize = 12,
             FontWeight = FontWeights.Bold,
+            TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(Color.FromRgb(194, 65, 12)),
             Margin = new Thickness(0, 4, 0, 0)
         };
@@ -617,6 +618,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         // Row 3: Live Interactive TAB Sheet
         _tabScroll = new ScrollViewer
         {
+            MinHeight = 140,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = _tabSurface
@@ -1327,8 +1329,9 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
         if (shiftHeld && _loopStartBar >= 0)
         {
-            _loopStartBar = Math.Min(_loopStartBar, barIndex);
-            _loopEndBar = Math.Max(_loopStartBar, barIndex);
+            var anchor = _loopStartBar;
+            _loopStartBar = Math.Min(anchor, barIndex);
+            _loopEndBar = Math.Max(anchor, barIndex);
             _setStatus($"🔁 已设置 A–B 选段循环：第 {_loopStartBar + 1} ～ {_loopEndBar + 1} 小节。");
         }
         else if (_loopStartBar == barIndex && _loopEndBar == barIndex)
@@ -1375,7 +1378,6 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             hist.Add(new DrillBpmHistoryEntry { RecordedAt = DateTime.Now, Bpm = _bpm });
 
         RecordWorkoutMinutes(1, 1);
-        _onLibraryMutated();
         RebuildPresetList();
         RebuildBpmSparkline();
         _setStatus($"★ 已打卡记录「[{_activePreset.CodeBadge}] {_activePreset.Title}」速度：{_bpm} BPM！");

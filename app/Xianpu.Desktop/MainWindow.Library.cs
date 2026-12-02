@@ -299,7 +299,14 @@ public partial class MainWindow
     private void UpdateFavoriteToggleVisual()
     {
         if (SongFavoriteToggle is null) return;
-        var fav = SongFavoriteToggle.IsChecked == true;
+        var fav = _selectedSong?.Favorite == true;
+        if (SongFavoriteToggle.IsChecked != fav)
+        {
+            var prevInit = _initializing;
+            _initializing = true;
+            SongFavoriteToggle.IsChecked = fav;
+            _initializing = prevInit;
+        }
         SongFavoriteToggle.Content = fav ? "★ 已收藏" : "☆ 收藏";
         if (fav)
         {

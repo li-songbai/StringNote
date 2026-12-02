@@ -140,11 +140,27 @@ public sealed class MediaAssetStore
         var assetIdMap = new Dictionary<string, string>(StringComparer.Ordinal);
         var copiedTracks = 0;
 
+        var srcAssetsRoot = Path.GetFullPath(Path.Combine(sourceDataDir, "assets"))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
         foreach (var asset in srcAssets)
         {
+            if (string.IsNullOrWhiteSpace(asset.RelativePath))
+                continue;
+
             var srcNormRel = asset.RelativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
-            var srcAbs = Path.Combine(sourceDataDir, srcNormRel);
+            var srcAbs = Path.GetFullPath(Path.Combine(sourceDataDir, srcNormRel));
+            if (!srcAbs.StartsWith(srcAssetsRoot, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             var dstAbs = ResolveAssetPath(asset.RelativePath);
+            if (string.IsNullOrWhiteSpace(dstAbs))
+                continue;
+
+            var existingBySha = SqliteLibraryRepository.FindMediaAssetBySha256(targetDbPath, asset.Sha256);
+            var existingFileExists = existingBySha is not null &&
+                                     ResolveAssetPath(existingBySha.RelativePath) is { Length: > 0 } existingAbs &&
+                                     File.Exists(existingAbs);
 
             if (File.Exists(srcAbs))
             {
@@ -154,9 +170,16 @@ public sealed class MediaAssetStore
                 if (!File.Exists(dstAbs))
                     File.Copy(srcAbs, dstAbs, overwrite: false);
             }
+            else if (!existingFileExists)
+            {
+                // Source audio file is missing and target doesn't already have it: skip rather than inserting broken rows
+                continue;
+            }
 
-            SqliteLibraryRepository.UpsertMediaAsset(targetDbPath, asset);
-            var canonical = SqliteLibraryRepository.FindMediaAssetBySha256(targetDbPath, asset.Sha256) ?? asset;
+            if (!existingFileExists)
+                SqliteLibraryRepository.UpsertMediaAsset(targetDbPath, asset);
+
+            var canonical = SqliteLibraryRepository.FindMediaAssetBySha256(targetDbPath, asset.Sha256) ?? existingBySha ?? asset;
             assetIdMap[asset.Id] = canonical.Id;
         }
 
@@ -215,8 +238,16 @@ public sealed class MediaAssetStore
     {
         if (string.IsNullOrWhiteSpace(relativePath))
             return "";
-        var normalized = relativePath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
-        return Path.Combine(_getDataDir(), normalized);
+        var normalized = relativePath.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        if (Path.IsPathRooted(normalized))
+            return "";
+
+        var assetsRoot = Path.GetFullPath(AssetsDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var fullCandidate = Path.GetFullPath(Path.Combine(_getDataDir(), normalized));
+        return fullCandidate.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase)
+            ? fullCandidate
+            : "";
     }
 
     public MediaStorageSummary GetStorageSummary()
@@ -226,7 +257,8 @@ public sealed class MediaAssetStore
         var tracks = SqliteLibraryRepository.ListAudioDeckTracks(dbPath);
         var referencedIds = new HashSet<string>(tracks.Select(t => t.AssetId), StringComparer.Ordinal);
         var trackedPaths = new HashSet<string>(
-            assets.Select(a => Path.GetFullPath(ResolveAssetPath(a.RelativePath))),
+            assets.Select(a => ResolveAssetPath(a.RelativePath))
+                  .Where(p => !string.IsNullOrEmpty(p)),
             StringComparer.OrdinalIgnoreCase);
 
         long totalBytes = 0;
@@ -236,7 +268,7 @@ public sealed class MediaAssetStore
         foreach (var asset in assets)
         {
             var abs = ResolveAssetPath(asset.RelativePath);
-            var size = File.Exists(abs) ? new FileInfo(abs).Length : asset.SizeBytes;
+            var size = !string.IsNullOrEmpty(abs) && File.Exists(abs) ? new FileInfo(abs).Length : asset.SizeBytes;
             totalBytes += size;
             if (!referencedIds.Contains(asset.Id))
             {
@@ -269,12 +301,12 @@ public sealed class MediaAssetStore
         var removedCount = 0;
         long freedBytes = 0;
 
-        // 1. Delete unreferenced DB asset rows and their files
+        // 1. Delete unreferenced DB asset rows and their files (strictly bounded inside assets/)
         var unreferenced = SqliteLibraryRepository.DeleteUnreferencedMediaAssets(dbPath);
         foreach (var asset in unreferenced)
         {
             var abs = ResolveAssetPath(asset.RelativePath);
-            if (File.Exists(abs))
+            if (!string.IsNullOrEmpty(abs) && File.Exists(abs))
             {
                 try
                 {
@@ -293,7 +325,8 @@ public sealed class MediaAssetStore
         // 2. Delete untracked stray files inside assets/audio/
         var remainingAssets = SqliteLibraryRepository.ListAllMediaAssets(dbPath);
         var trackedPaths = new HashSet<string>(
-            remainingAssets.Select(a => Path.GetFullPath(ResolveAssetPath(a.RelativePath))),
+            remainingAssets.Select(a => ResolveAssetPath(a.RelativePath))
+                           .Where(p => !string.IsNullOrEmpty(p)),
             StringComparer.OrdinalIgnoreCase);
 
         if (Directory.Exists(AudioDirectory))

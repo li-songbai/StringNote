@@ -245,25 +245,27 @@ internal static class PartArrangeDialog
             AppDialogs.CloseWithResult(window, true);
         };
 
-        var footerDock = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-        var footerTip = new TextBlock
-        {
-            Text = "提示：点击段落内任意两句之间的「切分」条，可将该处拆为新段落",
-            FontSize = 11.5,
-            Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        footerDock.Children.Add(footerTip);
-
+        var footerDock = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = true };
         var footerButtons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12, 0, 0, 0)
         };
         footerButtons.Children.Add(cancelBtn);
         footerButtons.Children.Add(applyBtn);
         DockPanel.SetDock(footerButtons, Dock.Right);
         footerDock.Children.Add(footerButtons);
+
+        var footerTip = new TextBlock
+        {
+            Text = "提示：点击段落内任意两句之间的「切分」条，可将该处拆为新段落",
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        footerDock.Children.Add(footerTip);
 
         Grid.SetRow(footerDock, 2);
         root.Children.Add(footerDock);
@@ -451,6 +453,7 @@ internal static class PartArrangeDialog
             {
                 Width = 112,
                 IsEditable = true,
+                IsTextSearchEnabled = false,
                 ItemsSource = PresetPartTitles,
                 Text = string.IsNullOrWhiteSpace(firstLine.PartTitle) ? part.Title : firstLine.PartTitle,
                 FontSize = 12,
@@ -458,8 +461,11 @@ internal static class PartArrangeDialog
                 Margin = new Thickness(0, 1, 6, 1),
                 ToolTip = "修改段落名称（如：主歌、副歌、桥段）"
             };
+            var titleLoaded = false;
+            titleBox.Loaded += (_, _) => titleLoaded = true;
             void CommitTitle()
             {
+                if (!titleLoaded) return;
                 var next = (titleBox.Text ?? "").Trim();
                 firstLine.PartTitle = next;
             }

@@ -88,12 +88,13 @@ public static partial class LrcImporter
     public static SongModel ImportText(string content, string? defaultTitle = null)
     {
         var timedLines = new List<(double Time, int Order, string Text, string? ExplicitPartTitle)>();
-        var plainLines = new List<(string Text, string? ExplicitPartTitle, bool BlankBefore)>();
+        var plainLines = new List<(string Text, string? ExplicitPartTitle, bool BlankBefore, double? AfterTime, int Order)>();
         var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var originalKey = "";
         var selectedKey = "";
         var capo = "";
         var order = 0;
+        var lastTimedSeconds = -1.0;
         string? pendingPartTitle = null;
         var sawBlankLine = false;
 
@@ -150,6 +151,7 @@ public static partial class LrcImporter
                                   + fractionalSeconds;
                     var partTitleForMatch = matchIndex == 0 ? pendingPartTitle : null;
                     timedLines.Add((seconds, order++, lyric, partTitleForMatch));
+                    lastTimedSeconds = seconds;
                 }
                 pendingPartTitle = null;
                 sawBlankLine = false;
@@ -164,7 +166,7 @@ public static partial class LrcImporter
                 if (CreditLineRegex().IsMatch(lyric) || IsPureMusicalMetaLine(lyric, extractedMeta))
                     continue;
 
-                plainLines.Add((lyric, pendingPartTitle, sawBlankLine));
+                plainLines.Add((lyric, pendingPartTitle, sawBlankLine, lastTimedSeconds >= 0 ? lastTimedSeconds + 0.0001 : null, order++));
                 pendingPartTitle = null;
                 sawBlankLine = false;
             }
@@ -192,6 +194,11 @@ public static partial class LrcImporter
 
         if (timedLines.Count > 0)
         {
+            if (plainLines.Count > 0)
+            {
+                foreach (var pl in plainLines)
+                    timedLines.Add((pl.AfterTime ?? -0.001, pl.Order, pl.Text, pl.ExplicitPartTitle));
+            }
             var sorted = timedLines.OrderBy(x => x.Time).ThenBy(x => x.Order).ToList();
             var boundaryIndices = new HashSet<int>();
 

@@ -60,7 +60,7 @@ StringNote/
 │   ├── UpdateService.cs         # 基于 GitHub Releases API 的自动检查更新与静默覆盖安装
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
-├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、曲库备份）、ViewModelTests
+├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests
 ├── docs/                        # GitHub Pages 静态官网（index.html / styles.css / app.js / logo.png / favicon.png；app.js 通过 releases/latest 仅展示正式版）
 ├── .github/workflows/
 │   ├── ci.yml                   # Push/PR 自动在 windows-latest 上验证 .NET 10 Release 构建与单元测试

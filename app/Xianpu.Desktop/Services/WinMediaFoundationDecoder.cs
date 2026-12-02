@@ -246,6 +246,9 @@ public static class WinMediaFoundationDecoder
                                 ? Math.Max(1, rawSr / targetMaxSampleRate)
                                 : 1;
                             sampleRate = rawSr / decimFactor;
+                            decimAcc = 0;
+                            decimCount = 0;
+                            maxOutFrames = (int)Math.Ceiling(sampleRate * clampedDurSec);
                             isFloat = actualSub == MfAudioFormatFloat && bits == 32;
                             bytesPerSample = (int)(bits / 8);
                             frameStride = (int)channels * bytesPerSample;
@@ -265,10 +268,12 @@ public static class WinMediaFoundationDecoder
                 {
                     if (sample.ConvertToContiguousBuffer(out buffer) == 0 && buffer is not null)
                     {
-                        if (buffer.Lock(out var dataPtr, out _, out var curLen) == 0 && dataPtr != IntPtr.Zero && curLen >= frameStride)
+                        if (buffer.Lock(out var dataPtr, out _, out var curLen) == 0)
                         {
                             try
                             {
+                                if (dataPtr == IntPtr.Zero || curLen < frameStride)
+                                    continue;
                                 var totalFramesInBuf = (int)(curLen / frameStride);
                                 if (skipRawFramesRemaining >= totalFramesInBuf)
                                 {

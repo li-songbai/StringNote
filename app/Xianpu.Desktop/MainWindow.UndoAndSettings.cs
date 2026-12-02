@@ -42,8 +42,12 @@ public partial class MainWindow
             return;
         }
 
+        var isComboDropDownOpen = Keyboard.FocusedElement is DependencyObject foc &&
+                                  IsInsideOpenComboBox(foc);
+
         if (e.Key == Key.Escape &&
             Keyboard.Modifiers == ModifierKeys.None &&
+            !isComboDropDownOpen &&
             !IsInlineLyricEditorOpen &&
             !ChordPopover.IsOpen &&
             Keyboard.FocusedElement is not TextBoxBase)
@@ -69,16 +73,18 @@ public partial class MainWindow
 
         if (e.Key == Key.Space &&
             Keyboard.Modifiers == ModifierKeys.None &&
+            !isComboDropDownOpen &&
             Keyboard.FocusedElement is not TextBoxBase)
         {
             if (_vm.IsTheoryMode)
             {
-                TheoryStudio?.HandleSpaceKey();
-                e.Handled = true;
-                return;
+                if (TheoryStudio?.HandleSpaceKey() == true)
+                {
+                    e.Handled = true;
+                    return;
+                }
             }
-
-            if ((_autoScrollEngaged || _vm.IsPracticeMode) &&
+            else if ((_autoScrollEngaged || _vm.IsPracticeMode) &&
                 !ChordPopover.IsOpen &&
                 AutoScrollToggle is not null)
             {
@@ -90,8 +96,10 @@ public partial class MainWindow
 
         if (e.Key == Key.Enter &&
             Keyboard.Modifiers == ModifierKeys.None &&
+            !isComboDropDownOpen &&
             _vm.IsTheoryMode &&
-            Keyboard.FocusedElement is not TextBoxBase)
+            Keyboard.FocusedElement is not TextBoxBase &&
+            Keyboard.FocusedElement is not ButtonBase)
         {
             if (TheoryStudio?.HandleEnterKey() == true)
             {
@@ -147,13 +155,31 @@ public partial class MainWindow
         _vm.RefreshUndoState();
     }
 
+    private static bool IsInsideOpenComboBox(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is System.Windows.Controls.ComboBox { IsDropDownOpen: true })
+                return true;
+            source = GetVisualOrLogicalParent(source);
+        }
+        return false;
+    }
+
     private void Undo_Click(object sender, RoutedEventArgs e) => PerformUndo();
 
     private void Redo_Click(object sender, RoutedEventArgs e) => PerformRedo();
 
     private void PerformUndo()
     {
-        if (_selectedSong is null || !_vm.UndoManager.TryPopUndo(out var targetJson) || targetJson is null)
+        if (_selectedSong is null)
+            return;
+        if (_headerSaveDebounceTimer.IsEnabled)
+        {
+            _headerSaveDebounceTimer.Stop();
+            RecordUndoSnapshotIfChanged();
+        }
+        if (!_vm.UndoManager.TryPopUndo(out var targetJson) || targetJson is null)
             return;
 
         ApplySongSnapshot(targetJson, "已撤销上一步谱面编辑。");
@@ -176,6 +202,9 @@ public partial class MainWindow
         if (restored is null)
             return;
 
+        _headerSaveDebounceTimer.Stop();
+        StopMainScoreTabPreview();
+        StopLineProgressionAudition();
         ChordPopover.IsOpen = false;
         HideInlineLyricOverlay();
         _restoringUndo = true;
@@ -206,6 +235,7 @@ public partial class MainWindow
             _vm.SyncBpmTextFromSelectedSong();
             ColumnModeBox.SelectedValue = _selectedSong.ColumnMode.ToString(CultureInfo.InvariantCulture);
             ChordDisplayBox.SelectedValue = string.IsNullOrWhiteSpace(_selectedSong.ChordDisplayMode) ? "name" : _selectedSong.ChordDisplayMode;
+            SyncKeyAndCapoBoxesFromSong(_selectedSong);
             if (ChordGuideToggle is not null)
                 ChordGuideToggle.IsChecked = _selectedSong.ShowChordGuide;
             if (SongCategoryBox is not null)
@@ -250,15 +280,18 @@ public partial class MainWindow
     private void ApplyReplacedLibrary(LibraryData newLibrary, string statusMessage)
     {
         ChordPopover.IsOpen = false;
+        _startupLoadFailed = false;
         _library = newLibrary;
         _library.Categories ??= [];
         _library.Songs ??= [];
         _library.CustomChordsByKey ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         _library.CustomChordShapes ??= [];
         _library.TheoryNotes ??= [];
+        _library.CompletedTheoryLessons ??= [];
         _library.DrillBestBpms ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         _library.DrillBpmHistory ??= new Dictionary<string, List<DrillBpmHistoryEntry>>(StringComparer.OrdinalIgnoreCase);
         _library.WorkoutLogs ??= [];
+        _library.EarStatsByMode ??= new Dictionary<string, EarModeStat>(StringComparer.OrdinalIgnoreCase);
         ChordCatalog.LoadCustomData(_library.CustomChordsByKey, _library.CustomChordShapes);
 
         if (_library.Songs.Count == 0)
@@ -268,6 +301,7 @@ public partial class MainWindow
         UpdateLibraryFilterButtons();
         var nextSong = _library.Songs.OrderByDescending(x => x.UpdatedAt).First();
         SelectSong(nextSong);
+        TheoryStudio?.OnLibraryReplaced();
         SetStatus(statusMessage);
     }
 }

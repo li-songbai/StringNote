@@ -693,6 +693,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         bool updateSlotsVisual,
         BassFilterMode bassMode)
     {
+        StopPlayback();
         if (bars.Count == 0) return;
 
         void TriggerBar(int bIdx)
@@ -993,11 +994,19 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
         var replayTargetBtn = CreatePillBtn("▶ 只听目标音", isPrimary: false);
         replayTargetBtn.Margin = new Thickness(0, 0, 8, 4);
-        replayTargetBtn.Click += (_, _) => _audio.PlayNote(_targetMidi, 1050);
+        replayTargetBtn.Click += (_, _) =>
+        {
+            StopPlayback();
+            _audio.PlayNote(_targetMidi, 1050);
+        };
 
         var replayRootBtn = CreatePillBtn("⚓ 只听 1 级主音", isPrimary: false);
         replayRootBtn.Margin = new Thickness(0, 0, 0, 4);
-        replayRootBtn.Click += (_, _) => _audio.PlayNote(_anchorTonicMidi, 900);
+        replayRootBtn.Click += (_, _) =>
+        {
+            StopPlayback();
+            _audio.PlayNote(_anchorTonicMidi, 900);
+        };
 
         _replayBarWrap.Children.Add(replayBothBtn);
         _replayBarWrap.Children.Add(droneBtn);
@@ -1286,47 +1295,82 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             pf = MusicTheoryCatalog.PreferFlatsForTonic(tonic);
             keyName = $"{MusicTheoryCatalog.NoteName(tonic, pf)} {(isMinor ? "小调" : "大调")}";
 
-            string[][] templates = _difficulty switch
-            {
-                EarDifficulty.Beginner =>
-                [
-                    ["I", "V", "vi", "IV"],
-                    ["I", "vi", "IV", "V"],
-                    ["I", "IV", "V", "I"],
-                    ["vi", "IV", "I", "V"],
-                    ["IV", "V", "I", "vi"]
-                ],
-                EarDifficulty.Intermediate =>
-                [
-                    ["IV", "V", "iii", "vi"],
-                    ["I", "iii", "IV", "V"],
-                    ["ii", "V", "I", "vi"],
-                    ["vi", "ii", "V", "I"],
-                    ["I", "V", "vi", "iii"]
-                ],
-                _ =>
-                [
-                    ["I", "V7/vi", "vi", "IV"],
-                    ["I", "IV", "iv", "I"],
-                    ["I", "V", "bVII", "IV"],
-                    ["IV", "iv", "iii", "vi"],
-                    ["I", "V7/ii", "ii", "V"]
-                ]
-            };
+            string[][] templates = isMinor
+                ? _difficulty switch
+                {
+                    EarDifficulty.Beginner =>
+                    [
+                        ["i", "bVI", "bIII", "bVII"],
+                        ["i", "iv", "bVII", "bIII"],
+                        ["i", "bVII", "bVI", "bVII"],
+                        ["i", "iv", "V", "i"],
+                        ["bVI", "bVII", "i", "i"]
+                    ],
+                    EarDifficulty.Intermediate =>
+                    [
+                        ["i", "bVII", "bVI", "V7"],
+                        ["i", "iv", "bVI", "V"],
+                        ["bVI", "bIII", "bVII", "i"],
+                        ["i", "bIII", "bVII", "iv"],
+                        ["iv", "i", "V7", "i"]
+                    ],
+                    _ =>
+                    [
+                        ["i", "bVII", "bVI", "V7"],
+                        ["i", "IV", "bVI", "V7"],
+                        ["i", "ii°", "V7", "i"],
+                        ["bVI", "bVII", "i", "V7"],
+                        ["i", "bIII", "IV", "bVI"]
+                    ]
+                }
+                : _difficulty switch
+                {
+                    EarDifficulty.Beginner =>
+                    [
+                        ["I", "V", "vi", "IV"],
+                        ["I", "vi", "IV", "V"],
+                        ["I", "IV", "V", "I"],
+                        ["vi", "IV", "I", "V"],
+                        ["IV", "V", "I", "vi"]
+                    ],
+                    EarDifficulty.Intermediate =>
+                    [
+                        ["IV", "V", "iii", "vi"],
+                        ["I", "iii", "IV", "V"],
+                        ["ii", "V", "I", "vi"],
+                        ["vi", "ii", "V", "I"],
+                        ["I", "V", "vi", "iii"]
+                    ],
+                    _ =>
+                    [
+                        ["I", "V7/vi", "vi", "IV"],
+                        ["I", "IV", "iv", "I"],
+                        ["I", "V", "bVII", "IV"],
+                        ["IV", "iv", "iii", "vi"],
+                        ["I", "V7/ii", "ii", "V"]
+                    ]
+                };
 
             var chosen = templates[_rng.Next(templates.Length)];
             _progQuizBars = chosen.Select(r =>
             {
-                var sym = EarTrainerEngine.RomanToChordSymbol(r, tonic, isMinorKey: false, pf);
+                var sym = EarTrainerEngine.RomanToChordSymbol(r, tonic, isMinorKey: isMinor, pf);
                 return (Roman: r, ChordSymbol: sym, Shape: ResolveChordShape(sym));
             }).ToList();
 
-            choiceTokens = _difficulty switch
-            {
-                EarDifficulty.Beginner => ["I", "IV", "V", "vi"],
-                EarDifficulty.Intermediate => ["I", "ii", "iii", "IV", "V", "vi"],
-                _ => ["I", "ii", "iii", "IV", "V", "vi", "iv", "V7/vi", "V7/ii", "bVII"]
-            };
+            choiceTokens = isMinor
+                ? _difficulty switch
+                {
+                    EarDifficulty.Beginner => ["i", "bIII", "iv", "V", "bVI", "bVII"],
+                    EarDifficulty.Intermediate => ["i", "bIII", "iv", "v", "V", "V7", "bVI", "bVII"],
+                    _ => ["i", "ii°", "bIII", "iv", "IV", "V", "V7", "bVI", "bVII"]
+                }
+                : _difficulty switch
+                {
+                    EarDifficulty.Beginner => ["I", "IV", "V", "vi"],
+                    EarDifficulty.Intermediate => ["I", "ii", "iii", "IV", "V", "vi"],
+                    _ => ["I", "ii", "iii", "IV", "V", "vi", "iv", "V7/vi", "V7/ii", "bVII"]
+                };
         }
 
         for (var i = 0; i < 4; i++) _progUserGuesses[i] = "";
@@ -1380,6 +1424,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         playTonicBtn.Margin = new Thickness(0, 0, 8, 4);
         playTonicBtn.Click += (_, _) =>
         {
+            StopPlayback();
             var sh = ResolveChordShape(tonicSym);
             _audio.PlayChord(MusicTheoryCatalog.GetChordMidiNotes(sh, _fretboard.Tuning, _fretboard.Capo), arpeggio: false);
         };
@@ -1492,6 +1537,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             soloBtn.Click += (_, e) =>
             {
                 e.Handled = true;
+                StopPlayback();
                 if (slotIdx < _progQuizBars.Count)
                 {
                     var sh = _progQuizBars[slotIdx].Shape;
@@ -1560,7 +1606,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 var artistPart = string.IsNullOrWhiteSpace(_activeSongClip.Artist) ? "" : $" · {_activeSongClip.Artist}";
                 title = $"✓ 盲扒全中！原曲：《{_activeSongClip.SongTitle}》{artistPart}（{_activeSongClip.KeyDisplayName}）";
                 var specialNotes = _activeSongClip.Bars
-                    .Where(b => b.RoleBadge != "顺阶和弦")
+                    .Where(b => b.RoleBadge is not ("调内顺阶" or "小调顺阶" or "顺阶和弦"))
                     .Select(b => $"{b.ChordSymbol}【{b.RoleBadge}】")
                     .Distinct()
                     .ToList();
@@ -1690,8 +1736,18 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
     private ChordShape ResolveChordShape(string sym)
     {
-        return ChordCatalog.ByName(sym)
-            ?? ChordVoicingEngine.DeriveCandidatesForTuning(sym, _fretboard.Tuning, _fretboard.Capo, 1).FirstOrDefault()
+        var isStandardZeroCapo = _fretboard.Capo == 0
+            && string.Equals(_fretboard.Tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
+
+        if (isStandardZeroCapo)
+        {
+            return ChordCatalog.ByName(sym)
+                ?? ChordVoicingEngine.DeriveCandidates(sym, 1).FirstOrDefault()
+                ?? new ChordShape { Id = sym, Name = sym, Frets = [null, 3, 2, 0, 1, 0] };
+        }
+
+        return ChordVoicingEngine.DeriveCandidatesForTuning(sym, _fretboard.Tuning, _fretboard.Capo, 1).FirstOrDefault()
+            ?? ChordCatalog.ByName(sym)
             ?? new ChordShape { Id = sym, Name = sym, Frets = [null, 3, 2, 0, 1, 0] };
     }
 
@@ -1999,6 +2055,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             Cursor = Cursors.Hand,
             Template = BuildRoundedButtonTemplate(SoftHoverBg, SoftHoverBorder, cornerRadius: 10)
         };
+    }
+
+    public void OnLibraryReplaced()
+    {
+        StopPlayback();
+        ResetAudioDeckForLibraryChange();
+        RefreshStatsBadge();
     }
 
     public void Dispose()

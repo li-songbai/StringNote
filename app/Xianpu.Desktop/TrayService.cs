@@ -46,7 +46,6 @@ public sealed class TrayService : IDisposable
                 onShowRequested();
             }
         };
-        _notifyIcon.DoubleClick += (_, _) => onShowRequested();
     }
 
     public void ShowMinimizedTipOnce()

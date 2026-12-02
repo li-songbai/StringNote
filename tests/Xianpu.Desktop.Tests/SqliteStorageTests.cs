@@ -345,4 +345,38 @@ public sealed class SqliteStorageTests
             try { if (Directory.Exists(externalDir)) Directory.Delete(externalDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void SqliteRepository_RejectsSelfOverwriteBackup_AndMediaStoreBlocksPathTraversal()
+    {
+        var dir = CreateIsolatedDir();
+        try
+        {
+            var store = new LibraryStore(dir);
+            var lib = new LibraryData { Songs = [new SongModel { Title = "防删库测试曲" }] };
+            store.Save(lib);
+
+            // Exporting online backup onto the live DB path must be rejected and leave DB intact
+            Assert.Throws<InvalidOperationException>(() =>
+                SqliteLibraryRepository.CreateOnlineBackup(store.LibraryPath, store.LibraryPath));
+            Assert.Equal(1, LibraryStore.PeekLibrarySongCount(store.LibraryPath));
+
+            // Read-only backup inspection must not modify backup file timestamp
+            var backupPath = Path.Combine(dir, "snapshot.db");
+            SqliteLibraryRepository.CreateOnlineBackup(store.LibraryPath, backupPath);
+            var stampBefore = File.GetLastWriteTimeUtc(backupPath);
+            var loaded = LibraryStore.LoadLibraryBackup(backupPath);
+            Assert.Single(loaded.Songs);
+            Assert.Equal(stampBefore, File.GetLastWriteTimeUtc(backupPath));
+
+            // MediaAssetStore must block rooted & traversal paths outside assets/
+            Assert.Equal("", store.MediaAssets.ResolveAssetPath(@"..\stringnote.db"));
+            Assert.Equal("", store.MediaAssets.ResolveAssetPath(store.LibraryPath));
+            Assert.Equal("", store.MediaAssets.ResolveAssetPath(""));
+        }
+        finally
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
 }

@@ -159,14 +159,20 @@ public static class EarTrainerEngine
             return token switch
             {
                 "i" => N(0) + "m",
+                "i7" => N(0) + "m7",
+                "ii" => N(2) + "m",
                 "ii°" => N(2) + "m7-5",
-                "bIII" => N(3),
+                "bIII" or "III" => N(3),
                 "iv" => N(5) + "m",
+                "IV" => N(5),
                 "v" => N(7) + "m",
                 "V" => N(7),
                 "V7" => N(7) + "7",
-                "bVI" => N(8),
-                "bVII" => N(10),
+                "bVI" or "VI" => N(8),
+                "bVII" or "VII" => N(10),
+                "V7/iv" => N(0) + "7",
+                "V7/bVI" => N(3) + "7",
+                "V7/bVII" => N(5) + "7",
                 _ => N(0) + "m"
             };
         }

@@ -55,15 +55,24 @@ public sealed partial class ScoreSurface
                 break;
             }
 
-            // Find any band straddling idealEnd; if moving break before its Top still makes meaningful progress, break cleanly before it
+            // Iteratively push cutY above any straddling band until fixed-point (handles two-column overlapping bands cleanly)
             var cutY = idealEnd;
-            foreach (var (top, bottom) in bands)
+            var changed = true;
+            var guard = 0;
+            while (changed && guard++ < 16)
             {
-                if (top < cutY && bottom > cutY)
+                changed = false;
+                foreach (var (top, bottom) in bands)
                 {
-                    var candidate = Math.Max(currentStart, top - 6.0);
-                    if (candidate - currentStart >= maxSliceHeight * 0.28)
-                        cutY = Math.Min(cutY, candidate);
+                    if (top < cutY && bottom > cutY)
+                    {
+                        var candidate = Math.Max(currentStart, top - 6.0);
+                        if (candidate - currentStart >= maxSliceHeight * 0.28 && candidate < cutY - 0.5)
+                        {
+                            cutY = candidate;
+                            changed = true;
+                        }
+                    }
                 }
             }
 
@@ -137,6 +146,7 @@ public sealed partial class ScoreSurface
             var offsetX = Math.Max(MarginX, (_pageSize.Width - scaledWidth) / 2.0);
 
             var visual = new DrawingVisual();
+            var prevExporting = _surface.IsExporting;
             _surface.IsExporting = true;
             try
             {
@@ -168,7 +178,7 @@ public sealed partial class ScoreSurface
             }
             finally
             {
-                _surface.IsExporting = false;
+                _surface.IsExporting = prevExporting;
             }
 
             var pageRect = new Rect(0, 0, _pageSize.Width, _pageSize.Height);

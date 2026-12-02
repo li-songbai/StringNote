@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -40,6 +41,21 @@ public static class ChordDiagramPainter
     private static readonly Brush White = Brushes.White;
     private static readonly Typeface Sans = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface Bold = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly ConcurrentDictionary<int, (Pen Hairline, Pen Nut)> PenCache = new();
+
+    private static (Pen Hairline, Pen Nut) GetCachedPens(double scale)
+    {
+        var key = (int)Math.Round(scale * 100);
+        return PenCache.GetOrAdd(key, static k =>
+        {
+            var s = k / 100.0;
+            var hairline = new Pen(Grid, Math.Max(0.85, 1.0 * s));
+            hairline.Freeze();
+            var nut = new Pen(Ink, 2.2 * s);
+            nut.Freeze();
+            return (hairline, nut);
+        });
+    }
 
     private static Brush Freeze(SolidColorBrush brush)
     {
@@ -69,29 +85,33 @@ public static class ChordDiagramPainter
                 DrawText(dc, mark, new Point(x0 + i * dx, y0 - 6.2 * scale), markSize, Sans, Muted, pixelsPerDip);
         }
 
-        var hairline = new Pen(Grid, Math.Max(0.85, 1.0 * scale));
+        var (hairline, nutPen) = GetCachedPens(scale);
         for (var i = 0; i < 6; i++) dc.DrawLine(hairline, new Point(x0 + i * dx, y0), new Point(x0 + i * dx, y0 + dy * 4));
         for (var i = 0; i <= 4; i++)
         {
             var isNut = i == 0 && shape.BaseFret == 1;
-            var pen = new Pen(isNut ? Ink : Grid, isNut ? 2.2 * scale : Math.Max(0.85, 1.0 * scale));
-            dc.DrawLine(pen, new Point(x0, y0 + i * dy), new Point(x0 + 5 * dx, y0 + i * dy));
+            dc.DrawLine(isNut ? nutPen : hairline, new Point(x0, y0 + i * dy), new Point(x0 + 5 * dx, y0 + i * dy));
         }
 
-        if (shape.Barre is { } barre)
+        var showFingers = shape.Fingers.Any(f => f > 0);
+        if (shape.Barre is { } barre && barre.Fret >= shape.BaseFret && barre.Fret <= shape.BaseFret + 3)
         {
             var y = y0 + (barre.Fret - shape.BaseFret + .5) * dy;
             var rect = new Rect(x0 + barre.FromString * dx - dotRadius, y - dotRadius,
                 (barre.EndString - barre.FromString) * dx + dotRadius * 2, dotRadius * 2);
             dc.DrawRoundedRectangle(Green, null, rect, dotRadius, dotRadius);
-            DrawText(dc, "1", new Point(rect.Left + dotRadius, y), fingerSize, Bold, White, pixelsPerDip);
+            if (showFingers)
+                DrawText(dc, "1", new Point(rect.Left + dotRadius, y), fingerSize, Bold, White, pixelsPerDip);
         }
 
         for (var i = 0; i < 6; i++)
         {
             var fret = shape.Frets[i];
-            if (fret is null or 0 || shape.Barre is { } b && shape.Fingers[i] == 1 && fret == b.Fret) continue;
-            var center = new Point(x0 + i * dx, y0 + (fret.Value - shape.BaseFret + .5) * dy);
+            if (fret is null or 0) continue;
+            if (shape.Barre is { } b && i >= b.FromString && i <= b.EndString && fret.Value == b.Fret) continue;
+            var relRow = fret.Value - shape.BaseFret;
+            if (relRow < 0 || relRow > 3) continue;
+            var center = new Point(x0 + i * dx, y0 + (relRow + .5) * dy);
             dc.DrawEllipse(Green, null, center, dotRadius, dotRadius);
             if (shape.Fingers[i] > 0)
                 DrawText(dc, shape.Fingers[i].ToString(CultureInfo.InvariantCulture), center, fingerSize, Bold, White, pixelsPerDip);

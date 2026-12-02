@@ -10,6 +10,8 @@ namespace Xianpu.Desktop;
 
 public partial class MainWindow
 {
+    private bool _checkingUpdate;
+
     private async Task CheckForUpdatesSilentlyAsync()
     {
         if (!UpdateService.IsRepositoryConfigured && !UpdateService.HasCustomUpdateUrl)
@@ -18,6 +20,7 @@ public partial class MainWindow
         try
         {
             var result = await UpdateService.CheckForUpdatesAsync();
+            if (!IsLoaded) return;
             if (result is { HasUpdate: true })
             {
                 CheckUpdateButton.Content = $"发现新版 v{result.LatestVersion}";
@@ -34,18 +37,21 @@ public partial class MainWindow
 
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
     {
+        if (_checkingUpdate || !IsLoaded) return;
         if (!UpdateService.IsRepositoryConfigured && !UpdateService.HasCustomUpdateUrl)
         {
             ShowUnconfiguredUpdateDialog();
             return;
         }
 
+        _checkingUpdate = true;
         CheckUpdateButton.IsEnabled = false;
         var previousContent = CheckUpdateButton.Content;
         CheckUpdateButton.Content = "检查中...";
         try
         {
             var result = await UpdateService.CheckForUpdatesAsync();
+            if (!IsLoaded) return;
             if (result is { HasUpdate: true })
             {
                 CheckUpdateButton.Content = $"发现新版 v{result.LatestVersion}";
@@ -60,12 +66,15 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            if (!IsLoaded) return;
             CheckUpdateButton.Content = previousContent;
             ShowUpdateDialog(null, ex.Message);
         }
         finally
         {
-            CheckUpdateButton.IsEnabled = true;
+            _checkingUpdate = false;
+            if (IsLoaded)
+                CheckUpdateButton.IsEnabled = true;
         }
     }
 
@@ -155,7 +164,13 @@ public partial class MainWindow
             420,
             false,
             out var layout);
-        dialog.Closed += (_, _) => cts.Cancel();
+        var dialogClosed = false;
+        dialog.Closed += (_, _) =>
+        {
+            dialogClosed = true;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            cts.Dispose();
+        };
 
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -317,22 +332,27 @@ public partial class MainWindow
                 {
                     var progress = new Progress<double>(p =>
                     {
+                        if (dialogClosed) return;
                         progressBar.Value = p;
                         progressStatus.Text = $"正在下载 {result.AssetName}... {p * 100:0}%";
                     });
                     var filePath = await UpdateService.DownloadAssetAsync(result.DownloadUrl, result.AssetName, progress, cts.Token);
+                    if (dialogClosed) return;
                     progressStatus.Text = "下载完成，正在启动安装程序...";
                     UpdateService.LaunchInstallerAndExit(filePath);
                     dialog.Close();
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (dialogClosed)
                 {
                     // Dialog closed by user.
                 }
                 catch (Exception ex)
                 {
-                    progressStatus.Text = $"下载失败：{ex.Message}";
-                    installBtn.IsEnabled = true;
+                    if (!dialogClosed)
+                    {
+                        progressStatus.Text = $"下载失败：{ex.Message}";
+                        installBtn.IsEnabled = true;
+                    }
                 }
             };
             rightButtons.Children.Add(installBtn);
@@ -405,6 +425,11 @@ public partial class MainWindow
     {
         if (_closingCommitted) return;
         _closingCommitted = true;
+        if (_startupLoadFailed && !_hasUserEdits)
+        {
+            _headerSaveDebounceTimer.Stop();
+            return;
+        }
         CommitInlineLyricEdit(refocusSurface: false);
         CommitFields();
         FlushPendingHeaderSave();
@@ -415,6 +440,7 @@ public partial class MainWindow
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
+        StopLineProgressionAudition();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();
@@ -428,6 +454,7 @@ public partial class MainWindow
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
+        StopLineProgressionAudition();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();
@@ -440,6 +467,7 @@ public partial class MainWindow
     {
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
+        StopLineProgressionAudition();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();

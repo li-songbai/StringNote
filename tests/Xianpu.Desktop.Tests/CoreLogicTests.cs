@@ -154,11 +154,9 @@ public sealed class CoreLogicTests
     public void LibraryStore_SaveLoadBackupAndSnapshots_WorkInIsolatedDirectory()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "StringNoteTests_" + Guid.NewGuid().ToString("N"));
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
 
             var song = new SongModel
             {
@@ -202,7 +200,6 @@ public sealed class CoreLogicTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
@@ -211,12 +208,10 @@ public sealed class CoreLogicTests
     public void LibraryStore_QuarantineCorruptedLibrary_PreservesCorruptedFile()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "StringNoteCorruptTest_" + Guid.NewGuid().ToString("N"));
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
         try
         {
             Directory.CreateDirectory(tempDir);
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
 
             const string brokenJson = "{ invalid json from sync conflict";
             File.WriteAllText(store.LibraryPath, brokenJson);
@@ -231,7 +226,6 @@ public sealed class CoreLogicTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
@@ -652,11 +646,9 @@ public sealed class CoreLogicTests
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "XianpuTests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
-        Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
         try
         {
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
             var lib = new LibraryData();
             lib.Songs.Add(new SongModel { Title = "测试曲" });
             lib.TheoryNotes.Add(new TheoryNoteItem
@@ -701,9 +693,7 @@ public sealed class CoreLogicTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
 
@@ -1331,11 +1321,9 @@ public sealed class CoreLogicTests
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "XianpuEarTests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        var prevEnv = Environment.GetEnvironmentVariable("XIANPU_DATA_DIR");
-        Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDir);
         try
         {
-            var store = new LibraryStore();
+            var store = new LibraryStore(tempDir);
             var lib = new LibraryData
             {
                 EarTotalAttempts = 25,
@@ -1351,9 +1339,7 @@ public sealed class CoreLogicTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", prevEnv);
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
 
@@ -1397,5 +1383,191 @@ public sealed class CoreLogicTests
 
         Assert.NotEmpty(parts);
         Assert.True(sw.ElapsedMilliseconds < 1500, $"PartAnalyzer took too long: {sw.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public void ChordCatalog_Resolve_PreservesEnharmonicDisplayNameAndSlashAliases()
+    {
+        var dbFromCSharp = ChordCatalog.Resolve("barre-A-C#", "Db");
+        Assert.NotNull(dbFromCSharp);
+        Assert.Equal("Db", dbFromCSharp!.Name);
+
+        var slashGb = ChordCatalog.ByName("D/Gb");
+        Assert.NotNull(slashGb);
+        Assert.Equal("D/Gb", slashGb!.Name);
+
+        var halfDim = ChordCatalog.ByName("Bm7b5");
+        Assert.NotNull(halfDim);
+        Assert.Equal("Bm7b5", halfDim!.Name);
+    }
+
+    [Fact]
+    public void ChordVoicingEngine_DerivesClean13thChordsWithoutNatural11AvoidNote()
+    {
+        var g13 = ChordVoicingEngine.DeriveCandidates("G13", 6);
+        Assert.NotEmpty(g13);
+        var e13 = ChordVoicingEngine.DeriveCandidates("E13", 6);
+        Assert.NotEmpty(e13);
+        // E13 open template [0, 2, 0, 1, 2, 0] contains E(4), B(11), D(2), G#(8), C#(1) — no natural 11th A(9)
+        Assert.Contains(e13, s => s.Frets.SequenceEqual(new int?[] { 0, 2, 0, 1, 2, 0 }));
+    }
+
+    [Fact]
+    public void SongHarmonyAnalyzer_ClassifiesSus4AndMinorNumeralsAndExcludesMiniBarre()
+    {
+        var (_, kindSus, _, _) = SongHarmonyAnalyzer.ClassifyChordInKey("Dsus4", 0, isMinorKey: false);
+        Assert.Equal(HarmonicRoleKind.Diatonic, kindSus);
+
+        var (romanB3, kindB3, _, _) = SongHarmonyAnalyzer.ClassifyChordInKey("C", 9, isMinorKey: true);
+        Assert.Equal("bIII", romanB3);
+        Assert.Equal(HarmonicRoleKind.Diatonic, kindB3);
+
+        var (romanB7, _, _, _) = SongHarmonyAnalyzer.ClassifyChordInKey("G", 9, isMinorKey: true);
+        Assert.Equal("bVII", romanB7);
+
+        // Dm7 uses a 2-string open mini-barre (strings 4-5), which should NOT be counted as a full barre chord
+        var song = new SongModel
+        {
+            Title = "迷你横按测试",
+            OriginalKey = "C",
+            SelectedKey = "C",
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "轻轻弹起这和弦",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "C" },
+                        new ChordPlacement { Position = 2, Name = "Dm7" },
+                        new ChordPlacement { Position = 4, Name = "G" }
+                    ]
+                }
+            ]
+        };
+        var report = SongHarmonyAnalyzer.AnalyzeSong(song);
+        Assert.Equal(0, report.CurrentBarreOccurrences);
+    }
+
+    [Fact]
+    public void GuitarAudioService_ParseCapoFret_SupportsChineseNumeralsAndHighFrets()
+    {
+        Assert.Equal(4, GuitarAudioService.ParseCapoFret("四品"));
+        Assert.Equal(10, GuitarAudioService.ParseCapoFret("十品"));
+        Assert.Equal(12, GuitarAudioService.ParseCapoFret("十二品"));
+        Assert.Equal(11, GuitarAudioService.ParseCapoFret("Capo 11"));
+        Assert.Equal(0, GuitarAudioService.ParseCapoFret("不夹"));
+    }
+
+    [Fact]
+    public void GuitarAudioService_KarplusStrongPitch_MatchesConcertA4Within10Cents()
+    {
+        // MIDI 69 = A4 (440.0 Hz)
+        var wav = GuitarAudioService.SynthesizeMixedNotes([(69, 0, 700)]);
+        // Decode 16-bit mono PCM from 44-byte WAV header
+        var samples = new float[(wav.Length - 44) / 2];
+        for (var i = 0; i < samples.Length; i++)
+            samples[i] = BitConverter.ToInt16(wav, 44 + i * 2) / 32768f;
+
+        // Measure fundamental via Goertzel scan around 440 Hz on steady sustain (120ms..450ms at 44100 Hz)
+        const int sr = 44100;
+        const int start = (int)(sr * 0.12);
+        const int len = (int)(sr * 0.30);
+        double bestFreq = 440;
+        double bestPower = -1;
+        for (var f = 430.0; f <= 455.0; f += 0.25)
+        {
+            var omega = 2.0 * Math.PI * f / sr;
+            var coeff = 2.0 * Math.Cos(omega);
+            double s0 = 0, s1 = 0, s2 = 0;
+            for (var i = 0; i < len; i++)
+            {
+                s0 = samples[start + i] + coeff * s1 - s2;
+                s2 = s1;
+                s1 = s0;
+            }
+            var power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+            if (power > bestPower)
+            {
+                bestPower = power;
+                bestFreq = f;
+            }
+        }
+        var centsErr = Math.Abs(1200.0 * Math.Log2(bestFreq / 440.0));
+        Assert.True(centsErr < 10.0, $"Expected A4 pitch error < 10 cents, got {centsErr:F2} cents (peak={bestFreq:F2} Hz)");
+    }
+
+    [Fact]
+    public void TabPainter_BuildPlaybackSteps_HandlesLeadingRestCarriedChordTiesAndMultipleRepeats()
+    {
+        var section = new TabSection
+        {
+            Title = "前奏",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 8,
+            Bars =
+            [
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    ChordMarks = [new TabChordMark { Column = 0, Text = "G" }],
+                    Notes =
+                    [
+                        // Leading pickup rests at cols 0..1; bass note tied on string 5 from col 2 -> col 4 while melody plays at col 3
+                        new TabNote { Column = 2, StringIndex = 5, Fret = "3", LinkToNext = TabLinkKind.Tie },
+                        new TabNote { Column = 3, StringIndex = 0, Fret = "3" },
+                        new TabNote { Column = 4, StringIndex = 5, Fret = "3" }
+                    ]
+                },
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    // No chord mark in bar 2: pure strum must carry "G" from bar 1 instead of resetting to "C"
+                    ColumnMetas = [new TabColumnMeta { Column = 0, Strum = TabStrumKind.Down }]
+                }
+            ]
+        };
+
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], capo: 0);
+        // Step 0 must be a 2-column leading rest for cols 0..1
+        Assert.True(steps[0].IsRest);
+        Assert.Equal(2.0, steps[0].StepColumns, precision: 2);
+
+        // Step at col 4 in bar 0 should NOT re-pluck the tied bass string (empty Midis)
+        var col4Step = steps.First(s => s.BarIndex == 0 && s.Column == 4);
+        Assert.Empty(col4Step.MidiNotes);
+
+        // Bar 1 strum should play G major (includes G2 = MIDI 43), NOT C major (whose lowest note is C3 = MIDI 48)
+        var bar1Strum = steps.First(s => s.BarIndex == 1 && !s.IsRest);
+        Assert.Contains(43, bar1Strum.MidiNotes);
+    }
+
+    [Fact]
+    public void LrcImporter_PreservesUntimedLinesInMixedLrc_AndAiAppendConvertsIntroToInterlude()
+    {
+        var mixed = """
+            [00:05.00]第一句有时间戳
+            第二句漏标时间戳
+            [00:12.00]第三句有时间戳
+            """;
+        var imported = LrcImporter.ImportText(mixed, "混排测试");
+        Assert.Equal(3, imported.Lines.Count);
+        Assert.Equal("第二句漏标时间戳", imported.Lines[1].Text);
+
+        var target = new SongModel
+        {
+            Title = "第一页",
+            Lines = [new LyricLine { Text = "第一页歌词" }]
+        };
+        var page2 = new SongModel
+        {
+            Title = "第二页",
+            Lines = [new LyricLine { Text = "第二页歌词" }],
+            TabSections = [new TabSection { Kind = TabSectionKind.Intro, InsertAfterLineIndex = -1, Title = "间奏片段" }]
+        };
+        AiScoreImporter.MergeIntoSong(target, page2);
+        Assert.Single(target.TabSections);
+        Assert.Equal(TabSectionKind.Interlude, target.TabSections[0].Kind);
+        Assert.Equal(0, target.TabSections[0].InsertAfterLineIndex);
     }
 }

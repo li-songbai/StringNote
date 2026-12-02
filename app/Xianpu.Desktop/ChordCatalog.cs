@@ -27,29 +27,65 @@ public static class ChordCatalog
         return typePenalty + shape.BaseFret * 10 + aShapeTieBreaker;
     }
 
-    private static string? GetEnharmonicEquivalentName(string normalized)
+    private static string? FlipAccidental(string note) => note switch
     {
-        var match = Regex.Match(normalized, @"^([A-G][#b])(.*?)(?:/([A-G][#b]?))?$");
-        if (!match.Success) return null;
-        var altRoot = match.Groups[1].Value switch
+        "C#" => "Db",
+        "Db" => "C#",
+        "D#" => "Eb",
+        "Eb" => "D#",
+        "F#" => "Gb",
+        "Gb" => "F#",
+        "G#" => "Ab",
+        "Ab" => "G#",
+        "A#" => "Bb",
+        "Bb" => "A#",
+        _ => null
+    };
+
+    private static IEnumerable<string> GetBuiltInAliasNames(string normalized)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalized };
+        var variants = new List<string>();
+
+        void AddIfNew(string candidate)
         {
-            "C#" => "Db",
-            "Db" => "C#",
-            "D#" => "Eb",
-            "Eb" => "D#",
-            "F#" => "Gb",
-            "Gb" => "F#",
-            "G#" => "Ab",
-            "Ab" => "G#",
-            "A#" => "Bb",
-            "Bb" => "A#",
-            _ => null
-        };
-        if (altRoot is null) return null;
-        var quality = match.Groups[2].Value;
-        return match.Groups[3].Success && !string.IsNullOrEmpty(match.Groups[3].Value)
-            ? $"{altRoot}{quality}/{match.Groups[3].Value}"
-            : $"{altRoot}{quality}";
+            if (seen.Add(candidate))
+                variants.Add(candidate);
+        }
+
+        // Handle m7b5 <-> m7-5 spelling alias
+        if (normalized.Contains("m7b5", StringComparison.OrdinalIgnoreCase))
+            AddIfNew(normalized.Replace("m7b5", "m7-5", StringComparison.OrdinalIgnoreCase));
+        else if (normalized.Contains("m7-5", StringComparison.OrdinalIgnoreCase))
+            AddIfNew(normalized.Replace("m7-5", "m7b5", StringComparison.OrdinalIgnoreCase));
+
+        var match = Regex.Match(normalized, @"^([A-G][#b]?)(.*?)(?:/([A-G][#b]?))?$");
+        if (match.Success)
+        {
+            var root = match.Groups[1].Value;
+            var quality = match.Groups[2].Value;
+            var bass = match.Groups[3].Success ? match.Groups[3].Value : "";
+            var altRoot = FlipAccidental(root);
+            var altBass = string.IsNullOrEmpty(bass) ? null : FlipAccidental(bass);
+
+            var qualityForms = new List<string> { quality };
+            if (quality.Contains("m7b5", StringComparison.OrdinalIgnoreCase))
+                qualityForms.Add(quality.Replace("m7b5", "m7-5", StringComparison.OrdinalIgnoreCase));
+            else if (quality.Contains("m7-5", StringComparison.OrdinalIgnoreCase))
+                qualityForms.Add(quality.Replace("m7-5", "m7b5", StringComparison.OrdinalIgnoreCase));
+
+            foreach (var qf in qualityForms)
+            {
+                if (altRoot is not null)
+                    AddIfNew(string.IsNullOrEmpty(bass) ? $"{altRoot}{qf}" : $"{altRoot}{qf}/{bass}");
+                if (altBass is not null)
+                    AddIfNew($"{root}{qf}/{altBass}");
+                if (altRoot is not null && altBass is not null)
+                    AddIfNew($"{altRoot}{qf}/{altBass}");
+            }
+        }
+
+        return variants;
     }
 
     private static ChordShape WithDisplayName(ChordShape shape, string displayName) =>
@@ -74,26 +110,41 @@ public static class ChordCatalog
             shape = direct;
             return true;
         }
-        if (GetEnharmonicEquivalentName(normalized) is { } alt &&
-            FirstByName.TryGetValue(alt, out var enharmonic))
+        foreach (var alt in GetBuiltInAliasNames(normalized))
         {
-            shape = WithDisplayName(enharmonic, normalized);
-            return true;
+            if (FirstByName.TryGetValue(alt, out var enharmonic))
+            {
+                shape = WithDisplayName(enharmonic, normalized);
+                return true;
+            }
         }
         shape = null!;
         return false;
     }
 
+    private static readonly Lock CustomSync = new();
     private static readonly Dictionary<string, List<string>> CustomChordsByKey = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, ChordShape> CustomByName = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, ChordShape> CustomById = new(StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<ChordShape> All => Shapes;
 
+    public static ChordShape? Resolve(string? shapeId, string? chordName)
+    {
+        var normalized = NormalizeChordName(chordName);
+        var byId = ByShapeId(shapeId);
+        if (byId is not null)
+            return string.IsNullOrWhiteSpace(normalized) ? byId : WithDisplayName(byId, normalized);
+        return ByName(normalized);
+    }
+
     public static ChordShape? ByShapeId(string? id)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;
-        if (CustomById.TryGetValue(id, out var custom)) return custom;
+        lock (CustomSync)
+        {
+            if (CustomById.TryGetValue(id, out var custom)) return custom;
+        }
         if (ById.TryGetValue(id, out var shape)) return shape;
         if (id.StartsWith("auto:", StringComparison.OrdinalIgnoreCase))
         {
@@ -115,7 +166,10 @@ public static class ChordCatalog
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         var normalized = NormalizeChordName(name);
-        if (CustomByName.TryGetValue(normalized, out var custom)) return custom;
+        lock (CustomSync)
+        {
+            if (CustomByName.TryGetValue(normalized, out var custom)) return custom;
+        }
         if (TryGetBuiltInFirst(normalized, out var shape)) return shape;
         return ChordVoicingEngine.DeriveCandidates(normalized, maxResults: 1).FirstOrDefault();
     }
@@ -139,7 +193,8 @@ public static class ChordCatalog
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
         var normalized = NormalizeChordName(name);
-        return CustomByName.ContainsKey(normalized);
+        lock (CustomSync)
+            return CustomByName.ContainsKey(normalized);
     }
 
     public static IReadOnlyList<ChordShape> GetCandidates(string? name, int maxResults = 6)
@@ -158,13 +213,15 @@ public static class ChordCatalog
                 list.Add(shape);
         }
 
-        if (CustomByName.TryGetValue(normalized, out var custom))
-            TryAdd(custom);
+        lock (CustomSync)
+        {
+            if (CustomByName.TryGetValue(normalized, out var custom))
+                TryAdd(custom);
+        }
 
-        var altName = GetEnharmonicEquivalentName(normalized);
+        var aliasSet = new HashSet<string>(GetBuiltInAliasNames(normalized), StringComparer.OrdinalIgnoreCase) { normalized };
         var builtInMatches = Shapes
-            .Where(s => string.Equals(s.Name, normalized, StringComparison.OrdinalIgnoreCase) ||
-                        (altName is not null && string.Equals(s.Name, altName, StringComparison.OrdinalIgnoreCase)))
+            .Where(s => aliasSet.Contains(s.Name))
             .OrderBy(GetCuratedRank);
 
         foreach (var builtIn in builtInMatches)
@@ -197,59 +254,62 @@ public static class ChordCatalog
         IDictionary<string, List<string>>? chordsByKey,
         IEnumerable<CustomChordDefinition>? customShapes)
     {
-        CustomChordsByKey.Clear();
-        if (chordsByKey is not null)
+        lock (CustomSync)
         {
-            foreach (var (rawKey, list) in chordsByKey)
+            CustomChordsByKey.Clear();
+            if (chordsByKey is not null)
             {
-                if (list is null) continue;
-                var bucket = NormalizeKeyBucket(rawKey);
-                if (!CustomChordsByKey.TryGetValue(bucket, out var target))
+                foreach (var (rawKey, list) in chordsByKey)
                 {
-                    target = [];
-                    CustomChordsByKey[bucket] = target;
-                }
-                foreach (var item in list)
-                {
-                    var normalized = NormalizeChordName(item);
-                    if (!string.IsNullOrWhiteSpace(normalized) &&
-                        !target.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                    if (list is null) continue;
+                    var bucket = NormalizeKeyBucket(rawKey);
+                    if (!CustomChordsByKey.TryGetValue(bucket, out var target))
                     {
-                        target.Add(normalized);
+                        target = [];
+                        CustomChordsByKey[bucket] = target;
+                    }
+                    foreach (var item in list)
+                    {
+                        var normalized = NormalizeChordName(item);
+                        if (!string.IsNullOrWhiteSpace(normalized) &&
+                            !target.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                        {
+                            target.Add(normalized);
+                        }
                     }
                 }
             }
-        }
 
-        CustomByName.Clear();
-        CustomById.Clear();
-        if (customShapes is not null)
-        {
-            foreach (var def in customShapes)
+            CustomByName.Clear();
+            CustomById.Clear();
+            if (customShapes is not null)
             {
-                var normalized = NormalizeChordName(def.Name);
-                if (string.IsNullOrWhiteSpace(normalized)) continue;
-                var frets = new int?[6];
-                var fingers = new int[6];
-                for (var i = 0; i < 6; i++)
+                foreach (var def in customShapes)
                 {
-                    frets[i] = def.Frets is not null && i < def.Frets.Length ? def.Frets[i] : null;
-                    fingers[i] = def.Fingers is not null && i < def.Fingers.Length ? Math.Clamp(def.Fingers[i], 0, 4) : 0;
+                    var normalized = NormalizeChordName(def.Name);
+                    if (string.IsNullOrWhiteSpace(normalized)) continue;
+                    var frets = new int?[6];
+                    var fingers = new int[6];
+                    for (var i = 0; i < 6; i++)
+                    {
+                        frets[i] = def.Frets is not null && i < def.Frets.Length ? def.Frets[i] : null;
+                        fingers[i] = def.Fingers is not null && i < def.Fingers.Length ? Math.Clamp(def.Fingers[i], 0, 4) : 0;
+                    }
+                    var id = $"custom-{normalized}";
+                    var shape = new ChordShape
+                    {
+                        Id = id,
+                        Name = normalized,
+                        Type = "custom",
+                        Frets = frets,
+                        Fingers = fingers,
+                        BaseFret = Math.Clamp(def.BaseFret <= 0 ? 1 : def.BaseFret, 1, 15),
+                        Barre = ChordVoicingEngine.InferBarre(frets, fingers),
+                        Label = string.IsNullOrWhiteSpace(def.Label) ? "自定义和弦" : def.Label.Trim()
+                    };
+                    CustomByName[normalized] = shape;
+                    CustomById[id] = shape;
                 }
-                var id = $"custom-{normalized}";
-                var shape = new ChordShape
-                {
-                    Id = id,
-                    Name = normalized,
-                    Type = "custom",
-                    Frets = frets,
-                    Fingers = fingers,
-                    BaseFret = Math.Clamp(def.BaseFret <= 0 ? 1 : def.BaseFret, 1, 15),
-                    Barre = ChordVoicingEngine.InferBarre(frets, fingers),
-                    Label = string.IsNullOrWhiteSpace(def.Label) ? "自定义和弦" : def.Label.Trim()
-                };
-                CustomByName[normalized] = shape;
-                CustomById[id] = shape;
             }
         }
     }
@@ -296,8 +356,11 @@ public static class ChordCatalog
     {
         var bucket = NormalizeKeyBucket(key);
         var normalized = NormalizeChordName(chordName);
-        return CustomChordsByKey.TryGetValue(bucket, out var list) &&
-               list.Contains(normalized, StringComparer.OrdinalIgnoreCase);
+        lock (CustomSync)
+        {
+            return CustomChordsByKey.TryGetValue(bucket, out var list) &&
+                   list.Contains(normalized, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     public static IReadOnlyList<string> GetCommonChordsForKey(string? key)
@@ -328,9 +391,15 @@ public static class ChordCatalog
         }
 
         var bucket = NormalizeKeyBucket(key);
-        if (CustomChordsByKey.TryGetValue(bucket, out var customList))
+        List<string>? customSnapshot = null;
+        lock (CustomSync)
         {
-            foreach (var customChord in customList)
+            if (CustomChordsByKey.TryGetValue(bucket, out var customList))
+                customSnapshot = [.. customList];
+        }
+        if (customSnapshot is not null)
+        {
+            foreach (var customChord in customSnapshot)
             {
                 var normalized = NormalizeChordName(customChord);
                 if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))

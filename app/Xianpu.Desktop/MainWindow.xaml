@@ -150,9 +150,9 @@
             <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="10,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: Brand + Library Toggle + Import Dropdown + Undo/Redo -->
@@ -193,8 +193,8 @@
                     </StackPanel>
 
                     <!-- Center: Edit Mode vs Practice Mode Segmented Pill -->
-                    <Border Grid.Column="1" Background="#F1F5F9" CornerRadius="8" Padding="3" VerticalAlignment="Center"
-                            WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Border Grid.Column="1" Background="#F1F5F9" CornerRadius="8" Padding="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Margin="6,0" WindowChrome.IsHitTestVisibleInChrome="True">
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="EditModeButton" Content="✎ 编辑制谱" Padding="11,4" FontSize="11.5" FontWeight="SemiBold"
                                     WindowChrome.IsHitTestVisibleInChrome="True"
@@ -318,14 +318,18 @@
                                               Padding="7,2" FontSize="11" Margin="5,0,0,0"
                                               Checked="SongFavoriteToggle_Changed" Unchecked="SongFavoriteToggle_Changed"
                                               ToolTip="标记或取消收藏当前曲谱" />
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="分类" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
-                                    <ComboBox x:Name="SongCategoryBox" Width="100" IsEditable="True" FontSize="11.5" Padding="5,2"
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="分类" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                    <ComboBox x:Name="SongCategoryBox" Grid.Column="1" MinWidth="72" IsEditable="True" IsTextSearchEnabled="False" FontSize="11.5" Padding="5,2"
                                               SelectionChanged="SongCategoryBox_SelectionChanged"
                                               LostFocus="SongCategoryBox_LostFocus"
                                               PreviewKeyDown="SongCategoryBox_PreviewKeyDown"
                                               ToolTip="选择或输入当前曲谱分类" />
-                                </StackPanel>
+                                </Grid>
                             </DockPanel>
                         </Border>
 
@@ -373,23 +377,28 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <DockPanel Grid.Row="0">
-                                            <TextBlock DockPanel.Dock="Right" Text="★" FontSize="11.5" Foreground="#D97706" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Favorite}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                <Border Background="#EAF3ED" BorderBrush="#CBE0D2" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding KeyCapoBadge}" FontSize="9.5" FontWeight="SemiBold" Foreground="#245538" />
+                                                </Border>
+                                                <TextBlock Text="★" FontSize="11.5" Foreground="#D97706" Margin="5,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Favorite}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DockPanel Grid.Row="1" Margin="0,2,0,0">
+                                        <DockPanel Grid.Row="1" Margin="0,3,0,0">
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding UpdatedAt, StringFormat={}{0:MM-dd HH:mm}}" FontSize="10" Foreground="#94A3B8" Margin="6,0,0,0" />
-                                            <TextBlock Text="{Binding ListSummary}" FontSize="10.5" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding ListMetaSubtitle}" FontSize="10.5" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
                                         </DockPanel>
                                     </Grid>
                                 </DataTemplate>
@@ -421,51 +430,62 @@
                     </Grid.RowDefinitions>
 
                     <!-- Floating Contextual Chord & Quick-Tool Bar (Auto-hidden in Practice Mode) -->
-                    <Border x:Name="FloatingChordBar" Grid.Row="0" Margin="16,10,16,2" Padding="10,6"
+                    <Border x:Name="FloatingChordBar" Grid.Row="0" Margin="16,10,16,2" Padding="12,7"
                             Background="#FFFFFF" BorderBrush="#DCE3EB" BorderThickness="1" CornerRadius="10"
                             HorizontalAlignment="Stretch" MaxWidth="1120">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.06" Color="#0F172A" />
                         </Border.Effect>
-                        <WrapPanel VerticalAlignment="Center">
-                            <ToggleButton x:Name="ContinuousPaintToggle" Content="✎ 连点" Padding="8,3" Margin="0,2,5,2" FontSize="11.5"
-                                          Checked="ContinuousPaint_Changed" Unchecked="ContinuousPaint_Changed"
-                                          ToolTip="开启后：点选一个常用和弦，再连续点击歌词字位批量放置" />
-                            <ToggleButton x:Name="LyricEditModeToggle" Content="Ｉ 改词" Padding="8,3" Margin="0,2,6,2" FontSize="11.5"
-                                          Checked="LyricEditMode_Changed" Unchecked="LyricEditMode_Changed"
-                                          ToolTip="改词模式：开启后单击任意歌词即可直接在纸面上打字改词（默认模式下双击歌词或按 F2 也可原位改词）" />
-                            <TextBlock x:Name="PaletteKeyLabel" Text="常用：" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" VerticalAlignment="Center" Margin="0,2,4,2" />
-                            <WrapPanel x:Name="QuickChordPanel" VerticalAlignment="Center" />
+                        <StackPanel>
+                            <!-- Row 1: Chord Palette & Edit Modes -->
+                            <WrapPanel VerticalAlignment="Center">
+                                <ToggleButton x:Name="ContinuousPaintToggle" Content="✎ 连点" Padding="8,3" Margin="0,2,5,2" FontSize="11.5"
+                                              Checked="ContinuousPaint_Changed" Unchecked="ContinuousPaint_Changed"
+                                              ToolTip="开启后：点选一个常用和弦，再连续点击歌词字位批量放置" />
+                                <ToggleButton x:Name="LyricEditModeToggle" Content="Ｉ 改词" Padding="8,3" Margin="0,2,6,2" FontSize="11.5"
+                                              Checked="LyricEditMode_Changed" Unchecked="LyricEditMode_Changed"
+                                              ToolTip="改词模式：开启后单击任意歌词即可直接在纸面上打字改词（默认模式下双击歌词或按 F2 也可原位改词）" />
+                                <Border Width="1" Height="16" Background="#E2E8F0" Margin="2,2,8,2" />
+                                <TextBlock x:Name="PaletteKeyLabel" Text="常用：" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" VerticalAlignment="Center" Margin="0,2,5,2" />
+                                <WrapPanel x:Name="QuickChordPanel" VerticalAlignment="Center" />
+                            </WrapPanel>
 
-                            <Border Width="1" Height="16" Background="#E2E8F0" Margin="6,2,6,2" />
+                            <Border Height="1" Background="#EEF2F6" Margin="0,5,0,5" />
 
-                            <ComboBox x:Name="ColumnModeBox" Width="88" Height="26" Padding="8,2" SelectedValuePath="Tag" Margin="0,2,5,2" SelectionChanged="ColumnMode_Changed" ToolTip="排版模式：合行紧凑 / 逐句单行 / 双栏对照">
-                                <ComboBoxItem Content="合行紧凑" Tag="0" />
-                                <ComboBoxItem Content="逐句单行" Tag="1" />
-                                <ComboBoxItem Content="双栏对照" Tag="2" />
-                            </ComboBox>
+                            <!-- Row 2: View Layout & Score Tools -->
+                            <WrapPanel VerticalAlignment="Center">
+                                <TextBlock Text="排版" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,2,5,2" />
+                                <ComboBox x:Name="ColumnModeBox" Width="88" Height="25" Padding="8,2" SelectedValuePath="Tag" Margin="0,1,10,1" SelectionChanged="ColumnMode_Changed" ToolTip="排版模式：合行紧凑 / 逐句单行 / 双栏对照">
+                                    <ComboBoxItem Content="合行紧凑" Tag="0" />
+                                    <ComboBoxItem Content="逐句单行" Tag="1" />
+                                    <ComboBoxItem Content="双栏对照" Tag="2" />
+                                </ComboBox>
 
-                            <ComboBox x:Name="ChordDisplayBox" Width="96" Height="26" Padding="8,2" SelectedValuePath="Tag" Margin="0,2,5,2" SelectionChanged="ChordDisplay_Changed" ToolTip="切换显示和弦名称、六弦指法图、首现指法图或级数">
-                                <ComboBoxItem Content="和弦名" Tag="name" />
-                                <ComboBoxItem Content="指法图" Tag="diagram" />
-                                <ComboBoxItem Content="首现指法图" Tag="first-diagram" />
-                                <ComboBoxItem Content="级数" Tag="degree" />
-                            </ComboBox>
+                                <TextBlock Text="显示" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,2,5,2" />
+                                <ComboBox x:Name="ChordDisplayBox" Width="96" Height="25" Padding="8,2" SelectedValuePath="Tag" Margin="0,1,8,1" SelectionChanged="ChordDisplay_Changed" ToolTip="切换显示和弦名称、六弦指法图、首现指法图或级数">
+                                    <ComboBoxItem Content="和弦名" Tag="name" />
+                                    <ComboBoxItem Content="指法图" Tag="diagram" />
+                                    <ComboBoxItem Content="首现指法图" Tag="first-diagram" />
+                                    <ComboBoxItem Content="级数" Tag="degree" />
+                                </ComboBox>
 
-                            <ToggleButton x:Name="ChordGuideToggle" Content="谱首和弦图" Padding="8,3" FontSize="11.5" Margin="0,2,5,2"
-                                          Checked="ChordGuide_Changed" Unchecked="ChordGuide_Changed"
-                                          ToolTip="在曲谱顶部汇总展示本曲用到的全部和弦指法图（开启后正文保持「和弦名」也不会膨胀拥挤，单击顶部和弦图可试听）" />
+                                <ToggleButton x:Name="ChordGuideToggle" Content="谱首和弦图" Padding="8,3" FontSize="11.5" Margin="0,1,6,1"
+                                              Checked="ChordGuide_Changed" Unchecked="ChordGuide_Changed"
+                                              ToolTip="在曲谱顶部汇总展示本曲用到的全部和弦指法图（左键试听，右键替换全曲把位）" />
 
-                            <Button x:Name="ChordOpsMenuButton" Content="和弦 ▾" Padding="8,3" FontSize="11.5" Margin="0,2,5,2" Click="ChordOpsMenu_Click" ToolTip="复制/粘贴句和弦、删除选中和弦、清空全部和弦" />
-                            <Button x:Name="TabSectionButton" Content="+ 六线谱" Style="{StaticResource AccentOutlineButton}"
-                                    Padding="8,3" FontSize="11.5" Margin="0,2,0,2" Click="TabSectionMenu_Click"
-                                    ToolTip="添加或管理前奏 / 间奏 / 尾奏六线谱（可选扩展组件）" />
+                                <Border Width="1" Height="16" Background="#E2E8F0" Margin="4,1,10,1" />
 
-                            <!-- Hidden compatibility buttons kept for existing UpdateActionStates references -->
-                            <Button x:Name="CopyLineChordsButton" Visibility="Collapsed" Click="CopyLineChords_Click" />
-                            <Button x:Name="PasteLineChordsButton" Visibility="Collapsed" Click="PasteLineChords_Click" />
-                            <Button x:Name="RemoveChordButton" Visibility="Collapsed" Click="RemoveChord_Click" />
-                        </WrapPanel>
+                                <Button x:Name="ChordOpsMenuButton" Content="和弦 ▾" Padding="8,3" FontSize="11.5" Margin="0,1,6,1" Click="ChordOpsMenu_Click" ToolTip="复制/粘贴句和弦、智能顺畅编配全曲把位、删除或清空和弦" />
+                                <Button x:Name="TabSectionButton" Content="+ 六线谱" Style="{StaticResource AccentOutlineButton}"
+                                        Padding="8,3" FontSize="11.5" Margin="0,1,0,1" Click="TabSectionMenu_Click"
+                                        ToolTip="添加或管理前奏 / 间奏 / 尾奏六线谱（可选扩展组件）" />
+
+                                <!-- Hidden compatibility buttons kept for existing UpdateActionStates references -->
+                                <Button x:Name="CopyLineChordsButton" Visibility="Collapsed" Click="CopyLineChords_Click" />
+                                <Button x:Name="PasteLineChordsButton" Visibility="Collapsed" Click="PasteLineChords_Click" />
+                                <Button x:Name="RemoveChordButton" Visibility="Collapsed" Click="RemoveChord_Click" />
+                            </WrapPanel>
+                        </StackPanel>
                     </Border>
 
                     <!-- Score Viewport (Unified Paper Card: Inline Editable Header + ScoreSurface) -->
@@ -494,7 +514,8 @@
 
                                         <WrapPanel HorizontalAlignment="Center" Margin="0,10,0,0">
                                             <!-- 原唱 -->
-                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,3" Margin="3">
+                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,3" Margin="3"
+                                                    Cursor="IBeam" MouseLeftButtonDown="ArtistPill_MouseLeftButtonDown">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="原唱" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,5,0" />
                                                     <TextBox x:Name="ArtistBox" Style="{StaticResource MetaPillTextBox}" MinWidth="48" MaxWidth="150"
@@ -505,44 +526,47 @@
                                             </Border>
 
                                             <!-- 原调 -->
-                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,2" Margin="3">
+                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,2" Margin="3"
+                                                    Cursor="Hand" MouseLeftButtonDown="OriginalKeyPill_MouseLeftButtonDown"
+                                                    ToolTip="点击选择歌曲原调">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="原调" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                                    <ComboBox x:Name="OriginalKeyBox" Width="58" IsEditable="True" BorderThickness="0" Background="Transparent" FontWeight="SemiBold"
-                                                              Text="{Binding SelectedSong.OriginalKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              LostFocus="KeyBox_LostFocus" />
+                                                    <ComboBox x:Name="OriginalKeyBox" Width="58" IsEditable="False" BorderThickness="0" Background="Transparent" FontWeight="SemiBold"
+                                                              SelectionChanged="OriginalKeyBox_SelectionChanged" />
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- 选调 + 快捷移调 -->
                                             <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,2" Margin="3">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="选调" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                                    <ComboBox x:Name="SelectedKeyBox" Width="58" IsEditable="True" BorderThickness="0" Background="Transparent" FontWeight="Bold" Foreground="#245538"
-                                                              Text="{Binding SelectedSong.SelectedKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              LostFocus="KeyBox_LostFocus" />
+                                                    <TextBlock Text="选调" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                               Cursor="Hand" MouseLeftButtonDown="SelectedKeyLabel_MouseLeftButtonDown" />
+                                                    <ComboBox x:Name="SelectedKeyBox" Width="58" IsEditable="False" BorderThickness="0" Background="Transparent" FontWeight="Bold" Foreground="#245538"
+                                                              SelectionChanged="SelectedKeyBox_SelectionChanged" />
                                                     <StackPanel x:Name="InlineTransposeControls" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,0">
-                                                        <Button Content="♭" Padding="5,1" FontSize="11" Margin="2,0,1,0" Click="TransposeDown_Click" ToolTip="全谱降半音 (♭-1)" />
-                                                        <Button Content="♯" Padding="5,1" FontSize="11" Margin="1,0,2,0" Click="TransposeUp_Click" ToolTip="全谱升半音 (♯+1)" />
-                                                        <Button Content="移调" Padding="6,1" FontSize="11" Margin="0,0,2,0" Click="TransposeDialog_Click" ToolTip="按原调与目标调批量移调" />
+                                                        <Border Width="1" Height="14" Background="#D8E2DC" Margin="2,0,6,0" />
+                                                        <Button Content="♭" Padding="5,1" FontSize="11" Background="Transparent" BorderBrush="#D8E2DC" Margin="0,0,2,0" Click="TransposeDown_Click" ToolTip="全谱降半音 (♭-1)" />
+                                                        <Button Content="♯" Padding="5,1" FontSize="11" Background="Transparent" BorderBrush="#D8E2DC" Margin="0,0,3,0" Click="TransposeUp_Click" ToolTip="全谱升半音 (♯+1)" />
+                                                        <Button Content="移调" Padding="6,1" FontSize="11" Background="Transparent" BorderBrush="#D8E2DC" Margin="0,0,3,0" Click="TransposeDialog_Click" ToolTip="按原调与目标调批量移调" />
                                                         <Button Content="★ 选调/和声" Padding="6,1" FontSize="11" Style="{StaticResource AccentOutlineButton}" Click="SmartHarmony_Click" ToolTip="智能测算「零/少大横按」最佳变调夹选调方案，并透视全曲副属离调与借用和弦" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- 变调夹 -->
-                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,2" Margin="3">
+                                            <Border x:Name="CapoPillBorder" Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,2" Margin="3"
+                                                    Cursor="Hand" MouseLeftButtonDown="CapoPill_MouseLeftButtonDown"
+                                                    ToolTip="点击选择变调夹品位（不夹、1 品 ~ 9 品）">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="变调夹" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                                    <ComboBox x:Name="CapoBox" Width="68" IsEditable="True" BorderThickness="0" Background="Transparent" FontWeight="SemiBold"
-                                                              Text="{Binding SelectedSong.Capo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              LostFocus="KeyBox_LostFocus"
-                                                              ToolTip="例如：不夹、2 品、4 品" />
+                                                    <ComboBox x:Name="CapoBox" Width="64" IsEditable="False" BorderThickness="0" Background="Transparent" FontWeight="SemiBold"
+                                                              SelectionChanged="CapoBox_SelectionChanged" />
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- BPM -->
-                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,3" Margin="3">
+                                            <Border Background="#F6F8F7" BorderBrush="#E2EAE5" BorderThickness="1" CornerRadius="14" Padding="9,3" Margin="3"
+                                                    Cursor="IBeam" MouseLeftButtonDown="BpmPill_MouseLeftButtonDown">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="BPM" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0" />
                                                     <TextBox x:Name="BpmBox" Style="{StaticResource MetaPillTextBox}" Width="38" HorizontalContentAlignment="Center"

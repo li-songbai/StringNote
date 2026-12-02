@@ -100,7 +100,8 @@ internal static class LyricLineEditHelper
         var nextAltLyrics = new List<string>();
         if (line.AltLyrics.Count > 0)
         {
-            var splitHalfCells = PartAnalyzer.MeasureHalfCells(rawLeft);
+            var splitHalfCells = PartAnalyzer.MeasureHalfCells(rawLeft) +
+                                 PartAnalyzer.MeasureHalfCells(rawRight[..rightTrimmedLeading]);
             for (var i = 0; i < line.AltLyrics.Count; i++)
             {
                 var (altLeft, altRight) = SplitByHalfCells(line.AltLyrics[i], splitHalfCells);
@@ -287,7 +288,7 @@ internal static class LyricLineEditHelper
                 if (oldSpanLen <= 0)
                     return Math.Clamp(newSpanStart, 0, newLen);
 
-                var ratio = (double)(oldPos - oldSpanStart) / oldSpanLen;
+                var ratio = oldSpanLen <= 1 ? 0.0 : (double)(oldPos - oldSpanStart) / (oldSpanLen - 1);
                 var mapped = newSpanStart + (int)Math.Round(ratio * (newSpanLen - 1), MidpointRounding.AwayFromZero);
                 return Math.Clamp(mapped, 0, newLen);
             }

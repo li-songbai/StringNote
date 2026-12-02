@@ -48,6 +48,8 @@ public partial class MainWindow : Window
     private bool _autoScrollEngaged;
     private string? _startupLoadErrorMessage;
     private string? _startupCorruptedBackupPath;
+    private bool _startupLoadFailed;
+    private bool _hasUserEdits;
 
     private static readonly string[] KeyNames =
     [
@@ -57,7 +59,7 @@ public partial class MainWindow : Window
 
     private static readonly string[] CapoOptions =
     [
-        "不夹", "1 品", "2 品", "3 品", "4 品", "5 品", "6 品", "7 品"
+        "不夹", "1 品", "2 品", "3 品", "4 品", "5 品", "6 品", "7 品", "8 品", "9 品", "10 品", "11 品", "12 品"
     ];
 
     public MainWindow()
@@ -164,8 +166,10 @@ public partial class MainWindow : Window
         ScoreSurface.TabSectionInsertRequested += InsertNewTabSection;
         ScoreSurface.TabSectionPreviewRequested += ToggleMainScoreTabPreview;
         ScoreSurface.ChordAuditionRequested += AuditionChordShape;
+        ScoreSurface.LineProgressionAuditionRequested += AuditionLineProgression;
         ScoreSurface.VoicingPickerRequested += OpenChordVoicingPicker;
         ScoreSurface.ChordGuideVoicingPickerRequested += OpenChordGuideVoicingPicker;
+        ScoreSurface.BatchReplaceChordRequested += BatchReplaceChordInSong;
         ScoreSurface.AddAltLyricRequested += AddAltLyricInline;
         ScoreSurface.PartArrangeRequested += OpenPartArrangeDialog;
         ScoreSurface.InsertPartAfterRequested += OpenInsertPartDialog;
@@ -235,6 +239,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             loadedSuccessfully = false;
+            _startupLoadFailed = true;
             LibraryStore.AppendCrashLog("LoadInitialState", ex);
             _startupCorruptedBackupPath = _store.QuarantineCorruptedLibrary();
             _startupLoadErrorMessage = ex.Message;
@@ -318,11 +323,13 @@ public partial class MainWindow : Window
 
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
+        StopLineProgressionAudition();
 
         _initializing = true;
         _vm.SyncBpmTextFromSelectedSong();
         ColumnModeBox.SelectedValue = song.ColumnMode.ToString(CultureInfo.InvariantCulture);
         ChordDisplayBox.SelectedValue = string.IsNullOrWhiteSpace(song.ChordDisplayMode) ? "name" : song.ChordDisplayMode;
+        SyncKeyAndCapoBoxesFromSong(song);
         if (ChordGuideToggle is not null)
             ChordGuideToggle.IsChecked = song.ShowChordGuide;
         if (SongCategoryBox is not null)
@@ -366,16 +373,20 @@ public partial class MainWindow : Window
     private void SelectedSong_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_initializing || _selectedSong is null) return;
-        if (e.PropertyName is nameof(SongModel.Title)
-            or nameof(SongModel.Artist)
-            or nameof(SongModel.OriginalKey)
-            or nameof(SongModel.SelectedKey)
-            or nameof(SongModel.Capo)
-            or nameof(SongModel.Bpm)
+        var affectsScoreBody = e.PropertyName is nameof(SongModel.SelectedKey)
             or nameof(SongModel.ChordDisplayMode)
             or nameof(SongModel.ColumnMode)
             or nameof(SongModel.ShowChordGuide)
-            or nameof(SongModel.ShowTabSections))
+            or nameof(SongModel.ShowTabSections);
+
+        var affectsHeaderOnSurface = !ScoreSurface.HideHeaderOnScreen &&
+            e.PropertyName is nameof(SongModel.Title)
+            or nameof(SongModel.Artist)
+            or nameof(SongModel.OriginalKey)
+            or nameof(SongModel.Capo)
+            or nameof(SongModel.Bpm);
+
+        if (affectsScoreBody || affectsHeaderOnSurface)
         {
             ScoreSurface.Rebuild();
             UpdateViewportScale();
@@ -390,6 +401,7 @@ public partial class MainWindow : Window
             RefreshQuickChordBar();
         }
         _selectedSong.UpdatedAt = DateTime.Now;
+        _hasUserEdits = true;
 
         if (e.PropertyName is nameof(SongModel.Title)
             or nameof(SongModel.Artist)
@@ -480,6 +492,8 @@ public partial class MainWindow : Window
         if (ScoreScrollViewer is null || ScoreSurface is null) return;
         var origin = e.OriginalSource as DependencyObject;
         if (IsInsideScrollBar(origin)) return;
+        if (InlineSheetHeader is not null && IsInsideElement(origin, InlineSheetHeader)) return;
+        if (InlineLyricOverlayCanvas is { Visibility: Visibility.Visible } && IsInsideElement(origin, InlineLyricOverlayCanvas)) return;
 
         var isMiddle = e.ChangedButton == MouseButton.Middle;
         var isBlankLeft = e.ChangedButton == MouseButton.Left &&
@@ -524,6 +538,53 @@ public partial class MainWindow : Window
         if (ScoreScrollViewer.IsMouseCaptured)
             ScoreScrollViewer.ReleaseMouseCapture();
         ScoreScrollViewer.Cursor = Cursors.Arrow;
+    }
+
+    private static bool IsInsideElement(DependencyObject? source, DependencyObject target)
+    {
+        while (source is not null)
+        {
+            if (ReferenceEquals(source, target)) return true;
+            source = GetVisualOrLogicalParent(source);
+        }
+        return false;
+    }
+
+    private static string ResolveKeyOption(string? rawKey)
+    {
+        var bucket = ChordCatalog.NormalizeKeyBucket(rawKey);
+        if (KeyNames.Contains(bucket, StringComparer.OrdinalIgnoreCase))
+            return KeyNames.First(k => string.Equals(k, bucket, StringComparison.OrdinalIgnoreCase));
+
+        return bucket switch
+        {
+            "D#m" => "Ebm",
+            "Gbm" => "F#m",
+            "A#m" => "Bbm",
+            "Dbm" => "C#m",
+            "Abm" => "G#m",
+            "A#" => "Bb",
+            "D#" => "Eb",
+            "G#" => "Ab",
+            _ => "C"
+        };
+    }
+
+    private void SyncKeyAndCapoBoxesFromSong(SongModel song)
+    {
+        if (OriginalKeyBox is not null)
+            OriginalKeyBox.SelectedItem = ResolveKeyOption(song.OriginalKey);
+        if (SelectedKeyBox is not null)
+            SelectedKeyBox.SelectedItem = ResolveKeyOption(song.SelectedKey);
+        SyncCapoBoxFromSong(song);
+    }
+
+    private void SyncCapoBoxFromSong(SongModel song)
+    {
+        if (CapoBox is null) return;
+        var fret = GuitarAudioService.ParseCapoFret(song.Capo);
+        var label = fret <= 0 ? "不夹" : $"{Math.Clamp(fret, 1, 12)} 品";
+        CapoBox.SelectedItem = label;
     }
 
     private static bool IsInsideScrollBar(DependencyObject? source)
@@ -574,8 +635,10 @@ public partial class MainWindow : Window
     {
         try
         {
+            _headerSaveDebounceTimer.Stop();
             if (_selectedSong is not null)
                 _selectedSong.UpdatedAt = DateTime.Now;
+            _hasUserEdits = true;
             RecordUndoSnapshotIfChanged();
             _store.Save(_library);
         }
@@ -597,6 +660,7 @@ public partial class MainWindow : Window
         try
         {
             _selectedSong.UpdatedAt = DateTime.Now;
+        _hasUserEdits = true;
             RecordUndoSnapshotIfChanged();
             var idx = _library.Songs.IndexOf(_selectedSong);
             _store.SaveSong(_selectedSong, fallbackLibrary: _library, sortOrder: idx);
