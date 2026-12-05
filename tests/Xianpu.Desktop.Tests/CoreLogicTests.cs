@@ -1760,4 +1760,337 @@ public sealed class CoreLogicTests
         Assert.Contains("degrees", prompt);
         Assert.Contains("melody", prompt);
     }
+
+    [Fact]
+    public void TabPainter_TryShiftNoteSameMidiString_PreservesExactPitchAndBlocksCollisions()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        // 2nd string (StringIndex 1, B3=59) fret 7 => F#4 (MIDI 66), with grace 5s7 (E4=64)
+        var note = new TabNote { Column = 0, StringIndex = 1, Fret = "7", GraceFret = "5", GraceLink = TabLinkKind.Slide };
+        var bar = new TabBar { ColumnCount = 8, Notes = [note] };
+
+        // Shift UP toward 1st string (StringIndex 0, E4=64) -> fret 2 (MIDI 66), grace 0 (MIDI 64)
+        Assert.True(TabPainter.TryShiftNoteSameMidiString(bar, note, deltaStringIndex: -1, std));
+        Assert.Equal(0, note.StringIndex);
+        Assert.Equal("2", note.Fret);
+        Assert.Equal("0", note.GraceFret);
+        Assert.Equal(66, std.OpenMidi[5 - note.StringIndex] + int.Parse(note.Fret));
+
+        // Cannot shift further up past 1st string
+        Assert.False(TabPainter.TryShiftNoteSameMidiString(bar, note, deltaStringIndex: -1, std));
+
+        // Shift DOWN twice: 1st str fret 2 -> 2nd str fret 7 -> 3rd str fret 11 (G3=55 + 11 = 66)
+        Assert.True(TabPainter.TryShiftNoteSameMidiString(bar, note, deltaStringIndex: +1, std));
+        Assert.True(TabPainter.TryShiftNoteSameMidiString(bar, note, deltaStringIndex: +1, std));
+        Assert.Equal(2, note.StringIndex);
+        Assert.Equal("11", note.Fret);
+        Assert.Equal(66, std.OpenMidi[5 - note.StringIndex] + int.Parse(note.Fret));
+
+        // Block collision if another note already exists on target string at same column
+        bar.Notes.Add(new TabNote { Column = 0, StringIndex = 3, Fret = "16" });
+        Assert.False(TabPainter.TryShiftNoteSameMidiString(bar, note, deltaStringIndex: +1, std));
+        Assert.Equal(2, note.StringIndex);
+    }
+
+    [Fact]
+    public void GuitarAudioService_ElectricOverdriveAndPitchBend_ProducesValidNonSilentWav()
+    {
+        var bendStep = new TabPlaybackStep(
+            BarIndex: 0,
+            Column: 0,
+            MidiNotes: [69], // A4
+            IsStrum: false,
+            IsSlap: false,
+            IsRest: false,
+            IsAccent: true,
+            StepColumns: 2.0,
+            LeadTechnique: TabNoteTechnique.BendFull);
+
+        var acousticWav = GuitarAudioService.SynthesizeTabStepWav(bendStep, durationMs: 520, masterVolume: 0.8, tone: GuitarToneKind.Acoustic);
+        var overdriveWav = GuitarAudioService.SynthesizeTabStepWav(bendStep, durationMs: 520, masterVolume: 0.8, tone: GuitarToneKind.ElectricOverdrive);
+
+        Assert.True(acousticWav.Length > 44);
+        Assert.True(overdriveWav.Length > 44);
+        Assert.Equal((byte)'R', overdriveWav[0]);
+        Assert.Equal((byte)'W', overdriveWav[8]);
+        Assert.NotEqual(acousticWav, overdriveWav);
+
+        // Verify non-silent waveform energy
+        var maxSample = 0;
+        for (var i = 44; i + 1 < overdriveWav.Length; i += 2)
+        {
+            var amp = Math.Abs((int)BitConverter.ToInt16(overdriveWav, i));
+            if (amp > maxSample) maxSample = amp;
+        }
+        Assert.True(maxSample > 2000, $"Expected audible electric bend output, peak={maxSample}");
+    }
+
+    [Fact]
+    public void AiScoreImporter_ExtractCurrentSongSoloSource_TransposesCapoToConcertKeyAndBuildsNoImageInterludePrompt()
+    {
+        var song = new SongModel
+        {
+            Title = "夜空中最亮的星",
+            Artist = "逃跑计划",
+            OriginalKey = "B",
+            SelectedKey = "G",
+            Capo = "4品",
+            Bpm = 76,
+            Lines =
+            [
+                new LyricLine
+                {
+                    PartTitle = "副歌",
+                    Text = "给我再去相信的勇气越过谎言去拥抱你",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Em" },
+                        new ChordPlacement { Position = 4, Name = "C" },
+                        new ChordPlacement { Position = 8, Name = "G" },
+                        new ChordPlacement { Position = 12, Name = "D" }
+                    ]
+                }
+            ]
+        };
+
+        var src = AiScoreImporter.ExtractCurrentSongSoloSource(song);
+        Assert.NotNull(src);
+        Assert.Equal("B", src!.ConcertKey);
+        Assert.Equal(["G#m", "E", "B", "F#"], src.ConcertChordProgression);
+
+        var prompt = AiScoreImporter.BuildElectricSoloPrompt(new ElectricSoloPromptOptions(
+            Style: "流行抒情",
+            PositionPreset: "mid",
+            Density: "standard",
+            CurrentSongSource: src,
+            TargetBarCount: 8));
+
+        Assert.Contains("无需上传图片", prompt);
+        Assert.Contains("\"kind\": \"interlude\"", prompt);
+        Assert.Contains("G#m → E → B → F#", prompt);
+        Assert.Contains("8 小节", prompt);
+    }
+
+    [Fact]
+    public void PitchDetector_DetectsExactGuitarStringsAcrossStandardAndDropDTuningsWithin2Cents()
+    {
+        const int sr = 44100;
+        static float[] MakeRichGuitarWave(double freqHz, int len = 4096)
+        {
+            var buf = new float[len];
+            for (var i = 0; i < len; i++)
+            {
+                var t = (double)i / sr;
+                var val = 0.55 * Math.Sin(2.0 * Math.PI * freqHz * t)
+                          + 0.25 * Math.Sin(2.0 * Math.PI * freqHz * 2.0 * t)
+                          + 0.12 * Math.Sin(2.0 * Math.PI * freqHz * 3.0 * t);
+                buf[i] = (float)(val * 0.6);
+            }
+            return buf;
+        }
+
+        // Silence rejected cleanly
+        Assert.Null(Xianpu.Desktop.Services.PitchDetector.Detect(new float[4096], sr));
+
+        // Standard 6th string E2 = 82.4069 Hz (MIDI 40)
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var e2 = Xianpu.Desktop.Services.PitchDetector.Detect(MakeRichGuitarWave(82.4069), sr, 440.0, std);
+        Assert.NotNull(e2);
+        Assert.Equal(40, e2!.NearestMidi);
+        Assert.Equal(0, e2.MatchedTuningStringIndex);
+        Assert.True(Math.Abs(e2.TargetStringCentsError!.Value) < 2.0, $"E2 cents error too high: {e2.TargetStringCentsError:F2}");
+
+        // Drop D 6th string D2 = 73.4162 Hz (MIDI 38)
+        var dropD = MusicTheoryCatalog.GetTuning("drop_d");
+        var d2 = Xianpu.Desktop.Services.PitchDetector.Detect(MakeRichGuitarWave(73.4162), sr, 440.0, dropD);
+        Assert.NotNull(d2);
+        Assert.Equal(38, d2!.NearestMidi);
+        Assert.Equal(0, d2.MatchedTuningStringIndex);
+        Assert.True(Math.Abs(d2.TargetStringCentsError!.Value) < 2.0, $"Drop D2 cents error too high: {d2.TargetStringCentsError:F2}");
+
+        // +14 cents sharp G3 (MIDI 55, 196 Hz * 2^(14/1200) = 197.591 Hz)
+        var sharpG3 = Xianpu.Desktop.Services.PitchDetector.Detect(MakeRichGuitarWave(196.0 * Math.Pow(2.0, 14.0 / 1200.0)), sr, 440.0, std);
+        Assert.NotNull(sharpG3);
+        Assert.Equal(3, sharpG3!.MatchedTuningStringIndex);
+        Assert.InRange(sharpG3.TargetStringCentsError!.Value, 11.5, 16.5);
+    }
+
+    [Fact]
+    public void MidiExporter_WritesValidSmfFormat1ForTabSectionAndSong_IncludingPitchBendAndChords()
+    {
+        var section = new TabSection
+        {
+            Title = "电吉他 Solo",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 8,
+            Bars =
+            [
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    ChordMarks = [new TabChordMark { Column = 0, Text = "A (I)" }],
+                    Notes =
+                    [
+                        new TabNote { Column = 0, StringIndex = 0, Fret = "5", Technique = TabNoteTechnique.BendFull },
+                        new TabNote { Column = 4, StringIndex = 1, Fret = "5" }
+                    ]
+                }
+            ]
+        };
+
+        var tabMidi = Xianpu.Desktop.Services.MidiExporter.ExportTabSection(section, bpm: 100, capo: 0, tone: GuitarToneKind.ElectricOverdrive);
+        // Header MThd + length 6 + format 1 + 2 tracks + 480 TPQN (0x01E0)
+        Assert.Equal((byte)'M', tabMidi[0]);
+        Assert.Equal((byte)'T', tabMidi[1]);
+        Assert.Equal((byte)'h', tabMidi[2]);
+        Assert.Equal((byte)'d', tabMidi[3]);
+        Assert.Equal(1, (tabMidi[8] << 8) | tabMidi[9]);    // Format 1
+        Assert.Equal(2, (tabMidi[10] << 8) | tabMidi[11]);  // 2 tracks (conductor + TAB)
+        Assert.Equal(480, (tabMidi[12] << 8) | tabMidi[13]);
+
+        // Contains Program Change ch0 = 29 (Overdriven Guitar) and Pitch Bend status 0xE0
+        var hasOverdriveProgram = false;
+        var hasPitchBend = false;
+        for (var i = 14; i + 1 < tabMidi.Length; i++)
+        {
+            if (tabMidi[i] == 0xC0 && tabMidi[i + 1] == 29) hasOverdriveProgram = true;
+            if (tabMidi[i] == 0xE0) hasPitchBend = true;
+        }
+        Assert.True(hasOverdriveProgram);
+        Assert.True(hasPitchBend);
+
+        // Full song export with chords + TAB -> 3 tracks (conductor + chords + TAB)
+        var song = new SongModel
+        {
+            Title = "MIDI 测试曲",
+            Bpm = 90,
+            Lines = [new LyricLine { Text = "测试歌词", Chords = [new ChordPlacement { Position = 0, Name = "C" }, new ChordPlacement { Position = 2, Name = "G" }] }],
+            TabSections = [section]
+        };
+        var songMidi = Xianpu.Desktop.Services.MidiExporter.ExportSong(song);
+        Assert.Equal(3, (songMidi[10] << 8) | songMidi[11]);
+
+        // Empty song throws InvalidDataException cleanly
+        Assert.Throws<InvalidDataException>(() => Xianpu.Desktop.Services.MidiExporter.ExportSong(new SongModel { Title = "空歌" }));
+    }
+
+    [Fact]
+    public void TabPainter_ComputeBarsPerRow_AdaptsTo16ColHighFretSolosAndBalancesRows()
+    {
+        // Dense 16-column high-fret electric guitar Solo on standard ~900px page -> drops to 2 bars/row for generous spacing
+        var denseSolo = new TabSection
+        {
+            Title = "副歌高潮 Solo",
+            ColumnsPerBar = 16,
+            Bars = Enumerable.Range(0, 8).Select(_ => new TabBar
+            {
+                ColumnCount = 16,
+                Notes =
+                [
+                    new TabNote { Column = 0, StringIndex = 0, Fret = "12", GraceFret = "11", GraceLink = TabLinkKind.Slide },
+                    new TabNote { Column = 2, StringIndex = 0, Fret = "14" },
+                    new TabNote { Column = 4, StringIndex = 1, Fret = "12" }
+                ]
+            }).ToList()
+        };
+        Assert.Equal(2, TabPainter.ComputeBarsPerRow(900, denseSolo));
+
+        // Standard 8-column open-fret folk section (4 bars) stays compact 4 bars/row
+        var folk4 = new TabSection
+        {
+            Title = "前奏",
+            ColumnsPerBar = 8,
+            Bars = Enumerable.Range(0, 4).Select(_ => new TabBar
+            {
+                ColumnCount = 8,
+                Notes = [new TabNote { Column = 0, StringIndex = 4, Fret = "3" }]
+            }).ToList()
+        };
+        Assert.Equal(4, TabPainter.ComputeBarsPerRow(920, folk4));
+
+        // 6-bar folk section balances symmetrically as 3+3 instead of 4+2 without adding rows
+        var folk6 = new TabSection
+        {
+            Title = "间奏",
+            ColumnsPerBar = 8,
+            Bars = Enumerable.Range(0, 6).Select(_ => new TabBar
+            {
+                ColumnCount = 8,
+                Notes = [new TabNote { Column = 0, StringIndex = 4, Fret = "0" }]
+            }).ToList()
+        };
+        Assert.Equal(3, TabPainter.ComputeBarsPerRow(920, folk6));
+
+        // First-column grace note gets extra inner left padding so it never touches opening barline
+        var graceBar = denseSolo.Bars[0];
+        var plainBar = new TabBar { ColumnCount = 16, Notes = [new TabNote { Column = 0, StringIndex = 0, Fret = "5" }] };
+        TabPainter.GetBarColumnMetrics(graceBar, 100, 500, 1.0, out var graceInnerLeft, out _);
+        TabPainter.GetBarColumnMetrics(plainBar, 100, 500, 1.0, out var plainInnerLeft, out _);
+        Assert.True(graceInnerLeft > plainInnerLeft + 5.0);
+    }
+
+    [Fact]
+    public void AiScoreImporter_ParsesNewElectricTechniques_BuildsExactFretboardLookupAndDetectsMechanicalRepeats()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        // B major (tonic 11) in 7-12 fret window -> must list exact frets & borrowed iv target b6=G
+        var lut = AiScoreImporter.BuildFretboardLookupTable(11, isMinor: false, std, 7, 12);
+        Assert.Contains("1弦(e):", lut);
+        Assert.Contains("7品=B(1)", lut);
+        Assert.Contains("11品=D#(3)", lut);
+        Assert.Contains("14品=F#(5)", lut);
+        Assert.Contains("b6=G", lut);
+
+        const string json = """
+            {
+              "mode": "electric_solo",
+              "title": "技巧与乐句体检测试",
+              "originalKey": "B",
+              "selectedKey": "B",
+              "capo": "",
+              "sections": [
+                {
+                  "title": "Solo",
+                  "time": "4/4",
+                  "cols": 8,
+                  "bars": [
+                    {
+                      "chords": [[0, "B"]],
+                      "notes": [
+                        [0, 1, "11", "b~"],
+                        [1, 1, "11", "pb"],
+                        [2, 1, "11", "pbr"],
+                        [3, 1, "11", "w~"],
+                        [4, 2, "12", "ph"]
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        var parsed = AiScoreImporter.Parse(json);
+        var notes = parsed.Song.TabSections[0].Bars[0].Notes;
+        Assert.Equal(TabNoteTechnique.BendFullVibrato, notes[0].Technique);
+        Assert.Equal(TabNoteTechnique.PreBend, notes[1].Technique);
+        Assert.Equal(TabNoteTechnique.PreBendRelease, notes[2].Technique);
+        Assert.Equal(TabNoteTechnique.WideVibrato, notes[3].Technique);
+        Assert.Equal(TabNoteTechnique.PinchHarmonic, notes[4].Technique);
+
+        // 4 consecutive identical (1st string, fret 11) notes trigger phrasing audit warning
+        Assert.NotNull(parsed.Warnings);
+        Assert.Contains(parsed.Warnings!, w => w.Contains("乐句体检") && w.Contains("连续 4 次以上同品重复"));
+
+        // Verify audio synthesis works cleanly for new expressive lead techniques
+        foreach (var tech in new[] { TabNoteTechnique.BendFullVibrato, TabNoteTechnique.PreBend, TabNoteTechnique.PreBendRelease, TabNoteTechnique.WideVibrato })
+        {
+            var wav = GuitarAudioService.SynthesizeTabStepWav(
+                new TabPlaybackStep(0, 0, [69], false, false, false, false, 2.0, tech),
+                durationMs: 420,
+                masterVolume: 0.8,
+                tone: GuitarToneKind.ElectricOverdrive);
+            Assert.True(wav.Length > 44);
+        }
+    }
 }

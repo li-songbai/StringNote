@@ -19,7 +19,7 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
@@ -32,7 +32,7 @@ StringNote/
 │   ├── SongHarmonyAnalyzer.cs   # 全曲和声功能透视（顺阶/副属离调/同主音借用/经典套路识别）与零大横按最佳变调夹选调优化引擎
 │   ├── HarmonyAssistantDialog.cs # 谱头「★ 选调/和声」智能变调夹推荐与全曲和声透视弹窗
 │   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎：9 种调弦、21 种音阶、CAGED 五色拼图/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、24 节互动乐理与扒谱课
-│   ├── GuitarAudioService.cs    # 零依赖 Karplus-Strong 物理建模原声吉他拨弦合成器（支持单音、扫弦、分解与音阶上行试听）
+│   ├── GuitarAudioService.cs    # 零依赖 Karplus-Strong 物理建模吉他合成器（支持木吉他 / 电吉他清音 / 电吉他轻过载、推弦弯音、揉弦、单音、扫弦与预备拍木鱼）
 │   ├── FretboardCanvas.cs       # 0–17 品全景 2D 矢量交互指板（枫木/玫瑰木、变调夹、CAGED 五色拼图框、双音胶囊、靶向音染色、跟练下一音预判轨迹箭头与重音光环）
 │   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：37 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
 │   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
@@ -49,11 +49,12 @@ StringNote/
 │   ├── PartArrangeDialog.cs     # 段落编排与顺序调整弹窗
 │   ├── InsertPartDialog.cs      # 插入段落（含引用段/六线谱段）弹窗
 │   ├── StackedLyricDialog.cs    # 多段歌词叠行排版与字位对齐编辑器
-│   ├── TabEditorWindow.cs       # 独立六线谱（TAB）编辑器（节奏时值、扫弦、技巧标注、反复记号、联动编辑）
+│   ├── TabEditorWindow.cs       # 独立六线谱（TAB）编辑器（节奏时值、扫弦、技巧标注、反复记号、A–B 小节循环、50%–100% 变速、4 拍预备拍、木/电音色试听、Alt+↑/↓ 同音移把位与联动编辑）
 │   ├── TabPainter.cs            # 六线谱矢量绘制引擎（供编辑器与主谱面/PNG 导出共用）
 │   ├── AiScoreImporter.cs       # 外挂式 AI 识谱 Prompt 模板（弹唱谱 / 指弹谱 / 电吉他主旋律加花 Solo）、容错 JSON 解析器与 Solo 本地跨把/调内音体检
 │   ├── AiImportDialog.cs        # AI 识谱导入引导弹窗（三模式切换、Solo 风格/把位/密度参数条、支持乐理指板把位上下文联动）
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
+│   ├── TunerDialog.cs           # 零依赖多调弦实时麦克风调音器弹窗（9 种调弦/半音阶、YIN 指针表盘、点击弦钮听基准音与单弦锁定）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
 │   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（颜色、按钮、圆角、阴影）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务

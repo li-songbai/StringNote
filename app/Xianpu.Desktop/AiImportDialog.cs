@@ -15,7 +15,8 @@ internal static class AiImportDialog
         Window? owner,
         bool hasCurrentSong,
         AiImportMode initialMode = AiImportMode.Vocal,
-        ElectricSoloFretboardContext? fretboardContext = null)
+        ElectricSoloFretboardContext? fretboardContext = null,
+        CurrentSongSoloSource? currentSongSource = null)
     {
         var workArea = SystemParameters.WorkArea;
         var winWidth = Math.Max(700, Math.Min(920, workArea.Width * 0.88));
@@ -153,6 +154,40 @@ internal static class AiImportDialog
         densityBox.Items.Add(new ComboBoxItem { Content = "华丽炫技（快句双音）", Tag = "rich" });
         densityBox.SelectedIndex = 1;
         soloWrap.Children.Add(densityBox);
+
+        CheckBox? useCurrentSongCheck = null;
+        ComboBox? barCountBox = null;
+        if (currentSongSource is not null)
+        {
+            useCurrentSongCheck = new CheckBox
+            {
+                Content = $"🎸 按当前曲谱编间奏（免传图 · {currentSongSource.ConcertKey}调）",
+                IsChecked = false,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.AccentHoverBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 6, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = $"直接带入《{currentSongSource.Title}》的实际音高和弦进行（{string.Join(" → ", currentSongSource.ConcertChordProgression.Take(6))}），无需上传图片即可让 AI 生成间奏 Solo"
+            };
+            soloWrap.Children.Add(useCurrentSongCheck);
+
+            barCountBox = new ComboBox
+            {
+                Width = 68,
+                Height = 24,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 8, 2),
+                Visibility = Visibility.Collapsed,
+                ToolTip = "生成的间奏 Solo 小节数"
+            };
+            barCountBox.Items.Add(new ComboBoxItem { Content = "4 小节", Tag = 4 });
+            barCountBox.Items.Add(new ComboBoxItem { Content = "8 小节", Tag = 8 });
+            barCountBox.Items.Add(new ComboBoxItem { Content = "12 小节", Tag = 12 });
+            barCountBox.SelectedIndex = 1;
+            soloWrap.Children.Add(barCountBox);
+        }
 
         if (fretboardContext is not null)
         {
@@ -296,7 +331,15 @@ internal static class AiImportDialog
             var style = (styleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "流行抒情";
             var pos = (posBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "mid";
             var density = (densityBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "standard";
-            return new ElectricSoloPromptOptions(style, pos, density, fretboardContext);
+            var useSong = useCurrentSongCheck?.IsChecked == true;
+            var bars = (barCountBox?.SelectedItem as ComboBoxItem)?.Tag is int b ? b : 8;
+            return new ElectricSoloPromptOptions(
+                style,
+                pos,
+                density,
+                fretboardContext,
+                CurrentSongSource: useSong ? currentSongSource : null,
+                TargetBarCount: bars);
         }
 
         void SyncModePrompt()
@@ -305,6 +348,8 @@ internal static class AiImportDialog
             var isSolo = soloRadio.IsChecked == true;
 
             soloOptionsBorder.Visibility = isSolo ? Visibility.Visible : Visibility.Collapsed;
+            if (barCountBox is not null)
+                barCountBox.Visibility = isSolo && useCurrentSongCheck?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             promptBox.Text = isSolo
                 ? AiScoreImporter.BuildElectricSoloPrompt(ReadSoloOptions())
                 : isFingerstyle
@@ -322,6 +367,18 @@ internal static class AiImportDialog
         styleBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
         posBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
         densityBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        if (useCurrentSongCheck is not null)
+        {
+            useCurrentSongCheck.Checked += (_, _) =>
+            {
+                if (soloRadio.IsChecked == true) SyncModePrompt();
+                statusText.Foreground = AppDialogs.AccentHoverBrush;
+                statusText.Text = $"已切换免传图模式：Prompt 已带入《{currentSongSource!.Title}》原唱实际音高和弦进行，复制发给任意 AI 后点「追加到当前曲谱」即可插入间奏。";
+            };
+            useCurrentSongCheck.Unchecked += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        }
+        if (barCountBox is not null)
+            barCountBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
         SyncModePrompt();
 
         var copyResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.8) };

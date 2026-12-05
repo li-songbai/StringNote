@@ -1,7 +1,12 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
@@ -9,6 +14,14 @@ public partial class MainWindow
 {
     private bool _libraryWasOpenBeforeOverlay = true;
     private bool _inOverlayMode;
+    private WinAudioDeckBackend? _practiceDeck;
+    private DispatcherTimer? _practiceDeckTimer;
+    private AudioDeckTrackRecord? _practiceTrack;
+    private double? _practiceLoopA;
+    private double? _practiceLoopB;
+    private double _practiceSpeed = 1.0;
+    private bool _practiceSliderDragging;
+    private static readonly double[] PracticeSpeedSteps = [1.0, 0.85, 0.70, 0.55];
 
     private void BpmBox_LostFocus(object sender, RoutedEventArgs e)
     {
@@ -122,7 +135,36 @@ public partial class MainWindow
         shareItem.Click += SaveProject_Click;
         menu.Items.Add(shareItem);
 
+        var midiItem = new MenuItem { Header = "🎹 导出标准 MIDI (.mid)..." };
+        midiItem.Click += ExportMidi_Click;
+        menu.Items.Add(midiItem);
+
         menu.IsOpen = true;
+    }
+
+    private void ExportMidi_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        CommitFields();
+        try
+        {
+            var bytes = MidiExporter.ExportSong(_selectedSong);
+            var safeTitle = SafeFileName(_selectedSong.Title);
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出标准 MIDI (.mid)",
+                Filter = "标准 MIDI 文件 (*.mid)|*.mid",
+                FileName = safeTitle + ".mid",
+                DefaultExt = ".mid"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            File.WriteAllBytes(dialog.FileName, bytes);
+            SetStatus($"已导出标准 MIDI 文件：{Path.GetFileName(dialog.FileName)}（可直接拖入 Cubase / Reaper / Logic 等 DAW 编曲）。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            AppDialogs.ShowError(this, "导出 MIDI 失败", ex.Message);
+        }
     }
 
     private void ChordOpsMenu_Click(object sender, RoutedEventArgs e)
@@ -170,10 +212,12 @@ public partial class MainWindow
 
         if (isPractice && !_vm.IsTheoryMode)
         {
-            SetStatus("已进入「练琴专注模式」（按 F5 可随时切回编辑模式，Space 控制滚屏暂停/继续）。");
+            LoadPracticeBackingForCurrentSong();
+            SetStatus("已进入「练琴专注模式」（按 F5 可随时切回编辑模式，Space 控制滚屏暂停/继续，可在底部悬浮条绑定本曲原曲/伴奏跟练）。");
         }
         else if (!_vm.IsPracticeMode && !_vm.IsTheoryMode)
         {
+            StopPracticeBackingAudio(closeMedia: false);
             SetStatus("已切回「编辑制谱模式」。");
         }
     }
@@ -238,6 +282,7 @@ public partial class MainWindow
         if (!isPractice)
         {
             StopAutoScroll(clearSession: true);
+            StopPracticeBackingAudio(closeMedia: false);
             if (MetronomeToggle is not null && MetronomeToggle.IsChecked == true)
                 MetronomeToggle.IsChecked = false;
         }
@@ -284,6 +329,19 @@ public partial class MainWindow
 
         if (!isTheory)
             UpdateViewportScale();
+    }
+
+    private void OpenTuner_Click(object sender, RoutedEventArgs e)
+    {
+        OpenTunerDialog(null);
+    }
+
+    private void OpenTunerDialog(string? tuningId)
+    {
+        StopMainScoreTabPreview();
+        StopLineProgressionAudition();
+        StopPracticeBackingAudio(closeMedia: false);
+        TunerDialog.Show(this, tuningId);
     }
 
     private void DockToggleScroll_Click(object sender, RoutedEventArgs e)
@@ -405,5 +463,367 @@ public partial class MainWindow
         _vm.Practice.UpdateBeat(beat, beatsPerBar, _metronome.Bpm);
         if (MetronomeBeatText is not null)
             MetronomeBeatText.Foreground = beat == 1 ? AppDialogs.AccentBrush : AppDialogs.MutedBrush;
+    }
+
+    // ─── Per-Song Backing Track / Original Audio Practice Strip (F5 Focus Mode) ───────
+
+    private void EnsurePracticeDeckInitialized()
+    {
+        if (_practiceDeck is not null) return;
+        _practiceDeck = new WinAudioDeckBackend();
+        _practiceDeck.MediaReady += duration =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (PracticeAudioSlider is not null)
+                    PracticeAudioSlider.Maximum = Math.Max(1.0, duration);
+                RefreshPracticeAudioReadout();
+            });
+        };
+        _practiceDeck.MediaEnded += () =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (_practiceLoopA.HasValue && _practiceLoopB.HasValue && _practiceLoopB.Value > _practiceLoopA.Value + 0.4)
+                {
+                    _practiceDeck.Seek(_practiceLoopA.Value);
+                    _practiceDeck.Play();
+                }
+                else
+                {
+                    RefreshPracticeAudioReadout();
+                }
+            });
+        };
+        _practiceDeck.MediaError += err =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                RefreshPracticeAudioReadout();
+                SetStatus($"伴奏播放异常：{err}");
+            });
+        };
+
+        _practiceDeckTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _practiceDeckTimer.Tick += (_, _) => OnPracticeDeckTick();
+    }
+
+    private void LoadPracticeBackingForCurrentSong()
+    {
+        StopPracticeBackingAudio(closeMedia: true);
+        _practiceTrack = null;
+        _practiceLoopA = null;
+        _practiceLoopB = null;
+        _practiceSpeed = 1.0;
+
+        if (_selectedSong is null || string.IsNullOrWhiteSpace(_selectedSong.Id))
+        {
+            SyncPracticeBackingUi();
+            return;
+        }
+
+        try
+        {
+            var tracks = SqliteLibraryRepository.ListAudioDeckTracks(_store.LibraryPath);
+            var matched = tracks.FirstOrDefault(t =>
+                string.Equals(t.SongId, _selectedSong.Id, StringComparison.OrdinalIgnoreCase));
+
+            if (matched is not null)
+            {
+                var absPath = _store.MediaAssets.ResolveAssetPath(matched.RelativePath);
+                if (!string.IsNullOrWhiteSpace(absPath) && File.Exists(absPath))
+                {
+                    EnsurePracticeDeckInitialized();
+                    _practiceTrack = matched;
+                    _practiceLoopA = matched.LoopASec;
+                    _practiceLoopB = matched.LoopBSec;
+                    _practiceSpeed = Math.Clamp(matched.SpeedRatio <= 0 ? 1.0 : matched.SpeedRatio, 0.5, 1.5);
+                    _practiceDeck!.Open(absPath, initialSpeed: _practiceSpeed, initialSeekSec: _practiceLoopA, autoPlay: false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.AppendCrashLog("LoadPracticeBackingForCurrentSong", ex);
+        }
+
+        SyncPracticeBackingUi();
+    }
+
+    private void StopPracticeBackingAudio(bool closeMedia)
+    {
+        _practiceDeckTimer?.Stop();
+        if (_practiceDeck is not null)
+        {
+            if (closeMedia)
+                _practiceDeck.Close();
+            else
+                _practiceDeck.Pause();
+        }
+        RefreshPracticeAudioReadout();
+    }
+
+    private void DisposePracticeBackingAudio()
+    {
+        _practiceDeckTimer?.Stop();
+        _practiceDeckTimer = null;
+        _practiceDeck?.Dispose();
+        _practiceDeck = null;
+    }
+
+    private void PersistPracticeBackingState()
+    {
+        if (_practiceTrack is null || _selectedSong is null) return;
+        try
+        {
+            var updated = _practiceTrack with
+            {
+                SongId = _selectedSong.Id,
+                LoopASec = _practiceLoopA,
+                LoopBSec = _practiceLoopB,
+                SpeedRatio = _practiceSpeed,
+                LastPlayedAt = DateTime.Now
+            };
+            _practiceTrack = updated;
+            SqliteLibraryRepository.UpsertAudioDeckTrack(_store.LibraryPath, updated);
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.AppendCrashLog("PersistPracticeBackingState", ex);
+        }
+    }
+
+    private void SyncPracticeBackingUi()
+    {
+        var hasTrack = _practiceTrack is not null && _practiceDeck?.HasMedia == true;
+        if (PracticeBackingBar is not null)
+            PracticeBackingBar.Visibility = hasTrack ? Visibility.Visible : Visibility.Collapsed;
+        if (PracticeAudioBindBtn is not null)
+            PracticeAudioBindBtn.Content = hasTrack ? "🎵 更换伴奏" : "🎵 绑定伴奏";
+        if (PracticeAudioTitleText is not null)
+            PracticeAudioTitleText.Text = hasTrack ? _practiceTrack!.Title : "未绑定音频";
+        if (PracticeAudioSpeedBtn is not null)
+            PracticeAudioSpeedBtn.Content = $"{_practiceSpeed:0.00}x";
+
+        var hasLoop = _practiceLoopA.HasValue || _practiceLoopB.HasValue;
+        if (PracticeAudioSetABtn is not null)
+            PracticeAudioSetABtn.Content = _practiceLoopA.HasValue ? $"A {FormatTimeShort(_practiceLoopA.Value)}" : "设A";
+        if (PracticeAudioSetBBtn is not null)
+            PracticeAudioSetBBtn.Content = _practiceLoopB.HasValue ? $"B {FormatTimeShort(_practiceLoopB.Value)}" : "设B";
+        if (PracticeAudioClearABBtn is not null)
+            PracticeAudioClearABBtn.Visibility = hasLoop ? Visibility.Visible : Visibility.Collapsed;
+
+        RefreshPracticeAudioReadout();
+    }
+
+    private void RefreshPracticeAudioReadout()
+    {
+        if (PracticeAudioPlayBtn is not null)
+        {
+            var playing = _practiceDeck?.IsPlayingOrPending == true;
+            PracticeAudioPlayBtn.Content = playing ? "⏸ 暂停" : "▶ 伴奏";
+        }
+
+        if (_practiceDeck is null || !_practiceDeck.HasMedia)
+            return;
+
+        var pos = _practiceDeck.PositionSeconds;
+        var dur = _practiceDeck.DurationSeconds;
+        if (PracticeAudioTimeText is not null)
+            PracticeAudioTimeText.Text = $"{FormatTimeShort(pos)} / {FormatTimeShort(dur)}";
+        if (PracticeAudioSlider is not null && !_practiceSliderDragging)
+        {
+            if (dur > 0 && Math.Abs(PracticeAudioSlider.Maximum - dur) > 0.5)
+                PracticeAudioSlider.Maximum = dur;
+            PracticeAudioSlider.Value = Math.Clamp(pos, 0, Math.Max(1.0, PracticeAudioSlider.Maximum));
+        }
+    }
+
+    private void OnPracticeDeckTick()
+    {
+        if (_practiceDeck is null || !_practiceDeck.HasMedia)
+        {
+            _practiceDeckTimer?.Stop();
+            return;
+        }
+
+        _practiceDeck.PollTick();
+        if (_practiceDeck.IsPlaying &&
+            _practiceLoopA.HasValue && _practiceLoopB.HasValue &&
+            _practiceLoopB.Value > _practiceLoopA.Value + 0.4)
+        {
+            if (_practiceDeck.PositionSeconds >= _practiceLoopB.Value)
+                _practiceDeck.Seek(_practiceLoopA.Value);
+        }
+
+        RefreshPracticeAudioReadout();
+    }
+
+    private void PracticeAudioBind_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = $"为《{_selectedSong.Title}》绑定原曲或伴奏音频",
+            Filter = "音频文件 (*.mp3;*.wav;*.m4a;*.flac;*.wma;*.ogg)|*.mp3;*.wav;*.m4a;*.flac;*.wma;*.ogg|所有文件 (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            // Ensure current song exists in SQLite before binding SongId
+            SaveSelectedSongQuietly();
+            var (asset, absPath, deduplicated) = _store.MediaAssets.ImportAudioFile(dialog.FileName);
+            var trackTitle = Path.GetFileNameWithoutExtension(dialog.FileName);
+            var existingId = _practiceTrack?.Id ?? Guid.NewGuid().ToString("N");
+            var record = new AudioDeckTrackRecord(
+                Id: existingId,
+                AssetId: asset.Id,
+                SongId: _selectedSong.Id,
+                Title: string.IsNullOrWhiteSpace(trackTitle) ? asset.OriginalName : trackTitle,
+                LoopASec: null,
+                LoopBSec: null,
+                SpeedRatio: 1.0,
+                DetectedKey: "",
+                UserKey: _selectedSong.OriginalKey ?? "",
+                IsMinor: (_selectedSong.OriginalKey ?? "").EndsWith("m", StringComparison.OrdinalIgnoreCase),
+                LastPlayedAt: DateTime.Now,
+                RelativePath: asset.RelativePath,
+                SizeBytes: asset.SizeBytes);
+
+            SqliteLibraryRepository.UpsertAudioDeckTrack(_store.LibraryPath, record);
+            EnsurePracticeDeckInitialized();
+            _practiceTrack = record;
+            _practiceLoopA = null;
+            _practiceLoopB = null;
+            _practiceSpeed = 1.0;
+            _practiceDeck!.Open(absPath, initialSpeed: 1.0, initialSeekSec: 0, autoPlay: true);
+            _practiceDeckTimer?.Start();
+            SyncPracticeBackingUi();
+            var dedupHint = deduplicated ? "（已复用去重托管音频）" : "（已安全托管至本地音频库）";
+            SetStatus($"已为《{_selectedSong.Title}》绑定跟练音频「{record.Title}」{dedupHint}。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            AppDialogs.ShowError(this, "绑定伴奏音频失败", ex.Message);
+        }
+    }
+
+    private void PracticeAudioPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
+        if (_practiceDeck.IsPlayingOrPending)
+        {
+            _practiceDeck.Pause();
+            _practiceDeckTimer?.Stop();
+        }
+        else
+        {
+            if (_practiceLoopA.HasValue && _practiceLoopB.HasValue &&
+                _practiceLoopB.Value > _practiceLoopA.Value + 0.4 &&
+                (_practiceDeck.PositionSeconds < _practiceLoopA.Value || _practiceDeck.PositionSeconds >= _practiceLoopB.Value))
+            {
+                _practiceDeck.Seek(_practiceLoopA.Value);
+            }
+            _practiceDeck.Play();
+            _practiceDeckTimer?.Start();
+        }
+        RefreshPracticeAudioReadout();
+    }
+
+    private void PracticeAudioSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
+        var idx = Array.FindIndex(PracticeSpeedSteps, s => Math.Abs(s - _practiceSpeed) < 0.03);
+        _practiceSpeed = PracticeSpeedSteps[(idx + 1) % PracticeSpeedSteps.Length];
+        _practiceDeck.SpeedRatio = _practiceSpeed;
+        PersistPracticeBackingState();
+        SyncPracticeBackingUi();
+        SetStatus($"本曲跟练音频速度已切换为 {_practiceSpeed:0.00}x。");
+    }
+
+    private void PracticeAudioSetA_Click(object sender, RoutedEventArgs e)
+    {
+        if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
+        _practiceLoopA = Math.Max(0, _practiceDeck.PositionSeconds);
+        if (_practiceLoopB.HasValue && _practiceLoopB.Value <= _practiceLoopA.Value + 0.4)
+            _practiceLoopB = null;
+        PersistPracticeBackingState();
+        SyncPracticeBackingUi();
+        SetStatus($"已设本曲跟练 A–B 循环起点 A = {FormatTimeShort(_practiceLoopA.Value)}。");
+    }
+
+    private void PracticeAudioSetB_Click(object sender, RoutedEventArgs e)
+    {
+        if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
+        var pos = Math.Max(0.5, _practiceDeck.PositionSeconds);
+        if (!_practiceLoopA.HasValue || pos <= _practiceLoopA.Value + 0.4)
+        {
+            _practiceLoopA = Math.Max(0, pos - 8.0);
+        }
+        _practiceLoopB = pos;
+        PersistPracticeBackingState();
+        SyncPracticeBackingUi();
+        _practiceDeck.Seek(_practiceLoopA.Value);
+        if (!_practiceDeck.IsPlayingOrPending)
+        {
+            _practiceDeck.Play();
+            _practiceDeckTimer?.Start();
+        }
+        SetStatus($"已开启本曲跟练 A–B 循环：{FormatTimeShort(_practiceLoopA.Value)} → {FormatTimeShort(_practiceLoopB.Value)}。");
+    }
+
+    private void PracticeAudioClearAB_Click(object sender, RoutedEventArgs e)
+    {
+        _practiceLoopA = null;
+        _practiceLoopB = null;
+        PersistPracticeBackingState();
+        SyncPracticeBackingUi();
+        SetStatus("已清除本曲跟练音频的 A–B 循环区间。");
+    }
+
+    private void PracticeAudioUnbind_Click(object sender, RoutedEventArgs e)
+    {
+        if (_practiceTrack is null) return;
+        var title = _practiceTrack.Title;
+        StopPracticeBackingAudio(closeMedia: true);
+        try
+        {
+            SqliteLibraryRepository.DeleteAudioDeckTrack(_store.LibraryPath, _practiceTrack.Id);
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.AppendCrashLog("PracticeAudioUnbind_Click", ex);
+        }
+        _practiceTrack = null;
+        _practiceLoopA = null;
+        _practiceLoopB = null;
+        _practiceSpeed = 1.0;
+        SyncPracticeBackingUi();
+        SetStatus($"已解除本曲与跟练音频「{title}」的绑定。");
+    }
+
+    private void PracticeAudioSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _practiceSliderDragging = true;
+    }
+
+    private void PracticeAudioSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_practiceSliderDragging) return;
+        _practiceSliderDragging = false;
+        if (_practiceDeck is not null && _practiceDeck.HasMedia && PracticeAudioSlider is not null)
+        {
+            _practiceDeck.Seek(PracticeAudioSlider.Value);
+            RefreshPracticeAudioReadout();
+        }
+    }
+
+    private static string FormatTimeShort(double seconds)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0)
+            seconds = 0;
+        var ts = TimeSpan.FromSeconds(seconds);
+        return $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
     }
 }

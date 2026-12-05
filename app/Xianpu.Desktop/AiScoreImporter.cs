@@ -27,11 +27,21 @@ public sealed record ElectricSoloFretboardContext(
     string? SourceSongTitle = null,
     IReadOnlyList<string>? ProgressionChords = null);
 
+public sealed record CurrentSongSoloSource(
+    string Title,
+    string Artist,
+    string ConcertKey,
+    int Bpm,
+    IReadOnlyList<string> ConcertChordProgression,
+    string? OriginalPlayKeySummary = null);
+
 public sealed record ElectricSoloPromptOptions(
     string Style = "流行抒情",
     string PositionPreset = "mid",
     string Density = "standard",
-    ElectricSoloFretboardContext? FretboardContext = null);
+    ElectricSoloFretboardContext? FretboardContext = null,
+    CurrentSongSoloSource? CurrentSongSource = null,
+    int TargetBarCount = 8);
 
 internal sealed record AiImportResult(
     SongModel Song,
@@ -111,14 +121,14 @@ internal static class AiScoreImporter
 ```
 
 关键识别规则：
-1. 【内联和弦定位】和弦必须直接写在对应歌词字/词前面，不要输出字符下标，严禁凭空补写谱面上没有的和弦：
+1. 【内联和弦精准定位】和弦必须直接写在对应歌词字/词前面，不要输出字符下标，严禁凭空补写谱面上没有的和弦：
    - `[C]爱` 表示和弦落在这个字正上方；
-   - `[^Em]我` 表示和弦进在当前字之前（空拍进唱）；
-   - `都是你 [Em]` 表示和弦落在该句结尾延音拍；
-   - 和弦名请使用标准记法（如 `Em7`、`Cmaj7`、`G/B`、`D/F#`、`Bm7-5`、`Asus4`、`Dsus2`，升降号用 `#`/`b`）。
-2. 【多段叠行歌词对齐】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。
+   - `[^Em]我` 表示和弦进在当前字之前（空拍先弹再进唱）；
+   - `都是你 [Em]` 表示和弦落在该句结尾延音拍（若和弦悬在两乐句空隙处，请放在前句句尾或后句 `[^和弦]`，不要错粘到无关汉字上）；
+   - 和弦名请使用标准记法（如 `Em7`、`Cmaj7`、`G/B`、`D/F#`、`Bm7-5`、`Asus4`、`Dsus2`，升降号统一用 `#`/`b`）。
+2. 【多段叠行歌词对齐与中英文空格】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了视觉对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。英文单词间保留单个空格，中文连续词句之间不随意插空格（仅在分句断气处留 1 个空格）。
 3. 【曲头信息与伴奏六线谱过滤】如实填写 `title`（歌名）、`artist`（歌手，无则留空 `""`）、`bpm`（整数速度，无则填 `0`）、`originalKey`（如 `1=B` -> `"B"`）、`selectedKey`（如 `G调指法` -> `"G"`）和 `capo`（如 `"4品"`，不夹留空 `""`）。注意：若图片在每句歌词下方印有重复扫弦/分解伴奏六线格（如 53231323），严禁抄进 `tabs`，`tabs` 留空 `[]` 即可；仅当存在独立的纯器乐前奏/间奏/尾奏旋律六线谱时，才放入 `tabs`（并标注 `"kind": "intro"|"interlude"|"outro"` 及 `"insertAfterLine"` 从 0 起算的歌词行序号）。
-4. 【段落与多页合并】`parts[].title` 使用清晰中文段名（`主歌`/`预副歌`/`副歌`/`桥段`/`尾声`），仅当谱面明确标有反复记号或 `×2` 时才把 `repeat` 设为对应次数。长谱可每次只识别当前几页，我会在软件里点「追加到当前曲谱」逐页拼接。
+4. 【段落、多页合并与输出前自检】`parts[].title` 使用清晰中文段名（`主歌`/`预副歌`/`副歌`/`桥段`/`尾声`），仅当谱面明确标有反复记号或 `×2` 时才把 `repeat` 设为对应次数。输出前请自检无漏字、和弦名与原图完全一致、JSON 括号闭合无截断；多页长谱可分次识别并在软件内点「追加到当前曲谱」逐页拼接。
 """;
 
     public const string FingerstylePrompt = """
@@ -146,9 +156,9 @@ internal static class AiScoreImporter
             [0, 5, "3"],
             [1, 3, "2"],
             [2, 2, "0", "nh"],
-            [3, 1, "5s7", "b0.5r"],
+            [3, 1, "5s7", "b~"],
             [5, 1, "5", "", "h"],
-            [6, 1, "7"]
+            [6, 1, "7", "~"]
           ],
           "metas": [
             { "col": 0, "dur": "8", "strum": "arpeggio", "letRing": true },
@@ -159,6 +169,7 @@ internal static class AiScoreImporter
           "repeatEnd": true,
           "repeatCount": 2,
           "ending": 1,
+          "cols": 16,
           "chords": [[0, "Am7"]],
           "notes": [[0, 5, "0"], [0, 2, "1"]]
         }
@@ -171,11 +182,12 @@ internal static class AiScoreImporter
 关键识别规则：
 1. 【弦号方向绝不能反】`notes` 每项为 `[col, str, fret, tech?, link?]`：
    - `str` 为弦号 `1`~`6`：**`1` = 最上面最细的 1弦(e)，`6` = 最下面最粗的 6弦(E)**！
-   - `cols` 须与拍号 `time` 匹配：`4/4` 填 `8`（八分网格）或 `16`（含十六分音符）；`3/4` 或 `6/8` 填 `6` 或 `12`；`col` 严格落在 `0 .. cols-1`，同一拍多弦同时弹响使用相同 `col`。
-   - `fret` 为品格数字（或 `"x"` 闷音）；不占拍子的前置倚音直接写成 `"5s7"` / `"5h7"` / `"7p5"`。
-2. 【技巧码 `tech`（第4项）】无技巧可省略；**若无 `tech` 但需要填写第5项 `link`，第4项请填 `""`**（如 `[5, 1, "5", "", "h"]`）：
-   - `"b"` 全音推弦、`"b0.5"` 半音推弦、`"br"` 全音推弦回放、`"b0.5r"` 半音推弦回放；
-   - `"nh"` 自然泛音、`"ah"` 人工泛音、`"~"` 揉弦、`"t"` 点弦、`"()"` 轻音括号、`"/"` 无起点滑入、`"\\"` 无终点滑出。
+   - 【网格精度】默认 `4/4` 优先用 `cols: 8`（`3/4` 或 `6/8` 用 `6` 或 `12`）；**仅当个别小节真正包含十六分音符时，在该小节对象上单独写 `"cols": 16`**，避免整曲膨胀截断。`col` 严格落在 `0 .. cols-1`，同一拍多弦同时弹响使用相同 `col`。
+   - `fret` 为品格数字（或 `"x"` 闷音）；不占拍子的前置倚音直接写成 `"5s7"` / `"5h7"` / `"7p5"`；持续响着的低音弦请标 `"tie"` 或在 `metas` 标 `"letRing": true`。
+2. 【技巧码 `tech`（第4项）】无技巧可省略；**若无 `tech` 但有第5项 `link`，第4项请填 `""`**（如 `[5, 1, "5", "", "h"]`）：
+   - 推弦：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放；
+   - 揉弦与泛音：`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"nh"` 自然泛音、`"ah"` 人工泛音、`"ph"` 人工捏泛音 P.H.；
+   - 其他：`"t"` 点弦、`"()"` 轻音括号、`"/"` 无起点滑入、`"\\"` 无终点滑出。
 3. 【连音码 `link`（第5项，连到同弦下一音）】：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线（跨小节延音同样标记在起音上）。
 4. 【`metas` 节奏与扫弦（仅填写非默认拍位，省略 `false` 键）】：
    - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`；`dot: true` 附点；`rest: true` 休止符；
@@ -186,36 +198,155 @@ internal static class AiScoreImporter
 
     public static string ElectricSoloPrompt => BuildElectricSoloPrompt();
 
+    public static CurrentSongSoloSource? ExtractCurrentSongSoloSource(SongModel? song)
+    {
+        if (song is null || song.Lines.Count == 0)
+            return null;
+
+        var capo = GuitarAudioService.ParseCapoFret(song.Capo);
+        var playKeyRaw = !string.IsNullOrWhiteSpace(song.SelectedKey) ? song.SelectedKey.Trim() : (song.OriginalKey ?? "C").Trim();
+        var parsedPlay = ChordTranspose.ReadKey(playKeyRaw);
+        var concertKey = !string.IsNullOrWhiteSpace(song.OriginalKey) ? song.OriginalKey.Trim() : playKeyRaw;
+        var preferFlats = false;
+
+        if (parsedPlay is { } pk)
+        {
+            var concertPitch = ((pk.Pitch + capo) % 12 + 12) % 12;
+            preferFlats = MusicTheoryCatalog.PreferFlatsForTonic(concertPitch);
+            concertKey = MusicTheoryCatalog.NoteName(concertPitch, preferFlats) + (pk.Minor ? "m" : "");
+        }
+        else if (ChordTranspose.ReadKey(concertKey) is { } ok)
+        {
+            preferFlats = MusicTheoryCatalog.PreferFlatsForTonic(ok.Pitch);
+        }
+
+        // Prefer Chorus ("副歌") lines when available; otherwise walk all song lines
+        var chorusChords = new List<string>();
+        var allChords = new List<string>();
+        var inChorus = false;
+        foreach (var line in song.Lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line.PartTitle))
+                inChorus = line.PartTitle.Contains("副歌", StringComparison.Ordinal) ||
+                           line.PartTitle.Contains("Chorus", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var c in line.Chords)
+            {
+                if (string.IsNullOrWhiteSpace(c.Name)) continue;
+                var normalized = ChordCatalog.NormalizeChordName(c.Name);
+                var concertChord = (capo > 0 ? ChordTranspose.Shift(normalized, capo, preferFlats) : normalized) ?? normalized;
+                if (allChords.Count == 0 || !string.Equals(allChords[^1], concertChord, StringComparison.OrdinalIgnoreCase))
+                    allChords.Add(concertChord);
+                if (inChorus && (chorusChords.Count == 0 || !string.Equals(chorusChords[^1], concertChord, StringComparison.OrdinalIgnoreCase)))
+                    chorusChords.Add(concertChord);
+            }
+        }
+
+        var chosen = chorusChords.Count >= 4 ? chorusChords.Take(12).ToList() : allChords.Take(12).ToList();
+        if (chosen.Count == 0)
+            return null;
+
+        var playSummary = capo > 0 ? $"{playKeyRaw}调指法 + 夹{capo}品 → 实际音高 {concertKey}调" : null;
+        return new CurrentSongSoloSource(
+            Title: string.IsNullOrWhiteSpace(song.Title) ? "未命名歌曲" : song.Title.Trim(),
+            Artist: (song.Artist ?? "").Trim(),
+            ConcertKey: string.IsNullOrWhiteSpace(concertKey) ? "C" : concertKey,
+            Bpm: song.Bpm,
+            ConcertChordProgression: chosen,
+            OriginalPlayKeySummary: playSummary);
+    }
+
+    /// <summary>
+    /// Pre-computes an exact 1st-4th string fretboard coordinate lookup table for a given concert key &amp; fret window
+    /// so external LLMs can read exact frets directly instead of doing error-prone mental modular arithmetic.
+    /// </summary>
+    internal static string BuildFretboardLookupTable(
+        int tonicPitch,
+        bool isMinor,
+        GuitarTuning tuning,
+        int minFret,
+        int maxFret)
+    {
+        var tonic = ((tonicPitch % 12) + 12) % 12;
+        var preferFlats = MusicTheoryCatalog.PreferFlatsForTonic(tonic);
+        int[] intervals = isMinor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+        string[] degreeNames = isMinor ? ["1", "2", "b3", "4", "5", "b6", "b7"] : ["1", "2", "3", "4", "5", "6", "7"];
+        var degreeByOffset = new Dictionary<int, string>();
+        for (var i = 0; i < intervals.Length; i++)
+            degreeByOffset[intervals[i]] = degreeNames[i];
+
+        var lo = Math.Clamp(minFret - 1, 1, 17);
+        var hi = Math.Clamp(maxFret + 2, lo + 3, 19);
+        var keyTitle = MusicTheoryCatalog.NoteName(tonic, preferFlats) + (isMinor ? " 小调" : " 大调");
+        var sb = new StringBuilder();
+        sb.AppendLine($"- 【精准指板品格速查表（{keyTitle} · {lo}–{hi}品，严禁自己心算品格，请直接查表取音！）】");
+
+        string[] strNames = ["1弦(e)", "2弦(B)", "3弦(G)", "4弦(D)"];
+        for (var tabStr = 0; tabStr < 4; tabStr++)
+        {
+            var openMidi = tuning.OpenMidi[5 - tabStr];
+            var items = new List<string>();
+            for (var f = lo; f <= hi; f++)
+            {
+                var pc = (openMidi + f) % 12;
+                var offset = (pc - tonic + 12) % 12;
+                if (degreeByOffset.TryGetValue(offset, out var deg))
+                    items.Add($"{f}品={MusicTheoryCatalog.NoteName(pc, preferFlats)}({deg})");
+            }
+            if (items.Count > 0)
+                sb.AppendLine($"  - {strNames[tabStr]}: {string.Join(", ", items)}");
+        }
+
+        if (!isMinor)
+        {
+            var b6Name = MusicTheoryCatalog.NoteName((tonic + 8) % 12, preferFlats);
+            var b7Name = MusicTheoryCatalog.NoteName((tonic + 10) % 12, preferFlats);
+            var b3Name = MusicTheoryCatalog.NoteName((tonic + 3) % 12, preferFlats);
+            sb.AppendLine($"  - 常见借用/离调色彩靶向音：遇到 iv 小四级和弦必踩 b6={b6Name}；遇到 bVII 踩 b7={b7Name}；蓝调/微推色彩音 b3={b3Name}。");
+        }
+        else
+        {
+            var maj7Name = MusicTheoryCatalog.NoteName((tonic + 11) % 12, preferFlats);
+            sb.AppendLine($"  - 常见和声小调靶向音：遇到属七和弦 V7 必踩导音 #7={maj7Name} 强烈解决回主音。");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
     public static string BuildElectricSoloPrompt(ElectricSoloPromptOptions? options = null)
     {
         var opt = options ?? new ElectricSoloPromptOptions();
         var style = string.IsNullOrWhiteSpace(opt.Style) ? "流行抒情" : opt.Style.Trim();
         var styleDesc = style switch
         {
-            "港摇经典" => "港摇经典（Beyond / 经典摇滚主音：高音区全音强力推弦与回放 b/br、干脆的击勾连奏 h/p、八度或双音推进，副歌直冲高把位长音深揉弦 ~）",
-            "Blues 蓝调" => "Blues 蓝调（小三度微推/半音推弦 b0.5、蓝调 b5 经过音、三连音 tuplet:3 切分、双音推揉与清晰的休止呼吸问答句）",
-            "日系华丽" => "日系华丽（City Pop / J-Rock：高把位细腻滑音与击勾快句、9音/maj7 顺阶琶音填充、点弦/泛音点缀 t/nh、灵动切分与强拍重音 accent:true）",
-            _ => "流行抒情（歌唱性主音：柔美推弦 b/b0.5/br、长音深揉弦 ~、前置滑入倚音如 7s9、三/六度双音收尾，紧贴大/小调五声与和弦 3/7/9 色彩音）"
+            "港摇经典" => "港摇经典（Beyond / 经典摇滚主音：高音区全音强力推弦揉弦 b~/br、干脆的击勾连奏 h/p、预推回放 pbr、副歌直冲高把位长音宽揉弦 w~）",
+            "Blues 蓝调" => "Blues 蓝调（小三度微推/半音推弦 b0.5、蓝调 b5 经过音、三连音 tuplet:3 切分、预推回放 pbr 与留白呼吸问答句 Call & Response）",
+            "日系华丽" => "日系华丽（City Pop / J-Rock：高把位细腻滑音与击勾快句、9音/maj7 顺阶琶音填充、点弦/捏泛音点缀 t/ph/nh、灵动切分与强拍重音 accent:true）",
+            _ => "流行抒情（歌唱性主音：柔美推弦与推弦揉弦 b/b~/b0.5/br、长音深揉弦 ~、前置滑入倚音如 7s9、三/六度双音收尾，紧贴五声与和弦 3/7/9 色彩音）"
         };
 
         var densityDesc = opt.Density switch
         {
-            "light" => "原味轻饰（80%+ 忠实保留原唱主旋律轮廓；仅在句首轻滑入、长音加推弦或揉弦，句尾空拍留白或仅补 1–2 音轻垫）",
-            "rich" => "华丽炫技（强拍保住可辨识的主旋律骨架，在过门与空拍处积极编配十六分音符模进/顺阶琶音、3/6 度双音和声、滑音跨把与高潮区长音推弦释放）",
-            _ => "标准主奏（强拍核心主音紧扣原唱旋律，长音 ≥2 拍加推弦/揉弦，同弦级进用击勾连奏，句尾 ≥2 拍空拍按和弦级数编配五声/琶音过门并平滑导向下一小节 3 音或根音）"
+            "light" => "原味轻饰（80%+ 忠实保留原唱主旋律轮廓；合并同音碎字为长音揉弦/推弦，句尾留白或仅 1–2 音轻垫）",
+            "rich" => "华丽炫技（强拍保住清晰旋律骨架，在句尾空拍与副歌高潮编配十六分音符模进/顺阶琶音、3/6 度双音、推弦揉弦 b~ 与跨把滑音）",
+            _ => "标准主奏（强拍核心主音紧扣旋律，合并连续碎字为长音推弦/揉弦，同弦级进用击勾连奏，句尾 ≥2 拍空拍按和弦级数编配五声/琶音过门导向下一小节 3 音或根音）"
         };
 
         string positionDesc;
         string positionRangeExample;
         string keyContextLines;
         var tuningId = "standard";
+        int windowMinFret = 5;
+        int windowMaxFret = 12;
 
         if (string.Equals(opt.PositionPreset, "fretboard", StringComparison.OrdinalIgnoreCase) &&
             opt.FretboardContext is { } fb)
         {
             tuningId = string.IsNullOrWhiteSpace(fb.TuningId) ? "standard" : fb.TuningId;
+            windowMinFret = fb.MinFret;
+            windowMaxFret = fb.MaxFret;
             positionRangeExample = $"{fb.MinFret}-{fb.MaxFret}品";
-            positionDesc = $"锁定当前指板把位：{fb.PositionLabel}（核心品格窗口 {fb.MinFret}–{fb.MaxFret} 品，主音优先落在 1–3 弦，高潮句可顺滑延伸至相邻把位）";
+            positionDesc = $"锁定当前指板把位：{fb.PositionLabel}（核心品格窗口 {fb.MinFret}–{fb.MaxFret} 品，主音分布在 1–3 弦，高潮句可顺滑延伸至相邻把位）";
             var progHint = fb.ProgressionChords is { Count: > 0 }
                 ? $"\n  - 参考和弦进行：{string.Join(" → ", fb.ProgressionChords)}"
                 : "";
@@ -230,55 +361,85 @@ internal static class AiScoreImporter
         }
         else
         {
-            (positionDesc, positionRangeExample) = opt.PositionPreset switch
+            (positionDesc, positionRangeExample, windowMinFret, windowMaxFret) = opt.PositionPreset switch
             {
-                "lowmid" => ("低中把位温暖区（核心 3–9 品，1–4 弦为主，音色浑厚扎实，适合主歌叙事）", "3-9品"),
-                "high" => ("高把位张力区（核心 10–17 品，1–3 弦为主，音色穿透亮丽，适合副歌高潮）", "10-17品"),
-                _ => ("中把位甜区（核心 5–12 品，1–3 弦为主，推弦与揉弦手感最舒适）", "5-12品")
+                "lowmid" => ("低中把位温暖区（核心 3–9 品，1–4 弦为主，音色浑厚扎实，适合主歌叙事）", "3-9品", 3, 9),
+                "high" => ("高把位张力区（核心 10–17 品，1–3 弦为主，音色穿透亮丽，适合副歌高潮）", "10-17品", 10, 17),
+                _ => ("中把位甜区（核心 5–12 品，1–3 弦为主，推弦与揉弦手感最舒适）", "5-12品", 5, 12)
             };
             keyContextLines = "";
         }
 
-        var exampleKey = opt.FretboardContext is { } ctx ? ctx.KeyLabel : "B";
+        // Pre-compute deterministic fretboard lookup table whenever concert key is known!
+        var activeTuning = MusicTheoryCatalog.GetTuning(tuningId);
+        string lookupTableBlock = "";
+        if (opt.CurrentSongSource is { } csForLut && ChordTranspose.ReadKey(csForLut.ConcertKey) is { } csKey)
+        {
+            lookupTableBlock = BuildFretboardLookupTable(csKey.Pitch, csKey.Minor, activeTuning, windowMinFret, windowMaxFret);
+        }
+        else if (opt.FretboardContext is { } fbForLut)
+        {
+            lookupTableBlock = BuildFretboardLookupTable(fbForLut.TonicPitch, fbForLut.IsMinor, activeTuning, windowMinFret, windowMaxFret);
+        }
 
-        return $$"""
-请将我上传的吉他【弹唱谱 / 简谱旋律谱】改编为【电吉他主旋律加花 Solo 六线谱】，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接导入到《弦笺》软件中。
+        var lookupSection = string.IsNullOrEmpty(lookupTableBlock) ? "" : $"\n{lookupTableBlock}";
 
-本次编配目标参数：
+        if (opt.CurrentSongSource is { } songSrc)
+        {
+            var barCount = Math.Clamp(opt.TargetBarCount, 4, 16);
+            var bpmLine = songSrc.Bpm > 0 ? songSrc.Bpm : 80;
+            var capoNote = !string.IsNullOrWhiteSpace(songSrc.OriginalPlayKeySummary)
+                ? $"（原弹唱谱为 {songSrc.OriginalPlayKeySummary}，以下已自动换算为不夹变调夹的电吉他实际音高）"
+                : "";
+            var artistLine = string.IsNullOrWhiteSpace(songSrc.Artist) ? "" : $"\n  - 原唱：{songSrc.Artist}";
+            var progStr = string.Join(" → ", songSrc.ConcertChordProgression);
+            var firstChord = songSrc.ConcertChordProgression.FirstOrDefault() ?? songSrc.ConcertKey;
+            var secondChord = songSrc.ConcertChordProgression.Skip(1).FirstOrDefault() ?? firstChord;
+
+            return $$"""
+无需上传图片！请直接根据以下曲谱的真实调性与和弦进行，为歌曲《{{songSrc.Title}}》创作一段 **{{barCount}} 小节【电吉他间奏 / 主旋律加花 Solo 六线谱】**，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接「追加到当前曲谱」中。
+
+当前曲谱上下文（已自动转为电吉他实际音高，不夹变调夹）：
+- 【本曲和声骨架】
+  - 曲名：《{{songSrc.Title}}》{{artistLine}}
+  - 实际调性：{{songSrc.ConcertKey}} 调 {{capoNote}}
+  - 参考速度：{{bpmLine}} BPM
+  - 实际音高和弦进行：{{progStr}}
 - 演奏风格：{{styleDesc}}
 - 目标把位：{{positionDesc}}
 - 加花密度：{{densityDesc}}
-{{keyContextLines}}
-请严格使用以下“先扒旋律与级数，再映射指板品格”的紧凑 JSON 结构（每小节必须按 `lyric` → `chords` → `degrees` → `melody` → `notes` → `metas` 顺序推理输出，以防止跑调或错品）：
+{{keyContextLines}}{{lookupSection}}
+
+请严格使用以下紧凑 JSON 结构（输出完整 {{barCount}} 小节，`"kind": "interlude"`）：
 ```json
 {
   "mode": "electric_solo",
-  "title": "夜空中最亮的星 (电吉他 Solo)",
-  "artist": "逃跑计划",
-  "originalKey": "{{exampleKey}}",
-  "selectedKey": "{{exampleKey}}",
+  "title": "{{songSrc.Title}} (电吉他间奏 Solo)",
+  "artist": "{{songSrc.Artist}}",
+  "originalKey": "{{songSrc.ConcertKey}}",
+  "selectedKey": "{{songSrc.ConcertKey}}",
   "capo": "",
-  "bpm": 76,
+  "bpm": {{bpmLine}},
   "tuning": "{{tuningId}}",
   "style": "{{style}}",
   "positionRange": "{{positionRangeExample}}",
   "sections": [
     {
-      "title": "主歌 Solo (1-4小节)",
+      "kind": "interlude",
+      "title": "电吉他间奏 Solo (1-{{barCount}}小节)",
       "time": "4/4",
       "cols": 8,
       "bars": [
         {
-          "lyric": "夜空中最亮的星",
-          "chords": [[0, "B"], [4, "G#m"]],
-          "degrees": [[0, "I"], [4, "vi"]],
-          "melody": "3 5 6 5 | 3 2 1 -",
+          "chords": [[0, "{{firstChord}}"], [4, "{{secondChord}}"]],
+          "degrees": [[0, "I"], [4, "V"]],
+          "melody": "3 5 6 - | 5 3 2 -",
           "notes": [
             [0, 3, "6s8"],
             [2, 2, "7", "~"],
-            [4, 2, "9", "b"],
+            [4, 2, "9", "b~"],
             [6, 2, "7", "", "p"],
-            [7, 2, "5"]
+            [7, 3, "8"]
           ],
           "metas": [
             { "col": 2, "dur": "4", "accent": true },
@@ -291,20 +452,93 @@ internal static class AiScoreImporter
 }
 ```
 
-关键编配与记谱规则：
-1. 【去变调夹、按原唱实际音高编配】：电吉他 Solo 默认不夹变调夹（`"capo": ""`）。若原弹唱谱写着「选调 G + 变调夹 4 品」，请先自动换算回原唱实际音高（如 `B` 调），并统一按实际音高标注 `originalKey`、`selectedKey`、`chords` 与指板品格！（若原图只有歌词和弦而无简谱，请依据原曲经典主旋律准确还原并在 `melody` 字段标明简谱）。
-2. 【弦号方向与指板人体工学】：`notes` 每项为 `[col, str, fret, tech?, link?]`：
-   - **`str` 为弦号 `1`~`6`：`1` = 最上面最细的 1弦(e)，`6` = 最下面最粗的 6弦(E)**，绝不能写反！
-   - `cols` 匹配拍号（`4/4` 用 `8` 或 `16`，`3/4` 与 `6/8` 用 `6` 或 `12`），`col` 严格落在 `0 .. cols-1`。
-   - 优先把主旋律安排在目标把位窗口（`{{positionRangeExample}}`）的 **1–3 弦**，尽量少用 0 品空弦以便揉弦与推弦；同一乐句内相邻单音跨度尽量 `<= 4` 品，跨把位移动务必加滑音（`"s"` 或前置倚音如 `"7s9"`）。
-3. 【按级数做音乐性加花】：
-   - 每小节先准确标注 `chords` 和 `degrees`（罗马级数，如 `I`/`ii`/`iii`/`IV`/`V`/`vi`/`V7/vi`）与主旋律简谱 `melody`，再把每个音严格校验为当前调与和弦的合法音高后再写进 `notes`。
-   - 强拍核心旋律音保留原味；≥2 拍长音适当用推弦/揉弦（`"b"`/`"b0.5"`/`"br"`/`"~"`）；同弦级进加击勾连奏（`"h"`/`"p"`）；句尾 ≥2 拍空拍结合当前与下一小节和弦级数设计五声/琶音/半音趋近过门，自然落到下一小节的 3 音或根音。
-4. 【技巧码、连音码与节奏字段】（与《弦笺》渲染器完全对齐，省略为 `false` 的键）：
-   - 第4项 `tech`：`"b"` 全音推弦、`"b0.5"` 半音推弦、`"br"` 全音推弦回放、`"b0.5r"` 半音推弦回放、`"~"` 揉弦、`"nh"`/`"ah"` 泛音、`"t"` 点弦、`"()"` 轻音、`"/"` 滑入、`"\\"` 滑出；前置倚音写进 `fret` 如 `"7s9"`/`"5h7"`。**若无 `tech` 但有第5项 `link`，第4项务必写 `""`**。
+核心编配与品质硬规则（决定出谱是否好听）：
+1. 【严格查表取音 + 借用和弦靶向音】：全程不夹变调夹（`"capo": ""`）。所有品格必须直接查上方【精准指板品格速查表】取音，确保每拍与调性及当前和弦完全贴合！强拍优先落在当前和弦的 3 音、根音或 5 音；若和弦进行中出现离调/借用和弦（如 `iv` 小四级、`V7/vi`），务必踩中该和弦的招牌特征音（如 `iv` 踩 `b6`），最后 1–2 小节推向高把位高潮并自然回落。
+2. 【像真吉他手一样歌唱（严禁机械同品连弹）】：
+   - **严禁连续出现 3 个及以上同弦同品机械重复**（如 `11 11 11 11`）！用长音延音 + 揉弦（`~`/`w~`）、推弦揉弦（`b~`）、前置滑入倚音（`9s11`）与击勾连奏（`h`/`p`）串联出歌唱性乐句；
+   - **留白与呼吸感**：默认按 `cols: 8` 编配，每小节核心有效音控制在 **4–8 个**（留出 2 拍长音或休止呼吸）；仅在真正需要十六分快句过门的个别小节单独标注 `"cols": 16`；
+   - 充分利用 1–3 弦立体跨弦走向（不要死磕单根弦 1–2 个品格），同一乐句跨度 `<= 4` 品，换把加滑音 `"s"`。
+3. 【弦号与完整技巧码】（`notes` 为 `[col, str, fret, tech?, link?]`，**`1` = 1弦(e) ～ `6` = 6弦(E)**，省略为 `false` 的键）：
+   - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 推弦回放、`"b0.5r"` 半音回放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"ph"` 人工捏泛音 P.H.、`"nh"`/`"ah"` 泛音、`"t"` 点弦、`"()"` 轻音、`"/"` 滑入、`"\\"` 滑出。**无 `tech` 但有第5项 `link` 时第4项填 `""`**。
+   - 第5项 `link`：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线。
+   - `metas`（仅填非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`。
+""";
+        }
+
+        var exampleKey = opt.FretboardContext is { } ctx ? ctx.KeyLabel : "B";
+        var fretMapInstruction = string.IsNullOrEmpty(lookupTableBlock)
+            ? "\n- 【防错品先算表】：因为原图调性需先识别，请务必先在 JSON 顶层 `" + "\"fretMap\"" + "` 中列出原唱实际调在目标把位 1–3 弦的调内音品格对照（如 `\"1弦\": \"7=1, 9=2, 11=3, 12=4, 14=5\"`），再查自己列出的表写每小节 `notes`！"
+            : "";
+
+        return $$"""
+请将我上传的吉他【弹唱谱 / 简谱旋律谱】改编为【电吉他主旋律加花 Solo 六线谱】，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接导入到《弦笺》软件中。
+
+本次编配目标参数：
+- 演奏风格：{{styleDesc}}
+- 目标把位：{{positionDesc}}
+- 加花密度：{{densityDesc}}
+{{keyContextLines}}{{lookupSection}}{{fretMapInstruction}}
+
+请严格使用以下“先定调内品格表，再按小节扒旋律与级数，最后映射指板品格”的紧凑 JSON 结构（每小节按 `lyric` → `chords` → `degrees` → `melody` → `notes` → `metas` 顺序推理输出）：
+```json
+{
+  "mode": "electric_solo",
+  "title": "夜空中最亮的星 (电吉他 Solo)",
+  "artist": "逃跑计划",
+  "originalKey": "{{exampleKey}}",
+  "selectedKey": "{{exampleKey}}",
+  "capo": "",
+  "bpm": 76,
+  "tuning": "{{tuningId}}",
+  "style": "{{style}}",
+  "positionRange": "{{positionRangeExample}}",
+  "fretMap": {
+    "1弦": "7=B(1), 9=C#(2), 11=D#(3), 12=E(4), 14=F#(5)",
+    "2弦": "7=F#(5), 9=G#(6), 11=A#(7), 12=B(1), 14=C#(2)",
+    "3弦": "8=D#(3), 9=E(4), 11=F#(5), 13=G#(6)"
+  },
+  "sections": [
+    {
+      "title": "主歌 Solo (1-4小节)",
+      "time": "4/4",
+      "cols": 8,
+      "bars": [
+        {
+          "lyric": "夜空中最亮的星",
+          "chords": [[0, "B"], [4, "G#m"]],
+          "degrees": [[0, "I"], [4, "vi"]],
+          "melody": "3 5 6 - | 5 3 2 -",
+          "notes": [
+            [0, 3, "6s8"],
+            [2, 2, "7", "~"],
+            [4, 2, "9", "b~"],
+            [6, 2, "7", "", "p"],
+            [7, 3, "8"]
+          ],
+          "metas": [
+            { "col": 2, "dur": "4", "accent": true },
+            { "col": 4, "dur": "4" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+核心编配与品质硬规则（决定出谱是否像真电吉他手弹的）：
+1. 【去变调夹、先算/查指板品格表再写音】：电吉他 Solo 默认不夹变调夹（`"capo": ""`）。若原弹唱谱写着「选调 G + 变调夹 4 品」，先换算回原唱实际音高（如 `B` 调），统一按实际音高写 `originalKey`、`selectedKey`、`chords` 与指板品格。写每个音符前务必核对 `fretMap`/速查表，确保品格与简谱音高 100% 对应！（若原图无简谱，请忠实还原原曲经典主旋律并标在 `melody` 中）。
+2. 【人声转电吉他歌唱性（严禁碎字机关枪）】：
+   - **严禁把人声碎字机械写成连续 3 个及以上同弦同品重复**（例如 `11 11 11 11` 极度呆板）！请把人声连续同音碎字**合并为长音揉弦（`"~"`/`"w~"`）、推弦揉弦（`"b~"`）、滑入倚音（`"9s11"`）或击勾装饰（`h`/`p`）**，让电吉他真正“唱”起来！
+   - **节奏呼吸感与清爽排布**：优先用 **`cols: 8`**（每小节有效音控制在 **4–8 个**，保留长音延音与休止留白）；**仅在真正有十六分快句/华丽过门的个别小节写小节级 `"cols": 16`**，切忌整首歌每小节都塞满 16 个碎音！
+3. 【跨弦立体走向 + 借用和弦灵魂音】：
+   - 弦号 **`1` = 最上面 1弦(e) ～ `6` = 最下面 6弦(E)** 绝不能反！主旋律优先分布在目标把位（`{{positionRangeExample}}`）的 **1–3 弦** 立体穿梭，少用 0 品空弦，同乐句跨度 `<= 4` 品，跨把加滑音 `"s"`。
+   - 强拍紧扣当前和弦 3 音/根音/5 音；**遇到离调或借用和弦（如 `iv` 小四级 `Em`、`V7/vi` 等）务必踩中它的特征色彩音（如 `iv` 踩 `b6`）**；句尾 ≥2 拍空拍按级数编配五声/琶音过门，平滑导向下一小节 3 音或根音。
+4. 【完整电吉他技巧码与节奏字段】（与《弦笺》渲染器与试听引擎完全对齐，省略为 `false` 的键）：
+   - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 推弦回放、`"b0.5r"` 半音回放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"ph"` 人工捏泛音 P.H.、`"nh"`/`"ah"` 泛音、`"t"` 点弦、`"()"` 轻音、`"/"` 滑入、`"\\"` 滑出；前置倚音写进 `fret` 如 `"7s9"`/`"5h7"`。**无 `tech` 但有第5项 `link` 时第4项务必填 `""`**。
    - 第5项 `link`（连向同弦下一音）：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线。
-   - `metas`（仅写非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3` 三连音。
-5. 【分段输出防截断】：若整首歌较长，可按段落（如先编「主歌 Solo」，再编「副歌 Solo」）分次生成，在软件里点「追加到当前曲谱」即可无缝拼接；导入后软件会自动进行跨把跳跃体检与调内音校验。
+   - `metas`（仅写非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`。
+5. 【分段输出防截断】：整首歌较长时建议分 2–3 次按段落生成（如先「前奏+主歌 Solo」，再「副歌高潮 Solo」），在软件里点「追加到当前曲谱」即可无缝拼接；导入后软件会自动进行跨把重排、同品机械重复与调内音体检。
 """;
     }
 
@@ -1178,7 +1412,7 @@ internal static class AiScoreImporter
                         }
 
                         if (note.StringIndex is < 0 or > 5 ||
-                            note.Technique is TabNoteTechnique.NaturalHarmonic or TabNoteTechnique.ArtificialHarmonic ||
+                            note.Technique is TabNoteTechnique.NaturalHarmonic or TabNoteTechnique.ArtificialHarmonic or TabNoteTechnique.PinchHarmonic ||
                             !TryParseStrictFret(note.Fret, out var fret))
                         {
                             continue;
@@ -1201,6 +1435,53 @@ internal static class AiScoreImporter
                 var suffix = suspicious.Count > 3 ? $" 等共 {suspicious.Count} 处" : "";
                 warnings.Add($"调内音体检：{sample}{suffix}偏离 {keyDisplay} 及当前和弦（若非刻意经过音，可在六线谱编辑器微调）。");
             }
+        }
+
+        // Pass 3: Detect overly mechanical 4+ consecutive identical-fret repeats inside a bar
+        var repeatBars = new List<int>();
+        var barCounter = 0;
+        foreach (var section in song.TabSections)
+        {
+            foreach (var bar in section.Bars)
+            {
+                barCounter++;
+                var ordered = bar.Notes
+                    .Where(n => n.StringIndex is >= 0 and <= 5 && TryParseStrictFret(n.Fret, out _))
+                    .GroupBy(n => n.Column)
+                    .OrderBy(g => g.Key)
+                    .Where(g => g.Count() == 1)
+                    .Select(g => g.First())
+                    .ToList();
+
+                var runLen = 1;
+                for (var i = 1; i < ordered.Count; i++)
+                {
+                    var prev = ordered[i - 1];
+                    var cur = ordered[i];
+                    if (prev.StringIndex == cur.StringIndex &&
+                        string.Equals(prev.Fret, cur.Fret, StringComparison.Ordinal) &&
+                        prev.LinkToNext != TabLinkKind.Tie)
+                    {
+                        runLen++;
+                        if (runLen >= 4)
+                        {
+                            repeatBars.Add(barCounter);
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        runLen = 1;
+                    }
+                }
+            }
+        }
+
+        if (repeatBars.Count > 0)
+        {
+            var barList = string.Join("、", repeatBars.Take(3).Select(b => $"第{b}小节"));
+            var more = repeatBars.Count > 3 ? $" 等 {repeatBars.Count} 处" : "";
+            warnings.Add($"乐句体检：{barList}{more}存在连续 4 次以上同品重复，建议合并为长音揉弦或加滑音/击勾提升歌唱性。");
         }
 
         return (warnings.Count > 0 ? warnings : null, refingeredCount);
@@ -1264,12 +1545,17 @@ internal static class AiScoreImporter
         return raw.Trim().ToLowerInvariant() switch
         {
             "b" or "bend" or "full" or "bendfull" => TabNoteTechnique.BendFull,
+            "b~" or "bv" or "bendvib" or "bendvibrato" or "bendfullvibrato" => TabNoteTechnique.BendFullVibrato,
             "b0.5" or "half" or "1/2" or "½" or "bendhalf" => TabNoteTechnique.BendHalf,
             "br" or "bendrelease" or "release" => TabNoteTechnique.BendRelease,
             "b0.5r" or "halfrelease" or "bendhalfrelease" => TabNoteTechnique.BendHalfRelease,
+            "pb" or "prebend" or "pre-bend" => TabNoteTechnique.PreBend,
+            "pbr" or "prebendrelease" or "pre-bend-release" => TabNoteTechnique.PreBendRelease,
             "nh" or "naturalharmonic" => TabNoteTechnique.NaturalHarmonic,
             "ah" or "artificialharmonic" => TabNoteTechnique.ArtificialHarmonic,
+            "ph" or "p.h." or "pinch" or "pinchharmonic" => TabNoteTechnique.PinchHarmonic,
             "~" or "v" or "vib" or "vibrato" => TabNoteTechnique.Vibrato,
+            "w~" or "~~" or "wv" or "widevib" or "widevibrato" => TabNoteTechnique.WideVibrato,
             "t" or "tap" or "tapping" => TabNoteTechnique.Tap,
             "()" or "g" or "ghost" or "ghostnote" => TabNoteTechnique.GhostNote,
             "/" or "slidein" => TabNoteTechnique.SlideIn,

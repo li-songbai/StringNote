@@ -852,7 +852,10 @@ public partial class MainWindow
 
     private void OpenAiImportDialog(AiImportMode initialMode, ElectricSoloFretboardContext? soloContext)
     {
-        var result = AiImportDialog.Show(this, hasCurrentSong: _selectedSong is not null, initialMode, soloContext);
+        var currentSongSource = _selectedSong is not null
+            ? AiScoreImporter.ExtractCurrentSongSoloSource(_selectedSong)
+            : null;
+        var result = AiImportDialog.Show(this, hasCurrentSong: _selectedSong is not null, initialMode, soloContext, currentSongSource);
         if (result is not { Accepted: true, Parsed: { } parsed })
             return;
 

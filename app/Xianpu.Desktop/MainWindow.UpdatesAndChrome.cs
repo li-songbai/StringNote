@@ -441,6 +441,7 @@ public partial class MainWindow
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
         StopLineProgressionAudition();
+        DisposePracticeBackingAudio();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();
@@ -455,6 +456,7 @@ public partial class MainWindow
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
         StopLineProgressionAudition();
+        DisposePracticeBackingAudio();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();
@@ -468,6 +470,7 @@ public partial class MainWindow
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
         StopLineProgressionAudition();
+        DisposePracticeBackingAudio();
         TheoryStudio?.Dispose();
         _metronome.Dispose();
         _scoreAudio.Dispose();

@@ -3,8 +3,16 @@ using System.Runtime.InteropServices;
 
 namespace Xianpu.Desktop;
 
+public enum GuitarToneKind
+{
+    Acoustic = 0,
+    ElectricClean = 1,
+    ElectricOverdrive = 2
+}
+
 /// <summary>
-/// Zero-dependency acoustic guitar plucked-string synthesizer using Karplus-Strong physical modeling
+/// Zero-dependency guitar plucked-string synthesizer using Karplus-Strong physical modeling
+/// (supporting acoustic, electric clean, light overdrive lead, and expressive pitch bend/vibrato)
 /// played directly from pinned in-memory WAV buffers via winmm.dll PlaySound.
 /// </summary>
 public sealed class GuitarAudioService : IDisposable
@@ -24,6 +32,14 @@ public sealed class GuitarAudioService : IDisposable
     private bool _disposed;
 
     public bool IsMuted { get; set; }
+    public GuitarToneKind Tone { get; set; } = GuitarToneKind.Acoustic;
+
+    public void PlayCountInClick(bool isDownbeat)
+    {
+        if (_disposed || IsMuted) return;
+        var wav = SynthesizeDrillStepWav(null, false, playClick: true, isDownbeatClick: isDownbeat, durationMs: 140, masterVolume: Volume);
+        PlayWavBytes(wav);
+    }
     public double Volume { get; set; } = 0.78;
 
     public void PlayNote(int midiNote, int durationMs = 1150)
@@ -234,22 +250,31 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
-    public void PlayTabStep(TabPlaybackStep step, int durationMs = 480)
+    public void PlayTabStep(TabPlaybackStep step, int durationMs = 480, GuitarToneKind? tone = null)
     {
         if (_disposed || IsMuted || step.IsRest) return;
         if (step.MidiNotes.Count == 0 && !step.IsSlap) return;
 
-        var wav = SynthesizeTabStepWav(step, durationMs, Volume);
+        var wav = SynthesizeTabStepWav(step, durationMs, Volume, tone ?? Tone);
         PlayWavBytes(wav);
     }
 
-    public static byte[] SynthesizeTabStepWav(TabPlaybackStep step, int durationMs = 480, double masterVolume = 0.78)
+    public static byte[] SynthesizeTabStepWav(
+        TabPlaybackStep step,
+        int durationMs = 480,
+        double masterVolume = 0.78,
+        GuitarToneKind tone = GuitarToneKind.Acoustic)
     {
         var clampedMs = Math.Clamp(durationMs, 110, 2400);
         var staggerMs = step.IsStrum ? 20 : 5;
-        var totalMs = Math.Clamp(clampedMs + Math.Max(0, step.MidiNotes.Count - 1) * staggerMs + 180, 140, 3200);
+        var tailMs = tone == GuitarToneKind.Acoustic ? 180 : 280;
+        var totalMs = Math.Clamp(clampedMs + Math.Max(0, step.MidiNotes.Count - 1) * staggerMs + tailMs, 140, 3400);
         var totalSamples = (int)(SampleRate * totalMs / 1000.0);
         var mix = new double[totalSamples];
+
+        var hasLeadPitchMod = step.LeadTechnique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
+            TabNoteTechnique.BendRelease or TabNoteTechnique.BendHalfRelease or TabNoteTechnique.BendFullVibrato or
+            TabNoteTechnique.PreBend or TabNoteTechnique.PreBendRelease or TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato;
 
         if (step.MidiNotes.Count > 0)
         {
@@ -266,7 +291,17 @@ public sealed class GuitarAudioService : IDisposable
                 var lenSamples = Math.Max(0, totalSamples - startSample);
                 if (lenSamples <= 16) continue;
 
-                RenderKarplusStrongPluck(mix, startSample, lenSamples, freq, baseGain);
+                // Apply expressive pitch bend / vibrato on lead voice (top note or single note)
+                var isLeadVoice = hasLeadPitchMod && i == step.MidiNotes.Count - 1;
+                if (isLeadVoice)
+                {
+                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, baseGain, step.LeadTechnique, tone);
+                }
+                else
+                {
+                    RenderKarplusStrongPluck(mix, startSample, lenSamples, freq, baseGain, electricSustain: tone != GuitarToneKind.Acoustic);
+                }
+
                 if (step.IsAccent && i == 0)
                 {
                     var transientLen = Math.Min(lenSamples, SampleRate * 10 / 1000);
@@ -276,6 +311,32 @@ public sealed class GuitarAudioService : IDisposable
                         mix[startSample + t] += Math.Sin(2.0 * Math.PI * freq * 2.0 * t / SampleRate) * 0.22 * env;
                     }
                 }
+            }
+        }
+
+        if (tone == GuitarToneKind.ElectricOverdrive)
+        {
+            // Warm tube-style soft clipping (asymmetric tanh drive) + smooth guitar cabinet low-pass (~3.6 kHz)
+            const double drive = 3.2;
+            var invNorm = 1.0 / Math.Tanh(drive);
+            var cabAlpha = 0.36;
+            var cabState = 0.0;
+            for (var i = 0; i < totalSamples; i++)
+            {
+                var x = mix[i];
+                var driven = Math.Tanh((x + 0.08 * x * x) * drive) * invNorm;
+                cabState += cabAlpha * (driven - cabState);
+                mix[i] = cabState * 0.92;
+            }
+        }
+        else if (tone == GuitarToneKind.ElectricClean)
+        {
+            // Subtle glossy neck-pickup warmth
+            var lp = 0.0;
+            for (var i = 0; i < totalSamples; i++)
+            {
+                lp += 0.52 * (mix[i] - lp);
+                mix[i] = lp * 0.85 + mix[i] * 0.15;
             }
         }
 
@@ -489,7 +550,77 @@ public sealed class GuitarAudioService : IDisposable
         return EncodePcm16Wav(mix, normGain);
     }
 
-    private static void RenderKarplusStrongPluck(double[] mix, int start, int length, double freq, double gain)
+    private static void RenderExpressiveLeadVoice(
+        double[] mix,
+        int start,
+        int length,
+        double baseFreq,
+        double gain,
+        TabNoteTechnique tech,
+        GuitarToneKind tone)
+    {
+        var phase = 0.0;
+        var decayRate = tone == GuitarToneKind.Acoustic ? 2.8 : 1.45;
+        var rng = new Random(31337 + (int)baseFreq);
+        var lpNoise = 0.0;
+
+        for (var n = 0; n < length; n++)
+        {
+            var u = (double)n / Math.Max(1, length);
+            var t = (double)n / SampleRate;
+            var semitoneOffset = tech switch
+            {
+                TabNoteTechnique.BendFull => SmoothRamp(u, 0.08, 0.38) * 2.0
+                                             + (u > 0.45 ? Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.14 * Math.Min(1.0, (u - 0.45) / 0.2) : 0.0),
+                TabNoteTechnique.BendFullVibrato => SmoothRamp(u, 0.06, 0.32) * 2.0
+                                                    + Math.Sin(2.0 * Math.PI * 5.6 * t) * 0.30 * SmoothRamp(u, 0.32, 0.50),
+                TabNoteTechnique.BendHalf => SmoothRamp(u, 0.08, 0.36) * 1.0
+                                             + (u > 0.44 ? Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.12 * Math.Min(1.0, (u - 0.44) / 0.2) : 0.0),
+                TabNoteTechnique.BendRelease => (SmoothRamp(u, 0.06, 0.34) - SmoothRamp(u, 0.56, 0.84)) * 2.0,
+                TabNoteTechnique.BendHalfRelease => (SmoothRamp(u, 0.06, 0.34) - SmoothRamp(u, 0.56, 0.84)) * 1.0,
+                TabNoteTechnique.PreBend => 2.0 + Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.14 * SmoothRamp(u, 0.20, 0.45),
+                TabNoteTechnique.PreBendRelease => (1.0 - SmoothRamp(u, 0.28, 0.72)) * 2.0,
+                TabNoteTechnique.Vibrato => Math.Sin(2.0 * Math.PI * 5.4 * t) * 0.24 * SmoothRamp(u, 0.18, 0.42),
+                TabNoteTechnique.WideVibrato => Math.Sin(2.0 * Math.PI * 5.8 * t) * 0.48 * SmoothRamp(u, 0.12, 0.34),
+                _ => 0.0
+            };
+
+            var instFreq = baseFreq * Math.Pow(2.0, semitoneOffset / 12.0);
+            phase += 2.0 * Math.PI * instFreq / SampleRate;
+
+            // Guitar string harmonic spectrum (rich odd/even harmonics with progressive high-harmonic decay)
+            var env = Math.Exp(-t * decayRate);
+            var h2Decay = Math.Exp(-t * (decayRate * 1.35));
+            var h3Decay = Math.Exp(-t * (decayRate * 1.9));
+            var h4Decay = Math.Exp(-t * (decayRate * 2.6));
+            var sig = Math.Sin(phase) * env
+                      + 0.46 * Math.Sin(2.0 * phase) * h2Decay
+                      + 0.24 * Math.Sin(3.0 * phase) * h3Decay
+                      + 0.13 * Math.Sin(4.0 * phase) * h4Decay
+                      + 0.07 * Math.Sin(5.0 * phase) * h4Decay;
+
+            // Subtle pick transient in first 16ms
+            if (n < SampleRate * 16 / 1000)
+            {
+                var noise = rng.NextDouble() * 2.0 - 1.0;
+                lpNoise = lpNoise * 0.58 + noise * 0.42;
+                sig += lpNoise * Math.Exp(-t * 210.0) * 0.38;
+            }
+
+            var attack = n < 45 ? n / 45.0 : 1.0;
+            mix[start + n] += sig * gain * 0.62 * attack;
+        }
+    }
+
+    private static double SmoothRamp(double u, double start, double end)
+    {
+        if (u <= start) return 0.0;
+        if (u >= end) return 1.0;
+        var x = (u - start) / Math.Max(0.001, end - start);
+        return x * x * (3.0 - 2.0 * x); // smoothstep
+    }
+
+    private static void RenderKarplusStrongPluck(double[] mix, int start, int length, double freq, double gain, bool electricSustain = false)
     {
         // Two-point averaging filter has group delay (delayLen - 0.5).
         // Compensate with a stable 1st-order all-pass fractional delay (frac in [0.2, 1.2)) for <0.2 cents pitch accuracy.
@@ -516,8 +647,10 @@ public sealed class GuitarAudioService : IDisposable
         mean /= delayLen;
         for (var i = 0; i < delayLen; i++) ring[i] -= mean;
 
-        // Higher strings decay slightly faster like a real acoustic guitar
-        var damping = freq > 350 ? 0.9945 : (freq > 180 ? 0.9962 : 0.9974);
+        // Higher strings decay slightly faster like a real acoustic guitar; electric pickup sustains longer
+        var damping = electricSustain
+            ? (freq > 350 ? 0.9974 : (freq > 180 ? 0.9982 : 0.9988))
+            : (freq > 350 ? 0.9945 : (freq > 180 ? 0.9962 : 0.9974));
         var idx = 0;
         var apPrevIn = 0.0;
         var apPrevOut = 0.0;

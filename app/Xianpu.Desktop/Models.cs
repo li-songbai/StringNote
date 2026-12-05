@@ -258,7 +258,12 @@ public enum TabNoteTechnique
     SlideIn = 8,
     SlideOut = 9,
     BendHalfRelease = 10,
-    Tap = 11
+    Tap = 11,
+    BendFullVibrato = 12,
+    PreBend = 13,
+    PreBendRelease = 14,
+    WideVibrato = 15,
+    PinchHarmonic = 16
 }
 
 public sealed class TabSection

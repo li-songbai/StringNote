@@ -231,6 +231,10 @@
                             <Border Width="1" Height="18" Background="#E2E8F0" Margin="0,0,4,0" />
                         </StackPanel>
 
+                        <Button x:Name="TunerButton" Content="🎚 调音" Style="{StaticResource TopBarGhostButton}"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                Padding="8,4" FontSize="11.5" Margin="0,0,2,0" Click="OpenTuner_Click"
+                                ToolTip="打开零依赖多调弦实时麦克风调音器（支持 9 种调弦与十二平均律）" />
                         <Button x:Name="SettingsButton" Content="⚙" Style="{StaticResource TopBarGhostButton}"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
                                 Padding="7,4" FontSize="13.5" Margin="0,0,1,0" Click="Settings_Click"
@@ -618,16 +622,60 @@
 
                     <!-- Floating Practice Dock (Shown at bottom-center in Practice Mode) -->
                     <Border x:Name="PracticeFloatingDock" Grid.Row="1" Visibility="Collapsed"
-                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
-                            Background="#E61E293B" CornerRadius="22" Padding="14,7">
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,16"
+                            Background="#EB1E293B" CornerRadius="16" Padding="12,7">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.24" Color="#0F172A" />
                         </Border.Effect>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="🎸 练琴专注模式" Foreground="#CBD5E1" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <Button Content="▶ 滚屏 / 暂停 (Space)" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Margin="0,0,8,0" Click="DockToggleScroll_Click" />
-                            <Button Content="♩ 节拍器" Padding="10,4" FontSize="11.5" Margin="0,0,8,0" Click="DockToggleMetronome_Click" />
-                            <Button Content="退出练琴" Padding="10,4" FontSize="11.5" Background="#334155" Foreground="#F8FAFC" BorderBrush="#475569" Command="{Binding EnterEditModeCommand}" />
+                        <StackPanel>
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <TextBlock Text="🎸 练琴专注模式" Foreground="#CBD5E1" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,10,2" />
+                                <Button Content="▶ 滚屏 / 暂停 (Space)" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Margin="0,2,8,2" Click="DockToggleScroll_Click" />
+                                <Button Content="♩ 节拍器" Padding="10,4" FontSize="11.5" Margin="0,2,8,2" Click="DockToggleMetronome_Click" />
+                                <Button Content="🎚 调音" Padding="10,4" FontSize="11.5" Margin="0,2,8,2"
+                                        Background="#334155" Foreground="#E2E8F0" BorderBrush="#475569"
+                                        Click="OpenTuner_Click" ToolTip="打开多调弦实时麦克风调音器" />
+                                <Button x:Name="PracticeAudioBindBtn" Content="🎵 绑定伴奏" Padding="10,4" FontSize="11.5" Margin="0,2,8,2"
+                                        Background="#334155" Foreground="#E2E8F0" BorderBrush="#475569"
+                                        Click="PracticeAudioBind_Click"
+                                        ToolTip="为当前曲谱绑定本地原曲或伴奏音频（MP3/WAV/M4A/FLAC，SHA-256 自动去重托管并记住 A–B 循环与变速）" />
+                                <Button Content="退出练琴" Padding="10,4" FontSize="11.5" Background="#334155" Foreground="#F8FAFC" BorderBrush="#475569" Margin="0,2,0,2" Command="{Binding EnterEditModeCommand}" />
+                            </WrapPanel>
+
+                            <!-- Per-Song Backing Track / Original Audio Practice Strip (Visible once a track is bound to the current song) -->
+                            <Border x:Name="PracticeBackingBar" Visibility="Collapsed"
+                                    Margin="0,7,0,0" Padding="9,5" CornerRadius="10"
+                                    Background="#FF283548" BorderBrush="#475569" BorderThickness="1">
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="PracticeAudioPlayBtn" Content="▶ 伴奏" Padding="8,2" FontSize="11" Margin="0,1,6,1"
+                                            Style="{StaticResource PrimaryButton}" Click="PracticeAudioPlayPause_Click"
+                                            ToolTip="播放 / 暂停本曲原曲或伴奏音频" />
+                                    <TextBlock x:Name="PracticeAudioTitleText" Text="未绑定音频" Foreground="#F1F5F9" FontSize="11" FontWeight="SemiBold"
+                                               MaxWidth="136" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,1,8,1" />
+                                    <Slider x:Name="PracticeAudioSlider" Width="124" Minimum="0" Maximum="100" Value="0"
+                                            VerticalAlignment="Center" Margin="0,1,6,1"
+                                            PreviewMouseLeftButtonDown="PracticeAudioSlider_PreviewMouseDown"
+                                            PreviewMouseLeftButtonUp="PracticeAudioSlider_PreviewMouseUp"
+                                            ToolTip="拖动定位音频播放进度" />
+                                    <TextBlock x:Name="PracticeAudioTimeText" Text="00:00 / 00:00" Foreground="#CBD5E1" FontFamily="Consolas" FontSize="10.5"
+                                               VerticalAlignment="Center" MinWidth="78" Margin="0,1,8,1" />
+                                    <Button x:Name="PracticeAudioSpeedBtn" Content="1.00x" Padding="7,2" FontSize="11" Margin="0,1,5,1"
+                                            Background="#334155" Foreground="#E2E8F0" BorderBrush="#475569"
+                                            Click="PracticeAudioSpeed_Click" ToolTip="循环切换跟练速度（1.00x / 0.85x / 0.70x / 0.55x）" />
+                                    <Button x:Name="PracticeAudioSetABtn" Content="设A" Padding="6,2" FontSize="11" Margin="0,1,4,1"
+                                            Background="#334155" Foreground="#E2E8F0" BorderBrush="#475569"
+                                            Click="PracticeAudioSetA_Click" ToolTip="将当前音频位置设为 A–B 循环起点 A" />
+                                    <Button x:Name="PracticeAudioSetBBtn" Content="设B" Padding="6,2" FontSize="11" Margin="0,1,4,1"
+                                            Background="#334155" Foreground="#E2E8F0" BorderBrush="#475569"
+                                            Click="PracticeAudioSetB_Click" ToolTip="将当前音频位置设为 A–B 循环终点 B 并自动循环" />
+                                    <Button x:Name="PracticeAudioClearABBtn" Content="清AB" Padding="6,2" FontSize="11" Margin="0,1,5,1"
+                                            Visibility="Collapsed" Background="#334155" Foreground="#FCA5A5" BorderBrush="#7F1D1D"
+                                            Click="PracticeAudioClearAB_Click" ToolTip="清除当前音频的 A–B 循环区间" />
+                                    <Button Content="×" Padding="6,2" FontSize="11" Margin="0,1,0,1"
+                                            Background="Transparent" Foreground="#94A3B8" BorderBrush="#475569"
+                                            Click="PracticeAudioUnbind_Click" ToolTip="解除当前曲谱与该伴奏音频的绑定" />
+                                </WrapPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
 

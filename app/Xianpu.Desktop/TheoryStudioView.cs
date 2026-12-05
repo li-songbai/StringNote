@@ -57,6 +57,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Action? _onSongMutated;
     private Action<string>? _setStatus;
     private Action<ElectricSoloFretboardContext>? _onOpenElectricSoloImport;
+    private Action<string>? _onOpenTuner;
     private LibraryStore? _store;
 
     // Top fretboard bar controls
@@ -302,7 +303,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Action<string> setStatus,
         Action? onSongMutated = null,
         LibraryStore? store = null,
-        Action<ElectricSoloFretboardContext>? onOpenElectricSoloImport = null)
+        Action<ElectricSoloFretboardContext>? onOpenElectricSoloImport = null,
+        Action<string>? onOpenTuner = null)
     {
         _getCurrentSong = getCurrentSong;
         _getLibrary = getLibrary;
@@ -311,6 +313,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _setStatus = setStatus;
         _store = store;
         _onOpenElectricSoloImport = onOpenElectricSoloImport;
+        _onOpenTuner = onOpenTuner;
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
@@ -601,6 +604,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 6)
         };
+
+        var tunerBtn = CreatePillButton("🎚 调音器", isPrimary: false,
+            toolTip: "按当前指板调弦直接打开实时麦克风调音器");
+        tunerBtn.Margin = new Thickness(0, 0, 6, 0);
+        tunerBtn.Click += (_, _) => _onOpenTuner?.Invoke(_fretboard.Tuning.Id);
+        navRightActions.Children.Add(tunerBtn);
 
         var soloFromBoardBtn = CreatePillButton("⚡ 按当前把位编 Solo", isPrimary: false,
             toolTip: "把当前指板的调性、音阶、调弦与 CAGED/3NPS 把位区间带入「AI 识谱导入 · 电吉他 Solo」，一键生成专属 Prompt");

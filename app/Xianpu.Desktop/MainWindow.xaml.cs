@@ -106,7 +106,8 @@ public partial class MainWindow : Window
                 UpdateViewportScale();
             },
             store: _store,
-            onOpenElectricSoloImport: ctx => OpenAiImportDialog(AiImportMode.ElectricSolo, ctx));
+            onOpenElectricSoloImport: ctx => OpenAiImportDialog(AiImportMode.ElectricSolo, ctx),
+            onOpenTuner: tuningId => OpenTunerDialog(tuningId));
         ApplyAdaptiveInitialWindowSize();
         LoadWindowIcon();
 
@@ -355,6 +356,10 @@ public partial class MainWindow : Window
         UpdateViewportScale();
         if (_vm.IsTheoryMode)
             TheoryStudio.SyncWithCurrentSong(silent: true);
+        if (_vm.IsPracticeMode && !_vm.IsTheoryMode)
+            LoadPracticeBackingForCurrentSong();
+        else
+            StopPracticeBackingAudio(closeMedia: true);
     }
 
     private void FlushPendingHeaderSave()

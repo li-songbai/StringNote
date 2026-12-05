@@ -178,6 +178,51 @@ internal static class TabEditorWindow
         bpmUpBtn.Margin = new Thickness(0, 2, 5, 2);
         bpmUpBtn.ToolTip = "加快试听速度 (+5 BPM)";
 
+        var playSpeedRatio = 1.0;
+        var speedBox = new ComboBox
+        {
+            Width = 58,
+            Margin = new Thickness(0, 2, 4, 2),
+            FontSize = 11.5,
+            ToolTip = "慢速练 Solo 倍速（50% / 70% / 85% / 100%）"
+        };
+        speedBox.Items.Add(new ComboBoxItem { Content = "50%", Tag = 0.50 });
+        speedBox.Items.Add(new ComboBoxItem { Content = "70%", Tag = 0.70 });
+        speedBox.Items.Add(new ComboBoxItem { Content = "85%", Tag = 0.85 });
+        speedBox.Items.Add(new ComboBoxItem { Content = "100%", Tag = 1.00 });
+        speedBox.SelectedIndex = 3;
+
+        var isLikelyElectricSolo = (working.Title ?? "").Contains("Solo", StringComparison.OrdinalIgnoreCase) ||
+                                   (working.Title ?? "").Contains("电吉他", StringComparison.Ordinal);
+        var activeTone = isLikelyElectricSolo ? GuitarToneKind.ElectricOverdrive : GuitarToneKind.Acoustic;
+        var toneBox = new ComboBox
+        {
+            Width = 72,
+            Margin = new Thickness(0, 2, 4, 2),
+            FontSize = 11.5,
+            ToolTip = "试听音色：木吉他 / 电吉他清音 / 电吉他轻过载（含推弦弯音与揉弦渲染）"
+        };
+        toneBox.Items.Add(new ComboBoxItem { Content = "木吉他", Tag = GuitarToneKind.Acoustic });
+        toneBox.Items.Add(new ComboBoxItem { Content = "电清音", Tag = GuitarToneKind.ElectricClean });
+        toneBox.Items.Add(new ComboBoxItem { Content = "电过载", Tag = GuitarToneKind.ElectricOverdrive });
+        toneBox.SelectedIndex = isLikelyElectricSolo ? 2 : 0;
+
+        var countInToggle = new ToggleButton
+        {
+            Content = "预备拍",
+            Padding = new Thickness(7, 3, 7, 3),
+            Margin = new Thickness(0, 2, 4, 2),
+            FontSize = 11.5,
+            Cursor = Cursors.Hand,
+            ToolTip = "试听前先敲 4 拍木鱼预备拍 (1-2-3-4)，方便双手准备就位"
+        };
+
+        var loopStartBar = -1;
+        var loopEndBar = -1;
+        var loopBtn = MakeSmallBtn(owner, "🔁 A–B循环");
+        loopBtn.Margin = new Thickness(0, 2, 5, 2);
+        loopBtn.ToolTip = "以当前光标小节圈选 A–B 循环区间：第 1 次设起点 A（单小节循环），第 2 次设终点 B，第 3 次清除";
+
         var addBarBtn = MakeSmallBtn(owner, "+ 添加小节");
         var removeBarBtn = MakeSmallBtn(owner, "- 删除末小节");
         var clearBarBtn = MakeSmallBtn(owner, "清空当前小节");
@@ -248,6 +293,7 @@ internal static class TabEditorWindow
         var importAsciiBtn = MakeSmallBtn(owner, "导入文本谱...");
         var importTabBtn = MakeSmallBtn(owner, "导入片段...");
         var exportTabBtn = MakeSmallBtn(owner, "导出片段...");
+        var exportMidiBtn = MakeSmallBtn(owner, "导出 MIDI...");
 
         insertSlotBtn.ToolTip = "在当前拍位插入 1 个空拍，当前拍及后续所有音符跨小节自动后移 (Insert)";
         deleteSlotBtn.ToolTip = "删除当前拍位，后续所有音符跨小节自动前移 1 格 (Shift+Delete / Ctrl+Backspace)";
@@ -264,11 +310,16 @@ internal static class TabEditorWindow
         importAsciiBtn.ToolTip = "粘贴标准 6 行 ASCII 文本六线谱（如 e|---0---|），自动解析为小节";
         importTabBtn.ToolTip = "导入好友分享的 .xianputab.json 六线谱片段";
         exportTabBtn.ToolTip = "将当前六线谱导出为 .xianputab.json 文件，发给好友可直接导入编辑";
+        exportMidiBtn.ToolTip = "将当前六线谱（含反复记号与推弦弯音曲线）导出为标准 .mid MIDI 文件，可直接拖入 DAW";
 
         barToolbar.Children.Add(playTabBtn);
         barToolbar.Children.Add(bpmDownBtn);
         barToolbar.Children.Add(bpmLabel);
         barToolbar.Children.Add(bpmUpBtn);
+        barToolbar.Children.Add(speedBox);
+        barToolbar.Children.Add(toneBox);
+        barToolbar.Children.Add(countInToggle);
+        barToolbar.Children.Add(loopBtn);
         barToolbar.Children.Add(new Border { Width = 1, Height = 18, Background = AppDialogs.SubtleBorderBrush, Margin = new Thickness(2, 2, 7, 2) });
         barToolbar.Children.Add(addBarBtn);
         barToolbar.Children.Add(removeBarBtn);
@@ -295,6 +346,7 @@ internal static class TabEditorWindow
         barToolbar.Children.Add(importAsciiBtn);
         barToolbar.Children.Add(importTabBtn);
         barToolbar.Children.Add(exportTabBtn);
+        barToolbar.Children.Add(exportMidiBtn);
 
         Grid.SetRow(barToolbar, 1);
         root.Children.Add(barToolbar);
@@ -494,17 +546,37 @@ internal static class TabEditorWindow
         };
         techniqueBox.Items.Add(new ComboBoxItem { Content = "无", Tag = TabNoteTechnique.None });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "全音推弦 (Full)", Tag = TabNoteTechnique.BendFull });
+        techniqueBox.Items.Add(new ComboBoxItem { Content = "推弦+揉弦 (Full ~)", Tag = TabNoteTechnique.BendFullVibrato });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "半音推弦 (½)", Tag = TabNoteTechnique.BendHalf });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "全音推弦回放 (Full ↑↓)", Tag = TabNoteTechnique.BendRelease });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "半音推弦回放 (½ ↑↓)", Tag = TabNoteTechnique.BendHalfRelease });
+        techniqueBox.Items.Add(new ComboBoxItem { Content = "预推弦 (Pre-Bend)", Tag = TabNoteTechnique.PreBend });
+        techniqueBox.Items.Add(new ComboBoxItem { Content = "预推回放 (PB ↓)", Tag = TabNoteTechnique.PreBendRelease });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "揉弦 (~~~)", Tag = TabNoteTechnique.Vibrato });
+        techniqueBox.Items.Add(new ComboBoxItem { Content = "大幅宽揉弦 (W.Vib)", Tag = TabNoteTechnique.WideVibrato });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "点弦 (T)", Tag = TabNoteTechnique.Tap });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "自然泛音 (N.H.)", Tag = TabNoteTechnique.NaturalHarmonic });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "人工泛音 (A.H.)", Tag = TabNoteTechnique.ArtificialHarmonic });
+        techniqueBox.Items.Add(new ComboBoxItem { Content = "人工捏泛音 (P.H.)", Tag = TabNoteTechnique.PinchHarmonic });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "轻音括号 ((n))", Tag = TabNoteTechnique.GhostNote });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "无起点滑入 (/n)", Tag = TabNoteTechnique.SlideIn });
         techniqueBox.Items.Add(new ComboBoxItem { Content = "无终点滑出 (n\\)", Tag = TabNoteTechnique.SlideOut });
+        techniqueBox.Margin = new Thickness(0, 2, 10, 2);
         exprWrap.Children.Add(techniqueBox);
+
+        exprWrap.Children.Add(MakeCaption("同音移把位"));
+        var shiftUpStrBtn = MakeSmallBtn(owner, "↑ 换高弦");
+        shiftUpStrBtn.Padding = new Thickness(7, 2, 7, 2);
+        shiftUpStrBtn.Margin = new Thickness(0, 2, 4, 2);
+        shiftUpStrBtn.IsEnabled = false;
+        shiftUpStrBtn.ToolTip = "保持当前音符实际音高不变，移向更细的高音弦（快捷键 Alt+↑）";
+        var shiftDownStrBtn = MakeSmallBtn(owner, "↓ 换低弦");
+        shiftDownStrBtn.Padding = new Thickness(7, 2, 7, 2);
+        shiftDownStrBtn.Margin = new Thickness(0, 2, 0, 2);
+        shiftDownStrBtn.IsEnabled = false;
+        shiftDownStrBtn.ToolTip = "保持当前音符实际音高不变，移向更粗的低音弦（快捷键 Alt+↓）";
+        exprWrap.Children.Add(shiftUpStrBtn);
+        exprWrap.Children.Add(shiftDownStrBtn);
 
         cellStack.Children.Add(cellWrap);
         cellStack.Children.Add(exprWrap);
@@ -538,7 +610,7 @@ internal static class TabEditorWindow
         var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = true };
         var helpText = new TextBlock
         {
-            Text = "提示：0-9/x 填谱，5 s 7 倚音，b 推弦，t 点弦，n 泛音，~/v 揉弦，r 休止，l 延音，> 重音，F5 试听，Ctrl+Z/Y 撤销重做。",
+            Text = "提示：0-9/x 填谱，Alt+↑/↓ 同音换弦移把位，5 s 7 倚音，b 推弦，t 点弦，~/v 揉弦，F5 试听，Ctrl+Z/Y 撤销重做。",
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -548,16 +620,52 @@ internal static class TabEditorWindow
         var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 0, 0) };
         DockPanel.SetDock(rightBtns, Dock.Right);
 
-        var tabAudio = new GuitarAudioService();
+        var tabAudio = new GuitarAudioService { Tone = activeTone };
         var playTimer = new DispatcherTimer(DispatcherPriority.Render);
         List<TabPlaybackStep> playSteps = [];
         var playStepIdx = 0;
+        var countInRemaining = 0;
+        var countInTotal = 4;
         var isPlaying = false;
+
+        void RefreshLoopButtonVisual()
+        {
+            var maxBar = Math.Max(0, working.Bars.Count - 1);
+            if (loopStartBar > maxBar)
+            {
+                loopStartBar = -1;
+                loopEndBar = -1;
+            }
+            else if (loopEndBar > maxBar)
+            {
+                loopEndBar = maxBar;
+            }
+
+            if (loopStartBar < 0)
+            {
+                loopBtn.Content = "🔁 A–B循环";
+                loopBtn.Foreground = AppDialogs.BodyBrush;
+                loopBtn.Background = Brushes.White;
+                loopBtn.BorderBrush = AppDialogs.InputBorderBrush;
+            }
+            else
+            {
+                var effEnd = Math.Max(loopStartBar, loopEndBar);
+                loopBtn.Content = effEnd == loopStartBar
+                    ? $"🔁 第{loopStartBar + 1}小节"
+                    : $"🔁 {loopStartBar + 1}–{effEnd + 1}小节";
+                loopBtn.Foreground = AppDialogs.AccentHoverBrush;
+                loopBtn.Background = AppDialogs.AccentLightBrush;
+                loopBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164));
+            }
+            canvas.SetLoopBarRange(loopStartBar, loopEndBar);
+        }
 
         void StopTabPreview()
         {
             if (!isPlaying && !playTimer.IsEnabled) return;
             isPlaying = false;
+            countInRemaining = 0;
             playTimer.Stop();
             tabAudio.Stop();
             playTabBtn.Content = "▶ 试听六线谱";
@@ -568,18 +676,46 @@ internal static class TabEditorWindow
 
         void AdvanceTabPreviewStep()
         {
-            if (!isPlaying || playStepIdx >= playSteps.Count)
+            if (!isPlaying)
             {
                 StopTabPreview();
                 return;
             }
+
+            var effectiveBpm = Math.Clamp(playBpm * playSpeedRatio, 24.0, 220.0);
+
+            if (countInRemaining > 0)
+            {
+                var beatNo = countInTotal - countInRemaining + 1;
+                countInRemaining--;
+                playTabBtn.Content = $"■ 预备拍 {beatNo}/{countInTotal}";
+                tabAudio.PlayCountInClick(isDownbeat: beatNo == 1);
+                playTimer.Interval = TimeSpan.FromMilliseconds(60000.0 / effectiveBpm);
+                playTimer.Start();
+                return;
+            }
+
+            if (playStepIdx >= playSteps.Count)
+            {
+                if (loopStartBar >= 0 && playSteps.Count > 0)
+                {
+                    playStepIdx = 0;
+                }
+                else
+                {
+                    StopTabPreview();
+                    return;
+                }
+            }
+
+            playTabBtn.Content = loopStartBar >= 0 ? "■ 停止循环" : "■ 停止试听";
 
             var step = playSteps[playStepIdx++];
             canvas.SetPlaybackHighlight((step.BarIndex, step.Column));
 
             // Auto-scroll active row into view when section spans multiple rows
             var activeRow = step.BarIndex / 2;
-            var rowTopY = 16 + activeRow * (38 + 100 + 44);
+            var rowTopY = 16 + activeRow * (58 + 100 + 48);
             if (rowTopY < canvasScroller.VerticalOffset || rowTopY + 150 > canvasScroller.VerticalOffset + canvasScroller.ViewportHeight)
                 canvasScroller.ScrollToVerticalOffset(Math.Max(0, rowTopY - 24));
 
@@ -595,11 +731,11 @@ internal static class TabEditorWindow
             var barCols = step.BarIndex >= 0 && step.BarIndex < working.Bars.Count
                 ? Math.Max(1, working.Bars[step.BarIndex].ColumnCount)
                 : Math.Max(1, working.ColumnsPerBar);
-            var msPerBar = (60000.0 / Math.Max(40, playBpm)) * quarterBeatsPerBar;
-            var stepMs = Math.Clamp(msPerBar * (step.StepColumns / barCols), 80.0, 3200.0);
+            var msPerBar = (60000.0 / effectiveBpm) * quarterBeatsPerBar;
+            var stepMs = Math.Clamp(msPerBar * (step.StepColumns / barCols), 80.0, 3400.0);
 
             if (!step.IsRest)
-                tabAudio.PlayTabStep(step, (int)Math.Clamp(stepMs * 1.38, 170, 1900));
+                tabAudio.PlayTabStep(step, (int)Math.Clamp(stepMs * 1.42, 170, 2100), activeTone);
 
             playTimer.Interval = TimeSpan.FromMilliseconds(stepMs);
             playTimer.Start();
@@ -620,13 +756,33 @@ internal static class TabEditorWindow
             }
 
             working.TimeSignature = string.IsNullOrWhiteSpace(timeSigBox.Text) ? "4/4" : timeSigBox.Text.Trim();
-            playSteps = TabPainter.BuildPlaybackSteps(working, MusicTheoryCatalog.Tunings[0], Math.Clamp(capoFret, 0, 12));
+            var allSteps = TabPainter.BuildPlaybackSteps(working, MusicTheoryCatalog.Tunings[0], Math.Clamp(capoFret, 0, 12));
+            if (loopStartBar >= 0)
+            {
+                var effEnd = Math.Clamp(Math.Max(loopStartBar, loopEndBar), 0, Math.Max(0, working.Bars.Count - 1));
+                playSteps = allSteps.Where(s => s.BarIndex >= loopStartBar && s.BarIndex <= effEnd).ToList();
+                if (playSteps.Count == 0)
+                    playSteps = allSteps;
+            }
+            else
+            {
+                playSteps = allSteps;
+            }
             if (playSteps.Count == 0) return;
 
             isPlaying = true;
             playStepIdx = 0;
+            countInTotal = 4;
+            if (TabPainter.TryParseTimeSignature(working.TimeSignature, out var tsTopS, out _) &&
+                int.TryParse(tsTopS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tsNum) &&
+                tsNum is >= 2 and <= 6)
+            {
+                countInTotal = tsNum;
+            }
+            countInRemaining = countInToggle.IsChecked == true ? countInTotal : 0;
+
             var stopRed = new SolidColorBrush(Color.FromRgb(185, 28, 28));
-            playTabBtn.Content = "■ 停止试听";
+            playTabBtn.Content = countInRemaining > 0 ? $"■ 预备拍 1/{countInTotal}" : (loopStartBar >= 0 ? "■ 停止循环" : "■ 停止试听");
             playTabBtn.Background = stopRed;
             playTabBtn.BorderBrush = stopRed;
             AdvanceTabPreviewStep();
@@ -845,11 +1001,55 @@ internal static class TabEditorWindow
 
                 techniqueBox.IsEnabled = activeNote is not null;
                 SelectComboByTag(techniqueBox, activeNote?.Technique ?? TabNoteTechnique.None);
+
+                var isNumericNote = activeNote is not null &&
+                                    int.TryParse((activeNote.Fret ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+                shiftUpStrBtn.IsEnabled = isNumericNote && activeNote!.StringIndex > 0;
+                shiftDownStrBtn.IsEnabled = isNumericNote && activeNote!.StringIndex < 5;
             }
             finally
             {
                 syncing = false;
             }
+        }
+
+        void ShiftActiveNoteSameMidi(int deltaString)
+        {
+            var (bIdx, cIdx, _) = canvas.ActiveCell;
+            if (bIdx < 0 || bIdx >= working.Bars.Count) return;
+            var bar = working.Bars[bIdx];
+            var note = canvas.GetActiveNote();
+            if (note is null) return;
+
+            var oldStr = note.StringIndex + 1;
+            var oldFret = note.Fret;
+            var preShiftSnap = working.Clone();
+            if (!TabPainter.TryShiftNoteSameMidiString(bar, note, deltaString, MusicTheoryCatalog.Tunings[0]))
+            {
+                helpText.Text = deltaString < 0
+                    ? "无法再移向更高弦：品位超出 0–24 品范围或该弦同拍已有音符。"
+                    : "无法再移向更低弦：品位超出 0–24 品范围或该弦同拍已有音符。";
+                return;
+            }
+
+            StopTabPreview();
+            if (undoHistory.Count >= 50)
+                undoHistory.RemoveAt(0);
+            undoHistory.Add(preShiftSnap);
+            redoHistory.Clear();
+            hasDirtyEdits = true;
+            undoBtn.IsEnabled = true;
+            redoBtn.IsEnabled = false;
+
+            canvas.SelectCell(bIdx, cIdx, note.StringIndex);
+            canvas.InvalidateVisual();
+            SyncCellHeader();
+            if (int.TryParse(note.Fret, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nf))
+            {
+                var midi = MusicTheoryCatalog.Tunings[0].OpenMidi[5 - note.StringIndex] + Math.Clamp(capoFret, 0, 12) + nf;
+                tabAudio.PlayTabStep(new TabPlaybackStep(bIdx, cIdx, [midi], false, false, false, false, 1.0, note.Technique), 420, activeTone);
+            }
+            helpText.Text = $"已同音移把位：{oldStr}弦{oldFret}品 → {note.StringIndex + 1}弦{note.Fret}品（音高不变，Alt+↑/↓ 切换）。";
         }
 
         void CopyCurrentBar()
@@ -899,6 +1099,54 @@ internal static class TabEditorWindow
         canvas.UndoRequested += PerformUndo;
         canvas.RedoRequested += PerformRedo;
         canvas.TogglePlaybackRequested += ToggleTabPreview;
+        canvas.ShiftNoteStringRequested += delta => { ShiftActiveNoteSameMidi(delta); canvas.Focus(); };
+
+        shiftUpStrBtn.Click += (_, _) => { ShiftActiveNoteSameMidi(-1); canvas.Focus(); };
+        shiftDownStrBtn.Click += (_, _) => { ShiftActiveNoteSameMidi(+1); canvas.Focus(); };
+
+        speedBox.SelectionChanged += (_, _) =>
+        {
+            if (speedBox.SelectedItem is ComboBoxItem { Tag: double r })
+                playSpeedRatio = r;
+            canvas.Focus();
+        };
+        toneBox.SelectionChanged += (_, _) =>
+        {
+            if (toneBox.SelectedItem is ComboBoxItem { Tag: GuitarToneKind tk })
+            {
+                activeTone = tk;
+                tabAudio.Tone = tk;
+            }
+            canvas.Focus();
+        };
+        countInToggle.Click += (_, _) => canvas.Focus();
+
+        loopBtn.Click += (_, _) =>
+        {
+            var (bIdx, _, _) = canvas.ActiveCell;
+            if (loopStartBar < 0)
+            {
+                loopStartBar = bIdx;
+                loopEndBar = bIdx;
+                helpText.Text = $"已设 A–B 循环起点：第 {loopStartBar + 1} 小节（移动到另一小节再点「🔁」可设终点 B）。";
+            }
+            else if (loopEndBar == loopStartBar && bIdx != loopStartBar)
+            {
+                var a = Math.Min(loopStartBar, bIdx);
+                var b = Math.Max(loopStartBar, bIdx);
+                loopStartBar = a;
+                loopEndBar = b;
+                helpText.Text = $"已圈选 A–B 循环：第 {loopStartBar + 1}–{loopEndBar + 1} 小节（按 F5 循环试听）。";
+            }
+            else
+            {
+                loopStartBar = -1;
+                loopEndBar = -1;
+                helpText.Text = "已清除 A–B 小节循环。";
+            }
+            RefreshLoopButtonVisual();
+            canvas.Focus();
+        };
 
         playTabBtn.Click += (_, _) => { ToggleTabPreview(); canvas.Focus(); };
         bpmDownBtn.Click += (_, _) =>
@@ -1274,7 +1522,7 @@ internal static class TabEditorWindow
 
         exportTabBtn.Click += (_, _) =>
         {
-            var baseName = string.IsNullOrWhiteSpace(titleBox.Text) ? working.Title : titleBox.Text.Trim();
+            var baseName = string.IsNullOrWhiteSpace(titleBox.Text) ? (working.Title ?? "六线谱片段") : titleBox.Text.Trim();
             foreach (var invalid in Path.GetInvalidFileNameChars())
                 baseName = baseName.Replace(invalid, '_');
             if (string.IsNullOrWhiteSpace(baseName)) baseName = "六线谱片段";
@@ -1295,7 +1543,7 @@ internal static class TabEditorWindow
             try
             {
                 var snapshot = working.Clone();
-                snapshot.Title = string.IsNullOrWhiteSpace(titleBox.Text) ? working.Title : titleBox.Text.Trim();
+                snapshot.Title = string.IsNullOrWhiteSpace(titleBox.Text) ? (working.Title ?? "六线谱片段") : titleBox.Text.Trim();
                 snapshot.TimeSignature = string.IsNullOrWhiteSpace(timeSigBox.Text) ? "4/4" : timeSigBox.Text.Trim();
                 LibraryStore.SaveTabSection(snapshot, targetPath);
                 AppDialogs.ShowInfo(
@@ -1308,6 +1556,37 @@ internal static class TabEditorWindow
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 AppDialogs.ShowError(window, "导出失败", ex.Message);
+            }
+        };
+
+        exportMidiBtn.Click += (_, _) =>
+        {
+            var baseName = string.IsNullOrWhiteSpace(titleBox.Text) ? (working.Title ?? "六线谱") : titleBox.Text.Trim();
+            foreach (var invalid in Path.GetInvalidFileNameChars())
+                baseName = baseName.Replace(invalid, '_');
+            if (string.IsNullOrWhiteSpace(baseName)) baseName = "六线谱";
+
+            var dialog = new SaveFileDialog
+            {
+                Filter = "标准 MIDI 文件 (*.mid)|*.mid",
+                FileName = baseName + ".mid",
+                DefaultExt = ".mid",
+                Title = "导出六线谱为标准 MIDI"
+            };
+            if (dialog.ShowDialog(window) != true) return;
+
+            try
+            {
+                var snapshot = working.Clone();
+                snapshot.Title = string.IsNullOrWhiteSpace(titleBox.Text) ? (working.Title ?? "六线谱") : titleBox.Text.Trim();
+                snapshot.TimeSignature = string.IsNullOrWhiteSpace(timeSigBox.Text) ? "4/4" : timeSigBox.Text.Trim();
+                var midiBytes = Services.MidiExporter.ExportTabSection(snapshot, playBpm, Math.Clamp(capoFret, 0, 12), activeTone);
+                File.WriteAllBytes(dialog.FileName, midiBytes);
+                helpText.Text = $"已导出标准 MIDI：{Path.GetFileName(dialog.FileName)}（可直接拖入 DAW）。";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppDialogs.ShowError(window, "导出 MIDI 失败", ex.Message);
             }
         };
 
@@ -1687,11 +1966,11 @@ internal static class TabEditorWindow
     private sealed class TabEditorCanvas : FrameworkElement
     {
         private const double TuningWidth = 58;
-        private const double ChordAreaHeight = 38;
+        private const double ChordAreaHeight = 58;
         private const double StringSpacing = 20;
         private const double StaffHeight = StringSpacing * 5; // 100
-        private const double RowGap = 44;
-        private const double BarWidth = 368;
+        private const double RowGap = 48;
+        private const double BarWidth = 420;
         private const int BarsPerRow = 2;
 
         private static readonly string[] ShortTunings = ["e", "B", "G", "D", "A", "E"];
@@ -1707,6 +1986,9 @@ internal static class TabEditorWindow
         private static readonly Brush HoverCellFill = Freeze(new SolidColorBrush(Color.FromArgb(24, 100, 116, 139)));
         private static readonly Brush PlayheadFill = Freeze(new SolidColorBrush(Color.FromArgb(44, 47, 107, 72)));
         private static readonly Brush PlayheadAccentFill = Freeze(new SolidColorBrush(Color.FromArgb(58, 226, 98, 36)));
+        private static readonly Brush LoopBarFill = Freeze(new SolidColorBrush(Color.FromArgb(18, 37, 99, 235)));
+        private static readonly Brush LoopLabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        private static readonly Pen LoopBarPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(135, 37, 99, 235))), 1.35) { DashStyle = DashStyles.Dash });
         private static readonly Pen LinePen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(203, 213, 225))), 1.1));
         private static readonly Pen BarPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139))), 1.4));
         private static readonly Pen CursorPen = FreezePen(new Pen(ActiveCellBorder, 1.6));
@@ -1715,6 +1997,8 @@ internal static class TabEditorWindow
         private (int Bar, int Column, int StringIndex) _cursor = (0, 0, 0);
         private (int Bar, int Column, int StringIndex)? _hover;
         private (int Bar, int Column)? _playbackHighlight;
+        private int _loopStartBar = -1;
+        private int _loopEndBar = -1;
         private DateTime _lastDigitTime = DateTime.MinValue;
         private double _pixelsPerDip = 1;
 
@@ -1729,6 +2013,7 @@ internal static class TabEditorWindow
         public event Action? UndoRequested;
         public event Action? RedoRequested;
         public event Action? TogglePlaybackRequested;
+        public event Action<int>? ShiftNoteStringRequested;
 
         public TabEditorCanvas(TabSection section)
         {
@@ -1749,6 +2034,14 @@ internal static class TabEditorWindow
         {
             if (_playbackHighlight == highlight) return;
             _playbackHighlight = highlight;
+            InvalidateVisual();
+        }
+
+        public void SetLoopBarRange(int startBar, int endBar)
+        {
+            if (_loopStartBar == startBar && _loopEndBar == endBar) return;
+            _loopStartBar = startBar;
+            _loopEndBar = endBar;
             InvalidateVisual();
         }
 
@@ -1950,17 +2243,26 @@ internal static class TabEditorWindow
                     "b" => existing.Technique switch
                     {
                         TabNoteTechnique.None => TabNoteTechnique.BendFull,
-                        TabNoteTechnique.BendFull => TabNoteTechnique.BendHalf,
+                        TabNoteTechnique.BendFull => TabNoteTechnique.BendFullVibrato,
+                        TabNoteTechnique.BendFullVibrato => TabNoteTechnique.BendHalf,
                         TabNoteTechnique.BendHalf => TabNoteTechnique.BendRelease,
                         TabNoteTechnique.BendRelease => TabNoteTechnique.BendHalfRelease,
+                        TabNoteTechnique.BendHalfRelease => TabNoteTechnique.PreBend,
+                        TabNoteTechnique.PreBend => TabNoteTechnique.PreBendRelease,
                         _ => TabNoteTechnique.None
                     },
-                    "~" or "v" => existing.Technique == TabNoteTechnique.Vibrato ? TabNoteTechnique.None : TabNoteTechnique.Vibrato,
+                    "~" or "v" => existing.Technique switch
+                    {
+                        TabNoteTechnique.None => TabNoteTechnique.Vibrato,
+                        TabNoteTechnique.Vibrato => TabNoteTechnique.WideVibrato,
+                        _ => TabNoteTechnique.None
+                    },
                     "t" => existing.Technique == TabNoteTechnique.Tap ? TabNoteTechnique.None : TabNoteTechnique.Tap,
                     "NH" or "n" => existing.Technique switch
                     {
                         TabNoteTechnique.NaturalHarmonic => TabNoteTechnique.ArtificialHarmonic,
-                        TabNoteTechnique.ArtificialHarmonic => TabNoteTechnique.None,
+                        TabNoteTechnique.ArtificialHarmonic => TabNoteTechnique.PinchHarmonic,
+                        TabNoteTechnique.PinchHarmonic => TabNoteTechnique.None,
                         _ => TabNoteTechnique.NaturalHarmonic
                     },
                     "g" => existing.Technique == TabNoteTechnique.GhostNote ? TabNoteTechnique.None : TabNoteTechnique.GhostNote,
@@ -2125,6 +2427,18 @@ internal static class TabEditorWindow
                     var barTag = CreateText($"小节 {bIdx + 1}", 10, SmallFont, MutedBrush, _pixelsPerDip);
                     dc.DrawText(barTag, new Point(barLeft + 2, rowTop - 14));
 
+                    // A-B Loop bar highlight
+                    if (_loopStartBar >= 0 && bIdx >= _loopStartBar && bIdx <= Math.Max(_loopStartBar, _loopEndBar))
+                    {
+                        var loopRect = new Rect(barLeft + 1, staffTop - 10, BarWidth - 2, StaffHeight + 20);
+                        dc.DrawRoundedRectangle(LoopBarFill, LoopBarPen, loopRect, 6, 6);
+                        if (bIdx == _loopStartBar)
+                        {
+                            var loopTag = CreateText("LOOP", 9.5, LabelFont, LoopLabelBrush, _pixelsPerDip);
+                            dc.DrawText(loopTag, new Point(barLeft + 46, rowTop - 14));
+                        }
+                    }
+
                     // Live audio preview playhead highlight
                     if (_playbackHighlight is { } ph && ph.Bar == bIdx && ph.Column >= 0 && ph.Column < colCount)
                     {
@@ -2157,15 +2471,20 @@ internal static class TabEditorWindow
                         dc.DrawRoundedRectangle(ActiveCellFill, CursorPen, rect, 4, 4);
                     }
 
-                    // Chord marks above bar (shifted slightly up when Volta bracket is active)
-                    var chordMarkY = bar.AlternateEnding > 0 ? rowTop - 4 : rowTop + 2;
-                    foreach (var mark in bar.ChordMarks)
+                    // Chord marks above bar (Lane 0: cleanly above Volta / Accent / Bend / Vibrato lanes)
+                    var chordMarkY = rowTop - 2;
+                    var prevMarkRight = double.NegativeInfinity;
+                    foreach (var mark in bar.ChordMarks.OrderBy(m => m.Column))
                     {
                         if (mark.Column < 0 || mark.Column >= colCount || string.IsNullOrWhiteSpace(mark.Text))
                             continue;
                         var cx = barLeft + (mark.Column + 0.5) * colWidth;
                         var ft = CreateText(mark.Text, 12, LabelFont, GreenBrush, _pixelsPerDip);
-                        dc.DrawText(ft, new Point(cx - ft.Width / 2, chordMarkY));
+                        var mx = Math.Clamp(mark.Column == 0 ? barLeft + 4 : cx - ft.Width * 0.35, barLeft + 2, Math.Max(barLeft + 2, barRight - ft.Width - 2));
+                        if (mx < prevMarkRight + 6)
+                            mx = Math.Min(Math.Max(barLeft + 2, barRight - ft.Width - 2), prevMarkRight + 6);
+                        dc.DrawText(ft, new Point(mx, chordMarkY));
+                        prevMarkRight = mx + ft.Width;
                     }
 
                     // Strum arrows, percussive slap, and arpeggio waves
@@ -2293,20 +2612,39 @@ internal static class TabEditorWindow
             base.OnKeyDown(e);
             if (_section.Bars.Count == 0) return;
 
-            if (e.Key == Key.F5 && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.None)
+            var actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
+
+            if (actualKey == Key.F5 && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.None)
             {
                 TogglePlaybackRequested?.Invoke();
                 e.Handled = true;
                 return;
             }
 
-            if (e.Key == Key.Up)
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt &&
+                (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.None)
+            {
+                if (actualKey == Key.Up)
+                {
+                    ShiftNoteStringRequested?.Invoke(-1);
+                    e.Handled = true;
+                    return;
+                }
+                if (actualKey == Key.Down)
+                {
+                    ShiftNoteStringRequested?.Invoke(+1);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            if (actualKey == Key.Up)
             {
                 SelectCell(_cursor.Bar, _cursor.Column, Math.Max(0, _cursor.StringIndex - 1));
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Down)
+            if (actualKey == Key.Down)
             {
                 SelectCell(_cursor.Bar, _cursor.Column, Math.Min(5, _cursor.StringIndex + 1));
                 e.Handled = true;
