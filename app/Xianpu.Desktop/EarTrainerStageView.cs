@@ -41,13 +41,13 @@ public enum EarDifficulty
 /// </summary>
 public sealed partial class EarTrainerStageView : UserControl, IDisposable
 {
-    private static readonly Brush SoftSurface = Freeze(new SolidColorBrush(Color.FromRgb(246, 248, 246)));
-    private static readonly Brush CardBorder = Freeze(new SolidColorBrush(Color.FromRgb(220, 228, 223)));
-    private static readonly Brush SegTrackBg = Freeze(new SolidColorBrush(Color.FromRgb(236, 240, 238)));
-    private static readonly Brush WarmPaperBg = Freeze(new SolidColorBrush(Color.FromRgb(253, 251, 246)));
-    private static readonly Brush WarmPaperBorder = Freeze(new SolidColorBrush(Color.FromRgb(232, 226, 211)));
-    private static readonly Brush SoftHoverBg = Freeze(new SolidColorBrush(Color.FromRgb(234, 243, 237)));
-    private static readonly Brush SoftHoverBorder = Freeze(new SolidColorBrush(Color.FromRgb(148, 191, 164)));
+    private static readonly Brush SoftSurface = Freeze(new SolidColorBrush(Color.FromRgb(250, 250, 250)));
+    private static readonly Brush CardBorder = Freeze(new SolidColorBrush(Color.FromRgb(228, 228, 231)));
+    private static readonly Brush SegTrackBg = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245)));
+    private static readonly Brush WarmPaperBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+    private static readonly Brush WarmPaperBorder = Freeze(new SolidColorBrush(Color.FromRgb(239, 239, 241)));
+    private static readonly Brush SoftHoverBg = Freeze(new SolidColorBrush(Color.FromRgb(238, 246, 241)));
+    private static readonly Brush SoftHoverBorder = Freeze(new SolidColorBrush(Color.FromRgb(188, 218, 199)));
     private static readonly Brush CorrectCardBg = Freeze(new SolidColorBrush(Color.FromRgb(232, 246, 237)));
     private static readonly Brush WrongCardBg = Freeze(new SolidColorBrush(Color.FromRgb(254, 242, 242)));
     private static readonly Brush WrongCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
@@ -543,7 +543,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         mainCard.Child = mainStack;
         root.Children.Add(mainCard);
 
-        // ─── Bottom 5-Stage Accuracy Radar Strip (Quick-Jump to Weak Spots) ──────
+        // ─── Bottom 5-Stage Accuracy Radar Strip (Quick-Jump to Weak Spots, Pure Ear Training Only) ──────
         var radarCard = new Border
         {
             Background = SoftSurface,
@@ -551,7 +551,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12, 7, 12, 7),
-            Margin = new Thickness(0, 10, 0, 4)
+            Margin = new Thickness(0, 10, 0, 4),
+            Visibility = _scope == EarStageScope.RealSongDeckOnly ? Visibility.Collapsed : Visibility.Visible
         };
         _skillRadarWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         radarCard.Child = _skillRadarWrap;
@@ -655,6 +656,9 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _revealDiagramBox.Visibility = Visibility.Collapsed;
         _fretboard.HighlightedChord = null;
         _fretboard.Refresh();
+
+        if (_scope == EarStageScope.RealSongDeckOnly)
+            _mode = EarTrainerMode.RealSongDeck;
 
         var isAudioDeck = _mode == EarTrainerMode.RealSongDeck;
         _nextQuestionBtn.Visibility = isAudioDeck ? Visibility.Collapsed : Visibility.Visible;
@@ -813,12 +817,17 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         bassBtn.Margin = new Thickness(0, 0, 8, 4);
         bassBtn.Click += (_, _) => PlayChordBarSequence(_keyChallengeBars, updateSlotsVisual: false, BassFilterMode.BassOnly);
 
-        var openDeckBtn = CreatePillBtn("🎧 去真歌定调台 →", isPrimary: false,
-            toolTip: "切换到顶部「真歌定调台」，导入本地歌曲 A–B 循环慢放与自动检测参考调性");
+        var openDeckBtn = CreatePillBtn("去真歌定调台 →", isPrimary: false,
+            toolTip: "跳转到「扒谱与指板 · 真歌扒谱定调」，导入本地歌曲 A–B 循环慢放与自动检测参考调性");
         openDeckBtn.Margin = new Thickness(0, 0, 0, 4);
         openDeckBtn.Click += (_, _) =>
         {
             if (_warmupActive) StopDailyWarmup();
+            if (_onOpenRealSongDeckPortal is not null)
+            {
+                _onOpenRealSongDeckPortal.Invoke();
+                return;
+            }
             _mode = EarTrainerMode.RealSongDeck;
             UpdateModeAndDifficultyStyles();
             GenerateNewQuestion(playAudio: false);
@@ -1893,7 +1902,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             _statsPill.ToolTip = string.Join("\n", lines);
         }
 
-        if (_skillRadarWrap is not null)
+        if (_skillRadarWrap is not null && _scope != EarStageScope.RealSongDeckOnly)
         {
             _skillRadarWrap.Children.Clear();
             _skillRadarWrap.Children.Add(new TextBlock

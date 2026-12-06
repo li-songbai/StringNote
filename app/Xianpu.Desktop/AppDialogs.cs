@@ -8,12 +8,12 @@ namespace Xianpu.Desktop;
 
 internal static class AppDialogs
 {
-    internal static readonly Color AccentColor = Color.FromRgb(47, 107, 72);       // #2F6B48
-    internal static readonly Color AccentHoverColor = Color.FromRgb(36, 85, 56);   // #245538
-    internal static readonly Color AccentLightColor = Color.FromRgb(234, 243, 237);// #EAF3ED
-    internal static readonly Color DangerColor = Color.FromRgb(220, 38, 38);       // #DC2626
-    internal static readonly Color DangerHoverColor = Color.FromRgb(185, 28, 28);  // #B91C1C
-    internal static readonly Color ErrorBadgeColor = Color.FromRgb(185, 28, 28);   // #B91C1C
+    internal static readonly Color AccentColor = Color.FromRgb(35, 107, 70);        // #236B46 (Modern Forest Pine)
+    internal static readonly Color AccentHoverColor = Color.FromRgb(27, 84, 55);    // #1B5437
+    internal static readonly Color AccentLightColor = Color.FromRgb(238, 246, 241); // #EEF6F1
+    internal static readonly Color DangerColor = Color.FromRgb(220, 38, 38);        // #DC2626
+    internal static readonly Color DangerHoverColor = Color.FromRgb(185, 28, 28);   // #B91C1C
+    internal static readonly Color ErrorBadgeColor = Color.FromRgb(185, 28, 28);    // #B91C1C
 
     internal static readonly SolidColorBrush AccentBrush = Freeze(new SolidColorBrush(AccentColor));
     internal static readonly SolidColorBrush AccentHoverBrush = Freeze(new SolidColorBrush(AccentHoverColor));
@@ -21,14 +21,17 @@ internal static class AppDialogs
     internal static readonly SolidColorBrush DangerBrush = Freeze(new SolidColorBrush(DangerColor));
     internal static readonly SolidColorBrush DangerHoverBrush = Freeze(new SolidColorBrush(DangerHoverColor));
     internal static readonly SolidColorBrush CardBackgroundBrush = Freeze(new SolidColorBrush(Colors.White));
-    internal static readonly SolidColorBrush CardBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(216, 226, 236)));     // #D8E2EC
-    internal static readonly SolidColorBrush DividerBrush = Freeze(new SolidColorBrush(Color.FromRgb(238, 242, 246)));        // #EEF2F6
-    internal static readonly SolidColorBrush SubtleSurfaceBrush = Freeze(new SolidColorBrush(Color.FromRgb(248, 250, 252)));  // #F8FAFC
-    internal static readonly SolidColorBrush SubtleBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));   // #E2E8F0
-    internal static readonly SolidColorBrush InputBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(203, 213, 225)));    // #CBD5E1
-    internal static readonly SolidColorBrush TitleBrush = Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));             // #1E293B
-    internal static readonly SolidColorBrush BodyBrush = Freeze(new SolidColorBrush(Color.FromRgb(51, 65, 85)));              // #334155
-    internal static readonly SolidColorBrush MutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));          // #64748B
+    internal static readonly SolidColorBrush CardBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(228, 228, 231)));     // #E4E4E7 (Zinc 200)
+    internal static readonly SolidColorBrush DividerBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 239, 241)));        // #EFEFF1
+    internal static readonly SolidColorBrush SubtleSurfaceBrush = Freeze(new SolidColorBrush(Color.FromRgb(250, 250, 250)));  // #FAFAFA (Zinc 50)
+    internal static readonly SolidColorBrush SubtleBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(228, 228, 231)));   // #E4E4E7
+    internal static readonly SolidColorBrush InputBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(212, 212, 216)));    // #D4D4D8 (Zinc 300)
+    internal static readonly SolidColorBrush TitleBrush = Freeze(new SolidColorBrush(Color.FromRgb(24, 24, 27)));             // #18181B (Charcoal Ink)
+    internal static readonly SolidColorBrush BodyBrush = Freeze(new SolidColorBrush(Color.FromRgb(63, 63, 70)));              // #3F3F46 (Zinc 700)
+    internal static readonly SolidColorBrush MutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(113, 113, 122)));          // #71717A (Zinc 500)
+    internal static readonly SolidColorBrush FaintBrush = Freeze(new SolidColorBrush(Color.FromRgb(161, 161, 170)));          // #A1A1AA (Zinc 400)
+    internal static readonly SolidColorBrush InkBrush = Freeze(new SolidColorBrush(Color.FromRgb(24, 24, 27)));               // #18181B (Primary Charcoal CTA)
+    internal static readonly SolidColorBrush InkHoverBrush = Freeze(new SolidColorBrush(Color.FromRgb(39, 39, 42)));          // #27272A
 
     private static T Freeze<T>(T freezable) where T : Freezable
     {

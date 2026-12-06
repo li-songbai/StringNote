@@ -2334,4 +2334,157 @@ public sealed class CoreLogicTests
         Assert.NotEqual(toneBuffers[GuitarToneKind.ElectricClean], toneBuffers[GuitarToneKind.ElectricOverdrive]);
         Assert.NotEqual(toneBuffers[GuitarToneKind.ClassicalNylon], toneBuffers[GuitarToneKind.ElectricOverdrive]);
     }
+
+    [Fact]
+    public void SoundFontGuitarEngine_MartinAndFenderCoverHighFretsAndSupportToneShapingAndPerToneSlots()
+    {
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.CustomSoundFontPath = null;
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.ClearPerToneCustomSoundFonts();
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.EnableToneShaping = true;
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.ClearCache();
+
+        // Verify high-fret notes (MIDI 86 = 1st string 22nd fret) & Drop C (MIDI 36) ring cleanly on Martin & Fender
+        foreach (var tone in new[] { GuitarToneKind.Acoustic, GuitarToneKind.ElectricClean, GuitarToneKind.ElectricOverdrive })
+        {
+            Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.TryRenderEventsStereo(
+                [new Xianpu.Desktop.Services.SoundFontNoteEvent(36, 0, 420, 108), new Xianpu.Desktop.Services.SoundFontNoteEvent(86, 120, 420, 112)],
+                tone,
+                650,
+                out var l,
+                out var r));
+
+            Assert.True(l.Length > 20000);
+            var peak = 0.0;
+            for (var i = 0; i < l.Length; i++)
+            {
+                Assert.False(double.IsNaN(l[i]) || double.IsInfinity(l[i]));
+                Assert.False(double.IsNaN(r[i]) || double.IsInfinity(r[i]));
+                peak = Math.Max(peak, Math.Max(Math.Abs(l[i]), Math.Abs(r[i])));
+            }
+            Assert.InRange(peak, 0.05, 1.0);
+        }
+
+        // Verify EnableToneShaping measurably shapes Martin Acoustic output
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.EnableToneShaping = false;
+        Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.TryRenderEventsStereo(
+            [new Xianpu.Desktop.Services.SoundFontNoteEvent(52, 0, 380, 104)],
+            GuitarToneKind.Acoustic,
+            450,
+            out var dryL,
+            out _));
+
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.EnableToneShaping = true;
+        Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.TryRenderEventsStereo(
+            [new Xianpu.Desktop.Services.SoundFontNoteEvent(52, 0, 380, 104)],
+            GuitarToneKind.Acoustic,
+            450,
+            out var shapedL,
+            out _));
+
+        var maxDiff = 0.0;
+        for (var i = 0; i < Math.Min(dryL.Length, shapedL.Length); i++)
+            maxDiff = Math.Max(maxDiff, Math.Abs(dryL[i] - shapedL[i]));
+        Assert.True(maxDiff > 0.01, "Martin Dreadnought tone shaping should audibly refine dry output");
+
+        // Verify per-tone custom slot isolation
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.SetCustomSoundFontPath(GuitarToneKind.Acoustic, @"C:\fake\martin_custom.sf2");
+        Assert.Equal(@"C:\fake\martin_custom.sf2", Xianpu.Desktop.Services.SoundFontGuitarEngine.GetCustomSoundFontPath(GuitarToneKind.Acoustic));
+        Assert.Null(Xianpu.Desktop.Services.SoundFontGuitarEngine.GetCustomSoundFontPath(GuitarToneKind.ElectricClean));
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.ClearPerToneCustomSoundFonts();
+    }
+
+    [Fact]
+    public void GuitarAudioService_SynthesizeGrooveBarWav_RendersFullStrumFingerstyleAndSlapBars()
+    {
+        var tuning = MusicTheoryCatalog.Tunings[0];
+        var presets = new[]
+        {
+            GroovePatternCatalog.GetById("st_campfire"),
+            GroovePatternCatalog.GetById("fs_53231323"),
+            GroovePatternCatalog.GetById("st_slap_groove")
+        };
+
+        var wavs = new List<byte[]>();
+        foreach (var preset in presets)
+        {
+            var wav = GuitarAudioService.SynthesizeGrooveBarWav(
+                preset,
+                "G",
+                beats: 4,
+                tuning: tuning,
+                capo: 0,
+                bpm: 96,
+                masterVolume: 0.82,
+                tone: GuitarToneKind.Acoustic);
+
+            // 4 beats @ 96 BPM = 2.5s stereo 44.1kHz 16-bit -> > 400 KB
+            Assert.True(wav.Length > 380_000, $"Expected full 4-beat stereo groove WAV for {preset.Id}, got {wav.Length} bytes");
+            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
+            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+
+            // Verify second half of the bar (beats 3 & 4) still has strong musical energy (not silent after beat 1!)
+            var halfOffset = 44 + ((wav.Length - 44) / 2);
+            halfOffset -= halfOffset % 2;
+            short latePeak = 0;
+            for (var i = halfOffset; i + 1 < wav.Length - 4000; i += 2)
+            {
+                var s = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                if (s > latePeak) latePeak = (short)Math.Min(short.MaxValue, s);
+            }
+            Assert.True(latePeak > 2000, $"Groove {preset.Id} should continue playing strongly in beats 3-4 (latePeak={latePeak})");
+            wavs.Add(wav);
+        }
+
+        Assert.NotEqual(wavs[0], wavs[1]);
+        Assert.NotEqual(wavs[0], wavs[2]);
+    }
+
+    [Fact]
+    public void MusicTheoryCatalog_SuggestChordReharmonizations_GeneratesTemporaryKey251AndPreservesTotalBeats()
+    {
+        // Classic Canon in C: C -> G -> Am -> Em -> F -> [C] -> F -> G
+        var canon = new List<ProgressionStep>
+        {
+            new("C", "I", 4), new("G", "V", 4), new("Am", "vi", 4), new("Em", "iii", 4),
+            new("F", "IV", 4), new("C", "I", 4), new("F", "IV", 4), new("G", "V", 4)
+        };
+
+        // Target index 5 (C right before F) -> auto-detects F Major (pitch=5) as temporary home key
+        var (tempPc, tempMin, nextLbl) = MusicTheoryCatalog.ResolveDefaultTemporaryKey(canon, 5, songTonicPitch: 0, songIsMinor: false);
+        Assert.Equal(5, tempPc);
+        Assert.False(tempMin);
+        Assert.Equal("F", nextLbl);
+
+        var options = MusicTheoryCatalog.SuggestChordReharmonizations(canon, 5, songTonicPitch: 0, songIsMinor: false, tempPc, tempMin);
+        Assert.True(options.Count >= 5);
+
+        // 1. Secondary II-V-I in temporary F major: Gm7 (2b) -> C7 (2b)
+        var iiV = options.First(o => o.ReplacementSteps.Count == 2 && o.ReplacementSteps[0].ChordName == "Gm7" && o.ReplacementSteps[1].ChordName == "C7");
+        Assert.Equal(2, iiV.ReplacementSteps[0].Beats);
+        Assert.Equal(2, iiV.ReplacementSteps[1].Beats);
+        Assert.Equal("ii7/F", iiV.ReplacementSteps[0].Roman);
+        Assert.Equal("V7/F", iiV.ReplacementSteps[1].Roman);
+        Assert.Equal(32, iiV.FullSteps.Sum(s => s.Beats));
+        Assert.Equal(8, canon.Count); // Original progression must remain completely untouched!
+
+        // 2. Tritone sub: Gm7 -> Gb7; Passing Dim7: C -> Edim7; Slash bass: C/E
+        Assert.Contains(options, o => o.ReplacementSteps.Count == 2 && o.ReplacementSteps[1].ChordName == "Gb7");
+        Assert.Contains(options, o => o.ReplacementSteps.Count == 2 && o.ReplacementSteps[1].ChordName == "Edim7");
+        Assert.Contains(options, o => o.ReplacementSteps.Count == 1 && o.ReplacementSteps[0].ChordName == "C/E");
+
+        // 3. Minor temporary tonic (targeting G before Am -> index 1) produces Bm7b5 -> E7
+        var (minPc, isMin, _) = MusicTheoryCatalog.ResolveDefaultTemporaryKey(canon, 1, songTonicPitch: 0, songIsMinor: false);
+        Assert.Equal(9, minPc);
+        Assert.True(isMin);
+        var minorOpts = MusicTheoryCatalog.SuggestChordReharmonizations(canon, 1, songTonicPitch: 0, songIsMinor: false, minPc, isMin);
+        Assert.Contains(minorOpts, o => o.ReplacementSteps.Count == 2 && o.ReplacementSteps[0].ChordName == "Bm7b5" && o.ReplacementSteps[1].ChordName == "E7");
+
+        // 4. Custom user input "Gm9, C7" splits 4 beats cleanly into 2+2
+        var custom = MusicTheoryCatalog.BuildCustomChordReharm(canon, 5, "Gm9, C7", 0, false, 5, false);
+        Assert.NotNull(custom);
+        Assert.Equal(2, custom!.ReplacementSteps.Count);
+        Assert.Equal("Gm9", custom.ReplacementSteps[0].ChordName);
+        Assert.Equal("C7", custom.ReplacementSteps[1].ChordName);
+        Assert.Equal(32, custom.FullSteps.Sum(s => s.Beats));
+    }
 }

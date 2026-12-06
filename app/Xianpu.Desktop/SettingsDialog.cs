@@ -38,10 +38,19 @@ internal static class SettingsDialog
             out var root,
             badgeText: "设");
 
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory + Storage KPIs
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Studio Guitar SoundFont (.sf2)
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 2: Backup section
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 3: Footer
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 0: Scrollable Settings Content
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Fixed Footer
+
+        var contentStack = new StackPanel { Margin = new Thickness(0, 0, 4, 4) };
+        var contentScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = contentStack,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        Grid.SetRow(contentScroll, 0);
+        root.Children.Add(contentScroll);
 
         // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
         var pathSection = new Border
@@ -138,10 +147,9 @@ internal static class SettingsDialog
         pathStack.Children.Add(kpiGrid);
 
         pathSection.Child = pathStack;
-        Grid.SetRow(pathSection, 0);
-        root.Children.Add(pathSection);
+        contentStack.Children.Add(pathSection);
 
-        // ─── Section 1.5: Studio Guitar SoundFont (.sf2) Engine ──────────────────────
+        // ─── Section 1.5: Studio Guitar SoundFont (.sf2) 4-Slot Engine ───────────────
         var sfSection = new Border
         {
             Background = AppDialogs.SubtleSurfaceBrush,
@@ -152,78 +160,171 @@ internal static class SettingsDialog
             Margin = new Thickness(0, 0, 0, 12)
         };
         var sfStack = new StackPanel();
-        sfStack.Children.Add(new TextBlock
+        var sfHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var toneShapeCheck = new CheckBox
         {
-            Text = "🎸 吉他实录音色引擎（MeltySynth SoundFont .sf2）",
+            Content = "箱体/音箱后级润色（Martin D 桶 · Fender 音箱）",
+            IsChecked = store.EnableGuitarToneShaping,
+            FontSize = 11.2,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "开启后为木吉他补充 D 桶箱体共鸣与拨片空气感，为 Fender 电吉他加入弹簧混响与电子管 4×12 箱体模拟"
+        };
+        toneShapeCheck.Checked += (_, _) => store.SetEnableGuitarToneShaping(true);
+        toneShapeCheck.Unchecked += (_, _) => store.SetEnableGuitarToneShaping(false);
+        DockPanel.SetDock(toneShapeCheck, Dock.Right);
+        sfHeader.Children.Add(toneShapeCheck);
+
+        sfHeader.Children.Add(new TextBlock
+        {
+            Text = "吉他实录音色引擎（四音色独立 .sf2 槽位）",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
-            Margin = new Thickness(0, 0, 0, 4)
+            VerticalAlignment = VerticalAlignment.Center
         });
+        sfStack.Children.Add(sfHeader);
+
         var sfStatusText = new TextBlock
         {
-            FontSize = 11.5,
-            Foreground = AppDialogs.AccentHoverBrush,
+            FontSize = 11.2,
+            Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 8)
         };
         sfStack.Children.Add(sfStatusText);
 
-        var sfBtnRow = new WrapPanel();
-        var chooseSfBtn = AppDialogs.CreateAccentOutlineButton(owner, "加载自定义 .sf2 音色库...", minWidth: 150);
-        chooseSfBtn.Margin = new Thickness(0, 0, 8, 2);
-        var resetSfBtn = AppDialogs.CreateSecondaryButton(owner, "恢复内置真琴音源", minWidth: 118);
-        resetSfBtn.Margin = new Thickness(0, 0, 8, 2);
-        var previewSfBtn = AppDialogs.CreateSecondaryButton(owner, "▶ 试听 C 和弦", minWidth: 102);
-        previewSfBtn.Margin = new Thickness(0, 0, 0, 2);
-        sfBtnRow.Children.Add(chooseSfBtn);
-        sfBtnRow.Children.Add(resetSfBtn);
-        sfBtnRow.Children.Add(previewSfBtn);
-        sfStack.Children.Add(sfBtnRow);
+        var previewAudio = new GuitarAudioService();
+        window.Closed += (_, _) => previewAudio.Dispose();
+
+        (GuitarToneKind Tone, string Name, int[] PreviewChord, bool Arpeggio)[] toneSlots =
+        [
+            (GuitarToneKind.Acoustic, "木吉他", [48, 52, 55, 62, 67], false),          // Lush Cadd9 on Martin
+            (GuitarToneKind.ClassicalNylon, "古典尼龙", [45, 52, 57, 60, 64], true),  // Warm Am arpeggio
+            (GuitarToneKind.ElectricClean, "电吉他清音", [48, 55, 59, 64, 67], false), // Glassy Fender Cmaj7
+            (GuitarToneKind.ElectricOverdrive, "电吉他过载", [40, 47, 52, 56], false)  // Punchy E power chord
+        ];
+
+        var slotListBorder = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 4, 10, 4)
+        };
+        var slotListStack = new StackPanel();
+        var slotRefreshers = new List<Action>();
+
+        for (var si = 0; si < toneSlots.Length; si++)
+        {
+            var slot = toneSlots[si];
+            var rowBorder = new Border
+            {
+                BorderBrush = AppDialogs.DividerBrush,
+                BorderThickness = new Thickness(0, si == 0 ? 0 : 1, 0, 0),
+                Padding = new Thickness(0, 6, 0, 6)
+            };
+            var rowDock = new DockPanel();
+
+            var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var listenBtn = AppDialogs.CreateSecondaryButton(owner, "试听", minWidth: 52);
+            listenBtn.Padding = new Thickness(8, 3, 8, 3);
+            listenBtn.FontSize = 11;
+            listenBtn.Margin = new Thickness(0, 0, 6, 0);
+
+            var loadBtn = AppDialogs.CreateAccentOutlineButton(owner, "替换 .sf2", minWidth: 74);
+            loadBtn.Padding = new Thickness(9, 3, 9, 3);
+            loadBtn.FontSize = 11;
+            loadBtn.Margin = new Thickness(0, 0, 6, 0);
+
+            var clearBtn = AppDialogs.CreateSecondaryButton(owner, "恢复默认", minWidth: 66);
+            clearBtn.Padding = new Thickness(8, 3, 8, 3);
+            clearBtn.FontSize = 11;
+
+            actionsPanel.Children.Add(listenBtn);
+            actionsPanel.Children.Add(loadBtn);
+            actionsPanel.Children.Add(clearBtn);
+            DockPanel.SetDock(actionsPanel, Dock.Right);
+            rowDock.Children.Add(actionsPanel);
+
+            var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = slot.Name,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.TitleBrush,
+                Width = 68,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var srcText = new TextBlock
+            {
+                FontSize = 11.2,
+                Foreground = AppDialogs.BodyBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            titleRow.Children.Add(srcText);
+            infoStack.Children.Add(titleRow);
+            rowDock.Children.Add(infoStack);
+
+            void UpdateSlotRow()
+            {
+                var customSlotPath = store.GetCustomSoundFontPath(slot.Tone);
+                var hasSlotOverride = !string.IsNullOrWhiteSpace(customSlotPath);
+                srcText.Text = SoundFontGuitarEngine.GetToneSourceSummary(slot.Tone);
+                srcText.Foreground = hasSlotOverride ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush;
+                srcText.ToolTip = hasSlotOverride ? customSlotPath : srcText.Text;
+                clearBtn.IsEnabled = hasSlotOverride || !string.IsNullOrWhiteSpace(store.CustomSoundFontPath);
+            }
+            slotRefreshers.Add(UpdateSlotRow);
+
+            listenBtn.Click += (_, _) =>
+            {
+                previewAudio.Tone = slot.Tone;
+                previewAudio.PlayChord(slot.PreviewChord, arpeggio: slot.Arpeggio);
+            };
+            loadBtn.Click += (_, _) =>
+            {
+                var dlg = new OpenFileDialog
+                {
+                    Title = $"为「{slot.Name}」选择 SoundFont 2 (.sf2) 音色文件",
+                    Filter = "SoundFont 2 音色库 (*.sf2)|*.sf2|所有文件 (*.*)|*.*",
+                    CheckFileExists = true
+                };
+                if (dlg.ShowDialog(window) != true) return;
+                store.SetCustomSoundFontPath(slot.Tone, dlg.FileName);
+                RefreshSoundFontUi();
+                previewAudio.Tone = slot.Tone;
+                previewAudio.PlayChord(slot.PreviewChord, arpeggio: slot.Arpeggio);
+            };
+            clearBtn.Click += (_, _) =>
+            {
+                store.SetCustomSoundFontPath(slot.Tone, "");
+                if (!string.IsNullOrWhiteSpace(store.CustomSoundFontPath))
+                    store.SetCustomSoundFontPath("");
+                RefreshSoundFontUi();
+                previewAudio.Tone = slot.Tone;
+                previewAudio.PlayChord(slot.PreviewChord, arpeggio: slot.Arpeggio);
+            };
+
+            rowBorder.Child = rowDock;
+            slotListStack.Children.Add(rowBorder);
+        }
+        slotListBorder.Child = slotListStack;
+        sfStack.Children.Add(slotListBorder);
 
         sfSection.Child = sfStack;
-        Grid.SetRow(sfSection, 1);
-        root.Children.Add(sfSection);
+        contentStack.Children.Add(sfSection);
 
         void RefreshSoundFontUi()
         {
-            var customPath = store.CustomSoundFontPath;
-            var hasCustom = !string.IsNullOrWhiteSpace(customPath);
-            sfStatusText.Text = hasCustom
-                ? $"当前音源：{SoundFontGuitarEngine.GetActiveEngineStatusText()}（{customPath}）"
-                : $"当前音源：{SoundFontGuitarEngine.GetActiveEngineStatusText()} · 涵盖木吉他 / 古典尼龙 / 电吉他清音 / 电吉他过载";
-            resetSfBtn.IsEnabled = hasCustom;
+            sfStatusText.Text = $"引擎状态：{SoundFontGuitarEngine.GetActiveEngineStatusText()}（可分别为每把琴单独挂载 Martin / Fender 等第三方 .sf2）";
+            foreach (var r in slotRefreshers) r();
         }
         RefreshSoundFontUi();
-
-        var previewAudio = new GuitarAudioService();
-        window.Closed += (_, _) => previewAudio.Dispose();
-        chooseSfBtn.Click += (_, _) =>
-        {
-            var dlg = new OpenFileDialog
-            {
-                Title = "选择 SoundFont 2 (.sf2) 音色库文件",
-                Filter = "SoundFont 2 音色库 (*.sf2)|*.sf2|所有文件 (*.*)|*.*",
-                CheckFileExists = true
-            };
-            if (dlg.ShowDialog(window) != true) return;
-            store.SetCustomSoundFontPath(dlg.FileName);
-            RefreshSoundFontUi();
-            previewAudio.Tone = GuitarAudioService.DefaultTone;
-            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
-        };
-        resetSfBtn.Click += (_, _) =>
-        {
-            store.SetCustomSoundFontPath("");
-            RefreshSoundFontUi();
-            previewAudio.Tone = GuitarAudioService.DefaultTone;
-            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
-        };
-        previewSfBtn.Click += (_, _) =>
-        {
-            previewAudio.Tone = GuitarAudioService.DefaultTone;
-            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
-        };
 
         // ─── Section 2: Full Library Backup & Rolling Snapshots ──────────────────────
         var backupSection = new Border
@@ -293,8 +394,8 @@ internal static class SettingsDialog
         backupGrid.Children.Add(backupsList);
 
         backupSection.Child = backupGrid;
-        Grid.SetRow(backupSection, 2);
-        root.Children.Add(backupSection);
+        backupSection.MinHeight = 200;
+        contentStack.Children.Add(backupSection);
 
         // ─── Footer ──────────────────────────────────────────────────────────────────
         var footer = new DockPanel { LastChildFill = false };
@@ -315,7 +416,7 @@ internal static class SettingsDialog
         DockPanel.SetDock(closeBtn, Dock.Right);
         footer.Children.Add(closeBtn);
 
-        Grid.SetRow(footer, 3);
+        Grid.SetRow(footer, 1);
         root.Children.Add(footer);
 
         // ─── Helpers ─────────────────────────────────────────────────────────────────

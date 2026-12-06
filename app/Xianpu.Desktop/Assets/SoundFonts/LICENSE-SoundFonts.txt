@@ -1,0 +1,18 @@
+StringNote (弦笺) Bundled Studio Guitar SoundFonts — Open License Notices
+=========================================================================
+
+1. guitar_acoustic.sf2 (Martin 6-String Steel Acoustic Guitar, 91 samples @ 48 kHz)
+   Source: surikov/webaudiofontdata ("sf2/Acoustic Guitar.sf2")
+   Repository: https://github.com/surikov/webaudiofontdata
+   License: MIT License
+
+2. guitar_electric_clean.sf2 (Fender Electric Guitar Clean, 44.1 kHz; also drives Tube Overdrive DSP)
+   Source: FreePats Project — Electric Guitar FSBS Clean (bridge small, 2026-08-07)
+   Repository: https://github.com/freepats/electric-guitar-FSBS-clean
+   License: Creative Commons CC0 1.0 Universal (Public Domain Dedication)
+   https://creativecommons.org/publicdomain/zero/1.0/
+
+3. guitar_nylon.sf2 (Classical Nylon Guitar, 44.1 kHz)
+   Source: MuseScore General v0.2 SoundFont (GM Program 24)
+   Authors: Frank Wen, Michael Cowgill, S. Christian Collins
+   License: MIT License (see LICENSE-MuseScore_General.txt)

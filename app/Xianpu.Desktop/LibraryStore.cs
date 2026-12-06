@@ -11,6 +11,11 @@ public sealed class AppSettings
     public string CustomDataDirectory { get; set; } = "";
     public int MaxRollingBackups { get; set; } = 5;
     public string CustomSoundFontPath { get; set; } = "";
+    public string CustomAcousticSoundFontPath { get; set; } = "";
+    public string CustomNylonSoundFontPath { get; set; } = "";
+    public string CustomElectricCleanSoundFontPath { get; set; } = "";
+    public string CustomElectricOverdriveSoundFontPath { get; set; } = "";
+    public bool EnableGuitarToneShaping { get; set; } = true;
 }
 
 public sealed record LibraryBackupInfo(
@@ -50,8 +55,18 @@ public sealed class LibraryStore
             : Path.GetFullPath(overrideDataDirectory.Trim());
         _settings = LoadSettings();
         if (_overrideDataDirectory is null)
-            SoundFontGuitarEngine.CustomSoundFontPath = _settings.CustomSoundFontPath;
+            ApplySoundFontSettingsToEngine();
         MediaAssets = new MediaAssetStore(() => DataDirectory, () => LibraryPath);
+    }
+
+    private void ApplySoundFontSettingsToEngine()
+    {
+        SoundFontGuitarEngine.CustomSoundFontPath = _settings.CustomSoundFontPath;
+        SoundFontGuitarEngine.SetCustomSoundFontPath(GuitarToneKind.Acoustic, _settings.CustomAcousticSoundFontPath);
+        SoundFontGuitarEngine.SetCustomSoundFontPath(GuitarToneKind.ClassicalNylon, _settings.CustomNylonSoundFontPath);
+        SoundFontGuitarEngine.SetCustomSoundFontPath(GuitarToneKind.ElectricClean, _settings.CustomElectricCleanSoundFontPath);
+        SoundFontGuitarEngine.SetCustomSoundFontPath(GuitarToneKind.ElectricOverdrive, _settings.CustomElectricOverdriveSoundFontPath);
+        SoundFontGuitarEngine.EnableToneShaping = _settings.EnableGuitarToneShaping;
     }
 
     public MediaAssetStore MediaAssets { get; }
@@ -73,6 +88,16 @@ public sealed class LibraryStore
 
     public string CustomSoundFontPath => _settings.CustomSoundFontPath ?? "";
 
+    public bool EnableGuitarToneShaping => _settings.EnableGuitarToneShaping;
+
+    public string GetCustomSoundFontPath(GuitarToneKind tone) => tone switch
+    {
+        GuitarToneKind.ClassicalNylon => _settings.CustomNylonSoundFontPath ?? "",
+        GuitarToneKind.ElectricClean => _settings.CustomElectricCleanSoundFontPath ?? "",
+        GuitarToneKind.ElectricOverdrive => _settings.CustomElectricOverdriveSoundFontPath ?? "",
+        _ => _settings.CustomAcousticSoundFontPath ?? ""
+    };
+
     public void SetCustomSoundFontPath(string? sf2Path)
     {
         var normalized = string.IsNullOrWhiteSpace(sf2Path) ? "" : Path.GetFullPath(sf2Path.Trim());
@@ -80,6 +105,49 @@ public sealed class LibraryStore
         SaveSettings(_settings);
         SoundFontGuitarEngine.CustomSoundFontPath = normalized;
         SoundFontGuitarEngine.ClearCache();
+    }
+
+    public void SetCustomSoundFontPath(GuitarToneKind tone, string? sf2Path)
+    {
+        var normalized = string.IsNullOrWhiteSpace(sf2Path) ? "" : Path.GetFullPath(sf2Path.Trim());
+        switch (tone)
+        {
+            case GuitarToneKind.ClassicalNylon:
+                _settings.CustomNylonSoundFontPath = normalized;
+                break;
+            case GuitarToneKind.ElectricClean:
+                _settings.CustomElectricCleanSoundFontPath = normalized;
+                break;
+            case GuitarToneKind.ElectricOverdrive:
+                _settings.CustomElectricOverdriveSoundFontPath = normalized;
+                break;
+            default:
+                _settings.CustomAcousticSoundFontPath = normalized;
+                break;
+        }
+        SaveSettings(_settings);
+        SoundFontGuitarEngine.SetCustomSoundFontPath(tone, normalized);
+        SoundFontGuitarEngine.ClearCache();
+    }
+
+    public void ResetAllCustomSoundFonts()
+    {
+        _settings.CustomSoundFontPath = "";
+        _settings.CustomAcousticSoundFontPath = "";
+        _settings.CustomNylonSoundFontPath = "";
+        _settings.CustomElectricCleanSoundFontPath = "";
+        _settings.CustomElectricOverdriveSoundFontPath = "";
+        SaveSettings(_settings);
+        SoundFontGuitarEngine.CustomSoundFontPath = null;
+        SoundFontGuitarEngine.ClearPerToneCustomSoundFonts();
+        SoundFontGuitarEngine.ClearCache();
+    }
+
+    public void SetEnableGuitarToneShaping(bool enabled)
+    {
+        _settings.EnableGuitarToneShaping = enabled;
+        SaveSettings(_settings);
+        SoundFontGuitarEngine.EnableToneShaping = enabled;
     }
 
     public string DataDirectory

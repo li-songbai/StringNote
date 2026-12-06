@@ -22,11 +22,11 @@ namespace Xianpu.Desktop;
 /// </summary>
 public sealed class ScaleDrillStageView : UserControl, IDisposable
 {
-    private static readonly Brush SoftSurface = Freeze(new SolidColorBrush(Color.FromRgb(246, 248, 246)));
-    private static readonly Brush CardBorder = Freeze(new SolidColorBrush(Color.FromRgb(220, 228, 223)));
-    private static readonly Brush SegTrackBg = Freeze(new SolidColorBrush(Color.FromRgb(236, 240, 238)));
-    private static readonly Brush WarmPaperBg = Freeze(new SolidColorBrush(Color.FromRgb(253, 251, 246)));
-    private static readonly Brush WarmPaperBorder = Freeze(new SolidColorBrush(Color.FromRgb(232, 226, 211)));
+    private static readonly Brush SoftSurface = Freeze(new SolidColorBrush(Color.FromRgb(250, 250, 250)));
+    private static readonly Brush CardBorder = Freeze(new SolidColorBrush(Color.FromRgb(228, 228, 231)));
+    private static readonly Brush SegTrackBg = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245)));
+    private static readonly Brush WarmPaperBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+    private static readonly Brush WarmPaperBorder = Freeze(new SolidColorBrush(Color.FromRgb(239, 239, 241)));
 
     private sealed record WorkoutStation(string PresetId, int DurationSeconds);
     private sealed record WorkoutPlan(string Id, string Name, WorkoutStation[] Stations);

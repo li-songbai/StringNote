@@ -98,7 +98,7 @@ public sealed class FretboardCanvas : FrameworkElement
     private static readonly Brush NutLightBrush = Freeze(new LinearGradientBrush(Color.FromRgb(74, 85, 104), Color.FromRgb(45, 55, 72), 0));
     private static readonly Brush NutDarkBrush = Freeze(new LinearGradientBrush(Color.FromRgb(248, 241, 224), Color.FromRgb(220, 208, 184), 0));
     private static readonly Pen NutBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(90, 15, 23, 42))), 0.9));
-    private static readonly Brush KeyFretPillBrush = Freeze(new SolidColorBrush(Color.FromRgb(234, 243, 237)));
+    private static readonly Brush KeyFretPillBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245)));
     private static readonly Brush ReverseMuteFill = Freeze(new SolidColorBrush(Color.FromRgb(254, 226, 226)));
     private static readonly Brush ReverseOpenFill = Freeze(new SolidColorBrush(Color.FromRgb(220, 252, 231)));
     private static readonly Brush OpenBadgeDefaultFill = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249)));
@@ -132,9 +132,9 @@ public sealed class FretboardCanvas : FrameworkElement
     private static readonly Pen TeachFretSpotlightPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(165, 47, 107, 72))), 1.7) { DashStyle = DashStyles.Dash });
     private static readonly Brush TeachPulseFill = Freeze(new SolidColorBrush(Color.FromArgb(52, 245, 158, 11)));
     private static readonly Pen TeachPulseOuterPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(217, 119, 6))), 2.4));
-    private static readonly Brush TeachBannerBg = Freeze(new SolidColorBrush(Color.FromArgb(236, 234, 243, 237)));
-    private static readonly Pen TeachBannerBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(148, 191, 164))), 1.0));
-    private static readonly Brush TeachCapoRelBrush = Freeze(new SolidColorBrush(Color.FromRgb(36, 85, 56)));
+    private static readonly Brush TeachBannerBg = Freeze(new SolidColorBrush(Color.FromArgb(244, 238, 246, 241)));
+    private static readonly Pen TeachBannerBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(205, 227, 213))), 1.0));
+    private static readonly Brush TeachCapoRelBrush = Freeze(new SolidColorBrush(Color.FromRgb(35, 107, 70)));
     private static readonly Brush TeachOffScaleNoteFill = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
 
     private static readonly Pen[] StringShadowPens = Enumerable.Range(0, 6)
@@ -1362,9 +1362,10 @@ public sealed class FretboardCanvas : FrameworkElement
         // Visual Legend Banner Pill above the neck (auto-avoids colliding with CAGED/3NPS/Capo pills)
         if (!string.IsNullOrWhiteSpace(overlay.BannerHint))
         {
-            var bannerFt = CreateText(overlay.BannerHint, 10.2, LabelTypeface, AppDialogs.AccentHoverBrush);
-            var bw = bannerFt.Width + 16;
-            var bh = 20.0;
+            var cleanHint = StripLeadingBannerEmoji(overlay.BannerHint);
+            var bannerFt = CreateText(cleanHint, 10.2, LabelTypeface, AppDialogs.AccentHoverBrush);
+            var bw = bannerFt.Width + 28;
+            var bh = 21.0;
             var leftCandidate = new Rect(_boardLeft, _boardTop - 28, bw, bh);
             var rightCandidate = new Rect(Math.Max(_boardLeft, _fretX[TotalFrets] - bw), _boardTop - 28, bw, bh);
 
@@ -1387,10 +1388,37 @@ public sealed class FretboardCanvas : FrameworkElement
 
             if (chosen is { } rect)
             {
-                dc.DrawRoundedRectangle(TeachBannerBg, TeachBannerBorderPen, rect, 10, 10);
-                dc.DrawText(bannerFt, new Point(rect.Left + 8, rect.Top + (bh - bannerFt.Height) / 2.0));
+                dc.DrawRoundedRectangle(TeachBannerBg, TeachBannerBorderPen, rect, 10.5, 10.5);
+                // Crisp 6px Pine indicator dot instead of clipart emoji
+                dc.DrawEllipse(AppDialogs.AccentBrush, null, new Point(rect.Left + 10.5, rect.Top + bh / 2.0), 3.0, 3.0);
+                dc.DrawText(bannerFt, new Point(rect.Left + 19, rect.Top + (bh - bannerFt.Height) / 2.0));
             }
         }
+    }
+
+    private static string StripLeadingBannerEmoji(string text)
+    {
+        var trimmed = text.TrimStart();
+        var i = 0;
+        while (i < trimmed.Length)
+        {
+            if (char.IsSurrogatePair(trimmed, i))
+            {
+                i += 2;
+                while (i < trimmed.Length && trimmed[i] is '\uFE0F' or '\u200D' or ' ')
+                    i++;
+                continue;
+            }
+            if (trimmed[i] is >= '\u2300' and <= '\u27BF' or '\uFE0F')
+            {
+                i++;
+                while (i < trimmed.Length && trimmed[i] is '\uFE0F' or ' ')
+                    i++;
+                continue;
+            }
+            break;
+        }
+        return trimmed[i..].TrimStart();
     }
 
     private void DrawCagedBoxOutline(DrawingContext dc, CagedBoxInstance box, bool isSingleFocused)

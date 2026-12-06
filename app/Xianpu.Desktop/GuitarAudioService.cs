@@ -314,6 +314,186 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
+    /// <summary>
+    /// Renders and plays one complete bar of a rhythmic guitar accompaniment pattern (strumming, fingerstyle,
+    /// palm-mute chugs, percussive slaps, Bossa/R&amp;B syncopation) as a single jitter-free stereo WAV buffer,
+    /// preserving true Let Ring sustain across beats and seamless Martin/Fender tone shaping.
+    /// </summary>
+    public void PlayGrooveBar(
+        GroovePatternPreset preset,
+        string chordSymbol,
+        int beats,
+        GuitarTuning tuning,
+        int capo,
+        int bpm,
+        GuitarToneKind? tone = null)
+    {
+        if (_disposed || IsMuted || string.IsNullOrWhiteSpace(chordSymbol)) return;
+        var wav = SynthesizeGrooveBarWav(preset, chordSymbol, beats, tuning, capo, bpm, Volume, tone ?? Tone);
+        if (wav.Length > 44)
+            PlayWavBytes(wav);
+    }
+
+    public static byte[] SynthesizeGrooveBarWav(
+        GroovePatternPreset preset,
+        string chordSymbol,
+        int beats,
+        GuitarTuning tuning,
+        int capo,
+        int bpm,
+        double masterVolume = 0.78,
+        GuitarToneKind tone = GuitarToneKind.Acoustic)
+    {
+        var clampedBpm = Math.Clamp(bpm, 45, 200);
+        var clampedBeats = Math.Clamp(beats, 1, 8);
+        var colsPerBeat = preset.ColumnsPerBar >= 16 ? 4.0 : 2.0;
+        var colMs = 60000.0 / clampedBpm / colsPerBeat;
+        var activeCols = Math.Max(1, Math.Min(preset.ColumnsPerBar, (int)Math.Round(clampedBeats * colsPerBeat)));
+        var barMs = (int)Math.Round(clampedBeats * (60000.0 / clampedBpm));
+        var totalMs = Math.Clamp(barMs + 180, 260, 8200);
+
+        var sec = GroovePatternCatalog.GenerateTabSection(
+            preset,
+            [new ProgressionStep(chordSymbol, "", clampedBeats)],
+            tuning,
+            capo,
+            TabSectionKind.Intro);
+        if (sec.Bars.Count == 0)
+            return [];
+
+        var bar = sec.Bars[0];
+        var sfEvents = new List<SoundFontNoteEvent>(48);
+        var slapOffsetsMs = new List<int>();
+
+        // Pre-resolve full chord voicing (StringIdx 0=6E..5=1e, Midi) for arrow-only strum columns (Down / Up)
+        var chordPitched = new List<(int StringIdx, int Midi)>(6);
+        var normChord = ChordCatalog.NormalizeChordName(chordSymbol);
+        var chordShape = string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase)
+            ? ChordCatalog.ByName(normChord)
+            : ChordVoicingEngine.DeriveCandidatesForTuning(normChord, tuning, capo: 0, maxResults: 1).FirstOrDefault()
+              ?? ChordCatalog.ByName(normChord);
+        if (chordShape is not null)
+        {
+            for (var fbStr = 0; fbStr < Math.Min(6, chordShape.Frets.Length); fbStr++)
+            {
+                if (chordShape.Frets[fbStr] is { } fVal && fVal >= 0)
+                {
+                    var midi = tuning.OpenMidi[fbStr] + Math.Clamp(capo, 0, 12) + fVal;
+                    if (midi is >= 24 and <= 108)
+                        chordPitched.Add((fbStr, midi));
+                }
+            }
+        }
+
+        // Collect all active columns sorted chronologically so strums cleanly damp/replace previous strum on next stroke
+        var activeColList = bar.Notes.Select(n => n.Column)
+            .Concat(bar.ColumnMetas.Select(m => m.Column))
+            .Where(c => c >= 0 && c < activeCols)
+            .Distinct()
+            .OrderBy(c => c)
+            .ToList();
+
+        for (var ci = 0; ci < activeColList.Count; ci++)
+        {
+            var col = activeColList[ci];
+            var meta = bar.ColumnMetas.FirstOrDefault(m => m.Column == col);
+            if (meta?.IsRest == true) continue;
+
+            var colOffsetMs = (int)Math.Round(col * colMs);
+            var nextColOffsetMs = ci + 1 < activeColList.Count
+                ? (int)Math.Round(activeColList[ci + 1] * colMs)
+                : barMs;
+            var gapToNextMs = Math.Max(90, nextColOffsetMs - colOffsetMs);
+
+            var strum = meta?.Strum ?? TabStrumKind.None;
+            var colNotes = bar.Notes.Where(n => n.Column == col).ToList();
+            var hasSlap = strum is TabStrumKind.Slap or TabStrumKind.Mute ||
+                          colNotes.Any(n => string.Equals(n.Fret.Trim(), "X", StringComparison.OrdinalIgnoreCase));
+            if (hasSlap)
+                slapOffsetsMs.Add(colOffsetMs);
+
+            var pitched = new List<(int StringIdx, int Midi)>(colNotes.Count);
+            foreach (var n in colNotes)
+            {
+                if (int.TryParse(n.Fret.Trim(), out var fret) && fret >= 0)
+                {
+                    var fbStr = Math.Clamp(5 - n.StringIndex, 0, 5); // 0=6E .. 5=1e
+                    var midi = tuning.OpenMidi[fbStr] + Math.Clamp(capo, 0, 12) + fret;
+                    if (midi is >= 24 and <= 108)
+                        pitched.Add((fbStr, midi));
+                }
+            }
+
+            // Arrow-only strumming columns (Down / Up / Arpeggio) draw from the resolved chord shape
+            if (pitched.Count == 0 && chordPitched.Count > 0 &&
+                strum is TabStrumKind.Down or TabStrumKind.Up or TabStrumKind.Arpeggio)
+            {
+                if (strum == TabStrumKind.Up && chordPitched.Count > 4)
+                    pitched.AddRange(chordPitched.Skip(chordPitched.Count - 4)); // Treble-focused natural upstroke
+                else
+                    pitched.AddRange(chordPitched);
+            }
+
+            if (pitched.Count == 0) continue;
+
+            var isUp = strum == TabStrumKind.Up;
+            var isStrum = strum is TabStrumKind.Down or TabStrumKind.Up or TabStrumKind.Arpeggio;
+            var isPalmMute = meta?.PalmMute == true;
+            var isLetRing = meta?.LetRing == true;
+            var isAccent = meta?.Accent == true;
+
+            // Downstroke/Arpeggio rakes low->high; Upstroke rakes high->low!
+            pitched.Sort((a, b) => isUp ? b.StringIdx.CompareTo(a.StringIdx) : a.StringIdx.CompareTo(b.StringIdx));
+
+            var staggerMs = strum switch
+            {
+                TabStrumKind.Arpeggio => 26,
+                TabStrumKind.Down => 11,
+                TabStrumKind.Up => 9,
+                _ => pitched.Count > 1 ? 5 : 0
+            };
+
+            var baseVel = isPalmMute
+                ? (isAccent ? 104 : 88)
+                : isUp
+                    ? (isAccent ? 100 : 86)
+                    : (isAccent ? 114 : 96);
+
+            // Compute natural musical sustain duration per note
+            var noteDurMs = isPalmMute
+                ? Math.Clamp((int)(colMs * 0.58), 95, 160)
+                : (isLetRing || !isStrum)
+                    ? Math.Clamp(barMs - colOffsetMs + 110, 220, 2100)
+                    : Math.Clamp(gapToNextMs + 55, 130, 1500);
+
+            for (var i = 0; i < pitched.Count; i++)
+            {
+                var off = colOffsetMs + i * staggerMs;
+                if (off >= totalMs - 40) break;
+                var dur = Math.Min(noteDurMs, Math.Max(80, totalMs - off - 25));
+                // Subtle natural humanization across strings in a strum
+                var vel = Math.Clamp(baseVel - (isStrum && i > 0 ? i * 2 : 0), 56, 118);
+                sfEvents.Add(new SoundFontNoteEvent(pitched[i].Midi, off, dur, Velocity: vel));
+            }
+        }
+
+        if (sfEvents.Count > 0 && SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalMs, out var sfL, out var sfR))
+        {
+            foreach (var slapMs in slapOffsetsMs)
+            {
+                var offSamples = (int)(SampleRate * slapMs / 1000.0);
+                MixPercussiveSlapStereo(sfL, sfR, offSamples, gainScale: 0.92);
+            }
+            return NormalizeAndEncodeStereoWav(sfL, sfR, masterVolume);
+        }
+
+        // Fallback to built-in Karplus-Strong mixer if no SoundFont is present
+        var fallbackEvents = sfEvents.Select(e => (e.Midi, e.OffsetMs, e.DurationMs)).ToList();
+        return fallbackEvents.Count > 0
+            ? SynthesizeMixedNotes(fallbackEvents, masterVolume, tone)
+            : [];
+    }
+
     public static byte[] SynthesizeTabStepWav(
         TabPlaybackStep step,
         int durationMs = 480,
@@ -832,10 +1012,11 @@ public sealed class GuitarAudioService : IDisposable
         }
     }
 
-    private static void MixPercussiveSlapStereo(double[] left, double[] right)
+    private static void MixPercussiveSlapStereo(double[] left, double[] right, int offsetSamples = 0, double gainScale = 1.0)
     {
-        var slapSamples = Math.Min(left.Length, (int)(SampleRate * 0.055));
-        var rng = new Random(1741);
+        if (offsetSamples < 0 || offsetSamples >= left.Length) return;
+        var slapSamples = Math.Min(left.Length - offsetSamples, (int)(SampleRate * 0.055));
+        var rng = new Random(1741 + offsetSamples);
         var lp = 0.0;
         for (var i = 0; i < slapSamples; i++)
         {
@@ -844,9 +1025,9 @@ public sealed class GuitarAudioService : IDisposable
             lp = lp * 0.62 + noise * 0.38;
             var bodyThump = Math.Sin(2.0 * Math.PI * 138.0 * t) * Math.Exp(-t * 95.0) * 0.36;
             var wireSnap = lp * Math.Exp(-t * 170.0) * 0.48;
-            var s = bodyThump + wireSnap;
-            left[i] += s;
-            right[i] += s;
+            var s = (bodyThump + wireSnap) * gainScale;
+            left[offsetSamples + i] += s;
+            right[offsetSamples + i] += s;
         }
     }
 

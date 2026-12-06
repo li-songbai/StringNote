@@ -332,10 +332,17 @@ public partial class MainWindow
     {
         if (btn is null) return;
         btn.Background = active ? Brushes.White : Brushes.Transparent;
-        btn.Foreground = active
-            ? (useAccent ? AppDialogs.AccentHoverBrush : AppDialogs.TitleBrush)
-            : AppDialogs.MutedBrush;
+        btn.Foreground = active ? AppDialogs.TitleBrush : AppDialogs.MutedBrush;
         btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        btn.Effect = active
+            ? new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 6,
+                ShadowDepth = 1,
+                Opacity = 0.08,
+                Color = Color.FromRgb(24, 24, 27)
+            }
+            : null;
     }
 
     private bool _syncingScoreTone;

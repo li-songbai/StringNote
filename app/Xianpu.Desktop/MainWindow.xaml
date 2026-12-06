@@ -6,7 +6,7 @@
         MinHeight="500" MinWidth="740" WindowStartupLocation="CenterScreen"
         WindowStyle="None" ResizeMode="CanResize"
         AllowDrop="True" PreviewDragOver="Window_PreviewDragOver" Drop="Window_Drop"
-        Background="#EEF1F4" FontFamily="Microsoft YaHei UI" Foreground="#1E293B">
+        Background="#F4F4F5" FontFamily="Microsoft YaHei UI" Foreground="#18181B">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="44"
                       CornerRadius="0"
@@ -19,14 +19,14 @@
         <Style x:Key="TopBarGhostButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Foreground" Value="#334155" />
+            <Setter Property="Foreground" Value="#3F3F46" />
             <Setter Property="Padding" Value="9,5" />
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#EEF2F6" />
-                    <Setter Property="BorderBrush" Value="#E2E8F0" />
-                    <Setter Property="Foreground" Value="#0F172A" />
+                    <Setter Property="Background" Value="#F4F4F5" />
+                    <Setter Property="BorderBrush" Value="Transparent" />
+                    <Setter Property="Foreground" Value="#18181B" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -34,15 +34,16 @@
         <Style x:Key="ChordChipButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="9,3" />
             <Setter Property="Margin" Value="0,1,4,1" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Background" Value="#F8FAF8" />
-            <Setter Property="Foreground" Value="#245538" />
-            <Setter Property="BorderBrush" Value="#DCE5DF" />
+            <Setter Property="Background" Value="#FAFAFA" />
+            <Setter Property="Foreground" Value="#18181B" />
+            <Setter Property="BorderBrush" Value="#E4E4E7" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#EAF3ED" />
-                    <Setter Property="BorderBrush" Value="#94BFA4" />
+                    <Setter Property="Background" Value="#EEF6F1" />
+                    <Setter Property="BorderBrush" Value="#C5E0CF" />
+                    <Setter Property="Foreground" Value="#1B5437" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -138,16 +139,16 @@
         </Style>
     </Window.Resources>
 
-    <Border x:Name="WindowOuterBorder" BorderBrush="#CBD5E1" BorderThickness="1" Background="#EEF1F4">
+    <Border x:Name="WindowOuterBorder" BorderBrush="#D4D4D8" BorderThickness="1" Background="#F4F4F5">
         <Grid x:Name="RootLayoutGrid">
             <Grid.RowDefinitions>
-                <RowDefinition Height="44" />
+                <RowDefinition Height="46" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Row 0: Unified Single-Row Studio Top Bar (44px, Draggable Caption + All Core Global Commands) -->
-            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="10,0">
+            <!-- Row 0: Unified Single-Row Modern Studio Top Bar (46px, Monochrome Vector Icons) -->
+            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#EFEFF1" BorderThickness="0,0,0,1" Padding="12,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -192,26 +193,58 @@
                                    Margin="6,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="180" />
                     </StackPanel>
 
-                    <!-- Center: 4 Musician-First Workbench Segmented Pill -->
-                    <Border Grid.Column="1" Background="#F1F5F9" CornerRadius="8" Padding="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    <!-- Center: 4 Musician-First Workbench Segmented Switcher (Monochrome Vector Icons) -->
+                    <Border Grid.Column="1" Background="#F4F4F5" CornerRadius="10" Padding="3" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Margin="6,0" WindowChrome.IsHitTestVisibleInChrome="True">
                         <StackPanel Orientation="Horizontal">
-                            <Button x:Name="EditModeButton" Content="✍ 写谱编曲" Padding="10,4" FontSize="11.5" FontWeight="SemiBold"
+                            <Button x:Name="EditModeButton" Padding="11,4.5" FontSize="11.8" FontWeight="SemiBold"
                                     WindowChrome.IsHitTestVisibleInChrome="True"
-                                    Background="#FFFFFF" BorderBrush="Transparent" Foreground="#1E293B"
-                                    Command="{Binding EnterEditModeCommand}" ToolTip="写谱编曲：制谱、AI 识谱、智能把位与导出（Ctrl+1）" />
-                            <Button x:Name="PracticeModeButton" Content="🎸 上琴练曲" Padding="10,4" FontSize="11.5"
+                                    Background="#FFFFFF" BorderBrush="Transparent" Foreground="#18181B"
+                                    Command="{Binding EnterEditModeCommand}" ToolTip="写谱编曲：制谱、AI 识谱、智能把位与导出（Ctrl+1）">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="M 11.5,2.5 L 13.5,4.5 L 5.2,12.8 L 2.5,13.5 L 3.2,10.8 Z M 9.8,4.2 L 11.8,6.2"
+                                          Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    <TextBlock Text="写谱编曲" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="PracticeModeButton" Padding="11,4.5" FontSize="11.8"
                                     WindowChrome.IsHitTestVisibleInChrome="True"
-                                    Background="Transparent" BorderBrush="Transparent" Foreground="#64748B"
-                                    Command="{Binding EnterPracticeModeCommand}" ToolTip="上琴练曲：专注大谱面、自动滚屏、节拍器与本曲原曲/伴奏 A–B 循环（Ctrl+2 / F5）" />
-                            <Button x:Name="DailyGymModeButton" Content="⚡ 每日练功" Padding="10,4" FontSize="11.5"
+                                    Background="Transparent" BorderBrush="Transparent" Foreground="#71717A"
+                                    Command="{Binding EnterPracticeModeCommand}" ToolTip="上琴练曲：专注大谱面、自动滚屏、节拍器与本曲原曲/伴奏 A–B 循环（Ctrl+2 / F5）">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="M 6,12.5 A 2,2 0 1 1 6,8.5 A 2,2 0 1 1 6,12.5 Z M 8,10.5 L 8,3.2 L 13.5,2.2 L 13.5,9.5 M 11.5,11.5 A 2,2 0 1 1 11.5,7.5 A 2,2 0 1 1 11.5,11.5 Z"
+                                          Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    <TextBlock Text="上琴练曲" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="DailyGymModeButton" Padding="11,4.5" FontSize="11.8"
                                     WindowChrome.IsHitTestVisibleInChrome="True"
-                                    Background="Transparent" BorderBrush="Transparent" Foreground="#64748B"
-                                    Command="{Binding EnterDailyGymModeCommand}" ToolTip="每日练功：39 套指板练功房 + 五阶练耳训练与每日打卡（Ctrl+3 / F7）" />
-                            <Button x:Name="TheoryModeButton" Content="🧭 扒谱与指板" Padding="10,4" FontSize="11.5"
+                                    Background="Transparent" BorderBrush="Transparent" Foreground="#71717A"
+                                    Command="{Binding EnterDailyGymModeCommand}" ToolTip="每日练功：39 套指板练功房 + 五阶练耳训练与每日打卡（Ctrl+3 / F7）">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="M 9,1.8 L 3.5,8.8 L 7.8,8.8 L 7,14.2 L 12.5,7.2 L 8.2,7.2 Z"
+                                          Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    <TextBlock Text="每日练功" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TheoryModeButton" Padding="11,4.5" FontSize="11.8"
                                     WindowChrome.IsHitTestVisibleInChrome="True"
-                                    Background="Transparent" BorderBrush="Transparent" Foreground="#64748B"
-                                    Command="{Binding EnterTranscribeModeCommand}" ToolTip="扒谱与指板：四阶 28 节乐理课、进行与 16 套伴奏律动、和弦解剖与点弦、真歌扒谱定调与收集本（Ctrl+4 / F6）" />
+                                    Background="Transparent" BorderBrush="Transparent" Foreground="#71717A"
+                                    Command="{Binding EnterTranscribeModeCommand}" ToolTip="扒谱与指板：四阶 28 节乐理课、进行与 16 套伴奏律动、和弦解剖与点弦、真歌扒谱定调与收集本（Ctrl+4 / F6）">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Data="M 8,1.8 A 6.2,6.2 0 1 1 7.99,1.8 Z M 10.6,5.4 L 9.2,9.2 L 5.4,10.6 L 6.8,6.8 Z"
+                                          Width="13" Height="13" Stretch="Uniform" Margin="0,0,6,0"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    <TextBlock Text="扒谱与指板" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Border>
 
@@ -235,18 +268,39 @@
                             <Border Width="1" Height="18" Background="#E2E8F0" Margin="0,0,4,0" />
                         </StackPanel>
 
-                        <Button x:Name="TunerButton" Content="🎚 调音" Style="{StaticResource TopBarGhostButton}"
+                        <Button x:Name="TunerButton" Style="{StaticResource TopBarGhostButton}"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
                                 Padding="8,4" FontSize="11.5" Margin="0,0,2,0" Click="OpenTuner_Click"
-                                ToolTip="打开零依赖多调弦实时麦克风调音器（支持 9 种调弦与十二平均律）" />
-                        <Button x:Name="SettingsButton" Content="⚙" Style="{StaticResource TopBarGhostButton}"
+                                ToolTip="打开零依赖多调弦实时麦克风调音器（支持 9 种调弦与十二平均律）">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 2.5,4.5 L 13.5,4.5 M 2.5,8 L 13.5,8 M 2.5,11.5 L 13.5,11.5 M 6,3 L 6,6 M 10.5,6.5 L 10.5,9.5 M 5,10 L 5,13"
+                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                <TextBlock Text="调音" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="SettingsButton" Style="{StaticResource TopBarGhostButton}"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
-                                Padding="7,4" FontSize="13.5" Margin="0,0,1,0" Click="Settings_Click"
-                                ToolTip="设置与曲库备份（自定义数据路径 / 自动快照 / 整库恢复）" />
-                        <Button x:Name="CheckUpdateButton" Content="↻" Style="{StaticResource TopBarGhostButton}"
+                                Padding="8,4" FontSize="11.5" Margin="0,0,1,0" Click="Settings_Click"
+                                ToolTip="设置、实录音色库与曲库备份">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 8,5.8 A 2.2,2.2 0 1 1 7.99,5.8 Z M 8,2 L 8,3.6 M 8,12.4 L 8,14 M 2,8 L 3.6,8 M 12.4,8 L 14,8 M 3.8,3.8 L 4.9,4.9 M 11.1,11.1 L 12.2,12.2 M 12.2,3.8 L 11.1,4.9 M 4.9,11.1 L 3.8,12.2"
+                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                <TextBlock Text="设置" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="CheckUpdateButton" Style="{StaticResource TopBarGhostButton}"
                                 WindowChrome.IsHitTestVisibleInChrome="True"
-                                Padding="7,4" FontSize="13" Margin="0,0,4,0" Click="CheckUpdate_Click"
-                                ToolTip="检查 GitHub 最新版本" />
+                                Padding="7,4" Margin="0,0,4,0" Click="CheckUpdate_Click"
+                                ToolTip="检查 GitHub 最新版本">
+                            <Path Data="M 13,8 A 5,5 0 1 1 11.5,4.4 M 12,2.2 L 12,5 L 9.2,5"
+                                  Width="13.5" Height="13.5" Stretch="Uniform"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Button>
 
                         <Button x:Name="MinimizeButton" Style="{StaticResource CaptionControlButton}" Click="MinimizeWindow_Click" ToolTip="最小化">
                             <Path Data="M 0,0 L 10,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" HorizontalAlignment="Center" />
@@ -261,16 +315,16 @@
                 </Grid>
             </Border>
 
-            <!-- Row 1: Two-Pane Studio Workspace (Light Notion-Style Sidebar + Airy Canvas Stage) -->
-            <Grid Grid.Row="1" Background="#EEF1F4">
+            <!-- Row 1: Two-Pane Studio Workspace (Flush Modern Zinc Sidebar + Airy Canvas Stage) -->
+            <Grid Grid.Row="1" Background="#F4F4F5">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="LibraryColumn" Width="236" MinWidth="170" MaxWidth="420" />
+                    <ColumnDefinition x:Name="LibraryColumn" Width="244" MinWidth="170" MaxWidth="420" />
                     <ColumnDefinition x:Name="SplitterColumn" Width="4" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Left Collapsible Local Song Library Drawer -->
-                <Border x:Name="LibraryDrawer" Grid.Column="0" Background="#F8F9FA" BorderBrush="#E2E8F0" BorderThickness="0,0,1,0">
+                <Border x:Name="LibraryDrawer" Grid.Column="0" Background="#FAFAFA" BorderBrush="#E4E4E7" BorderThickness="0,0,1,0">
                     <Grid Margin="10,10,10,8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -350,26 +404,28 @@
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="Padding" Value="8,7" />
-                                    <Setter Property="Margin" Value="0,0,0,4" />
-                                    <Setter Property="Background" Value="#FFFFFF" />
-                                    <Setter Property="BorderThickness" Value="1" />
-                                    <Setter Property="BorderBrush" Value="#E8EDF2" />
+                                    <Setter Property="Padding" Value="10,7" />
+                                    <Setter Property="Margin" Value="0,0,0,2" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
                                     <Setter Property="Cursor" Value="Hand" />
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="ItemCard" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                                                    <ContentPresenter />
-                                                </Border>
+                                                <Grid>
+                                                    <Border x:Name="ItemCard" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <Border x:Name="ActiveBar" Width="2.5" CornerRadius="1.5" Background="#236B46"
+                                                            HorizontalAlignment="Left" Margin="0,7,0,7" Visibility="Collapsed" />
+                                                </Grid>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ItemCard" Property="Background" Value="#F8FBF9" />
-                                                        <Setter TargetName="ItemCard" Property="BorderBrush" Value="#C5DCCD" />
+                                                        <Setter TargetName="ItemCard" Property="Background" Value="#F1F1F3" />
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
-                                                        <Setter TargetName="ItemCard" Property="Background" Value="#EAF3ED" />
-                                                        <Setter TargetName="ItemCard" Property="BorderBrush" Value="#2F6B48" />
+                                                        <Setter TargetName="ItemCard" Property="Background" Value="#EEF6F1" />
+                                                        <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -438,11 +494,11 @@
                     </Grid.RowDefinitions>
 
                     <!-- Floating Contextual Chord & Quick-Tool Bar (Auto-hidden in Practice Mode) -->
-                    <Border x:Name="FloatingChordBar" Grid.Row="0" Margin="16,10,16,2" Padding="12,7"
-                            Background="#FFFFFF" BorderBrush="#DCE3EB" BorderThickness="1" CornerRadius="10"
+                    <Border x:Name="FloatingChordBar" Grid.Row="0" Margin="16,10,16,2" Padding="14,8"
+                            Background="#FFFFFF" BorderBrush="#E4E4E7" BorderThickness="1" CornerRadius="10"
                             HorizontalAlignment="Stretch" MaxWidth="1120">
                         <Border.Effect>
-                            <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.06" Color="#0F172A" />
+                            <DropShadowEffect BlurRadius="10" ShadowDepth="1" Opacity="0.04" Color="#18181B" />
                         </Border.Effect>
                         <StackPanel>
                             <!-- Row 1: Chord Palette & Edit Modes -->
@@ -493,7 +549,14 @@
 
                                 <Border Width="1" Height="16" Background="#E2E8F0" Margin="4,1,10,1" />
 
-                                <Button x:Name="OptimizeVoicingsQuickButton" Content="✨ 顺畅把位" Padding="8,3" FontSize="11.5" Margin="0,1,6,1" Click="ResetChordVoicings_Click" ToolTip="一键用 Viterbi 算法联合优化全曲和弦指法把位（兼顾易按度与相邻换把衔接）" />
+                                <Button x:Name="OptimizeVoicingsQuickButton" Padding="8,3" FontSize="11.5" Margin="0,1,6,1" Click="ResetChordVoicings_Click" ToolTip="一键用 Viterbi 算法联合优化全曲和弦指法把位（兼顾易按度与相邻换把衔接）">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Data="M 8,1.8 L 9.4,6.6 L 14.2,8 L 9.4,9.4 L 8,14.2 L 6.6,9.4 L 1.8,8 L 6.6,6.6 Z"
+                                              Width="12" Height="12" Stretch="Uniform" Margin="0,0,5,0"
+                                              Stroke="#236B46" StrokeThickness="1.45" StrokeLineJoin="Round" />
+                                        <TextBlock Text="顺畅把位" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Button x:Name="ChordOpsMenuButton" Content="和弦 ▾" Padding="8,3" FontSize="11.5" Margin="0,1,6,1" Click="ChordOpsMenu_Click" ToolTip="复制/粘贴句和弦、智能顺畅编配全曲把位、删除或清空和弦" />
                                 <Button x:Name="TabSectionButton" Content="+ 六线谱" Style="{StaticResource AccentOutlineButton}"
                                         Padding="8,3" FontSize="11.5" Margin="0,1,0,1" Click="TabSectionMenu_Click"

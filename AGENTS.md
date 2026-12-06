@@ -19,7 +19,7 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth MIT 立体声实录吉他 .sf2 音源引擎 + 自定义 SoundFont 加载）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth 立体声实录吉他引擎：内置 Martin 6 弦钢弦 48kHz + FreePats CC0 Fender 电吉他 + 尼龙古典 + Martin/Fender 音箱箱体 DSP + 四音色独立自定义 .sf2 槽位）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
@@ -31,8 +31,8 @@ StringNote/
 │   ├── ChordVoicingPickerDialog.cs # 可视化把位指法卡片选择器（多把位六弦图预览、衔接位移提示、试听与全曲同名替换）
 │   ├── SongHarmonyAnalyzer.cs   # 全曲和声功能透视（顺阶/副属离调/同主音借用/经典套路识别）与零大横按最佳变调夹选调优化引擎
 │   ├── HarmonyAssistantDialog.cs # 谱头「★ 选调/和声」智能变调夹推荐与全曲和声透视弹窗
-│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎（拆分 MusicTheoryCatalog.Lessons.cs）：9 种调弦、20 种音阶、CAGED 五色拼图（含音阶自适应完整品界）/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、四阶 28 节双轨乐理与扒谱课（中英术语卡 + V1–V5 指板教学图层）
-│   ├── GuitarAudioService.cs    # 立体声实录吉他音频播放服务（优先调用 MeltySynth + 内置 MuseScore General MIT 四音色 .sf2：木吉他 / 古典吉他 / 电吉他清音 / 电吉他过载 + 14-bit 推弦揉弦，找不到 .sf2 时自动回退 Karplus-Strong 合成器）
+│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎（拆分 MusicTheoryCatalog.Lessons.cs）：9 种调弦、20 种音阶、CAGED 五色拼图（含音阶自适应完整品界）/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、临时首调单和弦离调编配引擎（2–5–1 / 副属 / 三全音代理 / 经过减七 / 后门进行）、四阶 28 节双轨乐理与扒谱课（中英术语卡 + V1–V5 指板教学图层）
+│   ├── GuitarAudioService.cs    # 立体声实录吉他音频播放服务（优先调用 MeltySynth + Martin 钢弦 / Fender 电吉他 / 古典尼龙 .sf2 + Martin D 桶/Fender 弹簧混响/电子管过载箱体 DSP + 14-bit 推弦揉弦 + 整小节伴奏型无缝渲染，找不到 .sf2 时自动回退 Karplus-Strong 合成器）
 │   ├── FretboardCanvas.cs       # 0–17 品全景 2D 矢量交互指板（枫木/玫瑰木、变调夹、CAGED 五色拼图框、双音胶囊、靶向音染色、跟练下一音预判轨迹箭头与重音光环）
 │   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：39 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
 │   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
@@ -56,7 +56,8 @@ StringNote/
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
 │   ├── TunerDialog.cs           # 零依赖多调弦实时麦克风调音器弹窗（9 种调弦/半音阶、YIN 指针表盘、点击弦钮听基准音与单弦锁定）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
-│   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（颜色、按钮、圆角、阴影）
+│   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（极简浅色工作室：纯白 / 锌灰 / 炭黑 / 克制松林绿 #236B46）
+│   ├── AppIcons.cs              # 统一 1.5px 单色矢量 Path 图标库（替代系统卡通 Emoji，自动继承父控件前景色）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务
 │   ├── UpdateService.cs         # 基于 GitHub Releases API 的自动检查更新与静默覆盖安装
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）

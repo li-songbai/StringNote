@@ -75,6 +75,14 @@ public sealed record ProgressionPreset(string Id, string Name, string Category, 
 
 public sealed record ProgressionSuggestion(string Label, string Reason, List<string> Chords);
 
+public sealed record ChordReharmSuggestion(
+    string Label,
+    string FormulaBadge,
+    string Reason,
+    int TargetIndex,
+    IReadOnlyList<ProgressionStep> ReplacementSteps,
+    IReadOnlyList<ProgressionStep> FullSteps);
+
 public enum TheoryLessonTier
 {
     Beginner = 0,     // 🌱 初级 (01-07)
@@ -795,6 +803,281 @@ public static partial class MusicTheoryCatalog
         };
         return list;
     }
+
+    /// <summary>
+    /// Picks the most musical default temporary tonic for reharmonizing <paramref name="targetIndex"/>:
+    /// prefers the following chord (wrapping around to bar 0 on the final turnaround bar) so players
+    /// immediately get secondary II–V–I / V7 / Tritone Sub options resolving into the next chord.
+    /// </summary>
+    public static (int TempTonicPitch, bool TempIsMinor, string TargetChordLabel) ResolveDefaultTemporaryKey(
+        IReadOnlyList<ProgressionStep> steps,
+        int targetIndex,
+        int songTonicPitch,
+        bool songIsMinor)
+    {
+        if (steps.Count == 0 || targetIndex < 0 || targetIndex >= steps.Count)
+            return (((songTonicPitch % 12) + 12) % 12, songIsMinor, "");
+
+        var curStep = steps[targetIndex];
+        ChordVoicingEngine.TryParseChord(curStep.ChordName, out var curParsed);
+
+        if (steps.Count >= 2)
+        {
+            var nextIdx = (targetIndex + 1) % steps.Count;
+            var nextStep = steps[nextIdx];
+            if (ChordVoicingEngine.TryParseChord(nextStep.ChordName, out var nextParsed) &&
+                (curParsed is null || nextParsed.RootPitch != curParsed.RootPitch))
+            {
+                var nextMinor = IsMinorQuality(nextParsed.CanonicalQuality);
+                return (nextParsed.RootPitch, nextMinor, nextStep.ChordName);
+            }
+        }
+
+        if (curParsed is not null)
+            return (curParsed.RootPitch, IsMinorQuality(curParsed.CanonicalQuality), curStep.ChordName);
+
+        return (((songTonicPitch % 12) + 12) % 12, songIsMinor, curStep.ChordName);
+    }
+
+    /// <summary>
+    /// Generates non-destructive single-chord reharmonization &amp; temporary-key (tonicization) options
+    /// for <paramref name="targetIndex"/> using <paramref name="tempTonicPitch"/> / <paramref name="tempIsMinor"/>
+    /// as the temporary home key (e.g. reharmonizing C before F as Gm7 -> C7 in temporary F major).
+    /// </summary>
+    public static List<ChordReharmSuggestion> SuggestChordReharmonizations(
+        IReadOnlyList<ProgressionStep> steps,
+        int targetIndex,
+        int songTonicPitch,
+        bool songIsMinor,
+        int tempTonicPitch,
+        bool tempIsMinor)
+    {
+        if (steps.Count == 0 || targetIndex < 0 || targetIndex >= steps.Count)
+            return [];
+
+        var cur = steps[targetIndex];
+        var beats = Math.Clamp(cur.Beats, 1, 8);
+        var halfA = Math.Max(1, (beats + 1) / 2);
+        var halfB = Math.Max(1, beats - halfA);
+
+        var tPc = ((tempTonicPitch % 12) + 12) % 12;
+        var preferFlatsTemp = PreferFlatsForTonic(tPc) || tPc is 5 or 10 or 3 or 8 or 1;
+        var tempRootName = NoteName(tPc, preferFlatsTemp);
+        var tempKeyTag = tempIsMinor ? $"{tempRootName}m" : tempRootName;
+
+        var iiPc = (tPc + 2) % 12;
+        var vPc = (tPc + 7) % 12;
+        var bIIPc = (tPc + 1) % 12;
+        var viiPc = (tPc + 11) % 12;
+        var ivPc = (tPc + 5) % 12;
+        var bVIIPc = (tPc + 10) % 12;
+
+        var iiName = NoteName(iiPc, preferFlatsTemp) + (tempIsMinor ? "m7b5" : "m7");
+        var v7Name = NoteName(vPc, preferFlatsTemp) + "7";
+        var bII7Name = NoteName(bIIPc, preferFlats: true) + "7";
+        var viiDim7Name = NoteName(viiPc, preferFlatsTemp) + "dim7";
+        var ivm7Name = NoteName(ivPc, preferFlats: true) + "m7";
+        var bVII7Name = NoteName(bVIIPc, preferFlats: true) + "7";
+
+        var songKeyName = NoteName(((songTonicPitch % 12) + 12) % 12, PreferFlatsForTonic(songTonicPitch)) + (songIsMinor ? "m" : "");
+        var curNormalized = ChordCatalog.NormalizeChordName(cur.ChordName);
+        ChordVoicingEngine.TryParseChord(curNormalized, out var curParsed);
+
+        var results = new List<ChordReharmSuggestion>();
+        var seenSignatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddOption(string label, string formula, string reason, List<ProgressionStep> replacement)
+        {
+            var sig = string.Join("|", replacement.Select(s => $"{s.ChordName}:{s.Beats}"));
+            if (!seenSignatures.Add(sig)) return;
+
+            var full = new List<ProgressionStep>(steps.Count - 1 + replacement.Count);
+            for (var i = 0; i < steps.Count; i++)
+            {
+                if (i == targetIndex) full.AddRange(replacement);
+                else full.Add(steps[i]);
+            }
+            results.Add(new ChordReharmSuggestion(label, formula, reason, targetIndex, replacement, full));
+        }
+
+        // 1. Classic Secondary II–V–I (Tonicization): e.g. C (4b) -> Gm7 (2b) -> C7 (2b) resolving into F
+        if (beats >= 2)
+        {
+            var iiRoman = tempIsMinor ? $"iiø7/{tempKeyTag}" : $"ii7/{tempKeyTag}";
+            var vRoman = $"V7/{tempKeyTag}";
+            AddOption(
+                tempIsMinor ? $"小调离调 2–5–1（向 {tempKeyTag} 解决）" : $"离调 2–5–1 拆拍（以 {tempKeyTag} 为临时首调）",
+                $"{iiRoman} → {vRoman} → {tempKeyTag}",
+                tempIsMinor
+                    ? $"把 {curNormalized} 拆成半减七 {iiName} + 属七 {v7Name}，强烈牵引并优雅落入小调目标 {tempKeyTag}。"
+                    : $"将 {tempKeyTag} 视作临时 1 级，把 {curNormalized} 拆成 {iiName} ({halfA}拍) → {v7Name} ({halfB}拍)，流行与爵士最经典的丝滑离调推进。",
+                [
+                    new ProgressionStep(iiName, iiRoman, halfA),
+                    new ProgressionStep(v7Name, vRoman, halfB)
+                ]);
+        }
+
+        // 2. Secondary Dominant Push: Current (2b) -> V7/Target (2b), or V7/Target full bar
+        if (beats >= 2 && !string.Equals(curNormalized, v7Name, StringComparison.OrdinalIgnoreCase))
+        {
+            AddOption(
+                $"副属属七推进（保留原和弦 + 牵引 {tempKeyTag}）",
+                $"{cur.Roman} → V7/{tempKeyTag}",
+                $"前半小节保留 {curNormalized} 稳定听感，后半小节挂入 {v7Name}（含导音与七音三全音张力），立刻拉出指向 {tempKeyTag} 的强烈推进感。",
+                [
+                    new ProgressionStep(curNormalized, cur.Roman, halfA),
+                    new ProgressionStep(v7Name, $"V7/{tempKeyTag}", halfB)
+                ]);
+        }
+
+        // 3. Jazz Tritone Substitution (ii7 -> bII7 -> I chromatic bass walkdown!)
+        if (beats >= 2)
+        {
+            var iiRoman = tempIsMinor ? $"iiø7/{tempKeyTag}" : $"ii7/{tempKeyTag}";
+            AddOption(
+                $"爵士三全音代理（半音低音滑落至 {tempKeyTag}）",
+                $"{iiRoman} → bII7/{tempKeyTag} → {tempKeyTag}",
+                $"用 {bII7Name} 替代 {v7Name}（两者共享核心三全音），低音形成 {NoteName(iiPc, preferFlatsTemp)} → {NoteName(bIIPc, true)} → {tempRootName} 的高级半音下行。",
+                [
+                    new ProgressionStep(iiName, iiRoman, halfA),
+                    new ProgressionStep(bII7Name, $"bII7/{tempKeyTag}", halfB)
+                ]);
+        }
+
+        // 4. Chromatic Passing Diminished 7th (Current -> vii°7/Target -> Target)
+        if (beats >= 2)
+        {
+            AddOption(
+                $"经过减七半音爬升（指向 {tempKeyTag}）",
+                $"{cur.Roman} → vii°7/{tempKeyTag} → {tempKeyTag}",
+                $"在后半小节插入半音低音减七和弦 {viiDim7Name}，低音贴着半音 {NoteName(viiPc, preferFlatsTemp)} → {tempRootName} 丝滑爬进目标和弦，常见于日系流行与港台金曲。",
+                [
+                    new ProgressionStep(curNormalized, cur.Roman, halfA),
+                    new ProgressionStep(viiDim7Name, $"vii°7/{tempKeyTag}", halfB)
+                ]);
+        }
+
+        // 5. Smooth Slash-Bass Inversion leading by 1-2 semitones into tempTonicPitch
+        if (curParsed is not null && !curParsed.HasSlashBass)
+        {
+            var thirdSemi = IsMinorQuality(curParsed.CanonicalQuality) ? 3 : 4;
+            var thirdPc = (curParsed.RootPitch + thirdSemi) % 12;
+            var fifthPc = (curParsed.RootPitch + 7) % 12;
+            var curDist = CircularDist(curParsed.RootPitch, tPc);
+            var thirdDist = CircularDist(thirdPc, tPc);
+            var fifthDist = CircularDist(fifthPc, tPc);
+
+            int? bestBass = null;
+            if (thirdDist is 1 or 2 && thirdDist < curDist) bestBass = thirdPc;
+            else if (fifthDist is 1 or 2 && fifthDist < curDist) bestBass = fifthPc;
+
+            if (bestBass is { } bassPc)
+            {
+                var bassName = NoteName(bassPc, preferFlatsTemp);
+                var slashName = $"{curNormalized}/{bassName}";
+                AddOption(
+                    $"斜杠转位低音衔接（{bassName} → {tempRootName}）",
+                    $"{cur.Roman} (转位) → {tempKeyTag}",
+                    $"不改变和声功能，仅把 {curNormalized} 的低音改由 {bassName} 担当，让贝斯线与目标 {tempRootName} 仅差 {CircularDist(bassPc, tPc)} 个半音。",
+                    [new ProgressionStep(slashName, cur.Roman, beats)]);
+            }
+        }
+
+        // 6. Backdoor II–V (iv7 -> bVII7 -> I) for Major temporary tonics (soulful R&B / Neo-Soul)
+        if (!tempIsMinor && beats >= 2)
+        {
+            AddOption(
+                $"后门进行 Backdoor（柔情 R&B 落回 {tempKeyTag}）",
+                $"iv7/{tempKeyTag} → bVII7/{tempKeyTag} → {tempKeyTag}",
+                $"从 {tempKeyTag} 同主音小调借用 {ivm7Name} → {bVII7Name} 温柔滑回 {tempKeyTag}，避开直白属七味，极具都会 R&B / 抒情电影感。",
+                [
+                    new ProgressionStep(ivm7Name, $"iv7/{tempKeyTag}", halfA),
+                    new ProgressionStep(bVII7Name, $"bVII7/{tempKeyTag}", halfB)
+                ]);
+        }
+
+        // 7. Minor Subdominant Borrow (Major IV -> iv, e.g. F -> Fm) when current chord is Major
+        if (curParsed is not null && curParsed.CanonicalQuality is "" or "maj7" or "add9" && beats >= 2)
+        {
+            var curRoot = NoteName(curParsed.RootPitch, PreferFlatsForTonic(songTonicPitch));
+            var minorBorrow = $"{curRoot}m";
+            AddOption(
+                $"同主音小调借用（{curNormalized} → {minorBorrow} 催泪色彩）",
+                $"{cur.Roman} → {ChordTranspose.ToDegree(minorBorrow, songKeyName)}",
+                $"前半小节保持明亮大三 {curNormalized}，后半小节降三音切入 {minorBorrow}，瞬间带出华语抒情与英伦摇滚经典的淡淡忧伤感。",
+                [
+                    new ProgressionStep(curNormalized, cur.Roman, halfA),
+                    new ProgressionStep(minorBorrow, ChordTranspose.ToDegree(minorBorrow, songKeyName), halfB)
+                ]);
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Builds a custom user-entered single-bar reharmonization (e.g. "Gm7, C7" or "Gm9 Gb7")
+    /// splitting the target bar's beats automatically without altering total progression length.
+    /// </summary>
+    public static ChordReharmSuggestion? BuildCustomChordReharm(
+        IReadOnlyList<ProgressionStep> steps,
+        int targetIndex,
+        string rawInput,
+        int songTonicPitch,
+        bool songIsMinor,
+        int tempTonicPitch,
+        bool tempIsMinor)
+    {
+        if (steps.Count == 0 || targetIndex < 0 || targetIndex >= steps.Count || string.IsNullOrWhiteSpace(rawInput))
+            return null;
+
+        var tokens = rawInput
+            .Split([',', '，', ' ', '→', '-', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(ChordCatalog.NormalizeChordName)
+            .Where(t => !string.IsNullOrWhiteSpace(t) && ChordVoicingEngine.TryParseChord(t, out _))
+            .Take(4)
+            .ToList();
+        if (tokens.Count == 0)
+            return null;
+
+        var totalBeats = Math.Clamp(steps[targetIndex].Beats, 1, 8);
+        var songKeyName = NoteName(((songTonicPitch % 12) + 12) % 12, PreferFlatsForTonic(songTonicPitch)) + (songIsMinor ? "m" : "");
+        var tPc = ((tempTonicPitch % 12) + 12) % 12;
+        var tempRoot = NoteName(tPc, PreferFlatsForTonic(tPc));
+        var tempKeyTag = tempIsMinor ? $"{tempRoot}m" : tempRoot;
+
+        var replacement = new List<ProgressionStep>(tokens.Count);
+        var baseBeats = Math.Max(1, totalBeats / tokens.Count);
+        var remainder = Math.Max(0, totalBeats - baseBeats * tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var b = baseBeats + (i < remainder ? 1 : 0);
+            var degSong = ChordTranspose.ToDegree(tokens[i], songKeyName);
+            var degTemp = ChordTranspose.ToDegree(tokens[i], tempKeyTag);
+            // If non-diatonic to song key, annotate relative to temporary key for clarity
+            var roman = degSong.Contains('#') || degSong.Contains('b')
+                ? $"{degTemp}/{tempKeyTag}"
+                : degSong;
+            replacement.Add(new ProgressionStep(tokens[i], roman, b));
+        }
+
+        var full = new List<ProgressionStep>(steps.Count - 1 + replacement.Count);
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (i == targetIndex) full.AddRange(replacement);
+            else full.Add(steps[i]);
+        }
+
+        return new ChordReharmSuggestion(
+            Label: $"自定义离调编配（以 {tempKeyTag} 为参照）",
+            FormulaBadge: string.Join(" → ", replacement.Select(r => $"{r.ChordName}({r.Beats}拍)")),
+            Reason: "自定义替换/拆拍方案，可先点「试听衔接」听效果再决定是否应用到上方主走向。",
+            TargetIndex: targetIndex,
+            ReplacementSteps: replacement,
+            FullSteps: full);
+    }
+
+    private static bool IsMinorQuality(string canonicalQuality) =>
+        canonicalQuality.StartsWith('m') && !canonicalQuality.StartsWith("maj", StringComparison.OrdinalIgnoreCase);
 
     private static int CircularDist(int a, int b)
     {

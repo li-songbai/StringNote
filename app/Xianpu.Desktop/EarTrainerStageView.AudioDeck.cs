@@ -103,7 +103,7 @@ public sealed partial class EarTrainerStageView
 
     private void BuildRealSongKeyDeckUi()
     {
-        _questionTitleText.Text = "🎧 真歌定调工作台（托管歌曲库 · A–B 副歌循环 · 原生色度定调）";
+        _questionTitleText.Text = "真歌定调工作台（托管歌曲库 · A–B 副歌循环 · 原生色度定调）";
         _questionSubText.Text = "导入 MP3 / FLAC / WAV / M4A / AAC 自动按内容去重托管到软件资源库；左侧随时切歌，右侧一键慢放、框选副歌循环、点上方 2D 指板叠音定调！";
 
         _replayBarWrap.Children.Clear();
@@ -147,7 +147,7 @@ public sealed partial class EarTrainerStageView
 
         _deckLibraryCountText = new TextBlock
         {
-            Text = "📚 已存真歌库",
+            Text = "真歌库",
             FontSize = 12.5,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.TitleBrush,
@@ -314,10 +314,10 @@ public sealed partial class EarTrainerStageView
         var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
         emptyStack.Children.Add(new TextBlock
         {
-            Text = "🎵 点击此处或将 MP3 / FLAC / WAV / M4A 歌曲拖入工作台",
+            Text = "点击此处或将 MP3 / FLAC / WAV / M4A 歌曲拖入工作台",
             FontSize = 14,
-            FontWeight = FontWeights.Bold,
-            Foreground = AppDialogs.AccentHoverBrush,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap
         });
@@ -772,7 +772,7 @@ public sealed partial class EarTrainerStageView
         var store = _getStore?.Invoke();
         var allTracks = store?.MediaAssets.ListDeckTracks() ?? [];
         if (_deckLibraryCountText is not null)
-            _deckLibraryCountText.Text = $"📚 真歌库 ({allTracks.Count})";
+            _deckLibraryCountText.Text = $"真歌库 ({allTracks.Count})";
 
         var filtered = string.IsNullOrWhiteSpace(_deckSearchQuery)
             ? allTracks
