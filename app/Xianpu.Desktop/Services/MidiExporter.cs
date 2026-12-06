@@ -118,6 +118,7 @@ public static class MidiExporter
         var ch = (byte)Math.Clamp(channel, 0, 15);
         var gmProgram = tone switch
         {
+            GuitarToneKind.ClassicalNylon => (byte)24,    // GM 25: Acoustic Guitar (nylon)
             GuitarToneKind.ElectricClean => (byte)27,     // GM 28: Electric Guitar (clean)
             GuitarToneKind.ElectricOverdrive => (byte)29, // GM 30: Overdriven Guitar
             _ => (byte)25                                 // GM 26: Acoustic Guitar (steel)

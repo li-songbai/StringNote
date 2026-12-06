@@ -194,18 +194,17 @@ internal static class TabEditorWindow
 
         var isLikelyElectricSolo = (working.Title ?? "").Contains("Solo", StringComparison.OrdinalIgnoreCase) ||
                                    (working.Title ?? "").Contains("电吉他", StringComparison.Ordinal);
-        var activeTone = isLikelyElectricSolo ? GuitarToneKind.ElectricOverdrive : GuitarToneKind.Acoustic;
+        var activeTone = isLikelyElectricSolo ? GuitarToneKind.ElectricOverdrive : GuitarAudioService.DefaultTone;
         var toneBox = new ComboBox
         {
-            Width = 72,
+            Width = 86,
             Margin = new Thickness(0, 2, 4, 2),
             FontSize = 11.5,
-            ToolTip = "试听音色：木吉他 / 电吉他清音 / 电吉他轻过载（含推弦弯音与揉弦渲染）"
+            ToolTip = "试听音色：木吉他 / 古典吉他（尼龙弦）/ 电吉他清音 / 电吉他过载"
         };
-        toneBox.Items.Add(new ComboBoxItem { Content = "木吉他", Tag = GuitarToneKind.Acoustic });
-        toneBox.Items.Add(new ComboBoxItem { Content = "电清音", Tag = GuitarToneKind.ElectricClean });
-        toneBox.Items.Add(new ComboBoxItem { Content = "电过载", Tag = GuitarToneKind.ElectricOverdrive });
-        toneBox.SelectedIndex = isLikelyElectricSolo ? 2 : 0;
+        foreach (var (kind, label) in GuitarAudioService.AllTones)
+            toneBox.Items.Add(new ComboBoxItem { Content = label, Tag = kind });
+        toneBox.SelectedIndex = Array.FindIndex(GuitarAudioService.AllTones, t => t.Kind == activeTone) is >= 0 and var ti ? ti : 0;
 
         var countInToggle = new ToggleButton
         {

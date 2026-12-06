@@ -654,6 +654,9 @@ public partial class MainWindow
         if (RemoveChordButton is not null)
             RemoveChordButton.IsEnabled = ScoreSurface.HasSelectedChord;
 
+        if (OptimizeVoicingsQuickButton is not null)
+            OptimizeVoicingsQuickButton.IsEnabled = _selectedSong?.Lines.Any(l => l.Chords.Count > 0) == true;
+
         if (TabSectionButton is not null && _selectedSong is not null)
         {
             var count = _selectedSong.TabSections.Count;
@@ -686,6 +689,28 @@ public partial class MainWindow
         var addOutro = new MenuItem { Header = "+ 添加尾奏六线谱（歌曲结尾）..." };
         addOutro.Click += (_, _) => InsertNewTabSection(TabSectionKind.Outro, Math.Max(0, _selectedSong.Lines.Count - 1));
         menu.Items.Add(addOutro);
+
+        menu.Items.Add(new Separator());
+
+        var hasSongChords = _selectedSong.Lines.Any(l => l.Chords.Count > 0);
+        var genGrooveItem = new MenuItem
+        {
+            Header = "🥁 用本曲和弦生成伴奏六线谱（16 套律动）...",
+            IsEnabled = hasSongChords
+        };
+        genGrooveItem.Click += (_, _) =>
+        {
+            _vm.EnterTranscribeModeCommand.Execute(null);
+            TheoryStudio.OpenGrooveWorkshopForCurrentSong();
+        };
+        menu.Items.Add(genGrooveItem);
+
+        var genSoloItem = new MenuItem
+        {
+            Header = "⚡ AI 按本曲和弦编间奏 Solo（免传图）..."
+        };
+        genSoloItem.Click += (_, _) => OpenAiImportDialog(AiImportMode.ElectricSolo, null);
+        menu.Items.Add(genSoloItem);
 
         if (_selectedSong.TabSections.Count > 0)
         {

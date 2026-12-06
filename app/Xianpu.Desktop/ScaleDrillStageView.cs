@@ -188,6 +188,12 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
     public void TogglePlaybackFromShortcut() => TogglePlayback();
 
+    public void StartDailyWorkoutFromShortcut()
+    {
+        if (!_workoutActive)
+            ToggleDailyWorkout();
+    }
+
     public void SyncPositionModeFromFretboard()
     {
         if (IsCircleOfFifthsPattern(_activePreset.Pattern)) return;

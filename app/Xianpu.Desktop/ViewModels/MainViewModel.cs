@@ -6,6 +6,14 @@ using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop.ViewModels;
 
+public enum WorkspaceMode
+{
+    Edit = 0,
+    Practice = 1,
+    DailyGym = 2,
+    Transcribe = 3
+}
+
 /// <summary>
 /// Core workspace ViewModel managing library filtering, active song header state, undo/redo commands,
 /// library CRUD commands via IDialogService, and practice state.
@@ -57,10 +65,15 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _isSearchEmpty = true;
 
     [ObservableProperty]
+    private WorkspaceMode _activeWorkspace = WorkspaceMode.Edit;
+
+    [ObservableProperty]
     private bool _isPracticeMode;
 
     [ObservableProperty]
     private bool _isTheoryMode;
+
+    private bool _syncingWorkspaceMode;
 
     [ObservableProperty]
     private string _undoToolTip = "撤销上一步谱面编辑 (Ctrl+Z)";
@@ -78,6 +91,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event Action<int>? BpmChangedWhileEditing;
     public event Action<bool>? PracticeModeChanged;
     public event Action<bool>? TheoryModeChanged;
+    public event Action<WorkspaceMode>? WorkspaceModeChanged;
 
     public void AttachDialogService(IDialogService dialogs) => _dialogs = dialogs;
 
@@ -165,63 +179,112 @@ public sealed partial class MainViewModel : ObservableObject
         CaptionSongTitle = $"· {title}";
     }
 
+    partial void OnActiveWorkspaceChanged(WorkspaceMode value)
+    {
+        if (!_syncingWorkspaceMode)
+        {
+            _syncingWorkspaceMode = true;
+            try
+            {
+                IsPracticeMode = value == WorkspaceMode.Practice;
+                IsTheoryMode = value is WorkspaceMode.DailyGym or WorkspaceMode.Transcribe;
+            }
+            finally
+            {
+                _syncingWorkspaceMode = false;
+            }
+        }
+        WorkspaceModeChanged?.Invoke(value);
+    }
+
     partial void OnIsPracticeModeChanged(bool value)
     {
+        if (!_syncingWorkspaceMode)
+        {
+            _syncingWorkspaceMode = true;
+            try
+            {
+                if (value)
+                {
+                    IsTheoryMode = false;
+                    ActiveWorkspace = WorkspaceMode.Practice;
+                }
+                else if (ActiveWorkspace == WorkspaceMode.Practice)
+                {
+                    ActiveWorkspace = WorkspaceMode.Edit;
+                }
+            }
+            finally
+            {
+                _syncingWorkspaceMode = false;
+            }
+        }
         PracticeModeChanged?.Invoke(value);
     }
 
     partial void OnIsTheoryModeChanged(bool value)
     {
+        if (!_syncingWorkspaceMode)
+        {
+            _syncingWorkspaceMode = true;
+            try
+            {
+                if (value)
+                {
+                    IsPracticeMode = false;
+                    if (ActiveWorkspace is not (WorkspaceMode.DailyGym or WorkspaceMode.Transcribe))
+                        ActiveWorkspace = WorkspaceMode.Transcribe;
+                }
+                else if (ActiveWorkspace is WorkspaceMode.DailyGym or WorkspaceMode.Transcribe)
+                {
+                    ActiveWorkspace = WorkspaceMode.Edit;
+                }
+            }
+            finally
+            {
+                _syncingWorkspaceMode = false;
+            }
+        }
         TheoryModeChanged?.Invoke(value);
     }
 
     [RelayCommand]
-    private void EnterEditMode()
-    {
-        IsTheoryMode = false;
-        IsPracticeMode = false;
-    }
+    private void EnterEditMode() => ActiveWorkspace = WorkspaceMode.Edit;
 
     [RelayCommand]
-    private void EnterPracticeMode()
-    {
-        IsTheoryMode = false;
-        IsPracticeMode = true;
-    }
+    private void EnterPracticeMode() => ActiveWorkspace = WorkspaceMode.Practice;
 
     [RelayCommand]
     private void TogglePracticeMode()
     {
-        if (IsPracticeMode)
-        {
-            IsPracticeMode = false;
-        }
-        else
-        {
-            IsTheoryMode = false;
-            IsPracticeMode = true;
-        }
+        ActiveWorkspace = ActiveWorkspace == WorkspaceMode.Practice
+            ? WorkspaceMode.Edit
+            : WorkspaceMode.Practice;
     }
 
     [RelayCommand]
-    private void EnterTheoryMode()
+    private void EnterDailyGymMode() => ActiveWorkspace = WorkspaceMode.DailyGym;
+
+    [RelayCommand]
+    private void ToggleDailyGymMode()
     {
-        IsPracticeMode = false;
-        IsTheoryMode = true;
+        ActiveWorkspace = ActiveWorkspace == WorkspaceMode.DailyGym
+            ? WorkspaceMode.Edit
+            : WorkspaceMode.DailyGym;
     }
+
+    [RelayCommand]
+    private void EnterTranscribeMode() => ActiveWorkspace = WorkspaceMode.Transcribe;
+
+    [RelayCommand]
+    private void EnterTheoryMode() => ActiveWorkspace = WorkspaceMode.Transcribe;
 
     [RelayCommand]
     private void ToggleTheoryMode()
     {
-        if (IsTheoryMode)
-        {
-            IsTheoryMode = false;
-        }
-        else
-        {
-            IsPracticeMode = false;
-            IsTheoryMode = true;
-        }
+        ActiveWorkspace = ActiveWorkspace == WorkspaceMode.Transcribe
+            ? WorkspaceMode.Edit
+            : WorkspaceMode.Transcribe;
     }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]

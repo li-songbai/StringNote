@@ -85,8 +85,7 @@ public partial class MainWindow : Window
             if (_metronome.IsRunning)
                 _metronome.Bpm = bpm;
         };
-        _vm.PracticeModeChanged += ApplyPracticeMode;
-        _vm.TheoryModeChanged += ApplyTheoryMode;
+        _vm.WorkspaceModeChanged += ApplyWorkspaceMode;
         TheoryStudio.AttachHost(
             () => _selectedSong,
             () => _library,
@@ -107,7 +106,16 @@ public partial class MainWindow : Window
             },
             store: _store,
             onOpenElectricSoloImport: ctx => OpenAiImportDialog(AiImportMode.ElectricSolo, ctx),
-            onOpenTuner: tuningId => OpenTunerDialog(tuningId));
+            onOpenTuner: tuningId => OpenTunerDialog(tuningId),
+            onWorkbenchRequested: wb =>
+            {
+                var target = wb == StudioWorkbench.DailyGym ? WorkspaceMode.DailyGym : WorkspaceMode.Transcribe;
+                if (_vm.ActiveWorkspace != target)
+                    _vm.ActiveWorkspace = target;
+            },
+            onBindDeckTrackToCurrentSong: BindRealSongDeckTrackToCurrentSong,
+            onCreateSongFromDeckTrack: CreateNewSongFromRealSongDeckTrack,
+            onToneChanged: ApplySharedGuitarToneFromStudio);
         ApplyAdaptiveInitialWindowSize();
         LoadWindowIcon();
 

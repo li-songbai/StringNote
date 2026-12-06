@@ -10,6 +10,7 @@ public sealed class AppSettings
 {
     public string CustomDataDirectory { get; set; } = "";
     public int MaxRollingBackups { get; set; } = 5;
+    public string CustomSoundFontPath { get; set; } = "";
 }
 
 public sealed record LibraryBackupInfo(
@@ -48,6 +49,8 @@ public sealed class LibraryStore
             ? null
             : Path.GetFullPath(overrideDataDirectory.Trim());
         _settings = LoadSettings();
+        if (_overrideDataDirectory is null)
+            SoundFontGuitarEngine.CustomSoundFontPath = _settings.CustomSoundFontPath;
         MediaAssets = new MediaAssetStore(() => DataDirectory, () => LibraryPath);
     }
 
@@ -67,6 +70,17 @@ public sealed class LibraryStore
 
     public int MaxRollingBackups =>
         Math.Clamp(_settings.MaxRollingBackups <= 0 ? DefaultMaxRollingBackups : _settings.MaxRollingBackups, 1, 20);
+
+    public string CustomSoundFontPath => _settings.CustomSoundFontPath ?? "";
+
+    public void SetCustomSoundFontPath(string? sf2Path)
+    {
+        var normalized = string.IsNullOrWhiteSpace(sf2Path) ? "" : Path.GetFullPath(sf2Path.Trim());
+        _settings.CustomSoundFontPath = normalized;
+        SaveSettings(_settings);
+        SoundFontGuitarEngine.CustomSoundFontPath = normalized;
+        SoundFontGuitarEngine.ClearCache();
+    }
 
     public string DataDirectory
     {

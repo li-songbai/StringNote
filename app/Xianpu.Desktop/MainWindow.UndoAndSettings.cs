@@ -28,6 +28,34 @@ public partial class MainWindow
             }
         }
 
+        if (Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            if (e.Key == Key.D1)
+            {
+                _vm.EnterEditModeCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.D2)
+            {
+                _vm.EnterPracticeModeCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.D3)
+            {
+                _vm.EnterDailyGymModeCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.D4)
+            {
+                _vm.EnterTranscribeModeCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not TextBoxBase)
         {
             _vm.TogglePracticeModeCommand.Execute(null);
@@ -38,6 +66,13 @@ public partial class MainWindow
         if (e.Key == Key.F6 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not TextBoxBase)
         {
             _vm.ToggleTheoryModeCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F7 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not TextBoxBase)
+        {
+            _vm.ToggleDailyGymModeCommand.Execute(null);
             e.Handled = true;
             return;
         }

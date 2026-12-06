@@ -124,6 +124,19 @@ public sealed class FretboardCanvas : FrameworkElement
     private static readonly Brush DrillDyadFill = Freeze(new SolidColorBrush(Color.FromArgb(40, 245, 158, 11)));
     private static readonly Pen DrillDyadPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(195, 245, 158, 11))), 2.4));
 
+    // Teaching Overlay (V1–V5) brushes & pens
+    private static readonly Brush TeachStringGlowLight = Freeze(new SolidColorBrush(Color.FromArgb(30, 47, 107, 72)));
+    private static readonly Brush TeachStringGlowDark = Freeze(new SolidColorBrush(Color.FromArgb(52, 74, 222, 128)));
+    private static readonly Brush TeachFretVeilLight = Freeze(new SolidColorBrush(Color.FromArgb(44, 15, 23, 42)));
+    private static readonly Brush TeachFretVeilDark = Freeze(new SolidColorBrush(Color.FromArgb(84, 10, 14, 24)));
+    private static readonly Pen TeachFretSpotlightPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(165, 47, 107, 72))), 1.7) { DashStyle = DashStyles.Dash });
+    private static readonly Brush TeachPulseFill = Freeze(new SolidColorBrush(Color.FromArgb(52, 245, 158, 11)));
+    private static readonly Pen TeachPulseOuterPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(217, 119, 6))), 2.4));
+    private static readonly Brush TeachBannerBg = Freeze(new SolidColorBrush(Color.FromArgb(236, 234, 243, 237)));
+    private static readonly Pen TeachBannerBorderPen = Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(148, 191, 164))), 1.0));
+    private static readonly Brush TeachCapoRelBrush = Freeze(new SolidColorBrush(Color.FromRgb(36, 85, 56)));
+    private static readonly Brush TeachOffScaleNoteFill = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
+
     private static readonly Pen[] StringShadowPens = Enumerable.Range(0, 6)
         .Select(s => Freeze(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(45, 15, 23, 42))), 1.0 + (5 - s) * 0.32)))
         .ToArray();
@@ -189,6 +202,18 @@ public sealed class FretboardCanvas : FrameworkElement
     public (int StringIdx, int Fret, bool IsAccent)? DrillCurrentSpot { get; set; }
     public (int StringIdx, int Fret)? DrillCurrentSecondarySpot { get; set; }
     public (int StringIdx, int Fret)? DrillNextSpot { get; set; }
+    public FretboardTeachingOverlay? TeachingOverlay { get; set; }
+    public int? TeachingOverlayDemoTonic { get; set; }
+    public int TeachingOverlayDemoCapo { get; set; }
+    public string TeachingOverlayDemoTuningId { get; set; } = "standard";
+
+    public void ClearTeachingOverlay()
+    {
+        TeachingOverlay = null;
+        TeachingOverlayDemoTonic = null;
+        TeachingOverlayDemoCapo = 0;
+        TeachingOverlayDemoTuningId = "standard";
+    }
 
     public event Action<int, int, int>? FretClicked;          // (stringIndex 0..5, fret 0..17, midiNote)
     public event Action<string>? CagedBadgeClicked;           // ("C" | "A" | "G" | "E" | "D")
@@ -338,6 +363,44 @@ public sealed class FretboardCanvas : FrameworkElement
 
     public List<(int StringIdx, int Fret, int Midi)> GetActiveCagedOrScaleSpots()
     {
+        if (TeachingOverlay is { } teachOv)
+        {
+            if (teachOv is { MinVisibleFret: 0, MaxVisibleFret: 0 })
+            {
+                return Enumerable.Range(0, 6)
+                    .Select(s => (s, 0, Tuning.OpenMidi[s]))
+                    .ToList();
+            }
+            if (teachOv.VisibleStrings is { Length: > 0 } visStr)
+            {
+                var scaleSetOv = new HashSet<int>(Scale.Intervals.Select(iv => ((TonicPitch + iv) % 12 + 12) % 12));
+                var minF = Math.Clamp(teachOv.MinVisibleFret ?? Capo, Capo, TotalFrets);
+                var maxF = Math.Clamp(teachOv.MaxVisibleFret ?? TotalFrets, minF, TotalFrets);
+                var visIntSet = teachOv.VisibleIntervals is { Length: > 0 } vi ? new HashSet<int>(vi) : null;
+                var ovSpots = new List<(int Str, int Fret, int Midi)>(16);
+                foreach (var s in visStr.Where(x => x is >= 0 and < 6).OrderBy(x => x))
+                {
+                    for (var f = minF; f <= maxF; f++)
+                    {
+                        var midi = Tuning.OpenMidi[s] + f;
+                        var pc = ((midi % 12) + 12) % 12;
+                        var iv = ((pc - TonicPitch) % 12 + 12) % 12;
+                        if (visIntSet is not null)
+                        {
+                            if (visIntSet.Contains(iv))
+                                ovSpots.Add((s, f, midi));
+                        }
+                        else if (scaleSetOv.Contains(pc))
+                        {
+                            ovSpots.Add((s, f, midi));
+                        }
+                    }
+                }
+                if (ovSpots.Count >= 2)
+                    return ovSpots;
+            }
+        }
+
         if (ShowThreeNpsBoxes)
         {
             var npsBoxes = MusicTheoryCatalog.ComputeThreeNpsBoxes(TonicPitch, Scale, Tuning, TotalFrets);
@@ -366,11 +429,14 @@ public sealed class FretboardCanvas : FrameworkElement
                 string.Equals(b.ShapeLetter, ActiveCagedFilter, StringComparison.OrdinalIgnoreCase) && b.MinFret >= Capo);
             if (matched is not null)
             {
-                var spots = new List<(int Str, int Fret, int Midi)>(14);
-                var scaleSet = new HashSet<int>(Scale.Intervals.Select(iv => (TonicPitch + iv) % 12));
+                var spots = new List<(int Str, int Fret, int Midi)>(18);
+                var scaleSet = new HashSet<int>(Scale.Intervals.Select(iv => ((TonicPitch + iv) % 12 + 12) % 12));
+                var (spanLeft, spanRight, _, _) = ShowCapsules
+                    ? (matched.LeftFrets, matched.RightFrets, matched.MinFret, matched.MaxFret)
+                    : MusicTheoryCatalog.ComputeScaleAwareCagedSpan(matched, TonicPitch, Scale, Tuning, Capo, TotalFrets);
                 for (var s = 0; s < 6; s++)
                 {
-                    for (var f = matched.LeftFrets[s]; f <= matched.RightFrets[s]; f++)
+                    for (var f = spanLeft[s]; f <= spanRight[s]; f++)
                     {
                         if (f < Capo || f > TotalFrets) continue;
                         var midi = Tuning.OpenMidi[s] + f;
@@ -379,7 +445,7 @@ public sealed class FretboardCanvas : FrameworkElement
                             if (f == matched.LeftFrets[s] || f == matched.RightFrets[s])
                                 spots.Add((s, f, midi));
                         }
-                        else if (scaleSet.Contains(midi % 12))
+                        else if (scaleSet.Contains(((midi % 12) + 12) % 12))
                         {
                             spots.Add((s, f, midi));
                         }
@@ -605,26 +671,44 @@ public sealed class FretboardCanvas : FrameworkElement
         var nutRect = new Rect(_fretX[0] - 3.5, _boardTop - 0.5, 7, _boardHeight + 1);
         dc.DrawRoundedRectangle(DarkRosewood ? NutDarkBrush : NutLightBrush, NutBorderPen, nutRect, 2.2, 2.2);
 
-        // ─── 5. Fret Numbers & Left Open-String Badges ────────────────────────────
+        // ─── 5. Fret Numbers & Left Open-String Badges (+ V5 Capo Dual Labels) ───
+        var overlay = TeachingOverlay;
+        var visibleStringsSet = overlay?.VisibleStrings is { Length: > 0 } vs ? new HashSet<int>(vs) : null;
+        var showCapoDual = Capo > 0 && (overlay?.ShowCapoDualFretNumbers == true);
+
         for (var f = 1; f <= TotalFrets; f++)
         {
             var isKeyFret = f is 3 or 5 or 7 or 9 or 12 or 15 or 17;
             var cx = GetFretCenterX(f);
-            var numText = CreateText(
-                f.ToString(CultureInfo.InvariantCulture),
-                isKeyFret ? 11.2 : 10.2,
-                isKeyFret ? DotTypeface : MonoTypeface,
-                isKeyFret ? AppDialogs.TitleBrush : AppDialogs.MutedBrush);
-            if (isKeyFret)
+            if (showCapoDual && f > Capo)
             {
-                var pill = new Rect(cx - 11, _boardTop + _boardHeight + 5, 22, 16);
-                dc.DrawRoundedRectangle(KeyFretPillBrush, null, pill, 8, 8);
+                var relFret = f - Capo;
+                var numText = CreateText(f.ToString(CultureInfo.InvariantCulture), 9.0, MonoTypeface, AppDialogs.MutedBrush);
+                var relText = CreateText($"+{relFret}", 9.2, DotTypeface, TeachCapoRelBrush);
+                dc.DrawText(numText, new Point(cx - numText.Width / 2, _boardTop + _boardHeight + 2.0));
+                dc.DrawText(relText, new Point(cx - relText.Width / 2, _boardTop + _boardHeight + 13.0));
             }
-            dc.DrawText(numText, new Point(cx - numText.Width / 2, _boardTop + _boardHeight + 5.5));
+            else
+            {
+                var numText = CreateText(
+                    f.ToString(CultureInfo.InvariantCulture),
+                    isKeyFret ? 11.2 : 10.2,
+                    isKeyFret ? DotTypeface : MonoTypeface,
+                    isKeyFret ? AppDialogs.TitleBrush : AppDialogs.MutedBrush);
+                if (isKeyFret)
+                {
+                    var pill = new Rect(cx - 11, _boardTop + _boardHeight + 5, 22, 16);
+                    dc.DrawRoundedRectangle(KeyFretPillBrush, null, pill, 8, 8);
+                }
+                dc.DrawText(numText, new Point(cx - numText.Width / 2, _boardTop + _boardHeight + 5.5));
+            }
         }
 
         for (var s = 0; s < 6; s++)
         {
+            var stringDimmed = visibleStringsSet is not null && !visibleStringsSet.Contains(s);
+            if (stringDimmed) dc.PushOpacity(0.30);
+
             var openName = MusicTheoryCatalog.NoteName(Tuning.OpenMidi[s], preferFlats);
             var badgeRect = new Rect(6, _stringY[s] - 10, 36, 20);
             var isMutedInReverse = ReversePickMode && ReversePickedRelFrets[s] is null;
@@ -641,17 +725,47 @@ public sealed class FretboardCanvas : FrameworkElement
                 isMutedInReverse ? AppDialogs.MutedBrush : AppDialogs.TitleBrush);
             dc.DrawText(numFt, new Point(badgeRect.Left + 5, _stringY[s] - numFt.Height / 2));
             dc.DrawText(noteFt, new Point(badgeRect.Right - noteFt.Width - 5, _stringY[s] - noteFt.Height / 2));
+
+            if (stringDimmed) dc.Pop();
         }
 
-        // ─── 6. Strings with Subtle Cast Shadow ───────────────────────────────────
+        // ─── 6. Strings with Subtle Cast Shadow (+ V1 String / Fret Spotlight) ────
+        if (overlay is not null && (overlay.MinVisibleFret.HasValue || overlay.MaxVisibleFret.HasValue))
+        {
+            var spotMinF = Math.Clamp(overlay.MinVisibleFret ?? Capo, Capo, TotalFrets);
+            var spotMaxF = Math.Clamp(overlay.MaxVisibleFret ?? TotalFrets, spotMinF, TotalFrets);
+            var leftEdge = spotMinF <= 0 ? _boardLeft : _fretX[spotMinF - 1];
+            var rightEdge = _fretX[spotMaxF];
+            var veilBrush = DarkRosewood ? TeachFretVeilDark : TeachFretVeilLight;
+
+            if (leftEdge > _boardLeft + 2)
+                dc.DrawRoundedRectangle(veilBrush, null, new Rect(_boardLeft, _boardTop, leftEdge - _boardLeft, _boardHeight), 5, 5);
+            if (rightEdge < _fretX[TotalFrets] - 2)
+                dc.DrawRoundedRectangle(veilBrush, null, new Rect(rightEdge, _boardTop, _fretX[TotalFrets] - rightEdge, _boardHeight), 5, 5);
+
+            var spotRect = new Rect(leftEdge + 1, _boardTop + 1, Math.Max(14, rightEdge - leftEdge - 2), _boardHeight - 2);
+            dc.DrawRoundedRectangle(null, TeachFretSpotlightPen, spotRect, 6, 6);
+        }
+
         var stringPens = DarkRosewood ? StringDarkPens : StringLightPens;
         for (var s = 0; s < 6; s++)
         {
             var y = _stringY[s];
+            var stringDimmed = visibleStringsSet is not null && !visibleStringsSet.Contains(s);
+            if (visibleStringsSet is not null && visibleStringsSet.Contains(s))
+            {
+                dc.DrawRoundedRectangle(
+                    DarkRosewood ? TeachStringGlowDark : TeachStringGlowLight,
+                    null,
+                    new Rect(_boardLeft + 2, y - 9, _fretX[TotalFrets] - _boardLeft - 4, 18),
+                    6, 6);
+            }
+            if (stringDimmed) dc.PushOpacity(0.28);
             dc.DrawLine(StringShadowPens[s],
                 new Point(_boardLeft + 2, y + 1.4), new Point(_fretX[TotalFrets] - 1, y + 1.4));
             dc.DrawLine(stringPens[s],
                 new Point(_boardLeft + 2, y), new Point(_fretX[TotalFrets] - 1, y));
+            if (stringDimmed) dc.Pop();
         }
 
         // ─── 7. CAGED 5-Color Interlocking Outlines OR 3NPS 7-Position Runways ────
@@ -803,9 +917,12 @@ public sealed class FretboardCanvas : FrameworkElement
             focusedBoxNotes = [];
             foreach (var box in visibleBoxes)
             {
+                var (spanLeft, spanRight, _, _) = ShowCapsules
+                    ? (box.LeftFrets, box.RightFrets, box.MinFret, box.MaxFret)
+                    : MusicTheoryCatalog.ComputeScaleAwareCagedSpan(box, TonicPitch, Scale, Tuning, Capo, TotalFrets);
                 for (var s = 0; s < 6; s++)
                 {
-                    for (var f = box.LeftFrets[s]; f <= box.RightFrets[s]; f++)
+                    for (var f = spanLeft[s]; f <= spanRight[s]; f++)
                     {
                         if (f >= Capo && f <= TotalFrets)
                             focusedBoxNotes.Add((s, f));
@@ -816,13 +933,44 @@ public sealed class FretboardCanvas : FrameworkElement
 
         var nowUtc = DateTime.UtcNow;
 
+        // Precompute active teaching overlay filters & arrow endpoints
+        var visibleIntervalsSet = overlay?.VisibleIntervals is { Length: > 0 } vi ? new HashSet<int>(vi) : null;
+        var visiblePcsSet = overlay?.VisiblePitchClasses is { Length: > 0 } vpc ? new HashSet<int>(vpc) : null;
+        var pulseIntervalsSet = overlay?.PulseIntervals is { Length: > 0 } pi ? new HashSet<int>(pi) : null;
+        var pulsePcsSet = overlay?.PulsePitchClasses is { Length: > 0 } ppc ? new HashSet<int>(ppc) : null;
+
+        var activeArrows = new List<FretboardLinkArrow>();
+        var arrowEndpointSet = new HashSet<(int Str, int Fret)>();
+        if (overlay?.Arrows is { Count: > 0 } rawArrows)
+        {
+            var tuningMatches = string.Equals(Tuning.Id, TeachingOverlayDemoTuningId, StringComparison.OrdinalIgnoreCase);
+            var capoMatches = Capo == TeachingOverlayDemoCapo;
+            var tonicMatches = overlay.ArrowsMatchAnyTonic || !TeachingOverlayDemoTonic.HasValue || TonicPitch == TeachingOverlayDemoTonic.Value;
+            if (tuningMatches && capoMatches && tonicMatches)
+            {
+                foreach (var a in rawArrows)
+                {
+                    if (a.FromStr is >= 0 and < 6 && a.ToStr is >= 0 and < 6 &&
+                        a.FromFret >= Capo && a.FromFret <= TotalFrets &&
+                        a.ToFret >= Capo && a.ToFret <= TotalFrets)
+                    {
+                        activeArrows.Add(a);
+                        arrowEndpointSet.Add((a.FromStr, a.FromFret));
+                        arrowEndpointSet.Add((a.ToStr, a.ToFret));
+                    }
+                }
+            }
+        }
+
         for (var s = 0; s < 6; s++)
         {
             for (var f = Capo; f <= TotalFrets; f++)
             {
                 var midi = Tuning.OpenMidi[s] + f;
                 var pc = ((midi % 12) + 12) % 12;
+                var ivFromTonicAll = ((pc - TonicPitch) % 12 + 12) % 12;
                 var isChordSpot = highlightedFretSet.Contains((s, f));
+                var isArrowSpot = arrowEndpointSet.Contains((s, f));
                 var isDrillSpot = (DrillCurrentSpot is { } dcs && dcs.StringIdx == s && dcs.Fret == f) ||
                                   (DrillCurrentSecondarySpot is { } dsec && dsec.StringIdx == s && dsec.Fret == f) ||
                                   (DrillNextSpot is { } dns && dns.StringIdx == s && dns.Fret == f);
@@ -830,17 +978,46 @@ public sealed class FretboardCanvas : FrameworkElement
                 var ripple = _activeRipples.FirstOrDefault(r => r.StringIdx == s && r.Fret == f && r.ExpireAt > nowUtc);
                 var isRippling = ripple != default;
 
-                if (!inScale && !isChordSpot && !isRippling && !isDrillSpot)
+                var isPulseSpot = (pulseIntervalsSet is not null && pulseIntervalsSet.Contains(ivFromTonicAll)) ||
+                                  (pulsePcsSet is not null && pulsePcsSet.Contains(pc));
+
+                // Open-string-only spotlight (L01 step 1) should show all 6 open strings regardless of key
+                var isOpenStringSpotlight = overlay is { MinVisibleFret: 0, MaxVisibleFret: 0 } && f == 0;
+
+                if (!inScale && !isChordSpot && !isRippling && !isDrillSpot && !isArrowSpot && !isOpenStringSpotlight && !isPulseSpot)
                     continue;
+
+                var inTeachingFocus = true;
+                if (overlay is not null)
+                {
+                    if (visibleStringsSet is not null && !visibleStringsSet.Contains(s))
+                        inTeachingFocus = false;
+                    if (overlay.MinVisibleFret is { } minF && f < minF)
+                        inTeachingFocus = false;
+                    if (overlay.MaxVisibleFret is { } maxF && f > maxF)
+                        inTeachingFocus = false;
+                    if (visibleIntervalsSet is not null && !visibleIntervalsSet.Contains(ivFromTonicAll))
+                        inTeachingFocus = false;
+                    if (visiblePcsSet is not null && !visiblePcsSet.Contains(pc))
+                        inTeachingFocus = false;
+
+                    if (!inTeachingFocus && !isChordSpot && !isRippling && !isDrillSpot && !isArrowSpot)
+                    {
+                        if (overlay.HideOutOfFocusNotes)
+                            continue;
+                    }
+                }
 
                 var cx = GetFretCenterX(f);
                 var cy = _stringY[s];
                 var isHovered = _hover == (s, f);
 
                 var dimmed = false;
-                if (highlightedFretSet.Count > 0 && !isChordSpot)
+                if (highlightedFretSet.Count > 0 && !isChordSpot && !isArrowSpot)
                     dimmed = true;
-                else if (focusedBoxNotes is not null && !focusedBoxNotes.Contains((s, f)))
+                else if (focusedBoxNotes is not null && !focusedBoxNotes.Contains((s, f)) && !isArrowSpot)
+                    dimmed = true;
+                else if (overlay is not null && !inTeachingFocus && !isChordSpot && !isArrowSpot)
                     dimmed = true;
 
                 Brush fill;
@@ -848,7 +1025,13 @@ public sealed class FretboardCanvas : FrameworkElement
                 Pen? borderPen = null;
                 double radius;
 
-                if (jamChord is not null)
+                if (!inScale && (isArrowSpot || isPulseSpot) && !isChordSpot && !isOpenStringSpotlight)
+                {
+                    // Borrowed / chromatic / leading-tone teaching spot (e.g. G# in E7, Ab in Fm, Eb on 5th string)
+                    fill = TeachOffScaleNoteFill;
+                    radius = 12.2;
+                }
+                else if (jamChord is not null)
                 {
                     var ivFromChord = ((pc - jamChord.RootPitch) % 12 + 12) % 12;
                     if (pc == jamChord.RootPitch)
@@ -938,6 +1121,12 @@ public sealed class FretboardCanvas : FrameworkElement
                 else if (isChordSpot)
                 {
                     dc.DrawEllipse(null, WhiteChordRingPen, new Point(cx, cy), radius + 2.4, radius + 2.4);
+                }
+
+                // V4 Characteristic / borrowed note golden pulse halo
+                if (isPulseSpot && inTeachingFocus && !dimmed)
+                {
+                    dc.DrawEllipse(TeachPulseFill, TeachPulseOuterPen, new Point(cx, cy), radius + 4.0, radius + 4.0);
                 }
 
                 // Micro drop shadow for tactile 3D button feel
@@ -1034,6 +1223,12 @@ public sealed class FretboardCanvas : FrameworkElement
             }
         }
 
+        // ─── 9.6 Teaching Overlay Arrows (V2/V3/V4) & Visual Legend Banner ───────
+        if (overlay is not null)
+        {
+            DrawTeachingArrowsAndBanner(dc, overlay, activeArrows);
+        }
+
         // ─── 10. Floating Hover Glass Pill Tooltip ────────────────────────────────
         if (_hover is { } hv && hv.Fret >= Capo)
         {
@@ -1063,6 +1258,141 @@ public sealed class FretboardCanvas : FrameworkElement
         }
     }
 
+    private void DrawTeachingArrowsAndBanner(
+        DrawingContext dc,
+        FretboardTeachingOverlay overlay,
+        List<FretboardLinkArrow> activeArrows)
+    {
+        foreach (var arrow in activeArrows)
+        {
+            var x1 = GetFretCenterX(arrow.FromFret);
+            var y1 = _stringY[arrow.FromStr];
+            var x2 = GetFretCenterX(arrow.ToFret);
+            var y2 = _stringY[arrow.ToStr];
+
+            var dx = x2 - x1;
+            var dy = y2 - y1;
+            var len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 12) continue;
+
+            Color col;
+            try { col = (Color)ColorConverter.ConvertFromString(arrow.ColorHex); }
+            catch { col = Color.FromRgb(217, 119, 6); }
+
+            var strokeBrush = new SolidColorBrush(col);
+            strokeBrush.Freeze();
+            var linePen = new Pen(strokeBrush, 2.3)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round
+            };
+            linePen.Freeze();
+
+            var ux = dx / len;
+            var uy = dy / len;
+            var sameString = arrow.FromStr == arrow.ToStr;
+            Point pStart, pEnd, ctrl, labelAnchor;
+
+            if (sameString || arrow.Curved)
+            {
+                // Curve above the string (or below if on top 1e string so label stays inside neck)
+                var dirSign = (sameString && arrow.FromStr >= 5) ? 1.0 : -1.0;
+                var arcLift = sameString
+                    ? Math.Clamp(len * 0.24 + 14.0, 20.0, 34.0) * dirSign
+                    : Math.Clamp(len * 0.16, 12.0, 24.0) * -1.0;
+
+                pStart = new Point(x1 + ux * 12.0, y1 + (sameString ? dirSign * 7.0 : uy * 12.0));
+                pEnd = new Point(x2 - ux * 13.0, y2 + (sameString ? dirSign * 7.0 : -uy * 13.0));
+                ctrl = new Point((pStart.X + pEnd.X) / 2.0, (pStart.Y + pEnd.Y) / 2.0 + arcLift);
+
+                var geo = new StreamGeometry();
+                using (var ctx = geo.Open())
+                {
+                    ctx.BeginFigure(pStart, isFilled: false, isClosed: false);
+                    ctx.QuadraticBezierTo(ctrl, pEnd, isStroked: true, isSmoothJoin: true);
+                }
+                geo.Freeze();
+                dc.DrawGeometry(null, linePen, geo);
+
+                // Midpoint on quadratic Bezier at t=0.5: 0.25*P0 + 0.5*C + 0.25*P1
+                labelAnchor = new Point(
+                    0.25 * pStart.X + 0.5 * ctrl.X + 0.25 * pEnd.X,
+                    0.25 * pStart.Y + 0.5 * ctrl.Y + 0.25 * pEnd.Y + (sameString ? dirSign * 9.0 : -10.0));
+            }
+            else
+            {
+                pStart = new Point(x1 + ux * 13.5, y1 + uy * 13.5);
+                pEnd = new Point(x2 - ux * 14.5, y2 - uy * 14.5);
+                ctrl = pStart;
+
+                var dashedPen = new Pen(strokeBrush, 2.2)
+                {
+                    DashStyle = DashStyles.Dash,
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round
+                };
+                dashedPen.Freeze();
+                dc.DrawLine(dashedPen, pStart, pEnd);
+                labelAnchor = new Point((pStart.X + pEnd.X) / 2.0, (pStart.Y + pEnd.Y) / 2.0 - 11.0);
+            }
+
+            // Arrowhead at pEnd
+            var tx = pEnd.X - ctrl.X;
+            var ty = pEnd.Y - ctrl.Y;
+            var tLen = Math.Max(0.001, Math.Sqrt(tx * tx + ty * ty));
+            tx /= tLen;
+            ty /= tLen;
+            dc.DrawLine(linePen, pEnd, new Point(pEnd.X - tx * 7.5 - ty * 4.2, pEnd.Y - ty * 7.5 + tx * 4.2));
+            dc.DrawLine(linePen, pEnd, new Point(pEnd.X - tx * 7.5 + ty * 4.2, pEnd.Y - ty * 7.5 - tx * 4.2));
+
+            if (!string.IsNullOrWhiteSpace(arrow.Label))
+            {
+                var ft = CreateText(arrow.Label, 9.6, DotTypeface, Brushes.White);
+                var pw = ft.Width + 10;
+                var ph = 16.5;
+                var px = Math.Clamp(labelAnchor.X - pw / 2.0, _boardLeft, _fretX[TotalFrets] - pw);
+                var py = Math.Clamp(labelAnchor.Y - ph / 2.0, _boardTop - 20.0, _boardTop + _boardHeight - ph + 4.0);
+                var rect = new Rect(px, py, pw, ph);
+                dc.DrawRoundedRectangle(SoftShadowBrush, null, new Rect(rect.X + 0.8, rect.Y + 1.4, rect.Width, rect.Height), 8, 8);
+                dc.DrawRoundedRectangle(strokeBrush, null, rect, 8, 8);
+                dc.DrawText(ft, new Point(rect.Left + 5, rect.Top + (ph - ft.Height) / 2.0));
+            }
+        }
+
+        // Visual Legend Banner Pill above the neck (auto-avoids colliding with CAGED/3NPS/Capo pills)
+        if (!string.IsNullOrWhiteSpace(overlay.BannerHint))
+        {
+            var bannerFt = CreateText(overlay.BannerHint, 10.2, LabelTypeface, AppDialogs.AccentHoverBrush);
+            var bw = bannerFt.Width + 16;
+            var bh = 20.0;
+            var leftCandidate = new Rect(_boardLeft, _boardTop - 28, bw, bh);
+            var rightCandidate = new Rect(Math.Max(_boardLeft, _fretX[TotalFrets] - bw), _boardTop - 28, bw, bh);
+
+            var capoRect = Capo > 0 && Capo <= TotalFrets
+                ? new Rect(GetFretCenterX(Capo) - 34, _boardTop - 29, 68, 22)
+                : Rect.Empty;
+
+            bool Collides(Rect r)
+            {
+                if (!capoRect.IsEmpty && r.IntersectsWith(capoRect)) return true;
+                foreach (var br in _badgeRegions)
+                {
+                    if (r.IntersectsWith(br.Bounds)) return true;
+                }
+                return false;
+            }
+
+            Rect? chosen = !Collides(leftCandidate) ? leftCandidate
+                : (!Collides(rightCandidate) ? rightCandidate : null);
+
+            if (chosen is { } rect)
+            {
+                dc.DrawRoundedRectangle(TeachBannerBg, TeachBannerBorderPen, rect, 10, 10);
+                dc.DrawText(bannerFt, new Point(rect.Left + 8, rect.Top + (bh - bannerFt.Height) / 2.0));
+            }
+        }
+    }
+
     private void DrawCagedBoxOutline(DrawingContext dc, CagedBoxInstance box, bool isSingleFocused)
     {
         var color = (Color)ColorConverter.ConvertFromString(box.ColorHex);
@@ -1078,6 +1408,10 @@ public sealed class FretboardCanvas : FrameworkElement
             LineJoin = PenLineJoin.Round
         };
 
+        var (drawLeft, drawRight, spanMin, spanMax) = isSingleFocused && !ShowCapsules
+            ? MusicTheoryCatalog.ComputeScaleAwareCagedSpan(box, TonicPitch, Scale, Tuning, Capo, TotalFrets)
+            : (box.LeftFrets, box.RightFrets, box.MinFret, box.MaxFret);
+
         var halfBand = (_stringY[0] - _stringY[1]) * 0.45;
         var geom = new StreamGeometry();
         using (var ctx = geom.Open())
@@ -1085,7 +1419,7 @@ public sealed class FretboardCanvas : FrameworkElement
             var first = true;
             for (var s = 5; s >= 0; s--)
             {
-                var rx = GetFretCenterX(Math.Clamp(box.RightFrets[s], 0, TotalFrets)) + 14.0;
+                var rx = GetFretCenterX(Math.Clamp(drawRight[s], 0, TotalFrets)) + 14.0;
                 var yTop = _stringY[s] - halfBand;
                 var yBot = _stringY[s] + halfBand;
                 if (first)
@@ -1102,7 +1436,7 @@ public sealed class FretboardCanvas : FrameworkElement
 
             for (var s = 0; s <= 5; s++)
             {
-                var lx = GetFretCenterX(Math.Clamp(box.LeftFrets[s], 0, TotalFrets)) - 14.0;
+                var lx = GetFretCenterX(Math.Clamp(drawLeft[s], 0, TotalFrets)) - 14.0;
                 var yBot = _stringY[s] + halfBand;
                 var yTop = _stringY[s] - halfBand;
                 ctx.LineTo(new Point(lx, yBot), true, true);
@@ -1113,7 +1447,7 @@ public sealed class FretboardCanvas : FrameworkElement
         dc.DrawGeometry(fillBrush, strokePen, geom);
 
         // Clickable CAGED Shape Badge Pill above the neck
-        var centerX = (GetFretCenterX(Math.Clamp(box.MinFret, 0, TotalFrets)) + GetFretCenterX(Math.Clamp(box.MaxFret, 0, TotalFrets))) / 2.0;
+        var centerX = (GetFretCenterX(Math.Clamp(spanMin, 0, TotalFrets)) + GetFretCenterX(Math.Clamp(spanMax, 0, TotalFrets))) / 2.0;
         var badgeFt = CreateText($"{box.ShapeLetter} 形", 10.5, DotTypeface, Brushes.White);
         var pillW = badgeFt.Width + 16;
         var pillH = isHoveredBadge || isSingleFocused ? 21.0 : 19.0;

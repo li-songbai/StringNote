@@ -2,12 +2,19 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
 namespace Xianpu.Desktop;
+
+public enum StudioWorkbench
+{
+    DailyGym = 0,
+    TranscribeAndTheory = 1
+}
 
 /// <summary>
 /// Redesigned Modern Instrument-Grade Guitar Music Theory &amp; CAGED Fretboard Studio:
@@ -58,6 +65,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Action<string>? _setStatus;
     private Action<ElectricSoloFretboardContext>? _onOpenElectricSoloImport;
     private Action<string>? _onOpenTuner;
+    private Action<StudioWorkbench>? _onWorkbenchRequested;
+    private Action<AudioDeckTrackRecord, string?>? _onBindDeckTrackToCurrentSong;
+    private Action<AudioDeckTrackRecord, string?>? _onCreateSongFromDeckTrack;
+    private Action<GuitarToneKind>? _onToneChanged;
     private LibraryStore? _store;
 
     // Top fretboard bar controls
@@ -68,6 +79,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private ComboBox _scaleBox = null!;
     private ComboBox _tuningBox = null!;
     private ComboBox _capoBox = null!;
+    private ComboBox _toneBox = null!;
     private readonly Dictionary<FretboardLabelMode, Button> _labelModeBtns = [];
     private Button _coordCagedBtn = null!;
     private Button _coord3NpsBtn = null!;
@@ -80,19 +92,36 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Button _roseWoodBtn = null!;
     private Button _muteBtn = null!;
 
-    // Bottom 6-tab underline navigation
-    private readonly Button[] _tabButtons = new Button[6];
-    private readonly Border[] _tabIndicators = new Border[6];
-    private readonly UIElement[] _tabPages = new UIElement[6];
+    // Internal tab indices (stable across workbenches)
+    private const int TabLessons = 0;
+    private const int TabChordAnatomy = 1;
+    private const int TabProgression = 2;
+    private const int TabDrills = 3;
+    private const int TabEarTrainer = 4;
+    private const int TabNotebook = 5;
+    private const int TabRealSongDeck = 6;
+
+    // Bottom workbench navigation (7 pages partitioned across DailyGym & TranscribeAndTheory)
+    private StudioWorkbench _workbench = StudioWorkbench.TranscribeAndTheory;
+    private int _lastDailyGymTab = TabDrills;
+    private int _lastTranscribeTab = TabLessons;
+    private StackPanel _tabBarPanel = null!;
+    private Border _dailyGymBanner = null!;
+    private TextBlock _dailyGymSummaryText = null!;
+    private readonly StackPanel[] _tabWrappers = new StackPanel[7];
+    private readonly Button[] _tabButtons = new Button[7];
+    private readonly Border[] _tabIndicators = new Border[7];
+    private readonly UIElement[] _tabPages = new UIElement[7];
     private ScaleDrillStageView _drillStage = null!;
     private EarTrainerStageView _earStage = null!;
+    private EarTrainerStageView _realSongDeckStage = null!;
     private int _activeTab;
 
-    // Tab 0: Lessons (8 Units · 24 Interactive Practical Guitar Theory Lessons)
+    // Tab 0: Lessons (4 Tiers · 28 Interactive Practical Guitar Theory Lessons)
     private TextBlock _lessonProgressText = null!;
     private ProgressBar _lessonProgressBar = null!;
-    private ComboBox _lessonUnitFilterBox = null!;
-    private string _lessonUnitFilter = "";
+    private WrapPanel _lessonTierFilterWrap = null!;
+    private TheoryLessonTier? _lessonTierFilter = TheoryLessonTier.Beginner;
     private StackPanel _lessonListPanel = null!;
     private WrapPanel _lessonStepPills = null!;
     private TextBlock _lessonStepCounter = null!;
@@ -100,9 +129,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Button _lessonMasteredBtn = null!;
     private TextBlock _lessonTitleText = null!;
     private TextBlock _lessonSummaryText = null!;
+    private TextBlock _lessonStepBadgeText = null!;
+    private TextBlock _lessonStepHeadingText = null!;
     private TextBlock _lessonBodyText = null!;
     private Border _lessonFormulaCard = null!;
     private TextBlock _lessonFormulaText = null!;
+    private Border _lessonGlossaryCard = null!;
+    private StackPanel _lessonGlossaryList = null!;
     private Border _lessonCompareCard = null!;
     private WrapPanel _lessonCompareWrap = null!;
     private TextBlock _lessonCompareHintText = null!;
@@ -118,6 +151,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private WrapPanel _lessonPortalWrap = null!;
     private Button _lessonPrevBtn = null!;
     private Button _lessonNextBtn = null!;
+    private Button _lessonApplyDemoBtn = null!;
     private int _activeLessonIndex; // Start at Lesson 01
     private int _activeStepIndex;
 
@@ -227,10 +261,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             var note = MusicTheoryCatalog.MidiToNoteWithOctave(midi, preferFlats);
             var deg = MusicTheoryCatalog.GetDegreeLabel(midi % 12, _fretboard.TonicPitch);
             _setStatus?.Invoke($"指板发声：{note}（{6 - stringIdx}弦 {fret}品 · 当前调内音级：{deg}）");
-            if (_activeTab == 0)
+            if (_activeTab == TabLessons)
                 HandleLessonQuizFretClick(stringIdx, fret, midi);
-            else if (_activeTab == 4)
+            else if (_activeTab == TabEarTrainer)
                 _earStage?.OnFretboardClicked(stringIdx, fret, midi);
+            else if (_activeTab == TabRealSongDeck)
+                _realSongDeckStage?.OnFretboardClicked(stringIdx, fret, midi);
         };
 
         _fretboard.CagedBadgeClicked += letter =>
@@ -240,6 +276,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard.ShowCagedBoxes = true;
             _fretboard.ActiveCagedFilter = isAlreadyFocused ? "ALL" : letter;
             _fretboard.HighlightedChord = null;
+            _fretboard.ClearTeachingOverlay();
             SyncTopControlsFromFretboard();
             _fretboard.Refresh();
 
@@ -260,6 +297,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard.ShowThreeNpsBoxes = true;
             _fretboard.ActiveThreeNpsPosition = isAlready ? 0 : npsPos;
             _fretboard.HighlightedChord = null;
+            _fretboard.ClearTeachingOverlay();
             SyncTopControlsFromFretboard();
             _fretboard.Refresh();
 
@@ -293,7 +331,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         LoadLesson(0, 0, applyToFretboard: false);
         SelectChordBySymbol("C", syncToFretboard: false, autoAudition: false);
         LoadProgressionPreset(MusicTheoryCatalog.ProgressionPresets[0]);
-        SwitchTab(0);
+        SetWorkbench(StudioWorkbench.TranscribeAndTheory, notifyHost: false);
     }
 
     public void AttachHost(
@@ -304,7 +342,11 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Action? onSongMutated = null,
         LibraryStore? store = null,
         Action<ElectricSoloFretboardContext>? onOpenElectricSoloImport = null,
-        Action<string>? onOpenTuner = null)
+        Action<string>? onOpenTuner = null,
+        Action<StudioWorkbench>? onWorkbenchRequested = null,
+        Action<AudioDeckTrackRecord, string?>? onBindDeckTrackToCurrentSong = null,
+        Action<AudioDeckTrackRecord, string?>? onCreateSongFromDeckTrack = null,
+        Action<GuitarToneKind>? onToneChanged = null)
     {
         _getCurrentSong = getCurrentSong;
         _getLibrary = getLibrary;
@@ -314,17 +356,79 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _store = store;
         _onOpenElectricSoloImport = onOpenElectricSoloImport;
         _onOpenTuner = onOpenTuner;
+        _onWorkbenchRequested = onWorkbenchRequested;
+        _onBindDeckTrackToCurrentSong = onBindDeckTrackToCurrentSong;
+        _onCreateSongFromDeckTrack = onCreateSongFromDeckTrack;
+        _onToneChanged = onToneChanged;
+        SetTone(GuitarAudioService.DefaultTone, notifyHost: false);
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
+        RefreshDailyGymSummary();
     }
 
-    public void OnEnteredStudio()
+    public void SetTone(GuitarToneKind tone, bool notifyHost = false)
     {
+        _audio.Tone = tone;
+        GuitarAudioService.DefaultTone = tone;
+        if (_toneBox is not null)
+        {
+            _syncingControls = true;
+            try
+            {
+                for (var i = 0; i < _toneBox.Items.Count; i++)
+                {
+                    if (_toneBox.Items[i] is ComboBoxItem { Tag: GuitarToneKind tk } && tk == tone)
+                    {
+                        _toneBox.SelectedIndex = i;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _syncingControls = false;
+            }
+        }
+        if (notifyHost)
+            _onToneChanged?.Invoke(tone);
+    }
+
+    public void SetWorkbench(StudioWorkbench workbench, bool notifyHost = false)
+    {
+        _workbench = workbench;
+        if (_dailyGymBanner is not null)
+            _dailyGymBanner.Visibility = workbench == StudioWorkbench.DailyGym ? Visibility.Visible : Visibility.Collapsed;
+
+        RebuildWorkbenchTabStrip();
+        RefreshDailyGymSummary();
+
+        var targetTab = workbench == StudioWorkbench.DailyGym ? _lastDailyGymTab : _lastTranscribeTab;
+        if (!TabBelongsToWorkbench(targetTab, workbench))
+            targetTab = workbench == StudioWorkbench.DailyGym ? TabDrills : TabLessons;
+
+        SwitchTab(targetTab, allowWorkbenchSync: false);
+        if (notifyHost)
+            _onWorkbenchRequested?.Invoke(workbench);
+    }
+
+    public void OpenGrooveWorkshopForCurrentSong()
+    {
+        SetWorkbench(StudioWorkbench.TranscribeAndTheory, notifyHost: true);
+        SyncWithCurrentSong(silent: true);
+        SwitchTab(TabProgression, allowWorkbenchSync: false);
+        ImportProgressionFromCurrentSong();
+        ShowGrooveWorkshop();
+    }
+
+    public void OnEnteredStudio(StudioWorkbench? targetWorkbench = null)
+    {
+        if (targetWorkbench.HasValue)
+            SetWorkbench(targetWorkbench.Value, notifyHost: false);
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
-        SyncWithCurrentSong(silent: true);
+        RefreshDailyGymSummary();
     }
 
     public void OnLeftStudio()
@@ -334,33 +438,39 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         StopGroovePreviewPlayback();
         _drillStage?.StopPlayback();
         _earStage?.StopPlayback();
+        _realSongDeckStage?.StopPlayback();
         _fretboard.StopAnimations();
         _audio.Stop();
     }
 
     public bool HandleSpaceKey()
     {
-        if (_activeTab == 4)
+        if (_activeTab == TabRealSongDeck)
+        {
+            _realSongDeckStage?.HandleSpaceKey();
+            return true;
+        }
+        if (_activeTab == TabEarTrainer)
         {
             _earStage?.HandleSpaceKey();
             return true;
         }
-        if (_activeTab == 3)
+        if (_activeTab == TabDrills)
         {
             _drillStage?.TogglePlaybackFromShortcut();
             return true;
         }
-        if (_activeTab == 2)
+        if (_activeTab == TabProgression)
         {
             ToggleProgressionPlayback();
             return true;
         }
-        if (_activeTab == 1)
+        if (_activeTab == TabChordAnatomy)
         {
             PlayActiveChord(arpeggio: false);
             return true;
         }
-        if (_activeTab == 0)
+        if (_activeTab == TabLessons)
         {
             PlayAnimatedFretboardSequence();
             return true;
@@ -370,7 +480,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     public bool HandleEnterKey()
     {
-        if (_activeTab == 4)
+        if (_activeTab == TabEarTrainer)
             return _earStage?.HandleEnterKey() == true;
         return false;
     }
@@ -381,7 +491,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _reverseFinderMode = false;
         _activeVoicingLens = VoicingLensKind.AllPositions;
         SyncWithCurrentSong(silent: true);
-        SwitchTab(1);
+        SwitchTab(TabChordAnatomy);
         SelectChordBySymbol(chordSymbol, syncToFretboard: true, autoAudition: true);
         RebuildChordRootButtons();
         RebuildChordQualityButtons();
@@ -458,8 +568,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 .FirstOrDefault();
             if (matched is not null)
             {
-                minFret = matched.MinFret;
-                maxFret = matched.MaxFret;
+                var (_, _, spanMin, spanMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(
+                    matched, tonic, _fretboard.Scale, tuning, _fretboard.Capo, FretboardCanvas.TotalFrets);
+                minFret = spanMin;
+                maxFret = spanMax;
                 posLabel = $"CAGED {matched.ShapeLetter} 形 ({minFret}–{maxFret}品)";
             }
         }
@@ -586,8 +698,60 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         // ─── Row 1: Bottom 4-Tab Modern Workspace ─────────────────────────────────────
         var studioCard = CreateElevatedCard(padding: new Thickness(16, 10, 16, 14));
         var studioGrid = new Grid();
-        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        studioGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Compact Daily Gym Summary Bar
+        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Workbench Tabs
+        studioGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Active Stage
+
+        // Compact Daily Gym Check-In & Quick-Launch Strip (visible only in DailyGym workbench)
+        _dailyGymBanner = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Background = AppDialogs.AccentLightBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(186, 214, 196)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 7, 14, 7),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var gymDock = new DockPanel();
+        var gymActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+        var startDrillRoutineBtn = CreatePillButton("🔥 开始今日连播", isPrimary: true,
+            toolTip: "切入「指板练功房」并立即启动每日自动连播日课");
+        startDrillRoutineBtn.Margin = new Thickness(0, 0, 8, 0);
+        startDrillRoutineBtn.Click += (_, _) =>
+        {
+            SwitchTab(TabDrills, allowWorkbenchSync: false);
+            _drillStage?.StartDailyWorkoutFromShortcut();
+        };
+        gymActions.Children.Add(startDrillRoutineBtn);
+
+        var startEarWarmupBtn = CreatePillButton("⏱ 5 分钟练耳热身", isPrimary: false,
+            toolTip: "切入「五阶练耳训练」并立即开始 8 题综合热身");
+        startEarWarmupBtn.Click += (_, _) =>
+        {
+            SwitchTab(TabEarTrainer, allowWorkbenchSync: false);
+            _earStage?.StartDailyWarmupFromShortcut();
+        };
+        gymActions.Children.Add(startEarWarmupBtn);
+
+        DockPanel.SetDock(gymActions, Dock.Right);
+        gymDock.Children.Add(gymActions);
+
+        _dailyGymSummaryText = new TextBlock
+        {
+            Text = "⚡ 今日练功：加载中...",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.AccentHoverBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 0, 12, 0)
+        };
+        gymDock.Children.Add(_dailyGymSummaryText);
+        _dailyGymBanner.Child = gymDock;
+        Grid.SetRow(_dailyGymBanner, 0);
+        studioGrid.Children.Add(_dailyGymBanner);
 
         // Modern Underline Tab Navigation Bar + Right-Side Quick Snapshot CTA
         var navBorder = new Border
@@ -632,9 +796,18 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         DockPanel.SetDock(navRightActions, Dock.Right);
         navDock.Children.Add(navRightActions);
 
-        var tabBar = new StackPanel { Orientation = Orientation.Horizontal };
-        string[] tabLabels = ["📖 互动乐理与 CAGED 课", "🎸 和弦解剖库", "🎵 和弦进行 & 靶向音", "⚡ 指板练功房", "👂 练耳扒谱室", "🗂 我的乐理收集本"];
-        for (var i = 0; i < 6; i++)
+        _tabBarPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        string[] tabLabels =
+        [
+            "📖 28 节乐理课",
+            "🎸 和弦解剖 & 点弦",
+            "🎵 进行 & 律动编配",
+            "⚡ 指板练功房 (39套)",
+            "👂 五阶练耳训练",
+            "🗂 我的收集本",
+            "🎧 真歌扒谱定调"
+        ];
+        for (var i = 0; i < tabLabels.Length; i++)
         {
             var idx = i;
             var wrapper = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
@@ -655,21 +828,21 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 Background = AppDialogs.AccentBrush,
                 Visibility = Visibility.Hidden
             };
+            _tabWrappers[i] = wrapper;
             _tabButtons[i] = btn;
             _tabIndicators[i] = indicator;
             wrapper.Children.Add(btn);
             wrapper.Children.Add(indicator);
-            tabBar.Children.Add(wrapper);
         }
         var tabBarScroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = tabBar
+            Content = _tabBarPanel
         };
         navDock.Children.Add(tabBarScroll);
         navBorder.Child = navDock;
-        Grid.SetRow(navBorder, 0);
+        Grid.SetRow(navBorder, 1);
         studioGrid.Children.Add(navBorder);
 
         _drillStage = new ScaleDrillStageView(
@@ -678,7 +851,11 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             SyncTopControlsFromFretboard,
             () => _getCurrentSong?.Invoke(),
             () => _getLibrary?.Invoke(),
-            () => _onLibraryMutated?.Invoke(),
+            () =>
+            {
+                _onLibraryMutated?.Invoke();
+                RefreshDailyGymSummary();
+            },
             () =>
             {
                 _onSongMutated?.Invoke();
@@ -690,32 +867,52 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard,
             _audio,
             () => _getLibrary?.Invoke(),
-            () => _onLibraryMutated?.Invoke(),
+            () =>
+            {
+                _onLibraryMutated?.Invoke();
+                RefreshDailyGymSummary();
+            },
             exportedSteps =>
             {
                 StopProgressionPlayback();
                 _progressionSteps = exportedSteps;
                 RebuildProgressionTimeline();
                 UpdateProgressionLivePanel(_progressionSteps.FirstOrDefault());
-                SwitchTab(2);
+                SwitchTab(TabProgression);
                 ActivateProgressionStep(0, playSound: true);
-                _setStatus?.Invoke($"已从「练耳扒谱室」将 4 小节和弦走向导入进行台：{string.Join(" → ", exportedSteps.Select(s => s.ChordName))}");
+                _setStatus?.Invoke($"已从「五阶练耳训练」将 4 小节和弦走向导入进行台：{string.Join(" → ", exportedSteps.Select(s => s.ChordName))}");
             },
             msg => _setStatus?.Invoke(msg),
             SyncTopControlsFromFretboard,
-            () => _store);
+            () => _store,
+            scope: EarStageScope.PureEarTraining,
+            onOpenRealSongDeckPortal: () => SwitchTab(TabRealSongDeck));
+
+        _realSongDeckStage = new EarTrainerStageView(
+            _fretboard,
+            _audio,
+            () => _getLibrary?.Invoke(),
+            () => _onLibraryMutated?.Invoke(),
+            _ => { },
+            msg => _setStatus?.Invoke(msg),
+            SyncTopControlsFromFretboard,
+            () => _store,
+            scope: EarStageScope.RealSongDeckOnly,
+            onBindDeckTrackToCurrentSong: (track, key) => _onBindDeckTrackToCurrentSong?.Invoke(track, key),
+            onCreateSongFromDeckTrack: (track, key) => _onCreateSongFromDeckTrack?.Invoke(track, key));
 
         var tabHost = new Grid();
-        _tabPages[0] = BuildLessonsTab();
-        _tabPages[1] = BuildChordAnatomyTab();
-        _tabPages[2] = BuildProgressionTab();
-        _tabPages[3] = _drillStage;
-        _tabPages[4] = _earStage;
-        _tabPages[5] = BuildNotebookTab();
+        _tabPages[TabLessons] = BuildLessonsTab();
+        _tabPages[TabChordAnatomy] = BuildChordAnatomyTab();
+        _tabPages[TabProgression] = BuildProgressionTab();
+        _tabPages[TabDrills] = _drillStage;
+        _tabPages[TabEarTrainer] = _earStage;
+        _tabPages[TabNotebook] = BuildNotebookTab();
+        _tabPages[TabRealSongDeck] = _realSongDeckStage;
         foreach (var page in _tabPages)
             tabHost.Children.Add(page);
 
-        Grid.SetRow(tabHost, 1);
+        Grid.SetRow(tabHost, 2);
         studioGrid.Children.Add(tabHost);
 
         studioCard.Child = studioGrid;
@@ -903,7 +1100,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         wrap.Children.Add(_tuningBox);
 
-        _capoBox = new ComboBox { Width = 68, Height = 26, Margin = new Thickness(0, 2, 8, 2), ToolTip = "变调夹品位" };
+        _capoBox = new ComboBox { Width = 82, Height = 26, Margin = new Thickness(0, 2, 8, 2), ToolTip = "变调夹品位" };
         _capoBox.Items.Add(new ComboBoxItem { Content = "不夹", Tag = 0 });
         for (var c = 1; c <= 11; c++)
             _capoBox.Items.Add(new ComboBoxItem { Content = $"Capo {c}", Tag = c });
@@ -916,7 +1113,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         wrap.Children.Add(_capoBox);
 
         var woodSeg = CreateSegmentedContainer();
-        woodSeg.Margin = new Thickness(0, 2, 0, 2);
+        woodSeg.Margin = new Thickness(0, 2, 8, 2);
         var woodStack = (StackPanel)woodSeg.Child;
         _mapleWoodBtn = CreateSegButton("枫木");
         _mapleWoodBtn.Click += (_, _) => { _fretboard.DarkRosewood = false; UpdateWoodSegStyles(); _fretboard.Refresh(); };
@@ -926,20 +1123,36 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         woodStack.Children.Add(_roseWoodBtn);
         wrap.Children.Add(woodSeg);
 
+        // 5. Guitar Tone Selector (木吉他 / 古典吉他 / 电吉他清音 / 电吉他过载)
+        wrap.Children.Add(MakeDockLabel("音色"));
+        _toneBox = new ComboBox { Width = 88, Height = 26, Margin = new Thickness(0, 2, 0, 2), ToolTip = "切换指板、和弦与练功房的吉他物理建模音色（全应用同步）" };
+        foreach (var (kind, label) in GuitarAudioService.AllTones)
+            _toneBox.Items.Add(new ComboBoxItem { Content = label, Tag = kind });
+        _toneBox.SelectedIndex = 0;
+        _toneBox.SelectionChanged += (_, _) =>
+        {
+            if (_syncingControls || _toneBox.SelectedItem is not ComboBoxItem { Tag: GuitarToneKind tk }) return;
+            _audio.Tone = tk;
+            GuitarAudioService.DefaultTone = tk;
+            _onToneChanged?.Invoke(tk);
+            _setStatus?.Invoke($"已切换吉他试听音色：{GuitarAudioService.GetToneDisplayName(tk)}。");
+        };
+        wrap.Children.Add(_toneBox);
+
         dock.Child = wrap;
         return dock;
     }
 
-    // ─── Tab 0: Interactive Theory & CAGED Academy (8 Units · 24 Lessons) ───────────
+    // ─── Tab 0: Interactive Theory & CAGED Academy (4 Tiers · 28 Lessons) ──────────
 
     private UIElement BuildLessonsTab()
     {
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(288) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(296) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Left: Course Progress Header + Unit Filter + 24-Lesson Syllabus Rail
+        // Left: Course Progress Header + 4-Tier Filter Pills + 28-Lesson Syllabus Rail
         var leftGrid = new Grid();
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -956,7 +1169,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var progStack = new StackPanel();
         _lessonProgressText = new TextBlock
         {
-            Text = "🎓 吉他实用乐理全课 · 已掌握 0 / 24 课",
+            Text = $"🎓 实用乐理实战课 · 已掌握 0 / {MusicTheoryCatalog.Lessons.Count} 课",
             FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
@@ -977,23 +1190,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         progStack.Children.Add(_lessonProgressBar);
 
-        _lessonUnitFilterBox = new ComboBox { Height = 25, FontSize = 11.5 };
-        _lessonUnitFilterBox.Items.Add(new ComboBoxItem { Content = $"全部 8 大单元（共 {MusicTheoryCatalog.Lessons.Count} 课）", Tag = "" });
-        foreach (var unit in MusicTheoryCatalog.Lessons.Select(l => l.UnitName).Distinct())
-        {
-            var cnt = MusicTheoryCatalog.Lessons.Count(l => l.UnitName == unit);
-            _lessonUnitFilterBox.Items.Add(new ComboBoxItem { Content = $"{unit}（{cnt}课）", Tag = unit });
-        }
-        _lessonUnitFilterBox.SelectedIndex = 0;
-        _lessonUnitFilterBox.SelectionChanged += (_, _) =>
-        {
-            if (_lessonUnitFilterBox.SelectedItem is ComboBoxItem { Tag: string u })
-            {
-                _lessonUnitFilter = u;
-                RebuildLessonList();
-            }
-        };
-        progStack.Children.Add(_lessonUnitFilterBox);
+        _lessonTierFilterWrap = new WrapPanel { Margin = new Thickness(0, 1, 0, 0) };
+        RebuildLessonTierFilterPills();
+        progStack.Children.Add(_lessonTierFilterWrap);
         progCard.Child = progStack;
         Grid.SetRow(progCard, 0);
         leftGrid.Children.Add(progCard);
@@ -1020,23 +1219,31 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Grid.SetColumn(leftGrid, 0);
         grid.Children.Add(leftGrid);
 
-        // Right: Warm Editorial Interactive Lesson Stage
+        // Right: Warm Editorial Interactive Lesson Stage (2-Column Bento Layout)
         var rightCard = new Border
         {
             Background = WarmPaperBg,
             BorderBrush = WarmPaperBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(20, 14, 20, 14)
+            Padding = new Thickness(18, 14, 18, 12)
         };
         var rightGrid = new Grid();
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Meta + Mastery pill
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Step pills
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title + Summary
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Rich Interactive Body
-        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Action & Portal bar
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Editorial Header (Meta + Course Title + Stepper)
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 2-Col Bento Content
+        rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Action & Portal Footer
 
-        var metaRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        // ── Editorial Header Banner ──
+        var headerCard = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 228)),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(0, 0, 0, 10),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var headerStack = new StackPanel();
+
+        var metaRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var rightMetaStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _lessonStepCounter = new TextBlock
         {
@@ -1050,7 +1257,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         _lessonMasteredBtn = CreatePillButton("○ 标记已掌握", isPrimary: false, toolTip: "手动标记或通过指板随堂闯关自动点亮已掌握进度");
         _lessonMasteredBtn.FontSize = 11;
-        _lessonMasteredBtn.Padding = new Thickness(9, 2.5, 9, 2.5);
+        _lessonMasteredBtn.Padding = new Thickness(10, 3, 10, 3);
         _lessonMasteredBtn.Click += (_, _) => ToggleCurrentLessonMastered();
         rightMetaStack.Children.Add(_lessonMasteredBtn);
         DockPanel.SetDock(rightMetaStack, Dock.Right);
@@ -1059,24 +1266,20 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var unitPill = new Border
         {
             Background = AppDialogs.AccentLightBrush,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(9, 2.5, 9, 2.5),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(186, 217, 198)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(10, 2.5, 10, 2.5),
             HorizontalAlignment = HorizontalAlignment.Left
         };
         _lessonUnitBadge = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.AccentHoverBrush };
         unitPill.Child = _lessonUnitBadge;
         metaRow.Children.Add(unitPill);
-        Grid.SetRow(metaRow, 0);
-        rightGrid.Children.Add(metaRow);
+        headerStack.Children.Add(metaRow);
 
-        _lessonStepPills = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        Grid.SetRow(_lessonStepPills, 1);
-        rightGrid.Children.Add(_lessonStepPills);
-
-        var titleStack = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         _lessonTitleText = new TextBlock
         {
-            FontSize = 17,
+            FontSize = 17.5,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.TitleBrush,
             TextWrapping = TextWrapping.Wrap
@@ -1086,32 +1289,86 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             FontSize = 12,
             Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 3, 0, 0)
+            Margin = new Thickness(0, 2, 0, 8)
         };
-        titleStack.Children.Add(_lessonTitleText);
-        titleStack.Children.Add(_lessonSummaryText);
-        Grid.SetRow(titleStack, 2);
-        rightGrid.Children.Add(titleStack);
+        headerStack.Children.Add(_lessonTitleText);
+        headerStack.Children.Add(_lessonSummaryText);
 
-        var bodyStack = new StackPanel();
+        _lessonStepPills = new WrapPanel();
+        headerStack.Children.Add(_lessonStepPills);
+
+        headerCard.Child = headerStack;
+        Grid.SetRow(headerCard, 0);
+        rightGrid.Children.Add(headerCard);
+
+        // ── 2-Column Editorial Bento Stage ──
+        var bentoGrid = new Grid();
+        bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.38, GridUnitType.Star) });
+        bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+
+        // Left Column: Step Reading Card + Formula Callout + Fretboard Quiz
+        var leftColStack = new StackPanel { Margin = new Thickness(0, 0, 2, 4) };
+
+        var readingCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(218, 229, 222)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(16, 13, 16, 14),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var readingStack = new StackPanel();
+        var stepHeadRow = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
+        var stepBadgeBorder = new Border
+        {
+            Background = AppDialogs.AccentBrush,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(0, 1, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        _lessonStepBadgeText = new TextBlock
+        {
+            FontSize = 10,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White
+        };
+        stepBadgeBorder.Child = _lessonStepBadgeText;
+        DockPanel.SetDock(stepBadgeBorder, Dock.Left);
+        stepHeadRow.Children.Add(stepBadgeBorder);
+
+        _lessonStepHeadingText = new TextBlock
+        {
+            FontSize = 14.2,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        stepHeadRow.Children.Add(_lessonStepHeadingText);
+        readingStack.Children.Add(stepHeadRow);
+
         _lessonBodyText = new TextBlock
         {
             FontSize = 13.5,
             Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = 24,
-            Margin = new Thickness(0, 0, 0, 12)
+            LineHeight = 25
         };
-        bodyStack.Children.Add(_lessonBodyText);
+        readingStack.Children.Add(_lessonBodyText);
+        readingCard.Child = readingStack;
+        leftColStack.Children.Add(readingCard);
 
-        // 1. Key Formula / Mnemonic Callout Card
+        // Key Formula / Mnemonic Callout Card
         _lessonFormulaCard = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(238, 247, 241)),
+            Background = new SolidColorBrush(Color.FromRgb(236, 246, 240)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(47, 107, 72)),
             BorderThickness = new Thickness(4, 1, 1, 1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 8, 12, 8),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 10, 14, 10),
             Margin = new Thickness(0, 0, 0, 10),
             Visibility = Visibility.Collapsed
         };
@@ -1122,67 +1379,33 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             FontSize = 11,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
-            Margin = new Thickness(0, 0, 0, 3)
+            Margin = new Thickness(0, 0, 0, 4)
         });
         _lessonFormulaText = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = 20
+            LineHeight = 21
         };
         formulaStack.Children.Add(_lessonFormulaText);
         _lessonFormulaCard.Child = formulaStack;
-        bodyStack.Children.Add(_lessonFormulaCard);
+        leftColStack.Children.Add(_lessonFormulaCard);
 
-        // 2. Interactive AB Ear-Comparison Bench
-        _lessonCompareCard = new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 9, 12, 9),
-            Margin = new Thickness(0, 0, 0, 10),
-            Visibility = Visibility.Collapsed
-        };
-        var cmpStack = new StackPanel();
-        cmpStack.Children.Add(new TextBlock
-        {
-            Text = "🎧 AB 听感对比试验台 · 点击任意胶囊，上方指板同步变形并试听差异",
-            FontSize = 11,
-            FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216)),
-            Margin = new Thickness(0, 0, 0, 6)
-        });
-        _lessonCompareWrap = new WrapPanel();
-        cmpStack.Children.Add(_lessonCompareWrap);
-        _lessonCompareHintText = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = AppDialogs.BodyBrush,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(2, 4, 0, 0),
-            Visibility = Visibility.Collapsed
-        };
-        cmpStack.Children.Add(_lessonCompareHintText);
-        _lessonCompareCard.Child = cmpStack;
-        bodyStack.Children.Add(_lessonCompareCard);
-
-        // 3. Interactive Fretboard Point-and-Click Quiz Card
+        // Interactive Fretboard Point-and-Click Quiz Card
         _lessonQuizCard = new Border
         {
             Background = new SolidColorBrush(Color.FromRgb(255, 251, 235)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
             BorderThickness = new Thickness(4, 1, 1, 1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 9, 12, 9),
+            Padding = new Thickness(14, 10, 14, 10),
             Margin = new Thickness(0, 0, 0, 10),
             Visibility = Visibility.Collapsed
         };
         var quizStack = new StackPanel();
-        var quizHead = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var quizHead = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
         var hintBtn = CreatePillButton("💡 闪烁提示", isPrimary: false, toolTip: "在上方指板短暂闪烁目标音位置");
         hintBtn.FontSize = 10.5;
         hintBtn.Padding = new Thickness(8, 2, 8, 2);
@@ -1191,8 +1414,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         quizHead.Children.Add(hintBtn);
         quizHead.Children.Add(new TextBlock
         {
-            Text = "🎯 随堂指板点按闯关（直接在上方全景指板点击对应品格验证）",
-            FontSize = 11,
+            Text = "🎯 随堂指板点按闯关",
+            FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
             VerticalAlignment = VerticalAlignment.Center
@@ -1206,15 +1429,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Foreground = AppDialogs.TitleBrush,
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 20,
-            Margin = new Thickness(0, 0, 0, 6)
+            Margin = new Thickness(0, 0, 0, 7)
         };
         quizStack.Children.Add(_lessonQuizPromptText);
 
         _lessonQuizFeedbackBorder = new Border
         {
             Background = new SolidColorBrush(Color.FromRgb(254, 243, 199)),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(9, 5, 9, 5)
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(10, 6, 10, 6)
         };
         _lessonQuizFeedbackText = new TextBlock
         {
@@ -1226,55 +1449,150 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _lessonQuizFeedbackBorder.Child = _lessonQuizFeedbackText;
         quizStack.Children.Add(_lessonQuizFeedbackBorder);
         _lessonQuizCard.Child = quizStack;
-        bodyStack.Children.Add(_lessonQuizCard);
+        leftColStack.Children.Add(_lessonQuizCard);
 
-        // 4. Interactive Scale Formula Pills (Click any degree -> flashes all occurrences on fretboard & plays note!)
+        Grid.SetColumn(leftColStack, 0);
+        bentoGrid.Children.Add(leftColStack);
+
+        // Right Column: AB Comparison Bench + Bilingual Terminology Dictionary Cards + Scale Formula + CAGED Quick-Jump
+        var rightColStack = new StackPanel { Margin = new Thickness(0, 0, 2, 4) };
+
+        // Interactive AB Ear-Comparison Bench
+        _lessonCompareCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(245, 249, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(13, 10, 13, 10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = Visibility.Collapsed
+        };
+        var cmpStack = new StackPanel();
+        cmpStack.Children.Add(new TextBlock
+        {
+            Text = "🎧 AB 听感对比试验台",
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216)),
+            Margin = new Thickness(0, 0, 0, 2)
+        });
+        cmpStack.Children.Add(new TextBlock
+        {
+            Text = "点击切换上方指板同步变形并试听差异",
+            FontSize = 10.5,
+            Foreground = AppDialogs.MutedBrush,
+            Margin = new Thickness(0, 0, 0, 7)
+        });
+        _lessonCompareWrap = new WrapPanel();
+        cmpStack.Children.Add(_lessonCompareWrap);
+        _lessonCompareHintText = new TextBlock
+        {
+            FontSize = 11.8,
+            Foreground = AppDialogs.BodyBrush,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19,
+            Margin = new Thickness(2, 6, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+        cmpStack.Children.Add(_lessonCompareHintText);
+        _lessonCompareCard.Child = cmpStack;
+        rightColStack.Children.Add(_lessonCompareCard);
+
+        // Bilingual Professional Terminology Dictionary Card (Instant-read cards!)
+        _lessonGlossaryCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(218, 229, 222)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(13, 10, 13, 10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = Visibility.Collapsed
+        };
+        var glossaryStack = new StackPanel();
+        glossaryStack.Children.Add(new TextBlock
+        {
+            Text = "📘 本课必知专业术语（中英对照）",
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(0, 0, 0, 7)
+        });
+        _lessonGlossaryList = new StackPanel();
+        glossaryStack.Children.Add(_lessonGlossaryList);
+        _lessonGlossaryCard.Child = glossaryStack;
+        rightColStack.Children.Add(_lessonGlossaryCard);
+
+        // Interactive Scale Formula Pills
         var scaleFormulaCard = new Border
         {
             Background = Brushes.White,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 8, 12, 8),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(13, 10, 13, 10),
             Margin = new Thickness(0, 0, 0, 10)
         };
         var scaleFormulaStack = new StackPanel();
         scaleFormulaStack.Children.Add(new TextBlock
         {
-            Text = "本步音阶配方 · 点击任意音级，全指板同名音同步闪烁发声",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.MutedBrush,
-            Margin = new Thickness(0, 0, 0, 6)
+            Text = "🎹 本步音阶配方（点击全指板闪烁发声）",
+            FontSize = 11.2,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(0, 0, 0, 7)
         });
         _lessonScalePillsWrap = new WrapPanel();
         scaleFormulaStack.Children.Add(_lessonScalePillsWrap);
         scaleFormulaCard.Child = scaleFormulaStack;
-        bodyStack.Children.Add(scaleFormulaCard);
+        rightColStack.Children.Add(scaleFormulaCard);
 
-        // 5. Interactive CAGED 5-Box Quick-Jump Cards
+        // Interactive CAGED 5-Box Quick-Jump Cards (Advanced / Master only)
         _lessonCagedSection = new StackPanel();
-        _lessonCagedSection.Children.Add(new TextBlock
+        var cagedBoxCard = new Border
         {
-            Text = "本调 CAGED 五把位直切速览（点哪张卡，上方指板立即聚焦哪块并试听）",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.MutedBrush,
-            Margin = new Thickness(2, 0, 0, 6)
+            Background = Brushes.White,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(13, 10, 13, 10),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        var cagedBoxInner = new StackPanel();
+        cagedBoxInner.Children.Add(new TextBlock
+        {
+            Text = "🗺 本调 CAGED 五把位直切速览",
+            FontSize = 11.2,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(0, 0, 0, 6)
         });
         _lessonCagedCardsWrap = new WrapPanel();
-        _lessonCagedSection.Children.Add(_lessonCagedCardsWrap);
-        bodyStack.Children.Add(_lessonCagedSection);
+        cagedBoxInner.Children.Add(_lessonCagedCardsWrap);
+        cagedBoxCard.Child = cagedBoxInner;
+        _lessonCagedSection.Children.Add(cagedBoxCard);
+        rightColStack.Children.Add(_lessonCagedSection);
+
+        Grid.SetColumn(rightColStack, 2);
+        bentoGrid.Children.Add(rightColStack);
 
         var bodyScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = bodyStack
+            Content = bentoGrid
         };
-        Grid.SetRow(bodyScroll, 3);
+        Grid.SetRow(bodyScroll, 1);
         rightGrid.Children.Add(bodyScroll);
 
-        var bottomBar = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var footerBorder = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 228)),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+        var bottomBar = new DockPanel();
         var navBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _lessonPrevBtn = CreatePillButton("← 上一步", isPrimary: false);
         _lessonPrevBtn.Margin = new Thickness(0, 0, 8, 0);
@@ -1294,17 +1612,24 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         playShapeBtn.Click += (_, _) => PlayAnimatedFretboardSequence();
 
         var playChordBtn = CreatePillButton("▶ 听核心和弦", isPrimary: false, toolTip: "扫弦试听藏在当前把位里的核心和弦");
-        playChordBtn.Margin = new Thickness(0, 2, 8, 2);
+        playChordBtn.Margin = new Thickness(0, 2, 6, 2);
         playChordBtn.Click += (_, _) => PlayAnimatedFretboardTriad();
+
+        _lessonApplyDemoBtn = CreatePillButton("🎯 载入示范调", isPrimary: false, toolTip: "将上方指板的调号与变调夹切到本步教材示范设定（同步显示教学箭头与标注）");
+        _lessonApplyDemoBtn.Margin = new Thickness(0, 2, 8, 2);
+        _lessonApplyDemoBtn.Visibility = Visibility.Collapsed;
+        _lessonApplyDemoBtn.Click += (_, _) => LoadLesson(_activeLessonIndex, _activeStepIndex, applyToFretboard: true, applyLessonKeyAndCapo: true);
 
         _lessonPortalWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         leftDemoWrap.Children.Add(playShapeBtn);
         leftDemoWrap.Children.Add(playChordBtn);
+        leftDemoWrap.Children.Add(_lessonApplyDemoBtn);
         leftDemoWrap.Children.Add(_lessonPortalWrap);
         bottomBar.Children.Add(leftDemoWrap);
 
-        Grid.SetRow(bottomBar, 4);
-        rightGrid.Children.Add(bottomBar);
+        footerBorder.Child = bottomBar;
+        Grid.SetRow(footerBorder, 2);
+        rightGrid.Children.Add(footerBorder);
 
         rightCard.Child = rightGrid;
         Grid.SetColumn(rightCard, 2);
@@ -2211,22 +2536,93 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     // ─── State & Tab Synchronization ──────────────────────────────────────────────────
 
-    private void SwitchTab(int idx)
+    private static bool TabBelongsToWorkbench(int tabIdx, StudioWorkbench workbench) =>
+        workbench == StudioWorkbench.DailyGym
+            ? tabIdx is TabDrills or TabEarTrainer
+            : tabIdx is TabRealSongDeck or TabChordAnatomy or TabProgression or TabLessons or TabNotebook;
+
+    private void RebuildWorkbenchTabStrip()
     {
-        _activeTab = Math.Clamp(idx, 0, 5);
-        if (_activeTab != 2)
+        if (_tabBarPanel is null) return;
+        _tabBarPanel.Children.Clear();
+        int[] order = _workbench == StudioWorkbench.DailyGym
+            ? [TabDrills, TabEarTrainer]
+            : [TabLessons, TabProgression, TabChordAnatomy, TabRealSongDeck, TabNotebook];
+        foreach (var idx in order)
+            _tabBarPanel.Children.Add(_tabWrappers[idx]);
+    }
+
+    public void RefreshDailyGymSummary()
+    {
+        if (_dailyGymSummaryText is null) return;
+        var lib = _getLibrary?.Invoke();
+        if (lib is null)
+        {
+            _dailyGymSummaryText.Text = "⚡ 今日练功：挑一套指板日课或 5 分钟练耳热身开始今天的练习";
+            return;
+        }
+
+        var todayKey = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var todayLog = lib.WorkoutLogs.FirstOrDefault(x => x.DateKey == todayKey);
+        var todayMins = todayLog?.Minutes ?? 0;
+
+        var streak = 0;
+        var logDates = new HashSet<string>(lib.WorkoutLogs.Where(x => x.Minutes > 0 || x.CompletedDrills > 0).Select(x => x.DateKey));
+        var cursor = DateTime.Today;
+        if (!logDates.Contains(cursor.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))
+            cursor = cursor.AddDays(-1);
+        while (logDates.Contains(cursor.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))
+        {
+            streak++;
+            cursor = cursor.AddDays(-1);
+        }
+
+        var earAcc = lib.EarTotalAttempts > 0
+            ? (int)Math.Round(100.0 * lib.EarTotalCorrect / lib.EarTotalAttempts)
+            : 0;
+        var earPart = lib.EarTotalAttempts > 0
+            ? $"练耳累计 {lib.EarTotalCorrect}/{lib.EarTotalAttempts} 题（命中率 {earAcc}%）"
+            : "练耳待开启（推荐 5 分钟热身）";
+        var streakPart = streak > 0 ? $" · 连续打卡 {streak} 天" : "";
+        _dailyGymSummaryText.Text = $"⚡ 今日练手 {todayMins} 分钟{streakPart}   |   👂 {earPart}";
+    }
+
+    private void SwitchTab(int idx, bool allowWorkbenchSync = true)
+    {
+        _activeTab = Math.Clamp(idx, 0, _tabPages.Length - 1);
+
+        var ownerWorkbench = TabBelongsToWorkbench(_activeTab, StudioWorkbench.DailyGym)
+            ? StudioWorkbench.DailyGym
+            : StudioWorkbench.TranscribeAndTheory;
+        if (allowWorkbenchSync && ownerWorkbench != _workbench)
+        {
+            _workbench = ownerWorkbench;
+            if (_dailyGymBanner is not null)
+                _dailyGymBanner.Visibility = _workbench == StudioWorkbench.DailyGym ? Visibility.Visible : Visibility.Collapsed;
+            RebuildWorkbenchTabStrip();
+            _onWorkbenchRequested?.Invoke(_workbench);
+        }
+
+        if (_workbench == StudioWorkbench.DailyGym)
+            _lastDailyGymTab = _activeTab;
+        else
+            _lastTranscribeTab = _activeTab;
+
+        if (_activeTab != TabProgression)
         {
             StopProgressionPlayback();
             StopGroovePreviewPlayback();
         }
-        if (_activeTab != 3)
+        if (_activeTab != TabDrills)
             _drillStage?.StopPlayback();
-        if (_activeTab != 4)
+        if (_activeTab != TabEarTrainer)
             _earStage?.StopPlayback();
+        if (_activeTab != TabRealSongDeck)
+            _realSongDeckStage?.StopPlayback();
 
-        _fretboard.ReversePickMode = _activeTab == 1 && _reverseFinderMode;
+        _fretboard.ReversePickMode = _activeTab == TabChordAnatomy && _reverseFinderMode;
 
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < _tabPages.Length; i++)
         {
             var sel = i == _activeTab;
             _tabPages[i].Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
@@ -2235,9 +2631,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _tabButtons[i].FontWeight = sel ? FontWeights.Bold : FontWeights.Normal;
         }
 
-        if (_activeTab == 0)
+        if (_activeTab != TabLessons)
+        {
+            _fretboard.ClearTeachingOverlay();
+            _fretboard.Refresh();
+        }
+
+        if (_activeTab == TabLessons)
             LoadLesson(_activeLessonIndex, _activeStepIndex, applyToFretboard: true);
-        else if (_activeTab == 1)
+        else if (_activeTab == TabChordAnatomy)
         {
             if (_reverseFinderMode)
                 RefreshReverseChordFinder(autoAudition: false);
@@ -2252,14 +2654,19 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 RefreshChordAnatomyDisplay(syncToFretboard: true);
             }
         }
-        else if (_activeTab == 2)
+        else if (_activeTab == TabProgression)
             RebuildProgressionQuickAddBar();
-        else if (_activeTab == 3)
+        else if (_activeTab == TabDrills)
             _drillStage?.OnTabActivated();
-        else if (_activeTab == 4)
+        else if (_activeTab == TabEarTrainer)
             _earStage?.OnTabActivated();
-        else if (_activeTab == 5)
+        else if (_activeTab == TabNotebook)
             RefreshNotesList();
+        else if (_activeTab == TabRealSongDeck)
+            _realSongDeckStage?.OnTabActivated();
+
+        if (_workbench == StudioWorkbench.DailyGym)
+            RefreshDailyGymSummary();
     }
 
     private bool _chordAnatomyDirty;
@@ -2278,6 +2685,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     {
         UpdateSummaryAndLegend();
         RebuildLessonPracticePanels();
+        UpdateLessonApplyDemoButton();
         RebuildChordRootButtons();
         if (_activeTab == 1)
         {
@@ -2507,6 +2915,57 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         StyleTogglePill(_lessonMasteredBtn, isDone);
     }
 
+    private void RebuildLessonTierFilterPills()
+    {
+        if (_lessonTierFilterWrap is null) return;
+        _lessonTierFilterWrap.Children.Clear();
+
+        (TheoryLessonTier? Tier, string Label)[] tiers =
+        [
+            (TheoryLessonTier.Beginner, $"🌱 初级 ({MusicTheoryCatalog.Lessons.Count(l => l.Tier == TheoryLessonTier.Beginner)})"),
+            (TheoryLessonTier.Intermediate, $"🎸 中级 ({MusicTheoryCatalog.Lessons.Count(l => l.Tier == TheoryLessonTier.Intermediate)})"),
+            (TheoryLessonTier.Advanced, $"🔥 进阶 ({MusicTheoryCatalog.Lessons.Count(l => l.Tier == TheoryLessonTier.Advanced)})"),
+            (TheoryLessonTier.Master, $"⚡ 高级 ({MusicTheoryCatalog.Lessons.Count(l => l.Tier == TheoryLessonTier.Master)})"),
+            (null, $"全部 ({MusicTheoryCatalog.Lessons.Count})")
+        ];
+
+        foreach (var (tier, label) in tiers)
+        {
+            var targetTier = tier;
+            var isSel = _lessonTierFilter == targetTier;
+            var btn = CreatePillButton(label, isPrimary: false,
+                toolTip: targetTier.HasValue ? MusicTheoryCatalog.GetLessonTierLabel(targetTier.Value) : "显示全部四阶 28 节实用乐理课");
+            btn.FontSize = 10.5;
+            btn.Padding = new Thickness(7, 2.5, 7, 2.5);
+            btn.Margin = new Thickness(0, 2, 4, 2);
+            StyleTogglePill(btn, isSel);
+            btn.Click += (_, _) =>
+            {
+                _lessonTierFilter = targetTier;
+                RebuildLessonTierFilterPills();
+                if (targetTier.HasValue && MusicTheoryCatalog.Lessons[_activeLessonIndex].Tier != targetTier.Value)
+                {
+                    var firstIdx = -1;
+                    for (var i = 0; i < MusicTheoryCatalog.Lessons.Count; i++)
+                    {
+                        if (MusicTheoryCatalog.Lessons[i].Tier == targetTier.Value)
+                        {
+                            firstIdx = i;
+                            break;
+                        }
+                    }
+                    if (firstIdx >= 0)
+                    {
+                        LoadLesson(firstIdx, 0, applyToFretboard: true);
+                        return;
+                    }
+                }
+                RebuildLessonList();
+            };
+            _lessonTierFilterWrap.Children.Add(btn);
+        }
+    }
+
     private void RebuildLessonList()
     {
         if (_lessonListPanel is null) return;
@@ -2516,7 +2975,18 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var totalCount = MusicTheoryCatalog.Lessons.Count;
         var doneCount = MusicTheoryCatalog.Lessons.Count(l => completedSet.Contains(l.Id));
         if (_lessonProgressText is not null)
-            _lessonProgressText.Text = $"🎓 实用乐理实战课 · 已掌握 {doneCount} / {totalCount} 课";
+        {
+            if (_lessonTierFilter is { } tier)
+            {
+                var tierLessons = MusicTheoryCatalog.Lessons.Where(l => l.Tier == tier).ToList();
+                var tierDone = tierLessons.Count(l => completedSet.Contains(l.Id));
+                _lessonProgressText.Text = $"🎓 {MusicTheoryCatalog.GetLessonTierShortLabel(tier)} {tierDone}/{tierLessons.Count} · 总计 {doneCount}/{totalCount} 课";
+            }
+            else
+            {
+                _lessonProgressText.Text = $"🎓 四阶实用乐理全课 · 已掌握 {doneCount} / {totalCount} 课";
+            }
+        }
         if (_lessonProgressBar is not null)
         {
             _lessonProgressBar.Maximum = Math.Max(1, totalCount);
@@ -2527,7 +2997,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         for (var i = 0; i < MusicTheoryCatalog.Lessons.Count; i++)
         {
             var lesson = MusicTheoryCatalog.Lessons[i];
-            if (!string.IsNullOrEmpty(_lessonUnitFilter) && !string.Equals(lesson.UnitName, _lessonUnitFilter, StringComparison.Ordinal))
+            if (_lessonTierFilter is { } filterTier && lesson.Tier != filterTier)
                 continue;
 
             if (lesson.UnitName != lastUnit)
@@ -2623,7 +3093,27 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
     }
 
-    private void LoadLesson(int lessonIdx, int stepIdx, bool applyToFretboard)
+    private void UpdateLessonApplyDemoButton()
+    {
+        if (_lessonApplyDemoBtn is null) return;
+        if (_activeLessonIndex < 0 || _activeLessonIndex >= MusicTheoryCatalog.Lessons.Count) return;
+        var lesson = MusicTheoryCatalog.Lessons[_activeLessonIndex];
+        var step = lesson.Steps[Math.Clamp(_activeStepIndex, 0, lesson.Steps.Count - 1)];
+        var differs = _fretboard.TonicPitch != step.TonicPitch ||
+                      _fretboard.Capo != step.Capo ||
+                      !string.Equals(_fretboard.Tuning.Id, step.TuningId, StringComparison.OrdinalIgnoreCase);
+        if (!differs)
+        {
+            _lessonApplyDemoBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var keyName = MusicTheoryCatalog.NoteName(step.TonicPitch, MusicTheoryCatalog.PreferFlatsForTonic(step.TonicPitch));
+        var capoTag = step.Capo > 0 ? $" · Capo {step.Capo}" : "";
+        _lessonApplyDemoBtn.Content = $"🎯 载入示范调 ({keyName}{capoTag})";
+        _lessonApplyDemoBtn.Visibility = Visibility.Visible;
+    }
+
+    private void LoadLesson(int lessonIdx, int stepIdx, bool applyToFretboard, bool applyLessonKeyAndCapo = false)
     {
         _activeLessonIndex = Math.Clamp(lessonIdx, 0, MusicTheoryCatalog.Lessons.Count - 1);
         var lesson = MusicTheoryCatalog.Lessons[_activeLessonIndex];
@@ -2633,11 +3123,19 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _activeCompareIdx = -1;
         _quizSolvedInCurrentStep = false;
 
+        if (_lessonTierFilter.HasValue && _lessonTierFilter.Value != lesson.Tier)
+        {
+            _lessonTierFilter = lesson.Tier;
+            RebuildLessonTierFilterPills();
+        }
+
         _lessonUnitBadge.Text = $"{lesson.UnitName} · 第 {lesson.CodeBadge} 课";
         _lessonStepCounter.Text = $"步骤 {_activeStepIndex + 1} / {lesson.Steps.Count}";
-        _lessonTitleText.Text = $"{lesson.CodeBadge}. {lesson.Title} — {step.StepTitle}";
+        _lessonTitleText.Text = $"{lesson.CodeBadge}. {lesson.Title}";
         _lessonSummaryText.Text = lesson.Summary;
-        _lessonBodyText.Text = step.Body;
+        _lessonStepBadgeText.Text = $"STEP {_activeStepIndex + 1}";
+        _lessonStepHeadingText.Text = step.StepTitle;
+        SetFormattedLessonBody(_lessonBodyText, step.Body);
 
         if (!string.IsNullOrWhiteSpace(step.KeyFormula))
         {
@@ -2649,6 +3147,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _lessonFormulaCard.Visibility = Visibility.Collapsed;
         }
 
+        RebuildLessonGlossaryCard(lesson);
         RebuildLessonCompareBench(step);
         RebuildLessonQuizCard(step);
         RebuildLessonPortals(lesson);
@@ -2679,10 +3178,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         if (applyToFretboard)
         {
-            _fretboard.TonicPitch = step.TonicPitch;
+            // Keep user's current Key/Capo/Tuning steady when browsing lessons on the left rail;
+            // only snap Key/Capo/Tuning when user explicitly clicks "🎯 载入示范调".
+            if (applyLessonKeyAndCapo)
+            {
+                _fretboard.TonicPitch = step.TonicPitch;
+                _fretboard.Tuning = MusicTheoryCatalog.GetTuning(step.TuningId);
+                _fretboard.Capo = step.Capo;
+            }
             _fretboard.Scale = MusicTheoryCatalog.GetScale(step.ScaleId);
-            _fretboard.Tuning = MusicTheoryCatalog.GetTuning(step.TuningId);
-            _fretboard.Capo = step.Capo;
             if (step.PreferredLabelMode is { } prefLabel)
                 _fretboard.LabelMode = prefLabel;
             _fretboard.ShowThreeNpsBoxes = step.ShowThreeNps;
@@ -2694,11 +3198,129 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard.HighlightedChord = string.IsNullOrWhiteSpace(step.HighlightChord)
                 ? null
                 : ChordCatalog.ByName(step.HighlightChord);
+            _fretboard.TeachingOverlay = step.Overlay;
+            _fretboard.TeachingOverlayDemoTonic = step.TonicPitch;
+            _fretboard.TeachingOverlayDemoCapo = step.Capo;
+            _fretboard.TeachingOverlayDemoTuningId = step.TuningId;
             SyncTopControlsFromFretboard();
             _fretboard.Refresh();
         }
 
+        UpdateLessonApplyDemoButton();
         RebuildLessonPracticePanels();
+    }
+
+    private static void SetFormattedLessonBody(TextBlock tb, string text)
+    {
+        tb.Inlines.Clear();
+        if (string.IsNullOrEmpty(text)) return;
+
+        var i = 0;
+        var plainStart = 0;
+        while (i < text.Length)
+        {
+            if (i + 1 < text.Length && text[i] == '*' && text[i + 1] == '*')
+            {
+                var close = text.IndexOf("**", i + 2, StringComparison.Ordinal);
+                if (close > i + 2)
+                {
+                    if (i > plainStart)
+                        tb.Inlines.Add(new Run(text[plainStart..i]));
+                    var inner = text[(i + 2)..close].Replace("`", "");
+                    tb.Inlines.Add(new Run(inner)
+                    {
+                        FontWeight = FontWeights.Bold,
+                        Foreground = AppDialogs.TitleBrush
+                    });
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            else if (text[i] == '`')
+            {
+                var close = text.IndexOf('`', i + 1);
+                if (close > i + 1)
+                {
+                    if (i > plainStart)
+                        tb.Inlines.Add(new Run(text[plainStart..i]));
+                    tb.Inlines.Add(new Run(text[(i + 1)..close])
+                    {
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = AppDialogs.AccentHoverBrush
+                    });
+                    i = close + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+
+        if (plainStart < text.Length)
+            tb.Inlines.Add(new Run(text[plainStart..]));
+    }
+
+    private void RebuildLessonGlossaryCard(TheoryLesson lesson)
+    {
+        if (_lessonGlossaryCard is null || _lessonGlossaryList is null) return;
+        _lessonGlossaryList.Children.Clear();
+        if (lesson.Glossary is not { Count: > 0 } terms)
+        {
+            _lessonGlossaryCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _lessonGlossaryCard.Visibility = Visibility.Visible;
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var term = terms[i];
+            var card = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(248, 250, 249)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 230)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, i == terms.Count - 1 ? 0 : 6)
+            };
+            var stack = new StackPanel();
+            var topRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 3) };
+            topRow.Children.Add(new TextBlock
+            {
+                Text = term.TermCn,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                Foreground = AppDialogs.TitleBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            topRow.Children.Add(new Border
+            {
+                Background = AppDialogs.AccentLightBrush,
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1, 6, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = term.TermEn,
+                    FontSize = 10.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = AppDialogs.AccentHoverBrush
+                }
+            });
+            stack.Children.Add(topRow);
+            stack.Children.Add(new TextBlock
+            {
+                Text = term.PlainMeaning,
+                FontSize = 11.4,
+                Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            });
+            card.Child = stack;
+            _lessonGlossaryList.Children.Add(card);
+        }
     }
 
     private void RebuildLessonCompareBench(TheoryLessonStep step)
@@ -2914,6 +3536,45 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 _lessonPortalWrap.Children.Add(btn);
             }
         }
+
+        if (lesson.OpenTunerPortal)
+        {
+            var btn = CreatePillButton("🎚 打开调音器", isPrimary: false, toolTip: "打开内置实时麦克风调音器，核对 6 根空弦音准");
+            btn.Margin = new Thickness(0, 2, 6, 2);
+            btn.Click += (_, _) => _onOpenTuner?.Invoke(_fretboard.Tuning.Id);
+            _lessonPortalWrap.Children.Add(btn);
+        }
+
+        if (!string.IsNullOrWhiteSpace(lesson.PracticeGrooveId))
+        {
+            var gid = lesson.PracticeGrooveId;
+            var btn = CreatePillButton("🥁 去 16 套律动工坊", isPrimary: false, toolTip: "打开「右手伴奏律动工坊」，一键试听分解、切分扫弦、打板与闷音并生成六线谱");
+            btn.Margin = new Thickness(0, 2, 6, 2);
+            btn.Click += (_, _) =>
+            {
+                _grooveCategoryFilter = null;
+                _selectedGrooveId = gid;
+                SwitchTab(TabProgression);
+                ShowGrooveWorkshop();
+            };
+            _lessonPortalWrap.Children.Add(btn);
+        }
+
+        if (lesson.OpenRealSongDeckPortal)
+        {
+            var btn = CreatePillButton("🎧 去真歌定调台", isPrimary: false, toolTip: "导入本地原曲音频，开启贝斯滤镜与 A-B 循环实战扒谱定调");
+            btn.Margin = new Thickness(0, 2, 6, 2);
+            btn.Click += (_, _) => SwitchTab(TabRealSongDeck);
+            _lessonPortalWrap.Children.Add(btn);
+        }
+
+        if (lesson.OpenEarTrainerPortal)
+        {
+            var btn = CreatePillButton("👂 去五阶练耳", isPrimary: false, toolTip: "进入「每日练功 · 五阶练耳训练」进行听音定调与级数盲听训练");
+            btn.Margin = new Thickness(0, 2, 6, 2);
+            btn.Click += (_, _) => SwitchTab(TabEarTrainer);
+            _lessonPortalWrap.Children.Add(btn);
+        }
     }
 
     private void OpenCustomProgressionFromLesson(string csvChords, int tonicPitch)
@@ -2980,9 +3641,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _lessonScalePillsWrap.Children.Add(pill);
         }
 
-        // 2. CAGED 5-box fret-range quick-jump cards (hidden when teaching 3NPS mode)
+        // 2. CAGED 5-box fret-range quick-jump cards (hidden on Beginner/Intermediate lessons & 3NPS mode to avoid visual overload)
         _lessonCagedCardsWrap.Children.Clear();
-        if (_fretboard.ShowThreeNpsBoxes)
+        var activeLesson = MusicTheoryCatalog.Lessons[Math.Clamp(_activeLessonIndex, 0, MusicTheoryCatalog.Lessons.Count - 1)];
+        if (_fretboard.ShowThreeNpsBoxes || activeLesson.Tier is TheoryLessonTier.Beginner or TheoryLessonTier.Intermediate)
         {
             _lessonCagedSection.Visibility = Visibility.Collapsed;
             return;
@@ -3003,6 +3665,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 continue;
 
             var letter = box.ShapeLetter;
+            var (_, _, spanMin, spanMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(
+                box, _fretboard.TonicPitch, _fretboard.Scale, _fretboard.Tuning, _fretboard.Capo, FretboardCanvas.TotalFrets);
             var color = (Color)ColorConverter.ConvertFromString(box.ColorHex);
             var isFocused = _fretboard.ShowCagedBoxes &&
                             string.Equals(_fretboard.ActiveCagedFilter, letter, StringComparison.OrdinalIgnoreCase);
@@ -3017,7 +3681,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 Margin = new Thickness(0, 2, 7, 4),
                 MinWidth = 88,
                 Cursor = Cursors.Hand,
-                ToolTip = $"点击聚焦 {letter} 形把位（{box.MinFret}–{box.MaxFret}品）并试听"
+                ToolTip = $"点击聚焦 {letter} 形把位（{spanMin}–{spanMax}品）并试听"
             };
             var st = new StackPanel();
             var top = new StackPanel { Orientation = Orientation.Horizontal };
@@ -3040,7 +3704,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             st.Children.Add(top);
             st.Children.Add(new TextBlock
             {
-                Text = $"{box.MinFret}–{box.MaxFret} 品",
+                Text = $"{spanMin}–{spanMax} 品",
                 FontSize = 10.5,
                 Foreground = AppDialogs.MutedBrush,
                 Margin = new Thickness(13, 2, 0, 0)
@@ -3078,7 +3742,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             if (_activeLessonIndex + 1 < MusicTheoryCatalog.Lessons.Count)
                 LoadLesson(_activeLessonIndex + 1, 0, applyToFretboard: true);
             else
-                _setStatus?.Invoke("🎉 恭喜！你已完成全部 8 大单元 24 节实用乐理实战课程！");
+                _setStatus?.Invoke($"🎉 恭喜！你已完成全部四阶 {MusicTheoryCatalog.Lessons.Count} 节实用乐理实战课程！");
         }
         else if (delta < 0 && _activeLessonIndex > 0)
         {
@@ -5226,7 +5890,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _progBeatTimer.Stop();
         _groovePlayTimer.Stop();
         _earStage?.OnLibraryReplaced();
+        _realSongDeckStage?.OnLibraryReplaced();
         RefreshNotesList();
+        RefreshDailyGymSummary();
     }
 
     public void Dispose()
@@ -5239,6 +5905,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _noteAutoSaveTimer.Stop();
         _drillStage?.Dispose();
         _earStage?.Dispose();
+        _realSongDeckStage?.Dispose();
         _fretboard.StopAnimations();
         _audio.Dispose();
     }

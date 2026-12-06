@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>弦笺 · StringNote — Windows 原生吉他记谱、乐理指板与练耳扒谱工作台</title>
-  <meta name="description" content="弦笺 (StringNote) 是面向 Windows 的轻量原生吉他工作台，集 AI 识谱、歌词和弦与规范六线谱排版、0–17 品 CAGED/3NPS 互动指板乐理、37 套指板练功房、五阶练耳与本地真歌定调台及 SQLite 万级曲库于一体。" />
+  <meta name="description" content="弦笺 (StringNote) 是面向 Windows 的轻量原生吉他工作台，集 AI 三模板识谱（弹唱/指弹/电吉他 Solo）、歌词和弦与规范六线谱排版、0–17 品 CAGED/3NPS 互动指板乐理、39 套指板练功房、五阶练耳与真歌定调台、9 调弦实时调音器及 SQLite 万级曲库于一体。" />
   <meta property="og:title" content="弦笺 · StringNote — 写谱、乐理指板、练耳扒谱一站式原生吉他工作台" />
-  <meta property="og:description" content="AI 识谱导入、规范六线谱实时试听、24 节互动乐理课、37 套指板练功房、五阶练耳与真歌 A–B 循环定调台，底层 SQLite 本地离线存储。" />
+  <meta property="og:description" content="AI 三模板识谱与 Solo 编配、16 种技巧规范六线谱实时试听、四阶 28 节互动乐理课、39 套指板练功房、五阶练耳与真歌定调台、9 调弦实时调音器与 MIDI 导出，SQLite 本地离线存储。" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://li-songbai.github.io/StringNote/" />
   <link rel="icon" type="image/png" href="./favicon.png" />
@@ -30,6 +30,7 @@
       <nav class="nav-links" aria-label="主导航">
         <a href="#studio">工作台体验</a>
         <a href="#features">核心特性</a>
+        <a href="#catalog">功能全景</a>
         <a href="#architecture">本地架构</a>
         <a href="#shortcuts">键盘效率</a>
         <a href="#download">下载安装</a>
@@ -50,12 +51,12 @@
           <p class="hero-eyebrow">Windows 原生吉他工作台 · 个人免费（禁止商用）</p>
           <h1 class="hero-title">把写谱、乐理指板与练耳扒谱，装进一座干净的原生吉他工作台</h1>
           <p class="hero-subtitle">
-            <strong>弦笺 (StringNote)</strong> 已从轻量记谱工具进化为覆盖弹唱记谱、规范六线谱实时试听、0–17 品交互式指板学院、37 套指板练功房与五阶真歌练耳定调台的完整桌面工作台，底层采用 SQLite 与受控本地音频库，离线秒开。
+            <strong>弦笺 (StringNote)</strong> 是覆盖弹唱记谱、电吉他 Solo 与规范六线谱三音色试听、0–17 品交互式指板学院、39 套指板练功房、五阶真歌练耳定调台与 9 调弦实时调音器的完整桌面工作台，底层采用 SQLite 与受控本地音频库，离线秒开。
           </p>
 
           <div class="hero-cta">
-            <a id="hero-download-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.8/StringNote-Setup-1.5.8.exe" target="_blank" rel="noopener noreferrer">
-              下载安装包（<span data-latest-version>v1.5.8</span>）
+            <a id="hero-download-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.9/StringNote-Setup-1.5.9.exe" target="_blank" rel="noopener noreferrer">
+              下载安装包（<span data-latest-version>v1.5.9</span>）
             </a>
             <a class="btn btn-secondary btn-lg" href="#studio">
               在线交互体验 ↓
@@ -64,11 +65,11 @@
 
           <div class="hero-stats" aria-label="内置模块规模">
             <div class="stat-item">
-              <span class="stat-num">24 节</span>
-              <span class="stat-label">互动乐理与扒谱课</span>
+              <span class="stat-num">28 节</span>
+              <span class="stat-label">四阶互动乐理实战课</span>
             </div>
             <div class="stat-item">
-              <span class="stat-num">37 套</span>
+              <span class="stat-num">39 套</span>
               <span class="stat-label">指板练功房日课</span>
             </div>
             <div class="stat-item">
@@ -183,7 +184,7 @@
         <div class="section-header">
           <p class="section-kicker">Interactive Studio</p>
           <h2 class="section-title">不止于写谱：把乐理指板、练耳扒谱与练功房搬进同一窗口</h2>
-          <p class="section-desc">在软件内按 <kbd>F6</kbd> 随时切入「🎼 乐理指板」工作台。下方可以直接点击体验指板发声、色彩对比试听与律动六线谱示例。</p>
+          <p class="section-desc">按乐手真实场景分为 <strong>✍ 写谱编曲 · 🎸 上琴练曲 · ⚡ 每日练功 · 🧭 扒谱与指板</strong> 四大工作区（<kbd>Ctrl</kbd>+<kbd>1</kbd>~<kbd>4</kbd> 秒切）。下方可直接体验交互指板、色彩对比、律动六线谱与调音基准音。</p>
         </div>
 
         <div class="studio-shell">
@@ -195,7 +196,10 @@
               👂 五阶练耳与本地真歌定调台
             </button>
             <button type="button" class="studio-tab" role="tab" aria-selected="false" data-studio-tab="drills">
-              ⚡ 37 套指板练功房 &amp; 16 套伴奏律动
+              ⚡ 39 套练功房 &amp; 16 套律动
+            </button>
+            <button type="button" class="studio-tab" role="tab" aria-selected="false" data-studio-tab="tuner">
+              🎛 Solo 工具箱 &amp; 实时调音器
             </button>
           </div>
 
@@ -226,16 +230,16 @@
 
             <div class="studio-highlights">
               <div class="mini-highlight">
-                <h4>9 种调弦 · 21 种音阶 · CAGED / 3NPS 双核</h4>
-                <p>支持 Standard、Drop D、DADGAD 等调弦实时换算，同把位切换五色 CAGED 拼图与每弦三音（3NPS）七把位。</p>
+                <h4>9 种调弦 · 20 种音阶 · CAGED / 3NPS 双核</h4>
+                <p>支持 Standard、Drop D、DADGAD 等 9 种调弦实时换算；单把位聚焦自动按音阶补全邻弦缺失音级（零漏音、零重复），并支持 3NPS 七把位一键切换。</p>
               </div>
               <div class="mini-highlight">
                 <h4>🔍 逆向点弦识和弦 &amp; 声部连接</h4>
                 <p>直接在指板点出你按的品位即可反查所有匹配和弦名与斜杠转位；内置三弦组紧排三和弦与 <code>R-3-7</code> 壳和弦同把位连接。</p>
               </div>
               <div class="mini-highlight">
-                <h4>24 节互动乐理与扒谱实战课</h4>
-                <p>8 大单元渐进课程，每一步自带指板高亮、对比试听与当堂点弦随堂测验，还可拍成快照收入个人乐理收集本。</p>
+                <h4>四阶 28 节互动乐理与扒谱实战课</h4>
+                <p>初级 / 中级 / 进阶 / 高级四阶渐进，先说人话再配中英文专业术语卡，自带指板聚光灯、步距弧线、变形箭头与随堂点弦闯关。</p>
               </div>
             </div>
           </div>
@@ -313,12 +317,82 @@
                 <p>覆盖指弹分解、Travis 交替低音、双音抓弦、3/4 华尔兹、6/8 摇摆、拍弦打板 <code>✕</code>、闷音 <code>P.M.</code> 与 Bossa/R&amp;B 切分。</p>
               </div>
               <div class="mini-highlight">
-                <h4>⚡ 37 套指板练功房 &amp; 双音和声篇</h4>
-                <p>从爬格子、跨把位滑音、模进重音移位、顺阶琶音到 3/6/10 度顺阶双音，支持实时五度圈转盘 HUD 与 BPM 成长折线。</p>
+                <h4>⚡ 39 套指板练功房 &amp; 双音和声篇</h4>
+                <p>6 大单元覆盖爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音到 3/6/10 度顺阶双音，支持实时五度圈转盘 HUD 与 BPM 成长折线。</p>
               </div>
               <div class="mini-highlight">
                 <h4>🔥 每日自动连播日课 &amp; A4 练习册</h4>
                 <p>多站倒计时自动连播并自动记录每日打卡时长，支持勾选多套训练合并排版导出 A4 防断行打印 / PDF 练习册。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 4: Electric Solo Toolkit & 9-Tuning Real-Time Mic Tuner -->
+          <div id="studio-panel-tuner" class="studio-panel" role="tabpanel">
+            <div class="ear-demo-grid">
+              <div class="ear-demo-box">
+                <div class="ear-box-head">
+                  <span class="feature-tag">🎚 9 调弦实时麦克风调音器</span>
+                  <span class="ear-badge-mono">YIN ±1 音分 · A4 432/440/442Hz</span>
+                </div>
+                <div class="studio-bar-group" style="margin-bottom: 10px;">
+                  <button type="button" class="chip-btn active" data-tuner-preset="standard">Standard</button>
+                  <button type="button" class="chip-btn" data-tuner-preset="eb">降半音 Eb</button>
+                  <button type="button" class="chip-btn" data-tuner-preset="drop_d">Drop D</button>
+                  <button type="button" class="chip-btn" data-tuner-preset="dadgad">DADGAD</button>
+                  <button type="button" class="chip-btn" data-tuner-preset="open_g">Open G</button>
+                </div>
+                <div id="tuner-pegs-grid" class="tuner-pegs-grid" aria-label="六根琴弦基准音试听"></div>
+                <div id="tuner-live-readout" class="ear-color-cue">
+                  点击上方任意琴弦卡片即可试听标准参考音；桌面端支持外置声卡与麦克风 YIN 指针表盘实时测音及单弦锁定。
+                </div>
+              </div>
+
+              <div class="ear-demo-box">
+                <div class="ear-box-head">
+                  <span class="feature-tag">🎸 电吉他 Solo 编排 &amp; 啃谱三件套</span>
+                  <button type="button" id="play-solo-lick-btn" class="chip-btn active">▶ 试听乐句</button>
+                </div>
+                <p class="ear-desc-sm">完整支持 <strong>16 种演奏技巧</strong>（全/半音推弦、推弦揉弦 <code>Full ~</code>、预推弦 <code>pb</code>、捏泛音 <code>P.H.</code>、宽揉弦、点弦 <code>T</code>、滑音 <code>S</code> 等），四层防重叠排版清晰不挤字。</p>
+                <svg class="sheet-tab-svg" viewBox="0 0 480 96" xmlns="http://www.w3.org/2000/svg" aria-label="电吉他 Solo 技巧六线谱示例">
+                  <text x="8" y="34" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#2F6B48">T</text>
+                  <text x="8" y="54" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#2F6B48">A</text>
+                  <text x="8" y="74" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700" fill="#2F6B48">B</text>
+                  <g stroke="#C8D3CD" stroke-width="1">
+                    <line x1="26" y1="24" x2="468" y2="24" />
+                    <line x1="26" y1="35" x2="468" y2="35" />
+                    <line x1="26" y1="46" x2="468" y2="46" />
+                    <line x1="26" y1="57" x2="468" y2="57" />
+                    <line x1="26" y1="68" x2="468" y2="68" />
+                    <line x1="26" y1="79" x2="468" y2="79" />
+                  </g>
+                  <g stroke="#66776E" stroke-width="1.4">
+                    <line x1="26" y1="24" x2="26" y2="79" />
+                    <line x1="464" y1="24" x2="464" y2="79" />
+                    <line x1="468" y1="24" x2="468" y2="79" stroke-width="2.4" />
+                  </g>
+                  <path d="M 66 43 Q 88 32 110 43" fill="none" stroke="#2F6B48" stroke-width="1.4" />
+                  <text x="88" y="34" text-anchor="middle" font-size="9" font-weight="700" fill="#2F6B48">H</text>
+                  <path d="M 218 32 Q 230 22 232 14" fill="none" stroke="#D97706" stroke-width="1.5" />
+                  <polygon points="232,10 229,16 235,16" fill="#D97706" />
+                  <text x="249" y="16" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700" fill="#D97706">Full ~</text>
+                  <path d="M 358 18 q 4 -4 8 0 t 8 0 t 8 0 t 8 0 t 8 0" fill="none" stroke="#2F6B48" stroke-width="1.4" />
+                  <g font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#1B2620" text-anchor="middle">
+                    <rect x="52" y="39" width="20" height="13" fill="#FAF9F5" /><text x="62" y="50">11</text>
+                    <rect x="102" y="39" width="20" height="13" fill="#FAF9F5" /><text x="112" y="50">13</text>
+                    <rect x="154" y="28" width="20" height="13" fill="#FAF9F5" /><text x="164" y="39">12</text>
+                    <rect x="206" y="28" width="20" height="13" fill="#FAF9F5" /><text x="216" y="39">14</text>
+                    <rect x="292" y="28" width="20" height="13" fill="#FAF9F5" /><text x="302" y="39">14</text>
+                    <rect x="366" y="28" width="20" height="13" fill="#FAF9F5" /><text x="376" y="39">12</text>
+                  </g>
+                </svg>
+                <div class="solo-pills-row">
+                  <span class="solo-pill">木/古典/电清音/电过载四档音色</span>
+                  <span class="solo-pill">50%–100% 变速 + 4 拍预备拍</span>
+                  <span class="solo-pill">Alt+↑/↓ 同音换弦移把位</span>
+                  <span class="solo-pill">F5 本曲伴奏 A–B 循环</span>
+                  <span class="solo-pill">标准 MIDI (.mid) 多轨导出</span>
+                </div>
               </div>
             </div>
           </div>
@@ -332,7 +406,7 @@
         <div class="section-header">
           <p class="section-kicker">Features</p>
           <h2 class="section-title">六大核心能力，覆盖吉他手从写谱到精进的全链路</h2>
-          <p class="section-desc">正式版 <span data-latest-version>v1.5.8</span> 已发布，保持原生轻快体积，全功能完全本地离线可用。</p>
+          <p class="section-desc">正式版 <span data-latest-version>v1.5.9</span> 已发布，保持原生轻快体积，全功能完全本地离线可用。</p>
         </div>
 
         <div class="feature-grid">
@@ -354,16 +428,16 @@
             <ul class="feature-list">
               <li>支持任意延伸/斜杠和弦自动推导指法、右键换把位试听、多和弦防挤压与谱首和弦总览</li>
               <li>谱头「★ 选调/和声」一键测算零大横按最佳变调夹方案，透视全曲副属与借用和弦</li>
-              <li>规范 TAB 支持跳房子一/二房、打板 <code>✕</code>、三档木/电过载音色推弦试听、A–B 循环、<code>Alt+↑/↓</code> 同音移把位与 MIDI 导出，内置 9 调弦实时调音器</li>
+              <li>规范 TAB 支持跳房子一/二房、打板 <code>✕</code>、四档木/古典/电清音/电过载音色（全应用同步）、A–B 循环、<code>Alt+↑/↓</code> 同音移把位与 MIDI 导出，内置 9 调弦实时调音器</li>
             </ul>
           </article>
 
           <article class="feature-card">
             <span class="feature-tag">乐理学院与律动</span>
-            <h3>24 节互动乐理课、点弦识和弦与 16 套伴奏律动</h3>
+            <h3>四阶 28 节互动乐理课、点弦识和弦与 16 套伴奏律动</h3>
             <p>把枯燥的书本乐理直接映射到 0–17 品交互指板上，听得见、点得出、并且能直接变成曲谱伴奏。</p>
             <ul class="feature-list">
-              <li>8 大单元 24 节渐进实战课 + 随堂点弦测验 + 个人乐理收集本指板快照</li>
+              <li>初级→高级四阶 28 课（白话直觉 + 中英术语卡 + 指板聚光灯/步距弧线/变形箭头）+ 收集本快照</li>
               <li>逆向点弦识和弦、三弦组紧排三和弦与 <code>R-3-7</code> 壳和弦同把位声部连接</li>
               <li>16 套伴奏律动工坊自动配和弦生成规范 TAB，支持一键插入当前曲谱</li>
             </ul>
@@ -371,10 +445,10 @@
 
           <article class="feature-card">
             <span class="feature-tag">指板练功房</span>
-            <h3>37 套渐进机能训练、顺阶双音与五度圈日课</h3>
+            <h3>39 套渐进机能训练、顺阶双音与五度圈日课</h3>
             <p>用可视化动态游标 TAB、实时五度圈转盘与每日自动连播日课，系统打通全指板音阶与手速。</p>
             <ul class="feature-list">
-              <li>涵盖爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音与 3/6/10 度顺阶双音</li>
+              <li>6 大单元覆盖爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音与 3/6/10 度顺阶双音</li>
               <li>支持 A–B 小节循环、速度阶梯递增训练、BPM 成长折线轨迹与每日打卡统计</li>
               <li>支持多课合集排版导出 A4 纸质练习册或矢量 PDF，脱屏也能练</li>
             </ul>
@@ -397,7 +471,7 @@
             <p>从单文件 JSON 全面升级为原生 SQLite 引擎 + 内部托管音频仓库，大曲库编辑丝滑零卡顿。</p>
             <ul class="feature-list">
               <li><code>stringnote.db</code>（WAL 模式 + FTS5 全文索引 + O(1) 单曲增量保存），旧版 <code>library.json</code> 原子无损迁移</li>
-              <li>导入音频按 SHA-256 去重托管在 <code>assets/audio/</code>，持久化记住 A–B 循环与定调并支持一键清理冗余</li>
+              <li>导入音频按 SHA-256 去重托管在 <code>assets/audio/</code>，支持练耳定调台与 <code>F5</code> 每首歌专属伴奏条共享持久化</li>
               <li>支持自定义同步盘目录（含托管音频联动迁移）、自动滚动 <code>.db</code> 热备份与 <code>.db</code>/<code>.json</code> 双格式恢复</li>
             </ul>
           </article>
@@ -405,8 +479,133 @@
       </div>
     </section>
 
+    <!-- ─── Complete Feature Catalog (Code-Verified 8 Domains) ── -->
+    <section id="catalog" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker">Complete Feature Map</p>
+          <h2 class="section-title">全功能全景清单：8 大模块能力一目了然</h2>
+          <p class="section-desc">以下清单逐项核对自客户端源码，可按模块筛选查阅弦笺已实现的全部细节功能。</p>
+        </div>
+
+        <div class="catalog-filters" role="group" aria-label="按模块筛选功能">
+          <button type="button" class="catalog-filter-btn active" data-catalog-filter="all">全部 8 大模块</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="ai">AI 与导入</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="chord">记谱与和声</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="tab">六线谱与 Solo</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="theory">乐理指板</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="drill">指板练功房</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="ear">练耳扒谱</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="practice">练琴与调音</button>
+          <button type="button" class="catalog-filter-btn" data-catalog-filter="storage">曲库与导出</button>
+        </div>
+
+        <div class="catalog-grid">
+          <article class="catalog-card" data-catalog-group="ai">
+            <div class="catalog-card-head">
+              <h3>01 · 智能导入与外挂式 AI 识谱</h3>
+              <span class="catalog-count">3 套模板</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>三套专属 Prompt（零 API Key）</strong>：弹唱谱（歌词+和弦）、指弹纯 TAB（多页拼接/打板/跳房子）、电吉他 Solo（识图转主旋律，或免传图按本曲和弦生成 4/8/12 小节间奏）。</li>
+              <li><strong>指板把位联动与本地体检</strong>：可从乐理指板一键带入调性/音阶/CAGED/3NPS 把位区间；导入后自动执行跨把大跳同音重排与调内音体检。</li>
+              <li><strong>LRC / 纯文本 &amp; 拖拽直开</strong>：自动识码（UTF-8/GBK/GB18030）、提取歌名原唱与调号、过滤制作人员行；主窗口直接拖入 <code>.lrc</code>/<code>.txt</code>/<code>.xianpu.json</code>。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="chord">
+            <div class="catalog-card-head">
+              <h3>02 · 左手和弦记谱、智能把位与和声</h3>
+              <span class="catalog-count">Viterbi 寻优</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>原位改词与高速填谱</strong>：双击 / <code>F2</code> 纸面改词，和弦随字位自动平移，<code>Shift+Enter</code> 断句；<code>A–G</code>/<code>Tab</code> 键盘走位、连点批量放置、拖拽换位、<code>Ctrl+Z/Y</code> 撤销重做。</li>
+              <li><strong>全和弦推导 &amp; 可视化选把位</strong>：任意延伸/斜杠和弦自动推导低把位指法；Viterbi 全曲顺畅把位寻优；右键换把位试听、按调自定义指法、全曲同名批量替换。</li>
+              <li><strong>选调/和声透视 &amp; 4 种显示</strong>：<code>★ 选调/和声</code> 测算零大横按最佳变调夹并透视副属/借用/套路；支持和弦名 / 指法图 / 首现指法图 / 级数 + 谱首和弦图总览。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="tab">
+            <div class="catalog-card-head">
+              <h3>03 · 规范六线谱（TAB）与 Solo 工具箱</h3>
+              <span class="catalog-count">16 种技巧</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>完整记谱与防重叠排版</strong>：前奏/间奏/尾奏独立 TAB、拍号、反复记号、跳房子 <code>1./2.</code>、标准休止符、三连音、16 分高把位自动 2 小节/行四层防重叠绘制。</li>
+              <li><strong>16 种技巧覆盖木/电吉他</strong>：全/半音推弦、推弦释放、推弦揉弦 <code>Full ~</code>、预推弦 <code>pb</code>、预推释放、自然/人工/捏泛音 <code>N.H./A.H./P.H.</code>、普通/宽揉弦、点弦 <code>T</code>、滑入/滑出、击勾 <code>H/P</code>、打板 <code>✕</code>、闷音 <code>P.M.</code>。</li>
+              <li><strong>啃 Solo 三件套</strong>：木吉他 / 古典吉他（尼龙弦）/ 电吉他清音 / 电吉他过载四档全应用物理音色（含弯音与揉弦合成）、50%–100% 变速、4 拍预备拍、A–B 循环与 <code>Alt+↑/↓</code> 同音移把位。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="theory">
+            <div class="catalog-card-head">
+              <h3>04 · 乐理指板、28 节实战课与律动工坊</h3>
+              <span class="catalog-count">四阶 28 课 · 16 律动</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>0–17 品双核指板</strong>：9 种调弦、20 种音阶、变调夹联动、枫木/玫瑰木切换；CAGED 五色拼图（单把位聚焦自动按音阶补全零漏音）与 3NPS 七把位自由切换。</li>
+              <li><strong>四阶 28 节互动课 &amp; 和弦解剖</strong>：初/中/进/高四阶渐进（人话口诀 + 中英术语卡 + 指板 V1–V5 聚光灯/弧线/变形箭头）+ 随堂点弦闯关 + 个人乐理收集本；支持逆向点弦识和弦与 <code>R-3-7</code> 壳和弦。</li>
+              <li><strong>进行靶向音 &amp; 16 套伴奏律动</strong>：8 套经典进行或读取当前曲谱，四色高亮靶向音与同把位声部连接；16 套分解/扫弦/打板/闷音/Bossa/R&amp;B 自动编 TAB 一键插谱。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="drill">
+            <div class="catalog-card-head">
+              <h3>05 · 指板练功房与 A4 纸质练习册</h3>
+              <span class="catalog-count">6 单元 · 39 套</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>39 套系统渐进课程</strong>：把位与热身地基（7）、模进与重音移位（10）、音程跳音篇（8）、顺阶三/七和弦琶音（6）、同把位五度圈（3）、顺阶 3/6/10 度双音和声篇（5）。</li>
+              <li><strong>可视化跟练与成长记录</strong>：动态游标 TAB、实时五度圈转盘 HUD、双音并发合成与指板双点发光、A–B 循环、速度阶梯递增、BPM 折线轨迹与每日自动连播日课。</li>
+              <li><strong>脱屏练习册导出</strong>：勾选任意多套课程自动合并排版，一键导出 A4 防断行打印、矢量 PDF 或高清长图。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="ear">
+            <div class="catalog-card-head">
+              <h3>06 · 五阶原声吉他练耳与真歌扒谱室</h3>
+              <span class="catalog-count">5 阶实战</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>本地真歌定调台</strong>：导入 MP3/WAV/M4A 自动 SHA-256 托管，支持变速、A–B 副歌循环持久化、指板叠音找主音与纯本地 Goertzel Chroma 参考调性检测。</li>
+              <li><strong>五阶听辨训练体系</strong>：听音定调 → 音级引力寻音（持续主音 Drone + 解决）→ 和弦色彩盲听（同根音热身 + 错题 A/B 对比）→ 四小节级数扒谱（三档贝斯滤镜 + 曲库真歌盲扒）→ 离调雷达。</li>
+              <li><strong>高效日常训练</strong>：内置「每日 5 分钟综合热身（8 题）」、五阶能力统计与 <code>Space</code> / <code>Enter</code> 免离琴快捷键。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="practice">
+            <div class="catalog-card-head">
+              <h3>07 · 练琴专注模式（F5）与实时调音器</h3>
+              <span class="catalog-count">9 调弦 ±1¢</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>F5 练琴专注模式</strong>：一键收起编辑栏放大谱面，配备多档自动滚屏（<code>Space</code> 启停）、联动 BPM 木鱼节拍器（<code>4/4</code>·<code>3/4</code>·<code>6/8</code>）与左键单击和弦即刻试听。</li>
+              <li><strong>本曲专属伴奏跟练条</strong>：为每首歌绑定原曲/伴奏音频，提供 <code>0.55x–1.00x</code> 变速、进度拖拽与按曲记忆的 A–B 副歌循环。</li>
+              <li><strong>零依赖实时麦克风调音器</strong>：本地 <code>winmm</code> 多设备录音 + YIN 基频检测（±1 音分），支持 9 种调弦与半音阶、A4 基准音切换、2D 指针表盘与单弦锁定试音。</li>
+            </ul>
+          </article>
+
+          <article class="catalog-card" data-catalog-group="storage">
+            <div class="catalog-card-head">
+              <h3>08 · 段落排版、SQLite 曲库与多格式导出</h3>
+              <span class="catalog-count">WAL + MIDI</span>
+            </div>
+            <ul class="catalog-list">
+              <li><strong>段落编排与叠行高密排版</strong>：自动识别前奏/主歌/副歌/桥段/尾奏与反复次数，支持多段歌词叠行对齐，提供合行紧凑 / 逐句单行 / 双栏对照三档排版。</li>
+              <li><strong>SQLite 曲库 &amp; 受控音频库</strong>：WAL + FTS5 万级曲库毫秒检索、旧版 <code>library.json</code> 原子无损迁移、自定义数据目录、最近 5 份 <code>.db</code> 自动滚动快照与双格式整库恢复。</li>
+              <li><strong>全场景导出与免 UAC 升级</strong>：无选中框高清 PNG、A4 防断行打印 / 矢量 PDF、零依赖多轨标准 MIDI（<code>.mid</code> 含弯音曲线）、<code>.xianpu.json</code> 分享、托盘驻留与自动静默升级。</li>
+            </ul>
+          </article>
+        </div>
+
+        <p class="catalog-footer-note">
+          需要完整文字版功能清单？可随时在仓库查阅 <a href="https://github.com/li-songbai/StringNote/blob/main/docs/FEATURES.md" target="_blank" rel="noopener noreferrer">docs/FEATURES.md 完整功能说明书 →</a>
+        </p>
+      </div>
+    </section>
+
     <!-- ─── Local-First Architecture Strip ───────────────────── -->
-    <section id="architecture" class="section section-alt">
+    <section id="architecture" class="section">
       <div class="container">
         <div class="section-header">
           <p class="section-kicker">Architecture</p>
@@ -435,7 +634,7 @@
     </section>
 
     <!-- ─── Shortcuts & AI Workflow ────────────────────────────── -->
-    <section id="shortcuts" class="section">
+    <section id="shortcuts" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <p class="section-kicker">Efficiency</p>
@@ -469,31 +668,35 @@
                 <td>随时撤销或重做主谱面和弦、移调、改词与段落编排操作</td>
               </tr>
               <tr>
-                <td><kbd>F5</kbd></td>
-                <td>进入 / 退出练琴专注模式（隐藏编辑栏，浮出自动滚屏、木鱼节拍器与本曲原曲/伴奏 A–B 循环变速跟练条）</td>
+                <td><kbd>Ctrl</kbd>+<kbd>1</kbd>~<kbd>4</kbd></td>
+                <td>一键切换四大乐手工作区：✍ 写谱编曲 / 🎸 上琴练曲 / ⚡ 每日练功 / 🧭 扒谱与指板（兼容 <kbd>F5</kbd>/<kbd>F6</kbd>/<kbd>F7</kbd>）</td>
               </tr>
               <tr>
-                <td><kbd>F6</kbd></td>
-                <td>进入 / 退出「🎼 乐理指板」六标签工作台（乐理课 / 和弦解剖 / 律动工坊 / 练功房 / 练耳室 / 收集本）</td>
+                <td><kbd>F5</kbd> / <kbd>F6</kbd> / <kbd>F7</kbd></td>
+                <td><kbd>F5</kbd> 进出「🎸 上琴练曲」（纯净切歌单 + 滚屏/节拍器/本曲伴奏 A–B 循环）；<kbd>F7</kbd> 切「⚡ 每日练功」；<kbd>F6</kbd> 切「🧭 扒谱与指板」</td>
               </tr>
               <tr>
                 <td><kbd>Space</kbd> / <kbd>Enter</kbd></td>
                 <td>看谱模式控滚屏；乐理/练功房控播放；练耳室 <kbd>Space</kbd> 重听或播/停原曲，答对按 <kbd>Enter</kbd> 进下一题</td>
               </tr>
               <tr>
-                <td>拖拽和弦 / 拖入文件</td>
-                <td>拖动已放置和弦换位；拖入 <code>.lrc</code> / <code>.txt</code> / <code>.xianpu.json</code> 打开曲谱，拖入音频到定调台自动入库</td>
+                <td><kbd>Alt</kbd>+单击 / <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd></td>
+                <td>编辑模式 <kbd>Alt</kbd>+单击和弦立即扫弦试听（练琴模式直接左键单击）；六线谱编辑器内 <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> 一键同音换弦移把位</td>
+              </tr>
+              <tr>
+                <td><kbd>Ctrl</kbd>+滚轮 / 拖拽文件</td>
+                <td>平滑缩放谱面纸张；拖动已放置和弦换位；拖入 <code>.lrc</code> / <code>.txt</code> / <code>.xianpu.json</code> 打开曲谱，拖入音频到定调台自动入库</td>
               </tr>
             </tbody>
           </table>
 
           <aside class="ai-tip-box">
-            <h3>三步用好 AI 识谱导入</h3>
-            <p>手里只有截图或纸质谱照片？不用逐字重抄：</p>
+            <h3>三步用好 AI 三模板识谱 &amp; 编 Solo</h3>
+            <p>手里有曲谱截图，或想给当前曲谱编一段电吉他间奏 Solo？零 API Key 即可联动任意大模型：</p>
             <ol class="ai-steps">
-              <li>在应用顶部点击「AI 识谱」，选择<strong>弹唱谱</strong>或<strong>指弹谱</strong>模式并点击「复制 Prompt」。</li>
-              <li>将 Prompt 连同曲谱图片发给任意支持识图的大模型（如 Gemini、ChatGPT、Claude 等）。</li>
-              <li>复制 AI 返回的完整内容粘贴回弹窗，自动容错提取 JSON 并即时渲染成可编辑、可试听的规范曲谱。</li>
+              <li>点击顶部「+ 导入 ▾ → AI 识谱」，按需选择<strong>弹唱谱</strong>、<strong>指弹谱</strong>或<strong>电吉他 Solo</strong>（支持免传图按当前曲谱和弦直编，或从乐理指板带入把位）并「复制 Prompt」。</li>
+              <li>将 Prompt（按需附上曲谱图片）发给任意大模型（Gemini、ChatGPT、Claude、豆包等）。</li>
+              <li>将完整回复粘贴回弹窗，自动容错提取 JSON、执行跨把/调内音体检并渲染为可编辑、可三档音色试听的规范曲谱。</li>
             </ol>
           </aside>
         </div>
@@ -501,7 +704,7 @@
     </section>
 
     <!-- ─── Download ──────────────────────────────────────────── -->
-    <section id="download" class="section section-alt">
+    <section id="download" class="section">
       <div class="container">
         <div class="section-header">
           <p class="section-kicker">Download</p>
@@ -522,8 +725,8 @@
               </ul>
             </div>
             <div class="download-actions">
-              <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.8/StringNote-Setup-1.5.8.exe" target="_blank" rel="noopener noreferrer">
-                下载安装程序（<span data-latest-version>v1.5.8</span>）
+              <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.9/StringNote-Setup-1.5.9.exe" target="_blank" rel="noopener noreferrer">
+                下载安装程序（<span data-latest-version>v1.5.9</span>）
               </a>
             </div>
           </article>
@@ -540,7 +743,7 @@
               </ul>
             </div>
             <div class="download-actions">
-              <a id="download-portable-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.8/StringNote-Portable-win-x64-1.5.8.zip" target="_blank" rel="noopener noreferrer">
+              <a id="download-portable-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.5.9/StringNote-Portable-win-x64-1.5.9.zip" target="_blank" rel="noopener noreferrer">
                 下载便携版 ZIP
               </a>
               <a class="btn btn-ghost" href="https://github.com/li-songbai/StringNote/releases" target="_blank" rel="noopener noreferrer">
@@ -551,7 +754,7 @@
         </div>
 
         <div class="release-status">
-          <span id="release-meta-text">当前正式版本：v1.5.8（支持应用内一键检查更新）</span>
+          <span id="release-meta-text">当前正式版本：v1.5.9（支持应用内一键检查更新）</span>
           <a href="https://github.com/li-songbai/StringNote/issues" target="_blank" rel="noopener noreferrer">遇到问题或有功能建议？前往 Issues 反馈 →</a>
         </div>
       </div>

@@ -201,6 +201,52 @@ public sealed class ViewModelTests
         Assert.Equal(4, filterEvents);
     }
 
+    [Fact]
+    public void MainViewModel_FourWorkbenches_StaySynchronizedAcrossCommandsAndLegacyFlags()
+    {
+        var vm = new MainViewModel();
+        var history = new List<WorkspaceMode>();
+        vm.WorkspaceModeChanged += m => history.Add(m);
+
+        Assert.Equal(WorkspaceMode.Edit, vm.ActiveWorkspace);
+        Assert.False(vm.IsPracticeMode);
+        Assert.False(vm.IsTheoryMode);
+
+        // Ctrl+2 / Practice
+        vm.EnterPracticeModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.Practice, vm.ActiveWorkspace);
+        Assert.True(vm.IsPracticeMode);
+        Assert.False(vm.IsTheoryMode);
+
+        // Ctrl+3 / DailyGym
+        vm.EnterDailyGymModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.DailyGym, vm.ActiveWorkspace);
+        Assert.False(vm.IsPracticeMode);
+        Assert.True(vm.IsTheoryMode);
+
+        // Ctrl+4 / Transcribe & Fretboard
+        vm.EnterTranscribeModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.Transcribe, vm.ActiveWorkspace);
+        Assert.False(vm.IsPracticeMode);
+        Assert.True(vm.IsTheoryMode);
+
+        // F6 toggle returns to Edit
+        vm.ToggleTheoryModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.Edit, vm.ActiveWorkspace);
+        Assert.False(vm.IsPracticeMode);
+        Assert.False(vm.IsTheoryMode);
+
+        // F7 toggle enters DailyGym then returns to Edit
+        vm.ToggleDailyGymModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.DailyGym, vm.ActiveWorkspace);
+        vm.ToggleDailyGymModeCommand.Execute(null);
+        Assert.Equal(WorkspaceMode.Edit, vm.ActiveWorkspace);
+
+        Assert.Equal(
+            [WorkspaceMode.Practice, WorkspaceMode.DailyGym, WorkspaceMode.Transcribe, WorkspaceMode.Edit, WorkspaceMode.DailyGym, WorkspaceMode.Edit],
+            history);
+    }
+
     private sealed class FakeDialogService : IDialogService
     {
         public string? NextPromptResult { get; set; }

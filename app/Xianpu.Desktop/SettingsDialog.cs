@@ -5,6 +5,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
@@ -24,8 +25,8 @@ internal static class SettingsDialog
         Action<LibraryData, string> applyLoadedLibrary)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(600, Math.Min(720, workArea.Width * 0.85));
-        var winHeight = Math.Max(520, Math.Min(680, workArea.Height * 0.88));
+        var winWidth = Math.Max(620, Math.Min(740, workArea.Width * 0.86));
+        var winHeight = Math.Max(580, Math.Min(760, workArea.Height * 0.90));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -38,8 +39,9 @@ internal static class SettingsDialog
             badgeText: "设");
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Data directory + Storage KPIs
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 1: Backup section
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Footer
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Studio Guitar SoundFont (.sf2)
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 2: Backup section
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 3: Footer
 
         // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
         var pathSection = new Border
@@ -139,6 +141,90 @@ internal static class SettingsDialog
         Grid.SetRow(pathSection, 0);
         root.Children.Add(pathSection);
 
+        // ─── Section 1.5: Studio Guitar SoundFont (.sf2) Engine ──────────────────────
+        var sfSection = new Border
+        {
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 11, 14, 11),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var sfStack = new StackPanel();
+        sfStack.Children.Add(new TextBlock
+        {
+            Text = "🎸 吉他实录音色引擎（MeltySynth SoundFont .sf2）",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        var sfStatusText = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = AppDialogs.AccentHoverBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        sfStack.Children.Add(sfStatusText);
+
+        var sfBtnRow = new WrapPanel();
+        var chooseSfBtn = AppDialogs.CreateAccentOutlineButton(owner, "加载自定义 .sf2 音色库...", minWidth: 150);
+        chooseSfBtn.Margin = new Thickness(0, 0, 8, 2);
+        var resetSfBtn = AppDialogs.CreateSecondaryButton(owner, "恢复内置真琴音源", minWidth: 118);
+        resetSfBtn.Margin = new Thickness(0, 0, 8, 2);
+        var previewSfBtn = AppDialogs.CreateSecondaryButton(owner, "▶ 试听 C 和弦", minWidth: 102);
+        previewSfBtn.Margin = new Thickness(0, 0, 0, 2);
+        sfBtnRow.Children.Add(chooseSfBtn);
+        sfBtnRow.Children.Add(resetSfBtn);
+        sfBtnRow.Children.Add(previewSfBtn);
+        sfStack.Children.Add(sfBtnRow);
+
+        sfSection.Child = sfStack;
+        Grid.SetRow(sfSection, 1);
+        root.Children.Add(sfSection);
+
+        void RefreshSoundFontUi()
+        {
+            var customPath = store.CustomSoundFontPath;
+            var hasCustom = !string.IsNullOrWhiteSpace(customPath);
+            sfStatusText.Text = hasCustom
+                ? $"当前音源：{SoundFontGuitarEngine.GetActiveEngineStatusText()}（{customPath}）"
+                : $"当前音源：{SoundFontGuitarEngine.GetActiveEngineStatusText()} · 涵盖木吉他 / 古典尼龙 / 电吉他清音 / 电吉他过载";
+            resetSfBtn.IsEnabled = hasCustom;
+        }
+        RefreshSoundFontUi();
+
+        var previewAudio = new GuitarAudioService();
+        window.Closed += (_, _) => previewAudio.Dispose();
+        chooseSfBtn.Click += (_, _) =>
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择 SoundFont 2 (.sf2) 音色库文件",
+                Filter = "SoundFont 2 音色库 (*.sf2)|*.sf2|所有文件 (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog(window) != true) return;
+            store.SetCustomSoundFontPath(dlg.FileName);
+            RefreshSoundFontUi();
+            previewAudio.Tone = GuitarAudioService.DefaultTone;
+            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
+        };
+        resetSfBtn.Click += (_, _) =>
+        {
+            store.SetCustomSoundFontPath("");
+            RefreshSoundFontUi();
+            previewAudio.Tone = GuitarAudioService.DefaultTone;
+            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
+        };
+        previewSfBtn.Click += (_, _) =>
+        {
+            previewAudio.Tone = GuitarAudioService.DefaultTone;
+            previewAudio.PlayChord([48, 52, 55, 60, 64], arpeggio: false);
+        };
+
         // ─── Section 2: Full Library Backup & Rolling Snapshots ──────────────────────
         var backupSection = new Border
         {
@@ -207,7 +293,7 @@ internal static class SettingsDialog
         backupGrid.Children.Add(backupsList);
 
         backupSection.Child = backupGrid;
-        Grid.SetRow(backupSection, 1);
+        Grid.SetRow(backupSection, 2);
         root.Children.Add(backupSection);
 
         // ─── Footer ──────────────────────────────────────────────────────────────────
@@ -229,7 +315,7 @@ internal static class SettingsDialog
         DockPanel.SetDock(closeBtn, Dock.Right);
         footer.Children.Add(closeBtn);
 
-        Grid.SetRow(footer, 2);
+        Grid.SetRow(footer, 3);
         root.Children.Add(footer);
 
         // ─── Helpers ─────────────────────────────────────────────────────────────────

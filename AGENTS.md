@@ -9,7 +9,7 @@
 - **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
 - **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
 - **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入微软官方 `CommunityToolkit.Mvvm` 与 `Microsoft.Data.Sqlite`）
+- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite` 与纯 C# MIT 音色引擎 `MeltySynth`）
 
 ---
 
@@ -19,7 +19,7 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth MIT 立体声实录吉他 .sf2 音源引擎 + 自定义 SoundFont 加载）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
@@ -31,16 +31,16 @@ StringNote/
 │   ├── ChordVoicingPickerDialog.cs # 可视化把位指法卡片选择器（多把位六弦图预览、衔接位移提示、试听与全曲同名替换）
 │   ├── SongHarmonyAnalyzer.cs   # 全曲和声功能透视（顺阶/副属离调/同主音借用/经典套路识别）与零大横按最佳变调夹选调优化引擎
 │   ├── HarmonyAssistantDialog.cs # 谱头「★ 选调/和声」智能变调夹推荐与全曲和声透视弹窗
-│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎：9 种调弦、21 种音阶、CAGED 五色拼图/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、24 节互动乐理与扒谱课
-│   ├── GuitarAudioService.cs    # 零依赖 Karplus-Strong 物理建模吉他合成器（支持木吉他 / 电吉他清音 / 电吉他轻过载、推弦弯音、揉弦、单音、扫弦与预备拍木鱼）
+│   ├── MusicTheoryCatalog.cs    # 乐理指板核心引擎（拆分 MusicTheoryCatalog.Lessons.cs）：9 种调弦、20 种音阶、CAGED 五色拼图（含音阶自适应完整品界）/3NPS 七把位、三弦组紧排三和弦/R-3-7 壳和弦/同把位声部连接、四阶 28 节双轨乐理与扒谱课（中英术语卡 + V1–V5 指板教学图层）
+│   ├── GuitarAudioService.cs    # 立体声实录吉他音频播放服务（优先调用 MeltySynth + 内置 MuseScore General MIT 四音色 .sf2：木吉他 / 古典吉他 / 电吉他清音 / 电吉他过载 + 14-bit 推弦揉弦，找不到 .sf2 时自动回退 Karplus-Strong 合成器）
 │   ├── FretboardCanvas.cs       # 0–17 品全景 2D 矢量交互指板（枫木/玫瑰木、变调夹、CAGED 五色拼图框、双音胶囊、靶向音染色、跟练下一音预判轨迹箭头与重音光环）
-│   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：37 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
+│   ├── ScaleDrillCatalog.cs     # 指板练功房核心算法引擎：39 套渐进训练（爬格子、跨把位滑音、模进重音移位、跳音、顺阶琶音、五度圈、顺阶 3/6/10 度双音 Double Stops）
 │   ├── ScaleDrillStageView.cs   # 「⚡ 指板练功房」互动跟练台（每日连播日课、五度圈转盘 HUD、BPM 成长折线轨迹、动态游标 TAB、A–B 循环与练习册打印）
 │   ├── GroovePatternCatalog.cs  # 右手伴奏律动型工坊引擎：16 套指弹分解 / 民谣扫弦 / 打板切音 / 闷音驱动 / R&B 与 Bossa 切分自动编配 TAB
 │   ├── EarTrainerEngine.cs      # 练耳与扒谱核心算法引擎（听音定调、音级倾向解决、曲库真歌盲扒抽取、零依赖 WAV + Media Foundation Chroma 调性检测）
 │   ├── EarTrainerStageView.cs   # 「👂 练耳扒谱室」五阶盲听与真歌定调实战台（含 EarTrainerStageView.AudioDeck.cs 左右分栏真歌定调台、Drone 持续音、贝斯滤镜、A/B 色彩对比与每日 5 分钟热身）
 │   ├── DrillWorkbookDialog.cs   # 多课合集指板练习册 A4 防断行分页打印 / PDF / 长图导出弹窗
-│   ├── TheoryStudioView.cs      # 「🎼 乐理指板」六标签主视图（互动乐理课 / 点弦与和弦解剖 / 进行与伴奏工坊 / 指板练功房 / 练耳扒谱室 / 乐理收集本）
+│   ├── TheoryStudioView.cs      # 共用 0–17 品互动指板双工作区主机：「⚡ 每日练功」（今日打卡条 + 指板练功房 / 五阶练耳）与「🧭 扒谱与指板」（真歌扒谱定调 / 和弦解剖与点弦 / 进行与 16 套律动 / 四阶 28 节乐理课 / 收集本）
 │   ├── ChordDiagramView.cs      # 六弦和弦指法图渲染组件
 │   ├── ChordTranspose.cs        # 全谱半音升降调与按调名批量移调逻辑
 │   ├── CustomChordDialog.cs     # 按调号新增/编辑自定义左手和弦与指法图弹窗
@@ -62,7 +62,7 @@ StringNote/
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
 ├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests
-├── docs/                        # GitHub Pages 静态官网（index.html / styles.css / app.js / logo.png / favicon.png；app.js 通过 releases/latest 仅展示正式版）
+├── docs/                        # GitHub Pages 静态官网（index.html / styles.css / app.js / FEATURES.md / logo.png / favicon.png；app.js 通过 releases/latest 仅展示正式版）
 ├── .github/workflows/
 │   ├── ci.yml                   # Push/PR 自动在 windows-latest 上验证 .NET 10 Release 构建与单元测试
 │   └── release.yml              # 推送 v* 标签或手动触发：Windows 构建 + 便携包 + Inno 安装包 + GitHub Release

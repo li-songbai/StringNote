@@ -16,6 +16,12 @@ public enum EarTrainerMode
     RealSongDeck = 5
 }
 
+public enum EarStageScope
+{
+    PureEarTraining = 0,
+    RealSongDeckOnly = 1
+}
+
 public enum EarDifficulty
 {
     Beginner = 0,
@@ -54,6 +60,10 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
     private readonly Action<string> _setStatus;
     private readonly Action? _syncTopControlsFromFretboard;
     private readonly Func<LibraryStore?>? _getStore;
+    private readonly EarStageScope _scope;
+    private readonly Action? _onOpenRealSongDeckPortal;
+    private readonly Action<AudioDeckTrackRecord, string?>? _onBindDeckTrackToCurrentSong;
+    private readonly Action<AudioDeckTrackRecord, string?>? _onCreateSongFromDeckTrack;
     private readonly Random _rng = new();
     private readonly DispatcherTimer _seqTimer = new();
 
@@ -157,7 +167,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         Action<List<ProgressionStep>> exportToProgressionTab,
         Action<string> setStatus,
         Action? syncTopControlsFromFretboard = null,
-        Func<LibraryStore?>? getStore = null)
+        Func<LibraryStore?>? getStore = null,
+        EarStageScope scope = EarStageScope.PureEarTraining,
+        Action? onOpenRealSongDeckPortal = null,
+        Action<AudioDeckTrackRecord, string?>? onBindDeckTrackToCurrentSong = null,
+        Action<AudioDeckTrackRecord, string?>? onCreateSongFromDeckTrack = null)
     {
         _fretboard = fretboard;
         _audio = audio;
@@ -167,6 +181,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _setStatus = setStatus;
         _syncTopControlsFromFretboard = syncTopControlsFromFretboard;
         _getStore = getStore;
+        _scope = scope;
+        _onOpenRealSongDeckPortal = onOpenRealSongDeckPortal;
+        _onBindDeckTrackToCurrentSong = onBindDeckTrackToCurrentSong;
+        _onCreateSongFromDeckTrack = onCreateSongFromDeckTrack;
+        if (_scope == EarStageScope.RealSongDeckOnly)
+            _mode = EarTrainerMode.RealSongDeck;
 
         _seqTimer.Tick += OnSequenceTimerTick;
         InitAudioDeckTimer();
@@ -174,6 +194,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         UpdateModeAndDifficultyStyles();
         RefreshStatsBadge();
         GenerateNewQuestion(playAudio: false);
+    }
+
+    public void StartDailyWarmupFromShortcut()
+    {
+        if (_scope == EarStageScope.RealSongDeckOnly) return;
+        if (!_warmupActive)
+            ToggleDailyWarmup();
     }
 
     public void OnTabActivated()
@@ -254,7 +281,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var root = new StackPanel();
 
-        // ─── Top Bar: 6 Modes (incl. Real-Song Deck) + Difficulty + Daily Warmup + Stats Badge ─
+        // ─── Top Bar: 5 Pure Ear Modes (+ Portal) + Difficulty + Daily Warmup + Stats Badge ─
         var topBar = new Border
         {
             Background = SoftSurface,
@@ -262,7 +289,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12, 8, 12, 8),
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 10),
+            Visibility = _scope == EarStageScope.RealSongDeckOnly ? Visibility.Collapsed : Visibility.Visible
         };
         var topDock = new DockPanel();
 
@@ -298,15 +326,17 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var modeSeg = CreateSegContainer();
         modeSeg.Margin = new Thickness(0, 2, 10, 2);
         var modeStack = (StackPanel)modeSeg.Child;
-        (EarTrainerMode Mode, string Label)[] modes =
-        [
-            (EarTrainerMode.KeyFinder, "🧭 听音定调"),
-            (EarTrainerMode.RealSongDeck, "🎧 真歌定调台"),
-            (EarTrainerMode.ScaleDegreeHunt, "🎯 音级寻音"),
-            (EarTrainerMode.ChordQualityQuiz, "🎸 色彩盲听"),
-            (EarTrainerMode.ProgressionTranscriber, "🎼 级数扒谱"),
-            (EarTrainerMode.NonDiatonicRadar, "⚡ 离调雷达")
-        ];
+        (EarTrainerMode Mode, string Label)[] modes = _scope == EarStageScope.PureEarTraining
+            ? [
+                (EarTrainerMode.KeyFinder, "🧭 听音定调"),
+                (EarTrainerMode.ScaleDegreeHunt, "🎯 音级寻音"),
+                (EarTrainerMode.ChordQualityQuiz, "🎸 色彩盲听"),
+                (EarTrainerMode.ProgressionTranscriber, "🎼 级数扒谱"),
+                (EarTrainerMode.NonDiatonicRadar, "⚡ 离调雷达")
+            ]
+            : [
+                (EarTrainerMode.RealSongDeck, "🎧 真歌定调台")
+            ];
         foreach (var (m, lb) in modes)
         {
             var targetM = m;
@@ -322,6 +352,15 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             modeStack.Children.Add(btn);
         }
         leftControls.Children.Add(modeSeg);
+
+        if (_scope == EarStageScope.PureEarTraining && _onOpenRealSongDeckPortal is not null)
+        {
+            var deckPortalBtn = CreatePillBtn("🎧 真歌扒谱定调 ↗", isPrimary: false,
+                toolTip: "前往「🧭 扒谱与指板 → 真歌扒谱定调台」导入本地原曲定调、A–B 慢放并一键绑定到曲谱");
+            deckPortalBtn.Margin = new Thickness(0, 2, 10, 2);
+            deckPortalBtn.Click += (_, _) => _onOpenRealSongDeckPortal.Invoke();
+            leftControls.Children.Add(deckPortalBtn);
+        }
 
         _diffSegBorder = CreateSegContainer();
         _diffSegBorder.Margin = new Thickness(0, 2, 10, 2);

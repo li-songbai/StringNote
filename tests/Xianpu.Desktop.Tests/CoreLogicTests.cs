@@ -531,6 +531,56 @@ public sealed class CoreLogicTests
         Assert.True(result.ChangedCount >= 2);
         Assert.True(result.AfterAvgFretShift < result.BeforeAvgFretShift);
         Assert.True(result.AfterAvgFretShift <= 1.5);
+
+        // 5. Same chord appearing in different lines (e.g. A9 -> Am7 vs A9 -> Cm) unifies to one consistent voicing
+        var balladSong = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "这样子单方面的守候还能多久",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Em" },
+                        new ChordPlacement { Position = 4, Name = "A9" },
+                        new ChordPlacement { Position = 8, Name = "Am7" },
+                        new ChordPlacement { Position = 11, Name = "D" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "虽然你还握着我的手但我已不在你心中",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Em" },
+                        new ChordPlacement { Position = 5, Name = "A9" },
+                        new ChordPlacement { Position = 10, Name = "Cm" }
+                    ]
+                }
+            ]
+        };
+        ChordVoicingOptimizer.OptimizeSong(balladSong);
+        var a9Ids = balladSong.Lines.SelectMany(l => l.Chords)
+            .Where(c => string.Equals(c.Name, "A9", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.ShapeId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Assert.Single(a9Ids);
+
+        // 6. All four guitar tones (Acoustic / ClassicalNylon / ElectricClean / ElectricOverdrive) synthesize distinct valid WAVs
+        var wavs = GuitarAudioService.AllTones
+            .Select(t => (t.Kind, Bytes: GuitarAudioService.SynthesizeMixedNotes([(57, 0, 420), (61, 25, 420), (64, 50, 420)], 0.8, t.Kind)))
+            .ToDictionary(x => x.Kind, x => x.Bytes);
+        Assert.Equal(4, wavs.Count);
+        foreach (var (_, bytes) in wavs)
+        {
+            Assert.True(bytes.Length > 2000);
+            Assert.Equal((byte)'R', bytes[0]);
+            Assert.Equal((byte)'I', bytes[1]);
+        }
+        Assert.False(wavs[GuitarToneKind.ClassicalNylon].SequenceEqual(wavs[GuitarToneKind.Acoustic]));
+        Assert.False(wavs[GuitarToneKind.ElectricClean].SequenceEqual(wavs[GuitarToneKind.ElectricOverdrive]));
     }
 
     [Fact]
@@ -604,6 +654,102 @@ public sealed class CoreLogicTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public void MusicTheoryCatalog_ScaleAwareCagedSpan_CoversEveryScaleDegreeWithoutGapsAcrossAll5Shapes()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var cMajor = MusicTheoryCatalog.GetScale("major");
+        var cBoxes = MusicTheoryCatalog.ComputeCagedBoxes(tonicPitch: 0, isMinorScale: false, std, maxFret: 17);
+
+        // Verify all 5 primary C Major CAGED shapes include previously missing 4th (F) and 7th (B) degrees
+        CagedBoxInstance FindPrimary(string letter) => cBoxes.First(b => b.ShapeLetter == letter);
+
+        var (cL, cR, cMin, cMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(FindPrimary("C"), 0, cMajor, std);
+        Assert.Equal((0, 3), (cMin, cMax));
+        Assert.True(3 >= cL[2] && 3 <= cR[2]); // 4D fret 3 = F3
+        Assert.True(0 >= cL[4] && 0 <= cR[4]); // 2B fret 0 = B3
+
+        var (aL, aR, aMin, aMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(FindPrimary("A"), 0, cMajor, std);
+        Assert.Equal((2, 6), (aMin, aMax));
+        Assert.True(2 >= aL[1] && 2 <= aR[1]); // 5A fret 2 = B2
+        Assert.True(6 >= aL[4] && 6 <= aR[4]); // 2B fret 6 = F4
+
+        var (gL, gR, gMin, gMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(FindPrimary("G"), 0, cMajor, std);
+        Assert.Equal((4, 8), (gMin, gMax));
+        Assert.True(8 >= gL[1] && 8 <= gR[1]); // 5A fret 8 = F3
+        Assert.True(4 >= gL[3] && 4 <= gR[3]); // 3G fret 4 = B3
+
+        var (eL, eR, eMin, eMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(FindPrimary("E"), 0, cMajor, std);
+        Assert.Equal((7, 10), (eMin, eMax));
+        Assert.True(7 >= eL[0] && 7 <= eR[0]);   // 6E fret 7 = B2
+        Assert.True(10 >= eL[3] && 10 <= eR[3]); // 3G fret 10 = F4
+        Assert.True(7 >= eL[5] && 7 <= eR[5]);   // 1e fret 7 = B4
+
+        var (dL, dR, dMin, dMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(FindPrimary("D"), 0, cMajor, std);
+        Assert.Equal((9, 13), (dMin, dMax));
+        Assert.True(13 >= dL[0] && 13 <= dR[0]); // 6E fret 13 = F3
+        Assert.True(9 >= dL[2] && 9 <= dR[2]);   // 4D fret 9 = B3
+        Assert.True(13 >= dL[5] && 13 <= dR[5]); // 1e fret 13 = F5
+
+        // Verify zero missing scale degrees & zero duplicate pitches across strings for multiple keys and scales
+        var testCases = new (int Tonic, string ScaleId)[]
+        {
+            (0, "major"),
+            (7, "major"),
+            (9, "natural_minor"),
+            (2, "dorian"),
+            (4, "minor_blues"),
+            (9, "harmonic_minor")
+        };
+
+        foreach (var (tonic, scaleId) in testCases)
+        {
+            var scale = MusicTheoryCatalog.GetScale(scaleId);
+            var scaleSet = new HashSet<int>(scale.Intervals.Select(iv => (tonic + iv) % 12));
+            var boxes = MusicTheoryCatalog.ComputeCagedBoxes(tonic, scale.IsMinorFamily, std, maxFret: 17);
+
+            foreach (var box in boxes)
+            {
+                var (lefts, rights, _, _) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(box, tonic, scale, std, capo: 0, maxFret: 17);
+                var midis = new List<int>();
+                for (var s = 0; s < 6; s++)
+                {
+                    for (var f = lefts[s]; f <= rights[s]; f++)
+                    {
+                        var midi = std.OpenMidi[s] + f;
+                        if (scaleSet.Contains(midi % 12))
+                            midis.Add(midi);
+                    }
+                }
+
+                // Strictly ascending without duplicates across strings
+                for (var i = 1; i < midis.Count; i++)
+                    Assert.True(midis[i] > midis[i - 1], $"Duplicate or out-of-order pitch in {scaleId} box {box.ShapeLetter}");
+
+                // Every scale pitch between lowest and highest note in the box must be present
+                var expected = Enumerable.Range(midis[0], midis[^1] - midis[0] + 1)
+                    .Where(m => scaleSet.Contains(m % 12))
+                    .ToList();
+                Assert.Equal(expected, midis);
+            }
+        }
+
+        // Capo resilience: C Major G-shape with Capo 5 shifts B3 from 3G fret 4 (< capo) to 4D fret 9 without losing notes
+        var (gCapoL, gCapoR, gCapoMin, gCapoMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(
+            FindPrimary("G"), 0, cMajor, std, capo: 5, maxFret: 17);
+        Assert.Equal((5, 9), (gCapoMin, gCapoMax));
+        Assert.True(9 >= gCapoL[2] && 9 <= gCapoR[2]); // 4D fret 9 = B3
+        Assert.All(gCapoL, f => Assert.True(f >= 5));
+
+        // Pentatonic scales must preserve the exact interlocking CAGED span unmodified
+        var majPent = MusicTheoryCatalog.GetScale("major_pent");
+        var aBox = FindPrimary("A");
+        var (pL, pR, pMin, pMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(aBox, 0, majPent, std);
+        Assert.Equal(aBox.LeftFrets, pL);
+        Assert.Equal(aBox.RightFrets, pR);
+        Assert.Equal((aBox.MinFret, aBox.MaxFret), (pMin, pMax));
     }
 
     [Fact]
@@ -816,19 +962,48 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void MusicTheoryCatalog_Lessons_HaveComplete8UnitsSolvableQuizzesAndValidPortals()
+    public void MusicTheoryCatalog_Lessons_HaveComplete4Tiers28LessonsGlossaryOverlaysAndSolvableQuizzes()
     {
         var lessons = MusicTheoryCatalog.Lessons;
-        Assert.Equal(24, lessons.Count);
-        Assert.Equal(24, lessons.Select(l => l.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(28, lessons.Count);
+        Assert.Equal(28, lessons.Select(l => l.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Equal(8, lessons.Select(l => l.UnitName).Distinct().Count());
+
+        Assert.Equal(7, lessons.Count(l => l.Tier == TheoryLessonTier.Beginner));
+        Assert.Equal(7, lessons.Count(l => l.Tier == TheoryLessonTier.Intermediate));
+        Assert.Equal(6, lessons.Count(l => l.Tier == TheoryLessonTier.Advanced));
+        Assert.Equal(8, lessons.Count(l => l.Tier == TheoryLessonTier.Master));
+
+        // Backward compatibility: verify legacy lesson IDs remain intact so existing user completion records survive
+        string[] legacyIds =
+        [
+            "u1_01_semitones", "u1_02_landmarks", "u1_03_octaves",
+            "u2_04_intervals", "u2_05_triads_sus", "u2_06_seventh_chords",
+            "u3_07_pentatonic_secret", "u3_08_relative_minor", "u3_09_blues_note", "u3_10_modes",
+            "u4_11_caged_core", "u4_12_caged_five_shapes", "u4_13_minor_caged", "u4_14_caged_transpose_target",
+            "u5_15_three_nps", "u5_16_hybrid_navigation",
+            "u6_17_diatonic_family", "u6_18_harmonic_function", "u6_19_circle_of_fifths",
+            "u7_20_slash_bassline", "u7_21_secondary_dominants", "u7_22_modal_interchange",
+            "u8_23_capo_math", "u8_24_ear_transcribing"
+        ];
+        foreach (var legacyId in legacyIds)
+            Assert.Contains(lessons, l => string.Equals(l.Id, legacyId, StringComparison.OrdinalIgnoreCase));
 
         var quizCount = 0;
         var compareCount = 0;
+        var overlayCount = 0;
 
         foreach (var lesson in lessons)
         {
             Assert.True(lesson.Steps.Count >= 3, $"Lesson {lesson.Id} should have at least 3 steps.");
+            Assert.NotNull(lesson.Glossary);
+            Assert.True(lesson.Glossary!.Count >= 3, $"Lesson {lesson.Id} should teach at least 3 bilingual glossary terms.");
+            foreach (var term in lesson.Glossary)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(term.TermCn));
+                Assert.False(string.IsNullOrWhiteSpace(term.TermEn));
+                Assert.False(string.IsNullOrWhiteSpace(term.PlainMeaning));
+            }
 
             if (!string.IsNullOrWhiteSpace(lesson.PracticeDrillId))
                 Assert.Contains(ScaleDrillCatalog.Presets, p => p.Id == lesson.PracticeDrillId);
@@ -838,6 +1013,9 @@ public sealed class CoreLogicTests
 
             if (!string.IsNullOrWhiteSpace(lesson.PracticeProgressionId))
                 Assert.Contains(MusicTheoryCatalog.ProgressionPresets, p => p.Id == lesson.PracticeProgressionId);
+
+            if (!string.IsNullOrWhiteSpace(lesson.PracticeGrooveId))
+                Assert.Contains(GroovePatternCatalog.Presets, p => p.Id == lesson.PracticeGrooveId);
 
             if (!string.IsNullOrWhiteSpace(lesson.CustomProgressionChords))
             {
@@ -850,6 +1028,23 @@ public sealed class CoreLogicTests
                 Assert.False(string.IsNullOrWhiteSpace(step.KeyFormula), $"Step {lesson.Id}/{step.StepTitle} missing KeyFormula.");
                 if (!string.IsNullOrWhiteSpace(step.HighlightChord))
                     Assert.NotNull(ChordCatalog.ByName(step.HighlightChord));
+
+                if (step.Overlay is { } ov)
+                {
+                    overlayCount++;
+                    if (ov.VisibleStrings is { Length: > 0 } vs)
+                        Assert.All(vs, s => Assert.InRange(s, 0, 5));
+                    if (ov.Arrows is { Count: > 0 } arrows)
+                    {
+                        foreach (var a in arrows)
+                        {
+                            Assert.InRange(a.FromStr, 0, 5);
+                            Assert.InRange(a.ToStr, 0, 5);
+                            Assert.InRange(a.FromFret, 0, FretboardCanvas.TotalFrets);
+                            Assert.InRange(a.ToFret, 0, FretboardCanvas.TotalFrets);
+                        }
+                    }
+                }
 
                 if (step.CompareItems is { Count: > 0 } cmpList)
                 {
@@ -887,8 +1082,9 @@ public sealed class CoreLogicTests
             }
         }
 
-        Assert.True(quizCount >= 18);
-        Assert.True(compareCount >= 12);
+        Assert.True(quizCount >= 22);
+        Assert.True(compareCount >= 14);
+        Assert.True(overlayCount >= 30);
     }
 
     [Fact]
@@ -2092,5 +2288,50 @@ public sealed class CoreLogicTests
                 tone: GuitarToneKind.ElectricOverdrive);
             Assert.True(wav.Length > 44);
         }
+    }
+
+    [Fact]
+    public void SoundFontGuitarEngine_LoadsAll4StudioGuitarSf2BanksAndRendersDistinctStereoWav()
+    {
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.CustomSoundFontPath = null;
+        Xianpu.Desktop.Services.SoundFontGuitarEngine.ClearCache();
+
+        var toneBuffers = new Dictionary<GuitarToneKind, byte[]>();
+        foreach (var (tone, _) in GuitarAudioService.AllTones)
+        {
+            Assert.True(
+                Xianpu.Desktop.Services.SoundFontGuitarEngine.IsAvailableForTone(tone),
+                $"Bundled SoundFont should be available for tone {tone}");
+
+            var wav = GuitarAudioService.SynthesizeMixedNotes(
+                [(48, 0, 520), (52, 28, 520), (55, 56, 520), (60, 84, 520)],
+                masterVolume: 0.82,
+                tone: tone);
+
+            Assert.True(wav.Length > 44000, $"Expected stereo WAV payload for {tone}");
+            // Verify RIFF WAVE Stereo 16-bit 44.1 kHz header (channels at bytes 22..23 == 2)
+            Assert.Equal((byte)'R', wav[0]);
+            Assert.Equal((byte)'I', wav[1]);
+            Assert.Equal((byte)'F', wav[2]);
+            Assert.Equal((byte)'F', wav[3]);
+            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
+            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+
+            // Ensure waveform is genuinely non-silent
+            short maxAbs = 0;
+            for (var i = 44; i + 1 < wav.Length; i += 2)
+            {
+                var sample = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                if (sample > maxAbs) maxAbs = (short)Math.Min(short.MaxValue, sample);
+            }
+            Assert.True(maxAbs > 1500, $"Tone {tone} SoundFont render should not be silent (peak={maxAbs})");
+            toneBuffers[tone] = wav;
+        }
+
+        // All 4 real guitar SoundFonts must produce acoustically distinct PCM buffers
+        Assert.NotEqual(toneBuffers[GuitarToneKind.Acoustic], toneBuffers[GuitarToneKind.ClassicalNylon]);
+        Assert.NotEqual(toneBuffers[GuitarToneKind.Acoustic], toneBuffers[GuitarToneKind.ElectricClean]);
+        Assert.NotEqual(toneBuffers[GuitarToneKind.ElectricClean], toneBuffers[GuitarToneKind.ElectricOverdrive]);
+        Assert.NotEqual(toneBuffers[GuitarToneKind.ClassicalNylon], toneBuffers[GuitarToneKind.ElectricOverdrive]);
     }
 }

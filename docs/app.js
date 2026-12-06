@@ -318,10 +318,30 @@
   const DEGREE_MAP = { 0: '1', 2: '2', 4: '3', 5: '4', 7: '5', 9: '6', 11: '7' };
   const OPEN_MIDI_TOP_TO_BOTTOM = [64, 59, 55, 50, 45, 40]; // 1st e4 .. 6th E2
 
+  // Scale-aware 7-note Major CAGED per-string spans (index 0 = 1st e .. 5 = 6th E),
+  // matching MusicTheoryCatalog.ComputeScaleAwareCagedSpan with zero missing scale degrees!
   const CAGED_WINDOWS = {
-    0: { C: [0, 3], A: [2, 5], G: [4, 8], E: [7, 10], D: [9, 12] },
-    7: { G: [0, 3], E: [2, 5], D: [4, 7], C: [7, 10], A: [9, 12] },
-    2: { D: [0, 3], C: [2, 5], A: [4, 7], G: [7, 10], E: [9, 12] }
+    0: {
+      C: { range: [0, 3],   perString: [[0, 3], [0, 3], [0, 2], [0, 3], [0, 3], [0, 3]] },
+      A: { range: [2, 6],   perString: [[3, 5], [3, 6], [2, 5], [2, 5], [2, 5], [3, 5]] },
+      G: { range: [4, 8],   perString: [[5, 8], [5, 8], [4, 7], [5, 7], [5, 8], [5, 8]] },
+      E: { range: [7, 10],  perString: [[7, 10], [8, 10], [7, 10], [7, 10], [7, 10], [7, 10]] },
+      D: { range: [9, 13],  perString: [[10, 12], [10, 12], [9, 12], [9, 12], [10, 12], [10, 12]] }
+    },
+    7: {
+      G: { range: [0, 3],   perString: [[0, 3], [0, 3], [0, 2], [0, 2], [0, 3], [0, 3]] },
+      E: { range: [2, 5],   perString: [[2, 5], [3, 5], [2, 5], [2, 5], [2, 5], [2, 5]] },
+      D: { range: [4, 8],   perString: [[5, 8], [5, 8], [4, 7], [4, 7], [5, 7], [5, 8]] },
+      C: { range: [7, 10],  perString: [[7, 10], [7, 10], [7, 9], [7, 10], [7, 10], [7, 10]] },
+      A: { range: [9, 12],  perString: [[10, 12], [10, 12], [9, 12], [9, 12], [9, 12], [10, 12]] }
+    },
+    2: {
+      D: { range: [0, 3],   perString: [[0, 3], [0, 3], [0, 2], [0, 2], [0, 2], [0, 3]] },
+      C: { range: [2, 5],   perString: [[2, 5], [2, 5], [2, 4], [2, 5], [2, 5], [2, 5]] },
+      A: { range: [4, 8],   perString: [[5, 7], [5, 8], [4, 7], [4, 7], [4, 7], [5, 7]] },
+      G: { range: [6, 10],  perString: [[7, 10], [7, 10], [6, 9], [7, 9], [7, 10], [7, 10]] },
+      E: { range: [9, 12],  perString: [[9, 12], [10, 12], [9, 12], [9, 12], [9, 12], [9, 12]] }
+    }
   };
 
   const CAGED_COLORS = {
@@ -353,8 +373,10 @@
 
     // CAGED highlight window
     const winMap = CAGED_WINDOWS[fbState.tonic] || CAGED_WINDOWS[0];
-    if (fbState.caged !== 'ALL' && winMap[fbState.caged]) {
-      const [fStart, fEnd] = winMap[fbState.caged];
+    const activeWin = fbState.caged !== 'ALL' ? winMap[fbState.caged] : null;
+    if (activeWin) {
+      const [fStart, fEndRaw] = activeWin.range;
+      const fEnd = Math.min(frets, fEndRaw);
       const rx = fStart === 0 ? leftPad - 12 : leftPad + (fStart - 1) * fretW + 4;
       const rw = (fEnd - Math.max(0, fStart - 1)) * fretW - 6;
       const col = CAGED_COLORS[fbState.caged] || '#2F6B48';
@@ -388,16 +410,16 @@
     }
 
     // Scale notes
-    const activeRange = fbState.caged !== 'ALL' ? winMap[fbState.caged] : null;
     for (let s = 0; s < 6; s++) {
       const y = topPad + s * stringGap;
+      const strRange = activeWin ? activeWin.perString[s] : null;
       for (let f = 0; f <= frets; f++) {
         const midi = OPEN_MIDI_TOP_TO_BOTTOM[s] + f;
         const pc = midi % 12;
         const iv = (pc - fbState.tonic + 12) % 12;
         if (!MAJOR_INTERVALS.includes(iv)) continue;
 
-        const inBox = !activeRange || (f >= activeRange[0] && f <= activeRange[1]);
+        const inBox = !strRange || (f >= strRange[0] && f <= strRange[1]);
         const cx = f === 0 ? leftPad - 16 : leftPad + (f - 0.5) * fretW;
         const isRoot = iv === 0;
         const isChordTone = iv === 4 || iv === 7;
@@ -614,6 +636,93 @@
     });
   }
 
+  // ─── Studio Tab 4: 9-Tuning Reference Tuner & Electric Solo Preview ────────
+  const TUNER_PRESETS = {
+    standard: { label: '标准调弦 (EADGBE)', midis: [40, 45, 50, 55, 59, 64] },
+    eb:       { label: '降半音 (Eb Ab Db Gb Bb Eb)', midis: [39, 44, 49, 54, 58, 63] },
+    drop_d:   { label: 'Drop D (DADGBE)', midis: [38, 45, 50, 55, 59, 64] },
+    dadgad:   { label: 'DADGAD (指弹特殊)', midis: [38, 45, 50, 55, 57, 62] },
+    open_g:   { label: 'Open G (DGDGBD)', midis: [38, 43, 50, 55, 59, 62] }
+  };
+
+  function midiToNameOct(midi) {
+    const oct = Math.floor(midi / 12) - 1;
+    return `${NOTE_NAMES[((midi % 12) + 12) % 12]}${oct}`;
+  }
+
+  function renderTunerDemo(tuningId = 'standard') {
+    const host = document.getElementById('tuner-pegs-grid');
+    const readout = document.getElementById('tuner-live-readout');
+    if (!host) return;
+
+    const preset = TUNER_PRESETS[tuningId] || TUNER_PRESETS.standard;
+    host.innerHTML = preset.midis.map((midi, idx) => {
+      const strNum = 6 - idx;
+      const hz = (440 * Math.pow(2, (midi - 69) / 12)).toFixed(1);
+      const note = midiToNameOct(midi);
+      return `
+        <button type="button" class="tuner-peg-btn" data-tuner-midi="${midi}" data-tuner-note="${note}" data-tuner-str="${strNum}" data-tuner-hz="${hz}">
+          <span class="tuner-peg-str">${strNum} 弦</span>
+          <span class="tuner-peg-note">${note}</span>
+          <span class="tuner-peg-hz">${hz} Hz</span>
+        </button>
+      `;
+    }).join('');
+
+    host.querySelectorAll('.tuner-peg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        host.querySelectorAll('.tuner-peg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        const midi = Number(btn.getAttribute('data-tuner-midi'));
+        const note = btn.getAttribute('data-tuner-note');
+        const str = btn.getAttribute('data-tuner-str');
+        const hz = btn.getAttribute('data-tuner-hz');
+        playPluckedMidi(midi, 0, 0.2);
+        if (readout) {
+          readout.textContent = `🔊 ${preset.label} · ${str} 弦基准音 ${note}（${hz} Hz · A4 = 440 Hz）`;
+        }
+      });
+    });
+  }
+
+  function bindTunerAndSoloControls() {
+    document.querySelectorAll('[data-tuner-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-tuner-preset') || 'standard';
+        document.querySelectorAll('[data-tuner-preset]').forEach((b) => b.classList.toggle('active', b === btn));
+        renderTunerDemo(id);
+      });
+    });
+
+    const playSoloBtn = document.getElementById('play-solo-lick-btn');
+    if (playSoloBtn) {
+      playSoloBtn.addEventListener('click', () => {
+        // B minor / D major melodic lick preview (12-14-12-11-12-14 bend)
+        const lick = [
+          { midi: 66, t: 0.00 }, { midi: 68, t: 0.16 }, { midi: 71, t: 0.32 },
+          { midi: 73, t: 0.50 }, { midi: 75, t: 0.66 }, { midi: 76, t: 0.86 },
+          { midi: 75, t: 1.18 }, { midi: 73, t: 1.38 }, { midi: 71, t: 1.60 }
+        ];
+        lick.forEach((n) => playPluckedMidi(n.midi, n.t, 0.17));
+      });
+    }
+  }
+
+  // ─── Complete Feature Catalog Filter ───────────────────────────────────────
+  function bindCatalogFilters() {
+    const btns = document.querySelectorAll('[data-catalog-filter]');
+    const cards = document.querySelectorAll('.catalog-card[data-catalog-group]');
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const group = btn.getAttribute('data-catalog-filter') || 'all';
+        btns.forEach((b) => b.classList.toggle('active', b === btn));
+        cards.forEach((card) => {
+          const cardGroup = card.getAttribute('data-catalog-group');
+          card.classList.toggle('hidden', group !== 'all' && cardGroup !== group);
+        });
+      });
+    });
+  }
+
   // ─── Fetch Latest GitHub Release (stable releases only) ───────────────────
   async function loadLatestRelease() {
     const versionEls = document.querySelectorAll('[data-latest-version]');
@@ -662,6 +771,9 @@
     renderEarTrainerDemo();
     bindGrooveControls();
     renderGroovePreset('folk5323', false);
+    bindTunerAndSoloControls();
+    renderTunerDemo('standard');
+    bindCatalogFilters();
     loadLatestRelease();
   });
 })();

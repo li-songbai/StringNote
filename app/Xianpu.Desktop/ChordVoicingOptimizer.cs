@@ -20,7 +20,7 @@ public static class ChordVoicingOptimizer
         int LineIndex,
         IReadOnlyList<ChordShape> Candidates);
 
-    public static VoicingOptimizationResult OptimizeSong(SongModel? song, int maxCandidatesPerChord = 6)
+    public static VoicingOptimizationResult OptimizeSong(SongModel? song, int maxCandidatesPerChord = 6, bool unifySameChordName = true)
     {
         if (song is null || song.Lines.Count == 0)
             return new VoicingOptimizationResult(0, 0, 0, 0);
@@ -124,6 +124,78 @@ public static class ChordVoicingOptimizer
         for (var i = n - 1; i >= 1; i--)
             chosenIndices[i - 1] = back[i][chosenIndices[i]];
 
+        // Unify repeated occurrences of the same chord symbol to one globally optimal voicing
+        // so a song never splits e.g. A9 into two contradictory shapes across adjacent lines.
+        if (unifySameChordName && n > 1)
+        {
+            var groups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < n; i++)
+            {
+                var key = ChordCatalog.NormalizeChordName(slots[i].Placement.Name);
+                if (!groups.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    groups[key] = list;
+                }
+                list.Add(i);
+            }
+
+            foreach (var group in groups.Values)
+            {
+                if (group.Count < 2) continue;
+                var firstId = slots[group[0]].Candidates[chosenIndices[group[0]]].Id;
+                var allSame = group.All(idx => string.Equals(slots[idx].Candidates[chosenIndices[idx]].Id, firstId, StringComparison.OrdinalIgnoreCase));
+                if (allSame) continue;
+
+                var cands = slots[group[0]].Candidates;
+                var groupSet = new HashSet<int>(group);
+                var bestCandIdx = 0;
+                var bestGroupScore = double.PositiveInfinity;
+
+                for (var c = 0; c < cands.Count; c++)
+                {
+                    var cand = cands[c];
+                    var score = 0.0;
+                    foreach (var i in group)
+                    {
+                        score += PlayabilityCost(cand, c);
+                        if (i > 0 && !groupSet.Contains(i - 1))
+                        {
+                            var prevShape = slots[i - 1].Candidates[chosenIndices[i - 1]];
+                            score += TransitionCost(prevShape, cand, slots[i].LineIndex == slots[i - 1].LineIndex);
+                        }
+                        if (i + 1 < n && !groupSet.Contains(i + 1))
+                        {
+                            var nextShape = slots[i + 1].Candidates[chosenIndices[i + 1]];
+                            score += TransitionCost(cand, nextShape, slots[i + 1].LineIndex == slots[i].LineIndex);
+                        }
+                    }
+
+                    if (score < bestGroupScore)
+                    {
+                        bestGroupScore = score;
+                        bestCandIdx = c;
+                    }
+                }
+
+                var winningId = cands[bestCandIdx].Id;
+                foreach (var i in group)
+                {
+                    var matchIdx = -1;
+                    for (var c = 0; c < slots[i].Candidates.Count; c++)
+                    {
+                        if (string.Equals(slots[i].Candidates[c].Id, winningId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchIdx = c;
+                            break;
+                        }
+                    }
+                    if (matchIdx >= 0)
+                        chosenIndices[i] = matchIdx;
+                }
+            }
+        }
+
         var changed = 0;
         var afterShapes = new List<(ChordShape? Shape, int LineIndex)>(n);
         for (var i = 0; i < n; i++)
@@ -211,6 +283,10 @@ public static class ChordVoicingOptimizer
 
         if (lowestFret == maxFret && span >= 3)
             cost += 5.5;
+
+        // Strongly penalize awkward high-fret voicings mixed with open strings (e.g. frets 4-5 + open strings)
+        if (openCount > 0 && minFret >= 4)
+            cost += (minFret - 2) * 3.0;
 
         // Prefer curated built-in & textbook CAGED shapes over ad-hoc solver derivations
         if (shape.Label.StartsWith("推导", StringComparison.Ordinal))

@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Xianpu.Desktop.Services;
+using Xianpu.Desktop.ViewModels;
 
 namespace Xianpu.Desktop;
 
@@ -204,35 +205,23 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    private void ApplyPracticeMode(bool isPractice)
-    {
-        CommitInlineLyricEdit(refocusSurface: false);
-        ChordPopover.IsOpen = false;
-        SyncWorkspaceModeVisuals();
-
-        if (isPractice && !_vm.IsTheoryMode)
-        {
-            LoadPracticeBackingForCurrentSong();
-            SetStatus("已进入「练琴专注模式」（按 F5 可随时切回编辑模式，Space 控制滚屏暂停/继续，可在底部悬浮条绑定本曲原曲/伴奏跟练）。");
-        }
-        else if (!_vm.IsPracticeMode && !_vm.IsTheoryMode)
-        {
-            StopPracticeBackingAudio(closeMedia: false);
-            SetStatus("已切回「编辑制谱模式」。");
-        }
-    }
-
-    private void ApplyTheoryMode(bool isTheory)
+    private void ApplyWorkspaceMode(WorkspaceMode mode)
     {
         CommitInlineLyricEdit(refocusSurface: false);
         ChordPopover.IsOpen = false;
 
-        if (isTheory)
+        var isStudio = mode is WorkspaceMode.DailyGym or WorkspaceMode.Transcribe;
+        var isPractice = mode == WorkspaceMode.Practice;
+
+        if (isStudio)
         {
             StopAutoScroll(clearSession: false);
             StopMainScoreTabPreview();
             StopLineProgressionAudition();
-            TheoryStudio?.OnEnteredStudio();
+            StopPracticeBackingAudio(closeMedia: false);
+            TheoryStudio?.OnEnteredStudio(mode == WorkspaceMode.DailyGym
+                ? StudioWorkbench.DailyGym
+                : StudioWorkbench.TranscribeAndTheory);
         }
         else
         {
@@ -241,21 +230,34 @@ public partial class MainWindow
 
         SyncWorkspaceModeVisuals();
 
-        if (isTheory)
+        if (isPractice)
         {
-            SetStatus("已进入「🎼 乐理指板」工作台（点击指板即可试听拨弦，按 F6 可随时切回谱面）。");
+            LoadPracticeBackingForCurrentSong();
+            SetStatus("已进入「🎸 上琴练曲」（F5 / Ctrl+1 切回写谱，Space 启停滚屏，底部可绑定本曲原曲/伴奏 A–B 循环）。");
         }
-        else if (!_vm.IsPracticeMode)
+        else if (mode == WorkspaceMode.DailyGym)
         {
-            SetStatus("已切回「编辑制谱模式」。");
+            SetStatus("已进入「⚡ 每日练功」（39 套指板练功房 + 五阶练耳热身，Space 控制播放/重听，Ctrl+1 切回写谱）。");
+        }
+        else if (mode == WorkspaceMode.Transcribe)
+        {
+            SetStatus("已进入「🧭 扒谱与指板」（28 节乐理课 / 进行与律动编配 / 和弦解剖与点弦 / 真歌扒谱定调 / 收集本，Ctrl+1 切回写谱）。");
+        }
+        else
+        {
+            StopPracticeBackingAudio(closeMedia: false);
+            SetStatus("已切回「✍ 写谱编曲」。");
         }
     }
 
     private void SyncWorkspaceModeVisuals()
     {
-        var isTheory = _vm.IsTheoryMode;
-        var isPractice = _vm.IsPracticeMode && !isTheory;
-        var isEdit = !isPractice && !isTheory;
+        var mode = _vm.ActiveWorkspace;
+        var isDailyGym = mode == WorkspaceMode.DailyGym;
+        var isTranscribe = mode == WorkspaceMode.Transcribe;
+        var isTheory = isDailyGym || isTranscribe;
+        var isPractice = mode == WorkspaceMode.Practice;
+        var isEdit = mode == WorkspaceMode.Edit;
         ScoreSurface.PracticeMode = isPractice;
 
         if (!isEdit)
@@ -308,27 +310,71 @@ public partial class MainWindow
         if (BottomZoomControls is not null)
             BottomZoomControls.Visibility = isTheory ? Visibility.Collapsed : Visibility.Visible;
 
-        if (EditModeButton is not null)
-        {
-            EditModeButton.Background = isEdit ? Brushes.White : Brushes.Transparent;
-            EditModeButton.Foreground = isEdit ? AppDialogs.TitleBrush : AppDialogs.MutedBrush;
-            EditModeButton.FontWeight = isEdit ? FontWeights.SemiBold : FontWeights.Normal;
-        }
-        if (PracticeModeButton is not null)
-        {
-            PracticeModeButton.Background = isPractice ? Brushes.White : Brushes.Transparent;
-            PracticeModeButton.Foreground = isPractice ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush;
-            PracticeModeButton.FontWeight = isPractice ? FontWeights.SemiBold : FontWeights.Normal;
-        }
-        if (TheoryModeButton is not null)
-        {
-            TheoryModeButton.Background = isTheory ? Brushes.White : Brushes.Transparent;
-            TheoryModeButton.Foreground = isTheory ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush;
-            TheoryModeButton.FontWeight = isTheory ? FontWeights.SemiBold : FontWeights.Normal;
-        }
+        // Clean Setlist Mode in Practice: hide destructive/metadata edit chrome inside the sidebar
+        var showLibraryEditChrome = !isPractice;
+        if (AddCategoryButton is not null)
+            AddCategoryButton.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
+        if (ActiveSongMetaCard is not null)
+            ActiveSongMetaCard.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
+        if (LibraryEditActionBar is not null)
+            LibraryEditActionBar.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
+
+        StyleWorkspaceTabButton(EditModeButton, isEdit, useAccent: false);
+        StyleWorkspaceTabButton(PracticeModeButton, isPractice, useAccent: true);
+        StyleWorkspaceTabButton(DailyGymModeButton, isDailyGym, useAccent: true);
+        StyleWorkspaceTabButton(TheoryModeButton, isTranscribe, useAccent: true);
 
         if (!isTheory)
             UpdateViewportScale();
+    }
+
+    private static void StyleWorkspaceTabButton(Button? btn, bool active, bool useAccent)
+    {
+        if (btn is null) return;
+        btn.Background = active ? Brushes.White : Brushes.Transparent;
+        btn.Foreground = active
+            ? (useAccent ? AppDialogs.AccentHoverBrush : AppDialogs.TitleBrush)
+            : AppDialogs.MutedBrush;
+        btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+    }
+
+    private bool _syncingScoreTone;
+
+    private void ScoreTone_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || _syncingScoreTone || ScoreToneBox?.SelectedItem is not ComboBoxItem { Tag: string tag })
+            return;
+        if (!Enum.TryParse<GuitarToneKind>(tag, out var tone))
+            return;
+        _scoreAudio.Tone = tone;
+        GuitarAudioService.DefaultTone = tone;
+        TheoryStudio?.SetTone(tone, notifyHost: false);
+        SetStatus($"已切换全应用试听音色：{GuitarAudioService.GetToneDisplayName(tone)}。");
+    }
+
+    private void ApplySharedGuitarToneFromStudio(GuitarToneKind tone)
+    {
+        _scoreAudio.Tone = tone;
+        GuitarAudioService.DefaultTone = tone;
+        if (ScoreToneBox is null) return;
+        _syncingScoreTone = true;
+        try
+        {
+            var tag = tone.ToString();
+            for (var i = 0; i < ScoreToneBox.Items.Count; i++)
+            {
+                if (ScoreToneBox.Items[i] is ComboBoxItem { Tag: string itemTag } &&
+                    string.Equals(itemTag, tag, StringComparison.Ordinal))
+                {
+                    ScoreToneBox.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _syncingScoreTone = false;
+        }
     }
 
     private void OpenTuner_Click(object sender, RoutedEventArgs e)
@@ -817,6 +863,108 @@ public partial class MainWindow
             _practiceDeck.Seek(PracticeAudioSlider.Value);
             RefreshPracticeAudioReadout();
         }
+    }
+
+    private void BindRealSongDeckTrackToCurrentSong(AudioDeckTrackRecord deckTrack, string? resolvedKey)
+    {
+        if (_selectedSong is null)
+        {
+            SetStatus("当前尚未选中曲谱，请点击「以此调号+伴奏新建曲谱」。");
+            return;
+        }
+
+        var normalizedKey = NormalizeDeckKeyToSongKey(resolvedKey);
+        if (!string.IsNullOrEmpty(normalizedKey))
+        {
+            if (string.IsNullOrWhiteSpace(_selectedSong.OriginalKey) ||
+                (_selectedSong.Lines.All(l => l.Chords.Count == 0) && string.Equals(_selectedSong.OriginalKey, "C", StringComparison.OrdinalIgnoreCase)))
+            {
+                _selectedSong.OriginalKey = normalizedKey;
+                _selectedSong.SelectedKey = normalizedKey;
+            }
+        }
+
+        SaveSelectedSongQuietly();
+
+        var existingForSong = _store.MediaAssets.ListDeckTracks()
+            .FirstOrDefault(t => string.Equals(t.SongId, _selectedSong.Id, StringComparison.OrdinalIgnoreCase));
+        var boundRecord = deckTrack with
+        {
+            Id = existingForSong?.Id ?? Guid.NewGuid().ToString("N"),
+            SongId = _selectedSong.Id,
+            LastPlayedAt = DateTime.Now
+        };
+        SqliteLibraryRepository.UpsertAudioDeckTrack(_store.LibraryPath, boundRecord);
+
+        var loopPart = boundRecord.LoopASec.HasValue && boundRecord.LoopBSec.HasValue
+            ? $"（含 A–B 循环 {FormatTimeShort(boundRecord.LoopASec.Value)}→{FormatTimeShort(boundRecord.LoopBSec.Value)}）"
+            : "";
+        SetStatus($"已将「{boundRecord.Title}」绑定为《{_selectedSong.Title}》的专属伴奏{loopPart}，切去「🎸 上琴练曲」即可直接慢速跟练！");
+    }
+
+    private void CreateNewSongFromRealSongDeckTrack(AudioDeckTrackRecord deckTrack, string? resolvedKey)
+    {
+        var key = NormalizeDeckKeyToSongKey(resolvedKey) ?? "C";
+        var title = string.IsNullOrWhiteSpace(deckTrack.Title) ? "未命名扒谱歌曲" : deckTrack.Title.Trim();
+
+        var song = new SongModel
+        {
+            Title = title,
+            OriginalKey = key,
+            SelectedKey = key,
+            Capo = "",
+            ColumnMode = 0,
+            Category = "扒谱",
+            Lines =
+            [
+                new LyricLine { Text = "（在此双击或导入歌词，按 A–G 标记和弦；也可直接切去「上琴练曲」跟伴奏练）" }
+            ]
+        };
+
+        _library.Songs.Insert(0, song);
+        SaveSongAndRefreshLibrary(song);
+
+        var boundRecord = deckTrack with
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            SongId = song.Id,
+            LastPlayedAt = DateTime.Now
+        };
+        SqliteLibraryRepository.UpsertAudioDeckTrack(_store.LibraryPath, boundRecord);
+
+        SelectSong(song);
+        _vm.ActiveWorkspace = WorkspaceMode.Edit;
+
+        var loopPart = boundRecord.LoopASec.HasValue && boundRecord.LoopBSec.HasValue
+            ? $"与 A–B 循环（{FormatTimeShort(boundRecord.LoopASec.Value)}→{FormatTimeShort(boundRecord.LoopBSec.Value)}）"
+            : "";
+        SetStatus($"已按「{key} 调」创建《{song.Title}》并自动绑定原曲伴奏{loopPart}！现在可直接写谱或按 F5 上琴跟练。");
+    }
+
+    private void SaveSongAndRefreshLibrary(SongModel song)
+    {
+        _store.SaveSong(song);
+        RefreshCategoryOptions();
+        RefreshLibraryList();
+    }
+
+    private static string? NormalizeDeckKeyToSongKey(string? rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey)) return null;
+        var trimmed = rawKey.Trim();
+        var isMinor = trimmed.EndsWith("m", StringComparison.OrdinalIgnoreCase) &&
+                      !trimmed.EndsWith("dim", StringComparison.OrdinalIgnoreCase);
+        var rootPart = isMinor ? trimmed[..^1] : trimmed;
+        if (!ChordVoicingEngine.TryParseChord(rootPart, out var parsed))
+            return null;
+        var pc = parsed.RootPitch;
+        // Map minor key to its relative major OR keep standard key name if supported in KeyNames
+        var candidate = MusicTheoryCatalog.NoteName(pc, MusicTheoryCatalog.PreferFlatsForTonic(pc)) + (isMinor ? "m" : "");
+        if (KeyNames.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            return KeyNames.First(k => string.Equals(k, candidate, StringComparison.OrdinalIgnoreCase));
+        var majorPc = isMinor ? (pc + 3) % 12 : pc;
+        var majorName = MusicTheoryCatalog.NoteName(majorPc, MusicTheoryCatalog.PreferFlatsForTonic(majorPc));
+        return KeyNames.FirstOrDefault(k => string.Equals(k, majorName, StringComparison.OrdinalIgnoreCase)) ?? "C";
     }
 
     private static string FormatTimeShort(double seconds)

@@ -834,26 +834,24 @@ public static class ScaleDrillCatalog
 
         if (targetBox is not null)
         {
-            var scaleSet = new HashSet<int>(scale.Intervals.Select(iv => (tonicPitch + iv) % 12));
-            var byMidi = new Dictionary<int, (int Str, int Fret, int Midi, int Penalty)>();
+            var (spanLeft, spanRight, spanMin, spanMax) = MusicTheoryCatalog.ComputeScaleAwareCagedSpan(
+                targetBox, tonicPitch, scale, tuning, capo, FretboardCanvas.TotalFrets);
+            var scaleSet = new HashSet<int>(scale.Intervals.Select(iv => ((tonicPitch + iv) % 12 + 12) % 12));
+            var spots = new List<(int Str, int Fret, int Midi)>(18);
 
             for (var s = 0; s < 6; s++)
             {
-                var minF = Math.Max(capo, targetBox.LeftFrets[s] - (scale.Intervals.Length > 5 ? 1 : 0));
-                var maxF = Math.Min(FretboardCanvas.TotalFrets, targetBox.RightFrets[s] + (scale.Intervals.Length > 5 ? 1 : 0));
-                for (var f = minF; f <= maxF; f++)
+                for (var f = spanLeft[s]; f <= spanRight[s]; f++)
                 {
+                    if (f < capo || f > FretboardCanvas.TotalFrets) continue;
                     var midi = tuning.OpenMidi[s] + f;
                     if (!scaleSet.Contains(((midi % 12) + 12) % 12)) continue;
-                    var inCore = f >= targetBox.LeftFrets[s] && f <= targetBox.RightFrets[s];
-                    var pen = inCore ? 0 : 10;
-                    if (!byMidi.TryGetValue(midi, out var existing) || pen < existing.Penalty)
-                        byMidi[midi] = (s, f, midi, pen);
+                    spots.Add((s, f, midi));
                 }
             }
 
-            var ordered = byMidi.Values.OrderBy(x => x.Midi).Select(x => (x.Str, x.Fret, x.Midi)).ToList();
-            return (ordered, targetBox.ShapeLetter, $"CAGED {targetBox.ShapeLetter} 形 ({targetBox.MinFret}–{targetBox.MaxFret}品)");
+            var ordered = spots.GroupBy(x => x.Midi).Select(g => g.First()).OrderBy(x => x.Midi).ToList();
+            return (ordered, targetBox.ShapeLetter, $"CAGED {targetBox.ShapeLetter} 形 ({spanMin}–{spanMax}品)");
         }
 
         var fallbackMin = Math.Max(capo, 2);

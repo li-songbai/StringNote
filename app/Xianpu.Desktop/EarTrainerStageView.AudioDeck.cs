@@ -662,6 +662,56 @@ public sealed partial class EarTrainerStageView
         fretBox.Child = fretDock;
         _deckActiveWorkspaceStack.Children.Add(fretBox);
 
+        // 3.5 Musician Workflow Bridge: Bind Track to Current Song OR Create New Song from Deck
+        if (_onBindDeckTrackToCurrentSong is not null || _onCreateSongFromDeckTrack is not null)
+        {
+            var bridgeBox = new Border
+            {
+                Background = AppDialogs.AccentLightBrush,
+                BorderBrush = SoftHoverBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(14, 9, 14, 9),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var bridgeDock = new DockPanel();
+            var bridgeBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            if (_onBindDeckTrackToCurrentSong is not null)
+            {
+                var bindBtn = CreatePillBtn("🔗 绑定到当前曲谱", isPrimary: false,
+                    toolTip: "把当前原曲、A–B 副歌循环与倍速直接绑定为当前曲谱的「🎸 上琴练曲」专属伴奏（并按需同步调号）");
+                bindBtn.Margin = new Thickness(0, 0, 8, 0);
+                bindBtn.Click += (_, _) => TriggerDeckSongBridge(createNew: false);
+                bridgeBtns.Children.Add(bindBtn);
+            }
+
+            if (_onCreateSongFromDeckTrack is not null)
+            {
+                var createBtn = CreatePillBtn("✨ 以此调号+伴奏新建曲谱", isPrimary: true,
+                    toolTip: "按当前原曲歌名、定调结果与 A–B 循环直接新建一张曲谱并自动绑定本伴奏，立即进入「✍ 写谱编曲」");
+                createBtn.Click += (_, _) => TriggerDeckSongBridge(createNew: true);
+                bridgeBtns.Children.Add(createBtn);
+            }
+
+            DockPanel.SetDock(bridgeBtns, Dock.Right);
+            bridgeDock.Children.Add(bridgeBtns);
+
+            bridgeDock.Children.Add(new TextBlock
+            {
+                Text = "🎸 扒谱闭环：测出调号、标好副歌 A–B 后，可一键绑定到曲谱直接切去「上琴练曲」慢速跟练！",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.AccentHoverBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 10, 0)
+            });
+
+            bridgeBox.Child = bridgeDock;
+            _deckActiveWorkspaceStack.Children.Add(bridgeBox);
+        }
+
         // 4. Auto Key Analysis Result Area (Top-3 candidates + 12-bin Chroma bar)
         _deckAnalysisHost = new StackPanel();
         RenderDeckAnalysisResult();
@@ -1586,5 +1636,56 @@ public sealed partial class EarTrainerStageView
         var pf = MusicTheoryCatalog.PreferFlatsForTonic(_fretboard.TonicPitch);
         var keyName = $"{MusicTheoryCatalog.NoteName(_fretboard.TonicPitch, pf)} {(isMinor ? "小调" : "大调")}";
         _setStatus($"已将上方 2D 指板同步为「{keyName}」，现在可以直接跟着原曲试弹音阶或切到和弦进行台扒谱！");
+    }
+
+    private void TriggerDeckSongBridge(bool createNew)
+    {
+        if (_deckActiveTrack is null)
+        {
+            _setStatus("请先导入并选中一首音频曲目。");
+            return;
+        }
+
+        PersistActiveDeckTrackState(refreshSidebar: false);
+        string? resolvedKey = null;
+        var resolvedMinor = _deckPickedMinor;
+
+        if (_deckLastFretPc.HasValue)
+        {
+            var pf = MusicTheoryCatalog.PreferFlatsForTonic(_deckLastFretPc.Value);
+            resolvedKey = MusicTheoryCatalog.NoteName(_deckLastFretPc.Value, pf) + (_deckPickedMinor ? "m" : "");
+        }
+        else if (_deckAnalysisResult is { Candidates.Count: > 0 })
+        {
+            var top = _deckAnalysisResult.Candidates[0];
+            var pf = MusicTheoryCatalog.PreferFlatsForTonic(top.TonicPitch);
+            resolvedMinor = top.IsMinor;
+            resolvedKey = MusicTheoryCatalog.NoteName(top.TonicPitch, pf) + (top.IsMinor ? "m" : "");
+        }
+        else if (!string.IsNullOrWhiteSpace(_deckActiveTrack.UserKey))
+        {
+            resolvedKey = _deckActiveTrack.UserKey.Trim();
+            resolvedMinor = _deckActiveTrack.IsMinor;
+        }
+        else if (!string.IsNullOrWhiteSpace(_deckActiveTrack.DetectedKey))
+        {
+            resolvedKey = _deckActiveTrack.DetectedKey.Trim();
+            resolvedMinor = _deckActiveTrack.IsMinor;
+        }
+
+        var snapshot = _deckActiveTrack with
+        {
+            LoopASec = _deckLoopEnabled ? _deckLoopA : null,
+            LoopBSec = _deckLoopEnabled ? _deckLoopB : null,
+            SpeedRatio = _deckSpeed,
+            UserKey = resolvedKey ?? _deckActiveTrack.UserKey,
+            IsMinor = resolvedMinor,
+            LastPlayedAt = DateTime.Now
+        };
+
+        if (createNew)
+            _onCreateSongFromDeckTrack?.Invoke(snapshot, resolvedKey);
+        else
+            _onBindDeckTrackToCurrentSong?.Invoke(snapshot, resolvedKey);
     }
 }
