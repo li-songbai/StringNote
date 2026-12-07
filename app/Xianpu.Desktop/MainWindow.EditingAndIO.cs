@@ -602,7 +602,9 @@ public partial class MainWindow
 
         if (result.ChangedCount == 0)
         {
-            SetStatus($"当前曲谱全部 {result.TotalChords} 处和弦已是易按且衔接顺畅的最优把位（相邻平均换把 {result.AfterAvgFretShift:F1} 品）。");
+            var msg = $"全曲 {result.TotalChords} 处和弦已是最优把位（相邻平均换把 {result.AfterAvgFretShift:F1} 品）。";
+            SetStatus(msg);
+            ShowToast("把位已是最优", msg, Wpf.Ui.Controls.ControlAppearance.Info, Wpf.Ui.Controls.SymbolRegular.Info24);
             return;
         }
 
@@ -610,7 +612,9 @@ public partial class MainWindow
         UpdateActionStates();
         RecordUndoSnapshotIfChanged();
         SaveLibraryQuietly();
-        SetStatus($"已智能编配全曲 {result.ChangedCount}/{result.TotalChords} 处和弦把位，相邻平均换把位移：{result.BeforeAvgFretShift:F1} 品 → {result.AfterAvgFretShift:F1} 品。");
+        var optimizedMsg = $"已智能编配全曲 {result.ChangedCount}/{result.TotalChords} 处和弦把位，相邻平均换把位移：{result.BeforeAvgFretShift:F1} 品 → {result.AfterAvgFretShift:F1} 品。";
+        SetStatus(optimizedMsg);
+        ShowToast("顺畅把位优化完成", $"已优化 {result.ChangedCount} 处和弦，平均换把 {result.BeforeAvgFretShift:F1} → {result.AfterAvgFretShift:F1} 品。");
     }
 
     private void ClearAllChords_Click(object sender, RoutedEventArgs e)
@@ -695,7 +699,7 @@ public partial class MainWindow
         var hasSongChords = _selectedSong.Lines.Any(l => l.Chords.Count > 0);
         var genGrooveItem = new MenuItem
         {
-            Header = "🥁 用本曲和弦生成伴奏六线谱（16 套律动）...",
+            Header = "用本曲和弦生成伴奏六线谱（16 套律动）...",
             IsEnabled = hasSongChords
         };
         genGrooveItem.Click += (_, _) =>
@@ -707,7 +711,7 @@ public partial class MainWindow
 
         var genSoloItem = new MenuItem
         {
-            Header = "⚡ AI 按本曲和弦编间奏 Solo（免传图）..."
+            Header = "AI 按本曲和弦编间奏 Solo（免传图）..."
         };
         genSoloItem.Click += (_, _) => OpenAiImportDialog(AiImportMode.ElectricSolo, null);
         menu.Items.Add(genSoloItem);

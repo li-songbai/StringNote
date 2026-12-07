@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Ui = Wpf.Ui.Controls;
 
 namespace Xianpu.Desktop;
 
@@ -20,7 +21,7 @@ internal static class AiImportDialog
     {
         var workArea = SystemParameters.WorkArea;
         var winWidth = Math.Max(700, Math.Min(920, workArea.Width * 0.88));
-        var winHeight = Math.Max(560, Math.Min(730, workArea.Height * 0.89));
+        var winHeight = Math.Max(560, Math.Min(740, workArea.Height * 0.89));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -30,44 +31,73 @@ internal static class AiImportDialog
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "AI");
+            badgeText: "AI",
+            badgeIcon: Ui.SymbolRegular.Sparkle24);
 
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Mode & Copy Prompt
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Type 3 Solo Options Bar (collapsible)
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Prompt preview
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 3: Paste header
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 4: JSON input
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 5: Status & Footer
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 0: Two-Step Studio Surface
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Status & Footer
 
         AiImportResult? parsedResult = null;
         var appendChosen = false;
 
-        // ─── Row 0: Mode Selection + Copy Prompt Button ───────────────────────────────
-        var step1Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = true };
+        var surfaceGrid = new Grid { Margin = new Thickness(12, 10, 12, 10) };
+        surfaceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Step 1 Card
+        surfaceGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Step 2 Card
 
-        var copyPromptBtn = AppDialogs.CreateAccentOutlineButton(owner, "复制 Prompt", minWidth: 112);
+        var surfaceFrame = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(244, 244, 245)), // #F4F4F5 Studio Canvas
+            BorderBrush = AppDialogs.DividerBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = surfaceGrid
+        };
+        Grid.SetRow(surfaceFrame, 0);
+        root.Children.Add(surfaceFrame);
+
+        // ─── Step 1 Card: Mode Selection + Solo Options + Prompt Preview ──────────────
+        var step1Stack = new StackPanel();
+        var step1Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
+
+        var copyPromptIcon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Copy24, 14, AppDialogs.AccentHoverBrush);
+        var copyPromptLabel = new TextBlock { Text = "复制 Prompt", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var copyPromptContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        copyPromptContent.Children.Add(copyPromptIcon);
+        copyPromptContent.Children.Add(copyPromptLabel);
+
+        var copyPromptBtn = AppDialogs.CreateAccentOutlineButton(owner, "复制 Prompt", minWidth: 118);
+        copyPromptBtn.Content = copyPromptContent;
         copyPromptBtn.Padding = new Thickness(12, 4, 12, 4);
         copyPromptBtn.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(copyPromptBtn, Dock.Right);
         step1Bar.Children.Add(copyPromptBtn);
 
         var modePanel = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        modePanel.Children.Add(new TextBlock
+        modePanel.Children.Add(new Border
         {
-            Text = "第一步：",
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.TitleBrush,
+            Background = AppDialogs.AccentLightBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(0, 2, 8, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 8, 2)
+            Child = new TextBlock
+            {
+                Text = "第一步",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = AppDialogs.AccentHoverBrush
+            }
         });
 
         var vocalRadio = new RadioButton
         {
-            Content = "类型 1：弹唱谱（歌词 + 和弦）",
+            Content = "弹唱谱（歌词 + 和弦）",
             GroupName = "AiImportMode",
             IsChecked = initialMode == AiImportMode.Vocal,
-            FontSize = 12.5,
+            FontSize = 12.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.BodyBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -76,10 +106,10 @@ internal static class AiImportDialog
         };
         var fingerstyleRadio = new RadioButton
         {
-            Content = "类型 2：指弹谱（纯六线谱 / 多页）",
+            Content = "指弹谱（纯六线谱 / 多页）",
             GroupName = "AiImportMode",
             IsChecked = initialMode == AiImportMode.Fingerstyle,
-            FontSize = 12.5,
+            FontSize = 12.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.BodyBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -88,10 +118,10 @@ internal static class AiImportDialog
         };
         var soloRadio = new RadioButton
         {
-            Content = "类型 3：电吉他 Solo（弹唱谱 → 主旋律加花）",
+            Content = "电吉他 Solo（主旋律加花）",
             GroupName = "AiImportMode",
             IsChecked = initialMode == AiImportMode.ElectricSolo,
-            FontSize = 12.5,
+            FontSize = 12.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.BodyBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -102,15 +132,13 @@ internal static class AiImportDialog
         modePanel.Children.Add(fingerstyleRadio);
         modePanel.Children.Add(soloRadio);
         step1Bar.Children.Add(modePanel);
+        step1Stack.Children.Add(step1Bar);
 
-        Grid.SetRow(step1Bar, 0);
-        root.Children.Add(step1Bar);
-
-        // ─── Row 1: Type 3 Electric Solo Parameter Strip (Collapsed for Type 1/2) ─────
+        // Type 3 Electric Solo Parameter Strip (Collapsed for Type 1/2)
         var soloOptionsBorder = new Border
         {
             Background = AppDialogs.AccentLightBrush,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(186, 214, 196)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)), // #C5E0CF
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7),
             Padding = new Thickness(10, 6, 10, 6),
@@ -140,7 +168,7 @@ internal static class AiImportDialog
         soloWrap.Children.Add(MakeOptLabel("把位"));
         var posBox = new ComboBox { MinWidth = 148, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 12, 2) };
         if (fretboardContext is not null)
-            posBox.Items.Add(new ComboBoxItem { Content = $"📌 指板：{fretboardContext.PositionLabel}", Tag = "fretboard" });
+            posBox.Items.Add(new ComboBoxItem { Content = $"当前指板：{fretboardContext.PositionLabel}", Tag = "fretboard" });
         posBox.Items.Add(new ComboBoxItem { Content = "中把位甜区 (5–12品)", Tag = "mid" });
         posBox.Items.Add(new ComboBoxItem { Content = "高把位张力 (10–17品)", Tag = "high" });
         posBox.Items.Add(new ComboBoxItem { Content = "低中把位温暖 (3–9品)", Tag = "lowmid" });
@@ -161,7 +189,7 @@ internal static class AiImportDialog
         {
             useCurrentSongCheck = new CheckBox
             {
-                Content = $"🎸 按当前曲谱编间奏（免传图 · {currentSongSource.ConcertKey}调）",
+                Content = $"按当前曲谱编间奏（免传图 · {currentSongSource.ConcertKey}调）",
                 IsChecked = false,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
@@ -191,35 +219,39 @@ internal static class AiImportDialog
 
         if (fretboardContext is not null)
         {
+            var fbContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            fbContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Target24, 13, AppDialogs.AccentBrush));
+            fbContent.Children.Add(new TextBlock
+            {
+                Text = $"{fretboardContext.KeyLabel} · {fretboardContext.ScaleName}",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = AppDialogs.AccentHoverBrush,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
             var fbPill = new Border
             {
                 Background = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 Margin = new Thickness(0, 2, 0, 2),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            fbPill.Child = new TextBlock
-            {
-                Text = $"🎯 {fretboardContext.KeyLabel} · {fretboardContext.ScaleName}",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = AppDialogs.AccentHoverBrush
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = fbContent
             };
             soloWrap.Children.Add(fbPill);
         }
 
         soloOptionsBorder.Child = soloWrap;
-        Grid.SetRow(soloOptionsBorder, 1);
-        root.Children.Add(soloOptionsBorder);
+        step1Stack.Children.Add(soloOptionsBorder);
 
-        // ─── Row 2: Prompt Preview ────────────────────────────────────────────────────
         var promptBox = new TextBox
         {
             MinHeight = 76,
-            MaxHeight = 128,
+            MaxHeight = 126,
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -227,21 +259,43 @@ internal static class AiImportDialog
             FontSize = 11.5,
             Foreground = AppDialogs.BodyBrush,
             Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(9, 7, 9, 7),
-            Margin = new Thickness(0, 0, 0, 10)
+            Padding = new Thickness(9, 7, 9, 7)
         };
-        Grid.SetRow(promptBox, 2);
-        root.Children.Add(promptBox);
+        step1Stack.Children.Add(promptBox);
 
-        // ─── Row 3: Step 2 Paste Header + Actions ─────────────────────────────────────
-        var step2Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = true };
+        var step1Card = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = step1Stack
+        };
+        Grid.SetRow(step1Card, 0);
+        surfaceGrid.Children.Add(step1Card);
+
+        // ─── Step 2 Card: Paste Header + JSON Input Box ───────────────────────────────
+        var step2Grid = new Grid();
+        step2Grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        step2Grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var step2Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
         var pasteActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
-        var pasteBtn = AppDialogs.CreateSecondaryButton(owner, "粘贴剪贴板", minWidth: 86);
+
+        var pasteContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        pasteContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.ClipboardPaste24, 13, AppDialogs.BodyBrush));
+        pasteContent.Children.Add(new TextBlock { Text = "粘贴剪贴板", Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+
+        var pasteBtn = AppDialogs.CreateSecondaryButton(owner, "粘贴剪贴板", minWidth: 94);
+        pasteBtn.Content = pasteContent;
         pasteBtn.Padding = new Thickness(9, 3, 9, 3);
         pasteBtn.FontSize = 11.5;
         pasteBtn.Margin = new Thickness(0, 0, 6, 0);
+
         var clearBtn = AppDialogs.CreateSecondaryButton(owner, "清空", minWidth: 56);
         clearBtn.Padding = new Thickness(9, 3, 9, 3);
         clearBtn.FontSize = 11.5;
@@ -250,21 +304,37 @@ internal static class AiImportDialog
         DockPanel.SetDock(pasteActions, Dock.Right);
         step2Bar.Children.Add(pasteActions);
 
-        var step2Label = new TextBlock
+        var step2TitlePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        step2TitlePanel.Children.Add(new Border
         {
-            Text = "第二步：粘贴 AI 回复内容（支持整段粘贴，自动提取 JSON，也兼容 .xianpu.json）",
-            FontSize = 12.5,
+            Background = AppDialogs.AccentLightBrush,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = "第二步",
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = AppDialogs.AccentHoverBrush
+            }
+        });
+        step2TitlePanel.Children.Add(new TextBlock
+        {
+            Text = "粘贴 AI 回复内容（支持整段粘贴，自动提取 JSON，也兼容 .xianpu.json）",
+            FontSize = 12.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        step2Bar.Children.Add(step2Label);
+        });
+        step2Bar.Children.Add(step2TitlePanel);
+        Grid.SetRow(step2Bar, 0);
+        step2Grid.Children.Add(step2Bar);
 
-        Grid.SetRow(step2Bar, 3);
-        root.Children.Add(step2Bar);
-
-        // ─── Row 4: JSON Input Box ────────────────────────────────────────────────────
         var inputBox = new TextBox
         {
             MinHeight = 110,
@@ -275,17 +345,29 @@ internal static class AiImportDialog
             FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
             FontSize = 12,
             Foreground = AppDialogs.TitleBrush,
-            Background = Brushes.White,
+            Background = AppDialogs.SubtleSurfaceBrush,
             BorderBrush = AppDialogs.InputBorderBrush,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(9, 7, 9, 7),
             ToolTip = "直接粘贴 AI 输出（带不带 ```json ``` 代码块或前后说明文字都可以）"
         };
-        Grid.SetRow(inputBox, 4);
-        root.Children.Add(inputBox);
+        Grid.SetRow(inputBox, 1);
+        step2Grid.Children.Add(inputBox);
 
-        // ─── Row 5: Status Bar + Footer Buttons ───────────────────────────────────────
-        var bottomStack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var step2Card = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = step2Grid
+        };
+        Grid.SetRow(step2Card, 1);
+        surfaceGrid.Children.Add(step2Card);
+
+        // ─── Row 1: Status Bar + Footer Buttons ───────────────────────────────────────
+        var bottomStack = new StackPanel();
         var statusText = new TextBlock
         {
             Text = initialMode == AiImportMode.ElectricSolo
@@ -296,7 +378,7 @@ internal static class AiImportDialog
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(2, 0, 2, 10)
         };
         bottomStack.Children.Add(statusText);
 
@@ -322,7 +404,7 @@ internal static class AiImportDialog
         footer.Children.Add(rightBtns);
         bottomStack.Children.Add(footer);
 
-        Grid.SetRow(bottomStack, 5);
+        Grid.SetRow(bottomStack, 1);
         root.Children.Add(bottomStack);
 
         // ─── Wiring ───────────────────────────────────────────────────────────────────
@@ -385,7 +467,8 @@ internal static class AiImportDialog
         copyResetTimer.Tick += (_, _) =>
         {
             copyResetTimer.Stop();
-            copyPromptBtn.Content = "复制 Prompt";
+            copyPromptIcon.Symbol = Ui.SymbolRegular.Copy24;
+            copyPromptLabel.Text = "复制 Prompt";
         };
         window.Closed += (_, _) => copyResetTimer.Stop();
 
@@ -394,7 +477,8 @@ internal static class AiImportDialog
             try
             {
                 Clipboard.SetText(promptBox.Text);
-                copyPromptBtn.Content = "✓ 已复制到剪贴板";
+                copyPromptIcon.Symbol = Ui.SymbolRegular.Checkmark24;
+                copyPromptLabel.Text = "已复制到剪贴板";
                 copyResetTimer.Stop();
                 copyResetTimer.Start();
                 var modeName = soloRadio.IsChecked == true

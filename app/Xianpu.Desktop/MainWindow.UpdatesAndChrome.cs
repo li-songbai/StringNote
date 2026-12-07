@@ -87,7 +87,8 @@ public partial class MainWindow
             450,
             null,
             false,
-            out var layout);
+            out var layout,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ArrowSync24);
 
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -163,7 +164,8 @@ public partial class MainWindow
             510,
             420,
             false,
-            out var layout);
+            out var layout,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ArrowSync24);
         var dialogClosed = false;
         dialog.Closed += (_, _) =>
         {
@@ -402,6 +404,27 @@ public partial class MainWindow
 
     private void ExitWindow_Click(object sender, RoutedEventArgs e) =>
         ExitApplication();
+
+    protected override void SetWindowChrome()
+    {
+        try
+        {
+            System.Windows.Shell.WindowChrome.SetWindowChrome(
+                this,
+                new System.Windows.Shell.WindowChrome
+                {
+                    CaptionHeight = 46,
+                    CornerRadius = default,
+                    GlassFrameThickness = new Thickness(0),
+                    ResizeBorderThickness = new Thickness(6),
+                    UseAeroCaptionButtons = false
+                });
+        }
+        catch (COMException)
+        {
+            // Ignore COM interop exceptions during early handle initialization.
+        }
+    }
 
     private void UpdateMaximizeVisual()
     {

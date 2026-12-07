@@ -40,7 +40,8 @@ public static class DrillWorkbookDialog
             580,
             520,
             false,
-            out var layout);
+            out var layout,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Print24);
 
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -166,7 +167,11 @@ public static class DrillWorkbookDialog
         cancelBtn.Click += (_, _) => AppDialogs.CloseWithResult(dialog, false);
         DockPanel.SetDock(cancelBtn, Dock.Right);
 
-        var printBtn = AppDialogs.CreatePrimaryButton(dialog, "🖨 打印 / 导出 A4 PDF...", minWidth: 156);
+        var printContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        printContent.Children.Add(AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.Print24, 14, Brushes.White));
+        printContent.Children.Add(new TextBlock { Text = "打印 / 导出 A4 PDF...", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        var printBtn = AppDialogs.CreatePrimaryButton(dialog, "打印 / 导出 A4 PDF...", minWidth: 160);
+        printBtn.Content = printContent;
         printBtn.Margin = new Thickness(0, 0, 8, 0);
         printBtn.Click += (_, _) =>
         {
@@ -189,7 +194,7 @@ public static class DrillWorkbookDialog
         };
         DockPanel.SetDock(printBtn, Dock.Right);
 
-        var pngBtn = AppDialogs.CreateSecondaryButton(dialog, "🖼 导出合集长图 (PNG)...", minWidth: 148);
+        var pngBtn = AppDialogs.CreateSecondaryButton(dialog, "导出合集长图 (PNG)...", minWidth: 148);
         pngBtn.Margin = new Thickness(0, 0, 8, 0);
         pngBtn.Click += (_, _) =>
         {
@@ -215,7 +220,7 @@ public static class DrillWorkbookDialog
             }
             catch (Exception ex)
             {
-                AppDialogs.ShowError(dialog, "导出练习册长图失败", $"{ex.Message}\n\n建议：课数较多时优先点击「🖨 打印 / 导出 A4 PDF」分页输出，清晰度更高且不占内存。");
+                AppDialogs.ShowError(dialog, "导出练习册长图失败", $"{ex.Message}\n\n建议：课数较多时优先点击「打印 / 导出 A4 PDF」分页输出，清晰度更高且不占内存。");
             }
         };
         DockPanel.SetDock(pngBtn, Dock.Right);

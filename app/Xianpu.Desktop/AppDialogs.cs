@@ -49,7 +49,8 @@ internal static class AppDialogs
         bool resizable,
         out Grid bodyHost,
         string badgeText = "笺",
-        Color? badgeColor = null)
+        Color? badgeColor = null,
+        Wpf.Ui.Controls.SymbolRegular? badgeIcon = null)
     {
         var workArea = SystemParameters.WorkArea;
         var clampedWidth = Math.Min(width + 28, Math.Max(340, workArea.Width - 24));
@@ -133,15 +134,15 @@ internal static class AppDialogs
         };
 
         var resolvedBadgeColor = badgeColor ?? AccentColor;
-        var badge = new Border
-        {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(6),
-            Background = Freeze(new SolidColorBrush(resolvedBadgeColor)),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-            Child = new TextBlock
+        UIElement badgeChild = badgeIcon.HasValue
+            ? new Wpf.Ui.Controls.SymbolIcon(badgeIcon.Value)
+            {
+                FontSize = 14,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+            : new TextBlock
             {
                 Text = badgeText,
                 Foreground = Brushes.White,
@@ -149,7 +150,17 @@ internal static class AppDialogs
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
-            }
+            };
+
+        var badge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(7),
+            Background = Freeze(new SolidColorBrush(resolvedBadgeColor)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = badgeChild
         };
         Grid.SetColumn(badge, 0);
         headerGrid.Children.Add(badge);
@@ -210,7 +221,17 @@ internal static class AppDialogs
 
     public static void ShowInfo(Window? owner, string title, string message, string? actionLabel = null, Action? actionCallback = null)
     {
-        var window = CreateCardWindow(owner, title, null, 420, null, false, out var bodyHost, badgeText: "✓", badgeColor: AccentColor);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            420,
+            null,
+            false,
+            out var bodyHost,
+            badgeText: "✓",
+            badgeColor: AccentColor,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.CheckmarkCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -265,7 +286,17 @@ internal static class AppDialogs
 
     public static void ShowError(Window? owner, string title, string message)
     {
-        var window = CreateCardWindow(owner, title, null, 420, null, false, out var bodyHost, badgeText: "!", badgeColor: ErrorBadgeColor);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            420,
+            null,
+            false,
+            out var bodyHost,
+            badgeText: "!",
+            badgeColor: ErrorBadgeColor,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ErrorCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -318,7 +349,10 @@ internal static class AppDialogs
             false,
             out var bodyHost,
             badgeText: isDanger ? "!" : "?",
-            badgeColor: isDanger ? DangerColor : AccentColor);
+            badgeColor: isDanger ? DangerColor : AccentColor,
+            badgeIcon: isDanger
+                ? Wpf.Ui.Controls.SymbolRegular.ErrorCircle24
+                : Wpf.Ui.Controls.SymbolRegular.QuestionCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -363,7 +397,15 @@ internal static class AppDialogs
 
     public static string? PromptSingleLine(Window? owner, string title, string label, string initial = "")
     {
-        var window = CreateCardWindow(owner, title, null, 400, null, false, out var bodyHost);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            400,
+            null,
+            false,
+            out var bodyHost,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Edit24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -423,7 +465,15 @@ internal static class AppDialogs
 
     public static string? PromptLyrics(Window? owner, string title, string label, string initial = "", double height = 400)
     {
-        var window = CreateCardWindow(owner, title, null, 580, height, true, out var bodyHost);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            580,
+            height,
+            true,
+            out var bodyHost,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Document24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -591,6 +641,75 @@ internal static class AppDialogs
         return btn;
     }
 
+    internal static TextBlock CreateSectionHeader(string text, double topMargin = 12) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = MutedBrush,
+        Margin = new Thickness(2, topMargin, 0, 6)
+    };
+
+    internal static Wpf.Ui.Controls.SymbolIcon CreateFluentIcon(
+        Wpf.Ui.Controls.SymbolRegular symbol,
+        double fontSize = 18,
+        Brush? foreground = null) => new(symbol)
+        {
+            FontSize = fontSize,
+            Foreground = foreground ?? BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+    internal static StackPanel CreateIconLabel(
+        Wpf.Ui.Controls.SymbolRegular symbol,
+        string text,
+        double iconSize = 13.5,
+        double gap = 5)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(new Wpf.Ui.Controls.SymbolIcon(symbol)
+        {
+            FontSize = iconSize,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = text,
+            Margin = new Thickness(gap, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return panel;
+    }
+
+    internal static StackPanel CreateCardHeader(string title, string? subtitle = null)
+    {
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TitleBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11.5,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
+        return stack;
+    }
+
     internal static void CloseWithResult(Window window, bool result)
     {
         try
@@ -605,7 +724,7 @@ internal static class AppDialogs
 
     private static Button CreateCloseButton(Window window)
     {
-        var hoverBg = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249))); // #F1F5F9
+        var hoverBg = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245))); // #F4F4F5
         var btn = new Button
         {
             Content = "✕",

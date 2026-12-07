@@ -168,14 +168,9 @@ public sealed partial class EarTrainerStageView
             Margin = new Thickness(0, 0, 0, 8)
         };
         var searchDock = new DockPanel();
-        searchDock.Children.Add(new TextBlock
-        {
-            Text = "🔍",
-            FontSize = 11,
-            Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 5, 0)
-        });
+        var searchIcon = AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.Search24, 13, AppDialogs.MutedBrush);
+        searchIcon.Margin = new Thickness(0, 0, 5, 0);
+        searchDock.Children.Add(searchIcon);
         var searchInputGrid = new Grid();
         var searchPlaceholder = new TextBlock
         {
@@ -350,8 +345,9 @@ public sealed partial class EarTrainerStageView
             Margin = new Thickness(0, 0, 0, 10)
         };
         var songHeaderDock = new DockPanel();
-        _deckAnalyzeBtn = CreatePillBtn("🔍 自动检测参考调性", isPrimary: false,
-            toolTip: "内置 Windows Media Foundation 原生解码 + 12 音色度相关性算法，无需安装任何插件即可分析 MP3 / FLAC / WAV / M4A 的参考大/小调");
+        _deckAnalyzeBtn = CreatePillBtn("自动检测参考调性", isPrimary: false,
+            toolTip: "内置 Windows Media Foundation 原生解码 + 12 音色度相关性算法，无需安装任何插件即可分析 MP3 / FLAC / WAV / M4A 的参考大/小调",
+            icon: Wpf.Ui.Controls.SymbolRegular.Search24);
         _deckAnalyzeBtn.VerticalAlignment = VerticalAlignment.Center;
         _deckAnalyzeBtn.Margin = new Thickness(10, 0, 0, 0);
         _deckAnalyzeBtn.Click += (_, _) => RunDeckKeyAnalysisAsync();
@@ -401,7 +397,7 @@ public sealed partial class EarTrainerStageView
             Margin = new Thickness(0, 0, 12, 0)
         };
 
-        var back5Btn = CreatePillBtn("⏪ -5s", isPrimary: false, toolTip: "后退 5 秒");
+        var back5Btn = CreatePillBtn("« -5s", isPrimary: false, toolTip: "后退 5 秒");
         back5Btn.Padding = new Thickness(9, 5, 9, 5);
         back5Btn.Margin = new Thickness(0, 0, 6, 0);
         back5Btn.Click += (_, _) => ScrubDeckSeconds(-5);
@@ -411,7 +407,7 @@ public sealed partial class EarTrainerStageView
         _deckPlayPauseBtn.Margin = new Thickness(0, 0, 6, 0);
         _deckPlayPauseBtn.Click += (_, _) => ToggleDeckPlayPause();
 
-        var fwd5Btn = CreatePillBtn("+5s ⏩", isPrimary: false, toolTip: "前进 5 秒");
+        var fwd5Btn = CreatePillBtn("+5s »", isPrimary: false, toolTip: "前进 5 秒");
         fwd5Btn.Padding = new Thickness(9, 5, 9, 5);
         fwd5Btn.Click += (_, _) => ScrubDeckSeconds(5);
 
@@ -440,14 +436,9 @@ public sealed partial class EarTrainerStageView
         };
         rightTimeVol.Children.Add(_deckTimeText);
 
-        rightTimeVol.Children.Add(new TextBlock
-        {
-            Text = "🔊",
-            FontSize = 11.5,
-            Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 4, 0)
-        });
+        var volIcon = AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.Speaker224, 14, AppDialogs.MutedBrush);
+        volIcon.Margin = new Thickness(8, 0, 4, 0);
+        rightTimeVol.Children.Add(volIcon);
         _deckVolumeSlider = new Slider
         {
             Minimum = 0,
@@ -634,7 +625,7 @@ public sealed partial class EarTrainerStageView
         };
         applyWrap.Children.Add(_deckModeToggleBtn);
 
-        var applyToFretBtn = CreatePillBtn("📌 同步此调号到指板", isPrimary: true);
+        var applyToFretBtn = CreatePillBtn("同步此调号到指板", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
         applyToFretBtn.Click += (_, _) =>
         {
             if (!_deckLastFretPc.HasValue)
@@ -679,8 +670,9 @@ public sealed partial class EarTrainerStageView
 
             if (_onBindDeckTrackToCurrentSong is not null)
             {
-                var bindBtn = CreatePillBtn("🔗 绑定到当前曲谱", isPrimary: false,
-                    toolTip: "把当前原曲、A–B 副歌循环与倍速直接绑定为当前曲谱的「🎸 上琴练曲」专属伴奏（并按需同步调号）");
+                var bindBtn = CreatePillBtn("绑定到当前曲谱", isPrimary: false,
+                    toolTip: "把当前原曲、A–B 副歌循环与倍速直接绑定为当前曲谱的「上琴练曲」专属伴奏（并按需同步调号）",
+                    icon: Wpf.Ui.Controls.SymbolRegular.Link24);
                 bindBtn.Margin = new Thickness(0, 0, 8, 0);
                 bindBtn.Click += (_, _) => TriggerDeckSongBridge(createNew: false);
                 bridgeBtns.Children.Add(bindBtn);
@@ -688,8 +680,9 @@ public sealed partial class EarTrainerStageView
 
             if (_onCreateSongFromDeckTrack is not null)
             {
-                var createBtn = CreatePillBtn("✨ 以此调号+伴奏新建曲谱", isPrimary: true,
-                    toolTip: "按当前原曲歌名、定调结果与 A–B 循环直接新建一张曲谱并自动绑定本伴奏，立即进入「✍ 写谱编曲」");
+                var createBtn = CreatePillBtn("以此调号+伴奏新建曲谱", isPrimary: true,
+                    toolTip: "按当前原曲歌名、定调结果与 A–B 循环直接新建一张曲谱并自动绑定本伴奏，立即进入「写谱编曲」",
+                    icon: Wpf.Ui.Controls.SymbolRegular.Sparkle24);
                 createBtn.Click += (_, _) => TriggerDeckSongBridge(createNew: true);
                 bridgeBtns.Children.Add(createBtn);
             }
@@ -699,7 +692,7 @@ public sealed partial class EarTrainerStageView
 
             bridgeDock.Children.Add(new TextBlock
             {
-                Text = "🎸 扒谱闭环：测出调号、标好副歌 A–B 后，可一键绑定到曲谱直接切去「上琴练曲」慢速跟练！",
+                Text = "扒谱闭环：测出调号、标好副歌 A–B 后，可一键绑定到曲谱直接切去「上琴练曲」慢速跟练。",
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.AccentHoverBrush,
@@ -738,10 +731,10 @@ public sealed partial class EarTrainerStageView
     private string FormatCurrentDeckTitle()
     {
         if (_deckActiveTrack is not null)
-            return $"🎵 {_deckActiveTrack.Title}";
+            return _deckActiveTrack.Title;
         return string.IsNullOrEmpty(_deckFilePath)
             ? "未选择曲目"
-            : $"🎵 {Path.GetFileNameWithoutExtension(_deckFilePath)}";
+            : Path.GetFileNameWithoutExtension(_deckFilePath);
     }
 
     private string FormatCurrentDeckMeta()
@@ -878,7 +871,7 @@ public sealed partial class EarTrainerStageView
             {
                 metaRow.Children.Add(new TextBlock
                 {
-                    Text = "🔁 A–B",
+                    Text = "↻ A–B",
                     FontSize = 10,
                     Foreground = AppDialogs.MutedBrush,
                     VerticalAlignment = VerticalAlignment.Center
@@ -1289,7 +1282,7 @@ public sealed partial class EarTrainerStageView
         UpdateDeckSpeedStyles();
         PersistActiveDeckTrackState(refreshSidebar: false);
         if (Math.Abs(speed - 1.0) > 0.01)
-            _setStatus($"⚠ 当前慢放速度 {speed:0.##}x（系统原生播放器会连带降低音高，精确对音定调时请切回 1x 原速！）");
+            _setStatus($"提示：当前慢放速度 {speed:0.##}x（系统原生播放器会连带降低音高，精确对音定调时请切回 1x 原速）。");
         else
             _setStatus("已恢复 1x 原速原调播放。");
     }
@@ -1333,7 +1326,7 @@ public sealed partial class EarTrainerStageView
         if (_deckLoopStatusText is not null)
         {
             if (_deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue)
-                _deckLoopStatusText.Text = $"🔁 A–B 循环中：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss} → {TimeSpan.FromSeconds(_deckLoopB.Value):mm\\:ss}";
+                _deckLoopStatusText.Text = $"↻ A–B 循环中：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss} → {TimeSpan.FromSeconds(_deckLoopB.Value):mm\\:ss}";
             else if (_deckLoopA.HasValue)
                 _deckLoopStatusText.Text = $"已设 A 点：{TimeSpan.FromSeconds(_deckLoopA.Value):mm\\:ss}（再点「设为 B 点并循环」）";
             else
@@ -1341,7 +1334,10 @@ public sealed partial class EarTrainerStageView
         }
         if (_deckAnalyzeBtn is not null && !_deckAnalyzing)
         {
-            _deckAnalyzeBtn.Content = hasValidLoop ? "🔍 检测 A–B 选段调性" : "🔍 自动检测参考调性";
+            _deckAnalyzeBtn.Content = AppDialogs.CreateIconLabel(
+                Wpf.Ui.Controls.SymbolRegular.Search24,
+                hasValidLoop ? "检测 A–B 选段调性" : "自动检测参考调性",
+                iconSize: 13);
         }
         UpdateDeckLoopRangeVisual();
     }
@@ -1351,7 +1347,7 @@ public sealed partial class EarTrainerStageView
         if (_deckFretHintText is null) return;
         if (!_deckLastFretPc.HasValue)
         {
-            _deckFretHintText.Text = "🎸 播放原曲时，直接点击上方 2D 吉他指板叠音试弹——找到听起来最稳、能收尾落脚的音，它就是本曲主音「1」！";
+            _deckFretHintText.Text = "播放原曲时，直接点击上方 2D 吉他指板叠音试弹——找到听起来最稳、能收尾落脚的音，它就是本曲主音「1」。";
             return;
         }
         var pf = MusicTheoryCatalog.PreferFlatsForTonic(_deckLastFretPc.Value);
@@ -1381,7 +1377,7 @@ public sealed partial class EarTrainerStageView
         if (_deckAnalyzeBtn is not null)
         {
             _deckAnalyzeBtn.IsEnabled = false;
-            _deckAnalyzeBtn.Content = "⏳ 正在分析色度...";
+            _deckAnalyzeBtn.Content = "正在分析色度...";
         }
 
         var analyzedPath = _deckFilePath;
@@ -1428,7 +1424,10 @@ public sealed partial class EarTrainerStageView
             {
                 _deckAnalyzeBtn.IsEnabled = true;
                 var hasValidLoop = _deckLoopEnabled && _deckLoopA.HasValue && _deckLoopB.HasValue && _deckLoopB.Value - _deckLoopA.Value >= 2.5;
-                _deckAnalyzeBtn.Content = hasValidLoop ? "🔍 检测 A–B 选段调性" : "🔍 自动检测参考调性";
+                _deckAnalyzeBtn.Content = AppDialogs.CreateIconLabel(
+                    Wpf.Ui.Controls.SymbolRegular.Search24,
+                    hasValidLoop ? "检测 A–B 选段调性" : "自动检测参考调性",
+                    iconSize: 13);
             }
         }
     }
@@ -1446,7 +1445,7 @@ public sealed partial class EarTrainerStageView
 
         var notes = MusicTheoryCatalog.GetChordMidiNotes(shape, _fretboard.Tuning, _fretboard.Capo);
         _audio.PlayChord(notes, arpeggio: false);
-        _setStatus($"🎸 正在叠听主和弦「{chordSym}」：请对比原曲收尾处是否具有稳定落叶归根感！");
+        _setStatus($"正在叠听主和弦「{chordSym}」：请对比原曲收尾处是否具有稳定落叶归根感。");
     }
 
     private void RenderDeckAnalysisResult()
@@ -1469,18 +1468,26 @@ public sealed partial class EarTrainerStageView
             ? $"已定向分析 A–B 选段 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒"
             : $"已扫描全曲 {_deckAnalysisResult.AnalyzedSeconds:0.0} 秒 · 融合高精色度 + 贝斯根音 + 收尾终止式";
 
-        st.Children.Add(new TextBlock
+        var resultTitleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
+        var titleIconSym = !_deckAnalysisResult.Success
+            ? Wpf.Ui.Controls.SymbolRegular.Info24
+            : (_deckAnalysisResult.IsLowConfidence ? Wpf.Ui.Controls.SymbolRegular.ErrorCircle24 : Wpf.Ui.Controls.SymbolRegular.Target24);
+        var titleBrush = warnTone ? new SolidColorBrush(Color.FromRgb(180, 83, 9)) : AppDialogs.TitleBrush;
+        resultTitleRow.Children.Add(AppDialogs.CreateFluentIcon(titleIconSym, 14, warnTone ? titleBrush : AppDialogs.AccentBrush));
+        resultTitleRow.Children.Add(new TextBlock
         {
             Text = _deckAnalysisResult.Success
                 ? (_deckAnalysisResult.IsLowConfidence
-                    ? $"⚠️ 调性特征偏弱（{scopeLabel}）"
-                    : $"🎯 多特征参考定调（{scopeLabel}）")
-                : "ℹ 调性检测说明",
+                    ? $"调性特征偏弱（{scopeLabel}）"
+                    : $"多特征参考定调（{scopeLabel}）")
+                : "调性检测说明",
             FontSize = 12,
             FontWeight = FontWeights.Bold,
-            Foreground = warnTone ? new SolidColorBrush(Color.FromRgb(180, 83, 9)) : AppDialogs.TitleBrush,
-            Margin = new Thickness(0, 0, 0, 6)
+            Foreground = titleBrush,
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
         });
+        st.Children.Add(resultTitleRow);
 
         if (!_deckAnalysisResult.Success)
         {
@@ -1536,8 +1543,9 @@ public sealed partial class EarTrainerStageView
                 var c = _deckAnalysisResult.Candidates[i];
                 var pf = MusicTheoryCatalog.PreferFlatsForTonic(c.TonicPitch);
                 var chordSym = MusicTheoryCatalog.NoteName(c.TonicPitch, pf) + (c.IsMinor ? "m" : "");
-                var audBtn = CreatePillBtn($"🎸 叠听 {chordSym} 主和弦归宿", isPrimary: false,
-                    toolTip: $"扫弦试听 {chordSym} 主和弦并在上方指板高亮，边播原曲边听它是否有“彻底收尾回家”的稳定感");
+                var audBtn = CreatePillBtn($"叠听 {chordSym} 主和弦归宿", isPrimary: false,
+                    toolTip: $"扫弦试听 {chordSym} 主和弦并在上方指板高亮，边播原曲边听它是否有“彻底收尾回家”的稳定感",
+                    icon: Wpf.Ui.Controls.SymbolRegular.Play24);
                 audBtn.FontSize = 11;
                 audBtn.Padding = new Thickness(9, 3, 9, 3);
                 audBtn.Margin = new Thickness(0, 0, 6, 4);

@@ -164,7 +164,9 @@ public partial class MainWindow
         SaveLibraryQuietly();
         RefreshCategoryOptions();
         RefreshLibraryList();
+        var title = string.IsNullOrWhiteSpace(_selectedSong.Title) ? "未命名歌曲" : _selectedSong.Title;
         SetStatus("已保存到本地曲库。");
+        ShowToast("已保存曲谱", $"《{title}》已同步写入本地曲库。");
     }
 
     private void DuplicateSong_Click(object sender, RoutedEventArgs e)

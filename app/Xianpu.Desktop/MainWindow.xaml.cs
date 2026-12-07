@@ -16,10 +16,11 @@ using Xianpu.Desktop.ViewModels;
 
 namespace Xianpu.Desktop;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly LibraryStore _store = new();
     private readonly MainViewModel _vm = new();
+    private readonly Wpf.Ui.SnackbarService _snackbarService = new();
     private LibraryData _library { get => _vm.Library; set => _vm.Library = value; }
     private SongModel? _selectedSong { get => _vm.SelectedSong; set => _vm.SelectedSong = value; }
     private bool _initializing;
@@ -65,6 +66,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _snackbarService.SetSnackbarPresenter(RootSnackbarPresenter);
         DataContext = _vm;
         _vm.AttachDialogService(new Services.WpfDialogService(this));
         _vm.UndoRequested += PerformUndo;
@@ -640,6 +642,29 @@ public partial class MainWindow : Window
     private void SetStatus(string message)
     {
         _vm.Practice.StatusMessage = message;
+    }
+
+    internal void ShowToast(
+        string title,
+        string message,
+        Wpf.Ui.Controls.ControlAppearance appearance = Wpf.Ui.Controls.ControlAppearance.Success,
+        Wpf.Ui.Controls.SymbolRegular icon = Wpf.Ui.Controls.SymbolRegular.CheckmarkCircle24,
+        int timeoutSeconds = 2)
+    {
+        if (!IsLoaded) return;
+        try
+        {
+            _snackbarService.Show(
+                title,
+                message,
+                appearance,
+                new Wpf.Ui.Controls.SymbolIcon(icon),
+                TimeSpan.FromSeconds(timeoutSeconds));
+        }
+        catch
+        {
+            // Never interrupt editing if toast presenter is unavailable.
+        }
     }
 
     private string? PromptSingleLine(string title, string label, string initial = "") =>

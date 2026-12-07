@@ -27,7 +27,8 @@ internal static class PartArrangeDialog
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "段");
+            badgeText: "段",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.List24);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

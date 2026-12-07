@@ -265,15 +265,19 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             Margin = new Thickness(0, 0, 0, 8)
         };
         var wkStack = new StackPanel();
+        var streakHeaderRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
+        streakHeaderRow.Children.Add(AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.Flash24, 14, AppDialogs.AccentBrush));
         _streakBadgeText = new TextBlock
         {
-            Text = "🔥 每日练琴日课 · 0 天连签",
+            Text = "每日练琴日课 · 0 天连签",
             FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
-            Margin = new Thickness(0, 0, 0, 6)
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
         };
-        wkStack.Children.Add(_streakBadgeText);
+        streakHeaderRow.Children.Add(_streakBadgeText);
+        wkStack.Children.Add(streakHeaderRow);
 
         var wkRow = new DockPanel();
         _startWorkoutBtn = CreatePillButton("▶ 开练", isPrimary: true, toolTip: "一键开启多科目自动倒计时热身日课（带组间 8 秒放松换手倒数）");
@@ -374,15 +378,15 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
         var rightOutBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
 
-        var workbookBtn = CreatePillButton("📚 练习册打印/PDF", isPrimary: false, toolTip: "多选勾选多条练习，一键排版输出防断行 A4 练习册 PDF 或合集长图");
+        var workbookBtn = CreatePillButton("练习册打印/PDF", isPrimary: false, toolTip: "多选勾选多条练习，一键排版输出防断行 A4 练习册 PDF 或合集长图", icon: Wpf.Ui.Controls.SymbolRegular.Book24);
         workbookBtn.Margin = new Thickness(0, 0, 6, 0);
         workbookBtn.Click += (_, _) => OpenWorkbookDialog();
 
-        var exportPngBtn = CreatePillButton("🖼 单图PNG", isPrimary: false, toolTip: "导出当前单条练习的高清 PNG");
+        var exportPngBtn = CreatePillButton("单图PNG", isPrimary: false, toolTip: "导出当前单条练习的高清 PNG", icon: Wpf.Ui.Controls.SymbolRegular.Image24);
         exportPngBtn.Margin = new Thickness(0, 0, 6, 0);
         exportPngBtn.Click += (_, _) => ExportDrillPng();
 
-        var insertSongBtn = CreatePillButton("📥 插入曲谱", isPrimary: false, toolTip: "将本条练习作为六线谱段落插入当前曲谱末尾");
+        var insertSongBtn = CreatePillButton("插入曲谱", isPrimary: false, toolTip: "将本条练习作为六线谱段落插入当前曲谱末尾", icon: Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
         insertSongBtn.Click += (_, _) => InsertDrillIntoCurrentSong();
 
         rightOutBtns.Children.Add(workbookBtn);
@@ -493,7 +497,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         StyleTogglePill(_countInBtn, _useCountIn);
         rowA.Children.Add(_countInBtn);
 
-        _guitarSoundBtn = CreatePillButton("🎸 示范音", isPrimary: false, toolTip: "可随时关闭示范音，仅留节拍器与指板光点跟弹");
+        _guitarSoundBtn = CreatePillButton("示范音", isPrimary: false, toolTip: "可随时关闭示范音，仅留节拍器与指板光点跟弹", icon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
         _guitarSoundBtn.Margin = new Thickness(0, 2, 8, 2);
         _guitarSoundBtn.Click += (_, _) => { _playGuitarDemo = !_playGuitarDemo; StyleTogglePill(_guitarSoundBtn, _playGuitarDemo); };
         StyleTogglePill(_guitarSoundBtn, _playGuitarDemo);
@@ -525,12 +529,12 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         ((StackPanel)bpmSeg.Child).Children.Add(plusBtn);
         rowA.Children.Add(bpmSeg);
 
-        _speedTrainerBtn = CreatePillButton("🚀 阶梯提速", isPrimary: false, toolTip: "每完整弹完一轮自动 +4 BPM");
+        _speedTrainerBtn = CreatePillButton("阶梯提速", isPrimary: false, toolTip: "每完整弹完一轮自动 +4 BPM", icon: Wpf.Ui.Controls.SymbolRegular.TopSpeed24);
         _speedTrainerBtn.Margin = new Thickness(0, 2, 6, 2);
         _speedTrainerBtn.Click += (_, _) => { _speedTrainer = !_speedTrainer; StyleTogglePill(_speedTrainerBtn, _speedTrainer, "#D97706"); };
         rowA.Children.Add(_speedTrainerBtn);
 
-        _stampBpmBtn = CreatePillButton("★ 打卡当前速度", isPrimary: false, toolTip: "记录当前 BPM 并生成速度成长折线轨迹");
+        _stampBpmBtn = CreatePillButton("打卡当前速度", isPrimary: false, toolTip: "记录当前 BPM 并生成速度成长折线轨迹", icon: Wpf.Ui.Controls.SymbolRegular.Star24);
         _stampBpmBtn.Margin = new Thickness(0, 2, 0, 2);
         _stampBpmBtn.Click += (_, _) => StampMasteredBpm();
         rowA.Children.Add(_stampBpmBtn);
@@ -827,7 +831,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         if (_workoutRestSecondsLeft > 0 && _workoutStationIdx < _activePlan.Stations.Length)
         {
             var nextPreset = ScaleDrillCatalog.Presets.FirstOrDefault(p => p.Id == _activePlan.Stations[_workoutStationIdx].PresetId);
-            _workoutProgressText.Text = $"☕ 组间放松手腕 {_workoutRestSecondsLeft} 秒…  即将进入第 {_workoutStationIdx + 1}/{_activePlan.Stations.Length} 站：{nextPreset?.Title}";
+            _workoutProgressText.Text = $"组间放松手腕 {_workoutRestSecondsLeft} 秒…  即将进入第 {_workoutStationIdx + 1}/{_activePlan.Stations.Length} 站：{nextPreset?.Title}";
             _workoutProgressBar.Value = (8 - _workoutRestSecondsLeft) * 100.0 / 8.0;
             return;
         }
@@ -835,7 +839,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         var st = _activePlan.Stations[Math.Clamp(_workoutStationIdx, 0, _activePlan.Stations.Length - 1)];
         var mins = _workoutSecondsLeft / 60;
         var secs = _workoutSecondsLeft % 60;
-        _workoutProgressText.Text = $"🔥 {_activePlan.Name} · 第 {_workoutStationIdx + 1}/{_activePlan.Stations.Length} 站 [{_activePreset.CodeBadge} {_activePreset.Title}]   本项剩余 {mins:00}:{secs:00}";
+        _workoutProgressText.Text = $"{_activePlan.Name} · 第 {_workoutStationIdx + 1}/{_activePlan.Stations.Length} 站 [{_activePreset.CodeBadge} {_activePreset.Title}]   本项剩余 {mins:00}:{secs:00}";
         _workoutProgressBar.Value = Math.Clamp((st.DurationSeconds - _workoutSecondsLeft) * 100.0 / Math.Max(1, st.DurationSeconds), 0, 100);
     }
 
@@ -843,7 +847,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
     {
         RecordWorkoutMinutes(Math.Max(1, (int)Math.Ceiling(_workoutElapsedTotalSeconds / 60.0)), _activePlan.Stations.Length);
         StopWorkoutRunner(recordPartial: false);
-        _setStatus($"🎉 太棒了！已完成今日「{_activePlan.Name}」全部 {_activePlan.Stations.Length} 站训练，打卡连签已更新！");
+        _setStatus($"已完成今日「{_activePlan.Name}」全部 {_activePlan.Stations.Length} 站训练，打卡连签已更新。");
     }
 
     private void StopWorkoutRunner(bool recordPartial)
@@ -894,8 +898,8 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         }
 
         _streakBadgeText.Text = totalMins > 0
-            ? $"🔥 连续打卡 {streak} 天 · 累计练功 {totalMins} 分钟"
-            : "🔥 每日 15m 热身日课 · 一键连播打卡";
+            ? $"连续打卡 {streak} 天 · 累计练功 {totalMins} 分钟"
+            : "每日 15m 热身日课 · 一键连播打卡";
     }
 
     // ─── Curriculum, Sparkline & Generation ───────────────────────────────────────
@@ -1222,7 +1226,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
                 _bpm = Math.Min(160, _bpm + 4);
                 _bpmText.Text = $"{_bpm} BPM";
                 UpdateTimerIntervalIfPlaying();
-                _setStatus($"🚀 阶梯提速：已完成一轮，速度自动提升至 {_bpm} BPM！");
+                _setStatus($"阶梯提速：已完成一轮，速度自动提升至 {_bpm} BPM。");
             }
             _playEventIdx = startIdx;
         }
@@ -1248,7 +1252,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             var nextTonic = (ev.EffectiveTonicPitch + stepSemi) % 12;
             _cofDial.UpdateState(ev.EffectiveTonicPitch, nextTonic, ev.EffectiveCagedLetter);
             _liveKeyHudText.Visibility = Visibility.Visible;
-            _liveKeyHudText.Text = $"{ev.KeyBannerText}    ➔    {ev.NextKeyPreviewText}";
+            _liveKeyHudText.Text = $"{ev.KeyBannerText}    →    {ev.NextKeyPreviewText}";
         }
         else
         {
@@ -1338,7 +1342,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             var anchor = _loopStartBar;
             _loopStartBar = Math.Min(anchor, barIndex);
             _loopEndBar = Math.Max(anchor, barIndex);
-            _setStatus($"🔁 已设置 A–B 选段循环：第 {_loopStartBar + 1} ～ {_loopEndBar + 1} 小节。");
+            _setStatus($"↻ 已设置 A–B 选段循环：第 {_loopStartBar + 1} ～ {_loopEndBar + 1} 小节。");
         }
         else if (_loopStartBar == barIndex && _loopEndBar == barIndex)
         {
@@ -1350,7 +1354,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         {
             _loopStartBar = barIndex;
             _loopEndBar = barIndex;
-            _setStatus($"🔁 已锁定死磕第 {barIndex + 1} 小节（按住 Shift 点另一小节可框选多小节，再点一次取消）。");
+            _setStatus($"↻ 已锁定死磕第 {barIndex + 1} 小节（按住 Shift 点另一小节可框选多小节，再点一次取消）。");
         }
 
         _clearLoopBtn.Visibility = _loopStartBar >= 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1536,11 +1540,15 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         btn.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
     }
 
-    private static Button CreatePillButton(string text, bool isPrimary, string? toolTip = null)
+    private static Button CreatePillButton(
+        string text,
+        bool isPrimary,
+        string? toolTip = null,
+        Wpf.Ui.Controls.SymbolRegular? icon = null)
     {
         var btn = new Button
         {
-            Content = text,
+            Content = icon.HasValue ? AppDialogs.CreateIconLabel(icon.Value, text, iconSize: 13) : text,
             Padding = new Thickness(10, 3.5, 10, 3.5),
             FontSize = 11.5,
             Cursor = Cursors.Hand,
@@ -1557,7 +1565,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         {
             var col = customHex is not null
                 ? (Color)ColorConverter.ConvertFromString(customHex)
-                : Color.FromRgb(47, 107, 72);
+                : Color.FromRgb(35, 107, 70);
             btn.Background = new SolidColorBrush(Color.FromArgb(26, col.R, col.G, col.B));
             btn.BorderBrush = new SolidColorBrush(col);
             btn.Foreground = new SolidColorBrush(col);

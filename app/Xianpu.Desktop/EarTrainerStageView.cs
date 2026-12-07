@@ -326,21 +326,21 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var modeSeg = CreateSegContainer();
         modeSeg.Margin = new Thickness(0, 2, 10, 2);
         var modeStack = (StackPanel)modeSeg.Child;
-        (EarTrainerMode Mode, string Label)[] modes = _scope == EarStageScope.PureEarTraining
+        (EarTrainerMode Mode, string Label, Wpf.Ui.Controls.SymbolRegular Icon)[] modes = _scope == EarStageScope.PureEarTraining
             ? [
-                (EarTrainerMode.KeyFinder, "🧭 听音定调"),
-                (EarTrainerMode.ScaleDegreeHunt, "🎯 音级寻音"),
-                (EarTrainerMode.ChordQualityQuiz, "🎸 色彩盲听"),
-                (EarTrainerMode.ProgressionTranscriber, "🎼 级数扒谱"),
-                (EarTrainerMode.NonDiatonicRadar, "⚡ 离调雷达")
+                (EarTrainerMode.KeyFinder, "听音定调", Wpf.Ui.Controls.SymbolRegular.CompassNorthwest24),
+                (EarTrainerMode.ScaleDegreeHunt, "音级寻音", Wpf.Ui.Controls.SymbolRegular.Target24),
+                (EarTrainerMode.ChordQualityQuiz, "色彩盲听", Wpf.Ui.Controls.SymbolRegular.MusicNote224),
+                (EarTrainerMode.ProgressionTranscriber, "级数扒谱", Wpf.Ui.Controls.SymbolRegular.List24),
+                (EarTrainerMode.NonDiatonicRadar, "离调雷达", Wpf.Ui.Controls.SymbolRegular.Flash24)
             ]
             : [
-                (EarTrainerMode.RealSongDeck, "🎧 真歌定调台")
+                (EarTrainerMode.RealSongDeck, "真歌定调台", Wpf.Ui.Controls.SymbolRegular.Headphones24)
             ];
-        foreach (var (m, lb) in modes)
+        foreach (var (m, lb, ic) in modes)
         {
             var targetM = m;
-            var btn = CreateSegBtn(lb);
+            var btn = CreateSegBtn(lb, ic);
             btn.Click += (_, _) =>
             {
                 if (_warmupActive) StopDailyWarmup();
@@ -355,8 +355,9 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
         if (_scope == EarStageScope.PureEarTraining && _onOpenRealSongDeckPortal is not null)
         {
-            var deckPortalBtn = CreatePillBtn("🎧 真歌扒谱定调 ↗", isPrimary: false,
-                toolTip: "前往「🧭 扒谱与指板 → 真歌扒谱定调台」导入本地原曲定调、A–B 慢放并一键绑定到曲谱");
+            var deckPortalBtn = CreatePillBtn("真歌扒谱定调 ↗", isPrimary: false,
+                toolTip: "前往「扒谱与指板 → 真歌扒谱定调台」导入本地原曲定调、A–B 慢放并一键绑定到曲谱",
+                icon: Wpf.Ui.Controls.SymbolRegular.Headphones24);
             deckPortalBtn.Margin = new Thickness(0, 2, 10, 2);
             deckPortalBtn.Click += (_, _) => _onOpenRealSongDeckPortal.Invoke();
             leftControls.Children.Add(deckPortalBtn);
@@ -386,8 +387,9 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         }
         leftControls.Children.Add(_diffSegBorder);
 
-        _fixedRootToggleBtn = CreatePillBtn("⚓ 锚定当前调号", isPrimary: false,
-            toolTip: "色彩盲听开启时固定围绕当前指板调号根音出题；关闭时随机 12 音根音盲测");
+        _fixedRootToggleBtn = CreatePillBtn("锚定当前调号", isPrimary: false,
+            toolTip: "色彩盲听开启时固定围绕当前指板调号根音出题；关闭时随机 12 音根音盲测",
+            icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
         _fixedRootToggleBtn.Margin = new Thickness(0, 2, 0, 2);
         _fixedRootToggleBtn.Click += (_, _) =>
         {
@@ -635,7 +637,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             StopDailyWarmup();
             ShowFeedback(
                 success: true,
-                $"🎉 每日 5 分钟综合热身完成！本轮首次命中 {finalScore} / {WarmupPlan.Length} 题",
+                $"每日 5 分钟综合热身完成！本轮首次命中 {finalScore} / {WarmupPlan.Length} 题",
                 "坚持每天 5 分钟「定调 → 音级 → 色彩 → 贝斯走向 → 离调」五步连刷，大脑会在 1~2 个月内建立真正的听歌级数直觉！");
             return;
         }
@@ -802,18 +804,19 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _keySelectedMinor = _difficulty == EarDifficulty.Beginner ? false : null;
 
         _questionTitleText.Text = _difficulty == EarDifficulty.Beginner
-            ? "🧭 听音定调 · 找“回家音”（大调入门）"
-            : "🧭 听音定调 · 找“回家音”（大调 / 小调盲测）";
+            ? "听音定调 · 找“回家音”（大调入门）"
+            : "听音定调 · 找“回家音”（大调 / 小调盲测）";
         _questionSubText.Text = "先听这段 4 小节进行，用嘴哼出最稳、最像收尾落脚的「1 级主音」——然后直接点击上方 2D 指板或下方音名按钮锁定调号！";
 
         _replayBarWrap.Children.Clear();
 
-        var playBtn = CreatePillBtn("🔊 播放 4 小节进行", isPrimary: true);
+        var playBtn = CreatePillBtn("播放 4 小节进行", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
         playBtn.Margin = new Thickness(0, 0, 8, 4);
         playBtn.Click += (_, _) => PlayCurrentQuestionAudio();
 
-        var bassBtn = CreatePillBtn("🔈 仅听贝斯低音线", isPrimary: false,
-            toolTip: "听不清主音时，先抓最低音（贝斯线）的落脚点");
+        var bassBtn = CreatePillBtn("仅听贝斯低音线", isPrimary: false,
+            toolTip: "听不清主音时，先抓最低音（贝斯线）的落脚点",
+            icon: Wpf.Ui.Controls.SymbolRegular.Speaker124);
         bassBtn.Margin = new Thickness(0, 0, 8, 4);
         bassBtn.Click += (_, _) => PlayChordBarSequence(_keyChallengeBars, updateSlotsVisual: false, BassFilterMode.BassOnly);
 
@@ -881,7 +884,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             Margin = new Thickness(0, 0, 8, 0)
         });
 
-        _keyMajBtn = CreatePillBtn("☀ 大调（明亮稳定）", isPrimary: false);
+        _keyMajBtn = CreatePillBtn("大调（明亮稳定）", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.WeatherSunny24);
         _keyMajBtn.Margin = new Thickness(0, 0, 8, 0);
         _keyMajBtn.Click += (_, _) =>
         {
@@ -891,7 +894,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             TrySubmitKeyFinderIfReady();
         };
 
-        _keyMinBtn = CreatePillBtn("🌙 小调（忧郁内敛）", isPrimary: false);
+        _keyMinBtn = CreatePillBtn("小调（忧郁内敛）", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.WeatherMoon24);
         _keyMinBtn.Click += (_, _) =>
         {
             if (_questionSolved) return;
@@ -947,7 +950,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 $"✓ 定调精准！正是「{_keyChallenge.KeyDisplayName}」（{_keyChallenge.PatternName}）",
                 $"刚才听到的 4 小节走向为：{progText}。可以点下方按钮听一次「落回主音 1 的回家感」，或同步到指板！");
 
-            var resolveBtn = CreatePillBtn("▶ 听落回主音（回家感）", isPrimary: true);
+            var resolveBtn = CreatePillBtn("听落回主音（回家感）", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Play24);
             resolveBtn.Margin = new Thickness(0, 0, 8, 4);
             resolveBtn.Click += (_, _) =>
             {
@@ -956,7 +959,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 _audio.PlayNoteSequence([rootMidi + 7, rootMidi + third, rootMidi], stepMs: 260, noteDurationMs: 850);
             };
 
-            var syncBtn = CreatePillBtn("📌 同步此调号到上方指板", isPrimary: false);
+            var syncBtn = CreatePillBtn("同步此调号到上方指板", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
             syncBtn.Margin = new Thickness(0, 0, 0, 4);
             syncBtn.Click += (_, _) => ApplyKeyToFretboard(_keyChallenge.TonicPitch, _keyChallenge.IsMinor);
 
@@ -967,7 +970,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             RecordAttempt(EarTrainerMode.KeyFinder, correct: false);
             var hint = rightTonic
                 ? "主音找对了！但大调/小调色彩反了——仔细听主和弦是明亮阳光（大调）还是内敛忧郁（小调）。"
-                : "主音还没落准！试着在心里哼出这 4 小节结束后最稳的那个音，再点上方「🔈 仅听贝斯低音线」或直接在指板上滑找。";
+                : "主音还没落准！试着在心里哼出这 4 小节结束后最稳的那个音，再点上方「仅听贝斯低音线」或直接在指板上滑找。";
             ShowFeedback(false, "× 定调差一点，再听一次锁定回家音！", hint);
             _keySelectedTonicPc = null;
             UpdateKeyFinderSelectionStyles();
@@ -1017,30 +1020,42 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         if (_anchorTonicMidi > _targetMidi - 2)
             _anchorTonicMidi -= 12;
 
-        _questionTitleText.Text = $"🎯 音级引力寻音（当前锚定：{keyName}）";
+        _questionTitleText.Text = $"音级引力寻音（当前锚定：{keyName}）";
         _questionSubText.Text = _useDroneInDegreeHunt
-            ? "已开启「🌊 持续主音底衬 (Drone)」：感受目标音叠加在主音地基上的引力情绪（如 4 想下掉 3、7 想上吸 1），点按钮或直接点指板作答！"
+            ? "已开启「持续主音底衬 (Drone)」：感受目标音叠加在主音地基上的引力情绪（如 4 想下掉 3、7 想上吸 1），点按钮或直接点指板作答！"
             : "系统会先弹响 1 级主音参照，随后弹响目标音。你可以点下方音级按钮，或直接点击上方吉他指板作答！";
 
         _replayBarWrap.Children.Clear();
-        var replayBothBtn = CreatePillBtn(_useDroneInDegreeHunt ? "🔊 重听（持续底衬 + 目标音）" : "🔊 重听（1级参照 → 目标音）", isPrimary: true);
+        var replayBothBtn = CreatePillBtn(
+            _useDroneInDegreeHunt ? "重听（持续底衬 + 目标音）" : "重听（1级参照 → 目标音）",
+            isPrimary: true,
+            icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
         replayBothBtn.Margin = new Thickness(0, 0, 8, 4);
         replayBothBtn.Click += (_, _) => PlayCurrentQuestionAudio();
 
-        var droneBtn = CreatePillBtn(_useDroneInDegreeHunt ? "🌊 持续主音 Drone：开" : "🌊 持续主音 Drone：关", isPrimary: false,
-            toolTip: "开启时播放柔和的持续主音底衬并叠加目标音，对建立首调倾向听觉效果极佳");
+        var droneBtn = CreatePillBtn(
+            _useDroneInDegreeHunt ? "持续主音 Drone：开" : "持续主音 Drone：关",
+            isPrimary: false,
+            toolTip: "开启时播放柔和的持续主音底衬并叠加目标音，对建立首调倾向听觉效果极佳",
+            icon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
         droneBtn.Margin = new Thickness(0, 0, 8, 4);
         StyleTogglePill(droneBtn, _useDroneInDegreeHunt);
         droneBtn.Click += (_, _) =>
         {
             _useDroneInDegreeHunt = !_useDroneInDegreeHunt;
             StyleTogglePill(droneBtn, _useDroneInDegreeHunt);
-            droneBtn.Content = _useDroneInDegreeHunt ? "🌊 持续主音 Drone：开" : "🌊 持续主音 Drone：关";
-            replayBothBtn.Content = _useDroneInDegreeHunt ? "🔊 重听（持续底衬 + 目标音）" : "🔊 重听（1级参照 → 目标音）";
+            droneBtn.Content = AppDialogs.CreateIconLabel(
+                Wpf.Ui.Controls.SymbolRegular.MusicNote224,
+                _useDroneInDegreeHunt ? "持续主音 Drone：开" : "持续主音 Drone：关",
+                iconSize: 13);
+            replayBothBtn.Content = AppDialogs.CreateIconLabel(
+                Wpf.Ui.Controls.SymbolRegular.Speaker224,
+                _useDroneInDegreeHunt ? "重听（持续底衬 + 目标音）" : "重听（1级参照 → 目标音）",
+                iconSize: 13);
             PlayCurrentQuestionAudio();
         };
 
-        var replayTargetBtn = CreatePillBtn("▶ 只听目标音", isPrimary: false);
+        var replayTargetBtn = CreatePillBtn("只听目标音", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Play24);
         replayTargetBtn.Margin = new Thickness(0, 0, 8, 4);
         replayTargetBtn.Click += (_, _) =>
         {
@@ -1048,7 +1063,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             _audio.PlayNote(_targetMidi, 1050);
         };
 
-        var replayRootBtn = CreatePillBtn("⚓ 只听 1 级主音", isPrimary: false);
+        var replayRootBtn = CreatePillBtn("只听 1 级主音", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
         replayRootBtn.Margin = new Thickness(0, 0, 0, 4);
         replayRootBtn.Click += (_, _) =>
         {
@@ -1179,12 +1194,12 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _quizChordShape = ResolveChordShape(_quizChordSymbol);
 
         _questionTitleText.Text = _fixedKeyRoot
-            ? $"🎸 和弦色彩盲听（固定根音：{rootName}）"
-            : "🎸 和弦色彩盲听（随机根音）";
+            ? $"和弦色彩盲听（固定根音：{rootName}）"
+            : "和弦色彩盲听（随机根音）";
         _questionSubText.Text = "先用下方「同根音色彩热身条」校准耳朵，再盲听本题色彩；若答错会自动弹出 A/B 对比台，左右切着听 3 秒记住差别！";
 
         _replayBarWrap.Children.Clear();
-        var strumBtn = CreatePillBtn("🔊 扫弦重听本题", isPrimary: true);
+        var strumBtn = CreatePillBtn("扫弦重听本题", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
         strumBtn.Margin = new Thickness(0, 0, 8, 4);
         strumBtn.Click += (_, _) =>
         {
@@ -1192,7 +1207,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
                 _audio.PlayChord(MusicTheoryCatalog.GetChordMidiNotes(_quizChordShape, _fretboard.Tuning, _fretboard.Capo), arpeggio: false);
         };
 
-        var arpBtn = CreatePillBtn("▶ 分解逐弦听（听清内音！）", isPrimary: false);
+        var arpBtn = CreatePillBtn("分解逐弦听（听清内音）", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Play24);
         arpBtn.Margin = new Thickness(0, 0, 0, 4);
         arpBtn.Click += (_, _) =>
         {
@@ -1218,7 +1233,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var warmupWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         warmupWrap.Children.Add(new TextBlock
         {
-            Text = $"🎛 同根音热身对比（以 C 为标尺）：",
+            Text = "同根音热身对比（以 C 为标尺）：",
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.MutedBrush,
@@ -1425,13 +1440,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _progSelectedSlot = 0;
 
         _questionTitleText.Text = _useLibrarySongsInProgression
-            ? $"🎵 曲库真歌盲扒（隐藏歌名 · 当前基准调：{keyName}）"
-            : $"🎼 四小节级数扒谱（当前调号：{keyName}）";
+            ? $"曲库真歌盲扒（隐藏歌名 · 当前基准调：{keyName}）"
+            : $"四小节级数扒谱（当前调号：{keyName}）";
         _questionSubText.Text = _useLibrarySongsInProgression
             ? (_activeSongClip?.IsFromUserLibrary == true
-                ? "已从你的曲库中随机抽取 4 小节真实和弦片段！听不清时可切换「🔈 仅听贝斯」抓根音线条，全中后揭晓原曲歌名与和声解析！"
-                : "当前曲库暂未找到带 4 个以上和弦的歌曲，已自动启用内置经典流行真歌范例！可切换「🔈 仅听贝斯」练抓低音线。")
-            : "高手扒歌秘诀：先切到「🔈 仅听贝斯」抓出 4 个根音低音线，再切回「🔊 完整和弦」分辨大/小调明暗！";
+                ? "已从你的曲库中随机抽取 4 小节真实和弦片段！听不清时可切换「仅听贝斯」抓根音线条，全中后揭晓原曲歌名与和声解析！"
+                : "当前曲库暂未找到带 4 个以上和弦的歌曲，已自动启用内置经典流行真歌范例！可切换「仅听贝斯」练抓低音线。")
+            : "高手扒歌秘诀：先切到「仅听贝斯」抓出 4 个根音低音线，再切回「完整和弦」分辨大/小调明暗！";
 
         _replayBarWrap.Children.Clear();
 
@@ -1439,8 +1454,8 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var srcSeg = CreateSegContainer();
         srcSeg.Margin = new Thickness(0, 0, 8, 4);
         var srcStack = (StackPanel)srcSeg.Child;
-        var tplBtn = CreateSegBtn("🎲 套路题库");
-        var libBtn = CreateSegBtn("🎵 曲库真歌");
+        var tplBtn = CreateSegBtn("套路题库", Wpf.Ui.Controls.SymbolRegular.List24);
+        var libBtn = CreateSegBtn("曲库真歌", Wpf.Ui.Controls.SymbolRegular.MusicNote224);
         StyleSegBtn(tplBtn, !_useLibrarySongsInProgression);
         StyleSegBtn(libBtn, _useLibrarySongsInProgression);
         tplBtn.Click += (_, _) =>
@@ -1459,7 +1474,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         srcStack.Children.Add(libBtn);
         _replayBarWrap.Children.Add(srcSeg);
 
-        var playAllBtn = CreatePillBtn("🔊 连播 4 小节", isPrimary: true);
+        var playAllBtn = CreatePillBtn("连播 4 小节", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
         playAllBtn.Margin = new Thickness(0, 0, 8, 4);
         playAllBtn.Click += (_, _) => PlayCurrentQuestionAudio();
         _replayBarWrap.Children.Add(playAllBtn);
@@ -1468,7 +1483,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         _replayBarWrap.Children.Add(CreateBassFilterControl(() => PlayCurrentQuestionAudio()));
 
         var tonicSym = EarTrainerEngine.RomanToChordSymbol(isMinor ? "i" : "I", tonic, isMinor, pf);
-        var playTonicBtn = CreatePillBtn($"⚓ 听主和弦 ({tonicSym})", isPrimary: false);
+        var playTonicBtn = CreatePillBtn($"听主和弦 ({tonicSym})", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
         playTonicBtn.Margin = new Thickness(0, 0, 8, 4);
         playTonicBtn.Click += (_, _) =>
         {
@@ -1478,7 +1493,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         };
         _replayBarWrap.Children.Add(playTonicBtn);
 
-        var checkBtn = CreatePillBtn("✓ 核对答案", isPrimary: false);
+        var checkBtn = CreatePillBtn("核对答案", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Checkmark24);
         checkBtn.Margin = new Thickness(0, 0, 0, 4);
         checkBtn.Click += (_, _) => CheckProgressionAnswer();
         _replayBarWrap.Children.Add(checkBtn);
@@ -1515,17 +1530,17 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var seg = CreateSegContainer();
         seg.Margin = new Thickness(0, 0, 8, 4);
         var stack = (StackPanel)seg.Child;
-        (BassFilterMode Mode, string Label, string Tip)[] opts =
+        (BassFilterMode Mode, string Label, string Tip, Wpf.Ui.Controls.SymbolRegular Icon)[] opts =
         [
-            (BassFilterMode.Full, "🔊 完整", "正常吉他扫弦声响"),
-            (BassFilterMode.BassBoost, "🎸 突出根音", "放大最低根音、压低高音弦，过渡训练低音听觉"),
-            (BassFilterMode.BassOnly, "🔈 仅听贝斯", "只播放每个和弦的最低贝斯根音，模拟高手低通滤波听法")
+            (BassFilterMode.Full, "完整", "正常吉他扫弦声响", Wpf.Ui.Controls.SymbolRegular.Speaker224),
+            (BassFilterMode.BassBoost, "突出根音", "放大最低根音、压低高音弦，过渡训练低音听觉", Wpf.Ui.Controls.SymbolRegular.MusicNote224),
+            (BassFilterMode.BassOnly, "仅听贝斯", "只播放每个和弦的最低贝斯根音，模拟高手低通滤波听法", Wpf.Ui.Controls.SymbolRegular.Speaker124)
         ];
         var btns = new List<(BassFilterMode Mode, Button Btn)>();
-        foreach (var (m, lb, tip) in opts)
+        foreach (var (m, lb, tip, ic) in opts)
         {
             var target = m;
-            var b = CreateSegBtn(lb);
+            var b = CreateSegBtn(lb, ic);
             b.ToolTip = tip;
             StyleSegBtn(b, m == _bassFilter);
             b.Click += (_, _) =>
@@ -1670,7 +1685,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
             ShowFeedback(true, title, body);
 
-            var sendBtn = CreatePillBtn("📥 送入「和弦进行台」练即兴", isPrimary: true);
+            var sendBtn = CreatePillBtn("送入「和弦进行台」练即兴", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
             sendBtn.Click += (_, _) =>
             {
                 var steps = _progQuizBars.Select(b => new ProgressionStep(b.ChordSymbol, b.Roman, 4)).ToList();
@@ -1687,7 +1702,7 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             RebuildProgressionSlotsVisual();
             ShowFeedback(false,
                 $"已命中 {correctCount} / 4 小节（第 {firstWrong + 1} 小节有误，已为你定位到该小节）",
-                "扒谱窍门：把上方滤镜切到「🔈 仅听贝斯」先锁定根音高低，再切回「🔊 完整」听清大小调明暗！");
+                "扒谱窍门：把上方滤镜切到「仅听贝斯」先锁定根音高低，再切回「完整」听清大小调明暗！");
             SetFeedbackActions();
         }
     }
@@ -1728,11 +1743,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
             return (Roman: r, ChordSymbol: sym, Shape: ResolveChordShape(sym));
         }).ToList();
 
-        _questionTitleText.Text = $"⚡ 离调与借用色彩雷达（基准调：{keyName}）";
+        _questionTitleText.Text = $"离调与借用色彩雷达（基准调：{keyName}）";
         _questionSubText.Text = "聆听这段 4 小节和弦连接，捕捉其中是否出现了『突然揪心、戏剧转折或史诗抬升』的调外和声手法：";
 
         _replayBarWrap.Children.Clear();
-        var playBtn = CreatePillBtn("🔊 播放 4 小节和声片段", isPrimary: true);
+        var playBtn = CreatePillBtn("播放 4 小节和声片段", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
         playBtn.Margin = new Thickness(0, 0, 8, 4);
         playBtn.Click += (_, _) => PlayCurrentQuestionAudio();
         _replayBarWrap.Children.Add(playBtn);
@@ -1757,11 +1772,11 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
 
                     if (!_radarCorrectTag.StartsWith("全顺阶", StringComparison.Ordinal))
                     {
-                        var playPlainBtn = CreatePillBtn("▶ A：听普通顺阶版", isPrimary: false);
+                        var playPlainBtn = CreatePillBtn("A：听普通顺阶版", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Play24);
                         playPlainBtn.Margin = new Thickness(0, 0, 8, 4);
                         playPlainBtn.Click += (_, _) => PlayChordBarSequence(_radarDiatonicCompareBars, false, BassFilterMode.Full);
 
-                        var playSpicyBtn = CreatePillBtn("▶ B：听离调/借用原版", isPrimary: true);
+                        var playSpicyBtn = CreatePillBtn("B：听离调/借用原版", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Play24);
                         playSpicyBtn.Margin = new Thickness(0, 0, 0, 4);
                         playSpicyBtn.Click += (_, _) => PlayChordBarSequence(_radarBars, false, BassFilterMode.Full);
 
@@ -1877,15 +1892,15 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         var ok = lib?.EarTotalCorrect ?? 0;
         var best = Math.Max(_currentStreak, lib?.EarBestStreak ?? 0);
         var rate = total > 0 ? (int)Math.Round(100.0 * ok / total) : 0;
-        _statsBadgeText.Text = $"🔥 连对 {_currentStreak}（最高 {best}） · 总正确率 {rate}% ({ok}/{total})";
+        _statsBadgeText.Text = $"连对 {_currentStreak}（最高 {best}） · 总正确率 {rate}% ({ok}/{total})";
 
         (EarTrainerMode M, string ShortName, string FullName)[] labels =
         [
-            (EarTrainerMode.KeyFinder, "🧭 定调", "🧭 听音定调"),
-            (EarTrainerMode.ScaleDegreeHunt, "🎯 音级", "🎯 音级寻音"),
-            (EarTrainerMode.ChordQualityQuiz, "🎸 色彩", "🎸 色彩盲听"),
-            (EarTrainerMode.ProgressionTranscriber, "🎼 扒谱", "🎼 级数扒谱"),
-            (EarTrainerMode.NonDiatonicRadar, "⚡ 离调", "⚡ 离调雷达")
+            (EarTrainerMode.KeyFinder, "定调", "听音定调"),
+            (EarTrainerMode.ScaleDegreeHunt, "音级", "音级寻音"),
+            (EarTrainerMode.ChordQualityQuiz, "色彩", "色彩盲听"),
+            (EarTrainerMode.ProgressionTranscriber, "扒谱", "级数扒谱"),
+            (EarTrainerMode.NonDiatonicRadar, "离调", "离调雷达")
         ];
 
         if (_statsPill is not null)
@@ -1905,15 +1920,18 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         if (_skillRadarWrap is not null && _scope != EarStageScope.RealSongDeckOnly)
         {
             _skillRadarWrap.Children.Clear();
-            _skillRadarWrap.Children.Add(new TextBlock
+            var radarLbl = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            radarLbl.Children.Add(AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.DataBarVertical24, 13, AppDialogs.MutedBrush));
+            radarLbl.Children.Add(new TextBlock
             {
-                Text = "📊 五阶能力雷达：",
+                Text = "五阶能力雷达：",
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.MutedBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
             });
+            _skillRadarWrap.Children.Add(radarLbl);
 
             foreach (var (m, shortName, fullName) in labels)
             {
@@ -2034,9 +2052,9 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         Child = new StackPanel { Orientation = Orientation.Horizontal }
     };
 
-    private static Button CreateSegBtn(string text) => new()
+    private static Button CreateSegBtn(string text, Wpf.Ui.Controls.SymbolRegular? icon = null) => new()
     {
-        Content = text,
+        Content = icon.HasValue ? AppDialogs.CreateIconLabel(icon.Value, text, iconSize: 13) : text,
         FontSize = 11.5,
         Padding = new Thickness(10, 4, 10, 4),
         BorderThickness = new Thickness(0),
@@ -2053,9 +2071,13 @@ public sealed partial class EarTrainerStageView : UserControl, IDisposable
         btn.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
     }
 
-    private static Button CreatePillBtn(string text, bool isPrimary, string? toolTip = null) => new()
+    private static Button CreatePillBtn(
+        string text,
+        bool isPrimary,
+        string? toolTip = null,
+        Wpf.Ui.Controls.SymbolRegular? icon = null) => new()
     {
-        Content = text,
+        Content = icon.HasValue ? AppDialogs.CreateIconLabel(icon.Value, text, iconSize: 13) : text,
         FontSize = 12,
         FontWeight = isPrimary ? FontWeights.Bold : FontWeights.SemiBold,
         Padding = new Thickness(12, 5, 12, 5),
