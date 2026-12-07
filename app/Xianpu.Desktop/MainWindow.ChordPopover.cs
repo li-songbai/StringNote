@@ -687,7 +687,7 @@ public partial class MainWindow
             nextShape,
             AuditionChordShape,
             occurrenceCount: occurrenceCount,
-            defaultApplyToAll: false);
+            defaultApplyToAll: true);
 
         if (picked is null)
             return;
@@ -820,18 +820,28 @@ public partial class MainWindow
 
     private void NewSong_Click(object sender, RoutedEventArgs e)
     {
+        var activeFilter = _vm.SelectedCategoryFilter;
+        var initialCategory = !string.IsNullOrWhiteSpace(activeFilter) &&
+                              !string.Equals(activeFilter, AllCategoriesLabel, StringComparison.Ordinal) &&
+                              !string.Equals(activeFilter, "未分类", StringComparison.Ordinal)
+            ? activeFilter.Trim()
+            : LibraryData.CategoryVocal;
+
         var song = new SongModel
         {
             Title = "未命名歌曲",
             OriginalKey = "C",
             SelectedKey = "C",
             Capo = "",
+            Category = initialCategory,
             ColumnMode = 0
         };
         SelectSong(song);
+        RefreshCategoryOptions();
+        RefreshLibraryList();
         TitleBox.Focus();
         TitleBox.SelectAll();
-        SetStatus("已创建空白曲谱：可点「导入 LRC」或「编辑歌词」铺开歌词。");
+        SetStatus($"已创建空白曲谱（归入「{initialCategory}」分类）：可点「导入 LRC」或「编辑歌词」铺开歌词。");
     }
 
     private void ImportLrc_Click(object sender, RoutedEventArgs e)
@@ -866,6 +876,8 @@ public partial class MainWindow
         }
 
         var auditNotes = new List<string>();
+        if (parsed.CompactedLineCount > 0)
+            auditNotes.Add($"已自动紧凑排版 {parsed.CompactedLineCount} 句歌词");
         if (parsed.RefingeredCount > 0)
             auditNotes.Add($"已同音重排 {parsed.RefingeredCount} 处大跨把");
         if (parsed.Warnings is { Count: > 0 })
@@ -889,7 +901,10 @@ public partial class MainWindow
         else
         {
             SelectSong(parsed.Song);
-            SetStatus($"AI 导入成功：《{parsed.Song.Title}》（{parsed.DetectedKind} · {parsed.LineCount} 句歌词、{parsed.ChordCount} 个和弦、{parsed.TabBarCount} 个六线谱小节），点击「保存」可加入本地曲库{auditSuffix}");
+            RefreshCategoryOptions();
+            RefreshLibraryList();
+            var catHint = string.IsNullOrWhiteSpace(parsed.Song.Category) ? "" : $" · 已归入「{parsed.Song.Category}」";
+            SetStatus($"AI 导入成功：《{parsed.Song.Title}》（{parsed.DetectedKind}{catHint} · {parsed.LineCount} 句歌词、{parsed.ChordCount} 个和弦、{parsed.TabBarCount} 个六线谱小节），点击「保存」可加入本地曲库{auditSuffix}");
         }
     }
 
@@ -898,11 +913,14 @@ public partial class MainWindow
         try
         {
             var song = LrcImporter.Import(LrcImporter.ReadFile(filePath), filePath);
+            song.Category = LibraryData.CategoryVocal;
             if (string.IsNullOrWhiteSpace(song.SelectedKey) && !string.IsNullOrWhiteSpace(song.OriginalKey))
                 song.SelectedKey = song.OriginalKey;
             if (string.IsNullOrWhiteSpace(song.SelectedKey))
                 song.SelectedKey = "C";
             SelectSong(song);
+            RefreshCategoryOptions();
+            RefreshLibraryList();
             var summary = PartAnalyzer.SummarizeCandidates(song);
             if (summary.DuplicateGroups > 0 || summary.StackableGroups > 0)
             {

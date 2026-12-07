@@ -344,10 +344,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         SyncKeyAndCapoBoxesFromSong(song);
         if (ChordGuideToggle is not null)
             ChordGuideToggle.IsChecked = song.ShowChordGuide;
-        if (SongCategoryBox is not null)
-            SongCategoryBox.Text = string.IsNullOrWhiteSpace(song.Category) ? "未分类" : song.Category;
-        if (SongFavoriteToggle is not null)
-            SongFavoriteToggle.IsChecked = song.Favorite;
         _initializing = false;
 
         if (_metronome.IsRunning && song.Bpm > 0)

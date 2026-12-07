@@ -318,7 +318,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void AddCategory()
     {
         if (_dialogs is null) return;
-        var name = _dialogs.PromptSingleLine("新建分类", "请输入分类名称（例如：民谣、弹唱、指弹、演出）：");
+        var name = _dialogs.PromptSingleLine("新建分类", "请输入分类名称（例如：弹唱、指弹、电吉他solo、演出）：");
         var trimmed = (name ?? "").Trim();
         if (string.IsNullOrWhiteSpace(trimmed)) return;
 
@@ -374,7 +374,7 @@ public sealed partial class MainViewModel : ObservableObject
                 OriginalKey = "C",
                 SelectedKey = "C",
                 Capo = "",
-                Category = "未分类"
+                Category = LibraryData.CategoryVocal
             };
             Library.Songs.Add(nextSong);
         }
@@ -406,6 +406,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void RefreshCategoryOptions()
     {
+        LibraryData.EnsureDefaultCategories(Library.Categories);
+
         var categories = new List<string> { AllCategoriesLabel };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AllCategoriesLabel };
 
@@ -441,6 +443,8 @@ public sealed partial class MainViewModel : ObservableObject
             .Where(song =>
                 string.IsNullOrWhiteSpace(category) ||
                 string.Equals(category, AllCategoriesLabel, StringComparison.Ordinal) ||
+                (string.Equals(category, "未分类", StringComparison.Ordinal) &&
+                 (string.IsNullOrWhiteSpace(song.Category) || string.Equals(song.Category.Trim(), "未分类", StringComparison.Ordinal))) ||
                 string.Equals((song.Category ?? "").Trim(), category, StringComparison.OrdinalIgnoreCase))
             .Where(song =>
                 string.IsNullOrWhiteSpace(query) ||

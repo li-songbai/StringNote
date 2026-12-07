@@ -282,8 +282,8 @@ public static class SqliteLibraryRepository
             }
             if (data.Categories.Count == 0)
             {
-                data.Categories.Add("民谣");
-                data.Categories.Add("练习");
+                foreach (var def in LibraryData.DefaultCategories)
+                    data.Categories.Add(def);
             }
 
             // 2. Songs

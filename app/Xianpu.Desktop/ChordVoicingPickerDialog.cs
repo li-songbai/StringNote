@@ -30,7 +30,7 @@ public static class ChordVoicingPickerDialog
         ChordShape? nextNeighbor,
         Action<ChordShape>? onAudition = null,
         int occurrenceCount = 1,
-        bool defaultApplyToAll = false)
+        bool defaultApplyToAll = true)
     {
         var normalized = ChordCatalog.NormalizeChordName(chordName);
         var candidates = ChordCatalog.GetCandidates(normalized, maxResults: 6);

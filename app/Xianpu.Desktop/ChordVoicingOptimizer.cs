@@ -265,14 +265,16 @@ public static class ChordVoicingOptimizer
     {
         var (anchor, minFret, maxFret, openCount, soundingCount, lowestFret) = AnalyzeShape(shape);
         var span = minFret > 0 ? maxFret - minFret : 0;
-        var isEasyOpen = string.Equals(shape.Type, "open", StringComparison.OrdinalIgnoreCase) &&
+        var isDerived = shape.Label.StartsWith("推导", StringComparison.Ordinal);
+        var isEasyOpen = !isDerived &&
+                         string.Equals(shape.Type, "open", StringComparison.OrdinalIgnoreCase) &&
                          shape.Barre is null &&
                          maxFret <= 3 &&
                          span <= 2;
 
         var cost = candidateIndex * 1.15;
         cost += isEasyOpen ? -2.4 : (anchor * 0.42);
-        cost += shape.Barre is not null ? 1.1 : 0.0;
+        cost += shape.Barre is not null ? 1.0 : 0.0;
         cost += span * 0.85;
 
         // Strongly penalize painful low-fret 4-fret stretches (e.g. frets 1-4 reverse-claw [x,4,2,1,2,0])
@@ -281,20 +283,23 @@ public static class ChordVoicingOptimizer
         else if (minFret == 2 && span >= 3)
             cost += 3.0;
 
+        // Penalize reverse-claw shapes where the lowest bass string sits on the highest fret (e.g. C#m7 [x,4,2,4,0,0])
         if (lowestFret == maxFret && span >= 3)
             cost += 5.5;
+        else if (lowestFret == maxFret && span >= 2 && maxFret >= 4)
+            cost += 4.2;
 
         // Strongly penalize awkward high-fret voicings mixed with open strings (e.g. frets 4-5 + open strings)
         if (openCount > 0 && minFret >= 4)
             cost += (minFret - 2) * 3.0;
 
         // Prefer curated built-in & textbook CAGED shapes over ad-hoc solver derivations
-        if (shape.Label.StartsWith("推导", StringComparison.Ordinal))
+        if (isDerived)
             cost += 2.2;
 
         if (soundingCount < 4)
             cost += 1.5;
-        if (openCount >= 2 && shape.Barre is null && span <= 2)
+        if (!isDerived && openCount >= 2 && shape.Barre is null && span <= 2)
             cost -= 0.6;
 
         return cost;
@@ -302,7 +307,7 @@ public static class ChordVoicingOptimizer
 
     internal static double TransitionCost(ChordShape prev, ChordShape next, bool sameLine)
     {
-        var weight = sameLine ? 1.0 : 0.35;
+        var weight = sameLine ? 1.0 : 0.65;
 
         // Identical chord repeated consecutively: strongly keep the same voicing
         if (string.Equals(prev.Name, next.Name, StringComparison.OrdinalIgnoreCase))
@@ -322,9 +327,15 @@ public static class ChordVoicingOptimizer
         if (fretShift >= 5.0)
             cost += (fretShift - 4.0) * 1.1;
 
-        // Huge real-world smoothness bonus: same barre fret pivot (e.g. G#m 4 -> C#m 4, F#9 2 -> F#m7 2 -> B 2)
-        if (prev.Barre is { } pb && next.Barre is { } nb && pb.Fret == nb.Fret)
-            cost -= 2.6;
+        // Huge real-world smoothness bonus: same barre fret pivot (e.g. F#7 2 -> Bm7 2, G#m 4 -> C#m 4)
+        // or smooth 1-2 fret parallel barre glide (e.g. C#m7 4 -> F#7 2 -> Bm7 2)
+        if (prev.Barre is { } pb && next.Barre is { } nb)
+        {
+            if (pb.Fret == nb.Fret)
+                cost -= 3.2;
+            else if (Math.Abs(pb.Fret - nb.Fret) <= 2)
+                cost -= 1.0;
+        }
 
         // Shared finger / anchor note bonus (same string & same non-zero fret)
         var sharedFretted = 0;

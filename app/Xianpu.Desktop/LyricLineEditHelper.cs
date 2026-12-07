@@ -178,6 +178,241 @@ internal static class LyricLineEditHelper
         LibraryStore.NormalizeSong(song);
     }
 
+    /// <summary>
+    /// Removes redundant per-character spaces from spaced-out CJK lyrics (such as sheet-music OCR
+    /// lines like "大 梦 一 场 的 董 二 千 先 生" -> "大梦一场的董二千先生") and collapses redundant
+    /// interior multi-spaces while preserving:
+    /// - Exact ChordPlacement.Position alignment (remapped via an old->new character index table),
+    /// - English/Latin word spaces (e.g. "oh Honey ... tonight"),
+    /// - Intentional single-space phrase pauses on normal Chinese lines,
+    /// - Multi-space phrase pauses on spaced-out CJK lines (collapsed to a single space),
+    /// - Leading pickup-alignment spaces on stacked verses.
+    /// Returns the number of lyric lines modified.
+    /// </summary>
+    public static int CompactSpacedCjkLyrics(SongModel? song)
+    {
+        if (song is null || song.Lines.Count == 0)
+            return 0;
+
+        var changedLines = 0;
+        foreach (var line in song.Lines)
+        {
+            if (line.IsReferenceLine)
+                continue;
+            if (CompactSpacedCjkLine(line))
+                changedLines++;
+        }
+
+        return changedLines;
+    }
+
+    public static bool CompactSpacedCjkLine(LyricLine line)
+    {
+        var changed = false;
+
+        var oldMain = line.Text ?? "";
+        var compactedMain = CompactSpacedCjkText(oldMain, preserveLeadingSpaces: true, out var oldToNew);
+        if (!string.Equals(oldMain, compactedMain, StringComparison.Ordinal))
+        {
+            if (line.Chords.Count > 0)
+            {
+                foreach (var chord in line.Chords)
+                {
+                    var oldPos = Math.Clamp(chord.Position, 0, oldMain.Length);
+                    chord.Position = Math.Clamp(oldToNew[oldPos], 0, compactedMain.Length);
+                }
+
+                line.Chords.Sort((a, b) =>
+                {
+                    var cmp = a.Position.CompareTo(b.Position);
+                    return cmp != 0 ? cmp : (a.BeforeChar == b.BeforeChar ? 0 : (a.BeforeChar ? -1 : 1));
+                });
+                DeduplicateAnchors(line.Chords);
+            }
+
+            line.Text = compactedMain;
+            changed = true;
+        }
+
+        if (line.AltLyrics.Count > 0)
+        {
+            for (var i = 0; i < line.AltLyrics.Count; i++)
+            {
+                var oldAlt = line.AltLyrics[i] ?? "";
+                var compactedAlt = CompactSpacedCjkText(oldAlt, preserveLeadingSpaces: true, out _);
+                if (!string.Equals(oldAlt, compactedAlt, StringComparison.Ordinal))
+                {
+                    line.AltLyrics[i] = compactedAlt;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    public static string CompactSpacedCjkText(string? rawText, bool preserveLeadingSpaces, out int[] oldToNew)
+    {
+        var text = rawText ?? "";
+        oldToNew = new int[text.Length + 1];
+        if (text.Length == 0)
+        {
+            oldToNew[0] = 0;
+            return "";
+        }
+
+        // Preserve leading pickup spaces (important for stacked verses like "   Honey ...")
+        var firstNonSpace = 0;
+        while (firstNonSpace < text.Length && IsHorizontalSpace(text[firstNonSpace]))
+            firstNonSpace++;
+
+        var lastNonSpace = text.Length - 1;
+        while (lastNonSpace >= firstNonSpace && IsHorizontalSpace(text[lastNonSpace]))
+            lastNonSpace--;
+
+        if (firstNonSpace > lastNonSpace)
+        {
+            for (var i = 0; i <= text.Length; i++)
+                oldToNew[i] = 0;
+            return "";
+        }
+
+        var isSpacedOutCjk = DetectSpacedOutCjk(text, firstNonSpace, lastNonSpace);
+        var sb = new System.Text.StringBuilder(text.Length);
+
+        if (preserveLeadingSpaces)
+        {
+            for (var i = 0; i < firstNonSpace; i++)
+            {
+                oldToNew[i] = sb.Length;
+                sb.Append(text[i] == '\u3000' ? ' ' : text[i]);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < firstNonSpace; i++)
+                oldToNew[i] = 0;
+        }
+
+        var idx = firstNonSpace;
+        while (idx <= lastNonSpace)
+        {
+            if (!IsHorizontalSpace(text[idx]))
+            {
+                oldToNew[idx] = sb.Length;
+                sb.Append(text[idx]);
+                idx++;
+                continue;
+            }
+
+            var runStart = idx;
+            while (idx <= lastNonSpace && IsHorizontalSpace(text[idx]))
+                idx++;
+            var runLen = idx - runStart;
+
+            var prevChar = text[runStart - 1];
+            var nextChar = text[idx];
+            var bothCjkSide = IsCjkOrFullwidthPunct(prevChar) && IsCjkOrFullwidthPunct(nextChar);
+
+            // On per-character spaced CJK lines (e.g. "大 梦 一 场"), strip single spaces between CJK chars
+            // while collapsing multi-space phrase pauses (e.g. "一 场   董 二 千") to a single space.
+            // On normal lines, preserve single spaces and collapse redundant interior multi-spaces to one space.
+            var keepSingleSpace = !(isSpacedOutCjk && runLen == 1 && bothCjkSide);
+            if (keepSingleSpace)
+            {
+                var spaceNewIdx = sb.Length;
+                sb.Append(' ');
+                for (var k = runStart; k < idx; k++)
+                    oldToNew[k] = spaceNewIdx;
+            }
+            else
+            {
+                // Removed inter-character space: snap any anchor that sat on it to the immediately following char
+                var nextNewIdx = sb.Length;
+                for (var k = runStart; k < idx; k++)
+                    oldToNew[k] = nextNewIdx;
+            }
+        }
+
+        var endNewIdx = sb.Length;
+        for (var i = lastNonSpace + 1; i <= text.Length; i++)
+            oldToNew[i] = endNewIdx;
+
+        return sb.ToString();
+    }
+
+    private static bool DetectSpacedOutCjk(string text, int firstNonSpace, int lastNonSpace)
+    {
+        var cjkNoSpacePairs = 0;
+        var cjkSingleSpacePairs = 0;
+        var currentSpacedRun = 0;
+        var maxSpacedRun = 0;
+
+        var i = firstNonSpace;
+        while (i <= lastNonSpace)
+        {
+            if (!IsCjkChar(text[i]))
+            {
+                currentSpacedRun = 0;
+                i++;
+                continue;
+            }
+
+            // Look ahead past optional horizontal spaces to the next non-space character
+            var j = i + 1;
+            while (j <= lastNonSpace && IsHorizontalSpace(text[j]))
+                j++;
+
+            if (j > lastNonSpace)
+                break;
+
+            var spaceLen = j - (i + 1);
+            if (IsCjkChar(text[j]))
+            {
+                if (spaceLen == 0)
+                {
+                    cjkNoSpacePairs++;
+                    currentSpacedRun = 0;
+                }
+                else if (spaceLen == 1)
+                {
+                    cjkSingleSpacePairs++;
+                    currentSpacedRun = currentSpacedRun == 0 ? 2 : currentSpacedRun + 1;
+                    if (currentSpacedRun > maxSpacedRun)
+                        maxSpacedRun = currentSpacedRun;
+                }
+                else
+                {
+                    currentSpacedRun = 0;
+                }
+            }
+            else
+            {
+                currentSpacedRun = 0;
+            }
+
+            i = j;
+        }
+
+        // Trigger when there is a chain of >=3 single-spaced CJK chars (e.g. "大 梦 一")
+        // OR single-spaced CJK gaps dominate/equal adjacent unspaced CJK pairs (with at least 2 gaps).
+        return cjkSingleSpacePairs >= 2 &&
+               (maxSpacedRun >= 3 || cjkSingleSpacePairs >= cjkNoSpacePairs);
+    }
+
+    private static bool IsHorizontalSpace(char c) => c is ' ' or '\t' or '\u3000';
+
+    private static bool IsCjkChar(char c) =>
+        (c >= '\u4E00' && c <= '\u9FFF') ||
+        (c >= '\u3400' && c <= '\u4DBF') ||
+        (c >= '\uF900' && c <= '\uFAFF') ||
+        (c >= '\u3040' && c <= '\u30FF');
+
+    private static bool IsCjkOrFullwidthPunct(char c) =>
+        IsCjkChar(c) ||
+        (c >= '\u3001' && c <= '\u303F') ||
+        (c >= '\uFF01' && c <= '\uFF60');
+
     private static string SanitizeSingleLine(string? text)
     {
         if (string.IsNullOrEmpty(text))

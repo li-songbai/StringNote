@@ -490,6 +490,44 @@ public sealed class CoreLogicTests
         Assert.Equal([2, 4, 2, 2, 2, 2], eProg[2].Frets);
         Assert.Equal([null, 2, 4, 4, 4, 2], eProg[3].Frets);
 
+        // 1b. Classic A-major / MiDian progression across consecutive lines:
+        //     D -> C#m7(4) -> F#7(2) | Bm7(2) -> E locks onto textbook parallel CAGED barres (4 -> 2 -> 2)
+        var midianSong = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "你一手拿着苹果一手拿着命运",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 1, Name = "D" },
+                        new ChordPlacement { Position = 8, Name = "C#m7" },
+                        new ChordPlacement { Position = 10, Name = "F#7" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "寻找你自己的香",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Bm7" },
+                        new ChordPlacement { Position = 6, Name = "E" }
+                    ]
+                }
+            ]
+        };
+        ChordVoicingOptimizer.OptimizeSong(midianSong);
+        var cSharpM7 = ChordCatalog.Resolve(midianSong.Lines[0].Chords[1].ShapeId, "C#m7");
+        var fSharp7 = ChordCatalog.Resolve(midianSong.Lines[0].Chords[2].ShapeId, "F#7");
+        var bm7 = ChordCatalog.Resolve(midianSong.Lines[1].Chords[0].ShapeId, "Bm7");
+        Assert.NotNull(cSharpM7);
+        Assert.NotNull(fSharp7);
+        Assert.NotNull(bm7);
+        Assert.Equal([null, 4, 6, 4, 5, 4], cSharpM7!.Frets);
+        Assert.Equal([2, 4, 2, 3, 2, 2], fSharp7!.Frets);
+        Assert.Equal([null, 2, 4, 2, 3, 2], bm7!.Frets);
+
         // 2. Context-aware adaptation: when F#9 sits between 4th-fret chords (C#m -> F#9 -> B/D#),
         //    optimizer adapts to 4th-fret zero-barre D9 shape [x,x,4,3,5,4] instead of jumping 4 -> 2 -> 4
         var fret4Context = ChordVoicingOptimizer.OptimizeChordSequence(["G#m", "C#m", "F#9", "B/D#"]);
@@ -1901,7 +1939,7 @@ public sealed class CoreLogicTests
             """;
 
         var result = AiScoreImporter.Parse(soloJson);
-        Assert.Equal("电吉他 Solo", result.DetectedKind);
+        Assert.Equal("电吉他编排", result.DetectedKind);
         Assert.Equal("B", result.Song.SelectedKey);
         Assert.Equal("", result.Song.Capo);
         Assert.Equal(76, result.Song.Bpm);
@@ -1925,7 +1963,7 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void AiScoreImporter_BuildElectricSoloPrompt_EmbedsOptionsAndFretboardContext()
+    public void AiScoreImporter_BuildElectricSoloPrompt_EmbedsGuitaristReferenceConversationalFlowAndFretboardContext()
     {
         var fbCtx = new ElectricSoloFretboardContext(
             TonicPitch: 11,
@@ -1941,20 +1979,51 @@ public sealed class CoreLogicTests
             ProgressionChords: ["B", "F#", "G#m", "E"]);
 
         var prompt = AiScoreImporter.BuildElectricSoloPrompt(new ElectricSoloPromptOptions(
-            Style: "港摇经典",
-            PositionPreset: "fretboard",
-            Density: "rich",
+            GuitaristReference: "john_mayer",
             FretboardContext: fbCtx));
 
         Assert.Contains("\"mode\": \"electric_solo\"", prompt);
-        Assert.Contains("港摇经典", prompt);
-        Assert.Contains("华丽炫技", prompt);
+        Assert.Contains("John Mayer", prompt);
+        Assert.Contains("第一阶段：先检索分析原曲并追问确认", prompt);
+        Assert.Contains("第二阶段：敲定方向后，严格按《弦笺》电吉他 JSON 结构出谱", prompt);
         Assert.Contains("CAGED E 形 (7–10品)", prompt);
-        Assert.Contains("7-10品", prompt);
         Assert.Contains("B → F# → G#m → E", prompt);
         Assert.Contains("《夜空中最亮的星》", prompt);
-        Assert.Contains("degrees", prompt);
-        Assert.Contains("melody", prompt);
+        Assert.Contains("chords", prompt);
+        Assert.Contains("小节上方保留原曲和弦标记", prompt);
+
+        // Verify ElectricTab OCR prompt & faithful parsing (no auto-refinger rewrite!)
+        Assert.Contains("\"mode\": \"electric_tab\"", AiScoreImporter.ElectricTabPrompt);
+        Assert.Contains("纯忠实识谱抄录", AiScoreImporter.ElectricTabPrompt);
+
+        const string tabJson = """
+        {
+          "mode": "electric_tab",
+          "title": "Fade To Black Intro",
+          "artist": "Metallica",
+          "originalKey": "Bm",
+          "bpm": 112,
+          "sections": [
+            {
+              "kind": "intro",
+              "title": "Solo (1小节)",
+              "time": "4/4",
+              "cols": 8,
+              "bars": [
+                {
+                  "chords": [[0, "Bm"]],
+                  "notes": [[0, 1, "14", "b~"], [4, 2, "15", "~"]]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+        var parsedTab = AiScoreImporter.Parse(tabJson);
+        Assert.Equal("电吉他谱", parsedTab.DetectedKind);
+        Assert.Equal(0, parsedTab.RefingeredCount);
+        Assert.Single(parsedTab.Song.TabSections);
+        Assert.Equal("Bm", parsedTab.Song.TabSections[0].Bars[0].ChordMarks[0].Text);
     }
 
     [Fact]
@@ -2055,16 +2124,14 @@ public sealed class CoreLogicTests
         Assert.Equal(["G#m", "E", "B", "F#"], src.ConcertChordProgression);
 
         var prompt = AiScoreImporter.BuildElectricSoloPrompt(new ElectricSoloPromptOptions(
-            Style: "流行抒情",
-            PositionPreset: "mid",
-            Density: "standard",
-            CurrentSongSource: src,
-            TargetBarCount: 8));
+            GuitaristReference: "Slash",
+            CurrentSongSource: src));
 
-        Assert.Contains("无需上传图片", prompt);
+        Assert.Contains("免传图也可直接编配", prompt);
         Assert.Contains("\"kind\": \"interlude\"", prompt);
         Assert.Contains("G#m → E → B → F#", prompt);
-        Assert.Contains("8 小节", prompt);
+        Assert.Contains("Slash", prompt);
+        Assert.Contains("精准指板品格速查表", prompt);
     }
 
     [Fact]
@@ -2486,5 +2553,180 @@ public sealed class CoreLogicTests
         Assert.Equal("Gm9", custom.ReplacementSteps[0].ChordName);
         Assert.Equal("C7", custom.ReplacementSteps[1].ChordName);
         Assert.Equal(32, custom.FullSteps.Sum(s => s.Beats));
+    }
+
+    [Fact]
+    public void LyricLineEditHelper_CompactSpacedCjkLyrics_CompactsPerCharSpacesPreservesChordsAndEnglish()
+    {
+        var song = new SongModel
+        {
+            Title = "十万嬉皮",
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "大 梦 一 场 的 董 二 千 先 生",
+                    AltLyrics =
+                    [
+                        "敌 视 现 实 虚 构 远 方",
+                        "喜 欢 养 狗 不 爱 洗 头",
+                        "借 酒 消 愁 不 太 能 喝"
+                    ],
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "E" },   // 大
+                        new ChordPlacement { Position = 4, Name = "C#m" }, // 一
+                        new ChordPlacement { Position = 10, Name = "A" },  // 董
+                        new ChordPlacement { Position = 16, Name = "E" }   // 先
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "推 开 窗 户   举 起 望 远 镜",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "E" },   // 推
+                        new ChordPlacement { Position = 10, Name = "A" }   // 举
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "oh Honey 我脑海里全都是你",
+                    AltLyrics = ["   Honey 你目光里充满忧郁"],
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 3, Name = "B" } // Honey
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "给我再去相信的勇气 越过谎言去拥抱你",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 10, Name = "G" } // 越
+                    ]
+                }
+            ]
+        };
+
+        var compacted = LyricLineEditHelper.CompactSpacedCjkLyrics(song);
+        Assert.Equal(2, compacted);
+
+        // Line 0: per-char spaces removed & chords stay locked to 大 / 一 / 董 / 先
+        var l0 = song.Lines[0];
+        Assert.Equal("大梦一场的董二千先生", l0.Text);
+        Assert.Equal(["敌视现实虚构远方", "喜欢养狗不爱洗头", "借酒消愁不太能喝"], l0.AltLyrics);
+        Assert.Equal(4, l0.Chords.Count);
+        Assert.Equal('大', l0.Text[l0.Chords[0].Position]);
+        Assert.Equal('一', l0.Text[l0.Chords[1].Position]);
+        Assert.Equal('董', l0.Text[l0.Chords[2].Position]);
+        Assert.Equal('先', l0.Text[l0.Chords[3].Position]);
+
+        // Line 1: multi-space phrase pause preserved as 1 space while single inter-char spaces removed
+        var l1 = song.Lines[1];
+        Assert.Equal("推开窗户 举起望远镜", l1.Text);
+        Assert.Equal('推', l1.Text[l1.Chords[0].Position]);
+        Assert.Equal('举', l1.Text[l1.Chords[1].Position]);
+
+        // Line 2: English words & stacked leading pickup spaces untouched
+        var l2 = song.Lines[2];
+        Assert.Equal("oh Honey 我脑海里全都是你", l2.Text);
+        Assert.Equal(["   Honey 你目光里充满忧郁"], l2.AltLyrics);
+        Assert.Equal(3, l2.Chords[0].Position);
+
+        // Line 3: normal Chinese phrase pause untouched
+        var l3 = song.Lines[3];
+        Assert.Equal("给我再去相信的勇气 越过谎言去拥抱你", l3.Text);
+        Assert.Equal('越', l3.Text[l3.Chords[0].Position]);
+    }
+
+    [Fact]
+    public void AiScoreImporter_AutoAssignsDefaultCategoriesAndCompactsSpacedCjkOnImport()
+    {
+        var vocalJson = """
+        {
+          "mode": "vocal",
+          "title": "十万嬉皮",
+          "artist": "万能青年旅店",
+          "originalKey": "E",
+          "selectedKey": "E",
+          "parts": [
+            {
+              "title": "主歌 1",
+              "lines": [
+                {
+                  "main": "[E]大 梦 [C#m]一 场 的 [A]董 二 千 [E]先 生",
+                  "alt": ["敌 视 现 实 虚 构 远 方"]
+                }
+              ]
+            }
+          ],
+          "tabs": []
+        }
+        """;
+
+        var vocal = AiScoreImporter.Parse(vocalJson);
+        Assert.Equal(LibraryData.CategoryVocal, vocal.Song.Category);
+        Assert.Equal(1, vocal.CompactedLineCount);
+        Assert.Equal("大梦一场的董二千先生", vocal.Song.Lines[0].Text);
+        Assert.Equal(["敌视现实虚构远方"], vocal.Song.Lines[0].AltLyrics);
+        Assert.Equal('董', vocal.Song.Lines[0].Text[vocal.Song.Lines[0].Chords[2].Position]);
+
+        // Ensure VocalPrompt includes full tabs[] bar schema so LLMs don't drop intro/interlude/outro TABs
+        Assert.Contains("\"insertAfterLine\"", AiScoreImporter.VocalPrompt);
+        Assert.Contains("\"bars\"", AiScoreImporter.VocalPrompt);
+        Assert.Contains("\"notes\"", AiScoreImporter.VocalPrompt);
+
+        var fingerstyleJson = """
+        {
+          "mode": "fingerstyle",
+          "title": "风之诗",
+          "originalKey": "G",
+          "sections": [
+            { "title": "前奏", "time": "4/4", "cols": 8, "bars": [ { "notes": [[0, 6, "3"], [2, 3, "0"]] } ] }
+          ]
+        }
+        """;
+        var fingerstyle = AiScoreImporter.Parse(fingerstyleJson);
+        Assert.Equal(LibraryData.CategoryFingerstyle, fingerstyle.Song.Category);
+
+        var electricTabJson = """
+        {
+          "mode": "electric_tab",
+          "title": "Slow Dancing",
+          "originalKey": "E",
+          "sections": [
+            { "title": "Intro", "time": "4/4", "cols": 8, "bars": [ { "chords": [[0, "C#m7"]], "notes": [[0, 3, "9"]] } ] }
+          ]
+        }
+        """;
+        var electricTab = AiScoreImporter.Parse(electricTabJson);
+        Assert.Equal(LibraryData.CategoryElectricSolo, electricTab.Song.Category);
+
+        var electricSoloJson = """
+        {
+          "mode": "electric_solo",
+          "title": "爱我还是他 Solo",
+          "originalKey": "B",
+          "sections": [
+            { "title": "间奏", "time": "4/4", "cols": 8, "bars": [ { "chords": [[0, "B"]], "notes": [[0, 3, "8", "~"]] } ] }
+          ]
+        }
+        """;
+        var electricSolo = AiScoreImporter.Parse(electricSoloJson);
+        Assert.Equal(LibraryData.CategoryElectricSolo, electricSolo.Song.Category);
+    }
+
+    [Fact]
+    public void LibraryData_EnsureDefaultCategories_AddsThreeDefaultsWithoutRemovingUserCategories()
+    {
+        var existing = new List<string> { "自己玩", "民谣" };
+        LibraryData.EnsureDefaultCategories(existing);
+
+        Assert.Equal(["弹唱", "指弹", "电吉他solo", "自己玩", "民谣"], existing);
+
+        // Idempotent & case-insensitive check
+        LibraryData.EnsureDefaultCategories(existing);
+        Assert.Equal(["弹唱", "指弹", "电吉他solo", "自己玩", "民谣"], existing);
     }
 }

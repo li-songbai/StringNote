@@ -7,7 +7,40 @@ namespace Xianpu.Desktop;
 
 public sealed class LibraryData
 {
-    public ObservableCollection<string> Categories { get; set; } = new() { "民谣", "练习" };
+    public const string CategoryVocal = "弹唱";
+    public const string CategoryFingerstyle = "指弹";
+    public const string CategoryElectricSolo = "电吉他solo";
+
+    public static readonly string[] DefaultCategories =
+    [
+        CategoryVocal,
+        CategoryFingerstyle,
+        CategoryElectricSolo
+    ];
+
+    public static void EnsureDefaultCategories(IList<string> categories)
+    {
+        var insertIndex = 0;
+        foreach (var def in DefaultCategories)
+        {
+            var exists = false;
+            for (var i = 0; i < categories.Count; i++)
+            {
+                if (string.Equals(categories[i]?.Trim(), def, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+
+            if (!exists)
+                categories.Insert(Math.Min(insertIndex, categories.Count), def);
+
+            insertIndex++;
+        }
+    }
+
+    public ObservableCollection<string> Categories { get; set; } = new(DefaultCategories);
     public ObservableCollection<SongModel> Songs { get; set; } = [];
     public Dictionary<string, List<string>> CustomChordsByKey { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<CustomChordDefinition> CustomChordShapes { get; set; } = [];

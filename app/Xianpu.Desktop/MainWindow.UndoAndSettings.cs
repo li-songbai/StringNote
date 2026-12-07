@@ -273,10 +273,6 @@ public partial class MainWindow
             SyncKeyAndCapoBoxesFromSong(_selectedSong);
             if (ChordGuideToggle is not null)
                 ChordGuideToggle.IsChecked = _selectedSong.ShowChordGuide;
-            if (SongCategoryBox is not null)
-                SongCategoryBox.Text = string.IsNullOrWhiteSpace(_selectedSong.Category) ? "未分类" : _selectedSong.Category;
-            if (SongFavoriteToggle is not null)
-                SongFavoriteToggle.IsChecked = _selectedSong.Favorite;
         }
         finally
         {

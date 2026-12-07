@@ -11,8 +11,11 @@ public enum AiImportMode
 {
     Vocal = 0,
     Fingerstyle = 1,
-    ElectricSolo = 2
+    ElectricTab = 2,
+    ElectricSolo = 3
 }
+
+public sealed record GuitaristReferencePreset(string Id, string Name, string Cue);
 
 public sealed record ElectricSoloFretboardContext(
     int TonicPitch,
@@ -36,12 +39,9 @@ public sealed record CurrentSongSoloSource(
     string? OriginalPlayKeySummary = null);
 
 public sealed record ElectricSoloPromptOptions(
-    string Style = "流行抒情",
-    string PositionPreset = "mid",
-    string Density = "standard",
+    string? GuitaristReference = null,
     ElectricSoloFretboardContext? FretboardContext = null,
-    CurrentSongSoloSource? CurrentSongSource = null,
-    int TargetBarCount = 8);
+    CurrentSongSoloSource? CurrentSongSource = null);
 
 internal sealed record AiImportResult(
     SongModel Song,
@@ -51,7 +51,8 @@ internal sealed record AiImportResult(
     int TabSectionCount,
     int TabBarCount,
     IReadOnlyList<string>? Warnings = null,
-    int RefingeredCount = 0);
+    int RefingeredCount = 0,
+    int CompactedLineCount = 0);
 
 internal static class AiScoreImporter
 {
@@ -116,7 +117,29 @@ internal static class AiScoreImporter
       ]
     }
   ],
-  "tabs": []
+  "tabs": [
+    {
+      "kind": "intro",
+      "title": "前奏",
+      "insertAfterLine": -1,
+      "time": "4/4",
+      "cols": 8,
+      "bars": [
+        {
+          "chords": [[0, "Em"]],
+          "notes": [
+            [0, 6, "0"],
+            [1, 3, "0"],
+            [2, 2, "0"],
+            [3, 1, "0"],
+            [4, 2, "3", "", "h"],
+            [5, 2, "5"]
+          ],
+          "metas": [{ "col": 0, "dur": "8" }]
+        }
+      ]
+    }
+  ]
 }
 ```
 
@@ -126,8 +149,10 @@ internal static class AiScoreImporter
    - `[^Em]我` 表示和弦进在当前字之前（空拍先弹再进唱）；
    - `都是你 [Em]` 表示和弦落在该句结尾延音拍（若和弦悬在两乐句空隙处，请放在前句句尾或后句 `[^和弦]`，不要错粘到无关汉字上）；
    - 和弦名请使用标准记法（如 `Em7`、`Cmaj7`、`G/B`、`D/F#`、`Bm7-5`、`Asus4`、`Dsus2`，升降号统一用 `#`/`b`）。
-2. 【多段叠行歌词对齐与中英文空格】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了视觉对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。英文单词间保留单个空格，中文连续词句之间不随意插空格（仅在分句断气处留 1 个空格）。
-3. 【曲头信息与伴奏六线谱过滤】如实填写 `title`（歌名）、`artist`（歌手，无则留空 `""`）、`bpm`（整数速度，无则填 `0`）、`originalKey`（如 `1=B` -> `"B"`）、`selectedKey`（如 `G调指法` -> `"G"`）和 `capo`（如 `"4品"`，不夹留空 `""`）。注意：若图片在每句歌词下方印有重复扫弦/分解伴奏六线格（如 53231323），严禁抄进 `tabs`，`tabs` 留空 `[]` 即可；仅当存在独立的纯器乐前奏/间奏/尾奏旋律六线谱时，才放入 `tabs`（并标注 `"kind": "intro"|"interlude"|"outro"` 及 `"insertAfterLine"` 从 0 起算的歌词行序号）。
+2. 【多段叠行歌词对齐与紧凑中文排版】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了视觉对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。同时**严禁照抄原图印刷体逐字插空格**（例如必须写成 `大梦一场的董二千先生`，绝不要写成 `大 梦 一 场 的 董 二 千 先 生`）；英文单词间保留单个空格，中文仅在半句断气停顿处留 1 个空格。
+3. 【曲头信息与前奏/间奏/尾奏六线谱】如实填写 `title`（歌名）、`artist`（歌手，无则留空 `""`）、`bpm`（整数速度，无则填 `0`）、`originalKey`（如 `1=B` -> `"B"`）、`selectedKey`（如 `G调指法` -> `"G"`）和 `capo`（如 `"4品"`，不夹留空 `""`）。
+   - **独立器乐六线谱必录**：只要原图包含独立的前奏 / 间奏 / 尾奏旋律六线谱（即使上方未标和弦名），必须按上面 `tabs[]` 结构完整录入：`kind` 填 `"intro"`（`insertAfterLine: -1`）/ `"interlude"`（`insertAfterLine` 填其紧邻前一句歌词从 0 起算的全局行序号）/ `"outro"`（自动排在曲尾）；`time` 为拍号、`cols` 默认 `8`（`3/4` 或 `6/8` 用 `6`/`12`，仅十六分细碎小节可单小节覆写 `"cols": 16`）；`bars[]` 中 `chords` 为 `[[col, "和弦"]]`（无则省略）、`notes` 为 `[col, str, fret, tech?, link?]`（**`str`: `1`=最细1弦 ～ `6`=最粗6弦**；`tech` 如 `"b"`/`"b~"`/`"b0.5"`/`"br"`/`"~"`/`"nh"`/`"ah"`/`"ph"`/`"t"`/`"()"`/`"/"`/`"\\"`；`link` 为 `"h"`/`"p"`/`"s"`/`"tie"`；无 `tech` 有 `link` 时第 4 项填 `""`；前置倚音写进 `fret` 如 `"5s7"`，制音写 `"x"`）、`metas` 仅记录非默认拍位（`dur` `"1"`/`"2"`/`"4"`/`"8"`/`"16"`、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`、`strum` `"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`），反复小节可用 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
+   - **常规歌词伴奏格不录**：每句歌词正下方重复出现的常规分解/扫弦伴奏六线格（如 53231323）严禁抄进 `tabs`；若整首谱面没有独立前奏/间奏/尾奏六线谱，`"tabs": []` 留空即可。
 4. 【段落、多页合并与输出前自检】`parts[].title` 使用清晰中文段名（`主歌`/`预副歌`/`副歌`/`桥段`/`尾声`），仅当谱面明确标有反复记号或 `×2` 时才把 `repeat` 设为对应次数。输出前请自检无漏字、和弦名与原图完全一致、JSON 括号闭合无截断；多页长谱可分次识别并在软件内点「追加到当前曲谱」逐页拼接。
 """;
 
@@ -195,6 +220,93 @@ internal static class AiScoreImporter
    - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音。
 5. 【反复、跳房子与多页拼接】`bars` 可按需标记 `repeatStart: true`、`repeatEnd: true`、`repeatCount: 2`（默认 2 遍）与 `ending: 1`（一房 `1.`）/ `ending: 2`（二房 `2.`）。如乐谱有多页，请完整识别当前页所有小节并在 `title` 标清小节号，我会在软件内点「追加到当前曲谱」逐页拼接。
 """;
+
+    public const string ElectricTabPrompt = """
+请仔细识别我上传的【电吉他六线谱 / Guitar Pro 谱】图片，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接导入到《弦笺》软件中。
+
+核心原则：本次为【纯忠实识谱抄录】，请严格照原图逐音、逐拍、逐技巧转录，严禁自行改编、增删音符或脑补原图没有的加花！
+
+请严格使用以下紧凑 JSON 结构（只记录有音符/记号的拍位，省略为 false 的默认字段以节省长度避免截断）：
+```json
+{
+  "mode": "electric_tab",
+  "title": "曲名",
+  "artist": "歌手 / 乐队",
+  "originalKey": "B",
+  "selectedKey": "B",
+  "capo": "",
+  "bpm": 86,
+  "tuning": "standard",
+  "sections": [
+    {
+      "kind": "interlude",
+      "title": "Solo (1-4小节)",
+      "time": "4/4",
+      "cols": 8,
+      "bars": [
+        {
+          "repeatStart": true,
+          "chords": [[0, "B"], [4, "F#"]],
+          "notes": [
+            [0, 3, "6s8"],
+            [2, 2, "7", "~"],
+            [4, 2, "9", "b~"],
+            [6, 2, "7", "", "p"],
+            [7, 3, "8"]
+          ],
+          "metas": [
+            { "col": 2, "dur": "4", "accent": true },
+            { "col": 4, "dur": "4" }
+          ]
+        },
+        {
+          "cols": 16,
+          "chords": [[0, "G#m7"]],
+          "notes": [
+            [0, 6, "4"], [0, 5, "6"],
+            [2, 6, "4"], [2, 5, "6"],
+            [8, 1, "11", "ph"],
+            [12, 1, "14", "t"]
+          ],
+          "metas": [
+            { "col": 0, "dur": "8", "pm": true },
+            { "col": 2, "dur": "8", "pm": true },
+            { "col": 8, "dur": "4" },
+            { "col": 12, "dur": "4" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+关键识别规则：
+1. 【弦号与调弦绝不能反】`notes` 每项为 `[col, str, fret, tech?, link?]`：
+   - `str` 为弦号 `1`~`6`：**`1` = 最上面最细的 1弦(e)，`6` = 最下面最粗的 6弦(E)**！
+   - `tuning` 如实填写原谱调弦：标准调弦填 `"standard"`，降半音填 `"eb_standard"`，Drop D 填 `"drop_d"`，全音降调填 `"d_standard"`，其他可写原谱标注。电吉他默认不夹变调夹（`"capo": ""`），若原图明确标了 Capo 再如实填写。
+   - 【网格精度】`4/4` 默认用 `cols: 8`；**凡包含十六分音符快句、切分或密集闷音的小节，在该小节对象上单独写 `"cols": 16`**（`3/4` 或 `6/8` 用 `6` 或 `12`）。`col` 严格落在 `0 .. cols-1`，强力和弦/双音同拍多弦使用相同 `col`。
+2. 【忠实保留和弦与节奏记号】原图小节上方若标有和弦名，请如实填入 `chords`（如 `[[0, "B"], [4, "F#"]]`）；若原图有高把位（12–24品）数字请逐位看清，不要错把 `14` 看成 `1` 和 `4`。
+3. 【电吉他技巧码 `tech`（第4项）】无技巧可省略；**若无 `tech` 但有第5项 `link`，第4项请填 `""`**（如 `[6, 2, "7", "", "p"]`）：
+   - 推弦：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放；
+   - 揉弦与泛音：`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"nh"` 自然泛音、`"ah"` 人工泛音、`"ph"` 人工捏泛音 P.H.；
+   - 其他：`"t"` 点弦、`"()"` 轻音/幽灵音、`"/"` 无起点滑入、`"\\"` 无终点滑出；前置倚音直接写进 `fret`（如 `"6s8"` / `"5h7"` / `"7p5"`），制音闷音写 `"x"`。
+4. 【连音码 `link`（第5项，连到同弦下一音）】：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线（跨小节延音同样标在起音上）。
+5. 【`metas` 节奏、闷音与反复（仅填非默认拍位，省略 `false` 键）】：
+   - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`；`dot: true` 附点；`rest: true` 休止符；
+   - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音；`strum`：`"down"`/`"up"`/`"mute"`/`"arpeggio"`；
+   - `bars` 支持 `repeatStart: true`、`repeatEnd: true`、`repeatCount: 2`、`ending: 1` / `2`；`kind` 可按段落标 `"intro"` / `"interlude"` / `"outro"`。多页长谱请完整识别当前页并在 `title` 标清小节号，软件内可点「追加到当前曲谱」逐页拼接。
+""";
+
+    public static readonly IReadOnlyList<GuitaristReferencePreset> GuitaristReferencePresets =
+    [
+        new("john_mayer", "John Mayer", "Blues-Pop / 温暖单线圈 / 双音滑音、拇指低音与细腻蓝调推弦揉弦"),
+        new("david_gilmour", "David Gilmour", "氛围空间感 / 极简留白 / 高张力歌唱性长推弦与深沉呼吸感"),
+        new("slash", "Slash", "经典旋律摇滚大 Solo / 五声音阶爆发力 / 强情绪推进与高音区拉满"),
+        new("mateus_asato", "Mateus Asato", "现代流行与 Neo-Soul / 双音和弦旋律、开放声部与丝滑连奏滑音"),
+        new("bbking_srv", "B.B. King / SRV", "纯正布鲁斯乐句 / 经典小三度微推、精准揉弦与问答式留白"),
+        new("cpop_jrock", "华语/日系流行主音", "贴合人声的干净旋律加花与高记忆点间奏（如 Beyond / 五月天 / 日摇主音）")
+    ];
 
     public static string ElectricSoloPrompt => BuildElectricSoloPrompt();
 
@@ -316,124 +428,120 @@ internal static class AiScoreImporter
     public static string BuildElectricSoloPrompt(ElectricSoloPromptOptions? options = null)
     {
         var opt = options ?? new ElectricSoloPromptOptions();
-        var style = string.IsNullOrWhiteSpace(opt.Style) ? "流行抒情" : opt.Style.Trim();
-        var styleDesc = style switch
-        {
-            "港摇经典" => "港摇经典（Beyond / 经典摇滚主音：高音区全音强力推弦揉弦 b~/br、干脆的击勾连奏 h/p、预推回放 pbr、副歌直冲高把位长音宽揉弦 w~）",
-            "Blues 蓝调" => "Blues 蓝调（小三度微推/半音推弦 b0.5、蓝调 b5 经过音、三连音 tuplet:3 切分、预推回放 pbr 与留白呼吸问答句 Call & Response）",
-            "日系华丽" => "日系华丽（City Pop / J-Rock：高把位细腻滑音与击勾快句、9音/maj7 顺阶琶音填充、点弦/捏泛音点缀 t/ph/nh、灵动切分与强拍重音 accent:true）",
-            _ => "流行抒情（歌唱性主音：柔美推弦与推弦揉弦 b/b~/b0.5/br、长音深揉弦 ~、前置滑入倚音如 7s9、三/六度双音收尾，紧贴五声与和弦 3/7/9 色彩音）"
-        };
+        var refRaw = (opt.GuitaristReference ?? "").Trim();
+        var matchedPreset = GuitaristReferencePresets.FirstOrDefault(p =>
+            string.Equals(p.Id, refRaw, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(p.Name, refRaw, StringComparison.OrdinalIgnoreCase));
 
-        var densityDesc = opt.Density switch
-        {
-            "light" => "原味轻饰（80%+ 忠实保留原唱主旋律轮廓；合并同音碎字为长音揉弦/推弦，句尾留白或仅 1–2 音轻垫）",
-            "rich" => "华丽炫技（强拍保住清晰旋律骨架，在句尾空拍与副歌高潮编配十六分音符模进/顺阶琶音、3/6 度双音、推弦揉弦 b~ 与跨把滑音）",
-            _ => "标准主奏（强拍核心主音紧扣旋律，合并连续碎字为长音推弦/揉弦，同弦级进用击勾连奏，句尾 ≥2 拍空拍按和弦级数编配五声/琶音过门导向下一小节 3 音或根音）"
-        };
+        var guitaristLine = matchedPreset is not null
+            ? $"- 【乐手语汇参考】：**{matchedPreset.Name}**（{matchedPreset.Cue}）——请借鉴其乐句呼吸、技巧语汇与情绪表达方式，同时以原曲本身的情感为第一优先，不要生搬硬套。"
+            : !string.IsNullOrWhiteSpace(refRaw)
+                ? $"- 【乐手语汇参考】：**{refRaw}**——请结合该乐手的典型演奏语汇、音色气质与乐句处理习惯来构思，同时以原曲本身的情感为第一优先。"
+                : "- 【乐手语汇参考】：不限（请你先分析原曲的音乐风格与情绪色彩，主动推荐 1–2 位最契合这首歌的吉他手语汇或演奏气质供我选择）。";
 
-        string positionDesc;
-        string positionRangeExample;
-        string keyContextLines;
         var tuningId = "standard";
-        int windowMinFret = 5;
-        int windowMaxFret = 12;
-
-        if (string.Equals(opt.PositionPreset, "fretboard", StringComparison.OrdinalIgnoreCase) &&
-            opt.FretboardContext is { } fb)
-        {
-            tuningId = string.IsNullOrWhiteSpace(fb.TuningId) ? "standard" : fb.TuningId;
-            windowMinFret = fb.MinFret;
-            windowMaxFret = fb.MaxFret;
-            positionRangeExample = $"{fb.MinFret}-{fb.MaxFret}品";
-            positionDesc = $"锁定当前指板把位：{fb.PositionLabel}（核心品格窗口 {fb.MinFret}–{fb.MaxFret} 品，主音分布在 1–3 弦，高潮句可顺滑延伸至相邻把位）";
-            var progHint = fb.ProgressionChords is { Count: > 0 }
-                ? $"\n  - 参考和弦进行：{string.Join(" → ", fb.ProgressionChords)}"
-                : "";
-            var songHint = !string.IsNullOrWhiteSpace(fb.SourceSongTitle)
-                ? $"\n  - 参考曲目：《{fb.SourceSongTitle}》"
-                : "";
-            keyContextLines = $"""
-- 【已联动指板上下文】
-  - 目标调性与音阶：{fb.KeyLabel}（{fb.ScaleName}）
-  - 目标调弦：{fb.TuningName}（`"tuning": "{tuningId}"`）{songHint}{progHint}
-""";
-        }
-        else
-        {
-            (positionDesc, positionRangeExample, windowMinFret, windowMaxFret) = opt.PositionPreset switch
-            {
-                "lowmid" => ("低中把位温暖区（核心 3–9 品，1–4 弦为主，音色浑厚扎实，适合主歌叙事）", "3-9品", 3, 9),
-                "high" => ("高把位张力区（核心 10–17 品，1–3 弦为主，音色穿透亮丽，适合副歌高潮）", "10-17品", 10, 17),
-                _ => ("中把位甜区（核心 5–12 品，1–3 弦为主，推弦与揉弦手感最舒适）", "5-12品", 5, 12)
-            };
-            keyContextLines = "";
-        }
-
-        // Pre-compute deterministic fretboard lookup table whenever concert key is known!
-        var activeTuning = MusicTheoryCatalog.GetTuning(tuningId);
-        string lookupTableBlock = "";
-        if (opt.CurrentSongSource is { } csForLut && ChordTranspose.ReadKey(csForLut.ConcertKey) is { } csKey)
-        {
-            lookupTableBlock = BuildFretboardLookupTable(csKey.Pitch, csKey.Minor, activeTuning, windowMinFret, windowMaxFret);
-        }
-        else if (opt.FretboardContext is { } fbForLut)
-        {
-            lookupTableBlock = BuildFretboardLookupTable(fbForLut.TonicPitch, fbForLut.IsMinor, activeTuning, windowMinFret, windowMaxFret);
-        }
-
-        var lookupSection = string.IsNullOrEmpty(lookupTableBlock) ? "" : $"\n{lookupTableBlock}";
+        var exampleKey = "B";
+        var contextBlocks = new StringBuilder();
 
         if (opt.CurrentSongSource is { } songSrc)
         {
-            var barCount = Math.Clamp(opt.TargetBarCount, 4, 16);
-            var bpmLine = songSrc.Bpm > 0 ? songSrc.Bpm : 80;
+            exampleKey = string.IsNullOrWhiteSpace(songSrc.ConcertKey) ? "B" : songSrc.ConcertKey;
+            var bpmPart = songSrc.Bpm > 0 ? $" · 参考速度 {songSrc.Bpm} BPM" : "";
+            var artistPart = string.IsNullOrWhiteSpace(songSrc.Artist) ? "" : $"（原唱：{songSrc.Artist}）";
             var capoNote = !string.IsNullOrWhiteSpace(songSrc.OriginalPlayKeySummary)
-                ? $"（原弹唱谱为 {songSrc.OriginalPlayKeySummary}，以下已自动换算为不夹变调夹的电吉他实际音高）"
+                ? $"\n  - 调性换算说明：原弹唱谱为 {songSrc.OriginalPlayKeySummary}，以下已换算为电吉他不夹变调夹的实际音高"
                 : "";
-            var artistLine = string.IsNullOrWhiteSpace(songSrc.Artist) ? "" : $"\n  - 原唱：{songSrc.Artist}";
             var progStr = string.Join(" → ", songSrc.ConcertChordProgression);
-            var firstChord = songSrc.ConcertChordProgression.FirstOrDefault() ?? songSrc.ConcertKey;
-            var secondChord = songSrc.ConcertChordProgression.Skip(1).FirstOrDefault() ?? firstChord;
+            contextBlocks.AppendLine($"""
+- 【已附带当前曲谱上下文（免传图也可直接编配，若同时上传了其他乐谱图片请一并参考）】
+  - 曲名：《{songSrc.Title}》{artistPart}
+  - 实际调性：{songSrc.ConcertKey} 调{bpmPart}{capoNote}
+  - 参考和弦进行：{progStr}
+""");
+        }
 
-            return $$"""
-无需上传图片！请直接根据以下曲谱的真实调性与和弦进行，为歌曲《{{songSrc.Title}}》创作一段 **{{barCount}} 小节【电吉他间奏 / 主旋律加花 Solo 六线谱】**，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接「追加到当前曲谱」中。
+        if (opt.FretboardContext is { } fb)
+        {
+            tuningId = string.IsNullOrWhiteSpace(fb.TuningId) ? "standard" : fb.TuningId;
+            if (opt.CurrentSongSource is null && !string.IsNullOrWhiteSpace(fb.KeyLabel))
+                exampleKey = fb.KeyLabel;
+            var progHint = fb.ProgressionChords is { Count: > 0 }
+                ? $"\n  - 指板当前和弦进行：{string.Join(" → ", fb.ProgressionChords)}"
+                : "";
+            var songHint = !string.IsNullOrWhiteSpace(fb.SourceSongTitle)
+                ? $"\n  - 关联曲目：《{fb.SourceSongTitle}》"
+                : "";
+            contextBlocks.AppendLine($"""
+- 【指板软参考上下文（供参考，如编配需要可自由滑向相邻把位）】
+  - 调性与音阶：{fb.KeyLabel}（{fb.ScaleName}）
+  - 调弦：{fb.TuningName}（`"tuning": "{tuningId}"`）
+  - 当前关注把位：{fb.PositionLabel}{songHint}{progHint}
+""");
+        }
 
-当前曲谱上下文（已自动转为电吉他实际音高，不夹变调夹）：
-- 【本曲和声骨架】
-  - 曲名：《{{songSrc.Title}}》{{artistLine}}
-  - 实际调性：{{songSrc.ConcertKey}} 调 {{capoNote}}
-  - 参考速度：{{bpmLine}} BPM
-  - 实际音高和弦进行：{{progStr}}
-- 演奏风格：{{styleDesc}}
-- 目标把位：{{positionDesc}}
-- 加花密度：{{densityDesc}}
-{{keyContextLines}}{{lookupSection}}
+        // Provide an optional deterministic fretboard lookup table whenever a concert key is already known
+        var activeTuning = MusicTheoryCatalog.GetTuning(tuningId);
+        if (opt.CurrentSongSource is { } csLut && ChordTranspose.ReadKey(csLut.ConcertKey) is { } csKey)
+        {
+            var lo = opt.FretboardContext?.MinFret ?? 5;
+            var hi = opt.FretboardContext?.MaxFret ?? 14;
+            contextBlocks.AppendLine(BuildFretboardLookupTable(csKey.Pitch, csKey.Minor, activeTuning, lo, hi));
+        }
+        else if (opt.FretboardContext is { } fbLut)
+        {
+            contextBlocks.AppendLine(BuildFretboardLookupTable(fbLut.TonicPitch, fbLut.IsMinor, activeTuning, fbLut.MinFret, fbLut.MaxFret));
+        }
 
-请严格使用以下紧凑 JSON 结构（输出完整 {{barCount}} 小节，`"kind": "interlude"`）：
+        var extraContext = contextBlocks.Length > 0 ? "\n" + contextBlocks.ToString().TrimEnd() : "";
+        var firstChord = opt.CurrentSongSource?.ConcertChordProgression.FirstOrDefault() ?? exampleKey;
+        var secondChord = opt.CurrentSongSource?.ConcertChordProgression.Skip(1).FirstOrDefault() ?? "F#";
+        var exampleTitle = opt.CurrentSongSource is { } s ? $"{s.Title} (电吉他编配)" : "夜空中最亮的星 (电吉他编配)";
+        var exampleArtist = opt.CurrentSongSource?.Artist ?? "逃跑计划";
+        var exampleBpm = opt.CurrentSongSource is { Bpm: > 0 } sb ? sb.Bpm : 76;
+
+        return $$"""
+你是一位兼具音乐制作视野与扎实吉他演奏功底的职业电吉他编曲师。我将为你提供一首歌曲的线索（可能是弹唱谱/简谱/钢琴谱等非电吉他乐谱图片、下方附带的曲谱和弦，或仅仅是歌名），请你帮我创作并输出可导入《弦笺》软件的【电吉他六线谱】。
+
+本次参考信息：
+{{guitaristLine}}{{extraContext}}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【第一阶段：先检索分析原曲并追问确认（暂不输出 JSON！）】
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+请不要急着直接吐出六线谱 JSON，先完成以下两步与我敲定方向：
+1. **检索并分析原曲**：结合你的音乐知识或联网搜索，简短梳理这首歌的**原曲情绪色彩、标志性旋律记忆点、原版编曲层次与核心和声走向**（如果我上传了非电吉他谱图片，请先核对原图调号、变调夹换算后的实际音高与段落结构）。
+2. **主动向我追问 3–4 个关键决策**，例如：
+   - 想重点编配哪一段？（前奏 / 主歌铺底点缀 / 副歌加花 / 独立间奏 Solo / 尾奏）
+   - 情绪张力希望偏向克制走心，还是层层递进到高音爆发？
+   - 大致期望的小节数、演奏难度与把位倾向？（例如偏中把位稳健，还是冲高把位飙高音）
+   - 若有多种编配气质或参考乐手语汇可选，请给出简明建议由我拍板。
+> 兜底说明：如果我在发送本条消息时已经明确写着「直接出谱」，或我回复「按你建议直接出谱」，请你跳过追问，直接按你的最佳音乐判断进入第二阶段输出 JSON。
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+【第二阶段：敲定方向后，严格按《弦笺》电吉他 JSON 结构出谱】
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+当我回复确认编配方向后，请**仅输出一个合法的 JSON 代码块（```json ... ```）**（不要截断），以便我直接粘贴导入《弦笺》：
+
 ```json
 {
   "mode": "electric_solo",
-  "title": "{{songSrc.Title}} (电吉他间奏 Solo)",
-  "artist": "{{songSrc.Artist}}",
-  "originalKey": "{{songSrc.ConcertKey}}",
-  "selectedKey": "{{songSrc.ConcertKey}}",
+  "title": "{{exampleTitle}}",
+  "artist": "{{exampleArtist}}",
+  "originalKey": "{{exampleKey}}",
+  "selectedKey": "{{exampleKey}}",
   "capo": "",
-  "bpm": {{bpmLine}},
+  "bpm": {{exampleBpm}},
   "tuning": "{{tuningId}}",
-  "style": "{{style}}",
-  "positionRange": "{{positionRangeExample}}",
   "sections": [
     {
       "kind": "interlude",
-      "title": "电吉他间奏 Solo (1-{{barCount}}小节)",
+      "title": "电吉他编配 (1-4小节)",
       "time": "4/4",
       "cols": 8,
       "bars": [
         {
           "chords": [[0, "{{firstChord}}"], [4, "{{secondChord}}"]],
           "degrees": [[0, "I"], [4, "V"]],
-          "melody": "3 5 6 - | 5 3 2 -",
           "notes": [
             [0, 3, "6s8"],
             [2, 2, "7", "~"],
@@ -452,93 +560,17 @@ internal static class AiScoreImporter
 }
 ```
 
-核心编配与品质硬规则（决定出谱是否好听）：
-1. 【严格查表取音 + 借用和弦靶向音】：全程不夹变调夹（`"capo": ""`）。所有品格必须直接查上方【精准指板品格速查表】取音，确保每拍与调性及当前和弦完全贴合！强拍优先落在当前和弦的 3 音、根音或 5 音；若和弦进行中出现离调/借用和弦（如 `iv` 小四级、`V7/vi`），务必踩中该和弦的招牌特征音（如 `iv` 踩 `b6`），最后 1–2 小节推向高把位高潮并自然回落。
-2. 【像真吉他手一样歌唱（严禁机械同品连弹）】：
-   - **严禁连续出现 3 个及以上同弦同品机械重复**（如 `11 11 11 11`）！用长音延音 + 揉弦（`~`/`w~`）、推弦揉弦（`b~`）、前置滑入倚音（`9s11`）与击勾连奏（`h`/`p`）串联出歌唱性乐句；
-   - **留白与呼吸感**：默认按 `cols: 8` 编配，每小节核心有效音控制在 **4–8 个**（留出 2 拍长音或休止呼吸）；仅在真正需要十六分快句过门的个别小节单独标注 `"cols": 16`；
-   - 充分利用 1–3 弦立体跨弦走向（不要死磕单根弦 1–2 个品格），同一乐句跨度 `<= 4` 品，换把加滑音 `"s"`。
-3. 【弦号与完整技巧码】（`notes` 为 `[col, str, fret, tech?, link?]`，**`1` = 1弦(e) ～ `6` = 6弦(E)**，省略为 `false` 的键）：
-   - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 推弦回放、`"b0.5r"` 半音回放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"ph"` 人工捏泛音 P.H.、`"nh"`/`"ah"` 泛音、`"t"` 点弦、`"()"` 轻音、`"/"` 滑入、`"\\"` 滑出。**无 `tech` 但有第5项 `link` 时第4项填 `""`**。
-   - 第5项 `link`：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线。
-   - `metas`（仅填非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`。
-""";
-        }
-
-        var exampleKey = opt.FretboardContext is { } ctx ? ctx.KeyLabel : "B";
-        var fretMapInstruction = string.IsNullOrEmpty(lookupTableBlock)
-            ? "\n- 【防错品先算表】：因为原图调性需先识别，请务必先在 JSON 顶层 `" + "\"fretMap\"" + "` 中列出原唱实际调在目标把位 1–3 弦的调内音品格对照（如 `\"1弦\": \"7=1, 9=2, 11=3, 12=4, 14=5\"`），再查自己列出的表写每小节 `notes`！"
-            : "";
-
-        return $$"""
-请将我上传的吉他【弹唱谱 / 简谱旋律谱】改编为【电吉他主旋律加花 Solo 六线谱】，并仅输出一个合法的 JSON 代码块（```json ... ```），不要额外解释，以便我直接导入到《弦笺》软件中。
-
-本次编配目标参数：
-- 演奏风格：{{styleDesc}}
-- 目标把位：{{positionDesc}}
-- 加花密度：{{densityDesc}}
-{{keyContextLines}}{{lookupSection}}{{fretMapInstruction}}
-
-请严格使用以下“先定调内品格表，再按小节扒旋律与级数，最后映射指板品格”的紧凑 JSON 结构（每小节按 `lyric` → `chords` → `degrees` → `melody` → `notes` → `metas` 顺序推理输出）：
-```json
-{
-  "mode": "electric_solo",
-  "title": "夜空中最亮的星 (电吉他 Solo)",
-  "artist": "逃跑计划",
-  "originalKey": "{{exampleKey}}",
-  "selectedKey": "{{exampleKey}}",
-  "capo": "",
-  "bpm": 76,
-  "tuning": "{{tuningId}}",
-  "style": "{{style}}",
-  "positionRange": "{{positionRangeExample}}",
-  "fretMap": {
-    "1弦": "7=B(1), 9=C#(2), 11=D#(3), 12=E(4), 14=F#(5)",
-    "2弦": "7=F#(5), 9=G#(6), 11=A#(7), 12=B(1), 14=C#(2)",
-    "3弦": "8=D#(3), 9=E(4), 11=F#(5), 13=G#(6)"
-  },
-  "sections": [
-    {
-      "title": "主歌 Solo (1-4小节)",
-      "time": "4/4",
-      "cols": 8,
-      "bars": [
-        {
-          "lyric": "夜空中最亮的星",
-          "chords": [[0, "B"], [4, "G#m"]],
-          "degrees": [[0, "I"], [4, "vi"]],
-          "melody": "3 5 6 - | 5 3 2 -",
-          "notes": [
-            [0, 3, "6s8"],
-            [2, 2, "7", "~"],
-            [4, 2, "9", "b~"],
-            [6, 2, "7", "", "p"],
-            [7, 3, "8"]
-          ],
-          "metas": [
-            { "col": 2, "dur": "4", "accent": true },
-            { "col": 4, "dur": "4" }
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-核心编配与品质硬规则（决定出谱是否像真电吉他手弹的）：
-1. 【去变调夹、先算/查指板品格表再写音】：电吉他 Solo 默认不夹变调夹（`"capo": ""`）。若原弹唱谱写着「选调 G + 变调夹 4 品」，先换算回原唱实际音高（如 `B` 调），统一按实际音高写 `originalKey`、`selectedKey`、`chords` 与指板品格。写每个音符前务必核对 `fretMap`/速查表，确保品格与简谱音高 100% 对应！（若原图无简谱，请忠实还原原曲经典主旋律并标在 `melody` 中）。
-2. 【人声转电吉他歌唱性（严禁碎字机关枪）】：
-   - **严禁把人声碎字机械写成连续 3 个及以上同弦同品重复**（例如 `11 11 11 11` 极度呆板）！请把人声连续同音碎字**合并为长音揉弦（`"~"`/`"w~"`）、推弦揉弦（`"b~"`）、滑入倚音（`"9s11"`）或击勾装饰（`h`/`p`）**，让电吉他真正“唱”起来！
-   - **节奏呼吸感与清爽排布**：优先用 **`cols: 8`**（每小节有效音控制在 **4–8 个**，保留长音延音与休止留白）；**仅在真正有十六分快句/华丽过门的个别小节写小节级 `"cols": 16`**，切忌整首歌每小节都塞满 16 个碎音！
-3. 【跨弦立体走向 + 借用和弦灵魂音】：
-   - 弦号 **`1` = 最上面 1弦(e) ～ `6` = 最下面 6弦(E)** 绝不能反！主旋律优先分布在目标把位（`{{positionRangeExample}}`）的 **1–3 弦** 立体穿梭，少用 0 品空弦，同乐句跨度 `<= 4` 品，跨把加滑音 `"s"`。
-   - 强拍紧扣当前和弦 3 音/根音/5 音；**遇到离调或借用和弦（如 `iv` 小四级 `Em`、`V7/vi` 等）务必踩中它的特征色彩音（如 `iv` 踩 `b6`）**；句尾 ≥2 拍空拍按级数编配五声/琶音过门，平滑导向下一小节 3 音或根音。
-4. 【完整电吉他技巧码与节奏字段】（与《弦笺》渲染器与试听引擎完全对齐，省略为 `false` 的键）：
-   - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 推弦回放、`"b0.5r"` 半音回放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 大幅度宽揉弦、`"ph"` 人工捏泛音 P.H.、`"nh"`/`"ah"` 泛音、`"t"` 点弦、`"()"` 轻音、`"/"` 滑入、`"\\"` 滑出；前置倚音写进 `fret` 如 `"7s9"`/`"5h7"`。**无 `tech` 但有第5项 `link` 时第4项务必填 `""`**。
+输出结构与可弹奏性硬约定（仅约束数据结构与吉他规范，不限制你的艺术发挥）：
+1. 【小节上方保留原曲和弦标记】：每个小节请在 `chords` 中准确标出对应拍位的**原曲实际音高和弦**（如 `[[0, "B"], [4, "G#m7"]]`），软件会直接印在六线谱小节正上方，方便练琴时对照和弦靶向音。电吉他默认不夹变调夹（`"capo": ""`）。
+2. 【弦号与网格精度】：
+   - `notes` 每项为 `[col, str, fret, tech?, link?]`，**`str`：`1` = 最细 1弦(e) ～ `6` = 最粗 6弦(E)**，绝不能写反！
+   - `4/4` 默认 `cols: 8`（`3/4` 或 `6/8` 用 `6`/`12`）；**仅在包含十六分快句或细碎切分的个别小节上单独写 `"cols": 16`**，保证谱面清晰不截断；`col` 严格落在 `0 .. cols-1`。
+   - 保持真实吉他手手感：避免无意义的连续同弦同品机械连弹，善用长音、留白呼吸、跨弦把位衔接与和弦特征音（含借用/离调和弦特征音）。
+3. 【《弦笺》标准技巧码与连音码】（省略为 `false` 的默认键）：
+   - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 推弦揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 宽揉弦、`"nh"` 自然泛音、`"ah"` 人工泛音、`"ph"` 捏泛音 P.H.、`"t"` 点弦、`"()"` 幽灵轻音、`"/"` 滑入、`"\\"` 滑出；前置倚音写进 `fret`（如 `"7s9"`/`"5h7"`），制音写 `"x"`。**无 `tech` 但有第5项 `link` 时第4项请填 `""`**。
    - 第5项 `link`（连向同弦下一音）：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线。
-   - `metas`（仅写非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`。
-5. 【分段输出防截断】：整首歌较长时建议分 2–3 次按段落生成（如先「前奏+主歌 Solo」，再「副歌高潮 Solo」），在软件里点「追加到当前曲谱」即可无缝拼接；导入后软件会自动进行跨把重排、同品机械重复与调内音体检。
+   - `metas`（仅填非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`、`strum`（`"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`）；反复小节支持 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
+   - `sections[].kind` 可按段落填 `"intro"` / `"interlude"` / `"outro"`；如整曲篇幅较长，可按段落分次输出，我在软件内点「追加到当前曲谱」即可拼接。
 """;
     }
 
@@ -569,10 +601,11 @@ internal static class AiScoreImporter
             string kindLabel;
             IReadOnlyList<string>? warnings = null;
             var refingeredCount = 0;
+            var compactedLineCount = 0;
 
             if (HasPropertyCI(root, "mode") || HasPropertyCI(root, "parts") || HasPropertyCI(root, "sections") || HasPropertyCI(root, "tabs"))
             {
-                (song, kindLabel, warnings, refingeredCount) = ParseCompactSong(root);
+                (song, kindLabel, warnings, refingeredCount, compactedLineCount) = ParseCompactSong(root);
             }
             else if (HasPropertyCI(root, "lines") || HasPropertyCI(root, "tabSections"))
             {
@@ -608,6 +641,7 @@ internal static class AiScoreImporter
                     Title = string.IsNullOrWhiteSpace(section.Title) ? "导入指弹片段" : section.Title.Trim(),
                     OriginalKey = "C",
                     SelectedKey = "C",
+                    Category = LibraryData.CategoryFingerstyle,
                     ShowTabSections = true,
                     TabSections = [section]
                 };
@@ -624,7 +658,7 @@ internal static class AiScoreImporter
 
             var chordCount = song.Lines.Sum(l => l.Chords?.Count ?? 0);
             var barCount = song.TabSections.Sum(t => t.Bars?.Count ?? 0);
-            return new AiImportResult(song, kindLabel, song.Lines.Count, chordCount, song.TabSections.Count, barCount, warnings, refingeredCount);
+            return new AiImportResult(song, kindLabel, song.Lines.Count, chordCount, song.TabSections.Count, barCount, warnings, refingeredCount, compactedLineCount);
         }
     }
 
@@ -704,7 +738,7 @@ internal static class AiScoreImporter
         throw new InvalidDataException("未识别到有效的 JSON 内容，请确认已完整复制包含 { ... } 的 AI 回复。");
     }
 
-    private static (SongModel Song, string KindLabel, IReadOnlyList<string>? Warnings, int RefingeredCount) ParseCompactSong(JsonElement root)
+    private static (SongModel Song, string KindLabel, IReadOnlyList<string>? Warnings, int RefingeredCount, int CompactedLineCount) ParseCompactSong(JsonElement root)
     {
         var mode = (GetStringCI(root, "mode") ?? "").Trim();
         var title = GetStringCI(root, "title") ?? "未命名歌曲";
@@ -716,10 +750,15 @@ internal static class AiScoreImporter
             selectedKey = originalKey;
         var capo = GetStringCI(root, "capo") ?? "";
 
-        var isElectricSolo = mode.Equals("electric_solo", StringComparison.OrdinalIgnoreCase) ||
-                             mode.Equals("electric-solo", StringComparison.OrdinalIgnoreCase) ||
-                             mode.Equals("solo", StringComparison.OrdinalIgnoreCase) ||
-                             mode.Equals("electric", StringComparison.OrdinalIgnoreCase);
+        var isElectricTab = mode.Equals("electric_tab", StringComparison.OrdinalIgnoreCase) ||
+                            mode.Equals("electric-tab", StringComparison.OrdinalIgnoreCase);
+
+        var isElectricSolo = !isElectricTab &&
+                             (mode.Equals("electric_solo", StringComparison.OrdinalIgnoreCase) ||
+                              mode.Equals("electric-solo", StringComparison.OrdinalIgnoreCase) ||
+                              mode.Equals("electric_arrange", StringComparison.OrdinalIgnoreCase) ||
+                              mode.Equals("solo", StringComparison.OrdinalIgnoreCase) ||
+                              mode.Equals("electric", StringComparison.OrdinalIgnoreCase));
 
         var song = new SongModel
         {
@@ -769,7 +808,7 @@ internal static class AiScoreImporter
             }
         }
 
-        var isFingerstyle = !isElectricSolo &&
+        var isFingerstyle = !isElectricSolo && !isElectricTab &&
                             (mode.Equals("fingerstyle", StringComparison.OrdinalIgnoreCase) ||
                              (song.Lines.Count == 0 && TryGetPropCI(root, "sections", out _)));
 
@@ -777,7 +816,7 @@ internal static class AiScoreImporter
         {
             foreach (var secEl in sectionsEl.EnumerateArray())
             {
-                var tabSec = ParseCompactTabSection(secEl, song.Lines.Count, isFingerstyle, isElectricSolo);
+                var tabSec = ParseCompactTabSection(secEl, song.Lines.Count, isFingerstyle, isElectricSolo || isElectricTab);
                 if (tabSec is not null)
                     song.TabSections.Add(tabSec);
             }
@@ -787,13 +826,20 @@ internal static class AiScoreImporter
         {
             foreach (var secEl in tabsEl.EnumerateArray())
             {
-                var tabSec = ParseCompactTabSection(secEl, song.Lines.Count, isFingerstyle, isElectricSolo);
+                var tabSec = ParseCompactTabSection(secEl, song.Lines.Count, isFingerstyle, isElectricSolo || isElectricTab);
                 if (tabSec is not null)
                     song.TabSections.Add(tabSec);
             }
         }
 
         song.ShowTabSections = song.TabSections.Count > 0;
+        song.Category = (isElectricTab || isElectricSolo)
+            ? LibraryData.CategoryElectricSolo
+            : (isFingerstyle || (song.Lines.Count == 0 && song.TabSections.Count > 0))
+                ? LibraryData.CategoryFingerstyle
+                : LibraryData.CategoryVocal;
+
+        var compactedLineCount = LyricLineEditHelper.CompactSpacedCjkLyrics(song);
         LibraryStore.NormalizeSong(song);
         ChordVoicingOptimizer.OptimizeSong(song);
 
@@ -807,15 +853,17 @@ internal static class AiScoreImporter
             (warnings, refingeredCount) = AuditElectricSoloSong(song, style, posRange, tuningId);
         }
 
-        var kindLabel = isElectricSolo
-            ? (song.Lines.Count > 0 ? "电吉他 Solo（含弹唱）" : "电吉他 Solo")
-            : song.Lines.Count > 0 && song.TabSections.Count > 0
-                ? "弹唱谱（含六线谱）"
-                : isFingerstyle || song.Lines.Count == 0
-                    ? "指弹谱"
+        var kindLabel = isElectricTab
+            ? "电吉他谱"
+            : isElectricSolo
+                ? (song.Lines.Count > 0 ? "电吉他编排（含弹唱）" : "电吉他编排")
+                : song.Lines.Count > 0 && song.TabSections.Count > 0
+                    ? "弹唱谱（含六线谱）"
+                    : isFingerstyle || song.Lines.Count == 0
+                        ? "指弹谱"
                     : "弹唱谱";
 
-        return (song, kindLabel, warnings, refingeredCount);
+        return (song, kindLabel, warnings, refingeredCount, compactedLineCount);
     }
 
     private static int ParseBpmField(JsonElement root)

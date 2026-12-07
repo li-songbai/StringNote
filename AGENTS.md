@@ -24,7 +24,7 @@ StringNote/
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
 │   ├── ScoreSurface.cs          # 核心自绘谱面画布（流式合行/单行/双栏、原位歌词坐标映射、和弦拖拽、键盘走位、叠行歌词、六线谱嵌入与 PNG 导出；拆分 ScoreSurface.Printing.cs 处理 A4 分页打印）
-│   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分算法
+│   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分与智能 CJK 冗余空格紧凑排版算法
 │   ├── ChordCatalog.cs          # 各调常用和弦、开放/横按指法库、候选把位集合与按调自定义和弦持久化
 │   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析、逆向点弦识和弦（IdentifyChordFromFrets）与全调弦人体工学把位推导引擎
 │   ├── ChordVoicingOptimizer.cs # 上下文感知全曲和弦把位联合寻优器（Viterbi 动态规划：兼顾单和弦易按度与相邻和弦换把位移/同品横按/保留指衔接）
@@ -51,8 +51,8 @@ StringNote/
 │   ├── StackedLyricDialog.cs    # 多段歌词叠行排版与字位对齐编辑器
 │   ├── TabEditorWindow.cs       # 独立六线谱（TAB）编辑器（节奏时值、扫弦、技巧标注、反复记号、A–B 小节循环、50%–100% 变速、4 拍预备拍、木/电音色试听、Alt+↑/↓ 同音移把位与联动编辑）
 │   ├── TabPainter.cs            # 六线谱矢量绘制引擎（供编辑器与主谱面/PNG 导出共用）
-│   ├── AiScoreImporter.cs       # 外挂式 AI 识谱 Prompt 模板（弹唱谱 / 指弹谱 / 电吉他主旋律加花 Solo）、容错 JSON 解析器与 Solo 本地跨把/调内音体检
-│   ├── AiImportDialog.cs        # AI 识谱导入引导弹窗（三模式切换、Solo 风格/把位/密度参数条、支持乐理指板把位上下文联动）
+│   ├── AiScoreImporter.cs       # 外挂式 AI 识谱导入与编排 Prompt 模板（识谱导入：弹唱谱含 tabs / 指弹谱 / 电吉他谱；AI 编排：两阶段乐手参考电吉他编排）、容错 JSON 解析器、自动分类/歌词紧凑压缩与 Solo 本地体检
+│   ├── AiImportDialog.cs        # AI 识谱导入与电吉他编排弹窗（识谱导入 / AI 编排双区切换、6 位经典乐手参考预设 + 自定义输入、可选曲谱/指板上下文附带）
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
 │   ├── TunerDialog.cs           # 零依赖多调弦实时麦克风调音器弹窗（9 种调弦/半音阶、YIN 指针表盘、点击弦钮听基准音与单弦锁定）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
@@ -87,7 +87,7 @@ StringNote/
   - 文本层级：主墨 `#18181B`、正文 `#3F3F46`、次要 `#71717A`
   - 警示色：`#DC2626`（Hover `#B91C1C`）
 - **弹窗与小屏规范**：弹窗统一遵循 [`DESIGN.md`](DESIGN.md) 与 `AppDialogs` 规范，按 `SystemParameters.WorkArea` 限制最大宽高，保证 13 寸小屏（1366×768 / 125%–150% 缩放）完整可见。
-- **克制 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、纯 C# 音色引擎 `MeltySynth` 与计划引入的 `WPF-UI`（MIT）外，避免引入冗余第三方包以保持安装包精简。
+- **克制 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、纯 C# 音色引擎 `MeltySynth` 与现代组件库 `WPF-UI`（MIT）外，避免引入冗余第三方包以保持安装包精简。
 
 ### 3.2 数据与兼容性
 - **本地数据路径**：默认 `%LocalAppData%\Xianpu\stringnote.db`（WAL 模式 + FTS5 索引），托管音频等二进制资源存放于 `assets/` 目录（按 SHA-256 去重）；检测到旧版 `library.json` 时自动无损迁移并归档至 `backups/`；测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。

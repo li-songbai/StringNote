@@ -74,7 +74,7 @@ public partial class MainWindow
         lrcItem.Click += ImportLrc_Click;
         menu.Items.Add(lrcItem);
 
-        var aiItem = new MenuItem { Header = "AI 识谱导入（弹唱 / 指弹 / 电吉他 Solo）..." };
+        var aiItem = new MenuItem { Header = "AI 识谱导入 / 电吉他编排..." };
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
 
@@ -103,6 +103,10 @@ public partial class MainWindow
         var partItem = new MenuItem { Header = "段落编排 / 多段叠行歌词..." };
         partItem.Click += PartArrange_Click;
         menu.Items.Add(partItem);
+
+        var compactLyricsItem = new MenuItem { Header = "清理歌词冗余空格（紧凑排版）" };
+        compactLyricsItem.Click += CompactSongLyrics_Click;
+        menu.Items.Add(compactLyricsItem);
 
         menu.Items.Add(new Separator());
 
@@ -314,12 +318,9 @@ public partial class MainWindow
 
         // Clean Setlist Mode in Practice: hide destructive/metadata edit chrome inside the sidebar
         var showLibraryEditChrome = !isPractice;
-        if (AddCategoryButton is not null)
-            AddCategoryButton.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
-        if (ActiveSongMetaCard is not null)
-            ActiveSongMetaCard.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
         if (LibraryEditActionBar is not null)
             LibraryEditActionBar.Visibility = showLibraryEditChrome ? Visibility.Visible : Visibility.Collapsed;
+        RefreshCategoryOptions();
 
         StyleWorkspaceTabButton(EditModeButton, isEdit, useAccent: false);
         StyleWorkspaceTabButton(PracticeModeButton, isPractice, useAccent: true);

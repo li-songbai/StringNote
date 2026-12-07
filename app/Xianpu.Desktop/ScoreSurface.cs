@@ -2105,7 +2105,7 @@ public sealed partial class ScoreSurface : FrameworkElement
             {
                 var pickerItem = new System.Windows.Controls.MenuItem
                 {
-                    Header = $"🎸 可视化选择把位图（{voicingCandidates.Count} 种把位）..."
+                    Header = $"选择把位指法图（{voicingCandidates.Count} 种把位）..."
                 };
                 pickerItem.Click += (_, _) => VoicingPickerRequested?.Invoke(hit.LineIndex, hit.ChordIndex);
                 menu.Items.Add(pickerItem);
@@ -2127,15 +2127,30 @@ public sealed partial class ScoreSurface : FrameworkElement
 
                 var cycleItem = new System.Windows.Controls.MenuItem
                 {
-                    Header = $"↻ 切换指法把位（{currentIdx + 1}/{voicingCandidates.Count} → {nextShape.Label}）"
+                    Header = sameChordCount > 1
+                        ? $"↻ 切换全曲指法把位（{currentIdx + 1}/{voicingCandidates.Count} → {nextShape.Label}，共 {sameChordCount} 处）"
+                        : $"↻ 切换指法把位（{currentIdx + 1}/{voicingCandidates.Count} → {nextShape.Label}）"
                 };
                 cycleItem.Click += (_, _) =>
                 {
-                    chord.ShapeId = nextShape.Id;
+                    var updatedCount = 0;
+                    foreach (var l in Song.Lines)
+                    {
+                        foreach (var c in l.Chords)
+                        {
+                            if (string.Equals(ChordCatalog.NormalizeChordName(c.Name), normalizedTarget, StringComparison.OrdinalIgnoreCase))
+                            {
+                                c.ShapeId = nextShape.Id;
+                                updatedCount++;
+                            }
+                        }
+                    }
                     Changed?.Invoke();
                     Rebuild();
                     ChordAuditionRequested?.Invoke(nextShape);
-                    StatusMessageRequested?.Invoke($"已将「{chord.Name}」切换至第 {nextIdx + 1}/{voicingCandidates.Count} 个把位（{nextShape.Label}）。");
+                    StatusMessageRequested?.Invoke(updatedCount > 1
+                        ? $"已将全曲 {updatedCount} 处「{chord.Name}」切换至第 {nextIdx + 1}/{voicingCandidates.Count} 个把位（{nextShape.Label}）。"
+                        : $"已将「{chord.Name}」切换至第 {nextIdx + 1}/{voicingCandidates.Count} 个把位（{nextShape.Label}）。");
                 };
                 menu.Items.Add(cycleItem);
             }

@@ -20,13 +20,13 @@ internal static class AiImportDialog
         CurrentSongSoloSource? currentSongSource = null)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(700, Math.Min(920, workArea.Width * 0.88));
-        var winHeight = Math.Max(560, Math.Min(740, workArea.Height * 0.89));
+        var winWidth = Math.Max(720, Math.Min(940, workArea.Width * 0.88));
+        var winHeight = Math.Max(580, Math.Min(760, workArea.Height * 0.90));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
-            "AI 识谱导入",
-            "外挂式 Prompt 协作：复制专属 Prompt 连同乐谱图片发给任意 AI，再把返回的 JSON 粘贴到下方直接导入",
+            "AI 识谱与电吉他编排",
+            "识谱导入严格照图转录为结构化曲谱；AI 编排先检索分析歌曲并追问敲定方向，再按电吉他标准结构出谱",
             winWidth,
             winHeight,
             resizable: true,
@@ -56,7 +56,7 @@ internal static class AiImportDialog
         Grid.SetRow(surfaceFrame, 0);
         root.Children.Add(surfaceFrame);
 
-        // ─── Step 1 Card: Mode Selection + Solo Options + Prompt Preview ──────────────
+        // ─── Step 1 Card: Two-Category Mode Selector + Arrange Options + Prompt Preview ───────
         var step1Stack = new StackPanel();
         var step1Bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
 
@@ -70,11 +70,48 @@ internal static class AiImportDialog
         copyPromptBtn.Content = copyPromptContent;
         copyPromptBtn.Padding = new Thickness(12, 4, 12, 4);
         copyPromptBtn.Margin = new Thickness(8, 0, 0, 0);
+        copyPromptBtn.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(copyPromptBtn, Dock.Right);
         step1Bar.Children.Add(copyPromptBtn);
 
-        var modePanel = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        modePanel.Children.Add(new Border
+        var activeMode = initialMode;
+        var modeButtons = new Dictionary<AiImportMode, Button>();
+
+        Button CreateModeChip(AiImportMode mode, string label, string tip)
+        {
+            var btn = new Button
+            {
+                Content = label,
+                FontSize = 12,
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 2, 4, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = tip
+            };
+            modeButtons[mode] = btn;
+            return btn;
+        }
+
+        static Border CreateGroupBadge(string text, bool isArrange) => new()
+        {
+            Background = isArrange ? AppDialogs.AccentLightBrush : new SolidColorBrush(Color.FromRgb(244, 244, 245)),
+            BorderBrush = isArrange ? new SolidColorBrush(Color.FromRgb(197, 224, 207)) : AppDialogs.CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(0, 2, 6, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 10.8,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = isArrange ? AppDialogs.AccentHoverBrush : AppDialogs.MutedBrush
+            }
+        };
+
+        var modeWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        modeWrap.Children.Add(new Border
         {
             Background = AppDialogs.AccentLightBrush,
             BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)),
@@ -92,166 +129,160 @@ internal static class AiImportDialog
             }
         });
 
-        var vocalRadio = new RadioButton
+        // Category 1: Pure OCR Transcription (Image -> Structured Data)
+        modeWrap.Children.Add(CreateGroupBadge("识谱导入", isArrange: false));
+        modeWrap.Children.Add(CreateModeChip(AiImportMode.Vocal, "弹唱谱", "看图转录歌词 + 内联和弦（严格照图抄录，不增删和弦）"));
+        modeWrap.Children.Add(CreateModeChip(AiImportMode.Fingerstyle, "指弹谱", "看图转录木吉他指弹六线谱（保留打板、泛音、延音与反复记号）"));
+        modeWrap.Children.Add(CreateModeChip(AiImportMode.ElectricTab, "电吉他谱", "看图忠实抄录现成电吉他六线谱 / Guitar Pro 截图（推弦、揉弦、闷音、点弦，零自由改编）"));
+
+        modeWrap.Children.Add(new Border
         {
-            Content = "弹唱谱（歌词 + 和弦）",
-            GroupName = "AiImportMode",
-            IsChecked = initialMode == AiImportMode.Vocal,
-            FontSize = 12.2,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.BodyBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 12, 2),
-            Cursor = Cursors.Hand
-        };
-        var fingerstyleRadio = new RadioButton
-        {
-            Content = "指弹谱（纯六线谱 / 多页）",
-            GroupName = "AiImportMode",
-            IsChecked = initialMode == AiImportMode.Fingerstyle,
-            FontSize = 12.2,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.BodyBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 12, 2),
-            Cursor = Cursors.Hand
-        };
-        var soloRadio = new RadioButton
-        {
-            Content = "电吉他 Solo（主旋律加花）",
-            GroupName = "AiImportMode",
-            IsChecked = initialMode == AiImportMode.ElectricSolo,
-            FontSize = 12.2,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.BodyBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 6, 2),
-            Cursor = Cursors.Hand
-        };
-        modePanel.Children.Add(vocalRadio);
-        modePanel.Children.Add(fingerstyleRadio);
-        modePanel.Children.Add(soloRadio);
-        step1Bar.Children.Add(modePanel);
+            Width = 1,
+            Height = 16,
+            Background = AppDialogs.CardBorderBrush,
+            Margin = new Thickness(6, 2, 10, 2),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        // Category 2: AI Arrangement (Non-electric material / song -> Electric Guitar Structure)
+        modeWrap.Children.Add(CreateGroupBadge("AI 编排", isArrange: true));
+        modeWrap.Children.Add(CreateModeChip(AiImportMode.ElectricSolo, "电吉他编排", "输入弹唱谱/简谱/钢琴谱或歌名，AI 先检索原曲并追问确认情感与编配方向，再按电吉他标准结构出谱"));
+
+        step1Bar.Children.Add(modeWrap);
         step1Stack.Children.Add(step1Bar);
 
-        // Type 3 Electric Solo Parameter Strip (Collapsed for Type 1/2)
-        var soloOptionsBorder = new Border
+        // ─── Electric Arrangement Reference Strip (Collapsed for pure OCR modes) ──────
+        var arrangeOptionsBorder = new Border
         {
-            Background = AppDialogs.AccentLightBrush,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)), // #C5E0CF
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 6, 10, 6),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(11, 8, 11, 8),
             Margin = new Thickness(0, 0, 0, 8),
             Visibility = initialMode == AiImportMode.ElectricSolo ? Visibility.Visible : Visibility.Collapsed
         };
 
-        var soloWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        var arrangeStack = new StackPanel();
 
-        static TextBlock MakeOptLabel(string text) => new()
+        // Row 1: Optional Guitarist Reference Chips + Custom Input
+        var guitaristRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        guitaristRow.Children.Add(new TextBlock
         {
-            Text = text,
+            Text = "参考乐手",
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.AccentHoverBrush,
+            Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 5, 2)
-        };
+            Margin = new Thickness(0, 2, 8, 2)
+        });
 
-        soloWrap.Children.Add(MakeOptLabel("风格"));
-        var styleBox = new ComboBox { Width = 104, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 12, 2) };
-        foreach (var s in new[] { "流行抒情", "港摇经典", "Blues 蓝调", "日系华丽" })
-            styleBox.Items.Add(new ComboBoxItem { Content = s, Tag = s });
-        styleBox.SelectedIndex = 0;
-        soloWrap.Children.Add(styleBox);
+        string? selectedPresetId = null; // null = AI 结合原曲推荐
+        var presetChipBtns = new List<(string? Id, Button Btn)>();
 
-        soloWrap.Children.Add(MakeOptLabel("把位"));
-        var posBox = new ComboBox { MinWidth = 148, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 12, 2) };
-        if (fretboardContext is not null)
-            posBox.Items.Add(new ComboBoxItem { Content = $"当前指板：{fretboardContext.PositionLabel}", Tag = "fretboard" });
-        posBox.Items.Add(new ComboBoxItem { Content = "中把位甜区 (5–12品)", Tag = "mid" });
-        posBox.Items.Add(new ComboBoxItem { Content = "高把位张力 (10–17品)", Tag = "high" });
-        posBox.Items.Add(new ComboBoxItem { Content = "低中把位温暖 (3–9品)", Tag = "lowmid" });
-        posBox.SelectedIndex = 0;
-        soloWrap.Children.Add(posBox);
-
-        soloWrap.Children.Add(MakeOptLabel("加花密度"));
-        var densityBox = new ComboBox { Width = 118, Height = 25, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
-        densityBox.Items.Add(new ComboBoxItem { Content = "原味轻饰（保旋律）", Tag = "light" });
-        densityBox.Items.Add(new ComboBoxItem { Content = "标准主奏（级数加花）", Tag = "standard" });
-        densityBox.Items.Add(new ComboBoxItem { Content = "华丽炫技（快句双音）", Tag = "rich" });
-        densityBox.SelectedIndex = 1;
-        soloWrap.Children.Add(densityBox);
-
-        CheckBox? useCurrentSongCheck = null;
-        ComboBox? barCountBox = null;
-        if (currentSongSource is not null)
+        Button AddGuitaristChip(string? id, string label, string tip)
         {
-            useCurrentSongCheck = new CheckBox
+            var b = new Button
             {
-                Content = $"按当前曲谱编间奏（免传图 · {currentSongSource.ConcertKey}调）",
-                IsChecked = false,
+                Content = label,
+                FontSize = 11.2,
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                Margin = new Thickness(0, 2, 5, 2),
+                Cursor = Cursors.Hand,
+                ToolTip = tip
+            };
+            presetChipBtns.Add((id, b));
+            guitaristRow.Children.Add(b);
+            return b;
+        }
+
+        AddGuitaristChip(null, "不限（AI 推荐）", "不预设乐手，让 AI 先检索原曲情绪后再为你推荐最贴切的演奏语汇");
+        foreach (var preset in AiScoreImporter.GuitaristReferencePresets)
+            AddGuitaristChip(preset.Id, preset.Name, preset.Cue);
+
+        var customGuitaristGrid = new Grid { Width = 128, Height = 25, Margin = new Thickness(4, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+        var customGuitaristBox = new TextBox
+        {
+            FontSize = 11.2,
+            Padding = new Thickness(7, 2, 7, 2),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.InputBorderBrush,
+            BorderThickness = new Thickness(1),
+            ToolTip = "也可直接手填其他乐手名（如 Eric Clapton、Tom Misch、押尾等），填了将覆盖左侧选项"
+        };
+        var customPlaceholder = new TextBlock
+        {
+            Text = "或手填其他乐手…",
+            FontSize = 11,
+            Foreground = AppDialogs.FaintBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 4, 0),
+            IsHitTestVisible = false
+        };
+        customGuitaristGrid.Children.Add(customGuitaristBox);
+        customGuitaristGrid.Children.Add(customPlaceholder);
+        guitaristRow.Children.Add(customGuitaristGrid);
+        arrangeStack.Children.Add(guitaristRow);
+
+        // Row 2: Optional Song & Fretboard Soft Context Checkboxes
+        CheckBox? useCurrentSongCheck = null;
+        CheckBox? useFretboardCheck = null;
+        if (currentSongSource is not null || fretboardContext is not null)
+        {
+            var ctxRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            ctxRow.Children.Add(new TextBlock
+            {
+                Text = "参考上下文",
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = AppDialogs.AccentHoverBrush,
+                Foreground = AppDialogs.MutedBrush,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 6, 2),
-                Cursor = Cursors.Hand,
-                ToolTip = $"直接带入《{currentSongSource.Title}》的实际音高和弦进行（{string.Join(" → ", currentSongSource.ConcertChordProgression.Take(6))}），无需上传图片即可让 AI 生成间奏 Solo"
-            };
-            soloWrap.Children.Add(useCurrentSongCheck);
-
-            barCountBox = new ComboBox
-            {
-                Width = 68,
-                Height = 24,
-                FontSize = 11,
-                Margin = new Thickness(0, 2, 8, 2),
-                Visibility = Visibility.Collapsed,
-                ToolTip = "生成的间奏 Solo 小节数"
-            };
-            barCountBox.Items.Add(new ComboBoxItem { Content = "4 小节", Tag = 4 });
-            barCountBox.Items.Add(new ComboBoxItem { Content = "8 小节", Tag = 8 });
-            barCountBox.Items.Add(new ComboBoxItem { Content = "12 小节", Tag = 12 });
-            barCountBox.SelectedIndex = 1;
-            soloWrap.Children.Add(barCountBox);
-        }
-
-        if (fretboardContext is not null)
-        {
-            var fbContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            fbContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Target24, 13, AppDialogs.AccentBrush));
-            fbContent.Children.Add(new TextBlock
-            {
-                Text = $"{fretboardContext.KeyLabel} · {fretboardContext.ScaleName}",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = AppDialogs.AccentHoverBrush,
-                Margin = new Thickness(4, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 2, 8, 2)
             });
 
-            var fbPill = new Border
+            if (currentSongSource is not null)
             {
-                Background = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(0, 2, 0, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = fbContent
-            };
-            soloWrap.Children.Add(fbPill);
+                useCurrentSongCheck = new CheckBox
+                {
+                    Content = $"带入当前曲谱（《{currentSongSource.Title}》 · {currentSongSource.ConcertKey}调和弦，免传图亦可）",
+                    IsChecked = false,
+                    FontSize = 11.5,
+                    Foreground = AppDialogs.BodyBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 2, 14, 2),
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"将当前曲谱的实际音高和弦进行（{string.Join(" → ", currentSongSource.ConcertChordProgression.Take(6))}）附带给 AI 作为和声参考"
+                };
+                ctxRow.Children.Add(useCurrentSongCheck);
+            }
+
+            if (fretboardContext is not null)
+            {
+                useFretboardCheck = new CheckBox
+                {
+                    Content = $"带入指板参考（{fretboardContext.KeyLabel} · {fretboardContext.ScaleName} · {fretboardContext.PositionLabel}）",
+                    IsChecked = true,
+                    FontSize = 11.5,
+                    Foreground = AppDialogs.BodyBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Cursor = Cursors.Hand,
+                    ToolTip = "将当前乐理指板的调性与关注把位作为软参考附带给 AI（不强迫限制发挥）"
+                };
+                ctxRow.Children.Add(useFretboardCheck);
+            }
+
+            arrangeStack.Children.Add(ctxRow);
         }
 
-        soloOptionsBorder.Child = soloWrap;
-        step1Stack.Children.Add(soloOptionsBorder);
+        arrangeOptionsBorder.Child = arrangeStack;
+        step1Stack.Children.Add(arrangeOptionsBorder);
 
         var promptBox = new TextBox
         {
-            MinHeight = 76,
-            MaxHeight = 126,
+            MinHeight = 82,
+            MaxHeight = 132,
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -324,7 +355,7 @@ internal static class AiImportDialog
         });
         step2TitlePanel.Children.Add(new TextBlock
         {
-            Text = "粘贴 AI 回复内容（支持整段粘贴，自动提取 JSON，也兼容 .xianpu.json）",
+            Text = "粘贴 AI 最终输出的 JSON（支持整段粘贴，自动提取代码块，也兼容 .xianpu.json）",
             FontSize = 12.2,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.TitleBrush,
@@ -370,11 +401,6 @@ internal static class AiImportDialog
         var bottomStack = new StackPanel();
         var statusText = new TextBlock
         {
-            Text = initialMode == AiImportMode.ElectricSolo
-                ? "提示：上传带简谱/主旋律的弹唱谱或指弹谱效果最佳；导入后软件会自动进行跨把跳跃同音优化与调内音体检。"
-                : hasCurrentSong
-                    ? "提示：多页长谱可先导入第 1 页为新曲谱，再逐页粘贴后点「追加到当前曲谱」拼接。"
-                    : "提示：可先测试粘贴 AI 返回的 ```json ... ``` 内容并点击「导入为新曲谱」。",
             FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -394,7 +420,7 @@ internal static class AiImportDialog
         var appendBtn = AppDialogs.CreateSecondaryButton(owner, "追加到当前曲谱", minWidth: 118);
         appendBtn.IsEnabled = hasCurrentSong;
         appendBtn.Margin = new Thickness(0, 0, 8, 0);
-        appendBtn.ToolTip = "保留当前打开的曲谱，将本次导入的歌词段落、指弹或 Solo 小节接在末尾";
+        appendBtn.ToolTip = "保留当前打开的曲谱，将本次导入的歌词段落、指弹或电吉他小节接在末尾";
 
         var importNewBtn = AppDialogs.CreatePrimaryButton(owner, "导入为新曲谱", minWidth: 118);
 
@@ -408,59 +434,128 @@ internal static class AiImportDialog
         root.Children.Add(bottomStack);
 
         // ─── Wiring ───────────────────────────────────────────────────────────────────
-        ElectricSoloPromptOptions ReadSoloOptions()
+        static void StyleChipButton(Button btn, bool active)
         {
-            var style = (styleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "流行抒情";
-            var pos = (posBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "mid";
-            var density = (densityBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "standard";
+            if (active)
+            {
+                btn.Background = AppDialogs.AccentLightBrush;
+                btn.BorderBrush = AppDialogs.AccentBrush;
+                btn.Foreground = AppDialogs.AccentHoverBrush;
+                btn.FontWeight = FontWeights.SemiBold;
+            }
+            else
+            {
+                btn.Background = Brushes.White;
+                btn.BorderBrush = AppDialogs.CardBorderBrush;
+                btn.Foreground = AppDialogs.BodyBrush;
+                btn.FontWeight = FontWeights.Normal;
+            }
+        }
+
+        ElectricSoloPromptOptions ReadArrangeOptions()
+        {
+            var customRef = customGuitaristBox.Text.Trim();
+            var guitaristRef = !string.IsNullOrEmpty(customRef) ? customRef : selectedPresetId;
             var useSong = useCurrentSongCheck?.IsChecked == true;
-            var bars = (barCountBox?.SelectedItem as ComboBoxItem)?.Tag is int b ? b : 8;
+            var useFb = useFretboardCheck?.IsChecked == true;
             return new ElectricSoloPromptOptions(
-                style,
-                pos,
-                density,
-                fretboardContext,
-                CurrentSongSource: useSong ? currentSongSource : null,
-                TargetBarCount: bars);
+                GuitaristReference: guitaristRef,
+                FretboardContext: useFb ? fretboardContext : null,
+                CurrentSongSource: useSong ? currentSongSource : null);
         }
 
-        void SyncModePrompt()
+        void RefreshChipStyles()
         {
-            var isFingerstyle = fingerstyleRadio.IsChecked == true;
-            var isSolo = soloRadio.IsChecked == true;
-
-            soloOptionsBorder.Visibility = isSolo ? Visibility.Visible : Visibility.Collapsed;
-            if (barCountBox is not null)
-                barCountBox.Visibility = isSolo && useCurrentSongCheck?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            promptBox.Text = isSolo
-                ? AiScoreImporter.BuildElectricSoloPrompt(ReadSoloOptions())
-                : isFingerstyle
-                    ? AiScoreImporter.FingerstylePrompt
-                    : AiScoreImporter.VocalPrompt;
-
-            vocalRadio.Foreground = (!isFingerstyle && !isSolo) ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
-            fingerstyleRadio.Foreground = isFingerstyle ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
-            soloRadio.Foreground = isSolo ? AppDialogs.AccentHoverBrush : AppDialogs.BodyBrush;
+            var hasCustom = !string.IsNullOrWhiteSpace(customGuitaristBox.Text);
+            foreach (var (id, btn) in presetChipBtns)
+            {
+                var isSelected = !hasCustom && string.Equals(id, selectedPresetId, StringComparison.OrdinalIgnoreCase);
+                StyleChipButton(btn, isSelected);
+            }
         }
 
-        vocalRadio.Checked += (_, _) => SyncModePrompt();
-        fingerstyleRadio.Checked += (_, _) => SyncModePrompt();
-        soloRadio.Checked += (_, _) => SyncModePrompt();
-        styleBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
-        posBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
-        densityBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+        void SyncModePrompt(bool updateHint = true)
+        {
+            var isArrange = activeMode == AiImportMode.ElectricSolo;
+            arrangeOptionsBorder.Visibility = isArrange ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var (m, btn) in modeButtons)
+                StyleChipButton(btn, m == activeMode);
+
+            RefreshChipStyles();
+
+            promptBox.Text = activeMode switch
+            {
+                AiImportMode.Fingerstyle => AiScoreImporter.FingerstylePrompt,
+                AiImportMode.ElectricTab => AiScoreImporter.ElectricTabPrompt,
+                AiImportMode.ElectricSolo => AiScoreImporter.BuildElectricSoloPrompt(ReadArrangeOptions()),
+                _ => AiScoreImporter.VocalPrompt
+            };
+
+            if (updateHint)
+            {
+                statusText.Foreground = AppDialogs.MutedBrush;
+                statusText.Text = activeMode switch
+                {
+                    AiImportMode.ElectricTab => "提示：【电吉他谱识谱】专用于现成的电吉他六线谱 / Guitar Pro 截图，AI 将严格逐音逐技巧忠实转录，不擅自改编。",
+                    AiImportMode.ElectricSolo => "提示：【电吉他编排】发给 AI 后，AI 会先检索原曲情感并追问敲定编配方向；等聊定后把最终 JSON 贴回下方即可导入（小节上方自动附带原曲和弦）。",
+                    AiImportMode.Fingerstyle => "提示：【指弹谱识谱】上传清晰木吉他指弹图；多页长谱可逐页粘贴后点「追加到当前曲谱」无缝拼接。",
+                    _ => hasCurrentSong
+                        ? "提示：【弹唱谱识谱】上传清晰弹唱谱图；多页长谱可先导入第 1 页为新曲谱，再逐页点「追加到当前曲谱」拼接。"
+                        : "提示：【弹唱谱识谱】复制 Prompt 连同曲谱图片发给任意 AI，再把返回的 JSON 粘贴到下方点击「导入为新曲谱」。"
+                };
+            }
+        }
+
+        foreach (var (m, btn) in modeButtons)
+        {
+            var mode = m;
+            btn.Click += (_, _) =>
+            {
+                activeMode = mode;
+                SyncModePrompt();
+            };
+        }
+
+        foreach (var (id, btn) in presetChipBtns)
+        {
+            var presetId = id;
+            btn.Click += (_, _) =>
+            {
+                selectedPresetId = presetId;
+                if (!string.IsNullOrEmpty(customGuitaristBox.Text))
+                    customGuitaristBox.Clear();
+                SyncModePrompt(updateHint: false);
+            };
+        }
+
+        customGuitaristBox.TextChanged += (_, _) =>
+        {
+            customPlaceholder.Visibility = string.IsNullOrEmpty(customGuitaristBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            if (activeMode == AiImportMode.ElectricSolo)
+                SyncModePrompt(updateHint: false);
+        };
+
         if (useCurrentSongCheck is not null)
         {
             useCurrentSongCheck.Checked += (_, _) =>
             {
-                if (soloRadio.IsChecked == true) SyncModePrompt();
+                if (activeMode == AiImportMode.ElectricSolo) SyncModePrompt(updateHint: false);
                 statusText.Foreground = AppDialogs.AccentHoverBrush;
-                statusText.Text = $"已切换免传图模式：Prompt 已带入《{currentSongSource!.Title}》原唱实际音高和弦进行，复制发给任意 AI 后点「追加到当前曲谱」即可插入间奏。";
+                statusText.Text = $"已附带当前曲谱《{currentSongSource!.Title}》（{currentSongSource.ConcertKey} 调和弦进行），无需传图也可直接发给 AI 聊编配方向。";
             };
-            useCurrentSongCheck.Unchecked += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+            useCurrentSongCheck.Unchecked += (_, _) =>
+            {
+                if (activeMode == AiImportMode.ElectricSolo) SyncModePrompt();
+            };
         }
-        if (barCountBox is not null)
-            barCountBox.SelectionChanged += (_, _) => { if (soloRadio.IsChecked == true) SyncModePrompt(); };
+
+        if (useFretboardCheck is not null)
+        {
+            useFretboardCheck.Checked += (_, _) => { if (activeMode == AiImportMode.ElectricSolo) SyncModePrompt(updateHint: false); };
+            useFretboardCheck.Unchecked += (_, _) => { if (activeMode == AiImportMode.ElectricSolo) SyncModePrompt(updateHint: false); };
+        }
+
         SyncModePrompt();
 
         var copyResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.8) };
@@ -481,13 +576,17 @@ internal static class AiImportDialog
                 copyPromptLabel.Text = "已复制到剪贴板";
                 copyResetTimer.Stop();
                 copyResetTimer.Start();
-                var modeName = soloRadio.IsChecked == true
-                    ? "电吉他 Solo"
-                    : fingerstyleRadio.IsChecked == true
-                        ? "指弹谱"
-                        : "弹唱谱";
+                var modeName = activeMode switch
+                {
+                    AiImportMode.Fingerstyle => "识谱 · 指弹谱",
+                    AiImportMode.ElectricTab => "识谱 · 电吉他谱",
+                    AiImportMode.ElectricSolo => "AI 编排 · 电吉他编排",
+                    _ => "识谱 · 弹唱谱"
+                };
                 statusText.Foreground = AppDialogs.AccentHoverBrush;
-                statusText.Text = $"已复制【{modeName}】专属 Prompt，请连同乐谱图片发给任意 AI，再把回复粘贴到下方。";
+                statusText.Text = activeMode == AiImportMode.ElectricSolo
+                    ? $"已复制【{modeName}】Prompt！发给 AI（可附原谱图片或直接写歌名），先聊定方向再把最终 JSON 贴回下方。"
+                    : $"已复制【{modeName}】专属 Prompt，请连同乐谱图片发给任意 AI，再把返回的 JSON 粘贴到下方。";
             }
             catch (System.Runtime.InteropServices.ExternalException)
             {

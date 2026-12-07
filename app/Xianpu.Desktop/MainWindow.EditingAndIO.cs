@@ -279,6 +279,28 @@ public partial class MainWindow
             SetStatus($"已更新歌词（共 {_selectedSong.Lines.Count} 行）。");
     }
 
+    private void CompactSongLyrics_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        CommitFields();
+
+        var compactedCount = LyricLineEditHelper.CompactSpacedCjkLyrics(_selectedSong);
+        if (compactedCount == 0)
+        {
+            SetStatus($"《{_selectedSong.Title}》的歌词已足够紧凑，未发现逐字冗余空格。");
+            return;
+        }
+
+        LibraryStore.NormalizeSong(_selectedSong);
+        _selectedSong.UpdatedAt = DateTime.Now;
+        ScoreSurface.SetSong(_selectedSong);
+        UpdateViewportScale();
+        RecordUndoSnapshotIfChanged();
+        SaveLibraryQuietly();
+        RefreshLibraryList();
+        SetStatus($"已紧凑清理 {compactedCount} 句歌词中的冗余空格，和弦字位已同步对齐（可按 Ctrl+Z 撤销）。");
+    }
+
     private void PartArrange_Click(object sender, RoutedEventArgs e) => OpenPartArrangeDialog();
 
     private void OpenPartArrangeDialog()
