@@ -45,12 +45,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
     private static readonly Dictionary<string, (string Bg, string Fg)> NoteTagColors = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["CAGED"] = ("#ECF5EE", "#245538"),
+        ["CAGED"] = ("#EEF6F1", "#1B5437"),
         ["音阶"] = ("#EFF4FF", "#1D4ED8"),
         ["和弦"] = ("#FEF3E7", "#C2410C"),
         ["即兴"] = ("#F3EEFF", "#6D28D9"),
         ["调弦"] = ("#ECFEFF", "#0E7490"),
-        ["笔记"] = ("#F1F5F9", "#475569")
+        ["笔记"] = ("#F4F4F5", "#52525B")
     };
 
     private readonly GuitarAudioService _audio = new();
@@ -1775,7 +1775,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Margin = new Thickness(0, 0, 0, 8),
             Child = new TextBlock
             {
-                Text = "👆 在上方指板直接点击各弦按品（再次点击同一品格变为哑音 ×；点击指板最左侧 6E~1e 圆标可切换「空弦 ○ / 哑音 ×」）。支持 Drop D / DADGAD 等任意特殊调弦与变调夹实时识别！",
+                Text = "在上方指板直接点击各弦按品（再次点击同一品格变为哑音 ×；点击指板最左侧 6E~1e 圆标可切换「空弦 ○ / 哑音 ×」）。支持 Drop D / DADGAD 等任意特殊调弦与变调夹实时识别！",
                 FontSize = 11,
                 Foreground = AppDialogs.AccentHoverBrush,
                 TextWrapping = TextWrapping.Wrap,
@@ -2016,7 +2016,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard.Refresh();
         };
 
-        var pinCustomBtn = CreatePillButton("📌 收录到曲谱常用和弦", isPrimary: false, toolTip: "将当前选中的和弦指法直接收录到主曲谱本调常用和弦栏，回「编辑制谱」马上就能点选使用");
+        var pinCustomBtn = CreatePillButton("收录到曲谱常用和弦", isPrimary: false, toolTip: "将当前选中的和弦指法直接收录到主曲谱本调常用和弦栏，回「编辑制谱」马上就能点选使用", icon: Wpf.Ui.Controls.SymbolRegular.Pin24);
         pinCustomBtn.Margin = new Thickness(0, 2, 0, 2);
         pinCustomBtn.Click += (_, _) => PinActiveChordToLibraryCustomChords();
 
@@ -2328,7 +2328,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var targetOuter = new StackPanel();
         targetOuter.Children.Add(new TextBlock
         {
-            Text = "🎯 即兴靶向音落点攻略 · 点击任意音胶囊，全指板该音立即闪烁发声",
+            Text = "即兴靶向音落点攻略 · 点击任意音胶囊，全指板该音立即闪烁发声",
             FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.TitleBrush,
@@ -2450,7 +2450,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Margin = new Thickness(0, 0, 0, 10)
         };
         var snapDock = new DockPanel();
-        _noteApplySnapshotBtn = CreatePillButton("🎯 还原到上方指板", isPrimary: true);
+        _noteApplySnapshotBtn = CreatePillButton("还原到上方指板", isPrimary: true, icon: Wpf.Ui.Controls.SymbolRegular.Target24);
         _noteApplySnapshotBtn.Click += (_, _) =>
         {
             if (_selectedNote is not null) ApplyNoteSnapshotToFretboard(_selectedNote);
@@ -2882,7 +2882,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         var subParts = new List<string>();
         if (_fretboard.Capo > 0) subParts.Add($"Capo {_fretboard.Capo}");
         if (_fretboard.ReversePickMode)
-            subParts.Add("🔍 点弦识和弦（点击弦品或左侧弦标）");
+            subParts.Add("点弦识和弦（点击弦品或左侧弦标）");
         else if (_fretboard.ShowThreeNpsBoxes)
             subParts.Add(_fretboard.ActiveThreeNpsPosition == 0 ? "3NPS 每弦三音全 7 把位" : $"3NPS 第 {_fretboard.ActiveThreeNpsPosition} 把位");
         else if (_fretboard.ShowCagedBoxes)
@@ -2897,14 +2897,14 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             AddLegendDot("#DC2626", "根音");
             AddLegendDot("#D97706", "和弦音");
             AddLegendDot("#2563EB", "色彩音");
-            AddLegendDot("#94A3B8", "经过音");
+            AddLegendDot("#A1A1AA", "经过音");
         }
         else
         {
             AddLegendDot("#E26224", "根音 1");
             AddLegendDot("#7C4DE0", "三音 3");
             AddLegendDot("#267E55", "五音 5");
-            AddLegendDot("#FFFFFF", "音阶音", borderHex: "#64748B");
+            AddLegendDot("#FFFFFF", "音阶音", borderHex: "#71717A");
         }
     }
 
@@ -3789,7 +3789,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             var isThird = triadSet.Contains(iv) && iv is 3 or 4;
             var isFifth = triadSet.Contains(iv) && iv is 6 or 7 or 8;
 
-            var bg = isRoot ? "#E26224" : isThird ? "#7C4DE0" : isFifth ? "#267E55" : "#F8FAFC";
+            var bg = isRoot ? "#E26224" : isThird ? "#7C4DE0" : isFifth ? "#267E55" : "#FAFAFA";
             var fg = (isRoot || isThird || isFifth) ? Brushes.White : AppDialogs.TitleBrush;
 
             var pill = new Border
@@ -3917,7 +3917,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             if (_activeLessonIndex + 1 < MusicTheoryCatalog.Lessons.Count)
                 LoadLesson(_activeLessonIndex + 1, 0, applyToFretboard: true);
             else
-                _setStatus?.Invoke($"🎉 恭喜！你已完成全部四阶 {MusicTheoryCatalog.Lessons.Count} 节实用乐理实战课程！");
+                _setStatus?.Invoke($"恭喜！你已完成全部四阶 {MusicTheoryCatalog.Lessons.Count} 节实用乐理实战课程！");
         }
         else if (delta < 0 && _activeLessonIndex > 0)
         {
@@ -4043,7 +4043,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             _fretboard.HighlightedChord = null;
             _fretboard.JamTargetColorMode = false;
             RefreshReverseChordFinder(autoAudition: false);
-            _setStatus?.Invoke("已开启「🔍 点弦识和弦」：在上方指板直接点击各弦品位（或左侧弦标切换空弦/哑音），下方实时推算所有可能和弦名！");
+            _setStatus?.Invoke("已开启「点弦识和弦」：在上方指板直接点击各弦品位（或左侧弦标切换空弦/哑音），下方实时推算所有可能和弦名！");
         }
         else
         {
@@ -5286,7 +5286,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         hdr.Children.Add(closeBtn);
         hdr.Children.Add(new TextBlock
         {
-            Text = isRicher ? "✨ 编曲教练 · 色彩升级方案" : "✨ 编曲教练 · 转位低音顺滑连接方案",
+            Text = isRicher ? "编曲教练 · 色彩升级方案" : "编曲教练 · 转位低音顺滑连接方案",
             FontSize = 13,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
@@ -5807,7 +5807,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         hdr.Children.Add(closeBtn);
         hdr.Children.Add(new TextBlock
         {
-            Text = "🔗 同把位最小位移连接（Voice Leading）· 告别全指板大跳换和弦",
+            Text = "同把位最小位移连接（Voice Leading）· 告别全指板大跳换和弦",
             FontSize = 13,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
@@ -5990,7 +5990,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         hdr.Children.Add(closeBtn);
         hdr.Children.Add(new TextBlock
         {
-            Text = "🥁 右手伴奏律动工坊 · 将当前和弦走向自动编配为指弹分解 / 扫弦打板六线谱",
+            Text = "右手伴奏律动工坊 · 将当前和弦走向自动编配为指弹分解 / 扫弦打板六线谱",
             FontSize = 13,
             FontWeight = FontWeights.Bold,
             Foreground = AppDialogs.AccentHoverBrush,
@@ -6073,14 +6073,14 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         (TabSectionKind Kind, string BtnLabel)[] targets =
         [
-            (TabSectionKind.Intro, "📥 插入曲谱：前奏"),
-            (TabSectionKind.Interlude, "📥 插入：间奏"),
-            (TabSectionKind.Outro, "📥 插入：尾奏")
+            (TabSectionKind.Intro, "插入曲谱：前奏"),
+            (TabSectionKind.Interlude, "插入：间奏"),
+            (TabSectionKind.Outro, "插入：尾奏")
         ];
         foreach (var (k, blb) in targets)
         {
             var targetKind = k;
-            var insBtn = CreatePillButton(blb, isPrimary: false, toolTip: "一键将当前编配好的伴奏六线谱插入正在编辑的主曲谱（支持随时在六线谱编辑器微调或打印导出）");
+            var insBtn = CreatePillButton(blb, isPrimary: false, toolTip: "一键将当前编配好的伴奏六线谱插入正在编辑的主曲谱（支持随时在六线谱编辑器微调或打印导出）", icon: Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
             insBtn.FontSize = 11;
             insBtn.Margin = new Thickness(0, 2, 5, 2);
             insBtn.Click += (_, _) => InsertGrooveIntoCurrentSong(activePreset, targetKind);
@@ -6355,7 +6355,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             });
             if (notes.Count == 0)
             {
-                var seedBtn = CreatePillButton("✨ 载入 2 张 CAGED 精选范例", isPrimary: false);
+                var seedBtn = CreatePillButton("载入 2 张 CAGED 精选范例", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Sparkle24);
                 seedBtn.Margin = new Thickness(0, 10, 0, 0);
                 seedBtn.HorizontalAlignment = HorizontalAlignment.Left;
                 seedBtn.Click += (_, _) => SeedStarterTheoryNotes();
@@ -6374,7 +6374,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         {
             var n = note;
             var isSel = ReferenceEquals(n, _selectedNote);
-            var (tagBg, tagFg) = NoteTagColors.TryGetValue(n.Tag, out var tc) ? tc : ("#F1F5F9", "#475569");
+            var (tagBg, tagFg) = NoteTagColors.TryGetValue(n.Tag, out var tc) ? tc : ("#F4F4F5", "#52525B");
 
             var card = new Border
             {
@@ -6579,11 +6579,11 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         btn.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
     }
 
-    private static Button CreatePillButton(string text, bool isPrimary, string? toolTip = null)
+    private static Button CreatePillButton(string text, bool isPrimary, string? toolTip = null, Wpf.Ui.Controls.SymbolRegular? icon = null)
     {
         var btn = new Button
         {
-            Content = text,
+            Content = icon.HasValue ? AppDialogs.CreateIconLabel(icon.Value, text, iconSize: 13) : text,
             Padding = new Thickness(11, 4, 11, 4),
             FontSize = 11.5,
             Cursor = Cursors.Hand,

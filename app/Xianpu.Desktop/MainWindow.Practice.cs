@@ -248,7 +248,7 @@ public partial class MainWindow
         else
         {
             StopPracticeBackingAudio(closeMedia: false);
-            SetStatus("已切回「✍ 写谱编曲」。");
+            SetStatus("已切回「写谱编曲」。");
         }
     }
 
@@ -908,7 +908,7 @@ public partial class MainWindow
         var loopPart = boundRecord.LoopASec.HasValue && boundRecord.LoopBSec.HasValue
             ? $"（含 A–B 循环 {FormatTimeShort(boundRecord.LoopASec.Value)}→{FormatTimeShort(boundRecord.LoopBSec.Value)}）"
             : "";
-        SetStatus($"已将「{boundRecord.Title}」绑定为《{_selectedSong.Title}》的专属伴奏{loopPart}，切去「🎸 上琴练曲」即可直接慢速跟练！");
+        SetStatus($"已将「{boundRecord.Title}」绑定为《{_selectedSong.Title}》的专属伴奏{loopPart}，切去「上琴练曲」即可直接慢速跟练！");
     }
 
     private void CreateNewSongFromRealSongDeckTrack(AudioDeckTrackRecord deckTrack, string? resolvedKey)

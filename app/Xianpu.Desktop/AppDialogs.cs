@@ -660,6 +660,31 @@ internal static class AppDialogs
             VerticalAlignment = VerticalAlignment.Center
         };
 
+    internal static StackPanel CreateIconLabel(
+        Wpf.Ui.Controls.SymbolRegular symbol,
+        string text,
+        double iconSize = 13.5,
+        double gap = 5)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(new Wpf.Ui.Controls.SymbolIcon(symbol)
+        {
+            FontSize = iconSize,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = text,
+            Margin = new Thickness(gap, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return panel;
+    }
+
     internal static StackPanel CreateCardHeader(string title, string? subtitle = null)
     {
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -699,7 +724,7 @@ internal static class AppDialogs
 
     private static Button CreateCloseButton(Window window)
     {
-        var hoverBg = Freeze(new SolidColorBrush(Color.FromRgb(241, 245, 249))); // #F1F5F9
+        var hoverBg = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245))); // #F4F4F5
         var btn = new Button
         {
             Content = "✕",
