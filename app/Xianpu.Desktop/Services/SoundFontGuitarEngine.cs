@@ -9,7 +9,14 @@ public readonly record struct SoundFontNoteEvent(
     int OffsetMs,
     int DurationMs,
     int Velocity = 104,
-    TabNoteTechnique LeadTechnique = TabNoteTechnique.None);
+    TabNoteTechnique LeadTechnique = TabNoteTechnique.None,
+    int StringChannel = -1,
+    double SlideStartSemitones = 0.0,
+    int SlideInMs = 0,
+    double SlideEndSemitones = 0.0,
+    int SlideOutMs = 0,
+    int VibratoDelayMs = 0,
+    int FastReleaseMs = 0);
 
 /// <summary>
 /// Studio real-guitar SoundFont (.sf2) synthesis &amp; tone-shaping engine powered by MeltySynth (MIT).
@@ -25,7 +32,11 @@ public readonly record struct SoundFontNoteEvent(
 public static class SoundFontGuitarEngine
 {
     public const int SampleRate = 44100;
-    private const int RenderChunkSamples = 256; // ~5.8 ms resolution for silky pitch bends & note timing
+    private const int RenderChunkSamples = 256; // ~5.8 ms base resolution
+    private const int PitchModChunkSamples = 64; // ~1.45 ms ultra-silky resolution for fast slides, bends & CC11 fades
+    private const double PitchBendRangeSemitones = 12.0; // Set via MIDI RPN 0,0 so long fret slides (up to 12 frets) bend accurately
+    private const int ReleaseTailGuardSamples = (int)(SampleRate * 0.28); // 280ms guard so pitch-bend never bleeds into a releasing tail
+    private static readonly int[] MelodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]; // 15 melodic channels (skip GM ch 9 percussion)
 
     private static readonly ConcurrentDictionary<string, SoundFont?> SoundFontCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<GuitarToneKind, string?> PerToneCustomPaths = new();
@@ -129,7 +140,7 @@ public static class SoundFontGuitarEngine
             return false;
 
         var (sf, bank, patch, isCustomOverride) = resolved.Value;
-        var clampedMs = Math.Clamp(totalMs, 120, 8500);
+        var clampedMs = Math.Clamp(totalMs, 120, 120_000);
         var totalSamples = (int)(SampleRate * clampedMs / 1000.0);
         if (totalSamples <= 32)
             return false;
@@ -139,44 +150,121 @@ public static class SoundFontGuitarEngine
         var settings = new SynthesizerSettings(SampleRate)
         {
             EnableReverbAndChorus = !driveWithTubeAmp,
-            MaximumPolyphony = 32
+            MaximumPolyphony = 48
         };
         var synth = new Synthesizer(sf, settings);
 
-        // Configure Channel 0 (normal chord/melody voices) and Channel 1 (isolated expressive lead pitch-bend voice)
-        ConfigureChannel(synth, channel: 0, bank, patch, tone, driveWithTubeAmp);
-        ConfigureChannel(synth, channel: 1, bank, patch, tone, driveWithTubeAmp);
+        // Configure 15 independent melodic MIDI channels (skipping ch 9 percussion) with ±12-semitone RPN pitch-bend sensitivity.
+        // Rotating voice allocation guarantees a new grace-slide / bend / vibrato NEVER pitch-bends the release tail of the previous note!
+        foreach (var chIdx in MelodicChannels)
+            ConfigureChannel(synth, channel: chIdx, bank, patch, tone, driveWithTubeAmp);
 
-        // Build scheduled note-on and note-off triggers
-        var triggers = new List<(int SamplePos, bool IsOn, int Channel, int Midi, int Velocity, int EventIdx)>(events.Count * 2);
-        var leadBends = new List<(int StartSample, int LengthSamples, TabNoteTechnique Tech)>();
-
+        // Sort chronologically so LRU channel allocation cleanly avoids active release tails
+        var orderedEvents = new List<SoundFontNoteEvent>(events.Count);
         for (var i = 0; i < events.Count; i++)
         {
-            var ev = events[i];
-            if (ev.Midi is < 24 or > 108) continue;
+            if (events[i].Midi is >= 24 and <= 108)
+                orderedEvents.Add(events[i]);
+        }
+        if (orderedEvents.Count == 0)
+            return false;
+        orderedEvents.Sort((a, b) => a.OffsetMs.CompareTo(b.OffsetMs));
 
-            var startSample = Math.Clamp((int)(SampleRate * ev.OffsetMs / 1000.0), 0, totalSamples - 16);
-            var endSample = Math.Clamp((int)(SampleRate * (ev.OffsetMs + ev.DurationMs) / 1000.0), startSample + 64, totalSamples - 1);
-            var hasBend = HasPitchModulation(ev.LeadTechnique);
-            var ch = hasBend ? 1 : 0;
+        var triggers = new List<(int SamplePos, bool IsOn, int Channel, int Midi, int Velocity, int ModIdx)>(orderedEvents.Count * 2);
+        var channelMods = new List<ChannelPitchMod>[16];
+        var channelReleases = new List<ChannelFastRelease>[16];
+        var channelFreeAfter = new int[16];
+        var channelLastEnd = new int[16];
+        for (var c = 0; c < 16; c++)
+        {
+            channelMods[c] = [];
+            channelReleases[c] = [];
+            channelFreeAfter[c] = int.MinValue;
+            channelLastEnd[c] = int.MinValue;
+        }
+        var anyPitchMod = false;
+        var anyFastRelease = false;
 
-            // Bundled Martin Acoustic SF2 reserves velocity 121-127 for slide SFX (MRTNSLD).
-            // Keep normal plucks strictly in 16..118 across the 3 real Martin velocity layers;
-            // only fire 124 on explicit SlideUp TAB notes.
-            var vel = Math.Clamp(ev.Velocity, 16, 127);
-            if (tone == GuitarToneKind.Acoustic && !isCustomOverride)
+        int AllocateVoiceChannel(int startSample)
+        {
+            // Prefer the least-recently-used channel whose release tail has completely finished
+            var bestFreeCh = -1;
+            var bestFreeLastEnd = int.MaxValue;
+            var fallbackCh = MelodicChannels[0];
+            var fallbackLastEnd = int.MaxValue;
+
+            foreach (var ch in MelodicChannels)
             {
-                vel = ev.LeadTechnique == TabNoteTechnique.SlideIn
-                    ? 124
-                    : Math.Clamp(vel, 16, 118);
+                if (channelFreeAfter[ch] <= startSample)
+                {
+                    if (channelLastEnd[ch] < bestFreeLastEnd)
+                    {
+                        bestFreeLastEnd = channelLastEnd[ch];
+                        bestFreeCh = ch;
+                    }
+                }
+                if (channelLastEnd[ch] < fallbackLastEnd)
+                {
+                    fallbackLastEnd = channelLastEnd[ch];
+                    fallbackCh = ch;
+                }
             }
 
-            triggers.Add((startSample, true, ch, ev.Midi, vel, i));
-            triggers.Add((endSample, false, ch, ev.Midi, 0, i));
+            return bestFreeCh >= 0 ? bestFreeCh : fallbackCh;
+        }
 
-            if (hasBend)
-                leadBends.Add((startSample, Math.Max(64, endSample - startSample), ev.LeadTechnique));
+        for (var i = 0; i < orderedEvents.Count; i++)
+        {
+            var ev = orderedEvents[i];
+            var startSample = Math.Clamp((int)(SampleRate * ev.OffsetMs / 1000.0), 0, totalSamples - 16);
+            var endSample = Math.Clamp((int)(SampleRate * (ev.OffsetMs + ev.DurationMs) / 1000.0), startSample + 64, totalSamples - 1);
+            var hasSlideIn = ev.SlideInMs > 0 && Math.Abs(ev.SlideStartSemitones) > 0.01;
+            var hasSlideOut = ev.SlideOutMs > 0 && Math.Abs(ev.SlideEndSemitones) > 0.01;
+            var hasTechBend = HasPitchModulation(ev.LeadTechnique);
+            var hasAnyMod = hasTechBend || hasSlideIn || hasSlideOut;
+
+            var ch = AllocateVoiceChannel(startSample);
+            var fastRelSamples = ev.FastReleaseMs > 0
+                ? Math.Clamp((int)(SampleRate * ev.FastReleaseMs / 1000.0), 320, (int)(SampleRate * 0.12))
+                : 0;
+            channelLastEnd[ch] = endSample;
+            channelFreeAfter[ch] = endSample + (fastRelSamples > 0 ? fastRelSamples + (int)(SampleRate * 0.03) : ReleaseTailGuardSamples);
+
+            // Bundled Martin Acoustic SF2 maps vel 101-120 to an aggressive fret-buzz/slap layer and 121-127 to slide SFX.
+            // Cap bundled Acoustic velocity at 98 so high-fret solos, grace slides, and accents stay silky and buzz-free.
+            var vel = Math.Clamp(ev.Velocity, 16, 127);
+            if (tone == GuitarToneKind.Acoustic && !isCustomOverride)
+                vel = Math.Clamp(vel, 16, 98);
+
+            var modIdx = -1;
+            if (hasAnyMod)
+            {
+                anyPitchMod = true;
+                var lenSamples = Math.Max(64, endSample - startSample);
+                var slideInSamples = hasSlideIn ? Math.Clamp((int)(SampleRate * ev.SlideInMs / 1000.0), 48, Math.Max(48, lenSamples - 32)) : 0;
+                var slideOutSamples = hasSlideOut ? Math.Clamp((int)(SampleRate * ev.SlideOutMs / 1000.0), 48, Math.Max(48, lenSamples - 32)) : 0;
+                var vibDelaySamples = ev.VibratoDelayMs > 0 ? Math.Clamp((int)(SampleRate * ev.VibratoDelayMs / 1000.0), 0, Math.Max(0, lenSamples - 64)) : 0;
+                modIdx = channelMods[ch].Count;
+                channelMods[ch].Add(new ChannelPitchMod(
+                    startSample,
+                    lenSamples,
+                    ev.LeadTechnique,
+                    Math.Clamp(ev.SlideStartSemitones, -PitchBendRangeSemitones, PitchBendRangeSemitones),
+                    slideInSamples,
+                    Math.Clamp(ev.SlideEndSemitones, -PitchBendRangeSemitones, PitchBendRangeSemitones),
+                    slideOutSamples,
+                    vibDelaySamples));
+            }
+
+            if (fastRelSamples > 0)
+            {
+                anyFastRelease = true;
+                // Start smooth CC11 Expression fade at endSample, then fire NoteOff once faded down
+                channelReleases[ch].Add(new ChannelFastRelease(endSample, fastRelSamples));
+            }
+
+            triggers.Add((startSample, true, ch, ev.Midi, vel, modIdx));
+            triggers.Add((Math.Min(totalSamples - 1, endSample + fastRelSamples), false, ch, ev.Midi, 0, -1));
         }
 
         if (triggers.Count == 0)
@@ -190,54 +278,130 @@ public static class SoundFontGuitarEngine
             return a.IsOn.CompareTo(b.IsOn);
         });
 
-        var leftF = new float[RenderChunkSamples];
-        var rightF = new float[RenderChunkSamples];
+        var chunkSize = (anyPitchMod || anyFastRelease) ? PitchModChunkSamples : RenderChunkSamples;
+        var leftF = new float[chunkSize];
+        var rightF = new float[chunkSize];
         leftOut = new double[totalSamples];
         rightOut = new double[totalSamples];
 
         var trigIdx = 0;
         var pos = 0;
-        var lastPitchBend14 = 8192;
+        var lastPitchBend14 = new int[16];
+        var lastExpression = new int[16];
+        var activeModCursor = new int[16];
+        var activeRelCursor = new int[16];
+        for (var c = 0; c < 16; c++)
+        {
+            lastPitchBend14[c] = 8192;
+            lastExpression[c] = 127;
+        }
+
+        void SetChannelPitchBendSemis(int ch, double semis)
+        {
+            var bend14 = Math.Clamp(8192 + (int)Math.Round(semis / PitchBendRangeSemitones * 8191.0), 0, 16383);
+            if (bend14 != lastPitchBend14[ch])
+            {
+                synth.ProcessMidiMessage(ch, 0xE0, bend14 & 0x7F, (bend14 >> 7) & 0x7F);
+                lastPitchBend14[ch] = bend14;
+            }
+        }
+
+        void SetChannelExpression(int ch, int expr)
+        {
+            var clamped = Math.Clamp(expr, 0, 127);
+            if (clamped != lastExpression[ch])
+            {
+                synth.ProcessMidiMessage(ch, 0xB0, 11, clamped);
+                lastExpression[ch] = clamped;
+            }
+        }
 
         while (pos < totalSamples)
         {
-            // Fire all MIDI events up to current sample position
+            // Fire all MIDI events up to current sample position (setting initial slide/pre-bend & full expression BEFORE NoteOn!)
             while (trigIdx < triggers.Count && triggers[trigIdx].SamplePos <= pos)
             {
                 var tr = triggers[trigIdx++];
                 if (tr.IsOn)
+                {
+                    SetChannelExpression(tr.Channel, 127);
+                    if (tr.ModIdx >= 0)
+                    {
+                        var mod = channelMods[tr.Channel][tr.ModIdx];
+                        SetChannelPitchBendSemis(tr.Channel, EvaluatePitchModSemitones(mod, 0));
+                    }
+                    else
+                    {
+                        SetChannelPitchBendSemis(tr.Channel, 0.0);
+                    }
                     synth.NoteOn(tr.Channel, tr.Midi, tr.Velocity);
+                }
                 else
+                {
                     synth.NoteOff(tr.Channel, tr.Midi);
+                }
             }
 
-            // Update expressive 14-bit pitch bend on Channel 1 if a bend/vibrato lead note is active
-            if (leadBends.Count > 0)
+            // Apply smooth CC11 Expression fast-mute ramps on releasing solo notes so short notes never smear into distortion
+            if (anyFastRelease)
             {
-                var bendSemis = 0.0;
-                for (var b = 0; b < leadBends.Count; b++)
+                foreach (var ch in MelodicChannels)
                 {
-                    var lb = leadBends[b];
-                    if (pos >= lb.StartSample && pos < lb.StartSample + lb.LengthSamples)
+                    var rels = channelReleases[ch];
+                    if (rels.Count == 0) continue;
+
+                    var cur = activeRelCursor[ch];
+                    while (cur < rels.Count && pos >= rels[cur].StartSample + rels[cur].LengthSamples + 256)
+                        cur++;
+                    activeRelCursor[ch] = cur;
+
+                    for (var r = cur; r < rels.Count; r++)
                     {
-                        var n = pos - lb.StartSample;
-                        var u = (double)n / lb.LengthSamples;
-                        var t = (double)n / SampleRate;
-                        bendSemis = ComputeBendSemitones(lb.Tech, u, t);
-                        break;
+                        var rel = rels[r];
+                        if (rel.StartSample > pos) break;
+                        if (pos <= rel.StartSample + rel.LengthSamples)
+                        {
+                            var u = Math.Clamp((double)(pos - rel.StartSample) / Math.Max(1, rel.LengthSamples), 0.0, 1.0);
+                            var gain = 0.5 * (1.0 + Math.Cos(Math.PI * u)); // Smooth zero-click cosine fade
+                            SetChannelExpression(ch, (int)Math.Round(127.0 * gain));
+                            break;
+                        }
                     }
                 }
-                // Standard GM pitch bend range is +/- 2 semitones (8192 = center)
-                var bend14 = Math.Clamp(8192 + (int)Math.Round(bendSemis / 2.0 * 8191.0), 0, 16383);
-                if (bend14 != lastPitchBend14)
+            }
+
+            // Update expressive 14-bit pitch bend independently on every active melodic channel
+            if (anyPitchMod)
+            {
+                foreach (var ch in MelodicChannels)
                 {
-                    synth.ProcessMidiMessage(1, 0xE0, bend14 & 0x7F, (bend14 >> 7) & 0x7F);
-                    lastPitchBend14 = bend14;
+                    var mods = channelMods[ch];
+                    if (mods.Count == 0) continue;
+
+                    var cur = activeModCursor[ch];
+                    while (cur < mods.Count && pos >= mods[cur].StartSample + mods[cur].LengthSamples + ReleaseTailGuardSamples)
+                        cur++;
+                    activeModCursor[ch] = cur;
+
+                    // Pick the latest modulation whose start <= pos (holding final bend across release tail)
+                    var chosenIdx = -1;
+                    for (var m = cur; m < mods.Count; m++)
+                    {
+                        if (mods[m].StartSample > pos) break;
+                        if (pos < mods[m].StartSample + mods[m].LengthSamples + ReleaseTailGuardSamples)
+                            chosenIdx = m;
+                    }
+
+                    if (chosenIdx >= 0)
+                    {
+                        var mod = mods[chosenIdx];
+                        SetChannelPitchBendSemis(ch, EvaluatePitchModSemitones(mod, pos - mod.StartSample));
+                    }
                 }
             }
 
-            // Advance up to next trigger or standard chunk size
-            var nextLimit = Math.Min(totalSamples, pos + RenderChunkSamples);
+            // Advance up to next trigger or chunk size
+            var nextLimit = Math.Min(totalSamples, pos + chunkSize);
             if (trigIdx < triggers.Count && triggers[trigIdx].SamplePos < nextLimit)
                 nextLimit = Math.Max(pos + 1, triggers[trigIdx].SamplePos);
 
@@ -264,6 +428,69 @@ public static class SoundFontGuitarEngine
         return true;
     }
 
+    private readonly record struct ChannelFastRelease(int StartSample, int LengthSamples);
+
+    private readonly record struct ChannelPitchMod(
+        int StartSample,
+        int LengthSamples,
+        TabNoteTechnique Tech,
+        double SlideStartSemitones,
+        int SlideInSamples,
+        double SlideEndSemitones,
+        int SlideOutSamples,
+        int VibratoDelaySamples);
+
+    internal static double ComputeBendSemitonesForTest(TabNoteTechnique tech, double u, double t) => ComputeBendSemitones(tech, u, t);
+
+    private static double EvaluatePitchModSemitones(in ChannelPitchMod mod, int sampleOffset)
+    {
+        var len = Math.Max(64, mod.LengthSamples);
+        var n = Math.Clamp(sampleOffset, 0, len);
+        var semis = 0.0;
+
+        // 1. Snappy grace slide / Slide-In onset glide: brief clear starting-fret pick attack -> crisp ease-out lock onto target fret
+        if (mod.SlideInSamples > 0 && Math.Abs(mod.SlideStartSemitones) > 0.01 && n < mod.SlideInSamples)
+        {
+            var slideU = (double)n / mod.SlideInSamples;
+            var holdEnd = Math.Abs(mod.SlideStartSemitones) <= 2.5 ? 0.16 : 0.12;
+            if (slideU <= holdEnd)
+            {
+                semis += mod.SlideStartSemitones;
+            }
+            else
+            {
+                var x = (slideU - holdEnd) / Math.Max(0.01, 1.0 - holdEnd);
+                // Ease-out quadratic lands decisively onto the target fret so it sounds solidly fretted
+                var progress = 1.0 - (1.0 - x) * (1.0 - x);
+                semis += mod.SlideStartSemitones * (1.0 - progress);
+            }
+        }
+
+        // 2. Expressive Bend / Vibrato (starts cleanly after onset slide & optional tie-delay)
+        var techStart = Math.Max(mod.SlideInSamples, mod.VibratoDelaySamples);
+        if (HasPitchModulation(mod.Tech) && n >= techStart)
+        {
+            var remLen = Math.Max(64, len - techStart);
+            var localN = n - techStart;
+            var u = (double)localN / remLen;
+            var t = (double)localN / SampleRate;
+            semis += ComputeBendSemitones(mod.Tech, u, t);
+        }
+
+        // 3. Note-to-note slide / Slide-Out tail glide
+        if (mod.SlideOutSamples > 0 && Math.Abs(mod.SlideEndSemitones) > 0.01)
+        {
+            var outStart = Math.Max(mod.SlideInSamples, len - mod.SlideOutSamples);
+            if (n >= outStart)
+            {
+                var outU = (double)(n - outStart) / Math.Max(32, len - outStart);
+                semis += mod.SlideEndSemitones * SmoothRamp(outU, 0.0, 0.94);
+            }
+        }
+
+        return Math.Clamp(semis, -PitchBendRangeSemitones, PitchBendRangeSemitones);
+    }
+
     private static void ConfigureChannel(Synthesizer synth, int channel, int bank, int patch, GuitarToneKind tone, bool driveWithTubeAmp)
     {
         synth.ProcessMidiMessage(channel, 0xB0, 0, Math.Clamp(bank, 0, 127));      // Bank Select MSB
@@ -271,6 +498,14 @@ public static class SoundFontGuitarEngine
         synth.ProcessMidiMessage(channel, 0xC0, Math.Clamp(patch, 0, 127), 0);     // Program Change
         synth.ProcessMidiMessage(channel, 0xB0, 7, 118);                           // Channel Volume
         synth.ProcessMidiMessage(channel, 0xB0, 10, 64);                           // Center Pan
+
+        // Set MIDI RPN 0,0 (Pitch Bend Sensitivity) to ±12 semitones for wide fret slides & bends
+        synth.ProcessMidiMessage(channel, 0xB0, 101, 0);
+        synth.ProcessMidiMessage(channel, 0xB0, 100, 0);
+        synth.ProcessMidiMessage(channel, 0xB0, 6, (int)PitchBendRangeSemitones);
+        synth.ProcessMidiMessage(channel, 0xB0, 38, 0);
+        synth.ProcessMidiMessage(channel, 0xB0, 101, 127);
+        synth.ProcessMidiMessage(channel, 0xB0, 100, 127);
 
         if (driveWithTubeAmp)
         {
@@ -745,15 +980,16 @@ public static class SoundFontGuitarEngine
         TabNoteTechnique.BendFull => SmoothRamp(u, 0.08, 0.36) * 2.0
                                      + (u > 0.42 ? Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.14 * Math.Min(1.0, (u - 0.42) / 0.2) : 0.0),
         TabNoteTechnique.BendFullVibrato => SmoothRamp(u, 0.06, 0.30) * 2.0
-                                            + Math.Sin(2.0 * Math.PI * 5.6 * t) * 0.28 * SmoothRamp(u, 0.30, 0.48),
+                                            + Math.Sin(2.0 * Math.PI * 5.6 * t) * 0.24 * SmoothRamp(u, 0.30, 0.48),
         TabNoteTechnique.BendHalf => SmoothRamp(u, 0.08, 0.34) * 1.0
                                      + (u > 0.42 ? Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.12 * Math.Min(1.0, (u - 0.42) / 0.2) : 0.0),
         TabNoteTechnique.BendRelease => (SmoothRamp(u, 0.06, 0.32) - SmoothRamp(u, 0.54, 0.82)) * 2.0,
         TabNoteTechnique.BendHalfRelease => (SmoothRamp(u, 0.06, 0.32) - SmoothRamp(u, 0.54, 0.82)) * 1.0,
         TabNoteTechnique.PreBend => 2.0 + Math.Sin(2.0 * Math.PI * 5.2 * t) * 0.14 * SmoothRamp(u, 0.20, 0.45),
         TabNoteTechnique.PreBendRelease => (1.0 - SmoothRamp(u, 0.26, 0.70)) * 2.0,
-        TabNoteTechnique.Vibrato => Math.Sin(2.0 * Math.PI * 5.4 * t) * 0.24 * SmoothRamp(u, 0.18, 0.40),
-        TabNoteTechnique.WideVibrato => Math.Sin(2.0 * Math.PI * 5.8 * t) * 0.45 * SmoothRamp(u, 0.12, 0.32),
+        // Real fretted guitar vibrato bends strictly UPWARD from the fretted pitch (never flat below the fret!)
+        TabNoteTechnique.Vibrato => 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * 5.2 * t)) * 0.22 * SmoothRamp(u, 0.22, 0.46),
+        TabNoteTechnique.WideVibrato => 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * 5.6 * t)) * 0.38 * SmoothRamp(u, 0.16, 0.38),
         _ => 0.0
     };
 

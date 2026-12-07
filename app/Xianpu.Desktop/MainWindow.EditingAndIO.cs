@@ -67,6 +67,193 @@ public partial class MainWindow
         }
     }
 
+    private void CopyShareToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        CommitFields();
+        CopyShareTokenForSong(_selectedSong);
+    }
+
+    private void CopyShareTokenForSong(SongModel song)
+    {
+        try
+        {
+            var shareMsg = Services.ScoreShareCodec.FormatShareMessage(song);
+            if (Services.ScoreShareCodec.TryExtractToken(shareMsg, out var token))
+                _lastHandledShareToken = token; // Prevent prompting ourselves when window re-activates
+            Clipboard.SetText(shareMsg);
+            SetStatus($"已复制《{song.Title}》的弦笺口令（共 {shareMsg.Length} 字），直接发到微信/QQ，好友复制后打开弦笺即可一键导入！");
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        {
+            AppDialogs.ShowError(this, "复制失败", $"无法写入剪贴板：{ex.Message}");
+        }
+    }
+
+    private void ImportShareToken_Click(object sender, RoutedEventArgs e)
+    {
+        // If clipboard already contains a valid token, decode directly without making the user paste again
+        try
+        {
+            if (Clipboard.ContainsText())
+            {
+                var clip = Clipboard.GetText();
+                if (Services.ScoreShareCodec.TryExtractToken(clip, out var clipToken) &&
+                    Services.ScoreShareCodec.TryDecodeSongFromText(clip, out var clipSong, out _) &&
+                    clipSong is not null)
+                {
+                    _lastHandledShareToken = clipToken;
+                    if (PromptConfirmImportSharedSong(clipSong, "检测到剪贴板中的弦笺口令"))
+                    {
+                        ImportDecodedSharedSong(clipSong, "弦笺口令");
+                        return;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore clipboard lock and fall through to manual paste dialog
+        }
+
+        var dialog = AppDialogs.CreateCardWindow(
+            this,
+            "粘贴弦笺口令导入",
+            "把好友发来的整段【弦笺曲谱】消息或 XIANPU://v1/... 口令粘贴到下方即可一键导入",
+            520,
+            null,
+            false,
+            out var root);
+
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var inputBox = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            Height = 132,
+            Padding = new Thickness(10, 8, 10, 8),
+            FontSize = 12,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            BorderBrush = AppDialogs.InputBorderBrush,
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        Grid.SetRow(inputBox, 0);
+        root.Children.Add(inputBox);
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = AppDialogs.CreateSecondaryButton(this, "取消");
+        cancelBtn.Margin = new Thickness(0, 0, 8, 0);
+        cancelBtn.Click += (_, _) => AppDialogs.CloseWithResult(dialog, false);
+
+        SongModel? decodedSong = null;
+        var okBtn = AppDialogs.CreatePrimaryButton(this, "解析并导入", minWidth: 100);
+        okBtn.Click += (_, _) =>
+        {
+            if (!Services.ScoreShareCodec.TryDecodeSongFromText(inputBox.Text, out var parsed, out var err) || parsed is null)
+            {
+                AppDialogs.ShowError(dialog, "口令无效", err ?? "未能识别有效的弦笺口令，请检查是否复制完整。");
+                return;
+            }
+            if (Services.ScoreShareCodec.TryExtractToken(inputBox.Text, out var tok))
+                _lastHandledShareToken = tok;
+            decodedSong = parsed;
+            AppDialogs.CloseWithResult(dialog, true);
+        };
+        footer.Children.Add(cancelBtn);
+        footer.Children.Add(okBtn);
+        Grid.SetRow(footer, 1);
+        root.Children.Add(footer);
+
+        dialog.Loaded += (_, _) => inputBox.Focus();
+        if (dialog.ShowDialog() == true && decodedSong is not null)
+            ImportDecodedSharedSong(decodedSong, "弦笺口令");
+    }
+
+    private void CheckClipboardForShareToken()
+    {
+        if (_isPromptingShareToken || !IsLoaded || !IsVisible)
+            return;
+
+        string? clipText = null;
+        try
+        {
+            if (Clipboard.ContainsText())
+                clipText = Clipboard.GetText();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (!Services.ScoreShareCodec.TryExtractToken(clipText, out var token))
+            return;
+        if (string.Equals(token, _lastHandledShareToken, StringComparison.Ordinal))
+            return;
+
+        _lastHandledShareToken = token;
+        if (!Services.ScoreShareCodec.TryDecodeSongFromText(clipText, out var song, out _) || song is null)
+            return;
+
+        _isPromptingShareToken = true;
+        try
+        {
+            if (PromptConfirmImportSharedSong(song, "发现好友分享的弦笺曲谱"))
+                ImportDecodedSharedSong(song, "弦笺口令");
+        }
+        finally
+        {
+            _isPromptingShareToken = false;
+        }
+    }
+
+    private bool PromptConfirmImportSharedSong(SongModel song, string title)
+    {
+        var artistText = string.IsNullOrWhiteSpace(song.Artist) ? "" : $" — {song.Artist.Trim()}";
+        var keyText = string.IsNullOrWhiteSpace(song.SelectedKey) ? "C" : song.SelectedKey.Trim();
+        var catText = string.IsNullOrWhiteSpace(song.Category) ? LibraryData.CategoryVocal : song.Category.Trim();
+        var tabBarCount = song.TabSections.Sum(t => t.Bars.Count);
+        var contentParts = new List<string>();
+        if (song.Lines.Count > 0)
+            contentParts.Add($"{song.Lines.Count} 句歌词");
+        if (tabBarCount > 0)
+            contentParts.Add($"{tabBarCount} 个六线谱小节");
+        var summary = contentParts.Count > 0 ? string.Join("、", contentParts) : "空白曲谱";
+
+        return AppDialogs.Confirm(
+            this,
+            title,
+            $"《{song.Title}》{artistText}\n调号：{keyText} 调 · 分类：{catText}\n内容：{summary}\n\n是否立即导入并保存到本地曲库？",
+            "立即导入",
+            isDanger: false);
+    }
+
+    private void ImportDecodedSharedSong(SongModel song, string sourceLabel)
+    {
+        song.Id = Guid.NewGuid().ToString("N");
+        song.UpdatedAt = DateTime.Now;
+        LibraryStore.NormalizeSong(song);
+
+        if (string.IsNullOrWhiteSpace(song.Category) ||
+            string.Equals(song.Category.Trim(), UncategorizedLabel, StringComparison.Ordinal))
+        {
+            song.Category = song.TabSections.Count > 0 && song.Lines.Count == 0
+                ? LibraryData.CategoryElectricSolo
+                : LibraryData.CategoryVocal;
+        }
+
+        _library.Songs.Insert(0, song);
+        SaveLibraryQuietly();
+        RefreshCategoryOptions();
+        RefreshLibraryList();
+        SelectSong(song);
+        if (_vm.IsTheoryMode || _vm.IsPracticeMode)
+            _vm.EnterEditModeCommand.Execute(null);
+        SetStatus($"已通过{sourceLabel}导入《{song.Title}》并保存到本地曲库！");
+    }
+
     private void ExportPng_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;
@@ -86,13 +273,15 @@ public partial class MainWindow
             var bitmap = ScoreSurface.RenderPng();
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var stream = File.Create(dialog.FileName);
-            encoder.Save(stream);
-            SetStatus($"PNG 图片已导出（{bitmap.PixelWidth} × {bitmap.PixelHeight}）：{Path.GetFileName(dialog.FileName)}");
+            using var rawMs = new MemoryStream();
+            encoder.Save(rawMs);
+            var embeddedPng = Services.ScoreShareCodec.EmbedSongIntoPngBytes(rawMs.ToArray(), _selectedSong);
+            File.WriteAllBytes(dialog.FileName, embeddedPng);
+            SetStatus($"PNG 图片已导出（{bitmap.PixelWidth} × {bitmap.PixelHeight}，已内嵌可还原曲谱数据）：{Path.GetFileName(dialog.FileName)}");
             AppDialogs.ShowInfo(
                 this,
                 "导出完成",
-                $"曲谱图片已导出：\n{dialog.FileName}\n尺寸：{bitmap.PixelWidth} × {bitmap.PixelHeight} px",
+                $"曲谱图片已导出：\n{dialog.FileName}\n尺寸：{bitmap.PixelWidth} × {bitmap.PixelHeight} px\n\n提示：图片内已隐形嵌入完整曲谱数据，将原图发给好友后，对方把图片拖入弦笺即可直接还原为可编辑、可试听的曲谱。",
                 "打开所在文件夹",
                 () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true }));
         }
@@ -963,15 +1152,18 @@ public partial class MainWindow
 
     private void StopMainScoreTabPreview()
     {
+        _tabPreviewRenderToken++;
         _tabPreviewTimer?.Stop();
+        _tabPreviewClock?.Stop();
+        _tabPreviewClock = null;
+        _tabPreviewRendered = null;
+        _tabPreviewLastTimelineIdx = -1;
         _playingTabSection = null;
-        _tabPreviewSteps = [];
-        _tabPreviewStepIdx = 0;
         _scoreAudio.Stop();
         ScoreSurface?.SetTabSectionPlayhead(null, null);
     }
 
-    private void ToggleMainScoreTabPreview(TabSection section)
+    private async void ToggleMainScoreTabPreview(TabSection section)
     {
         if (_playingTabSection?.Id == section.Id)
         {
@@ -982,66 +1174,92 @@ public partial class MainWindow
 
         StopMainScoreTabPreview();
         var capo = GuitarAudioService.ParseCapoFret(_selectedSong?.Capo);
-        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], capo);
+        var sectionSnapshot = section.Clone();
+        var steps = TabPainter.BuildPlaybackSteps(sectionSnapshot, MusicTheoryCatalog.Tunings[0], capo);
         if (steps.Count == 0)
         {
             SetStatus($"六线谱「{section.Title}」暂无可播放音符。");
             return;
         }
 
+        var token = ++_tabPreviewRenderToken;
+        var bpm = _selectedSong is { Bpm: > 0 } s ? Math.Clamp(s.Bpm, 24, 240) : 92;
+        var tone = _scoreAudio.Tone;
+        var volume = _scoreAudio.Volume;
+
         _playingTabSection = section;
-        _tabPreviewSteps = steps;
-        _tabPreviewStepIdx = 0;
+        SetStatus($"正在渲染高清立体声六线谱「{section.Title}」...");
+
+        TabRenderedPlayback rendered;
+        try
+        {
+            rendered = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, bpm, volume, tone));
+        }
+        catch
+        {
+            if (token == _tabPreviewRenderToken)
+                StopMainScoreTabPreview();
+            return;
+        }
+
+        if (token != _tabPreviewRenderToken || _playingTabSection?.Id != section.Id)
+            return;
+
+        if (rendered.WavBytes.Length <= 44 || rendered.PlayheadTimeline.Count == 0)
+        {
+            StopMainScoreTabPreview();
+            SetStatus($"六线谱「{section.Title}」暂无可播放音符。");
+            return;
+        }
+
+        _tabPreviewRendered = rendered;
+        _tabPreviewLastTimelineIdx = -1;
 
         if (_tabPreviewTimer is null)
         {
-            _tabPreviewTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render);
-            _tabPreviewTimer.Tick += (_, _) =>
+            _tabPreviewTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
             {
-                _tabPreviewTimer.Stop();
-                AdvanceMainScoreTabPreviewStep();
+                Interval = TimeSpan.FromMilliseconds(16)
             };
+            _tabPreviewTimer.Tick += (_, _) => UpdateMainScoreTabPreviewPlayhead();
         }
 
+        _tabPreviewClock = System.Diagnostics.Stopwatch.StartNew();
+        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes);
         SetStatus($"正在试听六线谱「{section.Title}」（右键此段六线谱可随时停止）...");
-        AdvanceMainScoreTabPreviewStep();
+        UpdateMainScoreTabPreviewPlayhead();
+        _tabPreviewTimer.Start();
     }
 
-    private void AdvanceMainScoreTabPreviewStep()
+    private void UpdateMainScoreTabPreviewPlayhead()
     {
-        if (_playingTabSection is not { } section || _tabPreviewStepIdx >= _tabPreviewSteps.Count)
+        if (_playingTabSection is not { } section || _tabPreviewRendered is not { } rendered || _tabPreviewClock is not { } clock)
         {
-            var finishedTitle = _playingTabSection?.Title;
+            StopMainScoreTabPreview();
+            return;
+        }
+
+        var elapsedMs = clock.ElapsedMilliseconds;
+        var timeline = rendered.PlayheadTimeline;
+        if (elapsedMs >= rendered.TotalDurationMs + 180)
+        {
+            var finishedTitle = section.Title;
             StopMainScoreTabPreview();
             if (!string.IsNullOrWhiteSpace(finishedTitle))
                 SetStatus($"六线谱「{finishedTitle}」试听完毕。");
             return;
         }
 
-        var step = _tabPreviewSteps[_tabPreviewStepIdx++];
-        ScoreSurface.SetTabSectionPlayhead(section.Id, new TabPlayheadState(step.BarIndex, step.Column));
+        var idx = Math.Max(0, _tabPreviewLastTimelineIdx);
+        while (idx + 1 < timeline.Count && timeline[idx + 1].OffsetMs <= elapsedMs)
+            idx++;
 
-        var bpm = _selectedSong is { Bpm: > 0 } s ? s.Bpm : 92;
-        var quarterBeatsPerBar = 4.0;
-        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
-            int.TryParse(topS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num) &&
-            int.TryParse(botS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var den) &&
-            num > 0 && den > 0)
+        if (idx != _tabPreviewLastTimelineIdx && idx < timeline.Count)
         {
-            quarterBeatsPerBar = num * (4.0 / den);
+            _tabPreviewLastTimelineIdx = idx;
+            var cur = timeline[idx];
+            ScoreSurface.SetTabSectionPlayhead(section.Id, new TabPlayheadState(cur.BarIndex, cur.Column));
         }
-
-        var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
-            ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
-            : Math.Max(1, section.ColumnsPerBar);
-        var msPerBar = (60000.0 / Math.Clamp(bpm, 40, 220)) * quarterBeatsPerBar;
-        var stepMs = Math.Clamp(msPerBar * (step.StepColumns / barCols), 80.0, 3200.0);
-
-        if (!step.IsRest)
-            _scoreAudio.PlayTabStep(step, (int)Math.Clamp(stepMs * 1.38, 170, 1900));
-
-        _tabPreviewTimer!.Interval = TimeSpan.FromMilliseconds(stepMs);
-        _tabPreviewTimer.Start();
     }
 
     private void SongField_TextChanged(object sender, TextChangedEventArgs e)

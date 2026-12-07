@@ -40,9 +40,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly MetronomeService _metronome = new();
     private readonly GuitarAudioService _scoreAudio = new();
     private DispatcherTimer? _tabPreviewTimer;
-    private List<TabPlaybackStep> _tabPreviewSteps = [];
-    private int _tabPreviewStepIdx;
+    private TabRenderedPlayback? _tabPreviewRendered;
+    private System.Diagnostics.Stopwatch? _tabPreviewClock;
+    private int _tabPreviewLastTimelineIdx = -1;
+    private int _tabPreviewRenderToken;
     private TabSection? _playingTabSection;
+    private string? _lastHandledShareToken;
+    private bool _isPromptingShareToken;
     private readonly DispatcherTimer _autoScrollTimer;
     private readonly DispatcherTimer _headerSaveDebounceTimer;
     private readonly Stopwatch _autoScrollClock = new();
@@ -218,6 +222,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     actionCallback: () => SettingsDialog.Show(this, _store, () => _library, ApplyReplacedLibrary));
                 _startupLoadErrorMessage = null;
             }
+
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(CheckClipboardForShareToken));
+        };
+        Activated += (_, _) =>
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(CheckClipboardForShareToken));
         };
     }
 

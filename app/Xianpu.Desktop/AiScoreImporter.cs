@@ -151,7 +151,7 @@ internal static class AiScoreImporter
    - 和弦名请使用标准记法（如 `Em7`、`Cmaj7`、`G/B`、`D/F#`、`Bm7-5`、`Asus4`、`Dsus2`，升降号统一用 `#`/`b`）。
 2. 【多段叠行歌词对齐与紧凑中文排版】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了视觉对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。同时**严禁照抄原图印刷体逐字插空格**（例如必须写成 `大梦一场的董二千先生`，绝不要写成 `大 梦 一 场 的 董 二 千 先 生`）；英文单词间保留单个空格，中文仅在半句断气停顿处留 1 个空格。
 3. 【曲头信息与前奏/间奏/尾奏六线谱】如实填写 `title`（歌名）、`artist`（歌手，无则留空 `""`）、`bpm`（整数速度，无则填 `0`）、`originalKey`（如 `1=B` -> `"B"`）、`selectedKey`（如 `G调指法` -> `"G"`）和 `capo`（如 `"4品"`，不夹留空 `""`）。
-   - **独立器乐六线谱必录**：只要原图包含独立的前奏 / 间奏 / 尾奏旋律六线谱（即使上方未标和弦名），必须按上面 `tabs[]` 结构完整录入：`kind` 填 `"intro"`（`insertAfterLine: -1`）/ `"interlude"`（`insertAfterLine` 填其紧邻前一句歌词从 0 起算的全局行序号）/ `"outro"`（自动排在曲尾）；`time` 为拍号、`cols` 默认 `8`（`3/4` 或 `6/8` 用 `6`/`12`，仅十六分细碎小节可单小节覆写 `"cols": 16`）；`bars[]` 中 `chords` 为 `[[col, "和弦"]]`（无则省略）、`notes` 为 `[col, str, fret, tech?, link?]`（**`str`: `1`=最细1弦 ～ `6`=最粗6弦**；`tech` 如 `"b"`/`"b~"`/`"b0.5"`/`"br"`/`"~"`/`"nh"`/`"ah"`/`"ph"`/`"t"`/`"()"`/`"/"`/`"\\"`；`link` 为 `"h"`/`"p"`/`"s"`/`"tie"`；无 `tech` 有 `link` 时第 4 项填 `""`；前置倚音写进 `fret` 如 `"5s7"`，制音写 `"x"`）、`metas` 仅记录非默认拍位（`dur` `"1"`/`"2"`/`"4"`/`"8"`/`"16"`、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`、`strum` `"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`），反复小节可用 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
+   - **独立器乐六线谱必录**：只要原图包含独立的前奏 / 间奏 / 尾奏旋律六线谱（即使上方未标和弦名），必须按上面 `tabs[]` 结构完整录入：`kind` 填 `"intro"`（`insertAfterLine: -1`）/ `"interlude"`（`insertAfterLine` 填其紧邻前一句歌词从 0 起算的全局行序号）/ `"outro"`（自动排在曲尾）；`time` 为拍号、`cols` 默认 `8`（`3/4` 或 `6/8` 用 `6`/`12`，含十六分/六连音/三十二分快句的小节可单小节覆写 `"cols": 16` / `24` / `32`，上限 `48`）；`bars[]` 中 `chords` 为 `[[col, "和弦"]]`（无则省略）、`notes` 为 `[col, str, fret, tech?, link?]`（**`str`: `1`=最细1弦 ～ `6`=最粗6弦**；`tech` 如 `"b"`/`"b~"`/`"b0.5"`/`"br"`/`"~"`/`"nh"`/`"ah"`/`"ph"`/`"t"`/`"()"`/`"/"`/`"\\"`；`link` 为 `"h"`/`"p"`/`"s"`/`"tie"`；无 `tech` 有 `link` 时第 4 项填 `""`；前置倚音写进 `fret` 如 `"5s7"`，制音写 `"x"`）、`metas` 仅记录非默认拍位（`dur` `"1"`/`"2"`/`"4"`/`"8"`/`"16"`/`"32"`、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`/`6`、`strum` `"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`），反复小节可用 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
    - **常规歌词伴奏格不录**：每句歌词正下方重复出现的常规分解/扫弦伴奏六线格（如 53231323）严禁抄进 `tabs`；若整首谱面没有独立前奏/间奏/尾奏六线谱，`"tabs": []` 留空即可。
 4. 【段落、多页合并与输出前自检】`parts[].title` 使用清晰中文段名（`主歌`/`预副歌`/`副歌`/`桥段`/`尾声`），仅当谱面明确标有反复记号或 `×2` 时才把 `repeat` 设为对应次数。输出前请自检无漏字、和弦名与原图完全一致、JSON 括号闭合无截断；多页长谱可分次识别并在软件内点「追加到当前曲谱」逐页拼接。
 """;
@@ -207,7 +207,7 @@ internal static class AiScoreImporter
 关键识别规则：
 1. 【弦号方向绝不能反】`notes` 每项为 `[col, str, fret, tech?, link?]`：
    - `str` 为弦号 `1`~`6`：**`1` = 最上面最细的 1弦(e)，`6` = 最下面最粗的 6弦(E)**！
-   - 【网格精度】默认 `4/4` 优先用 `cols: 8`（`3/4` 或 `6/8` 用 `6` 或 `12`）；**仅当个别小节真正包含十六分音符时，在该小节对象上单独写 `"cols": 16`**，避免整曲膨胀截断。`col` 严格落在 `0 .. cols-1`，同一拍多弦同时弹响使用相同 `col`。
+   - 【网格精度】默认 `4/4` 优先用 `cols: 8`（`3/4` 或 `6/8` 用 `6` 或 `12`）；**仅当个别小节包含十六分音符、六连音或三十二分快句时，在该小节对象上单独写 `"cols": 16` / `24` / `32`（上限 `48`）**，避免整曲膨胀截断。`col` 严格落在 `0 .. cols-1`，同一拍多弦同时弹响使用相同 `col`。
    - `fret` 为品格数字（或 `"x"` 闷音）；不占拍子的前置倚音直接写成 `"5s7"` / `"5h7"` / `"7p5"`；持续响着的低音弦请标 `"tie"` 或在 `metas` 标 `"letRing": true`。
 2. 【技巧码 `tech`（第4项）】无技巧可省略；**若无 `tech` 但有第5项 `link`，第4项请填 `""`**（如 `[5, 1, "5", "", "h"]`）：
    - 推弦：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放；
@@ -215,9 +215,9 @@ internal static class AiScoreImporter
    - 其他：`"t"` 点弦、`"()"` 轻音括号、`"/"` 无起点滑入、`"\\"` 无终点滑出。
 3. 【连音码 `link`（第5项，连到同弦下一音）】：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线（跨小节延音同样标记在起音上）。
 4. 【`metas` 节奏与扫弦（仅填写非默认拍位，省略 `false` 键）】：
-   - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`；`dot: true` 附点；`rest: true` 休止符；
+   - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`/`"32"`；`dot: true` 附点；`rest: true` 休止符；
    - `strum`：`"down"` 下扫、`"up"` 上扫、`"mute"` 切音、`"slap"` 打板/拍弦、`"arpeggio"` 琶音；
-   - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音。
+   - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音 / `tuplet: 6` 六连音（亦支持 `5`/`7`）。
 5. 【反复、跳房子与多页拼接】`bars` 可按需标记 `repeatStart: true`、`repeatEnd: true`、`repeatCount: 2`（默认 2 遍）与 `ending: 1`（一房 `1.`）/ `ending: 2`（二房 `2.`）。如乐谱有多页，请完整识别当前页所有小节并在 `title` 标清小节号，我会在软件内点「追加到当前曲谱」逐页拼接。
 """;
 
@@ -285,7 +285,7 @@ internal static class AiScoreImporter
 1. 【弦号与调弦绝不能反】`notes` 每项为 `[col, str, fret, tech?, link?]`：
    - `str` 为弦号 `1`~`6`：**`1` = 最上面最细的 1弦(e)，`6` = 最下面最粗的 6弦(E)**！
    - `tuning` 如实填写原谱调弦：标准调弦填 `"standard"`，降半音填 `"eb_standard"`，Drop D 填 `"drop_d"`，全音降调填 `"d_standard"`，其他可写原谱标注。电吉他默认不夹变调夹（`"capo": ""`），若原图明确标了 Capo 再如实填写。
-   - 【网格精度】`4/4` 默认用 `cols: 8`；**凡包含十六分音符快句、切分或密集闷音的小节，在该小节对象上单独写 `"cols": 16`**（`3/4` 或 `6/8` 用 `6` 或 `12`）。`col` 严格落在 `0 .. cols-1`，强力和弦/双音同拍多弦使用相同 `col`。
+   - 【网格精度】`4/4` 默认用 `cols: 8`；**凡包含十六分快句、六连音（24音/小节）或三十二分音符的小节，在该小节对象上单独写 `"cols": 16` / `24` / `32`（上限 `48`，`3/4` 或 `6/8` 用 `6`/`12`/`24`）**，勿拆分原小节。`col` 严格落在 `0 .. cols-1`，强力和弦/双音同拍多弦使用相同 `col`。
 2. 【忠实保留和弦与节奏记号】原图小节上方若标有和弦名，请如实填入 `chords`（如 `[[0, "B"], [4, "F#"]]`）；若原图有高把位（12–24品）数字请逐位看清，不要错把 `14` 看成 `1` 和 `4`。
 3. 【电吉他技巧码 `tech`（第4项）】无技巧可省略；**若无 `tech` 但有第5项 `link`，第4项请填 `""`**（如 `[6, 2, "7", "", "p"]`）：
    - 推弦：`"b"` 全音推弦、`"b~"` 全音推弦并揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放；
@@ -293,8 +293,8 @@ internal static class AiScoreImporter
    - 其他：`"t"` 点弦、`"()"` 轻音/幽灵音、`"/"` 无起点滑入、`"\\"` 无终点滑出；前置倚音直接写进 `fret`（如 `"6s8"` / `"5h7"` / `"7p5"`），制音闷音写 `"x"`。
 4. 【连音码 `link`（第5项，连到同弦下一音）】：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线（跨小节延音同样标在起音上）。
 5. 【`metas` 节奏、闷音与反复（仅填非默认拍位，省略 `false` 键）】：
-   - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`；`dot: true` 附点；`rest: true` 休止符；
-   - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音；`strum`：`"down"`/`"up"`/`"mute"`/`"arpeggio"`；
+   - `dur`：`"1"`/`"2"`/`"4"`/`"8"`/`"16"`/`"32"`；`dot: true` 附点；`rest: true` 休止符；
+   - `pm: true` 右手闷音 P.M.；`letRing: true` 持续延音；`accent: true` 重音 `>`；`tuplet: 3` 三连音 / `tuplet: 6` 六连音（亦支持 `5`/`7`）；`strum`：`"down"`/`"up"`/`"mute"`/`"arpeggio"`；
    - `bars` 支持 `repeatStart: true`、`repeatEnd: true`、`repeatCount: 2`、`ending: 1` / `2`；`kind` 可按段落标 `"intro"` / `"interlude"` / `"outro"`。多页长谱请完整识别当前页并在 `title` 标清小节号，软件内可点「追加到当前曲谱」逐页拼接。
 """;
 
@@ -564,12 +564,12 @@ internal static class AiScoreImporter
 1. 【小节上方保留原曲和弦标记】：每个小节请在 `chords` 中准确标出对应拍位的**原曲实际音高和弦**（如 `[[0, "B"], [4, "G#m7"]]`），软件会直接印在六线谱小节正上方，方便练琴时对照和弦靶向音。电吉他默认不夹变调夹（`"capo": ""`）。
 2. 【弦号与网格精度】：
    - `notes` 每项为 `[col, str, fret, tech?, link?]`，**`str`：`1` = 最细 1弦(e) ～ `6` = 最粗 6弦(E)**，绝不能写反！
-   - `4/4` 默认 `cols: 8`（`3/4` 或 `6/8` 用 `6`/`12`）；**仅在包含十六分快句或细碎切分的个别小节上单独写 `"cols": 16`**，保证谱面清晰不截断；`col` 严格落在 `0 .. cols-1`。
+   - `4/4` 默认 `cols: 8`（`3/4` 或 `6/8` 用 `6`/`12`）；**包含十六分快句、六连音或三十二分速弹的个别小节可单独写 `"cols": 16` / `24` / `32`（上限 `48`）**，保证谱面清晰不截断；`col` 严格落在 `0 .. cols-1`。
    - 保持真实吉他手手感：避免无意义的连续同弦同品机械连弹，善用长音、留白呼吸、跨弦把位衔接与和弦特征音（含借用/离调和弦特征音）。
 3. 【《弦笺》标准技巧码与连音码】（省略为 `false` 的默认键）：
    - 第4项 `tech`：`"b"` 全音推弦、`"b~"` 推弦揉弦、`"b0.5"` 半音推弦、`"br"` 全音推放、`"b0.5r"` 半音推放、`"pb"` 预推弦、`"pbr"` 预推释放、`"~"` 揉弦、`"w~"` 宽揉弦、`"nh"` 自然泛音、`"ah"` 人工泛音、`"ph"` 捏泛音 P.H.、`"t"` 点弦、`"()"` 幽灵轻音、`"/"` 滑入、`"\\"` 滑出；前置倚音写进 `fret`（如 `"7s9"`/`"5h7"`），制音写 `"x"`。**无 `tech` 但有第5项 `link` 时第4项请填 `""`**。
    - 第5项 `link`（连向同弦下一音）：`"h"` 击弦、`"p"` 勾弦、`"s"` 滑音、`"tie"` 延音线。
-   - `metas`（仅填非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`、`strum`（`"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`）；反复小节支持 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
+   - `metas`（仅填非默认拍位）：`dur`（`"1"`/`"2"`/`"4"`/`"8"`/`"16"`/`"32"`）、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`/`6`、`strum`（`"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`）；反复小节支持 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
    - `sections[].kind` 可按段落填 `"intro"` / `"interlude"` / `"outro"`；如整曲篇幅较长，可按段落分次输出，我在软件内点「追加到当前曲谱」即可拼接。
 """;
     }
@@ -1063,7 +1063,7 @@ internal static class AiScoreImporter
 
         var title = GetStringCI(secEl, "title");
         var timeSig = GetStringCI(secEl, "time") ?? GetStringCI(secEl, "timeSignature") ?? "4/4";
-        var cols = Math.Clamp(GetIntCI(secEl, "cols") ?? GetIntCI(secEl, "columnsPerBar") ?? 8, 4, 16);
+        var cols = Math.Clamp(GetIntCI(secEl, "cols") ?? GetIntCI(secEl, "columnsPerBar") ?? 8, 4, TabSection.MaxColumnsPerBar);
         var showRhythm = GetBoolCI(secEl, "showRhythm") ?? GetBoolCI(secEl, "showRhythmStems") ?? true;
 
         var bars = new List<TabBar>();
@@ -1101,7 +1101,14 @@ internal static class AiScoreImporter
     {
         if (barEl.ValueKind != JsonValueKind.Object) return null;
 
-        var barCols = Math.Clamp(GetIntCI(barEl, "cols") ?? GetIntCI(barEl, "columnCount") ?? defaultCols, 1, 16);
+        var explicitCols = GetIntCI(barEl, "cols") ?? GetIntCI(barEl, "columnCount");
+        var barCols = Math.Clamp(explicitCols ?? defaultCols, 1, TabSection.MaxColumnsPerBar);
+        if (explicitCols is null)
+        {
+            var maxSeenCol = FindMaxColumnIndexInBarJson(barEl);
+            if (maxSeenCol >= barCols)
+                barCols = SnapColumnCountToGrid(Math.Min(maxSeenCol + 1, TabSection.MaxColumnsPerBar));
+        }
         var repeatCount = Math.Clamp(GetIntCI(barEl, "repeatCount") ?? 2, 2, 16);
         var alternateEnding = ParseAlternateEnding(barEl);
 
@@ -1272,6 +1279,59 @@ internal static class AiScoreImporter
         }
 
         return bar;
+    }
+
+    private static int FindMaxColumnIndexInBarJson(JsonElement barEl)
+    {
+        var maxCol = -1;
+        void Consider(int? col)
+        {
+            if (col.HasValue && col.Value > maxCol)
+                maxCol = col.Value;
+        }
+
+        if (TryGetPropCI(barEl, "notes", out var notesEl) && notesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var nEl in notesEl.EnumerateArray())
+            {
+                if (nEl.ValueKind == JsonValueKind.Array && nEl.GetArrayLength() >= 1)
+                    Consider(ReadJsonInt(nEl[0]));
+                else if (nEl.ValueKind == JsonValueKind.Object)
+                    Consider(GetIntCI(nEl, "col") ?? GetIntCI(nEl, "column"));
+            }
+        }
+
+        if (TryGetPropCI(barEl, "metas", out var metasEl) && metasEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var mEl in metasEl.EnumerateArray())
+            {
+                if (mEl.ValueKind == JsonValueKind.Object)
+                    Consider(GetIntCI(mEl, "col") ?? GetIntCI(mEl, "column"));
+            }
+        }
+
+        if (TryGetPropCI(barEl, "chords", out var chordsEl) && chordsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var chEl in chordsEl.EnumerateArray())
+            {
+                if (chEl.ValueKind == JsonValueKind.Array && chEl.GetArrayLength() >= 1)
+                    Consider(ReadJsonInt(chEl[0]));
+                else if (chEl.ValueKind == JsonValueKind.Object)
+                    Consider(GetIntCI(chEl, "col") ?? GetIntCI(chEl, "column"));
+            }
+        }
+
+        return maxCol;
+    }
+
+    private static int SnapColumnCountToGrid(int requiredCount)
+    {
+        if (requiredCount <= 8) return 8;
+        if (requiredCount <= 12) return 12;
+        if (requiredCount <= 16) return 16;
+        if (requiredCount <= 24) return 24;
+        if (requiredCount <= 32) return 32;
+        return Math.Min(TabSection.MaxColumnsPerBar, 48);
     }
 
     private static int ParseAlternateEnding(JsonElement barEl)
@@ -1635,6 +1695,7 @@ internal static class AiScoreImporter
             "4" or "q" or "quarter" => TabDuration.Quarter,
             "8" or "e" or "eighth" => TabDuration.Eighth,
             "16" or "s" or "sixteenth" => TabDuration.Sixteenth,
+            "32" or "t" or "thirtysecond" or "thirty-second" or "32nd" => TabDuration.ThirtySecond,
             _ => TabDuration.Auto
         };
     }

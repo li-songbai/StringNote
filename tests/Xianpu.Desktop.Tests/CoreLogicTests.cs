@@ -2240,7 +2240,7 @@ public sealed class CoreLogicTests
     [Fact]
     public void TabPainter_ComputeBarsPerRow_AdaptsTo16ColHighFretSolosAndBalancesRows()
     {
-        // Dense 16-column high-fret electric guitar Solo on standard ~900px page -> drops to 2 bars/row for generous spacing
+        // Truly dense 16-column high-fret electric guitar Solo (every column populated + graces) on ~900px page -> drops to 2 bars/row
         var denseSolo = new TabSection
         {
             Title = "副歌高潮 Solo",
@@ -2248,12 +2248,14 @@ public sealed class CoreLogicTests
             Bars = Enumerable.Range(0, 8).Select(_ => new TabBar
             {
                 ColumnCount = 16,
-                Notes =
-                [
-                    new TabNote { Column = 0, StringIndex = 0, Fret = "12", GraceFret = "11", GraceLink = TabLinkKind.Slide },
-                    new TabNote { Column = 2, StringIndex = 0, Fret = "14" },
-                    new TabNote { Column = 4, StringIndex = 1, Fret = "12" }
-                ]
+                Notes = Enumerable.Range(0, 14).Select(c => new TabNote
+                {
+                    Column = c,
+                    StringIndex = c % 2,
+                    Fret = (11 + (c % 4)).ToString(),
+                    GraceFret = c is 0 or 5 or 10 ? "11" : "",
+                    GraceLink = c is 0 or 5 or 10 ? TabLinkKind.Slide : TabLinkKind.None
+                }).ToList()
             }).ToList()
         };
         Assert.Equal(2, TabPainter.ComputeBarsPerRow(900, denseSolo));
@@ -2283,6 +2285,8 @@ public sealed class CoreLogicTests
             }).ToList()
         };
         Assert.Equal(3, TabPainter.ComputeBarsPerRow(920, folk6));
+        var folk6Rows = TabPainter.ComputeSectionRows(920, folk6);
+        Assert.Equal([3, 3], folk6Rows.Select(r => r.Bars.Count).ToArray());
 
         // First-column grace note gets extra inner left padding so it never touches opening barline
         var graceBar = denseSolo.Bars[0];
@@ -2290,6 +2294,343 @@ public sealed class CoreLogicTests
         TabPainter.GetBarColumnMetrics(graceBar, 100, 500, 1.0, out var graceInnerLeft, out _);
         TabPainter.GetBarColumnMetrics(plainBar, 100, 500, 1.0, out var plainInnerLeft, out _);
         Assert.True(graceInnerLeft > plainInnerLeft + 5.0);
+    }
+
+    [Fact]
+    public void TabPainter_ComputeSectionRows_PacksDynamicallyByBarDensityAndBalancesRows()
+    {
+        TabBar MakeSparsePickupBar() => new()
+        {
+            ColumnCount = 16,
+            ColumnMetas = [new TabColumnMeta { Column = 0, Duration = TabDuration.Half, Dotted = true, IsRest = true }],
+            Notes =
+            [
+                new TabNote { Column = 12, StringIndex = 4, Fret = "13" },
+                new TabNote { Column = 13, StringIndex = 3, Fret = "11" },
+                new TabNote { Column = 14, StringIndex = 3, Fret = "13" },
+                new TabNote { Column = 15, StringIndex = 2, Fret = "11" }
+            ]
+        };
+
+        TabBar MakeMediumGraceBar() => new()
+        {
+            ColumnCount = 16,
+            Notes =
+            [
+                new TabNote { Column = 0, StringIndex = 2, Fret = "13" },
+                new TabNote { Column = 2, StringIndex = 2, Fret = "13", GraceFret = "15", GraceLink = TabLinkKind.Slide },
+                new TabNote { Column = 3, StringIndex = 2, Fret = "11" },
+                new TabNote { Column = 4, StringIndex = 2, Fret = "13" },
+                new TabNote { Column = 5, StringIndex = 2, Fret = "15", GraceFret = "13", GraceLink = TabLinkKind.Slide },
+                new TabNote { Column = 7, StringIndex = 2, Fret = "11", LinkToNext = TabLinkKind.Slide },
+                new TabNote { Column = 8, StringIndex = 2, Fret = "13" },
+                new TabNote { Column = 10, StringIndex = 2, Fret = "6" },
+                new TabNote { Column = 14, StringIndex = 2, Fret = "6", Technique = TabNoteTechnique.Vibrato }
+            ]
+        };
+
+        TabBar MakeDenseTripletBar() => new()
+        {
+            ColumnCount = 16,
+            ColumnMetas = Enumerable.Range(4, 12)
+                .Select(c => new TabColumnMeta { Column = c, Duration = TabDuration.Sixteenth, TupletGroup = 3 })
+                .Prepend(new TabColumnMeta { Column = 2, Duration = TabDuration.Eighth, IsRest = true })
+                .ToList(),
+            Notes = Enumerable.Range(4, 12)
+                .Select(c => new TabNote { Column = c, StringIndex = 2, Fret = (11 + (c % 3)).ToString() })
+                .Prepend(new TabNote { Column = 3, StringIndex = 4, Fret = "13", Technique = TabNoteTechnique.SlideIn })
+                .Prepend(new TabNote { Column = 1, StringIndex = 2, Fret = "8" })
+                .Prepend(new TabNote { Column = 0, StringIndex = 2, Fret = "6" })
+                .ToList()
+        };
+
+        var solo9 = new TabSection
+        {
+            Title = "Solo (1-9小节)",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 16,
+            ShowRhythmStems = true,
+            Bars =
+            [
+                MakeSparsePickupBar(),
+                MakeMediumGraceBar(),
+                MakeMediumGraceBar(),
+                MakeDenseTripletBar(),
+                MakeDenseTripletBar(),
+                MakeMediumGraceBar(),
+                MakeMediumGraceBar(),
+                MakeDenseTripletBar(),
+                MakeSparsePickupBar()
+            ]
+        };
+
+        // Flow page width (~1008px): packs cleanly into 3+3+3 (no trailing orphan bar)
+        var flowRows = TabPainter.ComputeSectionRows(1008, solo9);
+        Assert.Equal([3, 3, 3], flowRows.Select(r => r.Bars.Count).ToArray());
+
+        // Proportional widths within Row 1: denser grace bar gets noticeably more width than sparse pickup bar
+        Assert.True(flowRows[0].Bars[1].BarWidth > flowRows[0].Bars[0].BarWidth + 40.0);
+
+        // Adjacent 2-digit note (col 4) and 2-digit grace slide (col 5) stay collision-free in adaptive layout
+        var bar3Layout = flowRows[0].Bars[2].ColumnLayout;
+        Assert.True(bar3Layout.GetCenter(5) - bar3Layout.GetCenter(4) >= 26.0);
+
+        // MeasureSectionHeight matches ComputeSectionRows row count exactly
+        var expectedHeight = TabPainter.HeaderHeight
+            + flowRows.Count * (TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
+            + TabPainter.SectionBottomGap;
+        Assert.Equal(expectedHeight, TabPainter.MeasureSectionHeight(solo9, 1008), precision: 3);
+
+        // Narrower SingleColumn width (~800px): sparse Row 1 keeps 3 bars, denser rows drop to 2 bars without creating a 1-bar orphan
+        var narrowRows = TabPainter.ComputeSectionRows(800, solo9);
+        Assert.Equal([3, 2, 2, 2], narrowRows.Select(r => r.Bars.Count).ToArray());
+
+        // Narrow TwoColumn width (~460px): rows never overflow availableWidth
+        var colRows = TabPainter.ComputeSectionRows(460, solo9);
+        Assert.All(colRows, r => Assert.True(r.PrefixWidth + r.ContentWidth <= 460.5));
+    }
+
+    [Fact]
+    public void TabPlayback_ExactTripletRhythm_SlidesAndWideRpnPitchBend_WorkEndToEnd()
+    {
+        var std = MusicTheoryCatalog.Tunings[0];
+
+        // Bar 0: packed 16-event bar (dotted 8th + 16th + 8th rest + 8th /13 + four 16th-note triplets)
+        var tripletBar = new TabBar
+        {
+            ColumnCount = 16,
+            Notes =
+            [
+                new TabNote { Column = 0, StringIndex = 2, Fret = "6" },
+                new TabNote { Column = 1, StringIndex = 2, Fret = "8" },
+                new TabNote { Column = 3, StringIndex = 4, Fret = "13", Technique = TabNoteTechnique.SlideIn },
+                .. Enumerable.Range(4, 12).Select(c => new TabNote { Column = c, StringIndex = c % 2 == 0 ? 3 : 2, Fret = (11 + (c % 3)).ToString() })
+            ],
+            ColumnMetas =
+            [
+                new TabColumnMeta { Column = 0, Duration = TabDuration.Eighth, Dotted = true },
+                new TabColumnMeta { Column = 1, Duration = TabDuration.Sixteenth },
+                new TabColumnMeta { Column = 2, Duration = TabDuration.Eighth, IsRest = true },
+                new TabColumnMeta { Column = 3, Duration = TabDuration.Eighth },
+                .. Enumerable.Range(4, 12).Select(c => new TabColumnMeta { Column = c, Duration = TabDuration.Sixteenth, TupletGroup = 3 })
+            ]
+        };
+
+        // Bar 1: grace slide (13/15), long 7-fret slide (13\6), hammer-on (11-H-13), and 8th-note triplet (cols 12,13,14)
+        var slideBar = new TabBar
+        {
+            ColumnCount = 16,
+            Notes =
+            [
+                new TabNote { Column = 0, StringIndex = 2, Fret = "15", GraceFret = "13", GraceLink = TabLinkKind.Slide },
+                new TabNote { Column = 4, StringIndex = 2, Fret = "13", LinkToNext = TabLinkKind.Slide },
+                new TabNote { Column = 8, StringIndex = 2, Fret = "6" },
+                new TabNote { Column = 10, StringIndex = 2, Fret = "11", LinkToNext = TabLinkKind.HammerOn },
+                new TabNote { Column = 12, StringIndex = 2, Fret = "13" },
+                new TabNote { Column = 13, StringIndex = 2, Fret = "11" },
+                new TabNote { Column = 14, StringIndex = 2, Fret = "13" }
+            ],
+            ColumnMetas =
+            [
+                new TabColumnMeta { Column = 0, Duration = TabDuration.Quarter },
+                new TabColumnMeta { Column = 4, Duration = TabDuration.Quarter },
+                new TabColumnMeta { Column = 8, Duration = TabDuration.Eighth },
+                new TabColumnMeta { Column = 10, Duration = TabDuration.Eighth },
+                new TabColumnMeta { Column = 12, Duration = TabDuration.Eighth, TupletGroup = 3 },
+                new TabColumnMeta { Column = 13, Duration = TabDuration.Eighth, TupletGroup = 3 },
+                new TabColumnMeta { Column = 14, Duration = TabDuration.Eighth, TupletGroup = 3 }
+            ]
+        };
+
+        var section = new TabSection
+        {
+            Title = "三连音与滑音验证",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 16,
+            Bars = [tripletBar, slideBar]
+        };
+
+        var steps = TabPainter.BuildPlaybackSteps(section, std, capo: 0);
+
+        // Bar 0: exact 16 events (ZERO fake trailing rests inserted between triplet notes!) and total = 16.0 columns
+        var bar0Steps = steps.Where(s => s.BarIndex == 0).ToList();
+        Assert.Equal(16, bar0Steps.Count);
+        Assert.Equal(16.0, bar0Steps.Sum(s => s.StepColumns), precision: 3);
+        Assert.Equal(3.0, bar0Steps[0].StepColumns, precision: 3); // dotted 8th
+        Assert.Equal(1.0, bar0Steps[1].StepColumns, precision: 3); // 16th
+        Assert.True(bar0Steps[2].IsRest);
+        Assert.Equal(2.0, bar0Steps[2].StepColumns, precision: 3); // 8th rest
+        Assert.Equal(2.0, bar0Steps[3].StepColumns, precision: 3); // 8th /13
+        Assert.All(bar0Steps.Skip(4), s =>
+        {
+            Assert.False(s.IsRest);
+            Assert.Equal(2.0 / 3.0, s.StepColumns, precision: 3); // exact 16th-note triplets
+        });
+
+        // Bar 1: exact slide/grace/legato metadata & even 8th-note triplets (4/3 col each = 4 cols total)
+        var bar1Steps = steps.Where(s => s.BarIndex == 1).ToList();
+        Assert.Equal(16.0, bar1Steps.Sum(s => s.StepColumns), precision: 3);
+        var graceNote = Assert.Single(bar1Steps[0].DetailedNotes!);
+        Assert.Equal(graceNote.Midi - 2, graceNote.GraceFromMidi); // 13/15 = -2 semitones grace
+        Assert.Equal(TabLinkKind.Slide, graceNote.GraceLink);
+
+        var longSlideNote = Assert.Single(bar1Steps[1].DetailedNotes!);
+        Assert.Equal(longSlideNote.Midi - 7, longSlideNote.SlideTargetMidi); // 13\6 = -7 semitones
+        var slideArrival = Assert.Single(bar1Steps[2].DetailedNotes!);
+        Assert.True(slideArrival.IsSlideArrival);
+
+        var hammerArrival = Assert.Single(bar1Steps[4].DetailedNotes!);
+        Assert.True(hammerArrival.IsLegatoArrival);
+        Assert.All(bar1Steps.Skip(4), s => Assert.Equal(4.0 / 3.0, s.StepColumns, precision: 3));
+
+        // Full-section continuous stereo render at 75 BPM: 2 bars = 6400 ms exact, triplets = 133 ms each!
+        var rendered = GuitarAudioService.SynthesizeTabSectionPlayback(section, steps, bpm: 75, masterVolume: 0.8, GuitarToneKind.ElectricClean);
+        Assert.True(rendered.WavBytes.Length > 44100 * 4);
+        Assert.InRange(rendered.TotalDurationMs, 6390, 6410);
+        Assert.Equal(steps.Count, rendered.PlayheadTimeline.Count);
+        Assert.InRange(rendered.PlayheadTimeline[4].DurationMs, 130, 136); // true 16th-note triplet @ 75 BPM = 133ms!
+
+        // Verify wide ±12-semitone MIDI RPN pitch bend actually bends audio pitch by > 4 semitones on a 7-fret downward slide
+        if (Xianpu.Desktop.Services.SoundFontGuitarEngine.IsAvailableForTone(GuitarToneKind.ElectricClean))
+        {
+            var slideEv = new Xianpu.Desktop.Services.SoundFontNoteEvent(
+                Midi: 68, // G#4 (3rd string 13th fret)
+                OffsetMs: 0,
+                DurationMs: 700,
+                Velocity: 108,
+                StringChannel: 2,
+                SlideEndSemitones: -7.0,
+                SlideOutMs: 300);
+            Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.TryRenderEventsStereo([slideEv], GuitarToneKind.ElectricClean, 800, out var slL, out _));
+
+            var earlySlice = slL.Skip(4410).Take(4096).Select(v => (float)v).ToArray();     // ~100..193ms (before slide, ~415 Hz G#4)
+            var lateSlice = slL.Skip(27500).Take(4096).Select(v => (float)v).ToArray();     // ~623..716ms (at bottom of -7 slide, ~277 Hz C#4)
+            var earlyPitch = Xianpu.Desktop.Services.PitchDetector.Detect(earlySlice, Xianpu.Desktop.Services.SoundFontGuitarEngine.SampleRate);
+            var latePitch = Xianpu.Desktop.Services.PitchDetector.Detect(lateSlice, Xianpu.Desktop.Services.SoundFontGuitarEngine.SampleRate);
+            Assert.NotNull(earlyPitch);
+            Assert.NotNull(latePitch);
+            var semitoneDrop = 12.0 * Math.Log2(earlyPitch!.FrequencyHz / latePitch!.FrequencyHz);
+            Assert.True(semitoneDrop >= 4.5, $"Expected wide RPN slide pitch drop >= 4.5 semitones, got {semitoneDrop:F2} (early={earlyPitch.FrequencyHz:F1}Hz, late={latePitch.FrequencyHz:F1}Hz)");
+
+            // Verify fretted guitar vibrato stays strictly upward (>= 0 semitones, never flat below fret!)
+            for (var step = 0; step <= 40; step++)
+            {
+                var u = step / 40.0;
+                var t = step * 0.025;
+                Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.ComputeBendSemitonesForTest(TabNoteTechnique.Vibrato, u, t) >= -1e-6);
+                Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.ComputeBendSemitonesForTest(TabNoteTechnique.WideVibrato, u, t) >= -1e-6);
+            }
+
+            // Verify CC11 fast-release cleanly mutes short solo notes so fast triplets never smear into overdrive distortion
+            var shortFast = new Xianpu.Desktop.Services.SoundFontNoteEvent(Midi: 68, OffsetMs: 0, DurationMs: 130, Velocity: 104, FastReleaseMs: 24);
+            Assert.True(Xianpu.Desktop.Services.SoundFontGuitarEngine.TryRenderEventsStereo([shortFast], GuitarToneKind.ElectricClean, 400, out var frL, out _));
+            var peakDuring = frL.Skip(1500).Take(3000).Max(Math.Abs);
+            var peakAfter = frL.Skip((int)(44100 * 0.21)).Take(3000).Max(Math.Abs); // 80ms after note end (56ms after CC11 fade)
+            Assert.True(peakDuring > 0.08, $"Expected clear note body during 130ms pluck, got {peakDuring:F3}");
+            Assert.True(peakAfter < peakDuring * 0.25, $"Expected fast-release damping < 25% of peak, got after={peakAfter:F3} vs during={peakDuring:F3}");
+        }
+    }
+
+    [Fact]
+    public void LibraryCategories_ProtectDefaultsAndCleanUncategorized_AndScoreShareCodecRoundTripsTokenAndPng()
+    {
+        // 1. Default 3 categories are protected; stray "未分类" and empty strings are cleaned
+        Assert.True(LibraryData.IsDefaultCategory("弹唱"));
+        Assert.True(LibraryData.IsDefaultCategory("指弹"));
+        Assert.True(LibraryData.IsDefaultCategory("电吉他solo"));
+        Assert.False(LibraryData.IsDefaultCategory("自己玩"));
+        Assert.False(LibraryData.IsDefaultCategory("民谣"));
+
+        var cats = new List<string> { "", "未分类", "自己玩", "民谣" };
+        LibraryData.EnsureDefaultCategories(cats);
+        Assert.DoesNotContain("未分类", cats);
+        Assert.DoesNotContain("", cats);
+        Assert.Equal("弹唱", cats[0]);
+        Assert.Equal("指弹", cats[1]);
+        Assert.Equal("电吉他solo", cats[2]);
+        Assert.Contains("自己玩", cats);
+
+        // 2. ScoreShareCodec compact token round-trip (including wrapped WeChat-style message text)
+        var song = new SongModel
+        {
+            Title = "还是会寂寞",
+            Artist = "陈绮贞",
+            OriginalKey = "F#",
+            SelectedKey = "F#",
+            Bpm = 75,
+            Category = "电吉他solo",
+            Lines = [new LyricLine { Text = "同样是一个人", Chords = [new ChordPlacement { Position = 0, Name = "F#" }] }],
+            TabSections =
+            [
+                new TabSection
+                {
+                    Title = "Solo",
+                    TimeSignature = "4/4",
+                    ColumnsPerBar = 16,
+                    Bars =
+                    [
+                        new TabBar
+                        {
+                            ColumnCount = 16,
+                            Notes =
+                            [
+                                new TabNote { Column = 0, StringIndex = 2, Fret = "15", GraceFret = "13", GraceLink = TabLinkKind.Slide },
+                                new TabNote { Column = 4, StringIndex = 2, Fret = "13", Technique = TabNoteTechnique.BendFullVibrato }
+                            ],
+                            ColumnMetas =
+                            [
+                                new TabColumnMeta { Column = 0, Duration = TabDuration.Eighth },
+                                new TabColumnMeta { Column = 4, Duration = TabDuration.Quarter }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var message = Xianpu.Desktop.Services.ScoreShareCodec.FormatShareMessage(song);
+        Assert.Contains("【弦笺曲谱】", message);
+        Assert.Contains("XIANPU://v1/", message);
+
+        // Simulate chat app inserting a line break inside the token
+        var wrappedMessage = message.Insert(message.Length - 20, "\r\n");
+        Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryDecodeSongFromText(wrappedMessage, out var decoded, out var err), err);
+        Assert.NotNull(decoded);
+        Assert.Equal("还是会寂寞", decoded!.Title);
+        Assert.Equal("陈绮贞", decoded.Artist);
+        Assert.Equal("F#", decoded.SelectedKey);
+        Assert.Equal(75, decoded.Bpm);
+        Assert.Single(decoded.Lines);
+        Assert.Equal("F#", decoded.Lines[0].Chords[0].Name);
+        Assert.Single(decoded.TabSections);
+        Assert.Equal("13", decoded.TabSections[0].Bars[0].Notes[0].GraceFret);
+        Assert.Equal(TabNoteTechnique.BendFullVibrato, decoded.TabSections[0].Bars[0].Notes[1].Technique);
+
+        // Garbage text fails gracefully
+        Assert.False(Xianpu.Desktop.Services.ScoreShareCodec.TryDecodeSongFromText("随便聊两句", out _, out _));
+
+        // 3. Invisible PNG tEXt metadata chunk embed & extract (valid 1x1 PNG)
+        byte[] minimalPng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+            0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54,
+            0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00,
+            0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            0xAE, 0x42, 0x60, 0x82
+        ];
+
+        Assert.False(Xianpu.Desktop.Services.ScoreShareCodec.TryExtractSongFromPngBytes(minimalPng, out _));
+        var embeddedPng = Xianpu.Desktop.Services.ScoreShareCodec.EmbedSongIntoPngBytes(minimalPng, song);
+        Assert.True(embeddedPng.Length > minimalPng.Length);
+        Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryExtractSongFromPngBytes(embeddedPng, out var fromPng));
+        Assert.NotNull(fromPng);
+        Assert.Equal("还是会寂寞", fromPng!.Title);
+        Assert.Single(fromPng.TabSections);
+        Assert.Equal("15", fromPng.TabSections[0].Bars[0].Notes[0].Fret);
     }
 
     [Fact]
@@ -2728,5 +3069,173 @@ public sealed class CoreLogicTests
         // Idempotent & case-insensitive check
         LibraryData.EnsureDefaultCategories(existing);
         Assert.Equal(["弹唱", "指弹", "电吉他solo", "自己玩", "民谣"], existing);
+    }
+
+    [Fact]
+    public void AiScoreImporter_DenseBars_Preserves24And32ColumnsAndThirtySecondDurations()
+    {
+        var bar1Notes = new List<string>();
+        var bar1Metas = new List<string> { """{ "col": 0, "dur": "2", "rest": true }""" };
+        for (var i = 0; i < 6; i++)
+        {
+            var col = 16 + i;
+            bar1Notes.Add($"[{col}, 3, \"{11 + (i % 3)}\"]");
+            bar1Metas.Add($"{{ \"col\": {col}, \"dur\": \"16\", \"tuplet\": 6 }}");
+        }
+        for (var i = 0; i < 8; i++)
+        {
+            var col = 24 + i;
+            bar1Notes.Add($"[{col}, 2, \"{11 + (i % 4)}\"]");
+            bar1Metas.Add($"{{ \"col\": {col}, \"dur\": \"32\" }}");
+        }
+
+        var bar2Notes = Enumerable.Range(0, 24).Select(c => $"[{c}, 1, \"{12 + (c % 5)}\"]");
+        var bar2Metas = Enumerable.Range(0, 24).Select(c => $"{{ \"col\": {c}, \"dur\": \"16\", \"tuplet\": 6 }}");
+
+        var bar3Notes = Enumerable.Range(0, 24).Select(c => $"[{c}, 2, \"{10 + (c % 4)}\"]");
+
+        var json = $$"""
+        {
+          "mode": "electric_tab",
+          "title": "慢冷",
+          "artist": "李荣浩",
+          "originalKey": "B",
+          "bpm": 92,
+          "sections": [
+            {
+              "kind": "interlude",
+              "title": "Solo",
+              "time": "4/4",
+              "cols": 8,
+              "bars": [
+                {
+                  "cols": 32,
+                  "notes": [{{string.Join(",", bar1Notes)}}],
+                  "metas": [{{string.Join(",", bar1Metas)}}]
+                },
+                {
+                  "cols": 24,
+                  "notes": [{{string.Join(",", bar2Notes)}}],
+                  "metas": [{{string.Join(",", bar2Metas)}}]
+                },
+                {
+                  "notes": [{{string.Join(",", bar3Notes)}}]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var result = AiScoreImporter.Parse(json);
+        LibraryStore.NormalizeSong(result.Song);
+
+        var sec = Assert.Single(result.Song.TabSections);
+        Assert.Equal(3, sec.Bars.Count);
+
+        // Bar 1: 32-column bar with half rest + 6 sextuplets + 8 thirty-second notes
+        var b1 = sec.Bars[0];
+        Assert.Equal(32, b1.ColumnCount);
+        Assert.Equal(14, b1.Notes.Count);
+        Assert.Equal(14, b1.Notes.Select(n => n.Column).Distinct().Count());
+        Assert.Equal(TabDuration.ThirtySecond, b1.ColumnMetas.First(m => m.Column == 24).Duration);
+        Assert.Equal(6, b1.ColumnMetas.First(m => m.Column == 16).TupletGroup);
+
+        // Bar 2: 24-column bar with 24 continuous sextuplets, zero stacking
+        var b2 = sec.Bars[1];
+        Assert.Equal(24, b2.ColumnCount);
+        Assert.Equal(24, b2.Notes.Count);
+        Assert.Equal(24, b2.Notes.Select(n => n.Column).Distinct().Count());
+        Assert.All(b2.ColumnMetas, m => Assert.Equal(6, m.TupletGroup));
+
+        // Bar 3: omitted per-bar cols auto-expands from section default 8 to 24 instead of clamping notes
+        var b3 = sec.Bars[2];
+        Assert.Equal(24, b3.ColumnCount);
+        Assert.Equal(24, b3.Notes.Select(n => n.Column).Distinct().Count());
+    }
+
+    [Fact]
+    public void TabPainter_SextupletsThirtySecondNotesAndGraceLinks_PlaybackAndLayoutRemainAccurate()
+    {
+        var bar1 = new TabBar { ColumnCount = 32 };
+        bar1.ColumnMetas.Add(new TabColumnMeta { Column = 0, Duration = TabDuration.Half, IsRest = true });
+        for (var i = 0; i < 6; i++)
+        {
+            var col = 16 + i;
+            bar1.Notes.Add(new TabNote { Column = col, StringIndex = 2, Fret = (11 + (i % 3)).ToString() });
+            bar1.ColumnMetas.Add(new TabColumnMeta { Column = col, Duration = TabDuration.Sixteenth, TupletGroup = 6 });
+        }
+        for (var i = 0; i < 8; i++)
+        {
+            var col = 24 + i;
+            bar1.Notes.Add(new TabNote { Column = col, StringIndex = 1, Fret = (11 + (i % 4)).ToString() });
+            bar1.ColumnMetas.Add(new TabColumnMeta { Column = col, Duration = TabDuration.ThirtySecond });
+        }
+
+        var bar2 = new TabBar { ColumnCount = 24 };
+        for (var c = 0; c < 24; c++)
+        {
+            bar2.Notes.Add(new TabNote
+            {
+                Column = c,
+                StringIndex = c < 12 ? 1 : 0,
+                Fret = (12 + (c % 5)).ToString(),
+                LinkToNext = c == 5 ? TabLinkKind.Slide : TabLinkKind.None,
+                GraceFret = c == 6 ? "15" : "",
+                GraceLink = c == 6 ? TabLinkKind.Slide : TabLinkKind.None
+            });
+            bar2.ColumnMetas.Add(new TabColumnMeta { Column = c, Duration = TabDuration.Sixteenth, TupletGroup = 6 });
+        }
+
+        var section = new TabSection
+        {
+            Title = "Solo",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 16,
+            ShowRhythmStems = true,
+            Bars = [bar1, bar2]
+        };
+
+        // 1. Playback timing sums to exact bar column counts (4.0 quarter beats each)
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+        var bar1Steps = steps.Where(s => s.BarIndex == 0).ToList();
+        var bar2Steps = steps.Where(s => s.BarIndex == 1).ToList();
+        Assert.Equal(15, bar1Steps.Count);
+        Assert.True(bar1Steps[0].IsRest);
+        Assert.InRange(bar1Steps[0].StepColumns, 15.99, 16.01);
+        Assert.InRange(bar1Steps[1].StepColumns, 1.32, 1.34); // 16th sextuplet = 1/6 beat = 4/3 of a 32nd col
+        Assert.InRange(bar1Steps[7].StepColumns, 0.99, 1.01); // 32nd note = 1/8 beat = 1.0 of a 32nd col
+        Assert.InRange(bar1Steps.Sum(s => s.StepColumns), 31.95, 32.05);
+
+        Assert.Equal(24, bar2Steps.Count);
+        Assert.All(bar2Steps, s => Assert.InRange(s.StepColumns, 0.99, 1.01));
+        Assert.InRange(bar2Steps.Sum(s => s.StepColumns), 23.95, 24.05);
+
+        // 2. Auto duration inference distinguishes 32nd grid (32 cols) from 16th-sextuplet grid (24 cols)
+        var auto32Bar = new TabBar
+        {
+            ColumnCount = 32,
+            Notes = Enumerable.Range(0, 32).Select(c => new TabNote { Column = c, StringIndex = 0, Fret = "12" }).ToList()
+        };
+        var auto24Bar = new TabBar
+        {
+            ColumnCount = 24,
+            Notes = Enumerable.Range(0, 24).Select(c => new TabNote { Column = c, StringIndex = 0, Fret = "12" }).ToList()
+        };
+        Assert.Equal(TabDuration.ThirtySecond, TabPainter.ResolveBarDurations(auto32Bar, "4/4")[0]);
+        Assert.Equal(TabDuration.Sixteenth, TabPainter.ResolveBarDurations(auto24Bar, "4/4")[0]);
+
+        // 3. Adaptive layout keeps every dense bar within availableWidth and monotonic column centers
+        var rows = TabPainter.ComputeSectionRows(820, section);
+        Assert.NotEmpty(rows);
+        foreach (var row in rows)
+        {
+            Assert.True(row.ContentWidth <= 820.5);
+            foreach (var bl in row.Bars)
+            {
+                for (var c = 1; c < bl.ColumnLayout.ColumnCount; c++)
+                    Assert.True(bl.ColumnLayout.GetCenter(c) > bl.ColumnLayout.GetCenter(c - 1));
+            }
+        }
     }
 }

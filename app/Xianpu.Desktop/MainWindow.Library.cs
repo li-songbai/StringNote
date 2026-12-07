@@ -120,10 +120,11 @@ public partial class MainWindow
                 RefreshLibraryList();
             }));
 
-        // 3. All categories (default 3 + user custom categories)
+        // 3. All categories (default 3 protected + user custom categories deletable/renamable)
         foreach (var cat in _library.Categories)
         {
             var capturedCat = cat;
+            var isProtected = LibraryData.IsDefaultCategory(capturedCat);
             var count = _library.Songs.Count(s => string.Equals((s.Category ?? "").Trim(), capturedCat, StringComparison.OrdinalIgnoreCase));
             var selected = !_favoritesOnly && string.Equals(activeCat, capturedCat, StringComparison.OrdinalIgnoreCase);
 
@@ -134,14 +135,19 @@ public partial class MainWindow
                 isFavoriteChip: false,
                 dropCategory: capturedCat,
                 isFavoriteDrop: false,
-                toolTip: $"点击筛选「{capturedCat}」；也可把下方曲谱拖到这里归入该分类",
+                toolTip: isProtected
+                    ? $"点击筛选「{capturedCat}」；也可把下方曲谱拖到这里归入该分类（默认分类不可删除）"
+                    : $"点击筛选「{capturedCat}」；拖入曲谱可归类，点 × 或右键可重命名/删除",
                 onClick: () =>
                 {
                     _favoritesOnly = false;
                     _vm.SelectedCategoryFilter = selected ? AllCategoriesLabel : capturedCat;
                     RefreshCategoryOptions();
                     RefreshLibraryList();
-                }));
+                },
+                canManage: !isProtected && !_vm.IsPracticeMode,
+                onDelete: () => DeleteCustomCategory(capturedCat),
+                onRename: () => RenameCustomCategory(capturedCat)));
         }
 
         // 4. "未分类" chip (only shown when there are uncategorized songs)
@@ -217,7 +223,10 @@ public partial class MainWindow
         string? dropCategory,
         bool isFavoriteDrop,
         string toolTip,
-        Action onClick)
+        Action onClick,
+        bool canManage = false,
+        Action? onDelete = null,
+        Action? onRename = null)
     {
         var normalBg = isSelected
             ? (isFavoriteChip ? ChipFavActiveBg : ChipActiveBg)
@@ -254,6 +263,52 @@ public partial class MainWindow
             });
         }
 
+        Border? deleteBadge = null;
+        TextBlock? deleteText = null;
+        if (canManage && onDelete is not null)
+        {
+            deleteText = new TextBlock
+            {
+                Text = "×",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ChipCountMutedFg,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, -1, 0, 0)
+            };
+            deleteBadge = new Border
+            {
+                Width = 14,
+                Height = 14,
+                CornerRadius = new CornerRadius(7),
+                Background = Brushes.Transparent,
+                Margin = new Thickness(3, 0, -3, 0),
+                Cursor = Cursors.Hand,
+                Opacity = 0.60,
+                ToolTip = $"删除自定义分类「{label}」",
+                Child = deleteText
+            };
+            deleteBadge.MouseEnter += (_, _) =>
+            {
+                deleteBadge.Opacity = 1.0;
+                deleteBadge.Background = new SolidColorBrush(Color.FromRgb(254, 226, 226));
+                deleteText.Foreground = AppDialogs.DangerBrush;
+            };
+            deleteBadge.MouseLeave += (_, _) =>
+            {
+                deleteBadge.Opacity = 0.60;
+                deleteBadge.Background = Brushes.Transparent;
+                deleteText.Foreground = ChipCountMutedFg;
+            };
+            deleteBadge.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                onDelete();
+            };
+            row.Children.Add(deleteBadge);
+        }
+
         var chip = new Border
         {
             Background = normalBg,
@@ -268,18 +323,40 @@ public partial class MainWindow
             Child = row
         };
 
+        if (canManage && (onRename is not null || onDelete is not null))
+        {
+            var ctxMenu = new ContextMenu();
+            if (onRename is not null)
+            {
+                var renameItem = new MenuItem { Header = "重命名分类…" };
+                renameItem.Click += (_, _) => onRename();
+                ctxMenu.Items.Add(renameItem);
+            }
+            if (onDelete is not null)
+            {
+                var delItem = new MenuItem { Header = $"删除分类「{label}」", Foreground = AppDialogs.DangerBrush };
+                delItem.Click += (_, _) => onDelete();
+                ctxMenu.Items.Add(delItem);
+            }
+            chip.ContextMenu = ctxMenu;
+        }
+
         void RestoreVisual()
         {
             chip.Background = normalBg;
             chip.BorderBrush = normalBorder;
             chip.BorderThickness = new Thickness(1);
             labelText.Foreground = normalFg;
+            if (deleteBadge is not null)
+                deleteBadge.Opacity = 0.60;
         }
 
         chip.MouseEnter += (_, _) =>
         {
             if (!isSelected)
                 chip.BorderBrush = isFavoriteChip ? ChipFavActiveBorder : ChipActiveBorder;
+            if (deleteBadge is not null)
+                deleteBadge.Opacity = 0.92;
         };
         chip.MouseLeave += (_, _) => RestoreVisual();
         chip.MouseLeftButtonUp += (_, e) =>
@@ -460,6 +537,15 @@ public partial class MainWindow
             iconBrush: targetSong.Favorite ? ChipFavActiveBorder : null);
         favItem.Click += ToggleSelectedFavorite_Click;
         menu.Items.Add(favItem);
+
+        var shareTokenItem = CreateSongContextMenuItem("复制弦笺口令分享", Wpf.Ui.Controls.SymbolRegular.Share24);
+        shareTokenItem.Click += (_, _) =>
+        {
+            if (ReferenceEquals(targetSong, _selectedSong))
+                CommitFields();
+            CopyShareTokenForSong(targetSong);
+        };
+        menu.Items.Add(shareTokenItem);
 
         var dupItem = CreateSongContextMenuItem("复制副本", Wpf.Ui.Controls.SymbolRegular.Copy24);
         dupItem.Click += DuplicateSong_Click;
@@ -813,6 +899,103 @@ public partial class MainWindow
         SaveLibraryQuietly();
         RefreshCategoryOptions();
         SetStatus($"已添加分类「{trimmed}」，把任意曲谱拖到该标签上或右键「移动到分类…」即可归入。");
+    }
+
+    private void DeleteCustomCategory(string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || LibraryData.IsDefaultCategory(category))
+            return;
+
+        var affected = _library.Songs
+            .Where(s => string.Equals((s.Category ?? "").Trim(), category, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (affected.Count > 0)
+        {
+            var confirmed = AppDialogs.Confirm(
+                this,
+                "删除自定义分类",
+                $"分类「{category}」下当前有 {affected.Count} 首曲谱。\n\n删除分类不会删除曲谱，这些曲谱将自动移入「{LibraryData.CategoryVocal}」分类，确定删除吗？",
+                "删除分类",
+                isDanger: true);
+            if (!confirmed)
+                return;
+
+            foreach (var song in affected)
+            {
+                song.Category = LibraryData.CategoryVocal;
+                song.UpdatedAt = DateTime.Now;
+            }
+        }
+
+        for (var i = _library.Categories.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_library.Categories[i]?.Trim(), category, StringComparison.OrdinalIgnoreCase))
+                _library.Categories.RemoveAt(i);
+        }
+
+        if (string.Equals(_vm.SelectedCategoryFilter, category, StringComparison.OrdinalIgnoreCase))
+            _vm.SelectedCategoryFilter = AllCategoriesLabel;
+
+        SaveLibraryQuietly();
+        RefreshCategoryOptions();
+        RefreshLibraryList();
+        SetStatus(affected.Count > 0
+            ? $"已删除分类「{category}」，原分类下的 {affected.Count} 首曲谱已移入「{LibraryData.CategoryVocal}」。"
+            : $"已删除分类「{category}」。");
+    }
+
+    private void RenameCustomCategory(string oldCategory)
+    {
+        if (string.IsNullOrWhiteSpace(oldCategory) || LibraryData.IsDefaultCategory(oldCategory))
+            return;
+
+        var input = PromptSingleLine("重命名分类", $"请输入分类「{oldCategory}」的新名称：", oldCategory);
+        if (string.IsNullOrWhiteSpace(input))
+            return;
+
+        var newName = input.Trim();
+        if (string.Equals(newName, oldCategory, StringComparison.Ordinal))
+            return;
+
+        if (string.Equals(newName, UncategorizedLabel, StringComparison.Ordinal) ||
+            string.Equals(newName, AllCategoriesLabel, StringComparison.Ordinal))
+        {
+            AppDialogs.ShowInfo(this, "无法使用该名称", $"「{newName}」为系统保留名称，请换一个分类名称。");
+            return;
+        }
+
+        if (_library.Categories.Any(c => string.Equals(c?.Trim(), newName, StringComparison.OrdinalIgnoreCase)))
+        {
+            AppDialogs.ShowInfo(this, "分类已存在", $"分类「{newName}」已存在，请换一个名称。");
+            return;
+        }
+
+        for (var i = 0; i < _library.Categories.Count; i++)
+        {
+            if (string.Equals(_library.Categories[i]?.Trim(), oldCategory, StringComparison.OrdinalIgnoreCase))
+            {
+                _library.Categories[i] = newName;
+                break;
+            }
+        }
+
+        foreach (var song in _library.Songs)
+        {
+            if (string.Equals((song.Category ?? "").Trim(), oldCategory, StringComparison.OrdinalIgnoreCase))
+            {
+                song.Category = newName;
+                song.UpdatedAt = DateTime.Now;
+            }
+        }
+
+        if (string.Equals(_vm.SelectedCategoryFilter, oldCategory, StringComparison.OrdinalIgnoreCase))
+            _vm.SelectedCategoryFilter = newName;
+
+        SaveLibraryQuietly();
+        RefreshCategoryOptions();
+        RefreshLibraryList();
+        SetStatus($"已将分类「{oldCategory}」重命名为「{newName}」。");
     }
 
     private void ToggleSelectedFavorite_Click(object sender, RoutedEventArgs e)

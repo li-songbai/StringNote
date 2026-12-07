@@ -18,8 +18,28 @@ public sealed class LibraryData
         CategoryElectricSolo
     ];
 
+    public static bool IsDefaultCategory(string? name)
+    {
+        var trimmed = name?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return false;
+        foreach (var def in DefaultCategories)
+        {
+            if (string.Equals(trimmed, def, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     public static void EnsureDefaultCategories(IList<string> categories)
     {
+        // Clean stray blank or "未分类" entries that should never persist as standalone categories
+        for (var i = categories.Count - 1; i >= 0; i--)
+        {
+            var cur = categories[i]?.Trim();
+            if (string.IsNullOrWhiteSpace(cur) || string.Equals(cur, "未分类", StringComparison.Ordinal))
+                categories.RemoveAt(i);
+        }
+
         var insertIndex = 0;
         foreach (var def in DefaultCategories)
         {
@@ -256,7 +276,8 @@ public enum TabDuration
     Half = 2,
     Quarter = 4,
     Eighth = 8,
-    Sixteenth = 16
+    Sixteenth = 16,
+    ThirtySecond = 32
 }
 
 public enum TabStrumKind
@@ -301,6 +322,8 @@ public enum TabNoteTechnique
 
 public sealed class TabSection
 {
+    public const int MaxColumnsPerBar = 48;
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public TabSectionKind Kind { get; set; } = TabSectionKind.Intro;
     public string Title { get; set; } = "前奏";
@@ -377,7 +400,7 @@ public sealed class TabColumnMeta
     public bool PalmMute { get; set; }
     public bool LetRing { get; set; }
     public bool Accent { get; set; }
-    public int TupletGroup { get; set; } // e.g. 3 for triplet
+    public int TupletGroup { get; set; } // e.g. 3 for triplet, 6 for sextuplet (2..7)
 
     public TabColumnMeta Clone() => new()
     {

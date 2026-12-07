@@ -12,6 +12,17 @@ public enum GuitarToneKind
     ClassicalNylon = 3
 }
 
+public readonly record struct TabScheduledPlayhead(
+    int BarIndex,
+    int Column,
+    int OffsetMs,
+    int DurationMs);
+
+public sealed record TabRenderedPlayback(
+    byte[] WavBytes,
+    IReadOnlyList<TabScheduledPlayhead> PlayheadTimeline,
+    int TotalDurationMs);
+
 /// <summary>
 /// Zero-dependency guitar plucked-string synthesizer using Karplus-Strong physical modeling
 /// (supporting steel acoustic, classical nylon, electric clean, light overdrive lead, and expressive pitch bend/vibrato)
@@ -314,6 +325,348 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
+    public void PlayPreRenderedWav(byte[]? wav)
+    {
+        if (_disposed || IsMuted || wav is null || wav.Length <= 44) return;
+        PlayWavBytes(wav);
+    }
+
+    private sealed class PendingTabAudioNote
+    {
+        public int Midi;
+        public int StringIndex;
+        public int OffsetMs;
+        public int DurationMs;
+        public int Velocity;
+        public TabNoteTechnique Technique;
+        public double SlideStartSemitones;
+        public int SlideInMs;
+        public double SlideEndSemitones;
+        public int SlideOutMs;
+        public int VibratoDelayMs;
+        public int FastReleaseMs;
+        public bool IsTiedToNext;
+        public bool IsLeadSingleNote;
+    }
+
+    /// <summary>
+    /// Pre-renders a complete TAB section (or A-B loop slice) into a single jitter-free stereo WAV buffer
+    /// plus an exact millisecond playhead timeline. Preserves exact triplet rhythms, same-string monophonic
+    /// articulation, multi-string sustain, grace slides, note-to-note slides, hammer-on/pull-off legato,
+    /// bends, vibrato, and continuous amplifier/reverb tails with zero per-step cutoffs.
+    /// </summary>
+    public static TabRenderedPlayback SynthesizeTabSectionPlayback(
+        TabSection section,
+        IReadOnlyList<TabPlaybackStep> steps,
+        double bpm,
+        double masterVolume = 0.78,
+        GuitarToneKind tone = GuitarToneKind.Acoustic)
+    {
+        if (section is null || steps is null || steps.Count == 0)
+            return new TabRenderedPlayback([], [], 0);
+
+        var quarterBeatsPerBar = 4.0;
+        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
+            int.TryParse(topS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) &&
+            int.TryParse(botS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var den) &&
+            num > 0 && den > 0)
+        {
+            quarterBeatsPerBar = num * (4.0 / den);
+        }
+
+        var clampedBpm = Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
+        var msPerBar = (60000.0 / clampedBpm) * quarterBeatsPerBar;
+        var isElectric = tone is GuitarToneKind.ElectricClean or GuitarToneKind.ElectricOverdrive;
+
+        var timeline = new List<TabScheduledPlayhead>(steps.Count);
+        var pending = new List<PendingTabAudioNote>(steps.Count * 2);
+        var slapOffsetsMs = new List<int>();
+        var activeOnString = new PendingTabAudioNote?[6];
+
+        var cursorMs = 0.0;
+        for (var sIdx = 0; sIdx < steps.Count; sIdx++)
+        {
+            var step = steps[sIdx];
+            var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
+                ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
+                : Math.Max(1, section.ColumnsPerBar);
+            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 6000.0);
+            var stepStartMs = (int)Math.Round(cursorMs);
+            var stepDurMs = Math.Max(28, (int)Math.Round(stepMsD));
+
+            timeline.Add(new TabScheduledPlayhead(step.BarIndex, step.Column, stepStartMs, stepDurMs));
+
+            if (step.IsRest)
+            {
+                // Damp ringing strings cleanly at rest onset with smooth fast-release (zero buzz/bleed)
+                for (var st = 0; st < 6; st++)
+                {
+                    if (activeOnString[st] is { } prev && prev.OffsetMs + prev.DurationMs > stepStartMs)
+                    {
+                        prev.DurationMs = Math.Max(36, stepStartMs - prev.OffsetMs);
+                        prev.FastReleaseMs = 26;
+                    }
+                    activeOnString[st] = null;
+                }
+                cursorMs += stepMsD;
+                continue;
+            }
+
+            if (step.IsSlap)
+            {
+                slapOffsetsMs.Add(stepStartMs);
+                for (var st = 0; st < 6; st++)
+                {
+                    if (activeOnString[st] is { } prev && prev.OffsetMs + prev.DurationMs > stepStartMs)
+                    {
+                        prev.DurationMs = Math.Max(32, stepStartMs - prev.OffsetMs);
+                        prev.FastReleaseMs = 18;
+                    }
+                    activeOnString[st] = null;
+                }
+            }
+
+            // Extend any string currently sustaining via a Tie across this step
+            var notesToPlay = step.DetailedNotes is { Count: > 0 }
+                ? step.DetailedNotes
+                : step.MidiNotes.Select((m, idx) => new TabPlaybackNote(
+                    m,
+                    Math.Clamp(5 - idx, 0, 5),
+                    idx == step.MidiNotes.Count - 1 ? step.LeadTechnique : TabNoteTechnique.None)).ToList();
+
+            var struckStringsThisStep = new HashSet<int>();
+            foreach (var dn in notesToPlay)
+                struckStringsThisStep.Add(Math.Clamp(dn.StringIndex, 0, 5));
+
+            for (var st = 0; st < 6; st++)
+            {
+                if (!struckStringsThisStep.Contains(st) && activeOnString[st] is { IsTiedToNext: true } tiedPrev)
+                {
+                    var extendedEnd = stepStartMs + stepDurMs + (isElectric ? 180 : 120);
+                    tiedPrev.DurationMs = Math.Max(tiedPrev.DurationMs, extendedEnd - tiedPrev.OffsetMs);
+                    // Bloom vibrato right when the tied continuation step begins (keeping the initial attack dead steady)
+                    if (step.LeadTechnique is TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato &&
+                        tiedPrev.Technique == TabNoteTechnique.None)
+                    {
+                        tiedPrev.Technique = step.LeadTechnique;
+                        tiedPrev.VibratoDelayMs = Math.Max(0, stepStartMs - tiedPrev.OffsetMs);
+                    }
+                }
+            }
+
+            var staggerMs = step.IsStrum ? 14 : (notesToPlay.Count > 1 ? 4 : 0);
+            var baseVel = step.IsAccent ? 114 : 100;
+            var isSingleNoteLeadStep = notesToPlay.Count == 1 && !step.IsStrum && !step.IsLetRing;
+
+            // In fast/electric single-note solo runs, cleanly mute the previous single lead note even across adjacent strings
+            // so chromatic triplet/16th runs never pile up into buzzy intermodulation distortion!
+            if (isSingleNoteLeadStep && (isElectric || stepDurMs <= 260))
+            {
+                var curStr = Math.Clamp(notesToPlay[0].StringIndex, 0, 5);
+                for (var otherStr = 0; otherStr < 6; otherStr++)
+                {
+                    if (otherStr == curStr) continue;
+                    if (activeOnString[otherStr] is { IsLeadSingleNote: true, IsTiedToNext: false } prevLead &&
+                        prevLead.OffsetMs < stepStartMs)
+                    {
+                        prevLead.DurationMs = Math.Max(36, stepStartMs - prevLead.OffsetMs);
+                        prevLead.FastReleaseMs = isElectric ? 24 : 32;
+                        activeOnString[otherStr] = null;
+                    }
+                }
+            }
+
+            for (var i = 0; i < notesToPlay.Count; i++)
+            {
+                var dn = notesToPlay[i];
+                if (dn.Midi is < 24 or > 108) continue;
+
+                var st = Math.Clamp(dn.StringIndex, 0, 5);
+                var noteOffsetMs = stepStartMs + i * staggerMs;
+
+                // Physical monophonic guitar string: cleanly release the previous note right at new onset with smooth fast-mute
+                if (activeOnString[st] is { } prevSame && prevSame.OffsetMs < noteOffsetMs)
+                {
+                    prevSame.DurationMs = Math.Max(36, noteOffsetMs - prevSame.OffsetMs);
+                    prevSame.FastReleaseMs = prevSame.SlideOutMs > 0 ? 22 : 20;
+                    prevSame.IsTiedToNext = false;
+                }
+
+                var vel = baseVel;
+                if (dn.IsSlideArrival)
+                    vel = Math.Clamp((int)(baseVel * 0.88), 70, 104);
+                else if (dn.IsLegatoArrival)
+                    vel = Math.Clamp((int)(baseVel * 0.90), 72, 106);
+                if (step.IsStrum && i > 0)
+                    vel = Math.Clamp(vel - i * 2, 54, 118);
+
+                var defaultDurMs = step.IsPalmMute
+                    ? Math.Clamp((int)(stepDurMs * 0.56), 55, 195)
+                    : dn.SlideTargetMidi is not null
+                        ? Math.Max(60, stepDurMs)
+                        : dn.IsTiedToNext
+                            ? Math.Max(stepDurMs + 280, 680)
+                            : Math.Max(stepDurMs + (isElectric ? 180 : 150), step.IsLetRing ? 1450 : 380);
+
+                double slideStartSemis = 0.0;
+                int slideInMs = 0;
+                double slideEndSemis = 0.0;
+                int slideOutMs = 0;
+                var acousticAttackPad = tone == GuitarToneKind.Acoustic ? 14 : 0;
+
+                if (dn.GraceFromMidi is { } gMidi && gMidi != dn.Midi)
+                {
+                    if (dn.GraceLink is TabLinkKind.HammerOn or TabLinkKind.PullOff)
+                    {
+                        var gDur = Math.Clamp((int)(stepDurMs * 0.18), 22, 44);
+                        pending.Add(new PendingTabAudioNote
+                        {
+                            Midi = gMidi,
+                            StringIndex = st,
+                            OffsetMs = noteOffsetMs,
+                            DurationMs = gDur,
+                            FastReleaseMs = 16,
+                            Velocity = Math.Clamp(baseVel - 2, 66, 110),
+                            Technique = TabNoteTechnique.None
+                        });
+                        noteOffsetMs += gDur;
+                        defaultDurMs = Math.Max(50, defaultDurMs - gDur);
+                        vel = Math.Clamp((int)(vel * 0.90), 70, 106);
+                    }
+                    else
+                    {
+                        // Crisp, decisive grace slide (22..44ms on electric) so the target fret rings solidly & clearly
+                        slideStartSemis = Math.Clamp(gMidi - dn.Midi, -12.0, 12.0);
+                        var absDist = Math.Abs(slideStartSemis);
+                        slideInMs = Math.Clamp((int)(stepDurMs * (absDist <= 2.5 ? 0.20 : 0.26)) + acousticAttackPad, 22 + acousticAttackPad, (absDist <= 2.5 ? 44 : 62) + acousticAttackPad);
+                        vel = Math.Clamp(vel + 4, 76, 116);
+                    }
+                }
+                else if (dn.Technique == TabNoteTechnique.SlideIn)
+                {
+                    slideStartSemis = -3.5;
+                    slideInMs = Math.Clamp((int)(stepDurMs * 0.28) + acousticAttackPad, 38 + acousticAttackPad, 82 + acousticAttackPad);
+                    vel = Math.Clamp(vel + 2, 74, 114);
+                }
+
+                if (dn.SlideTargetMidi is { } targetMidi && targetMidi != dn.Midi)
+                {
+                    slideEndSemis = Math.Clamp(targetMidi - dn.Midi, -12.0, 12.0);
+                    slideOutMs = Math.Clamp((int)(stepDurMs * (Math.Abs(slideEndSemis) >= 4 ? 0.40 : 0.30)), 36, 175);
+                }
+                else if (dn.Technique == TabNoteTechnique.SlideOut)
+                {
+                    slideEndSemis = -4.0;
+                    slideOutMs = Math.Clamp((int)(stepDurMs * 0.36), 48, 155);
+                }
+
+                // Always guarantee at least ~48% of a short note's duration is solidly locked on its main fretted pitch
+                if (slideInMs + slideOutMs > stepDurMs * 0.52 && slideInMs + slideOutMs > 0)
+                {
+                    var shrink = (stepDurMs * 0.52) / (slideInMs + slideOutMs);
+                    if (slideInMs > 0) slideInMs = Math.Max(20, (int)Math.Round(slideInMs * shrink));
+                    if (slideOutMs > 0) slideOutMs = Math.Max(24, (int)Math.Round(slideOutMs * shrink));
+                }
+
+                var entry = new PendingTabAudioNote
+                {
+                    Midi = dn.Midi,
+                    StringIndex = st,
+                    OffsetMs = noteOffsetMs,
+                    DurationMs = defaultDurMs,
+                    Velocity = vel,
+                    Technique = dn.Technique,
+                    SlideStartSemitones = slideStartSemis,
+                    SlideInMs = slideInMs,
+                    SlideEndSemitones = slideEndSemis,
+                    SlideOutMs = slideOutMs,
+                    FastReleaseMs = step.IsPalmMute ? 22 : 0,
+                    IsTiedToNext = dn.IsTiedToNext,
+                    IsLeadSingleNote = isSingleNoteLeadStep
+                };
+                pending.Add(entry);
+                activeOnString[st] = entry;
+            }
+
+            cursorMs += stepMsD;
+        }
+
+        var musicalEndMs = Math.Max(120, (int)Math.Round(cursorMs));
+        var tailMs = isElectric ? 560 : 420;
+        var totalRenderMs = Math.Clamp(musicalEndMs + tailMs, 240, 120_000);
+
+        if (pending.Count > 0)
+        {
+            var sfEvents = new List<SoundFontNoteEvent>(pending.Count);
+            foreach (var p in pending)
+            {
+                if (p.OffsetMs >= totalRenderMs - 40) continue;
+                var clampedDur = Math.Min(p.DurationMs, Math.Max(45, totalRenderMs - p.OffsetMs - 20));
+                sfEvents.Add(new SoundFontNoteEvent(
+                    Midi: p.Midi,
+                    OffsetMs: p.OffsetMs,
+                    DurationMs: clampedDur,
+                    Velocity: p.Velocity,
+                    LeadTechnique: p.Technique,
+                    StringChannel: p.StringIndex,
+                    SlideStartSemitones: p.SlideStartSemitones,
+                    SlideInMs: p.SlideInMs,
+                    SlideEndSemitones: p.SlideEndSemitones,
+                    SlideOutMs: p.SlideOutMs,
+                    VibratoDelayMs: p.VibratoDelayMs,
+                    FastReleaseMs: p.FastReleaseMs));
+            }
+
+            if (sfEvents.Count > 0 && SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalRenderMs, out var sfL, out var sfR))
+            {
+                foreach (var slapMs in slapOffsetsMs)
+                {
+                    var offSamples = (int)(SampleRate * slapMs / 1000.0);
+                    MixPercussiveSlapStereo(sfL, sfR, offSamples, gainScale: 0.90);
+                }
+                return new TabRenderedPlayback(NormalizeAndEncodeStereoWav(sfL, sfR, masterVolume), timeline, musicalEndMs);
+            }
+
+            // Fallback to built-in Karplus-Strong mixer if no SoundFont is present
+            var totalSamples = (int)(SampleRate * totalRenderMs / 1000.0);
+            var mix = new double[totalSamples];
+            foreach (var p in pending)
+            {
+                if (p.OffsetMs >= totalRenderMs - 40) continue;
+                var freq = 440.0 * Math.Pow(2.0, (p.Midi - 69) / 12.0);
+                if (freq is < 55.0 or > 2200.0) continue;
+                var startSample = Math.Max(0, (int)(SampleRate * p.OffsetMs / 1000.0));
+                var lenSamples = Math.Min(totalSamples - startSample, Math.Max(64, (int)(SampleRate * p.DurationMs / 1000.0)));
+                if (lenSamples <= 32) continue;
+                var gain = 0.62 * (p.Velocity / 100.0);
+                if (p.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
+                    TabNoteTechnique.BendRelease or TabNoteTechnique.BendHalfRelease or
+                    TabNoteTechnique.BendFullVibrato or TabNoteTechnique.PreBend or
+                    TabNoteTechnique.PreBendRelease or TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato)
+                {
+                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, gain, p.Technique, tone);
+                }
+                else
+                {
+                    RenderKarplusStrongPluck(mix, startSample, lenSamples, freq, gain, tone);
+                }
+            }
+            ApplyToneShaping(mix, tone);
+            return new TabRenderedPlayback(NormalizeAndEncodeWav(mix, masterVolume), timeline, musicalEndMs);
+        }
+
+        // Pure slap / rest section
+        var emptySamples = (int)(SampleRate * totalRenderMs / 1000.0);
+        var outL = new double[emptySamples];
+        var outR = new double[emptySamples];
+        foreach (var slapMs in slapOffsetsMs)
+        {
+            var offSamples = (int)(SampleRate * slapMs / 1000.0);
+            MixPercussiveSlapStereo(outL, outR, offSamples, gainScale: 0.90);
+        }
+        return new TabRenderedPlayback(NormalizeAndEncodeStereoWav(outL, outR, masterVolume), timeline, musicalEndMs);
+    }
+
     /// <summary>
     /// Renders and plays one complete bar of a rhythmic guitar accompaniment pattern (strumming, fingerstyle,
     /// palm-mute chugs, percussive slaps, Bossa/R&amp;B syncopation) as a single jitter-free stereo WAV buffer,
@@ -513,17 +866,67 @@ public sealed class GuitarAudioService : IDisposable
         {
             var sfEvents = new List<SoundFontNoteEvent>(step.MidiNotes.Count);
             var vel = step.IsAccent ? 118 : 96;
-            for (var i = 0; i < step.MidiNotes.Count; i++)
+            if (step.DetailedNotes is { Count: > 0 })
             {
-                var isLeadVoice = hasLeadPitchMod && i == step.MidiNotes.Count - 1;
-                var offset = i * staggerMs;
-                var dur = Math.Max(120, totalMs - offset - 45);
-                sfEvents.Add(new SoundFontNoteEvent(
-                    step.MidiNotes[i],
-                    offset,
-                    dur,
-                    Velocity: vel,
-                    LeadTechnique: isLeadVoice ? step.LeadTechnique : TabNoteTechnique.None));
+                for (var i = 0; i < step.DetailedNotes.Count; i++)
+                {
+                    var dn = step.DetailedNotes[i];
+                    var offset = i * staggerMs;
+                    var dur = Math.Max(90, totalMs - offset - 45);
+                    var noteVel = dn.IsSlideArrival ? (int)(vel * 0.74) : (dn.IsLegatoArrival ? (int)(vel * 0.82) : vel);
+                    double slideStart = 0.0;
+                    int slideInMs = 0;
+                    double slideEnd = 0.0;
+                    int slideOutMs = 0;
+
+                    if (dn.GraceFromMidi is { } gMidi && gMidi != dn.Midi)
+                    {
+                        slideStart = Math.Clamp(gMidi - dn.Midi, -12.0, 12.0);
+                        slideInMs = Math.Clamp((int)(clampedMs * 0.34), 38, 85);
+                    }
+                    else if (dn.Technique == TabNoteTechnique.SlideIn)
+                    {
+                        slideStart = -3.5;
+                        slideInMs = Math.Clamp((int)(clampedMs * 0.36), 55, 115);
+                    }
+                    if (dn.SlideTargetMidi is { } targetMidi && targetMidi != dn.Midi)
+                    {
+                        slideEnd = Math.Clamp(targetMidi - dn.Midi, -12.0, 12.0);
+                        slideOutMs = Math.Clamp((int)(clampedMs * 0.42), 55, 240);
+                    }
+                    else if (dn.Technique == TabNoteTechnique.SlideOut)
+                    {
+                        slideEnd = -4.0;
+                        slideOutMs = Math.Clamp((int)(clampedMs * 0.42), 65, 190);
+                    }
+
+                    sfEvents.Add(new SoundFontNoteEvent(
+                        dn.Midi,
+                        offset,
+                        dur,
+                        Velocity: Math.Clamp(noteVel, 48, 124),
+                        LeadTechnique: dn.Technique,
+                        StringChannel: Math.Clamp(dn.StringIndex, 0, 5),
+                        SlideStartSemitones: slideStart,
+                        SlideInMs: slideInMs,
+                        SlideEndSemitones: slideEnd,
+                        SlideOutMs: slideOutMs));
+                }
+            }
+            else
+            {
+                for (var i = 0; i < step.MidiNotes.Count; i++)
+                {
+                    var isLeadVoice = hasLeadPitchMod && i == step.MidiNotes.Count - 1;
+                    var offset = i * staggerMs;
+                    var dur = Math.Max(120, totalMs - offset - 45);
+                    sfEvents.Add(new SoundFontNoteEvent(
+                        step.MidiNotes[i],
+                        offset,
+                        dur,
+                        Velocity: vel,
+                        LeadTechnique: isLeadVoice ? step.LeadTechnique : TabNoteTechnique.None));
+                }
             }
             if (SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalMs, out var sfL, out var sfR))
             {

@@ -78,7 +78,11 @@ public partial class MainWindow
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
 
-        var projectItem = new MenuItem { Header = "导入好友分享谱子 (.xianpu.json)..." };
+        var tokenItem = new MenuItem { Header = "粘贴弦笺口令导入..." };
+        tokenItem.Click += ImportShareToken_Click;
+        menu.Items.Add(tokenItem);
+
+        var projectItem = new MenuItem { Header = "导入曲谱文件 / 弦笺原图 (.xianpu.json / .png)..." };
         projectItem.Click += OpenProject_Click;
         menu.Items.Add(projectItem);
 
@@ -126,7 +130,13 @@ public partial class MainWindow
         if (ExportMenuButton is null) return;
         var menu = new ContextMenu { PlacementTarget = ExportMenuButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
 
-        var pngItem = new MenuItem { Header = "导出高清图片 (PNG)..." };
+        var copyTokenItem = new MenuItem { Header = "复制弦笺口令分享（发微信/QQ 一键导入）" };
+        copyTokenItem.Click += CopyShareToken_Click;
+        menu.Items.Add(copyTokenItem);
+
+        menu.Items.Add(new Separator());
+
+        var pngItem = new MenuItem { Header = "导出高清图片 (PNG · 支持拖图还原谱子)..." };
         pngItem.Click += ExportPng_Click;
         menu.Items.Add(pngItem);
 

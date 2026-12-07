@@ -10,6 +10,18 @@ public sealed record TabPlayheadState(
     int LoopStartBar = -1,
     int LoopEndBar = -1);
 
+public readonly record struct TabPlaybackNote(
+    int Midi,
+    int StringIndex,
+    TabNoteTechnique Technique = TabNoteTechnique.None,
+    int? GraceFromMidi = null,
+    TabLinkKind GraceLink = TabLinkKind.None,
+    TabLinkKind LinkToNext = TabLinkKind.None,
+    int? SlideTargetMidi = null,
+    bool IsLegatoArrival = false,
+    bool IsSlideArrival = false,
+    bool IsTiedToNext = false);
+
 public sealed record TabPlaybackStep(
     int BarIndex,
     int Column,
@@ -19,7 +31,10 @@ public sealed record TabPlaybackStep(
     bool IsRest,
     bool IsAccent,
     double StepColumns,
-    TabNoteTechnique LeadTechnique = TabNoteTechnique.None);
+    TabNoteTechnique LeadTechnique = TabNoteTechnique.None,
+    bool IsPalmMute = false,
+    bool IsLetRing = false,
+    IReadOnlyList<TabPlaybackNote>? DetailedNotes = null);
 
 public static class TabPainter
 {
@@ -89,6 +104,404 @@ public static class TabPainter
         return pen;
     }
 
+    public sealed class TabBarColumnLayout
+    {
+        public double BarLeft { get; }
+        public double BarRight { get; }
+        public double InnerLeft { get; }
+        public double InnerRight { get; }
+        public int ColumnCount { get; }
+        public double[] Lefts { get; }
+        public double[] Centers { get; }
+        public double[] Widths { get; }
+        public double AverageColWidth { get; }
+
+        internal TabBarColumnLayout(
+            double barLeft,
+            double barRight,
+            double innerLeft,
+            double innerRight,
+            double[] lefts,
+            double[] centers,
+            double[] widths)
+        {
+            BarLeft = barLeft;
+            BarRight = barRight;
+            InnerLeft = innerLeft;
+            InnerRight = innerRight;
+            Lefts = lefts;
+            Centers = centers;
+            Widths = widths;
+            ColumnCount = centers.Length;
+            AverageColWidth = ColumnCount > 0 ? Math.Max(1.0, (innerRight - innerLeft) / ColumnCount) : 1.0;
+        }
+
+        public double GetCenter(int col)
+        {
+            if (ColumnCount == 0) return (InnerLeft + InnerRight) / 2;
+            return Centers[Math.Clamp(col, 0, ColumnCount - 1)];
+        }
+
+        public double GetLeft(int col)
+        {
+            if (ColumnCount == 0) return InnerLeft;
+            return Lefts[Math.Clamp(col, 0, ColumnCount - 1)];
+        }
+
+        public double GetWidth(int col)
+        {
+            if (ColumnCount == 0) return Math.Max(1.0, InnerRight - InnerLeft);
+            return Widths[Math.Clamp(col, 0, ColumnCount - 1)];
+        }
+
+        public double GetRight(int col) => GetLeft(col) + GetWidth(col);
+
+        public double GetPos(int col, double frac) => GetLeft(col) + GetWidth(col) * frac;
+
+        public static TabBarColumnLayout CreateUniform(double barLeft, double barRight, int colCount, double? innerLeftOverride = null, double? colWidthOverride = null)
+        {
+            var count = Math.Max(1, colCount);
+            var innerLeft = innerLeftOverride ?? barLeft;
+            var colWidth = colWidthOverride ?? Math.Max(1.0, (barRight - barLeft) / count);
+            var lefts = new double[count];
+            var centers = new double[count];
+            var widths = new double[count];
+            for (var c = 0; c < count; c++)
+            {
+                lefts[c] = innerLeft + c * colWidth;
+                centers[c] = innerLeft + (c + 0.5) * colWidth;
+                widths[c] = colWidth;
+            }
+            return new TabBarColumnLayout(barLeft, barRight, innerLeft, innerLeft + count * colWidth, lefts, centers, widths);
+        }
+
+        public static TabBarColumnLayout CreateAdaptive(TabBar bar, double barLeft, double barRight, double scale = 1.0)
+        {
+            ComputeBarColumnNeeds(bar, scale, out var leftNeeds, out var rightNeeds, out var padLeft, out var padRight);
+            var count = leftNeeds.Length;
+            var totalW = Math.Max(24.0 * scale, barRight - barLeft);
+            if (padLeft + padRight > totalW * 0.30)
+            {
+                var padRatio = (totalW * 0.30) / Math.Max(1.0, padLeft + padRight);
+                padLeft *= padRatio;
+                padRight *= padRatio;
+            }
+
+            var innerLeft = barLeft + padLeft;
+            var innerWidth = Math.Max(12.0 * scale, totalW - padLeft - padRight);
+            var totalNeed = 0.0;
+            for (var c = 0; c < count; c++)
+                totalNeed += leftNeeds[c] + rightNeeds[c];
+            totalNeed = Math.Max(1.0, totalNeed);
+
+            var lefts = new double[count];
+            var centers = new double[count];
+            var widths = new double[count];
+            var cursor = innerLeft;
+
+            if (innerWidth >= totalNeed)
+            {
+                var extraPerCol = (innerWidth - totalNeed) / count;
+                for (var c = 0; c < count; c++)
+                {
+                    var leftPart = leftNeeds[c] + extraPerCol * 0.5;
+                    var rightPart = rightNeeds[c] + extraPerCol * 0.5;
+                    var w = leftPart + rightPart;
+                    lefts[c] = cursor;
+                    centers[c] = cursor + leftPart;
+                    widths[c] = w;
+                    cursor += w;
+                }
+            }
+            else
+            {
+                var ratio = innerWidth / totalNeed;
+                for (var c = 0; c < count; c++)
+                {
+                    var leftPart = leftNeeds[c] * ratio;
+                    var rightPart = rightNeeds[c] * ratio;
+                    var w = leftPart + rightPart;
+                    lefts[c] = cursor;
+                    centers[c] = cursor + leftPart;
+                    widths[c] = w;
+                    cursor += w;
+                }
+            }
+
+            return new TabBarColumnLayout(barLeft, barRight, innerLeft, innerLeft + innerWidth, lefts, centers, widths);
+        }
+    }
+
+    public sealed record TabRowBarLayout(int BarIndex, double BarLeft, double BarWidth, double MinWidth, TabBarColumnLayout ColumnLayout);
+
+    public sealed record TabRowLayout(int RowIndex, double PrefixWidth, double ContentWidth, IReadOnlyList<TabRowBarLayout> Bars);
+
+    private static int GetDisplayFretLength(TabNote note)
+    {
+        var rawLen = note.Fret?.Trim().Length ?? 0;
+        if (rawLen == 0) return 0;
+        return note.Technique switch
+        {
+            TabNoteTechnique.GhostNote or TabNoteTechnique.NaturalHarmonic or
+            TabNoteTechnique.ArtificialHarmonic or TabNoteTechnique.PinchHarmonic => rawLen + 2,
+            _ => rawLen
+        };
+    }
+
+    private static void ComputeBarColumnNeeds(
+        TabBar bar,
+        double scale,
+        out double[] leftNeeds,
+        out double[] rightNeeds,
+        out double padLeft,
+        out double padRight)
+    {
+        var colCount = Math.Max(1, bar.ColumnCount);
+        leftNeeds = new double[colCount];
+        rightNeeds = new double[colCount];
+
+        var restCols = bar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+        var metaByCol = BuildMetaMap(bar);
+
+        var notesByCol = new List<TabNote>[colCount];
+        for (var c = 0; c < colCount; c++)
+            notesByCol[c] = [];
+
+        foreach (var note in bar.Notes)
+        {
+            if (note.Column >= 0 && note.Column < colCount && note.StringIndex is >= 0 and <= 5 &&
+                !string.IsNullOrWhiteSpace(note.Fret) && !restCols.Contains(note.Column))
+            {
+                notesByCol[note.Column].Add(note);
+            }
+        }
+
+        // Precompute which (string, col) pairs have an adjacent note on the same string at col + 1
+        var sameStringCols = new HashSet<(int Str, int Col)>();
+        for (var c = 0; c < colCount; c++)
+        {
+            foreach (var n in notesByCol[c])
+                sameStringCols.Add((n.StringIndex, c));
+        }
+
+        for (var c = 0; c < colCount; c++)
+        {
+            var colNotes = notesByCol[c];
+            var isRest = restCols.Contains(c);
+            metaByCol.TryGetValue(c, out var meta);
+
+            if (colNotes.Count == 0)
+            {
+                var half = (isRest ? 7.0 : 4.6) * scale;
+                leftNeeds[c] = half;
+                rightNeeds[c] = half;
+                continue;
+            }
+
+            var maxDispLen = 1;
+            var maxGraceLen = 0;
+            var hasSlideIn = false;
+            var hasSlideOut = false;
+            var hasBend = false;
+            var hasWideBend = false;
+            var hasAdjLinkToNext = false;
+
+            foreach (var n in colNotes)
+            {
+                var dispLen = GetDisplayFretLength(n);
+                if (dispLen > maxDispLen) maxDispLen = dispLen;
+
+                var gLen = n.GraceFret?.Trim().Length ?? 0;
+                if (gLen > maxGraceLen) maxGraceLen = gLen;
+
+                if (n.Technique == TabNoteTechnique.SlideIn && gLen == 0)
+                    hasSlideIn = true;
+                if (n.Technique == TabNoteTechnique.SlideOut)
+                    hasSlideOut = true;
+                if (n.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
+                    TabNoteTechnique.PreBend)
+                    hasBend = true;
+                if (n.Technique is TabNoteTechnique.BendFullVibrato or TabNoteTechnique.BendRelease or
+                    TabNoteTechnique.BendHalfRelease or TabNoteTechnique.PreBendRelease)
+                    hasWideBend = true;
+                if (n.LinkToNext is TabLinkKind.Slide or TabLinkKind.HammerOn or TabLinkKind.PullOff &&
+                    c + 1 < colCount && sameStringCols.Contains((n.StringIndex, c + 1)))
+                    hasAdjLinkToNext = true;
+            }
+
+            var baseHalf = maxDispLen >= 3 ? 10.5 : (maxDispLen == 2 ? 9.0 : 6.5);
+            var left = baseHalf;
+            var right = baseHalf;
+
+            if (maxGraceLen > 0)
+                left += maxGraceLen >= 2 ? 18.0 : 14.0;
+            else if (hasSlideIn)
+                left += 11.5;
+
+            if (meta is not null && meta.Strum != TabStrumKind.None)
+                left += 6.5;
+
+            if (hasSlideOut)
+                right += 11.5;
+            if (hasWideBend)
+                right += 11.0;
+            else if (hasBend)
+                right += 8.0;
+            if (hasAdjLinkToNext)
+                right += 6.0;
+
+            leftNeeds[c] = left * scale;
+            rightNeeds[c] = right * scale;
+        }
+
+        padLeft = (bar.RepeatStart ? 13.0 : 6.0) * scale;
+        padRight = (bar.RepeatEnd ? 13.0 : 6.0) * scale;
+    }
+
+    public static double EstimateBarMinWidth(TabBar bar, double scale = 1.0)
+    {
+        ComputeBarColumnNeeds(bar, scale, out var leftNeeds, out var rightNeeds, out var padLeft, out var padRight);
+        var colCount = leftNeeds.Length;
+        var raw = padLeft + padRight;
+        for (var c = 0; c < colCount; c++)
+            raw += leftNeeds[c] + rightNeeds[c];
+
+        var floorWidth = (colCount <= 4 ? 110.0 : colCount <= 8 ? 155.0 : 180.0) * scale;
+        var chordCount = bar.ChordMarks.Count(m => !string.IsNullOrWhiteSpace(m.Text));
+        if (chordCount >= 2)
+            floorWidth = Math.Max(floorWidth, chordCount * 48.0 * scale);
+
+        return Math.Max(floorWidth, raw);
+    }
+
+    public static IReadOnlyList<TabRowLayout> ComputeSectionRows(double availableWidth, TabSection section, double left = 0.0)
+    {
+        var bars = section?.Bars;
+        if (section is null || bars is null || bars.Count == 0)
+            return [];
+
+        const int maxBarsPerRow = 4;
+        var n = bars.Count;
+        var hasTimeSig = TryParseTimeSignature(section.TimeSignature, out _, out _);
+        var minWidths = new double[n];
+        for (var i = 0; i < n; i++)
+            minWidths[i] = EstimateBarMinWidth(bars[i], scale: 1.0);
+
+        double GetPrefixWidth(bool isFirstRow) => isFirstRow && hasTimeSig ? ClefWidth + TimeSigExtraWidth : ClefWidth;
+        double GetRowCap(bool isFirstRow) => Math.Max(180.0, availableWidth - GetPrefixWidth(isFirstRow));
+
+        // Knuth-Plass-style DP: minimize total row count first, then minimize raggedness/orphans
+        var dpRows = new int[n + 1];
+        var dpCost = new double[n + 1];
+        var dpChoice = new int[n];
+        dpRows[n] = 0;
+        dpCost[n] = 0.0;
+
+        for (var i = n - 1; i >= 0; i--)
+        {
+            var rowCap = GetRowCap(isFirstRow: i == 0);
+            var bestRows = int.MaxValue;
+            var bestCost = double.PositiveInfinity;
+            var bestCount = 1;
+
+            var maxK = Math.Min(maxBarsPerRow, n - i);
+            // Precompute prefix sums for k = 1..maxK
+            var sums = new double[maxK + 1];
+            for (var k = 1; k <= maxK; k++)
+                sums[k] = sums[k - 1] + minWidths[i + k - 1];
+
+            // Try k descending so equal-cost ties prefer fuller earlier rows (e.g., 4+3 over 3+4)
+            for (var k = maxK; k >= 1; k--)
+            {
+                var sumMin = sums[k];
+                if (k > 1 && sumMin > rowCap + 0.5)
+                    continue;
+
+                var totalRows = 1 + dpRows[i + k];
+                var fill = Math.Min(1.0, sumMin / rowCap);
+                var slack = Math.Max(0.0, 1.0 - fill);
+                var rowBadness = slack * slack * 4.0;
+
+                // Heavily penalize a 1-bar row when section has > 1 bar and more bars could potentially be balanced
+                if (k == 1 && n > 1)
+                    rowBadness += 10.0;
+
+                var totalCost = rowBadness + dpCost[i + k];
+                if (totalRows < bestRows || (totalRows == bestRows && totalCost < bestCost - 1e-6))
+                {
+                    bestRows = totalRows;
+                    bestCost = totalCost;
+                    bestCount = k;
+                }
+            }
+
+            dpRows[i] = bestRows;
+            dpCost[i] = bestCost;
+            dpChoice[i] = bestCount;
+        }
+
+        // Reconstruct raw row slices
+        var slices = new List<(int Start, int Count, double PrefixWidth, double RowCap, double SumMin)>();
+        var cursor = 0;
+        while (cursor < n)
+        {
+            var count = Math.Clamp(dpChoice[cursor], 1, n - cursor);
+            var isFirst = cursor == 0;
+            var prefix = GetPrefixWidth(isFirst);
+            var cap = GetRowCap(isFirst);
+            var sumMin = 0.0;
+            for (var j = 0; j < count; j++)
+                sumMin += minWidths[cursor + j];
+            slices.Add((cursor, count, prefix, cap, sumMin));
+            cursor += count;
+        }
+
+        // Compute proportional bar widths and adaptive column layouts for each row
+        var result = new List<TabRowLayout>(slices.Count);
+        var avgPrevCount = slices.Count > 1
+            ? slices.Take(slices.Count - 1).Average(s => (double)s.Count)
+            : slices[0].Count;
+        var avgPrevStretch = slices.Count > 1
+            ? Math.Clamp(slices.Take(slices.Count - 1).Average(s => s.RowCap / Math.Max(1.0, s.SumMin)), 1.0, 1.45)
+            : 1.0;
+
+        for (var r = 0; r < slices.Count; r++)
+        {
+            var slice = slices[r];
+            var isLastRow = r == slices.Count - 1;
+            double targetWidth;
+            if (slices.Count == 1 || !isLastRow || slice.Count >= avgPrevCount - 0.5 || slice.SumMin >= slice.RowCap * 0.60)
+            {
+                targetWidth = slice.RowCap;
+            }
+            else
+            {
+                // Avoid stretching an unavoidable short trailing row across the full page width
+                var naturalWidth = Math.Max(slice.SumMin * avgPrevStretch, slice.RowCap * (slice.Count / Math.Max(2.0, avgPrevCount)));
+                targetWidth = Math.Min(slice.RowCap, naturalWidth);
+            }
+
+            var barLayouts = new List<TabRowBarLayout>(slice.Count);
+            var barX = left + slice.PrefixWidth;
+            var safeSumMin = Math.Max(1.0, slice.SumMin);
+
+            for (var j = 0; j < slice.Count; j++)
+            {
+                var barIdx = slice.Start + j;
+                var bw = j == slice.Count - 1
+                    ? Math.Max(24.0, left + slice.PrefixWidth + targetWidth - barX)
+                    : targetWidth * (minWidths[barIdx] / safeSumMin);
+                var colLayout = TabBarColumnLayout.CreateAdaptive(bars[barIdx], barX, barX + bw, scale: 1.0);
+                barLayouts.Add(new TabRowBarLayout(barIdx, barX, bw, minWidths[barIdx], colLayout));
+                barX += bw;
+            }
+
+            result.Add(new TabRowLayout(r, slice.PrefixWidth, targetWidth, barLayouts));
+        }
+
+        return result;
+    }
+
     public static int ComputeBarsPerRow(double availableWidth, int totalBars)
     {
         var maxFit = Math.Clamp((int)Math.Floor((availableWidth - ClefWidth - TimeSigExtraWidth) / 215.0), 1, 4);
@@ -104,22 +517,8 @@ public static class TabPainter
         if (section is null || totalBars == 0)
             return ComputeBarsPerRow(availableWidth, 0);
 
-        var maxCols = Math.Max(section.ColumnsPerBar, section.Bars.Max(b => b.ColumnCount));
-        var hasTwoDigitOrGrace = section.Bars.Any(b => b.Notes.Any(n =>
-            (n.Fret?.Trim().Length ?? 0) >= 2 || !string.IsNullOrWhiteSpace(n.GraceFret)));
-        var maxNotesInBar = section.Bars.Max(b => b.Notes.Count);
-
-        double minBarWidth = maxCols >= 13
-            ? (hasTwoDigitOrGrace || maxNotesInBar >= 8 ? 380.0 : 320.0)
-            : maxCols >= 9
-                ? (hasTwoDigitOrGrace ? 300.0 : 270.0)
-                : (hasTwoDigitOrGrace ? 235.0 : 210.0);
-
-        var usableWidth = Math.Max(220.0, availableWidth - ClefWidth - TimeSigExtraWidth);
-        var maxFit = Math.Clamp((int)Math.Floor(usableWidth / minBarWidth), 1, 4);
-        var capped = Math.Min(maxFit, totalBars);
-        var rowsNeeded = (int)Math.Ceiling(totalBars / (double)capped);
-        return Math.Clamp((int)Math.Ceiling(totalBars / (double)rowsNeeded), 1, capped);
+        var rows = ComputeSectionRows(availableWidth, section);
+        return rows.Count > 0 ? rows[0].Bars.Count : 1;
     }
 
     internal static void GetBarColumnMetrics(
@@ -159,10 +558,9 @@ public static class TabPainter
         if (bars.Count == 0)
             return HeaderHeight + ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap + SectionBottomGap;
 
-        var barsPerRow = ComputeBarsPerRow(availableWidth, section);
-        var rowCount = (int)Math.Ceiling(bars.Count / (double)barsPerRow);
+        var rows = ComputeSectionRows(availableWidth, section);
         var rowHeight = ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap;
-        return HeaderHeight + rowCount * rowHeight + SectionBottomGap;
+        return HeaderHeight + rows.Count * rowHeight + SectionBottomGap;
     }
 
     public static void DrawSection(
@@ -207,17 +605,17 @@ public static class TabPainter
             return;
         }
 
-        var barsPerRow = ComputeBarsPerRow(availableWidth, section);
+        var rows = ComputeSectionRows(availableWidth, section, left);
         var hasTimeSig = TryParseTimeSignature(section.TimeSignature, out var tsTop, out var tsBot);
 
-        for (var rowStart = 0; rowStart < bars.Count; rowStart += barsPerRow)
+        for (var rowIdx = 0; rowIdx < rows.Count; rowIdx++)
         {
-            var rowCount = Math.Min(barsPerRow, bars.Count - rowStart);
-            var rowPrefixWidth = rowStart == 0 && hasTimeSig ? ClefWidth + TimeSigExtraWidth : ClefWidth;
-            var standardBarWidth = (availableWidth - rowPrefixWidth) / barsPerRow;
+            var row = rows[rowIdx];
+            var rowCount = row.Bars.Count;
+            var rowPrefixWidth = row.PrefixWidth;
             var staffTop = y + ChordRowHeight;
             var staffBottom = staffTop + StaffHeight;
-            var rowEndX = left + rowPrefixWidth + rowCount * standardBarWidth;
+            var rowEndX = left + rowPrefixWidth + row.ContentWidth;
 
             // 6 horizontal string lines (1弦 top .. 6弦 bottom)
             for (var s = 0; s < 6; s++)
@@ -228,7 +626,7 @@ public static class TabPainter
 
             // TAB vertical clef letters + first-row stacked Time Signature (e.g. 4/4)
             DrawClef(dc, left, staffTop, pixelsPerDip);
-            if (rowStart == 0 && hasTimeSig)
+            if (rowIdx == 0 && hasTimeSig)
                 DrawTimeSignature(dc, tsTop, tsBot, left + ClefWidth - 1, staffTop, StringSpacing, paperBackground, pixelsPerDip, scale: 1.0);
 
             // Opening barline of row
@@ -236,20 +634,23 @@ public static class TabPainter
 
             for (var i = 0; i < rowCount; i++)
             {
-                var barIndex = rowStart + i;
+                var barSlot = row.Bars[i];
+                var barIndex = barSlot.BarIndex;
                 var bar = bars[barIndex];
-                var barLeft = left + rowPrefixWidth + i * standardBarWidth;
-                var barRight = barLeft + standardBarWidth;
+                var barLeft = barSlot.BarLeft;
+                var barWidth = barSlot.BarWidth;
+                var barRight = barLeft + barWidth;
                 var colCount = Math.Max(1, bar.ColumnCount);
-                GetBarColumnMetrics(bar, barLeft, barRight, scale: 1.0, out var innerLeft, out var colWidth);
+                var colLayout = barSlot.ColumnLayout;
+                var nextBarLayout = i + 1 < rowCount ? row.Bars[i + 1].ColumnLayout : null;
 
-                outBarBounds?.Add((barIndex, new Rect(barLeft, y, standardBarWidth, ChordRowHeight + StaffHeight + rhythmHeight)));
+                outBarBounds?.Add((barIndex, new Rect(barLeft, y, barWidth, ChordRowHeight + StaffHeight + rhythmHeight)));
 
                 // Optional A-B loop bar highlight
                 if (playhead is not null && playhead.LoopStartBar >= 0 &&
                     barIndex >= playhead.LoopStartBar && barIndex <= Math.Max(playhead.LoopStartBar, playhead.LoopEndBar))
                 {
-                    var loopRect = new Rect(barLeft + 1, staffTop - 5, standardBarWidth - 2, StaffHeight + 10);
+                    var loopRect = new Rect(barLeft + 1, staffTop - 5, barWidth - 2, StaffHeight + 10);
                     dc.DrawRoundedRectangle(LoopBarFill, LoopBarPen, loopRect, 4, 4);
                 }
 
@@ -258,8 +659,9 @@ public static class TabPainter
                     playhead.ActiveColumn >= 0 && playhead.ActiveColumn < colCount)
                 {
                     var isAccentedCol = bar.ColumnMetas.Any(m => m.Column == playhead.ActiveColumn && m.Accent);
-                    var phX = innerLeft + playhead.ActiveColumn * colWidth;
-                    var phRect = new Rect(phX + 1, staffTop - 6, Math.Max(6, colWidth - 2), StaffHeight + 12);
+                    var phX = colLayout.GetLeft(playhead.ActiveColumn);
+                    var phW = colLayout.GetWidth(playhead.ActiveColumn);
+                    var phRect = new Rect(phX + 1, staffTop - 6, Math.Max(6, phW - 2), StaffHeight + 12);
                     dc.DrawRoundedRectangle(isAccentedCol ? PlayheadAccentFill : PlayheadColFill, null, phRect, 4, 4);
                 }
 
@@ -268,7 +670,7 @@ public static class TabPainter
                 {
                     for (var c = 0; c < colCount; c++)
                     {
-                        var cx = innerLeft + (c + 0.5) * colWidth;
+                        var cx = colLayout.GetCenter(c);
                         var isMajorBeat = colCount % 2 == 0 && c % 2 == 0;
                         var tickLen = isMajorBeat ? 5.0 : 3.0;
                         dc.DrawLine(TickPen, new Point(cx, staffBottom + 2), new Point(cx, staffBottom + 2 + tickLen));
@@ -282,7 +684,7 @@ public static class TabPainter
                 {
                     if (mark.Column < 0 || mark.Column >= colCount || string.IsNullOrWhiteSpace(mark.Text))
                         continue;
-                    var cx = innerLeft + (mark.Column + 0.5) * colWidth;
+                    var cx = colLayout.GetCenter(mark.Column);
                     var ft = CreateText(mark.Text, 11.2, TabTitleTypeface, Green, pixelsPerDip);
                     var desiredX = mark.Column == 0 ? barLeft + 3.0 : cx - Math.Min(ft.Width * 0.35, 10.0);
                     var markX = Math.Clamp(desiredX, barLeft + 2.0, Math.Max(barLeft + 2.0, barRight - ft.Width - 2.0));
@@ -293,7 +695,7 @@ public static class TabPainter
                 }
 
                 // Strum arrows, percussive slap, and arpeggio waves
-                DrawBarPreNotes(dc, bar, barLeft, barRight, staffTop, StringSpacing, scale: 1.0, innerLeftOverride: innerLeft, colWidthOverride: colWidth);
+                DrawBarPreNotes(dc, bar, barLeft, barRight, staffTop, StringSpacing, scale: 1.0, columnLayoutOverride: colLayout);
 
                 // Fret numbers (and grace notes) on non-rest columns
                 var restCols = bar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
@@ -303,7 +705,7 @@ public static class TabPainter
                     if (note.StringIndex is < 0 or > 5 || note.Column < 0 || note.Column >= colCount || string.IsNullOrWhiteSpace(note.Fret))
                         continue;
 
-                    var cx = innerLeft + (note.Column + 0.5) * colWidth;
+                    var cx = colLayout.GetCenter(note.Column);
                     var sy = staffTop + note.StringIndex * StringSpacing;
                     DrawNoteCell(dc, note, cx, sy, 10.2, FretTypeface, Ink, paperBackground, pixelsPerDip, scale: 1.0);
                 }
@@ -331,8 +733,8 @@ public static class TabPainter
                     prevBarSameRow: prevSameRow,
                     nextBarSameRow: nextSameRow,
                     timeSignature: section.TimeSignature,
-                    innerLeftOverride: innerLeft,
-                    colWidthOverride: colWidth);
+                    columnLayoutOverride: colLayout,
+                    nextBarLayoutOverride: nextBarLayout);
 
                 // Closing barline (skip if RepeatEnd already drew heavy double repeat)
                 if (!bar.RepeatEnd)
@@ -457,6 +859,8 @@ public static class TabPainter
                 inferred = TabDuration.Half;
             else if (quarterBeats >= 0.85)
                 inferred = TabDuration.Quarter;
+            else if (quarterBeats <= 0.155 && colCount >= 28)
+                inferred = TabDuration.ThirtySecond;
             else if (quarterBeats <= 0.34 && colCount >= 12)
                 inferred = TabDuration.Sixteenth;
             else
@@ -585,11 +989,11 @@ public static class TabPainter
         double stringSpacing,
         double scale = 1.0,
         double? innerLeftOverride = null,
-        double? colWidthOverride = null)
+        double? colWidthOverride = null,
+        TabBarColumnLayout? columnLayoutOverride = null)
     {
         var colCount = Math.Max(1, bar.ColumnCount);
-        var innerLeft = innerLeftOverride ?? barLeft;
-        var colWidth = colWidthOverride ?? ((barRight - barLeft) / colCount);
+        var layout = columnLayoutOverride ?? TabBarColumnLayout.CreateUniform(barLeft, barRight, colCount, innerLeftOverride, colWidthOverride);
         var strumPen = Math.Abs(scale - 1.0) < 0.01 ? StrumPen : FreezePen(new Pen(Ink, 1.25 * scale));
 
         foreach (var meta in bar.ColumnMetas)
@@ -597,7 +1001,8 @@ public static class TabPainter
             if (meta.IsRest || meta.Column < 0 || meta.Column >= colCount || meta.Strum == TabStrumKind.None)
                 continue;
 
-            var cx = innerLeft + (meta.Column + 0.5) * colWidth;
+            var cx = layout.GetCenter(meta.Column);
+            var colW = layout.GetWidth(meta.Column);
             var colStrings = bar.Notes
                 .Where(n => n.Column == meta.Column && !string.IsNullOrWhiteSpace(n.Fret) && n.StringIndex is >= 0 and <= 5)
                 .Select(n => n.StringIndex)
@@ -606,7 +1011,7 @@ public static class TabPainter
             var hasFretDigits = colStrings.Count > 0;
             // Offset arrow slightly left of fret numbers so fret masks never cover the strum shaft!
             var arrowX = hasFretDigits
-                ? Math.Max(barLeft + 4.5 * scale, cx - Math.Min(8.2 * scale, colWidth * 0.30))
+                ? Math.Max(barLeft + 4.5 * scale, cx - Math.Min(8.2 * scale, colW * 0.30))
                 : cx;
 
             var topStr = hasFretDigits ? colStrings.Min() : 0;
@@ -715,11 +1120,12 @@ public static class TabPainter
         bool nextBarSameRow = false,
         string? timeSignature = null,
         double? innerLeftOverride = null,
-        double? colWidthOverride = null)
+        double? colWidthOverride = null,
+        TabBarColumnLayout? columnLayoutOverride = null,
+        TabBarColumnLayout? nextBarLayoutOverride = null)
     {
         var colCount = Math.Max(1, bar.ColumnCount);
-        var innerLeft = innerLeftOverride ?? barLeft;
-        var colWidth = colWidthOverride ?? ((barRight - barLeft) / colCount);
+        var layout = columnLayoutOverride ?? TabBarColumnLayout.CreateUniform(barLeft, barRight, colCount, innerLeftOverride, colWidthOverride);
         var barPen = Math.Abs(scale - 1.0) < 0.01 ? BarlinePen : FreezePen(new Pen(BarlineBrush, 1.1 * scale));
         var heavyPen = Math.Abs(scale - 1.0) < 0.01 ? HeavyBarlinePen : FreezePen(new Pen(Ink, 2.1 * scale));
         var linkPen = Math.Abs(scale - 1.0) < 0.01 ? LinkPen : FreezePen(new Pen(Green, 1.15 * scale));
@@ -780,7 +1186,7 @@ public static class TabPainter
         {
             if (metaByCol.TryGetValue(col, out var meta) && meta.IsRest)
             {
-                var cx = innerLeft + (col + 0.5) * colWidth;
+                var cx = layout.GetCenter(col);
                 DrawOnStaffRest(dc, dur, meta.Dotted, cx, staffTop, stringSpacing, paperBackground, stemPen, scale);
             }
         }
@@ -789,7 +1195,7 @@ public static class TabPainter
         foreach (var meta in bar.ColumnMetas)
         {
             if (meta.Column < 0 || meta.Column >= colCount || !meta.Accent) continue;
-            var mcx = innerLeft + (meta.Column + 0.5) * colWidth;
+            var mcx = layout.GetCenter(meta.Column);
             var ay = staffTop - 23.5 * scale;
             dc.DrawLine(accentPen, new Point(mcx - 3.8 * scale, ay - 2.3 * scale), new Point(mcx + 3.8 * scale, ay));
             dc.DrawLine(accentPen, new Point(mcx - 3.8 * scale, ay + 2.3 * scale), new Point(mcx + 3.8 * scale, ay));
@@ -803,7 +1209,7 @@ public static class TabPainter
                 note.StringIndex is < 0 or > 5 || note.Column < 0 || note.Column >= colCount)
                 continue;
 
-            var x1 = innerLeft + (note.Column + 0.5) * colWidth;
+            var x1 = layout.GetCenter(note.Column);
             var sy = staffTop + note.StringIndex * stringSpacing;
 
             var nextNote = bar.Notes
@@ -813,10 +1219,10 @@ public static class TabPainter
 
             if (nextNote is not null)
             {
-                var x2 = innerLeft + (nextNote.Column + 0.5) * colWidth;
+                var x2 = layout.GetCenter(nextNote.Column);
                 if (note.LinkToNext == TabLinkKind.Tie)
                     tiedTargetCols.Add((nextNote.Column, nextNote.StringIndex));
-                DrawNoteLinkBetween(dc, note.LinkToNext, note.Fret, nextNote.Fret, x1, x2, sy, linkPen, paperBackground, pixelsPerDip, scale);
+                DrawNoteLinkBetween(dc, note.LinkToNext, note.Fret, nextNote.Fret, x1, x2, sy, linkPen, paperBackground, pixelsPerDip, scale, nextNote.GraceFret);
             }
             else if (nextBar is not null)
             {
@@ -831,16 +1237,22 @@ public static class TabPainter
                 {
                     if (nextBarSameRow)
                     {
-                        double nextInnerLeft, nextColWidth;
-                        if (innerLeftOverride.HasValue)
-                            GetBarColumnMetrics(nextBar, barRight, barRight + (barRight - barLeft), scale, out nextInnerLeft, out nextColWidth);
+                        double x2;
+                        if (nextBarLayoutOverride is not null)
+                        {
+                            x2 = nextBarLayoutOverride.GetCenter(targetInNext.Column);
+                        }
+                        else if (innerLeftOverride.HasValue)
+                        {
+                            GetBarColumnMetrics(nextBar, barRight, barRight + (barRight - barLeft), scale, out var nextInnerLeft, out var nextColWidth);
+                            x2 = nextInnerLeft + (targetInNext.Column + 0.5) * nextColWidth;
+                        }
                         else
                         {
-                            nextInnerLeft = barRight;
-                            nextColWidth = (barRight - barLeft) / Math.Max(1, nextBar.ColumnCount);
+                            var nextColWidth = (barRight - barLeft) / Math.Max(1, nextBar.ColumnCount);
+                            x2 = barRight + (targetInNext.Column + 0.5) * nextColWidth;
                         }
-                        var x2 = nextInnerLeft + (targetInNext.Column + 0.5) * nextColWidth;
-                        DrawNoteLinkBetween(dc, note.LinkToNext, note.Fret, targetInNext.Fret, x1, x2, sy, linkPen, paperBackground, pixelsPerDip, scale);
+                        DrawNoteLinkBetween(dc, note.LinkToNext, note.Fret, targetInNext.Fret, x1, x2, sy, linkPen, paperBackground, pixelsPerDip, scale, targetInNext.GraceFret);
                     }
                     else
                     {
@@ -879,9 +1291,9 @@ public static class TabPainter
                 if (!prevBarSameRow)
                 {
                     var sy = staffTop + str * stringSpacing;
-                    var x2 = innerLeft + (firstHere.Column + 0.5) * colWidth - 5.0 * scale;
+                    var x2 = layout.GetCenter(firstHere.Column) - 5.0 * scale - GetGraceLeftExtent(firstHere.GraceFret, scale);
                     var startPt = new Point(barLeft - 3.0 * scale, sy - 5.5 * scale);
-                    var endPt = new Point(x2, sy - 3.5 * scale);
+                    var endPt = new Point(Math.Max(barLeft + 1.0 * scale, x2), sy - 3.5 * scale);
                     var ctrlPt = new Point((startPt.X + endPt.X) / 2, sy - 8.5 * scale);
                     DrawQuadCurve(dc, linkPen, startPt, ctrlPt, endPt);
                 }
@@ -889,7 +1301,7 @@ public static class TabPainter
         }
 
         // 5. Lanes 2 & 3: Note & column expression techniques (Bend, Harmonics, Vibrato, Palm Mute, Let Ring)
-        DrawBarTechniques(dc, bar, restCols, barLeft, barRight, innerLeft, colCount, colWidth, staffTop, stringSpacing, linkPen, paperBackground, pixelsPerDip, scale);
+        DrawBarTechniques(dc, bar, restCols, barLeft, barRight, layout, colCount, staffTop, stringSpacing, linkPen, paperBackground, pixelsPerDip, scale);
 
         // 6. Tuplet brackets (└─ 3 ─┘) & Rhythm stems/beams/dots
         var stemTop = staffBottom + 3.5 * scale;
@@ -899,7 +1311,7 @@ public static class TabPainter
         if (showRhythmStems && durations.Count > 0)
         {
             var beatCols = ResolveBeatColumns(colCount, timeSignature);
-            var tripletGroupByCol = BuildTripletGroupMap(bar, colCount);
+            var tupletGroupByCol = BuildTupletGroupMap(bar, colCount);
 
             foreach (var (col, dur) in durations.OrderBy(kv => kv.Key))
             {
@@ -907,7 +1319,7 @@ public static class TabPainter
                 if (meta?.IsRest == true)
                     continue; // Rests are already drawn cleanly on the staff!
 
-                var cx = innerLeft + (col + 0.5) * colWidth;
+                var cx = layout.GetCenter(col);
                 var colNotes = bar.Notes.Where(n => n.Column == col && !string.IsNullOrWhiteSpace(n.Fret)).ToList();
                 var isPureTiedContinuation = colNotes.Count > 0 && colNotes.All(n => tiedTargetCols.Contains((col, n.StringIndex)));
                 var curStemPen = isPureTiedContinuation ? QuietPen : stemPen;
@@ -921,7 +1333,7 @@ public static class TabPainter
                 {
                     dc.DrawLine(curStemPen, new Point(cx, halfStemTop), new Point(cx, stemBottom));
                 }
-                else if (dur is TabDuration.Quarter or TabDuration.Eighth or TabDuration.Sixteenth)
+                else if (dur is TabDuration.Quarter or TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
                 {
                     dc.DrawLine(curStemPen, new Point(cx, stemTop), new Point(cx, stemBottom));
                 }
@@ -930,55 +1342,63 @@ public static class TabPainter
                     dc.DrawEllipse(Ink, null, new Point(cx + 4.4 * scale, stemBottom - 3.2 * scale), 1.35 * scale, 1.35 * scale);
             }
 
-            // Beam consecutive Eighth / Sixteenth non-rest columns within each beat group (or tuplet group)
+            // Beam consecutive Eighth / Sixteenth / ThirtySecond non-rest columns within each beat group (or tuplet group)
             var orderedSub = durations
-                .Where(kv => metaByCol.GetValueOrDefault(kv.Key)?.IsRest != true && kv.Value is TabDuration.Eighth or TabDuration.Sixteenth)
+                .Where(kv => metaByCol.GetValueOrDefault(kv.Key)?.IsRest != true && kv.Value is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
                 .OrderBy(kv => kv.Key)
                 .ToList();
 
             var run = new List<(int Col, TabDuration Dur)>();
+            void DrawSubBeamLevel(double beamY, Func<TabDuration, bool> predicate)
+            {
+                var idx = 0;
+                while (idx < run.Count)
+                {
+                    if (!predicate(run[idx].Dur))
+                    {
+                        idx++;
+                        continue;
+                    }
+                    var endIdx = idx;
+                    while (endIdx + 1 < run.Count && predicate(run[endIdx + 1].Dur))
+                        endIdx++;
+
+                    var sx1 = layout.GetCenter(run[idx].Col);
+                    if (endIdx > idx)
+                    {
+                        var sx2 = layout.GetCenter(run[endIdx].Col);
+                        dc.DrawLine(subBeamPen, new Point(sx1, beamY), new Point(sx2, beamY));
+                    }
+                    else
+                    {
+                        var hookDir = idx == 0 ? 1 : -1;
+                        var colW = layout.GetWidth(run[idx].Col);
+                        dc.DrawLine(subBeamPen, new Point(sx1, beamY), new Point(sx1 + hookDir * Math.Min(6.5 * scale, colW * 0.45), beamY));
+                    }
+                    idx = endIdx + 1;
+                }
+            }
+
             void FlushRun()
             {
                 if (run.Count == 0) return;
                 if (run.Count == 1)
                 {
-                    var cx = innerLeft + (run[0].Col + 0.5) * colWidth;
-                    dc.DrawLine(subBeamPen, new Point(cx, stemBottom), new Point(cx + 5.2 * scale, stemBottom - 3.6 * scale));
-                    if (run[0].Dur == TabDuration.Sixteenth)
-                        dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 3.2 * scale), new Point(cx + 5.2 * scale, stemBottom - 6.8 * scale));
+                    var cx = layout.GetCenter(run[0].Col);
+                    dc.DrawLine(subBeamPen, new Point(cx, stemBottom), new Point(cx + 5.2 * scale, stemBottom - 3.0 * scale));
+                    if (run[0].Dur is TabDuration.Sixteenth or TabDuration.ThirtySecond)
+                        dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 2.9 * scale), new Point(cx + 5.2 * scale, stemBottom - 5.9 * scale));
+                    if (run[0].Dur == TabDuration.ThirtySecond)
+                        dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 5.8 * scale), new Point(cx + 5.2 * scale, stemBottom - 8.8 * scale));
                 }
                 else
                 {
-                    var xStart = innerLeft + (run[0].Col + 0.5) * colWidth;
-                    var xEnd = innerLeft + (run[^1].Col + 0.5) * colWidth;
+                    var xStart = layout.GetCenter(run[0].Col);
+                    var xEnd = layout.GetCenter(run[^1].Col);
                     dc.DrawLine(beamPen, new Point(xStart, stemBottom), new Point(xEnd, stemBottom));
 
-                    var subY = stemBottom - 3.4 * scale;
-                    var idx = 0;
-                    while (idx < run.Count)
-                    {
-                        if (run[idx].Dur != TabDuration.Sixteenth)
-                        {
-                            idx++;
-                            continue;
-                        }
-                        var endIdx = idx;
-                        while (endIdx + 1 < run.Count && run[endIdx + 1].Dur == TabDuration.Sixteenth)
-                            endIdx++;
-
-                        var sx1 = innerLeft + (run[idx].Col + 0.5) * colWidth;
-                        if (endIdx > idx)
-                        {
-                            var sx2 = innerLeft + (run[endIdx].Col + 0.5) * colWidth;
-                            dc.DrawLine(subBeamPen, new Point(sx1, subY), new Point(sx2, subY));
-                        }
-                        else
-                        {
-                            var hookDir = idx == 0 ? 1 : -1;
-                            dc.DrawLine(subBeamPen, new Point(sx1, subY), new Point(sx1 + hookDir * Math.Min(6.5 * scale, colWidth * 0.45), subY));
-                        }
-                        idx = endIdx + 1;
-                    }
+                    DrawSubBeamLevel(stemBottom - 3.2 * scale, d => d is TabDuration.Sixteenth or TabDuration.ThirtySecond);
+                    DrawSubBeamLevel(stemBottom - 6.4 * scale, d => d == TabDuration.ThirtySecond);
                 }
                 run.Clear();
             }
@@ -987,12 +1407,12 @@ public static class TabPainter
             var prevCol = -99;
             foreach (var item in orderedSub)
             {
-                var groupKey = tripletGroupByCol.TryGetValue(item.Key, out var tGrp)
+                var groupKey = tupletGroupByCol.TryGetValue(item.Key, out var tGrp)
                     ? 1000 + tGrp
                     : (item.Key / beatCols);
                 // Break beam if beat group changes OR if a rest/quarter note intervened between columns
                 var hasInterveningBreak = durations.Keys.Any(k => k > prevCol && k < item.Key &&
-                    (metaByCol.GetValueOrDefault(k)?.IsRest == true || durations[k] is not (TabDuration.Eighth or TabDuration.Sixteenth)));
+                    (metaByCol.GetValueOrDefault(k)?.IsRest == true || durations[k] is not (TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)));
                 if (run.Count > 0 && (groupKey != prevGroupKey || hasInterveningBreak))
                     FlushRun();
                 run.Add((item.Key, item.Value));
@@ -1002,8 +1422,8 @@ public static class TabPainter
             FlushRun();
         }
 
-        // Draw Tuplet Brackets (└─ 3 ─┘) cleanly below stems (or right below staff if stems hidden)
-        DrawTupletBrackets(dc, bar, innerLeft, colCount, colWidth, showRhythmStems ? stemBottom + 5.5 * scale : staffBottom + 5.5 * scale, paperBackground, pixelsPerDip, scale);
+        // Draw Tuplet Brackets (└─ 3 ─┘ / └─ 6 ─┘) cleanly below stems (or right below staff if stems hidden)
+        DrawTupletBrackets(dc, bar, layout, colCount, showRhythmStems ? stemBottom + 5.5 * scale : staffBottom + 5.5 * scale, paperBackground, pixelsPerDip, scale);
     }
 
     private static int ResolveBeatColumns(int colCount, string? timeSignature)
@@ -1024,36 +1444,73 @@ public static class TabPainter
                 return Math.Max(1, colCount / num);
             }
         }
-        return colCount == 16 ? 4 : (colCount is 6 or 12 ? 3 : 2);
+        return colCount >= 32 ? 8 : colCount == 24 ? 6 : colCount == 16 ? 4 : (colCount is 6 or 12 ? 3 : 2);
     }
 
-    private static Dictionary<int, int> BuildTripletGroupMap(TabBar bar, int colCount)
+    public static double GetTupletDurationScale(int tupletGroup) => tupletGroup switch
     {
-        var map = new Dictionary<int, int>();
+        2 => 3.0 / 2.0,
+        3 => 2.0 / 3.0,
+        4 => 3.0 / 4.0,
+        5 => 4.0 / 5.0,
+        6 => 4.0 / 6.0,
+        7 => 4.0 / 7.0,
+        _ => 1.0
+    };
+
+    private static List<(int StartCol, int EndCol, int TupletValue)> CollectTupletSpans(TabBar bar, int colCount)
+    {
+        var spans = new List<(int StartCol, int EndCol, int TupletValue)>();
         var tupletCols = bar.ColumnMetas
-            .Where(m => m.TupletGroup == 3 && m.Column >= 0 && m.Column < colCount)
-            .Select(m => m.Column)
-            .Distinct()
-            .OrderBy(c => c)
+            .Where(m => m.TupletGroup is >= 2 and <= 7 && m.Column >= 0 && m.Column < colCount)
+            .GroupBy(m => m.Column)
+            .Select(g => (Col: g.Key, Tuplet: g.Last().TupletGroup))
+            .OrderBy(t => t.Col)
             .ToList();
-        var groupId = 0;
+
         var idx = 0;
         while (idx < tupletCols.Count)
         {
-            var endCol = tupletCols[idx];
-            map[endCol] = groupId;
+            var startCol = tupletCols[idx].Col;
+            var tupletN = tupletCols[idx].Tuplet;
+            var endCol = startCol;
             var count = 1;
-            while (idx + 1 < tupletCols.Count && tupletCols[idx + 1] == endCol + 1 && count < 3)
+            while (idx + 1 < tupletCols.Count &&
+                   tupletCols[idx + 1].Col == endCol + 1 &&
+                   tupletCols[idx + 1].Tuplet == tupletN &&
+                   count < tupletN)
             {
                 idx++;
-                endCol = tupletCols[idx];
-                map[endCol] = groupId;
+                endCol = tupletCols[idx].Col;
                 count++;
             }
+            spans.Add((startCol, endCol, tupletN));
             idx++;
-            groupId++;
+        }
+
+        return spans;
+    }
+
+    private static Dictionary<int, int> BuildTupletGroupMap(TabBar bar, int colCount)
+    {
+        var map = new Dictionary<int, int>();
+        var spans = CollectTupletSpans(bar, colCount);
+        for (var groupId = 0; groupId < spans.Count; groupId++)
+        {
+            var (startCol, endCol, _) = spans[groupId];
+            for (var c = startCol; c <= endCol; c++)
+                map[c] = groupId;
         }
         return map;
+    }
+
+    private static double GetGraceLeftExtent(string? graceFret, double scale)
+    {
+        var trimmed = graceFret?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return 0.0;
+        // Mirrors DrawNoteCell grace positioning: linkGap (7.0) + grace digit width + left mask pad (2.5)
+        var graceWidth = (trimmed.Length >= 2 ? 11.0 : 6.5) * scale;
+        return 7.0 * scale + graceWidth + 2.5 * scale;
     }
 
     private static void DrawNoteLinkBetween(
@@ -1067,10 +1524,11 @@ public static class TabPainter
         Pen linkPen,
         Brush paperBackground,
         double pixelsPerDip,
-        double scale)
+        double scale,
+        string? nextGraceFret = null)
     {
         var leftEdgeOffset = ((fret1?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale;
-        var rightEdgeOffset = ((fret2?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale;
+        var rightEdgeOffset = ((fret2?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale + GetGraceLeftExtent(nextGraceFret, scale);
         if (x2 - rightEdgeOffset <= x1 + leftEdgeOffset + 2.0 * scale) return;
 
         if (kind == TabLinkKind.Slide)
@@ -1123,41 +1581,24 @@ public static class TabPainter
     private static void DrawTupletBrackets(
         DrawingContext dc,
         TabBar bar,
-        double barLeft,
+        TabBarColumnLayout layout,
         int colCount,
-        double colWidth,
         double bracketY,
         Brush paperBackground,
         double pixelsPerDip,
         double scale)
     {
-        var tupletCols = bar.ColumnMetas
-            .Where(m => m.TupletGroup == 3 && m.Column >= 0 && m.Column < colCount)
-            .Select(m => m.Column)
-            .OrderBy(c => c)
-            .ToList();
-        if (tupletCols.Count == 0) return;
+        var spans = CollectTupletSpans(bar, colCount);
+        if (spans.Count == 0) return;
 
         var bracketPen = Math.Abs(scale - 1.0) < 0.01 ? QuietPen : FreezePen(new Pen(Quiet, 0.95 * scale));
-        var idx = 0;
-        while (idx < tupletCols.Count)
+        foreach (var (startCol, endCol, tupletValue) in spans)
         {
-            var startCol = tupletCols[idx];
-            var endCol = startCol;
-            var count = 1;
-            while (idx + 1 < tupletCols.Count && tupletCols[idx + 1] == endCol + 1 && count < 3)
-            {
-                idx++;
-                endCol = tupletCols[idx];
-                count++;
-            }
-            idx++;
-
-            var tFt = CreateText("3", 8.2 * scale, TabTitleTypeface, Quiet, pixelsPerDip);
+            var tFt = CreateText(tupletValue.ToString(CultureInfo.InvariantCulture), 8.2 * scale, TabTitleTypeface, Quiet, pixelsPerDip);
             if (endCol > startCol)
             {
-                var x1 = barLeft + (startCol + 0.25) * colWidth;
-                var x2 = barLeft + (endCol + 0.75) * colWidth;
+                var x1 = Math.Max(layout.GetLeft(startCol) + 1.0 * scale, layout.GetCenter(startCol) - Math.Min(4.5 * scale, layout.GetWidth(startCol) * 0.28));
+                var x2 = Math.Min(layout.GetRight(endCol) - 1.0 * scale, layout.GetCenter(endCol) + Math.Min(4.5 * scale, layout.GetWidth(endCol) * 0.28));
                 var midX = (x1 + x2) / 2;
                 var tickH = 3.2 * scale;
                 dc.DrawLine(bracketPen, new Point(x1, bracketY - tickH), new Point(x1, bracketY));
@@ -1171,7 +1612,7 @@ public static class TabPainter
             }
             else
             {
-                var cx = barLeft + (startCol + 0.5) * colWidth;
+                var cx = layout.GetCenter(startCol);
                 dc.DrawRectangle(paperBackground, null, new Rect(cx - tFt.Width / 2 - 1, bracketY - tFt.Height / 2, tFt.Width + 2, tFt.Height));
                 dc.DrawText(tFt, new Point(cx - tFt.Width / 2, bracketY - tFt.Height / 2));
             }
@@ -1209,22 +1650,27 @@ public static class TabPainter
             dc.DrawRectangle(paperBackground, null, new Rect(cx - w / 2 - 1.5 * scale, yString4 - h - 1.4 * scale, w + 3.0 * scale, h + 1.0 * scale));
             dc.DrawRectangle(Ink, null, new Rect(cx - w / 2, yString4 - h - 0.3 * scale, w, h));
         }
-        else if (dur is TabDuration.Eighth or TabDuration.Sixteenth)
+        else if (dur is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
         {
-            var maskH = (dur == TabDuration.Sixteenth ? 2.1 : 1.7) * stringSpacing;
-            dc.DrawRoundedRectangle(paperBackground, null, new Rect(cx - 5.2 * scale, midY - maskH / 2, 10.4 * scale, maskH), 2 * scale, 2 * scale);
+            var maskH = (dur == TabDuration.ThirtySecond ? 2.5 : dur == TabDuration.Sixteenth ? 2.1 : 1.7) * stringSpacing;
+            dc.DrawRoundedRectangle(paperBackground, null, new Rect(cx - 5.4 * scale, midY - maskH / 2, 10.8 * scale, maskH), 2 * scale, 2 * scale);
 
-            var topY = midY - 4.8 * scale;
-            var botY = midY + (dur == TabDuration.Sixteenth ? 6.2 : 5.0) * scale;
+            var topY = midY - (dur == TabDuration.ThirtySecond ? 6.4 : 4.8) * scale;
+            var botY = midY + (dur == TabDuration.ThirtySecond ? 7.4 : dur == TabDuration.Sixteenth ? 6.2 : 5.0) * scale;
             var slashPen = FreezePen(new Pen(Ink, 1.35 * scale));
             dc.DrawEllipse(Ink, null, new Point(cx - 2.2 * scale, topY + 1.0 * scale), 1.65 * scale, 1.55 * scale);
             dc.DrawLine(slashPen, new Point(cx - 1.8 * scale, topY + 1.4 * scale), new Point(cx + 2.8 * scale, topY - 0.3 * scale));
             dc.DrawLine(slashPen, new Point(cx + 2.8 * scale, topY - 0.3 * scale), new Point(cx - 1.0 * scale, botY));
 
-            if (dur == TabDuration.Sixteenth)
+            if (dur is TabDuration.Sixteenth or TabDuration.ThirtySecond)
             {
-                dc.DrawEllipse(Ink, null, new Point(cx - 2.9 * scale, topY + 4.8 * scale), 1.55 * scale, 1.45 * scale);
-                dc.DrawLine(slashPen, new Point(cx - 2.5 * scale, topY + 5.1 * scale), new Point(cx + 1.4 * scale, topY + 3.6 * scale));
+                dc.DrawEllipse(Ink, null, new Point(cx - 2.8 * scale, topY + 4.4 * scale), 1.55 * scale, 1.45 * scale);
+                dc.DrawLine(slashPen, new Point(cx - 2.4 * scale, topY + 4.7 * scale), new Point(cx + 1.6 * scale, topY + 3.2 * scale));
+            }
+            if (dur == TabDuration.ThirtySecond)
+            {
+                dc.DrawEllipse(Ink, null, new Point(cx - 3.4 * scale, topY + 7.8 * scale), 1.45 * scale, 1.35 * scale);
+                dc.DrawLine(slashPen, new Point(cx - 3.0 * scale, topY + 8.1 * scale), new Point(cx + 0.6 * scale, topY + 6.7 * scale));
             }
         }
         else
@@ -1260,9 +1706,8 @@ public static class TabPainter
         HashSet<int> restCols,
         double barLeft,
         double barRight,
-        double innerLeft,
+        TabBarColumnLayout layout,
         int colCount,
-        double colWidth,
         double staffTop,
         double stringSpacing,
         Pen linkPen,
@@ -1283,9 +1728,10 @@ public static class TabPainter
             if (!isPreBend && !isRegularBend)
                 continue;
 
-            var cx = innerLeft + (note.Column + 0.5) * colWidth;
+            var cx = layout.GetCenter(note.Column);
+            var colW = layout.GetWidth(note.Column);
             var sy = staffTop + note.StringIndex * stringSpacing;
-            var bendDx = Math.Min(10.0 * scale, Math.Max(5.8 * scale, colWidth * 0.32));
+            var bendDx = Math.Min(10.0 * scale, Math.Max(5.8 * scale, colW * 0.32));
             var tipY = staffTop - 7.5 * scale;
             double tipX;
 
@@ -1322,7 +1768,7 @@ public static class TabPainter
             {
                 // Draw crisp trailing vibrato wave right from the top of the bend peak
                 var vibStart = tipX + 3.5 * scale;
-                var vibEnd = Math.Min(barRight - 3.0 * scale, vibStart + Math.Max(14.0 * scale, colWidth * 0.95));
+                var vibEnd = Math.Min(barRight - 3.0 * scale, vibStart + Math.Max(14.0 * scale, colW * 0.95));
                 if (vibEnd > vibStart + 5.0 * scale)
                     DrawVibratoWave(dc, linkPen, vibStart, vibEnd, tipY - 0.5 * scale, step: 2.8 * scale, amp: 1.6 * scale);
             }
@@ -1349,7 +1795,7 @@ public static class TabPainter
                 : group.Any(n => n.Technique == TabNoteTechnique.ArtificialHarmonic)
                     ? "A.H."
                     : "N.H.";
-            var cx = innerLeft + (group.Key + 0.5) * colWidth;
+            var cx = layout.GetCenter(group.Key);
             var ft = CreateText(label, 7.2 * scale, TabTitleTypeface, Green, pixelsPerDip);
             var lx = Math.Clamp(cx - ft.Width / 2, barLeft + 1, Math.Max(barLeft + 1, barRight - ft.Width - 1));
             var ly = staffTop - 17.5 * scale;
@@ -1393,10 +1839,10 @@ public static class TabPainter
             var sustainEndCol = nextEventCol > endCol ? nextEventCol - 1 : (colCount - 1);
             var visualEndCol = Math.Min(Math.Max(endCol, sustainEndCol), Math.Min(colCount - 1, startCol + 5));
 
-            var x1 = innerLeft + (startCol + 0.5) * colWidth - Math.Min(colWidth * 0.34, 6.0 * scale);
+            var x1 = layout.GetCenter(startCol) - Math.Min(layout.GetWidth(startCol) * 0.34, 6.0 * scale);
             var x2 = visualEndCol > endCol
-                ? innerLeft + (visualEndCol + 0.72) * colWidth
-                : innerLeft + (endCol + 0.5) * colWidth + Math.Min(colWidth * 0.42, 8.5 * scale);
+                ? layout.GetPos(visualEndCol, 0.72)
+                : layout.GetCenter(endCol) + Math.Min(layout.GetWidth(endCol) * 0.42, 8.5 * scale);
             x2 = Math.Min(barRight - 3.5 * scale, Math.Max(x1 + 10.0 * scale, x2));
 
             var vibY = staffTop - 8.5 * scale;
@@ -1419,8 +1865,7 @@ public static class TabPainter
             Quiet,
             Math.Abs(scale - 1.0) < 0.01 ? DashedPmPen : CreateDashedPen(Quiet, 0.95 * scale),
             Math.Abs(scale - 1.0) < 0.01 ? QuietPen : FreezePen(new Pen(Quiet, 0.95 * scale)),
-            innerLeft,
-            colWidth,
+            layout,
             staffTop - 18.0 * scale,
             paperBackground,
             pixelsPerDip,
@@ -1434,8 +1879,7 @@ public static class TabPainter
             Green,
             Math.Abs(scale - 1.0) < 0.01 ? DashedRingPen : CreateDashedPen(Green, 0.95 * scale),
             Math.Abs(scale - 1.0) < 0.01 ? LinkPen : FreezePen(new Pen(Green, 0.95 * scale)),
-            innerLeft,
-            colWidth,
+            layout,
             staffTop - 18.4 * scale,
             paperBackground,
             pixelsPerDip,
@@ -1472,8 +1916,7 @@ public static class TabPainter
         Brush textBrush,
         Pen dashedPen,
         Pen endCapPen,
-        double barLeft,
-        double colWidth,
+        TabBarColumnLayout layout,
         double yPos,
         Brush paperBackground,
         double pixelsPerDip,
@@ -1484,7 +1927,7 @@ public static class TabPainter
 
         foreach (var (startCol, endCol) in runs)
         {
-            var xStart = barLeft + (startCol + 0.15) * colWidth;
+            var xStart = layout.GetPos(startCol, 0.15);
             var ft = CreateText(label, 7.4 * scale, typeface, textBrush, pixelsPerDip);
             dc.DrawRectangle(paperBackground, null, new Rect(xStart - 0.8 * scale, yPos + 0.5 * scale, ft.Width + 1.6 * scale, ft.Height - 1.0 * scale));
             dc.DrawText(ft, new Point(xStart, yPos));
@@ -1492,7 +1935,7 @@ public static class TabPainter
             if (endCol > startCol)
             {
                 var lineX1 = xStart + ft.Width + 2.5 * scale;
-                var lineX2 = barLeft + (endCol + 0.85) * colWidth;
+                var lineX2 = layout.GetPos(endCol, 0.85);
                 var lineY = yPos + ft.Height * 0.55;
                 if (lineX2 > lineX1 + 2)
                 {
@@ -1542,12 +1985,40 @@ public static class TabPainter
         var quarterBeatsPerBar = GetQuarterBeatsPerBar(section.TimeSignature);
         var isStandardZeroCapo = capo == 0 && string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
 
-        // Track tied notes per-string across steps & carry active chord mark across barlines
+        // Track tied / legato / slide arrivals per-string across steps & carry active chord mark across barlines
         var tiedStrings = new HashSet<int>();
+        var legatoArrivalStrings = new HashSet<int>();
+        var slideArrivalStrings = new HashSet<int>();
         string? activeChordName = null;
 
-        foreach (var barIdx in barOrder)
+        int? FindNextNoteMidiOnString(int currentOrderPos, int currentCol, int stringIndex)
         {
+            var curBar = section.Bars[barOrder[currentOrderPos]];
+            var curRestCols = curBar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+            var inCur = curBar.Notes
+                .Where(n => !curRestCols.Contains(n.Column) && n.StringIndex == stringIndex && n.Column > currentCol && !string.IsNullOrWhiteSpace(n.Fret))
+                .OrderBy(n => n.Column)
+                .FirstOrDefault();
+            if (inCur is not null && TryParseFretNumber(inCur.Fret) is { } f1)
+                return tuning.OpenMidi[5 - stringIndex] + capo + f1;
+
+            if (currentOrderPos + 1 < barOrder.Count)
+            {
+                var nextBar = section.Bars[barOrder[currentOrderPos + 1]];
+                var nextRestCols = nextBar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+                var inNext = nextBar.Notes
+                    .Where(n => !nextRestCols.Contains(n.Column) && n.StringIndex == stringIndex && !string.IsNullOrWhiteSpace(n.Fret))
+                    .OrderBy(n => n.Column)
+                    .FirstOrDefault();
+                if (inNext is not null && TryParseFretNumber(inNext.Fret) is { } f2)
+                    return tuning.OpenMidi[5 - stringIndex] + capo + f2;
+            }
+            return null;
+        }
+
+        for (var orderPos = 0; orderPos < barOrder.Count; orderPos++)
+        {
+            var barIdx = barOrder[orderPos];
             var bar = section.Bars[barIdx];
             var colCount = Math.Max(1, bar.ColumnCount);
             var durations = ResolveBarDurations(bar, section.TimeSignature);
@@ -1564,10 +2035,60 @@ public static class TabPainter
                 }
                 steps.Add(new TabPlaybackStep(barIdx, 0, [], false, false, true, false, colCount));
                 tiedStrings.Clear();
+                legatoArrivalStrings.Clear();
+                slideArrivalStrings.Clear();
                 continue;
             }
 
             var activeCols = durations.Keys.OrderBy(k => k).ToList();
+            var colsPerQuarterBeat = colCount / Math.Max(0.25, quarterBeatsPerBar);
+
+            // Precompute explicit musical quarter-beat durations per active event
+            var explicitQuarterBeats = new double?[activeCols.Count];
+            var allExplicit = activeCols.Count > 0;
+            var sumExplicitQb = 0.0;
+            for (var i = 0; i < activeCols.Count; i++)
+            {
+                var col = activeCols[i];
+                var meta = metaByCol.GetValueOrDefault(col);
+                if (meta is not null && (meta.Duration != TabDuration.Auto || meta.Dotted || meta.TupletGroup is >= 2 and <= 7))
+                {
+                    var effDur = meta.Duration != TabDuration.Auto
+                        ? meta.Duration
+                        : durations.GetValueOrDefault(col, TabDuration.Eighth);
+                    var baseQb = effDur switch
+                    {
+                        TabDuration.Whole => 4.0,
+                        TabDuration.Half => 2.0,
+                        TabDuration.Quarter => 1.0,
+                        TabDuration.Eighth => 0.5,
+                        TabDuration.Sixteenth => 0.25,
+                        TabDuration.ThirtySecond => 0.125,
+                        _ => 0.5
+                    };
+                    if (meta.Dotted)
+                        baseQb *= 1.5;
+                    if (meta.TupletGroup is >= 2 and <= 7)
+                        baseQb *= GetTupletDurationScale(meta.TupletGroup);
+                    explicitQuarterBeats[i] = baseQb;
+                    sumExplicitQb += baseQb;
+                }
+                else
+                {
+                    allExplicit = false;
+                }
+            }
+
+            // When every event in the bar carries explicit musical durations summing to ~1 full bar
+            // (e.g., packed triplet bars like Bar 5 or 8th-triplet Bar 8), use true musical rhythm directly
+            // without truncating beat 1-2 to grid spacing or inserting choppy rests inside triplets!
+            var useExplicitTimeline = allExplicit
+                && activeCols[0] == 0
+                && sumExplicitQb >= quarterBeatsPerBar * 0.85
+                && sumExplicitQb <= quarterBeatsPerBar * 1.15;
+            var explicitScale = useExplicitTimeline
+                ? (Math.Abs(sumExplicitQb - quarterBeatsPerBar) <= 0.03 ? 1.0 : quarterBeatsPerBar / sumExplicitQb)
+                : 1.0;
 
             // Emit leading rest when bar begins with empty pickup columns (e.g., anacrusis or off-beat entry)
             if (activeCols[0] > 0)
@@ -1589,27 +2110,23 @@ public static class TabPainter
 
                 var stepCols = gridSpanCols;
                 var trailingRestCols = 0.0;
-                if (meta is not null && (meta.Duration != TabDuration.Auto || meta.Dotted || meta.TupletGroup == 3))
+                if (useExplicitTimeline && explicitQuarterBeats[i] is { } qb)
                 {
-                    var effDur = meta.Duration != TabDuration.Auto
-                        ? meta.Duration
-                        : durations.GetValueOrDefault(col, TabDuration.Eighth);
-                    var baseQuarterBeats = effDur switch
+                    stepCols = Math.Max(0.15, qb * explicitScale * colsPerQuarterBeat);
+                }
+                else if (explicitQuarterBeats[i] is { } explicitQb)
+                {
+                    var explicitCols = Math.Max(0.20, explicitQb * colsPerQuarterBeat);
+                    // Never inject a choppy gap between consecutive tuplet notes!
+                    var nextIsAdjacentTuplet = meta?.TupletGroup is >= 2 and <= 7
+                        && i + 1 < activeCols.Count
+                        && activeCols[i + 1] == col + 1
+                        && metaByCol.GetValueOrDefault(activeCols[i + 1])?.TupletGroup == meta.TupletGroup;
+                    if (nextIsAdjacentTuplet)
                     {
-                        TabDuration.Whole => 4.0,
-                        TabDuration.Half => 2.0,
-                        TabDuration.Quarter => 1.0,
-                        TabDuration.Eighth => 0.5,
-                        TabDuration.Sixteenth => 0.25,
-                        _ => (gridSpanCols / colCount) * quarterBeatsPerBar
-                    };
-                    if (meta.Dotted)
-                        baseQuarterBeats *= 1.5;
-                    if (meta.TupletGroup == 3)
-                        baseQuarterBeats *= 2.0 / 3.0;
-
-                    var explicitCols = Math.Max(0.25, baseQuarterBeats * (colCount / Math.Max(0.25, quarterBeatsPerBar)));
-                    if (explicitCols < gridSpanCols - 0.12)
+                        stepCols = explicitCols;
+                    }
+                    else if (explicitCols < gridSpanCols - 0.12)
                     {
                         stepCols = explicitCols;
                         trailingRestCols = gridSpanCols - explicitCols;
@@ -1625,8 +2142,10 @@ public static class TabPainter
 
                 if (meta?.IsRest == true)
                 {
-                    steps.Add(new TabPlaybackStep(barIdx, col, [], false, false, true, false, gridSpanCols));
+                    steps.Add(new TabPlaybackStep(barIdx, col, [], false, false, true, false, stepCols));
                     tiedStrings.Clear();
+                    legatoArrivalStrings.Clear();
+                    slideArrivalStrings.Clear();
                     continue;
                 }
 
@@ -1636,13 +2155,21 @@ public static class TabPainter
                     .ToList();
 
                 var midis = new List<int>();
+                var detailedNotes = new List<TabPlaybackNote>();
                 var newlyTied = new HashSet<int>();
+                var newlyLegato = new HashSet<int>();
+                var newlySlide = new HashSet<int>();
                 var touchedStrings = new HashSet<int>();
+
                 foreach (var n in colNotes)
                 {
                     touchedStrings.Add(n.StringIndex);
                     if (n.LinkToNext == TabLinkKind.Tie)
                         newlyTied.Add(n.StringIndex);
+                    else if (n.LinkToNext is TabLinkKind.HammerOn or TabLinkKind.PullOff)
+                        newlyLegato.Add(n.StringIndex);
+                    else if (n.LinkToNext == TabLinkKind.Slide)
+                        newlySlide.Add(n.StringIndex);
 
                     if (tiedStrings.Contains(n.StringIndex))
                         continue; // Sustained via Tie!
@@ -1656,7 +2183,31 @@ public static class TabPainter
                             midi += 12;
                         else if (n.Technique == TabNoteTechnique.PinchHarmonic)
                             midi += 12;
+
+                        int? graceFromMidi = null;
+                        var graceLink = TabLinkKind.None;
+                        if (!string.IsNullOrWhiteSpace(n.GraceFret) && TryParseFretNumber(n.GraceFret) is { } gf)
+                        {
+                            graceFromMidi = tuning.OpenMidi[fbStr] + capo + gf;
+                            graceLink = n.GraceLink == TabLinkKind.None ? TabLinkKind.Slide : n.GraceLink;
+                        }
+
+                        int? slideTargetMidi = n.LinkToNext == TabLinkKind.Slide
+                            ? FindNextNoteMidiOnString(orderPos, col, n.StringIndex)
+                            : null;
+
                         midis.Add(midi);
+                        detailedNotes.Add(new TabPlaybackNote(
+                            Midi: midi,
+                            StringIndex: n.StringIndex,
+                            Technique: n.Technique,
+                            GraceFromMidi: graceFromMidi,
+                            GraceLink: graceLink,
+                            LinkToNext: n.LinkToNext,
+                            SlideTargetMidi: slideTargetMidi,
+                            IsLegatoArrival: legatoArrivalStrings.Contains(n.StringIndex),
+                            IsSlideArrival: slideArrivalStrings.Contains(n.StringIndex),
+                            IsTiedToNext: n.LinkToNext == TabLinkKind.Tie));
                     }
                 }
 
@@ -1672,11 +2223,24 @@ public static class TabPainter
                         ? ChordCatalog.ByName(chordSym)
                         : (ChordVoicingEngine.DeriveCandidatesForTuning(chordSym, tuning, capo, 1).FirstOrDefault() ?? ChordCatalog.ByName(chordSym));
                     if (shape is not null)
-                        midis.AddRange(MusicTheoryCatalog.GetChordMidiNotes(shape, tuning, capo));
+                    {
+                        for (var fbStr = 0; fbStr < Math.Min(6, shape.Frets.Length); fbStr++)
+                        {
+                            if (shape.Frets[fbStr] is { } fVal && fVal >= 0)
+                            {
+                                var midi = tuning.OpenMidi[fbStr] + capo + fVal;
+                                midis.Add(midi);
+                                detailedNotes.Add(new TabPlaybackNote(midi, 5 - fbStr));
+                            }
+                        }
+                    }
                 }
 
                 if (meta?.Strum == TabStrumKind.Up && midis.Count > 1)
+                {
                     midis.Reverse();
+                    detailedNotes.Reverse();
+                }
 
                 var leadTech = TabNoteTechnique.None;
                 foreach (var n in colNotes)
@@ -1684,7 +2248,8 @@ public static class TabPainter
                     if (n.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
                         TabNoteTechnique.BendRelease or TabNoteTechnique.BendHalfRelease or
                         TabNoteTechnique.BendFullVibrato or TabNoteTechnique.PreBend or
-                        TabNoteTechnique.PreBendRelease or TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato)
+                        TabNoteTechnique.PreBendRelease or TabNoteTechnique.Vibrato or
+                        TabNoteTechnique.WideVibrato or TabNoteTechnique.SlideIn or TabNoteTechnique.SlideOut)
                     {
                         leadTech = n.Technique;
                         break;
@@ -1700,18 +2265,33 @@ public static class TabPainter
                     IsRest: false,
                     IsAccent: meta?.Accent == true,
                     StepColumns: stepCols,
-                    LeadTechnique: leadTech));
+                    LeadTechnique: leadTech,
+                    IsPalmMute: meta?.PalmMute == true,
+                    IsLetRing: meta?.LetRing == true,
+                    DetailedNotes: detailedNotes));
 
                 if (trailingRestCols > 0.12)
                     steps.Add(new TabPlaybackStep(barIdx, col, [], false, false, true, false, trailingRestCols));
 
-                // Update tied state per-string so notes on other strings do not prematurely cancel an active bass tie
+                // Update per-string articulation state so notes on other strings never prematurely cancel an active bass tie/slide
                 foreach (var s in touchedStrings)
+                {
                     tiedStrings.Remove(s);
+                    legatoArrivalStrings.Remove(s);
+                    slideArrivalStrings.Remove(s);
+                }
                 foreach (var s in newlyTied)
                     tiedStrings.Add(s);
+                foreach (var s in newlyLegato)
+                    legatoArrivalStrings.Add(s);
+                foreach (var s in newlySlide)
+                    slideArrivalStrings.Add(s);
                 if (isStrum || isSlap)
+                {
                     tiedStrings.Clear();
+                    legatoArrivalStrings.Clear();
+                    slideArrivalStrings.Clear();
+                }
             }
         }
 

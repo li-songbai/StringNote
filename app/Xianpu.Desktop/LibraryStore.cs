@@ -818,7 +818,7 @@ public sealed class LibraryStore
                 }
                 : section.Title.Trim();
             section.TimeSignature = string.IsNullOrWhiteSpace(section.TimeSignature) ? "4/4" : section.TimeSignature.Trim();
-            section.ColumnsPerBar = Math.Clamp(section.ColumnsPerBar <= 0 ? 8 : section.ColumnsPerBar, 4, 16);
+            section.ColumnsPerBar = Math.Clamp(section.ColumnsPerBar <= 0 ? 8 : section.ColumnsPerBar, 4, TabSection.MaxColumnsPerBar);
             section.InsertAfterLineIndex = section.Kind switch
             {
                 TabSectionKind.Intro => -1,
@@ -829,7 +829,7 @@ public sealed class LibraryStore
             section.Bars ??= [];
             foreach (var bar in section.Bars)
             {
-                bar.ColumnCount = Math.Clamp(bar.ColumnCount <= 0 ? section.ColumnsPerBar : bar.ColumnCount, 1, 16);
+                bar.ColumnCount = Math.Clamp(bar.ColumnCount <= 0 ? section.ColumnsPerBar : bar.ColumnCount, 1, TabSection.MaxColumnsPerBar);
                 bar.RepeatCount = Math.Clamp(bar.RepeatCount <= 1 ? 2 : bar.RepeatCount, 2, 16);
                 bar.AlternateEnding = Math.Clamp(bar.AlternateEnding, 0, 4);
                 bar.Notes ??= [];

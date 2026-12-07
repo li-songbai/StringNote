@@ -945,11 +945,14 @@ public partial class MainWindow
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "可编辑弦谱文件 (*.xianpu.json;*.json)|*.xianpu.json;*.json|所有文件 (*.*)|*.*",
-            Title = "导入弦谱文件"
+            Filter = "弦谱文件 / 弦笺原图 (*.xianpu.json;*.json;*.png)|*.xianpu.json;*.json;*.png|所有文件 (*.*)|*.*",
+            Title = "导入弦谱文件或弦笺原图"
         };
         if (dialog.ShowDialog(this) != true) return;
-        OpenProjectFile(dialog.FileName);
+        if (dialog.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            LoadFromFilePath(dialog.FileName);
+        else
+            OpenProjectFile(dialog.FileName);
     }
 
     private void OpenProjectFile(string filePath)
@@ -986,6 +989,21 @@ public partial class MainWindow
         }
 
         var ext = Path.GetExtension(filePath);
+        if (string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Services.ScoreShareCodec.TryExtractSongFromPngFile(filePath, out var embeddedSong) && embeddedSong is not null)
+            {
+                ImportDecodedSharedSong(embeddedSong, "弦笺原图 PNG");
+                return true;
+            }
+
+            AppDialogs.ShowInfo(
+                this,
+                "未检测到内嵌曲谱数据",
+                "这张 PNG 图片不包含弦笺内嵌曲谱数据（普通曲谱图片或微信压缩后的非原图无法直接还原）。\n\n你可以点击顶栏「+ 导入 → AI 识谱导入」来识别普通曲谱图片，或让好友发送「原图」或「弦笺口令」。");
+            return false;
+        }
+
         if (SupportedLyricTextExtensions.Contains(ext))
         {
             ImportLrcFile(filePath);
@@ -998,14 +1016,14 @@ public partial class MainWindow
             AppDialogs.ShowInfo(
                 this,
                 "音频文件请在真歌定调台导入",
-                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请切到「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌定调台」再拖入或点击导入歌曲。");
+                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱、弦笺导出原图 PNG 或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请切到「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌定调台」再拖入或点击导入歌曲。");
             return false;
         }
 
         AppDialogs.ShowError(
             this,
             "不支持的文件格式",
-            $"主谱面仅支持拖入 .xianpu.json 曲谱或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
+            $"主谱面仅支持拖入 .xianpu.json 曲谱、弦笺导出原图 PNG 或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
         return false;
     }
 }
