@@ -53,7 +53,8 @@ internal static class InsertPartDialog
             height: null,
             resizable: false,
             out var root,
-            badgeText: "插");
+            badgeText: "插",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Add24);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

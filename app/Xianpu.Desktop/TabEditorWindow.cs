@@ -50,7 +50,8 @@ internal static class TabEditorWindow
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "六");
+            badgeText: "六",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Meta bar
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Bar & preset toolbar
@@ -218,7 +219,7 @@ internal static class TabEditorWindow
 
         var loopStartBar = -1;
         var loopEndBar = -1;
-        var loopBtn = MakeSmallBtn(owner, "🔁 A–B循环");
+        var loopBtn = MakeSmallBtn(owner, "↻ A–B循环");
         loopBtn.Margin = new Thickness(0, 2, 5, 2);
         loopBtn.ToolTip = "以当前光标小节圈选 A–B 循环区间：第 1 次设起点 A（单小节循环），第 2 次设终点 B，第 3 次清除";
 
@@ -642,7 +643,7 @@ internal static class TabEditorWindow
 
             if (loopStartBar < 0)
             {
-                loopBtn.Content = "🔁 A–B循环";
+                loopBtn.Content = "↻ A–B循环";
                 loopBtn.Foreground = AppDialogs.BodyBrush;
                 loopBtn.Background = Brushes.White;
                 loopBtn.BorderBrush = AppDialogs.InputBorderBrush;
@@ -651,8 +652,8 @@ internal static class TabEditorWindow
             {
                 var effEnd = Math.Max(loopStartBar, loopEndBar);
                 loopBtn.Content = effEnd == loopStartBar
-                    ? $"🔁 第{loopStartBar + 1}小节"
-                    : $"🔁 {loopStartBar + 1}–{effEnd + 1}小节";
+                    ? $"↻ 第{loopStartBar + 1}小节"
+                    : $"↻ {loopStartBar + 1}–{effEnd + 1}小节";
                 loopBtn.Foreground = AppDialogs.AccentHoverBrush;
                 loopBtn.Background = AppDialogs.AccentLightBrush;
                 loopBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164));
@@ -1127,7 +1128,7 @@ internal static class TabEditorWindow
             {
                 loopStartBar = bIdx;
                 loopEndBar = bIdx;
-                helpText.Text = $"已设 A–B 循环起点：第 {loopStartBar + 1} 小节（移动到另一小节再点「🔁」可设终点 B）。";
+                helpText.Text = $"已设 A–B 循环起点：第 {loopStartBar + 1} 小节（移动到另一小节再点「↻」可设终点 B）。";
             }
             else if (loopEndBar == loopStartBar && bIdx != loopStartBar)
             {

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Ui = Wpf.Ui.Controls;
 
 namespace Xianpu.Desktop;
 
@@ -17,7 +18,7 @@ internal static class HarmonyAssistantDialog
     {
         var workArea = SystemParameters.WorkArea;
         var winWidth = Math.Max(640, Math.Min(860, workArea.Width * 0.88));
-        var winHeight = Math.Max(480, Math.Min(680, workArea.Height * 0.88));
+        var winHeight = Math.Max(480, Math.Min(690, workArea.Height * 0.88));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -27,7 +28,8 @@ internal static class HarmonyAssistantDialog
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "调");
+            badgeText: "调",
+            badgeIcon: Ui.SymbolRegular.Star24);
 
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -40,25 +42,38 @@ internal static class HarmonyAssistantDialog
 
         var report = SongHarmonyAnalyzer.AnalyzeSong(song, maxRecommendations: 4);
 
+        var mainStack = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(2, 0, 6, 0)
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = mainStack
         };
-        var mainStack = new StackPanel();
+
+        var surfaceFrame = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(244, 244, 245)), // #F4F4F5 Studio Canvas
+            BorderBrush = AppDialogs.DividerBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = scroll
+        };
+        Grid.SetRow(surfaceFrame, 0);
+        root.Children.Add(surfaceFrame);
 
         // ─── Summary Banner ───────────────────────────────────────────────────────
         var summaryBanner = new Border
         {
-            Background = AppDialogs.AccentLightBrush,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(148, 191, 164)),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 10, 14, 10),
-            Margin = new Thickness(0, 0, 0, 14)
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 0, 0, 10)
         };
         var sumWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        sumWrap.Children.Add(MakeSummaryPill($"当前谱面选调：{report.EffectiveKey}"));
+        sumWrap.Children.Add(MakeSummaryPill($"当前谱面选调：{report.EffectiveKey}", accent: true));
         sumWrap.Children.Add(MakeSummaryPill($"变调夹：{(report.CurrentCapo == 0 ? "不夹" : $"{report.CurrentCapo} 品")}"));
         sumWrap.Children.Add(MakeSummaryPill($"实际发音调高：{report.ConcertKey}"));
         sumWrap.Children.Add(MakeSummaryPill($"全曲和弦落点：{report.TotalChordPlacements} 处（当前大横按 {report.CurrentBarreOccurrences} 处）"));
@@ -69,11 +84,11 @@ internal static class HarmonyAssistantDialog
         {
             mainStack.Children.Add(new Border
             {
-                Background = AppDialogs.SubtleSurfaceBrush,
-                BorderBrush = AppDialogs.SubtleBorderBrush,
+                Background = Brushes.White,
+                BorderBrush = AppDialogs.CardBorderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(18, 22, 18, 22),
+                Padding = new Thickness(18, 26, 18, 26),
                 Child = new TextBlock
                 {
                     Text = "当前曲谱尚未标记任何左手和弦。\n先在歌词上填入几个和弦（或导入曲谱），即可一键测算最佳变调夹选调并透视和声走向！",
@@ -87,14 +102,18 @@ internal static class HarmonyAssistantDialog
         else
         {
             // ─── Section 1: Ergonomic Capo & Key Optimizer ────────────────────────
-            mainStack.Children.Add(new TextBlock
+            var sec1Row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 2, 0, 8) };
+            sec1Row.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Star24, 15, AppDialogs.AccentBrush));
+            sec1Row.Children.Add(new TextBlock
             {
-                Text = "🎸 变调夹省力选调推荐（严格保持原曲实际音高不变）",
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
+                Text = "变调夹省力选调推荐（严格保持原曲实际音高不变）",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.TitleBrush,
-                Margin = new Thickness(2, 0, 0, 8)
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
             });
+            mainStack.Children.Add(sec1Row);
 
             foreach (var rec in report.CapoRecommendations)
             {
@@ -106,9 +125,9 @@ internal static class HarmonyAssistantDialog
                 var card = new Border
                 {
                     Background = isBest ? new SolidColorBrush(Color.FromRgb(246, 251, 248)) : Brushes.White,
-                    BorderBrush = isBest ? AppDialogs.AccentBrush : AppDialogs.SubtleBorderBrush,
-                    BorderThickness = new Thickness(isBest ? 1.6 : 1),
-                    CornerRadius = new CornerRadius(10),
+                    BorderBrush = isBest ? AppDialogs.AccentBrush : AppDialogs.CardBorderBrush,
+                    BorderThickness = new Thickness(isBest ? 1.5 : 1),
+                    CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(14, 10, 14, 10),
                     Margin = new Thickness(0, 0, 0, 8)
                 };
@@ -116,7 +135,12 @@ internal static class HarmonyAssistantDialog
                 var dock = new DockPanel();
                 var btnRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-                var auditionBtn = AppDialogs.CreateSecondaryButton(owner, "▶ 试听首句", minWidth: 82);
+                var auditionContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                auditionContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Play24, 12, AppDialogs.BodyBrush));
+                auditionContent.Children.Add(new TextBlock { Text = "试听首句", Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+
+                var auditionBtn = AppDialogs.CreateSecondaryButton(owner, "试听首句", minWidth: 84);
+                auditionBtn.Content = auditionContent;
                 auditionBtn.Padding = new Thickness(10, 4, 10, 4);
                 auditionBtn.FontSize = 11.5;
                 auditionBtn.Margin = new Thickness(0, 0, 6, 0);
@@ -130,7 +154,7 @@ internal static class HarmonyAssistantDialog
 
                 var applyBtn = isCurrent
                     ? AppDialogs.CreateSecondaryButton(owner, "当前正在使用", minWidth: 98)
-                    : AppDialogs.CreatePrimaryButton(owner, "✓ 一键应用", minWidth: 98);
+                    : AppDialogs.CreatePrimaryButton(owner, "一键应用", minWidth: 94);
                 applyBtn.Padding = new Thickness(10, 4, 10, 4);
                 applyBtn.FontSize = 11.5;
                 applyBtn.IsEnabled = !isCurrent;
@@ -149,22 +173,22 @@ internal static class HarmonyAssistantDialog
                 titleRow.Children.Add(new TextBlock
                 {
                     Text = $"选 {item.TargetKey} 调  ·  变调夹：{item.CapoLabel}",
-                    FontSize = 14,
+                    FontSize = 13.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = AppDialogs.TitleBrush,
                     Margin = new Thickness(0, 0, 8, 0)
                 });
                 titleRow.Children.Add(new Border
                 {
-                    Background = isBest ? AppDialogs.AccentBrush : new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                    CornerRadius = new CornerRadius(6),
+                    Background = isBest ? AppDialogs.AccentBrush : new SolidColorBrush(Color.FromRgb(244, 244, 245)),
+                    CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(7, 2, 7, 2),
                     Margin = new Thickness(0, 0, 6, 0),
                     Child = new TextBlock
                     {
                         Text = item.BadgeText,
                         FontSize = 10.5,
-                        FontWeight = FontWeights.Bold,
+                        FontWeight = FontWeights.SemiBold,
                         Foreground = isBest ? Brushes.White : AppDialogs.BodyBrush
                     }
                 });
@@ -195,14 +219,18 @@ internal static class HarmonyAssistantDialog
             }
 
             // ─── Section 2: Harmonic X-Ray (Patterns + Chord Roles) ───────────────
-            mainStack.Children.Add(new TextBlock
+            var sec2Row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 10, 0, 8) };
+            sec2Row.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.CompassNorthwest24, 15, AppDialogs.AccentBrush));
+            sec2Row.Children.Add(new TextBlock
             {
-                Text = $"🔬 全曲和声功能透视镜（按当前 {report.EffectiveKey} 调解析）",
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
+                Text = $"全曲和声功能透视镜（按当前 {report.EffectiveKey} 调解析）",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.TitleBrush,
-                Margin = new Thickness(2, 12, 0, 8)
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
             });
+            mainStack.Children.Add(sec2Row);
 
             if (report.DetectedPatterns.Count > 0)
             {
@@ -247,7 +275,7 @@ internal static class HarmonyAssistantDialog
                     HarmonicRoleKind.ModalInterchange => ("#EDE9FE", "#6D28D9", "#C4B5FD"),
                     HarmonicRoleKind.SlashInversion => ("#E0F2FE", "#0369A1", "#BAE6FD"),
                     HarmonicRoleKind.ChromaticColor => ("#FCE7F3", "#BE185D", "#FBCFE8"),
-                    _ => ("#EAF3ED", "#245538", "#DCE5DF")
+                    _ => ("#EEF6F1", "#1B5437", "#E4E4E7")
                 };
 
                 var rowCard = new Border
@@ -255,7 +283,7 @@ internal static class HarmonyAssistantDialog
                     Background = Brushes.White,
                     BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(borderTint)),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(9),
+                    CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(12, 8, 12, 8),
                     Margin = new Thickness(0, 0, 0, 6)
                 };
@@ -263,15 +291,15 @@ internal static class HarmonyAssistantDialog
                 var rowDock = new DockPanel();
                 var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-                var hearBtn = new Button
-                {
-                    Content = "🔊 试听",
-                    Padding = new Thickness(8, 3, 8, 3),
-                    Margin = new Thickness(0, 0, 6, 0),
-                    FontSize = 11,
-                    Cursor = Cursors.Hand
-                };
-                if (owner.TryFindResource(typeof(Button)) is Style bs) hearBtn.Style = bs;
+                var hearContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                hearContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Play24, 11.5, AppDialogs.BodyBrush));
+                hearContent.Children.Add(new TextBlock { Text = "试听", Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+
+                var hearBtn = AppDialogs.CreateSecondaryButton(owner, "试听", minWidth: 58);
+                hearBtn.Content = hearContent;
+                hearBtn.Padding = new Thickness(8, 3, 8, 3);
+                hearBtn.Margin = new Thickness(0, 0, 6, 0);
+                hearBtn.FontSize = 11;
                 hearBtn.Click += (_, _) =>
                 {
                     if (ChordCatalog.ByName(item.ChordName) is { } sh)
@@ -279,15 +307,10 @@ internal static class HarmonyAssistantDialog
                 };
                 rightBtns.Children.Add(hearBtn);
 
-                var anatomyBtn = new Button
-                {
-                    Content = "解剖指板 →",
-                    Padding = new Thickness(8, 3, 8, 3),
-                    FontSize = 11,
-                    Cursor = Cursors.Hand,
-                    ToolTip = "跳转到「🎼 乐理指板 → 和弦解剖库」查看该和弦的六弦组成音与全部把位"
-                };
-                if (owner.TryFindResource(typeof(Button)) is Style bs2) anatomyBtn.Style = bs2;
+                var anatomyBtn = AppDialogs.CreateSecondaryButton(owner, "解剖指板 →", minWidth: 78);
+                anatomyBtn.Padding = new Thickness(8, 3, 8, 3);
+                anatomyBtn.FontSize = 11;
+                anatomyBtn.ToolTip = "跳转到「扒谱与指板 → 和弦解剖库」查看该和弦的六弦组成音与全部把位";
                 anatomyBtn.Click += (_, _) =>
                 {
                     jumpToTheoryChord = item.ChordName;
@@ -321,14 +344,14 @@ internal static class HarmonyAssistantDialog
                 topLine.Children.Add(new Border
                 {
                     Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeBg)),
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(7, 1.5, 7, 1.5),
                     Margin = new Thickness(0, 0, 8, 0),
                     Child = new TextBlock
                     {
                         Text = item.RoleBadge,
                         FontSize = 10.5,
-                        FontWeight = FontWeights.Bold,
+                        FontWeight = FontWeights.SemiBold,
                         Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeFg))
                     }
                 });
@@ -355,11 +378,7 @@ internal static class HarmonyAssistantDialog
             }
         }
 
-        scroll.Content = mainStack;
-        Grid.SetRow(scroll, 0);
-        root.Children.Add(scroll);
-
-        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = true };
+        var footer = new DockPanel { LastChildFill = true };
         var closeBtn = AppDialogs.CreateSecondaryButton(owner, "关闭", minWidth: 82);
         closeBtn.IsCancel = true;
         closeBtn.Margin = new Thickness(12, 0, 0, 0);
@@ -393,10 +412,10 @@ internal static class HarmonyAssistantDialog
         return new HarmonyAssistantResult(false, null, null, jumpToTheoryChord);
     }
 
-    private static UIElement MakeSummaryPill(string text) => new Border
+    private static UIElement MakeSummaryPill(string text, bool accent = false) => new Border
     {
-        Background = Brushes.White,
-        BorderBrush = new SolidColorBrush(Color.FromRgb(199, 223, 206)),
+        Background = accent ? AppDialogs.AccentLightBrush : AppDialogs.SubtleSurfaceBrush,
+        BorderBrush = accent ? new SolidColorBrush(Color.FromRgb(197, 224, 207)) : AppDialogs.CardBorderBrush,
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(12),
         Padding = new Thickness(10, 3, 10, 3),
@@ -406,7 +425,7 @@ internal static class HarmonyAssistantDialog
             Text = text,
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.TitleBrush
+            Foreground = accent ? AppDialogs.AccentHoverBrush : AppDialogs.TitleBrush
         }
     };
 }

@@ -74,7 +74,7 @@ public partial class MainWindow
         lrcItem.Click += ImportLrc_Click;
         menu.Items.Add(lrcItem);
 
-        var aiItem = new MenuItem { Header = "✨ AI 识谱导入（弹唱 / 指弹 / 电吉他 Solo）..." };
+        var aiItem = new MenuItem { Header = "AI 识谱导入（弹唱 / 指弹 / 电吉他 Solo）..." };
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
 
@@ -122,21 +122,21 @@ public partial class MainWindow
         if (ExportMenuButton is null) return;
         var menu = new ContextMenu { PlacementTarget = ExportMenuButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
 
-        var pngItem = new MenuItem { Header = "🖼 导出高清图片 (PNG)..." };
+        var pngItem = new MenuItem { Header = "导出高清图片 (PNG)..." };
         pngItem.Click += ExportPng_Click;
         menu.Items.Add(pngItem);
 
-        var pdfItem = new MenuItem { Header = "🖨 打印 / 导出 PDF (A4 分页)..." };
+        var pdfItem = new MenuItem { Header = "打印 / 导出 PDF (A4 分页)..." };
         pdfItem.Click += PrintPdf_Click;
         menu.Items.Add(pdfItem);
 
         menu.Items.Add(new Separator());
 
-        var shareItem = new MenuItem { Header = "📤 导出可编辑谱子 (.xianpu.json)..." };
+        var shareItem = new MenuItem { Header = "导出可编辑谱子 (.xianpu.json)..." };
         shareItem.Click += SaveProject_Click;
         menu.Items.Add(shareItem);
 
-        var midiItem = new MenuItem { Header = "🎹 导出标准 MIDI (.mid)..." };
+        var midiItem = new MenuItem { Header = "导出标准 MIDI (.mid)..." };
         midiItem.Click += ExportMidi_Click;
         menu.Items.Add(midiItem);
 
@@ -160,7 +160,9 @@ public partial class MainWindow
             };
             if (dialog.ShowDialog(this) != true) return;
             File.WriteAllBytes(dialog.FileName, bytes);
-            SetStatus($"已导出标准 MIDI 文件：{Path.GetFileName(dialog.FileName)}（可直接拖入 Cubase / Reaper / Logic 等 DAW 编曲）。");
+            var fileName = Path.GetFileName(dialog.FileName);
+            SetStatus($"已导出标准 MIDI 文件：{fileName}（可直接拖入 Cubase / Reaper / Logic 等 DAW 编曲）。");
+            ShowToast("MIDI 导出成功", $"已保存 {fileName}，可直接拖入 DAW 编曲。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -190,7 +192,7 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
 
         var hasAnyChords = _selectedSong?.Lines.Any(l => l.Chords.Count > 0) == true;
-        var resetVoicingItem = new MenuItem { Header = "✨ 智能顺畅编配全曲把位（易按 + 衔接）", IsEnabled = hasAnyChords };
+        var resetVoicingItem = new MenuItem { Header = "智能顺畅编配全曲把位（易按 + 衔接）", IsEnabled = hasAnyChords };
         resetVoicingItem.Click += ResetChordVoicings_Click;
         menu.Items.Add(resetVoicingItem);
 
@@ -233,15 +235,15 @@ public partial class MainWindow
         if (isPractice)
         {
             LoadPracticeBackingForCurrentSong();
-            SetStatus("已进入「🎸 上琴练曲」（F5 / Ctrl+1 切回写谱，Space 启停滚屏，底部可绑定本曲原曲/伴奏 A–B 循环）。");
+            SetStatus("已进入「上琴练曲」（F5 / Ctrl+1 切回写谱，Space 启停滚屏，底部可绑定本曲原曲/伴奏 A–B 循环）。");
         }
         else if (mode == WorkspaceMode.DailyGym)
         {
-            SetStatus("已进入「⚡ 每日练功」（39 套指板练功房 + 五阶练耳热身，Space 控制播放/重听，Ctrl+1 切回写谱）。");
+            SetStatus("已进入「每日练功」（39 套指板练功房 + 五阶练耳热身，Space 控制播放/重听，Ctrl+1 切回写谱）。");
         }
         else if (mode == WorkspaceMode.Transcribe)
         {
-            SetStatus("已进入「🧭 扒谱与指板」（28 节乐理课 / 进行与律动编配 / 和弦解剖与点弦 / 真歌扒谱定调 / 收集本，Ctrl+1 切回写谱）。");
+            SetStatus("已进入「扒谱与指板」（28 节乐理课 / 进行与律动编配 / 和弦解剖与点弦 / 真歌扒谱定调 / 收集本，Ctrl+1 切回写谱）。");
         }
         else
         {
@@ -651,8 +653,8 @@ public partial class MainWindow
         var hasTrack = _practiceTrack is not null && _practiceDeck?.HasMedia == true;
         if (PracticeBackingBar is not null)
             PracticeBackingBar.Visibility = hasTrack ? Visibility.Visible : Visibility.Collapsed;
-        if (PracticeAudioBindBtn is not null)
-            PracticeAudioBindBtn.Content = hasTrack ? "🎵 更换伴奏" : "🎵 绑定伴奏";
+        if (PracticeAudioBindText is not null)
+            PracticeAudioBindText.Text = hasTrack ? "更换伴奏" : "绑定伴奏";
         if (PracticeAudioTitleText is not null)
             PracticeAudioTitleText.Text = hasTrack ? _practiceTrack!.Title : "未绑定音频";
         if (PracticeAudioSpeedBtn is not null)

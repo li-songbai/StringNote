@@ -87,7 +87,8 @@ public partial class MainWindow
             450,
             null,
             false,
-            out var layout);
+            out var layout,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ArrowSync24);
 
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -163,7 +164,8 @@ public partial class MainWindow
             510,
             420,
             false,
-            out var layout);
+            out var layout,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ArrowSync24);
         var dialogClosed = false;
         dialog.Closed += (_, _) =>
         {

@@ -24,7 +24,8 @@ internal static class StackedLyricDialog
             height: null,
             resizable: true,
             out var root,
-            badgeText: "叠");
+            badgeText: "叠",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Document24);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

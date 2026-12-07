@@ -36,7 +36,8 @@ internal static class CustomChordDialog
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "弦");
+            badgeText: "弦",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -272,8 +273,8 @@ internal static class CustomChordDialog
                         : "已匹配经典指法（也可在下方微调）";
                 else
                     statusPill.Text = currentCandidates.Count > 1
-                        ? $"✨ 已按乐理自动推导指法（共 {currentCandidates.Count} 个把位可切换）"
-                        : "✨ 已按乐理自动推导指法（也可在下方微调）";
+                        ? $"已按乐理自动推导指法（共 {currentCandidates.Count} 个把位可切换）"
+                        : "已按乐理自动推导指法（也可在下方微调）";
                 statusPill.Foreground = AppDialogs.AccentBrush;
             }
             else if (fretboard.HasAnyNote)

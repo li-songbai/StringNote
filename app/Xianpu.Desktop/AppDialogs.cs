@@ -221,7 +221,17 @@ internal static class AppDialogs
 
     public static void ShowInfo(Window? owner, string title, string message, string? actionLabel = null, Action? actionCallback = null)
     {
-        var window = CreateCardWindow(owner, title, null, 420, null, false, out var bodyHost, badgeText: "✓", badgeColor: AccentColor);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            420,
+            null,
+            false,
+            out var bodyHost,
+            badgeText: "✓",
+            badgeColor: AccentColor,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.CheckmarkCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -276,7 +286,17 @@ internal static class AppDialogs
 
     public static void ShowError(Window? owner, string title, string message)
     {
-        var window = CreateCardWindow(owner, title, null, 420, null, false, out var bodyHost, badgeText: "!", badgeColor: ErrorBadgeColor);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            420,
+            null,
+            false,
+            out var bodyHost,
+            badgeText: "!",
+            badgeColor: ErrorBadgeColor,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ErrorCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -329,7 +349,10 @@ internal static class AppDialogs
             false,
             out var bodyHost,
             badgeText: isDanger ? "!" : "?",
-            badgeColor: isDanger ? DangerColor : AccentColor);
+            badgeColor: isDanger ? DangerColor : AccentColor,
+            badgeIcon: isDanger
+                ? Wpf.Ui.Controls.SymbolRegular.ErrorCircle24
+                : Wpf.Ui.Controls.SymbolRegular.QuestionCircle24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -374,7 +397,15 @@ internal static class AppDialogs
 
     public static string? PromptSingleLine(Window? owner, string title, string label, string initial = "")
     {
-        var window = CreateCardWindow(owner, title, null, 400, null, false, out var bodyHost);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            400,
+            null,
+            false,
+            out var bodyHost,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Edit24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -434,7 +465,15 @@ internal static class AppDialogs
 
     public static string? PromptLyrics(Window? owner, string title, string label, string initial = "", double height = 400)
     {
-        var window = CreateCardWindow(owner, title, null, 580, height, true, out var bodyHost);
+        var window = CreateCardWindow(
+            owner,
+            title,
+            null,
+            580,
+            height,
+            true,
+            out var bodyHost,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Document24);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Xianpu.Desktop.Services;
+using Ui = Wpf.Ui.Controls;
 
 namespace Xianpu.Desktop;
 
@@ -13,8 +14,8 @@ internal static class TunerDialog
     public static void Show(Window? owner, string? initialTuningId = null)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(520, Math.Min(600, workArea.Width * 0.80));
-        var winHeight = Math.Max(460, Math.Min(545, workArea.Height * 0.86));
+        var winWidth = Math.Max(520, Math.Min(610, workArea.Width * 0.80));
+        var winHeight = Math.Max(460, Math.Min(560, workArea.Height * 0.86));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -24,12 +25,11 @@ internal static class TunerDialog
             winHeight,
             resizable: false,
             out var root,
-            badgeText: "TUNER");
+            badgeText: "调",
+            badgeIcon: Ui.SymbolRegular.Mic24);
 
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Tuning + A4 + Input Device
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 1: Analog Gauge
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: 6-String Interactive Peg Strip
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 3: Status & Footer
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 0: Studio Surface
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Status & Footer
 
         using var capture = new WinMicCaptureService();
         using var refAudio = new GuitarAudioService();
@@ -41,8 +41,25 @@ internal static class TunerDialog
         var tunedFlags = new bool[6];
         var inTuneHoldCount = new int[6];
 
-        // ─── Row 0: Controls Bar ──────────────────────────────────────────────────────
-        var topWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+        var surfaceGrid = new Grid { Margin = new Thickness(12, 10, 12, 10) };
+        surfaceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Controls card
+        surfaceGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Analog Gauge
+        surfaceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 6-String Peg Strip
+
+        var surfaceFrame = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(244, 244, 245)), // #F4F4F5 Studio Canvas
+            BorderBrush = AppDialogs.DividerBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = surfaceGrid
+        };
+        Grid.SetRow(surfaceFrame, 0);
+        root.Children.Add(surfaceFrame);
+
+        // ─── Row 0: Controls Card ─────────────────────────────────────────────────────
+        var topWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
         static TextBlock MakeLbl(string text) => new()
         {
@@ -51,11 +68,11 @@ internal static class TunerDialog
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 5, 2)
+            Margin = new Thickness(0, 2, 6, 2)
         };
 
         topWrap.Children.Add(MakeLbl("调弦"));
-        var tuningBox = new ComboBox { Width = 178, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
+        var tuningBox = new ComboBox { Width = 174, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
         tuningBox.Items.Add(new ComboBoxItem { Content = "十二平均律 (半音阶)", Tag = "__chromatic__" });
         var selectedTuningComboIdx = 1;
         for (var i = 0; i < MusicTheoryCatalog.Tunings.Count; i++)
@@ -77,33 +94,43 @@ internal static class TunerDialog
         topWrap.Children.Add(a4Box);
 
         topWrap.Children.Add(MakeLbl("输入"));
-        var deviceBox = new ComboBox { Width = 165, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 2) };
+        var deviceBox = new ComboBox { Width = 158, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 2) };
         var devices = WinMicCaptureService.ListInputDevices();
         foreach (var d in devices)
             deviceBox.Items.Add(new ComboBoxItem { Content = d.Name, Tag = d.DeviceId });
         deviceBox.SelectedIndex = 0;
         topWrap.Children.Add(deviceBox);
 
-        Grid.SetRow(topWrap, 0);
-        root.Children.Add(topWrap);
+        var controlsCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = topWrap
+        };
+        Grid.SetRow(controlsCard, 0);
+        surfaceGrid.Children.Add(controlsCard);
 
         // ─── Row 1: Vector Analog Needle Gauge Card ───────────────────────────────────
         var gaugeCard = new Border
         {
-            Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 8)
         };
         var gaugeCanvas = new TunerGaugeCanvas();
         gaugeCard.Child = gaugeCanvas;
         Grid.SetRow(gaugeCard, 1);
-        root.Children.Add(gaugeCard);
+        surfaceGrid.Children.Add(gaugeCard);
 
         // ─── Row 2: 6-String Interactive Reference & Lock Strip ───────────────────────
-        var pegGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        var pegGrid = new Grid();
         for (var i = 0; i < 6; i++)
             pegGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -137,13 +164,13 @@ internal static class TunerDialog
                 else if (isLocked || isActive)
                 {
                     pegButtons[s].Background = new SolidColorBrush(Color.FromRgb(239, 246, 255));
-                    pegButtons[s].BorderBrush = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+                    pegButtons[s].BorderBrush = new SolidColorBrush(Color.FromRgb(37, 99, 235));
                     pegTitleTexts[s].Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
                 }
                 else
                 {
                     pegButtons[s].Background = Brushes.White;
-                    pegButtons[s].BorderBrush = AppDialogs.SubtleBorderBrush;
+                    pegButtons[s].BorderBrush = AppDialogs.CardBorderBrush;
                     pegTitleTexts[s].Foreground = AppDialogs.TitleBrush;
                 }
             }
@@ -178,7 +205,7 @@ internal static class TunerDialog
                 Padding = new Thickness(4, 7, 4, 7),
                 Margin = new Thickness(s == 0 ? 0 : 4, 0, s == 5 ? 0 : 4, 0),
                 Background = Brushes.White,
-                BorderBrush = AppDialogs.SubtleBorderBrush,
+                BorderBrush = AppDialogs.CardBorderBrush,
                 BorderThickness = new Thickness(1.2),
                 Cursor = Cursors.Hand,
                 ToolTip = "点击试听该弦基准音并锁定单弦调音（再次点击解锁自动识别）"
@@ -196,25 +223,69 @@ internal static class TunerDialog
         }
 
         Grid.SetRow(pegGrid, 2);
-        root.Children.Add(pegGrid);
+        surfaceGrid.Children.Add(pegGrid);
 
-        // ─── Row 3: Status + Footer Buttons ───────────────────────────────────────────
+        // ─── Row 1: Status Banner + Footer Buttons ────────────────────────────────────
         var bottomStack = new StackPanel();
+        var statusIcon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Info24, 14, AppDialogs.AccentBrush);
+        statusIcon.Margin = new Thickness(0, 0, 6, 0);
         var statusText = new TextBlock
         {
             Text = "正在启动麦克风监听，请单独拨响任意一根空弦...",
             FontSize = 11.5,
-            Foreground = AppDialogs.MutedBrush,
+            Foreground = AppDialogs.BodyBrush,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            VerticalAlignment = VerticalAlignment.Center
         };
-        bottomStack.Children.Add(statusText);
+        var statusRow = new DockPanel();
+        DockPanel.SetDock(statusIcon, Dock.Left);
+        statusRow.Children.Add(statusIcon);
+        statusRow.Children.Add(statusText);
+        var statusPill = new Border
+        {
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = statusRow
+        };
+        bottomStack.Children.Add(statusPill);
+
+        void SetStatusBanner(string text, bool isError = false)
+        {
+            statusText.Text = text;
+            statusText.Foreground = isError ? AppDialogs.DangerHoverBrush : AppDialogs.BodyBrush;
+            statusIcon.Symbol = isError ? Ui.SymbolRegular.ErrorCircle24 : Ui.SymbolRegular.Info24;
+            statusIcon.Foreground = isError ? AppDialogs.DangerBrush : AppDialogs.AccentBrush;
+            statusPill.Background = isError
+                ? new SolidColorBrush(Color.FromRgb(254, 242, 242))
+                : AppDialogs.SubtleSurfaceBrush;
+            statusPill.BorderBrush = isError
+                ? new SolidColorBrush(Color.FromRgb(254, 202, 202))
+                : AppDialogs.CardBorderBrush;
+        }
 
         var footer = new DockPanel { LastChildFill = false };
         var leftBtns = new StackPanel { Orientation = Orientation.Horizontal };
-        var toggleMicBtn = AppDialogs.CreateAccentOutlineButton(owner, "🎙 停止监听", minWidth: 96);
+        var toggleMicIcon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Mic24, 14, AppDialogs.AccentHoverBrush);
+        var toggleMicLabel = new TextBlock { Text = "停止监听", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var toggleMicContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        toggleMicContent.Children.Add(toggleMicIcon);
+        toggleMicContent.Children.Add(toggleMicLabel);
+
+        var toggleMicBtn = AppDialogs.CreateAccentOutlineButton(owner, "停止监听", minWidth: 102);
+        toggleMicBtn.Content = toggleMicContent;
         toggleMicBtn.Margin = new Thickness(0, 0, 8, 0);
-        var resetChecksBtn = AppDialogs.CreateSecondaryButton(owner, "重置已调标记", minWidth: 92);
+
+        void SetMicButtonVisual(string label, bool listening)
+        {
+            toggleMicLabel.Text = label;
+            toggleMicIcon.Symbol = listening ? Ui.SymbolRegular.MicOff24 : Ui.SymbolRegular.Mic24;
+        }
+
+        var resetChecksBtn = AppDialogs.CreateSecondaryButton(owner, "重置已调标记", minWidth: 96);
         leftBtns.Children.Add(toggleMicBtn);
         leftBtns.Children.Add(resetChecksBtn);
         DockPanel.SetDock(leftBtns, Dock.Left);
@@ -227,7 +298,7 @@ internal static class TunerDialog
         footer.Children.Add(closeBtn);
 
         bottomStack.Children.Add(footer);
-        Grid.SetRow(bottomStack, 3);
+        Grid.SetRow(bottomStack, 1);
         root.Children.Add(bottomStack);
 
         // ─── Live Pitch Detection Loop (30 Hz) ────────────────────────────────────────
@@ -243,18 +314,16 @@ internal static class TunerDialog
             var devId = (deviceBox.SelectedItem as ComboBoxItem)?.Tag is int id ? id : -1;
             if (capture.TryStart(devId, out var err))
             {
-                toggleMicBtn.Content = "🎙 停止监听";
-                statusText.Foreground = AppDialogs.MutedBrush;
-                statusText.Text = isChromatic
+                SetMicButtonVisual("停止监听", listening: true);
+                SetStatusBanner(isChromatic
                     ? "麦克风已就绪（半音阶模式）：拨响任意琴弦查看实时音准。"
-                    : $"麦克风已就绪（{activeTuning.Name}）：依次拨响空弦，指针居中变绿即调准。";
+                    : $"麦克风已就绪（{activeTuning.Name}）：依次拨响空弦，指针居中变绿即调准。");
                 timer.Start();
             }
             else
             {
-                toggleMicBtn.Content = "🎙 重新连接麦克风";
-                statusText.Foreground = AppDialogs.DangerBrush;
-                statusText.Text = $"{err}（你仍可点击上方 6 根琴弦卡片听基准音手动调弦）";
+                SetMicButtonVisual("重新连接麦克风", listening: false);
+                SetStatusBanner($"{err}（你仍可点击上方 6 根琴弦卡片听基准音手动调弦）", isError: true);
                 gaugeCanvas.SetIdle(0);
             }
         }
@@ -342,10 +411,9 @@ internal static class TunerDialog
             RefreshStringPegs(null);
             if (capture.IsRunning)
             {
-                statusText.Foreground = AppDialogs.MutedBrush;
-                statusText.Text = isChromatic
+                SetStatusBanner(isChromatic
                     ? "已切换半音阶模式：拨响任意音查看音分偏差。"
-                    : $"已切换目标调弦：{activeTuning.Name}。";
+                    : $"已切换目标调弦：{activeTuning.Name}。");
             }
         };
 
@@ -367,10 +435,9 @@ internal static class TunerDialog
             {
                 timer.Stop();
                 capture.Stop();
-                toggleMicBtn.Content = "🎙 开始监听";
+                SetMicButtonVisual("开始监听", listening: false);
                 gaugeCanvas.SetIdle(0);
-                statusText.Foreground = AppDialogs.MutedBrush;
-                statusText.Text = "麦克风监听已暂停。";
+                SetStatusBanner("麦克风监听已暂停。");
             }
             else
             {
@@ -429,17 +496,17 @@ internal static class TunerDialog
         private static readonly Typeface MetaFont = new(new FontFamily("Consolas, Microsoft YaHei"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         private static readonly Typeface LabelFont = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-        private static readonly Brush TrackBrush = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
-        private static readonly Brush InTuneGreen = Freeze(new SolidColorBrush(Color.FromRgb(47, 107, 72)));
-        private static readonly Brush InTuneGlow = Freeze(new SolidColorBrush(Color.FromArgb(46, 47, 107, 72)));
+        private static readonly Brush TrackBrush = Freeze(new SolidColorBrush(Color.FromRgb(228, 228, 231)));     // #E4E4E7 Zinc 200
+        private static readonly Brush InTuneGreen = Freeze(new SolidColorBrush(Color.FromRgb(35, 107, 70)));     // #236B46 Pine Green
+        private static readonly Brush InTuneGlow = Freeze(new SolidColorBrush(Color.FromArgb(46, 35, 107, 70)));
         private static readonly Brush NearAmber = Freeze(new SolidColorBrush(Color.FromRgb(217, 119, 6)));
         private static readonly Brush OffCoral = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
-        private static readonly Brush MutedText = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
-        private static readonly Brush DarkText = Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));
+        private static readonly Brush MutedText = Freeze(new SolidColorBrush(Color.FromRgb(113, 113, 122)));     // #71717A Zinc 500
+        private static readonly Brush DarkText = Freeze(new SolidColorBrush(Color.FromRgb(24, 24, 27)));         // #18181B Charcoal
 
         private static readonly Pen TrackPen = FreezePen(new Pen(TrackBrush, 8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
-        private static readonly Pen GreenZonePen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(145, 47, 107, 72))), 8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
-        private static readonly Pen TickPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184))), 1.2));
+        private static readonly Pen GreenZonePen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(150, 35, 107, 70))), 8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+        private static readonly Pen TickPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromRgb(161, 161, 170))), 1.2));
 
         private bool _active;
         private string _note = "--";

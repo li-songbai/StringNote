@@ -84,7 +84,8 @@ public static class ChordVoicingPickerDialog
             height: 460,
             resizable: false,
             out var bodyHost,
-            badgeText: "弦");
+            badgeText: "弦",
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
 
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         bodyHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
