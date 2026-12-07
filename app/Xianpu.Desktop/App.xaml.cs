@@ -46,6 +46,19 @@ public partial class App : Application
         {
             StartupFilePath = e.Args[0];
         }
+
+        try
+        {
+            Wpf.Ui.Appearance.ApplicationThemeManager.Apply(Wpf.Ui.Appearance.ApplicationTheme.Light);
+            Wpf.Ui.Appearance.ApplicationAccentColorManager.Apply(
+                System.Windows.Media.Color.FromRgb(0x23, 0x6B, 0x46),
+                Wpf.Ui.Appearance.ApplicationTheme.Light);
+        }
+        catch
+        {
+            // Never block app startup if system theme APIs are unavailable.
+        }
+
         base.OnStartup(e);
     }
 

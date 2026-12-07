@@ -9,7 +9,7 @@
 - **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
 - **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
 - **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite` 与纯 C# MIT 音色引擎 `MeltySynth`）
+- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth` 与 MIT 现代组件库 `WPF-UI`）
 
 ---
 
@@ -64,10 +64,12 @@ StringNote/
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
 ├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests
 ├── docs/                        # GitHub Pages 静态官网（index.html / styles.css / app.js / FEATURES.md / logo.png / favicon.png；app.js 通过 releases/latest 仅展示正式版）
+├── .agent/skills/               # 项目级 Antigravity Skills：stringnote-wpf-ui（WPF-UI 视觉规范与反廉价感审查技能）
 ├── .github/workflows/
 │   ├── ci.yml                   # Push/PR 自动在 windows-latest 上验证 .NET 10 Release 构建与单元测试
 │   └── release.yml              # 推送 v* 标签或手动触发：Windows 构建 + 便携包 + Inno 安装包 + GitHub Release
 ├── Build.ps1                    # 本地 Windows 构建与打包脚本
+├── DESIGN.md                    # 视觉与 UI 设计系统规范（色板/字号/间距/WPF-UI 迁移规范与验收清单）
 ├── LICENSE                      # 非商业用途许可协议（个人免费使用，禁止商用）
 ├── 启动弦谱.cmd                 # 根目录快捷启动脚本
 └── README.md                    # 项目中文说明文档
@@ -77,14 +79,15 @@ StringNote/
 
 ## 3. 设计与代码约定
 
-### 3.1 视觉与 UI 规范
-- **色彩体系**（见 `MainWindow.xaml` 与 `AppDialogs.cs`）：
-  - 主品牌色（松林绿）：`#2F6B48`（Hover `#245538`，浅底 `#EAF3ED`，浅边 `#94BFA4`）
-  - 中性底色与纸面：`#F3F5F8` / `#F8FAFC` / `#FFFFFF`
-  - 文本层级：标题 `#1E293B`、正文 `#334155`、次要 `#64748B`
+### 3.1 视觉与 UI 规范（详见 [`DESIGN.md`](DESIGN.md)）
+- **唯一视觉规范源**：所有界面布局、配色、字号、图标与 `WPF-UI` 迁移细则统一以根目录 [`DESIGN.md`](DESIGN.md) 为准，禁止在 C# / XAML 中临时发明未登记的散落 RGB 色值或新增系统彩色 Emoji。
+- **核心色彩体系（Modern Light Acoustic Studio）**：
+  - 品牌强调色（松林绿）：`#236B46`（Hover `#1B5437`，浅底 `#EEF6F1`，浅边 `#C5E0CF`）
+  - 中性底色与纸面：画布 `#F4F4F5` / 次级 `#FAFAFA` / 纸面 `#FFFFFF` / 边界 `#E4E4E7`
+  - 文本层级：主墨 `#18181B`、正文 `#3F3F46`、次要 `#71717A`
   - 警示色：`#DC2626`（Hover `#B91C1C`）
-- **弹窗规范**：新弹窗统一使用 `AppDialogs.CreateCardWindow(...)` 创建无边框圆角卡片窗口，并按 `SystemParameters.WorkArea` 限制最大宽高，保证 13 寸小屏（如 1366×768 / 125%–150% 缩放）完整可见。
-- **最小化 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm` 与 `Microsoft.Data.Sqlite` 外，仅使用 .NET 10 BCL + WPF + WinForms；新增第三方包前需充分评估，以保持单文件体积精简。
+- **弹窗与小屏规范**：弹窗统一遵循 [`DESIGN.md`](DESIGN.md) 与 `AppDialogs` 规范，按 `SystemParameters.WorkArea` 限制最大宽高，保证 13 寸小屏（1366×768 / 125%–150% 缩放）完整可见。
+- **克制 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、纯 C# 音色引擎 `MeltySynth` 与计划引入的 `WPF-UI`（MIT）外，避免引入冗余第三方包以保持安装包精简。
 
 ### 3.2 数据与兼容性
 - **本地数据路径**：默认 `%LocalAppData%\Xianpu\stringnote.db`（WAL 模式 + FTS5 索引），托管音频等二进制资源存放于 `assets/` 目录（按 SHA-256 去重）；检测到旧版 `library.json` 时自动无损迁移并归档至 `backups/`；测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。

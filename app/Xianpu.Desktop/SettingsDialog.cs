@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Xianpu.Desktop.Services;
+using Ui = Wpf.Ui.Controls;
 
 namespace Xianpu.Desktop;
 
@@ -25,61 +26,55 @@ internal static class SettingsDialog
         Action<LibraryData, string> applyLoadedLibrary)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(620, Math.Min(740, workArea.Width * 0.86));
-        var winHeight = Math.Max(580, Math.Min(760, workArea.Height * 0.90));
+        var winWidth = Math.Max(640, Math.Min(760, workArea.Width * 0.86));
+        var winHeight = Math.Max(560, Math.Min(760, workArea.Height * 0.90));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
             "设置与曲库备份",
-            "自定义曲库数据存放路径（支持网盘同步目录），管理 SQLite 数据库、托管音频资源与历史快照",
+            "自定义曲库数据存放路径（支持网盘同步目录），管理 SQLite 数据库、托管音频资源、吉他实录音色与历史快照",
             winWidth,
             winHeight,
             resizable: true,
             out var root,
-            badgeText: "设");
+            badgeText: "设",
+            badgeIcon: Ui.SymbolRegular.Settings24);
 
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 0: Scrollable Settings Content
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 0: Scrollable Settings Surface
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 1: Fixed Footer
 
-        var contentStack = new StackPanel { Margin = new Thickness(0, 0, 4, 4) };
+        var contentStack = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
         var contentScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = contentStack,
-            Margin = new Thickness(0, 0, 0, 10)
+            Content = contentStack
         };
-        Grid.SetRow(contentScroll, 0);
-        root.Children.Add(contentScroll);
 
-        // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
-        var pathSection = new Border
+        var surfaceFrame = new Border
         {
-            Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
+            Background = new SolidColorBrush(Color.FromRgb(244, 244, 245)), // #F4F4F5 Studio Canvas
+            BorderBrush = AppDialogs.DividerBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12, 14, 12),
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = contentScroll
         };
-        var pathStack = new StackPanel();
-        pathStack.Children.Add(new TextBlock
-        {
-            Text = "曲库数据存放路径与存储引擎",
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.TitleBrush,
-            Margin = new Thickness(0, 0, 0, 4)
-        });
+        Grid.SetRow(surfaceFrame, 0);
+        root.Children.Add(surfaceFrame);
 
-        var pathHint = new TextBlock
+        // ─── Section 1: Data Directory & Storage Engine Status ───────────────────────
+        contentStack.Children.Add(AppDialogs.CreateSectionHeader("曲库存储与托管资源", topMargin: 2));
+
+        var pathInfoBar = new Ui.InfoBar
         {
-            FontSize = 11.5,
-            Foreground = AppDialogs.MutedBrush,
-            TextWrapping = TextWrapping.Wrap,
+            IsOpen = true,
+            IsClosable = false,
+            Severity = Ui.InfoBarSeverity.Informational,
+            Title = "SQLite 存储引擎",
             Margin = new Thickness(0, 0, 0, 8)
         };
-        pathStack.Children.Add(pathHint);
+        contentStack.Children.Add(pathInfoBar);
 
         var pathBox = new TextBox
         {
@@ -87,112 +82,166 @@ internal static class SettingsDialog
             FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
             FontSize = 12,
             Foreground = AppDialogs.BodyBrush,
-            Background = Brushes.White,
+            Background = AppDialogs.SubtleSurfaceBrush,
             BorderBrush = AppDialogs.InputBorderBrush,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6),
+            Padding = new Thickness(9, 6, 9, 6),
             Margin = new Thickness(0, 0, 0, 10)
         };
-        pathStack.Children.Add(pathBox);
 
-        var pathBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var changeDirBtn = AppDialogs.CreateAccentOutlineButton(owner, "更改目录...", minWidth: 102);
-        changeDirBtn.Margin = new Thickness(0, 0, 8, 4);
-        var resetDirBtn = AppDialogs.CreateSecondaryButton(owner, "恢复默认", minWidth: 88);
-        resetDirBtn.Margin = new Thickness(0, 0, 8, 4);
-        var openDirBtn = AppDialogs.CreateSecondaryButton(owner, "打开目录", minWidth: 88);
-        openDirBtn.Margin = new Thickness(0, 0, 8, 4);
-        var cleanupAssetsBtn = AppDialogs.CreateSecondaryButton(owner, "清理未引用音频", minWidth: 112);
-        cleanupAssetsBtn.Margin = new Thickness(0, 0, 0, 4);
+        var pathBtnRow = new WrapPanel();
+        var changeDirBtn = AppDialogs.CreateAccentOutlineButton(owner, "更改目录...", minWidth: 98);
+        changeDirBtn.Margin = new Thickness(0, 0, 8, 2);
+        var openDirBtn = AppDialogs.CreateSecondaryButton(owner, "打开目录", minWidth: 86);
+        openDirBtn.Margin = new Thickness(0, 0, 8, 2);
+        var resetDirBtn = AppDialogs.CreateSecondaryButton(owner, "恢复默认", minWidth: 86);
+        resetDirBtn.Margin = new Thickness(0, 0, 0, 2);
 
         pathBtnRow.Children.Add(changeDirBtn);
-        pathBtnRow.Children.Add(resetDirBtn);
         pathBtnRow.Children.Add(openDirBtn);
-        pathBtnRow.Children.Add(cleanupAssetsBtn);
-        pathStack.Children.Add(pathBtnRow);
+        pathBtnRow.Children.Add(resetDirBtn);
 
-        // Two side-by-side Storage Engine KPI Cards
-        var kpiGrid = new Grid();
+        var pathBodyStack = new StackPanel();
+        pathBodyStack.Children.Add(pathBox);
+        pathBodyStack.Children.Add(pathBtnRow);
+
+        var pathCard = new Ui.CardExpander
+        {
+            IsExpanded = true,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            ContentPadding = new Thickness(14, 10, 14, 12),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Folder24, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader("曲库数据存放路径", "支持迁移至 OneDrive / 坚果云等同步文件夹，升级软件不会覆盖"),
+            Content = pathBodyStack
+        };
+        contentStack.Children.Add(pathCard);
+
+        // Two side-by-side Storage Engine KPI Cards (Zero Emoji — Fluent SymbolIcon)
+        var kpiGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var dbKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.AccentHoverBrush, Text = "🗄 SQLite 结构化主库 (WAL + FTS5)" };
-        var dbKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var dbHeaderRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        dbHeaderRow.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Database24, 15, AppDialogs.AccentBrush));
+        dbHeaderRow.Children.Add(new TextBlock
+        {
+            Text = "SQLite 结构化主库 (WAL + FTS5)",
+            FontSize = 11.8,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var dbKpiValue = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            Margin = new Thickness(0, 5, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
         var dbKpiCard = new Border
         {
             Background = Brushes.White,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 7, 10, 7),
-            Child = new StackPanel { Children = { dbKpiTitle, dbKpiValue } }
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = new StackPanel { Children = { dbHeaderRow, dbKpiValue } }
         };
         Grid.SetColumn(dbKpiCard, 0);
         kpiGrid.Children.Add(dbKpiCard);
 
-        var mediaKpiTitle = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppDialogs.TitleBrush, Text = "🎧 受控音频资源仓库 (assets/audio)" };
-        var mediaKpiValue = new TextBlock { FontSize = 11.5, Foreground = AppDialogs.BodyBrush, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var cleanupAssetsBtn = AppDialogs.CreateSecondaryButton(owner, "清理冗余", minWidth: 72);
+        cleanupAssetsBtn.Padding = new Thickness(8, 3, 8, 3);
+        cleanupAssetsBtn.FontSize = 11;
+        cleanupAssetsBtn.ToolTip = "清理不再被任何曲谱或定调台引用的托管音频文件";
+
+        var mediaTopDock = new DockPanel();
+        DockPanel.SetDock(cleanupAssetsBtn, Dock.Right);
+        mediaTopDock.Children.Add(cleanupAssetsBtn);
+
+        var mediaHeaderRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        mediaHeaderRow.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Headphones24, 15, AppDialogs.TitleBrush));
+        mediaHeaderRow.Children.Add(new TextBlock
+        {
+            Text = "托管音频仓库",
+            FontSize = 11.8,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        mediaTopDock.Children.Add(mediaHeaderRow);
+
+        var mediaKpiValue = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = AppDialogs.MutedBrush,
+            Margin = new Thickness(0, 5, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
         var mediaKpiCard = new Border
         {
             Background = Brushes.White,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 7, 10, 7),
-            Child = new StackPanel { Children = { mediaKpiTitle, mediaKpiValue } }
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = new StackPanel { Children = { mediaTopDock, mediaKpiValue } }
         };
         Grid.SetColumn(mediaKpiCard, 2);
         kpiGrid.Children.Add(mediaKpiCard);
-        pathStack.Children.Add(kpiGrid);
+        contentStack.Children.Add(kpiGrid);
 
-        pathSection.Child = pathStack;
-        contentStack.Children.Add(pathSection);
+        // ─── Section 2: Studio Guitar SoundFont (.sf2) 4-Slot Engine ─────────────────
+        contentStack.Children.Add(AppDialogs.CreateSectionHeader("吉他实录音色引擎（MeltySynth）"));
 
-        // ─── Section 1.5: Studio Guitar SoundFont (.sf2) 4-Slot Engine ───────────────
-        var sfSection = new Border
+        var toneShapeToggle = new Ui.ToggleSwitch
         {
-            Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 11, 14, 11),
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        var sfStack = new StackPanel();
-        var sfHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-        var toneShapeCheck = new CheckBox
-        {
-            Content = "箱体/音箱后级润色（Martin D 桶 · Fender 音箱）",
             IsChecked = store.EnableGuitarToneShaping,
-            FontSize = 11.2,
-            Foreground = AppDialogs.BodyBrush,
+            OnContent = "已开启",
+            OffContent = "已关闭",
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "开启后为木吉他补充 D 桶箱体共鸣与拨片空气感，为 Fender 电吉他加入弹簧混响与电子管 4×12 箱体模拟"
         };
-        toneShapeCheck.Checked += (_, _) => store.SetEnableGuitarToneShaping(true);
-        toneShapeCheck.Unchecked += (_, _) => store.SetEnableGuitarToneShaping(false);
-        DockPanel.SetDock(toneShapeCheck, Dock.Right);
-        sfHeader.Children.Add(toneShapeCheck);
+        toneShapeToggle.Checked += (_, _) => store.SetEnableGuitarToneShaping(true);
+        toneShapeToggle.Unchecked += (_, _) => store.SetEnableGuitarToneShaping(false);
 
-        sfHeader.Children.Add(new TextBlock
+        var toneShapeCard = new Ui.CardControl
         {
-            Text = "吉他实录音色引擎（四音色独立 .sf2 槽位）",
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.TitleBrush,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        sfStack.Children.Add(sfHeader);
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Speaker224, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "箱体 / 音箱后级润色",
+                "Martin D 桶箱体共鸣 · Fender 弹簧混响与电子管 4×12 箱体模拟"),
+            Content = toneShapeToggle
+        };
+        contentStack.Children.Add(toneShapeCard);
 
         var sfStatusText = new TextBlock
         {
-            FontSize = 11.2,
+            FontSize = 11.5,
             Foreground = AppDialogs.MutedBrush,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, 2, 0, 0)
         };
-        sfStack.Children.Add(sfStatusText);
+        var sfHeaderStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        sfHeaderStack.Children.Add(new TextBlock
+        {
+            Text = "四音色独立 SoundFont (.sf2) 槽位",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush
+        });
+        sfHeaderStack.Children.Add(sfStatusText);
 
         var previewAudio = new GuitarAudioService();
         window.Closed += (_, _) => previewAudio.Dispose();
@@ -205,14 +254,6 @@ internal static class SettingsDialog
             (GuitarToneKind.ElectricOverdrive, "电吉他过载", [40, 47, 52, 56], false)  // Punchy E power chord
         ];
 
-        var slotListBorder = new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 4, 10, 4)
-        };
         var slotListStack = new StackPanel();
         var slotRefreshers = new List<Action>();
 
@@ -223,12 +264,18 @@ internal static class SettingsDialog
             {
                 BorderBrush = AppDialogs.DividerBrush,
                 BorderThickness = new Thickness(0, si == 0 ? 0 : 1, 0, 0),
-                Padding = new Thickness(0, 6, 0, 6)
+                Padding = new Thickness(0, 7, 0, 7)
             };
             var rowDock = new DockPanel();
 
             var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var listenBtn = AppDialogs.CreateSecondaryButton(owner, "试听", minWidth: 52);
+
+            var listenContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            listenContent.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Play24, 12, AppDialogs.BodyBrush));
+            listenContent.Children.Add(new TextBlock { Text = "试听", Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+
+            var listenBtn = AppDialogs.CreateSecondaryButton(owner, "试听", minWidth: 56);
+            listenBtn.Content = listenContent;
             listenBtn.Padding = new Thickness(8, 3, 8, 3);
             listenBtn.FontSize = 11;
             listenBtn.Margin = new Thickness(0, 0, 6, 0);
@@ -256,7 +303,7 @@ internal static class SettingsDialog
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.TitleBrush,
-                Width = 68,
+                Width = 72,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var srcText = new TextBlock
@@ -313,89 +360,91 @@ internal static class SettingsDialog
             rowBorder.Child = rowDock;
             slotListStack.Children.Add(rowBorder);
         }
-        slotListBorder.Child = slotListStack;
-        sfStack.Children.Add(slotListBorder);
 
-        sfSection.Child = sfStack;
-        contentStack.Children.Add(sfSection);
+        var sfCard = new Ui.CardExpander
+        {
+            IsExpanded = true,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            ContentPadding = new Thickness(14, 4, 14, 6),
+            Margin = new Thickness(0, 0, 0, 6),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.MusicNote224, 18, AppDialogs.AccentBrush),
+            Header = sfHeaderStack,
+            Content = slotListStack
+        };
+        contentStack.Children.Add(sfCard);
 
         void RefreshSoundFontUi()
         {
-            sfStatusText.Text = $"引擎状态：{SoundFontGuitarEngine.GetActiveEngineStatusText()}（可分别为每把琴单独挂载 Martin / Fender 等第三方 .sf2）";
+            sfStatusText.Text = $"引擎状态：{SoundFontGuitarEngine.GetActiveEngineStatusText()}（可分别挂载第三方 .sf2）";
             foreach (var r in slotRefreshers) r();
         }
         RefreshSoundFontUi();
 
-        // ─── Section 2: Full Library Backup & Rolling Snapshots ──────────────────────
-        var backupSection = new Border
-        {
-            Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.SubtleBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12, 14, 12),
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        var backupGrid = new Grid();
-        backupGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        backupGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        backupGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        backupGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // ─── Section 3: Full Library Backup & Rolling Snapshots ──────────────────────
+        contentStack.Children.Add(AppDialogs.CreateSectionHeader("整库备份与自动历史快照"));
 
-        var backupTitle = new TextBlock
-        {
-            Text = "整库备份与自动历史快照",
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.TitleBrush,
-            Margin = new Thickness(0, 0, 0, 4)
-        };
-        Grid.SetRow(backupTitle, 0);
-        backupGrid.Children.Add(backupTitle);
+        var manualBackupActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var exportAllBtn = AppDialogs.CreatePrimaryButton(owner, "导出整库...", minWidth: 96);
+        exportAllBtn.Margin = new Thickness(0, 0, 8, 0);
+        var importAllBtn = AppDialogs.CreateAccentOutlineButton(owner, "恢复整库...", minWidth: 96);
+        manualBackupActions.Children.Add(exportAllBtn);
+        manualBackupActions.Children.Add(importAllBtn);
 
-        var backupDesc = new TextBlock
+        var manualBackupCard = new Ui.CardControl
         {
-            Text = $"每次保存曲库时自动在 backups 目录保留最近 {store.MaxRollingBackups} 份历史快照，也支持手动导出整库文件（含全部曲谱、分类与自定义和弦）。",
-            FontSize = 11.5,
-            Foreground = AppDialogs.MutedBrush,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10)
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.ArrowDownload24, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "手动导出与恢复整库备份",
+                "支持 SQLite (.db) 与旧版 JSON，含全部曲谱、分类与自定义和弦"),
+            Content = manualBackupActions
         };
-        Grid.SetRow(backupDesc, 1);
-        backupGrid.Children.Add(backupDesc);
+        contentStack.Children.Add(manualBackupCard);
 
-        var backupBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var exportAllBtn = AppDialogs.CreatePrimaryButton(owner, "导出整库备份...", minWidth: 118);
-        exportAllBtn.Margin = new Thickness(0, 0, 8, 4);
-        var importAllBtn = AppDialogs.CreateAccentOutlineButton(owner, "从文件恢复整库...", minWidth: 126);
-        importAllBtn.Margin = new Thickness(0, 0, 8, 4);
+        var snapshotPanel = new StackPanel();
+        var snapshotBtnRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         var snapshotNowBtn = AppDialogs.CreateSecondaryButton(owner, "立即创建快照", minWidth: 102);
-        snapshotNowBtn.Margin = new Thickness(0, 0, 8, 4);
+        snapshotNowBtn.Margin = new Thickness(0, 0, 8, 2);
         var restoreSnapshotBtn = AppDialogs.CreateSecondaryButton(owner, "恢复选中快照", minWidth: 102);
-        restoreSnapshotBtn.Margin = new Thickness(0, 0, 0, 4);
+        restoreSnapshotBtn.Margin = new Thickness(0, 0, 0, 2);
         restoreSnapshotBtn.IsEnabled = false;
-
-        backupBtnRow.Children.Add(exportAllBtn);
-        backupBtnRow.Children.Add(importAllBtn);
-        backupBtnRow.Children.Add(snapshotNowBtn);
-        backupBtnRow.Children.Add(restoreSnapshotBtn);
-        Grid.SetRow(backupBtnRow, 2);
-        backupGrid.Children.Add(backupBtnRow);
+        snapshotBtnRow.Children.Add(snapshotNowBtn);
+        snapshotBtnRow.Children.Add(restoreSnapshotBtn);
+        snapshotPanel.Children.Add(snapshotBtnRow);
 
         var backupsList = new ListBox
         {
-            Background = Brushes.White,
-            BorderBrush = AppDialogs.InputBorderBrush,
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
             FontSize = 12,
-            Padding = new Thickness(4)
+            Padding = new Thickness(4),
+            MinHeight = 126,
+            MaxHeight = 200
         };
-        Grid.SetRow(backupsList, 3);
-        backupGrid.Children.Add(backupsList);
+        snapshotPanel.Children.Add(backupsList);
 
-        backupSection.Child = backupGrid;
-        backupSection.MinHeight = 200;
-        contentStack.Children.Add(backupSection);
+        var snapshotsCard = new Ui.CardExpander
+        {
+            IsExpanded = true,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            ContentPadding = new Thickness(14, 10, 14, 12),
+            Margin = new Thickness(0, 0, 0, 4),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.History24, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "自动历史快照",
+                $"每次保存曲库时自动在 backups 目录保留最近 {store.MaxRollingBackups} 份历史快照"),
+            Content = snapshotPanel
+        };
+        contentStack.Children.Add(snapshotsCard);
 
         // ─── Footer ──────────────────────────────────────────────────────────────────
         var footer = new DockPanel { LastChildFill = false };
@@ -405,7 +454,7 @@ internal static class SettingsDialog
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 420
+            MaxWidth = 460
         };
         DockPanel.SetDock(statusText, Dock.Left);
         footer.Children.Add(statusText);
@@ -427,19 +476,25 @@ internal static class SettingsDialog
             pathBox.Text = store.DataDirectory;
             if (LibraryStore.IsDataDirOverriddenByEnv)
             {
-                pathHint.Text = "当前正由环境变量 XIANPU_DATA_DIR 指定数据目录，界面修改已锁定。";
+                pathInfoBar.Title = "环境变量已接管数据目录";
+                pathInfoBar.Message = "当前正由环境变量 XIANPU_DATA_DIR 指定数据目录，界面修改已锁定。";
+                pathInfoBar.Severity = Ui.InfoBarSeverity.Warning;
                 changeDirBtn.IsEnabled = false;
                 resetDirBtn.IsEnabled = false;
             }
             else if (store.IsUsingCustomDataDirectory)
             {
-                pathHint.Text = "当前使用自定义数据目录（配置记录在默认目录的 settings.json 中，升级或重装软件不会丢失）。";
+                pathInfoBar.Title = "已启用自定义数据目录";
+                pathInfoBar.Message = "配置记录在默认目录的 settings.json 中，升级或重装软件不会丢失。";
+                pathInfoBar.Severity = Ui.InfoBarSeverity.Success;
                 changeDirBtn.IsEnabled = true;
                 resetDirBtn.IsEnabled = true;
             }
             else
             {
-                pathHint.Text = "结构化曲库已采用本地 SQLite（stringnote.db · WAL 模式），音频等资源托管在 assets/ 目录，升级重装均不覆盖。";
+                pathInfoBar.Title = "本地 SQLite 曲库就绪";
+                pathInfoBar.Message = "结构化曲库采用本地 SQLite（stringnote.db · WAL 模式），音频托管在 assets/ 目录，升级重装均不覆盖。";
+                pathInfoBar.Severity = Ui.InfoBarSeverity.Informational;
                 changeDirBtn.IsEnabled = true;
                 resetDirBtn.IsEnabled = false;
             }
@@ -741,7 +796,8 @@ internal static class SettingsDialog
             null,
             resizable: false,
             out var body,
-            badgeText: "库");
+            badgeText: "库",
+            badgeIcon: Ui.SymbolRegular.Database24);
 
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

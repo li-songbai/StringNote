@@ -49,7 +49,8 @@ internal static class AppDialogs
         bool resizable,
         out Grid bodyHost,
         string badgeText = "笺",
-        Color? badgeColor = null)
+        Color? badgeColor = null,
+        Wpf.Ui.Controls.SymbolRegular? badgeIcon = null)
     {
         var workArea = SystemParameters.WorkArea;
         var clampedWidth = Math.Min(width + 28, Math.Max(340, workArea.Width - 24));
@@ -133,15 +134,15 @@ internal static class AppDialogs
         };
 
         var resolvedBadgeColor = badgeColor ?? AccentColor;
-        var badge = new Border
-        {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(6),
-            Background = Freeze(new SolidColorBrush(resolvedBadgeColor)),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-            Child = new TextBlock
+        UIElement badgeChild = badgeIcon.HasValue
+            ? new Wpf.Ui.Controls.SymbolIcon(badgeIcon.Value)
+            {
+                FontSize = 14,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+            : new TextBlock
             {
                 Text = badgeText,
                 Foreground = Brushes.White,
@@ -149,7 +150,17 @@ internal static class AppDialogs
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
-            }
+            };
+
+        var badge = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(7),
+            Background = Freeze(new SolidColorBrush(resolvedBadgeColor)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = badgeChild
         };
         Grid.SetColumn(badge, 0);
         headerGrid.Children.Add(badge);
@@ -589,6 +600,50 @@ internal static class AppDialogs
             Template = BuildRoundedButtonTemplate(DangerHoverBrush)
         };
         return btn;
+    }
+
+    internal static TextBlock CreateSectionHeader(string text, double topMargin = 12) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = MutedBrush,
+        Margin = new Thickness(2, topMargin, 0, 6)
+    };
+
+    internal static Wpf.Ui.Controls.SymbolIcon CreateFluentIcon(
+        Wpf.Ui.Controls.SymbolRegular symbol,
+        double fontSize = 18,
+        Brush? foreground = null) => new(symbol)
+        {
+            FontSize = fontSize,
+            Foreground = foreground ?? BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+    internal static StackPanel CreateCardHeader(string title, string? subtitle = null)
+    {
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TitleBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11.5,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
+        return stack;
     }
 
     internal static void CloseWithResult(Window window, bool result)

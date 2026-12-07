@@ -403,6 +403,27 @@ public partial class MainWindow
     private void ExitWindow_Click(object sender, RoutedEventArgs e) =>
         ExitApplication();
 
+    protected override void SetWindowChrome()
+    {
+        try
+        {
+            System.Windows.Shell.WindowChrome.SetWindowChrome(
+                this,
+                new System.Windows.Shell.WindowChrome
+                {
+                    CaptionHeight = 46,
+                    CornerRadius = default,
+                    GlassFrameThickness = new Thickness(0),
+                    ResizeBorderThickness = new Thickness(6),
+                    UseAeroCaptionButtons = false
+                });
+        }
+        catch (COMException)
+        {
+            // Ignore COM interop exceptions during early handle initialization.
+        }
+    }
+
     private void UpdateMaximizeVisual()
     {
         var isMaximized = WindowState == WindowState.Maximized;
