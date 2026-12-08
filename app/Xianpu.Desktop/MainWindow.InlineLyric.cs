@@ -497,6 +497,31 @@ public partial class MainWindow
             OpenInlineLyricEditor(target);
     }
 
+    private void MergeAdjacentLines(int firstLineIndex)
+    {
+        if (_selectedSong is null || ScoreSurface is null)
+            return;
+
+        CommitInlineLyricEdit(refocusSurface: false);
+        ChordPopover.IsOpen = false;
+
+        if (!LyricLineEditHelper.CanMergeAdjacentLines(_selectedSong, firstLineIndex))
+            return;
+
+        var mergedIndex = LyricLineEditHelper.MergeAdjacentLines(_selectedSong, firstLineIndex);
+        if (mergedIndex < 0)
+            return;
+
+        ScoreSurface.Rebuild();
+        UpdateViewportScale();
+        SaveSelectedSongQuietly();
+        RefreshLibraryList();
+        UpdatePartArrangeButtonCue();
+        UpdateActionStates();
+        ScoreSurface.Focus();
+        SetStatus("已合并相邻两句歌词（和弦位置已自动保留并留白，超宽时自动换行，按 Ctrl+Z 可撤销）。");
+    }
+
     private void EnsureInlineEditorVisible(Rect surfaceBounds)
     {
         if (ScoreScrollViewer is null || ScoreSurface is null)

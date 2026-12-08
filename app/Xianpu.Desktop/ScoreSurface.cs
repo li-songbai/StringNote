@@ -177,6 +177,7 @@ public sealed partial class ScoreSurface : FrameworkElement
         InvalidateVisual();
     }
     public event Action<int>? AddAltLyricRequested;
+    public event Action<int>? MergeLinesRequested;
     public event Action? PartArrangeRequested;
     public event Action<int>? InsertPartAfterRequested;
     public event Action<string>? StatusMessageRequested;
@@ -2322,6 +2323,20 @@ public sealed partial class ScoreSurface : FrameworkElement
                     InlineLyricEditRequested?.Invoke(target);
             };
             menu.Items.Add(inlineEditItem);
+
+            if (LyricLineEditHelper.CanMergeAdjacentLines(Song, lineAnchor.LineIndex - 1))
+            {
+                var mergePrevItem = new System.Windows.Controls.MenuItem { Header = "与上一句合并" };
+                mergePrevItem.Click += (_, _) => MergeLinesRequested?.Invoke(lineAnchor.LineIndex - 1);
+                menu.Items.Add(mergePrevItem);
+            }
+
+            if (LyricLineEditHelper.CanMergeAdjacentLines(Song, lineAnchor.LineIndex))
+            {
+                var mergeNextItem = new System.Windows.Controls.MenuItem { Header = "与下一句合并" };
+                mergeNextItem.Click += (_, _) => MergeLinesRequested?.Invoke(lineAnchor.LineIndex);
+                menu.Items.Add(mergeNextItem);
+            }
 
             var addAltItem = new System.Windows.Controls.MenuItem
             {

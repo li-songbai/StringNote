@@ -133,6 +133,167 @@ internal static class LyricLineEditHelper
         return insertedIndex;
     }
 
+    public static bool CanMergeAdjacentLines(SongModel? song, int firstLineIndex)
+    {
+        if (song is null || firstLineIndex < 0 || firstLineIndex + 1 >= song.Lines.Count)
+            return false;
+
+        var first = song.Lines[firstLineIndex];
+        var second = song.Lines[firstLineIndex + 1];
+        if (first.IsReferenceLine || second.IsReferenceLine)
+            return false;
+
+        // Do not merge across an interlude TAB section anchored between the two lines
+        foreach (var tab in song.TabSections)
+        {
+            if (tab.Kind == TabSectionKind.Interlude && tab.InsertAfterLineIndex == firstLineIndex)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Merges song.Lines[firstLineIndex] and song.Lines[firstLineIndex + 1] into a single LyricLine,
+    /// preserving all chord positions, pickup (BeforeChar) breathing room, trailing sustain chords,
+    /// stacked AltLyrics alignment, part metadata, and subsequent interlude indices.
+    /// Returns firstLineIndex on success, or -1 if the lines cannot be merged.
+    /// </summary>
+    public static int MergeAdjacentLines(SongModel song, int firstLineIndex)
+    {
+        if (!CanMergeAdjacentLines(song, firstLineIndex))
+            return -1;
+
+        var first = song.Lines[firstLineIndex];
+        var second = song.Lines[firstLineIndex + 1];
+
+        var rawLeft = first.Text ?? "";
+        var rawRight = second.Text ?? "";
+        var leftText = rawLeft.TrimEnd();
+        var rightText = rawRight.TrimStart();
+        var rightTrimmedLeading = rawRight.Length - rightText.Length;
+
+        var hasFirstTrailingChord = first.Chords.Any(c => c.Position >= leftText.Length);
+        var hasSecondLeadingBeforeChord = second.Chords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0 && c.BeforeChar);
+        var hasSecondLeadingChord = second.Chords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0);
+
+        string sep;
+        if (leftText.Length == 0 && rightText.Length == 0)
+        {
+            sep = first.Chords.Count > 0 && second.Chords.Count > 0 ? "   " : "";
+        }
+        else if (leftText.Length == 0)
+        {
+            sep = first.Chords.Count > 0
+                ? (hasSecondLeadingBeforeChord ? "   " : "  ")
+                : "";
+        }
+        else if (rightText.Length == 0)
+        {
+            sep = second.Chords.Count > 0 && hasFirstTrailingChord ? "  " : "";
+        }
+        else
+        {
+            var endsWithPausePunct = EndsWithFullwidthPausePunct(leftText);
+            if (hasFirstTrailingChord)
+            {
+                // Keep first line's trailing chord on space 0, with 1-2 spaces of air before second phrase
+                sep = hasSecondLeadingBeforeChord || hasSecondLeadingChord ? "   " : "  ";
+            }
+            else if (hasSecondLeadingBeforeChord)
+            {
+                // Leave >=17px visual breathing gap for the 13px BeforeChar pickup bracket before char 0 of second phrase
+                sep = endsWithPausePunct ? "  " : "   ";
+            }
+            else
+            {
+                sep = endsWithPausePunct ? "" : " ";
+            }
+        }
+
+        var mergedText = leftText + sep + rightText;
+        var secondOffset = leftText.Length + sep.Length;
+
+        var mergedChords = new List<ChordPlacement>(first.Chords.Count + second.Chords.Count);
+        foreach (var chord in first.Chords)
+        {
+            if (chord.Position >= leftText.Length)
+            {
+                // Anchor trailing chord of the first line cleanly at the seam right after leftText
+                chord.Position = Math.Clamp(leftText.Length, 0, mergedText.Length);
+                chord.BeforeChar = false;
+            }
+            else
+            {
+                chord.Position = Math.Clamp(chord.Position, 0, leftText.Length);
+            }
+            mergedChords.Add(chord);
+        }
+
+        foreach (var chord in second.Chords)
+        {
+            var relPos = Math.Clamp(chord.Position - rightTrimmedLeading, 0, rightText.Length);
+            chord.Position = Math.Clamp(secondOffset + relPos, 0, mergedText.Length);
+            mergedChords.Add(chord);
+        }
+
+        mergedChords.Sort((a, b) =>
+        {
+            var cmp = a.Position.CompareTo(b.Position);
+            return cmp != 0 ? cmp : (a.BeforeChar == b.BeforeChar ? 0 : (a.BeforeChar ? -1 : 1));
+        });
+        DeduplicateAnchors(mergedChords);
+
+        var maxAltCount = Math.Max(first.AltLyrics.Count, second.AltLyrics.Count);
+        var mergedAltLyrics = new List<string>(maxAltCount);
+        if (maxAltCount > 0)
+        {
+            var leftTargetHalfCells = PartAnalyzer.MeasureHalfCells(leftText);
+            for (var v = 0; v < maxAltCount; v++)
+            {
+                var a1 = v < first.AltLyrics.Count ? (first.AltLyrics[v] ?? "").TrimEnd() : "";
+                var a2 = v < second.AltLyrics.Count ? (second.AltLyrics[v] ?? "").TrimStart() : "";
+                if (a2.Length == 0)
+                {
+                    mergedAltLyrics.Add(a1);
+                }
+                else
+                {
+                    var padHalfCells = Math.Max(0, leftTargetHalfCells - PartAnalyzer.MeasureHalfCells(a1));
+                    var padding = padHalfCells > 0 ? new string(' ', padHalfCells) : "";
+                    mergedAltLyrics.Add(a1 + padding + sep + a2);
+                }
+            }
+        }
+
+        first.Text = mergedText;
+        first.Chords = mergedChords;
+        first.AltLyrics = mergedAltLyrics;
+        if (string.IsNullOrWhiteSpace(first.PartTitle) && !string.IsNullOrWhiteSpace(second.PartTitle))
+        {
+            first.PartTitle = second.PartTitle;
+            first.RepeatCount = second.RepeatCount;
+        }
+
+        song.Lines.RemoveAt(firstLineIndex + 1);
+
+        foreach (var tab in song.TabSections)
+        {
+            if (tab.Kind == TabSectionKind.Interlude && tab.InsertAfterLineIndex > firstLineIndex)
+                tab.InsertAfterLineIndex--;
+        }
+
+        LibraryStore.NormalizeSong(song);
+        return firstLineIndex;
+    }
+
+    private static bool EndsWithFullwidthPausePunct(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+        return text[^1] is '，' or '。' or '、' or '！' or '？' or '；' or '：' or '…' or '—';
+    }
+
     public static void RemoveVerseOrLine(SongModel song, int lineIndex, int verseIndex)
     {
         if (lineIndex < 0 || lineIndex >= song.Lines.Count)
