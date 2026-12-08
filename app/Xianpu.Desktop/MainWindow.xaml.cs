@@ -187,6 +187,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ScoreSurface.ChordGuideVoicingPickerRequested += OpenChordGuideVoicingPicker;
         ScoreSurface.BatchReplaceChordRequested += BatchReplaceChordInSong;
         ScoreSurface.AddAltLyricRequested += AddAltLyricInline;
+        ScoreSurface.MergeLinesRequested += MergeAdjacentLines;
         ScoreSurface.PartArrangeRequested += OpenPartArrangeDialog;
         ScoreSurface.InsertPartAfterRequested += OpenInsertPartDialog;
         ScoreSurface.StatusMessageRequested += SetStatus;

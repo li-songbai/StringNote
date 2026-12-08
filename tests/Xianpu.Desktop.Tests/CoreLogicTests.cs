@@ -363,6 +363,160 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void LyricLineEditHelper_MergeAdjacentLines_MergesTextChordsAltLyricsAndInterludes()
+    {
+        var song = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    PartTitle = "主歌",
+                    Text = "晚风吹过旧窗台",
+                    AltLyrics = ["灯光落"],
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "C", ShapeId = "C" },
+                        new ChordPlacement { Position = 4, Name = "G", ShapeId = "G" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "木吉他轻轻响起来",
+                    AltLyrics = ["和弦陪夜色慢慢开"],
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Am", ShapeId = "Am" },
+                        new ChordPlacement { Position = 5, Name = "Em", ShapeId = "Em" }
+                    ]
+                },
+                new LyricLine { Text = "尾句" }
+            ],
+            TabSections =
+            [
+                new TabSection { Kind = TabSectionKind.Interlude, InsertAfterLineIndex = 1, Title = "间奏" }
+            ]
+        };
+
+        Assert.True(LyricLineEditHelper.CanMergeAdjacentLines(song, 0));
+        var mergedIdx = LyricLineEditHelper.MergeAdjacentLines(song, 0);
+
+        Assert.Equal(0, mergedIdx);
+        Assert.Equal(2, song.Lines.Count);
+        Assert.Equal("主歌", song.Lines[0].PartTitle);
+        Assert.Equal("晚风吹过旧窗台 木吉他轻轻响起来", song.Lines[0].Text);
+
+        var chords = song.Lines[0].Chords;
+        Assert.Equal(["C", "G", "Am", "Em"], chords.Select(c => c.Name).ToArray());
+        Assert.Equal(0, chords[0].Position);
+        Assert.Equal(4, chords[1].Position);
+        Assert.Equal(8, chords[2].Position);  // '木'
+        Assert.Equal(13, chords[3].Position); // '响'
+
+        // Stacked AltLyrics padded to keep second phrase aligned under '木'
+        Assert.Single(song.Lines[0].AltLyrics);
+        Assert.StartsWith("灯光落", song.Lines[0].AltLyrics[0]);
+        Assert.EndsWith("和弦陪夜色慢慢开", song.Lines[0].AltLyrics[0]);
+        var idxAltSecond = song.Lines[0].AltLyrics[0].IndexOf("和弦", StringComparison.Ordinal);
+        Assert.Equal(
+            PartAnalyzer.MeasureHalfCells("晚风吹过旧窗台 "),
+            PartAnalyzer.MeasureHalfCells(song.Lines[0].AltLyrics[0][..idxAltSecond]));
+
+        // Interlude originally after line 1 now stays after the merged line 0
+        Assert.Equal(0, song.TabSections[0].InsertAfterLineIndex);
+    }
+
+    [Fact]
+    public void LyricLineEditHelper_MergeAdjacentLines_PreservesBreathingRoomForBeforeCharAndTrailingChords()
+    {
+        // Case A: second line starts with a BeforeChar pickup chord
+        var songPickup = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "风吹过旧街口",
+                    Chords = [new ChordPlacement { Position = 0, Name = "C", ShapeId = "C" }]
+                },
+                new LyricLine
+                {
+                    Text = "路灯把影子拉长",
+                    Chords = [new ChordPlacement { Position = 0, BeforeChar = true, Name = "G", ShapeId = "G" }]
+                }
+            ]
+        };
+
+        LyricLineEditHelper.MergeAdjacentLines(songPickup, 0);
+        Assert.Equal("风吹过旧街口   路灯把影子拉长", songPickup.Lines[0].Text);
+        Assert.Equal(2, songPickup.Lines[0].Chords.Count);
+        Assert.Equal(9, songPickup.Lines[0].Chords[1].Position); // '路' after 3 breathing spaces
+        Assert.True(songPickup.Lines[0].Chords[1].BeforeChar);
+
+        // Case B: first line has a trailing sustain chord + second line starts with a chord
+        var songTrailing = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "晚风吹过",
+                    Chords = [new ChordPlacement { Position = 4, Name = "F", ShapeId = "F" }]
+                },
+                new LyricLine
+                {
+                    Text = "旧窗台",
+                    Chords = [new ChordPlacement { Position = 0, Name = "G", ShapeId = "G" }]
+                }
+            ]
+        };
+
+        LyricLineEditHelper.MergeAdjacentLines(songTrailing, 0);
+        Assert.Equal("晚风吹过   旧窗台", songTrailing.Lines[0].Text);
+        Assert.Equal(2, songTrailing.Lines[0].Chords.Count);
+        Assert.Equal(4, songTrailing.Lines[0].Chords[0].Position); // trailing F anchored right at seam
+        Assert.False(songTrailing.Lines[0].Chords[0].BeforeChar);
+        Assert.Equal(7, songTrailing.Lines[0].Chords[1].Position); // G stays on '旧'
+
+        // Case C: first line ends with fullwidth comma and no seam chord -> no redundant space
+        var songPunct = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine { Text = "晚风吹过旧窗台，" },
+                new LyricLine { Text = "木吉他轻轻响起来" }
+            ]
+        };
+        LyricLineEditHelper.MergeAdjacentLines(songPunct, 0);
+        Assert.Equal("晚风吹过旧窗台，木吉他轻轻响起来", songPunct.Lines[0].Text);
+    }
+
+    [Fact]
+    public void LyricLineEditHelper_CanMergeAdjacentLines_BlocksReferenceLinesAndInterludesBetween()
+    {
+        var song = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine { Text = "第一句" },
+                new LyricLine { Text = "第二句" },
+                new LyricLine { Text = "同副歌", ReferencePartTitle = "副歌" }
+            ],
+            TabSections =
+            [
+                new TabSection { Kind = TabSectionKind.Interlude, InsertAfterLineIndex = 0, Title = "间奏" }
+            ]
+        };
+
+        // Blocked by interlude TAB strictly between line 0 and line 1
+        Assert.False(LyricLineEditHelper.CanMergeAdjacentLines(song, 0));
+        // Blocked by reference line at index 2
+        Assert.False(LyricLineEditHelper.CanMergeAdjacentLines(song, 1));
+        Assert.Equal(-1, LyricLineEditHelper.MergeAdjacentLines(song, 0));
+        Assert.Equal(3, song.Lines.Count);
+    }
+
+    [Fact]
     public void ChordVoicingEngine_DerivesValidPlayableDiagramsForExtendedAndAlteredChords()
     {
         int[] openPitches = [4, 9, 2, 7, 11, 4];
