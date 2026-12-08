@@ -213,6 +213,7 @@ public sealed class DocScreenshotGenerator
             {
                 try { mainWin?.Close(); } catch { }
                 PumpDispatcher(100);
+                try { Dispatcher.CurrentDispatcher.InvokeShutdown(); } catch { }
             }
         });
 
@@ -259,8 +260,15 @@ public sealed class DocScreenshotGenerator
     {
         if (Application.Current is null)
         {
-            var app = new App();
+            var app = new App
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown
+            };
             app.InitializeComponent();
+        }
+        else
+        {
+            Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         }
 
         try
