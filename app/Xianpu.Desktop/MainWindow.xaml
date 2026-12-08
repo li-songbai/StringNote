@@ -185,6 +185,7 @@
                         </StackPanel>
 
                         <TextBlock x:Name="CaptionSongTitle" Text="{Binding CaptionSongTitle}"
+                                   Visibility="Collapsed"
                                    FontSize="11.5" Foreground="#A1A1AA" VerticalAlignment="Center"
                                    Margin="6,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="140" />
                     </StackPanel>

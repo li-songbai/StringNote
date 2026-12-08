@@ -351,9 +351,9 @@ internal static class TabEditorWindow
         barToolbar.Children.Add(voltaBox);
         barToolbar.Children.Add(barColsBox);
         barToolbar.Children.Add(showRhythmCheck);
-        barToolbar.Children.Add(new Border { Width = 1, Height = 18, Background = AppDialogs.SubtleBorderBrush, Margin = new Thickness(0, 2, 7, 2) });
 
         var templatesMenuBtn = MakeSmallBtn(owner, "模板 ▾");
+        templatesMenuBtn.Margin = new Thickness(10, 2, 4, 2);
         templatesMenuBtn.ToolTip = "向当前小节快速填入常用 4/4、3/4 分解或扫弦节奏型模板";
         templatesMenuBtn.Click += (_, _) =>
         {
@@ -373,6 +373,7 @@ internal static class TabEditorWindow
         };
 
         var ioMenuBtn = MakeSmallBtn(owner, "导入 / 导出 ▾");
+        ioMenuBtn.Margin = new Thickness(0, 2, 0, 2);
         ioMenuBtn.ToolTip = "导入 ASCII 文本谱、.xianputab.json 片段，或导出片段与标准 MIDI (.mid)";
         ioMenuBtn.Click += (_, _) =>
         {
@@ -395,8 +396,8 @@ internal static class TabEditorWindow
             menu.IsOpen = true;
         };
 
-        barToolbar.Children.Add(templatesMenuBtn);
-        barToolbar.Children.Add(ioMenuBtn);
+        metaPanel.Children.Add(templatesMenuBtn);
+        metaPanel.Children.Add(ioMenuBtn);
 
         Grid.SetRow(barToolbar, 1);
         root.Children.Add(barToolbar);
