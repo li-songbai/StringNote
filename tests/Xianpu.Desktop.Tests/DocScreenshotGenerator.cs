@@ -48,18 +48,23 @@ public sealed class DocScreenshotGenerator
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = 0,
                     Top = 0,
-                    Width = 1280,
-                    Height = 800,
+                    Width = 1320,
+                    Height = 820,
                     ShowActivated = false
                 };
                 mainWin.Show();
+                // Override headless 1024x768 adaptive clamp so top bar shows all 4 workspaces cleanly
+                mainWin.Width = 1320;
+                mainWin.Height = 820;
                 PumpDispatcher(450);
 
                 var vm = GetPrivateField<MainViewModel>(mainWin, "_vm");
                 var theoryStudio = GetPrivateField<TheoryStudioView>(mainWin, "TheoryStudio");
                 var activeStore = GetPrivateField<LibraryStore>(mainWin, "_store");
                 var activeLib = vm.Library;
-                var selectedSong = vm.SelectedSong ?? vocalSong;
+                var richSong = activeLib.Songs.FirstOrDefault(s => s.Title == "晴天路口") ?? vm.SelectedSong ?? vocalSong;
+                InvokePrivateMethod(mainWin, "SelectSong", richSong);
+                PumpDispatcher(350);
 
                 // ── 01. 写谱编曲主界面（曲库 + 首现指法图 + 谱首和弦总览 + 前奏六线谱）──
                 vm.EnterEditModeCommand.Execute(null);
@@ -85,7 +90,7 @@ public sealed class DocScreenshotGenerator
                 // ── 03. 智能选调 / 变调夹与全曲和声透视 ──
                 CaptureModalDialog(mainWin, Path.Combine(outDir, "03-harmony-assistant.png"), () =>
                 {
-                    HarmonyAssistantDialog.Show(mainWin, selectedSong);
+                    HarmonyAssistantDialog.Show(mainWin, richSong);
                 });
 
                 // ── 04. 独立六线谱 (TAB) 编辑器（16 列电吉他 Solo 含三连音/推弦/滑音/闷音/反复）──
@@ -143,11 +148,11 @@ public sealed class DocScreenshotGenerator
                 // ── 07a. 弦笺曲谱名片卡预览弹窗（微信免原图二维码）──
                 CaptureModalDialog(mainWin, Path.Combine(outDir, "07-share-card-dialog.png"), () =>
                 {
-                    InvokePrivateMethod(mainWin, "ShowShareCardDialogForSong", selectedSong);
+                    InvokePrivateMethod(mainWin, "ShowShareCardDialogForSong", richSong);
                 });
 
                 // ── 07b. 直接输出 1080x540 弦笺曲谱名片卡原图 ──
-                if (ScoreShareCardService.TryRenderShareCard(selectedSong, out var cardPng, out _, out _, out _))
+                if (ScoreShareCardService.TryRenderShareCard(richSong, out var cardPng, out _, out _, out _))
                 {
                     File.WriteAllBytes(Path.Combine(outDir, "07b-share-card-raw.png"), cardPng);
                 }
@@ -178,6 +183,7 @@ public sealed class DocScreenshotGenerator
 
                 // ── 12. 扒谱与指板 · CAGED 五色指板与四阶 28 节乐理课 ──
                 InvokePrivateMethod(theoryStudio, "SwitchTab", 0, false); // TabLessons
+                InvokePrivateMethod(theoryStudio, "LoadLesson", 12, 0, true, true); // CAGED 课程展示五色拼图
                 PumpDispatcher(350);
                 CaptureWindowContent(mainWin, Path.Combine(outDir, "12-theory-caged-lessons.png"));
 
@@ -200,10 +206,12 @@ public sealed class DocScreenshotGenerator
                 });
 
                 // ── 16. 设置、四音色 SoundFont 与 SQLite 曲库备份中心 ──
+                Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", null);
                 CaptureModalDialog(mainWin, Path.Combine(outDir, "16-settings-dialog.png"), () =>
                 {
                     SettingsDialog.Show(mainWin, activeStore, () => activeLib, (_, _) => { });
                 });
+                Environment.SetEnvironmentVariable("XIANPU_DATA_DIR", tempDataDir);
             }
             catch (Exception ex)
             {
@@ -341,7 +349,15 @@ public sealed class DocScreenshotGenerator
         {
             if (!preserveTransparency)
                 dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
-            dc.DrawRectangle(new VisualBrush(target) { Stretch = Stretch.None }, null, new Rect(0, 0, w, h));
+            var vb = new VisualBrush(target)
+            {
+                Viewbox = new Rect(0, 0, w, h),
+                ViewboxUnits = BrushMappingMode.Absolute,
+                AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top,
+                Stretch = Stretch.None
+            };
+            dc.DrawRectangle(vb, null, new Rect(0, 0, w, h));
         }
 
         var rtb = new RenderTargetBitmap(pw, ph, 96.0 * scale, 96.0 * scale, PixelFormats.Pbgra32);
