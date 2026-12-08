@@ -373,6 +373,283 @@ public static class WinMediaFoundationDecoder
         }
     }
 
+    /// <summary>
+    /// Decodes an entire audio file (MP3/WAV/M4A/FLAC/WMA, up to <paramref name="maxSeconds"/>) into stereo 44.1 kHz
+    /// float PCM arrays for zero-drift WSOLA time-stretching and sample-accurate waveOut playback.
+    /// </summary>
+    public static bool TryDecodeStereo44100(
+        string filePath,
+        double maxSeconds,
+        out float[] left,
+        out float[] right,
+        out double durationSeconds,
+        out string? error)
+    {
+        left = [];
+        right = [];
+        durationSeconds = 0;
+        error = null;
+
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            error = "当前环境不支持 Media Foundation 解码。";
+            return false;
+        }
+
+        var startedMf = false;
+        IMFSourceReader? reader = null;
+        IMFMediaType? reqType = null;
+        IMFMediaType? actualType = null;
+
+        try
+        {
+            var hr = MFStartup(MfVersion, MfStartupLight);
+            if (hr != 0)
+            {
+                error = $"MFStartup 失败 (0x{hr:X8})";
+                return false;
+            }
+            startedMf = true;
+
+            var fileUri = new Uri(Path.GetFullPath(filePath), UriKind.Absolute).AbsoluteUri;
+            hr = MFCreateSourceReaderFromURL(fileUri, IntPtr.Zero, out reader);
+            if (hr != 0 || reader is null)
+            {
+                hr = MFCreateSourceReaderFromURL(Path.GetFullPath(filePath), IntPtr.Zero, out reader);
+                if (hr != 0 || reader is null)
+                {
+                    error = $"无法读取音频流 (0x{hr:X8})";
+                    return false;
+                }
+            }
+
+            uint audioStreamIndex = StreamIndexFirstAudio;
+            for (uint s = 0; s < 8; s++)
+            {
+                if (reader.GetCurrentMediaType(s, out var probeType) == 0 && probeType is not null)
+                {
+                    try
+                    {
+                        if (probeType.GetMajorType(out var major) == 0 && major == MfMediaTypeAudio)
+                        {
+                            audioStreamIndex = s;
+                            break;
+                        }
+                    }
+                    finally
+                    {
+                        SafeRelease(probeType);
+                    }
+                }
+            }
+
+            _ = reader.SetStreamSelection(StreamIndexAllStreams, 0);
+            hr = reader.SetStreamSelection(audioStreamIndex, 1);
+            if (hr != 0)
+            {
+                error = $"未检测到可解码的音频轨 (0x{hr:X8})";
+                return false;
+            }
+
+            hr = MFCreateMediaType(out reqType);
+            if (hr != 0 || reqType is null)
+            {
+                error = "无法创建音频解码格式描述。";
+                return false;
+            }
+
+            var majorAudio = MfMediaTypeAudio;
+            var subPcm = MfAudioFormatPcm;
+            var keyMajor = MfMtMajorType;
+            var keySub = MfMtAudioSubtype;
+            var keyBits = MfMtAudioBitsPerSample;
+            _ = reqType.SetGUID(ref keyMajor, ref majorAudio);
+            _ = reqType.SetGUID(ref keySub, ref subPcm);
+            _ = reqType.SetUINT32(ref keyBits, 16);
+
+            hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
+            if (hr != 0)
+            {
+                var subFloat = MfAudioFormatFloat;
+                _ = reqType.SetGUID(ref keySub, ref subFloat);
+                _ = reqType.SetUINT32(ref keyBits, 32);
+                hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
+                if (hr != 0)
+                {
+                    _ = reqType.DeleteItem(ref keyBits);
+                    _ = reqType.SetGUID(ref keySub, ref subPcm);
+                    hr = reader.SetCurrentMediaType(audioStreamIndex, IntPtr.Zero, reqType);
+                    if (hr != 0)
+                    {
+                        error = $"音频编码不受系统支持 (0x{hr:X8})";
+                        return false;
+                    }
+                }
+            }
+
+            hr = reader.GetCurrentMediaType(audioStreamIndex, out actualType);
+            if (hr != 0 || actualType is null)
+            {
+                error = "无法读取解码后的音频参数。";
+                return false;
+            }
+
+            var keyCh = MfMtAudioNumChannels;
+            var keySr = MfMtAudioSamplesPerSecond;
+            _ = actualType.GetUINT32(ref keyCh, out var channels);
+            _ = actualType.GetUINT32(ref keySr, out var sr);
+            _ = actualType.GetUINT32(ref keyBits, out var bits);
+            _ = actualType.GetGUID(ref keySub, out var actualSub);
+
+            if (channels == 0 || sr < 8000 || (bits != 16 && bits != 24 && bits != 32))
+            {
+                error = "解码输出参数异常。";
+                return false;
+            }
+
+            var rawSr = (int)sr;
+            var clampedMaxSec = Math.Clamp(maxSeconds, 5.0, 420.0);
+            var probedDur = TryReadDurationSeconds(reader);
+            if (probedDur > clampedMaxSec + 2.0)
+            {
+                error = $"音频时长超过托管变速上限 ({clampedMaxSec:F0}s)";
+                return false;
+            }
+
+            var maxRawFrames = (int)Math.Ceiling(rawSr * clampedMaxSec);
+            var estCap = probedDur > 0 ? Math.Min(maxRawFrames, (int)(rawSr * (probedDur + 0.5))) : Math.Min(maxRawFrames, rawSr * 45);
+            var listL = new List<float>(Math.Max(4096, estCap));
+            var listR = new List<float>(Math.Max(4096, estCap));
+
+            var isFloat = actualSub == MfAudioFormatFloat && bits == 32;
+            var bytesPerSample = (int)(bits / 8);
+            var frameStride = (int)channels * bytesPerSample;
+            var scratch = Array.Empty<byte>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var emptySampleSpins = 0;
+
+            while (listL.Count < maxRawFrames && sw.ElapsedMilliseconds < 12000 && emptySampleSpins < 64)
+            {
+                hr = reader.ReadSample(audioStreamIndex, 0, out _, out var streamFlags, out _, out var sample);
+                if (hr != 0) break;
+
+                if ((streamFlags & SourceReaderEndOfStream) != 0)
+                {
+                    SafeRelease(sample);
+                    break;
+                }
+
+                if ((streamFlags & 0x20) != 0)
+                {
+                    SafeRelease(actualType);
+                    if (reader.GetCurrentMediaType(audioStreamIndex, out actualType) == 0 && actualType is not null)
+                    {
+                        _ = actualType.GetUINT32(ref keyCh, out channels);
+                        _ = actualType.GetUINT32(ref keySr, out sr);
+                        _ = actualType.GetUINT32(ref keyBits, out bits);
+                        _ = actualType.GetGUID(ref keySub, out actualSub);
+                        if (channels > 0 && sr >= 8000 && (bits == 16 || bits == 24 || bits == 32))
+                        {
+                            rawSr = (int)sr;
+                            isFloat = actualSub == MfAudioFormatFloat && bits == 32;
+                            bytesPerSample = (int)(bits / 8);
+                            frameStride = (int)channels * bytesPerSample;
+                            maxRawFrames = (int)Math.Ceiling(rawSr * clampedMaxSec);
+                        }
+                    }
+                }
+
+                if (sample is null)
+                {
+                    emptySampleSpins++;
+                    continue;
+                }
+
+                emptySampleSpins = 0;
+                IMFMediaBuffer? buffer = null;
+                try
+                {
+                    if (sample.ConvertToContiguousBuffer(out buffer) == 0 && buffer is not null)
+                    {
+                        if (buffer.Lock(out var dataPtr, out _, out var curLen) == 0)
+                        {
+                            try
+                            {
+                                if (dataPtr == IntPtr.Zero || curLen < frameStride) continue;
+                                var totalFrames = (int)(curLen / frameStride);
+                                var take = Math.Min(totalFrames, maxRawFrames - listL.Count);
+                                if (take <= 0) continue;
+
+                                var copyBytes = take * frameStride;
+                                if (scratch.Length < copyBytes)
+                                    scratch = new byte[copyBytes];
+                                Marshal.Copy(dataPtr, scratch, 0, copyBytes);
+
+                                for (var f = 0; f < take; f++)
+                                {
+                                    var baseIdx = f * frameStride;
+                                    float ReadCh(int ch)
+                                    {
+                                        var pos = baseIdx + ch * bytesPerSample;
+                                        return (isFloat, bits) switch
+                                        {
+                                            (true, 32) => BitConverter.ToSingle(scratch, pos),
+                                            (false, 16) => BitConverter.ToInt16(scratch, pos) / 32768.0f,
+                                            (false, 24) => (scratch[pos] | (scratch[pos + 1] << 8) | ((sbyte)scratch[pos + 2] << 16)) / 8388608.0f,
+                                            (false, 32) => BitConverter.ToInt32(scratch, pos) / 2147483648.0f,
+                                            _ => 0.0f
+                                        };
+                                    }
+
+                                    var sL = ReadCh(0);
+                                    var sR = channels >= 2 ? ReadCh(1) : sL;
+                                    listL.Add(sL);
+                                    listR.Add(sR);
+                                }
+                            }
+                            finally
+                            {
+                                _ = buffer.Unlock();
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    SafeRelease(buffer);
+                    SafeRelease(sample);
+                }
+            }
+
+            if (listL.Count < 1024)
+            {
+                error = "未解码出足够长度的音频采样。";
+                return false;
+            }
+
+            var (resL, resR) = PcmTimeStretcher.ResampleStereoTo44100(listL.ToArray(), listR.ToArray(), rawSr);
+            left = resL;
+            right = resR;
+            durationSeconds = resL.Length / (double)PcmTimeStretcher.TargetSampleRate;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            SafeRelease(actualType);
+            SafeRelease(reqType);
+            SafeRelease(reader);
+            if (startedMf)
+            {
+                try { _ = MFShutdown(); } catch { }
+            }
+        }
+    }
+
     private static double TryReadDurationSeconds(IMFSourceReader reader)
     {
         var pv = Marshal.AllocHGlobal(24);

@@ -18,17 +18,21 @@ internal sealed class MetronomeService : IDisposable
     private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
 
     private readonly WinWaveOutPlayer _waveOut = new();
-    private readonly byte[] _accentClickWav;
-    private readonly byte[] _normalClickWav;
+    private byte[] _accentClickWav = [];
+    private byte[] _normalClickWav = [];
     private GCHandle _accentHandle;
     private GCHandle _normalHandle;
     private IntPtr _accentPtr;
     private IntPtr _normalPtr;
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _volumeRestartDebounceTimer;
     private readonly Stopwatch _clock = new();
+
+    public static double DefaultVolume { get; set; } = 0.85;
 
     private int _bpm = 80;
     private int _beatsPerBar = 4;
+    private double _volume = DefaultVolume;
     private int _currentBeat;
     private int _lastReportedTotalBeat = -1;
     private double _nextFallbackBeatMs;
@@ -40,6 +44,24 @@ internal sealed class MetronomeService : IDisposable
     public event Action<int, int>? BeatTick;
 
     public bool IsRunning => _running;
+
+    public double Volume
+    {
+        get => _volume;
+        set
+        {
+            var clamped = Math.Clamp(value, 0.0, 1.0);
+            if (Math.Abs(_volume - clamped) < 0.001) return;
+            _volume = clamped;
+            DefaultVolume = clamped;
+            RebuildSingleClickBuffers();
+            if (_running && !_externalSync)
+            {
+                _volumeRestartDebounceTimer.Stop();
+                _volumeRestartDebounceTimer.Start();
+            }
+        }
+    }
 
     public int Bpm
     {
@@ -73,19 +95,40 @@ internal sealed class MetronomeService : IDisposable
 
     public MetronomeService()
     {
-        // 180ms full-tail woodblock clicks so Windows WASAPI / Bluetooth / USB DAC endpoints never swallow short bursts
-        _accentClickWav = BuildWoodblockWav(frequencyHz: 1320.0, totalDurationMs: 180, amplitude: 0.92);
-        _normalClickWav = BuildWoodblockWav(frequencyHz: 920.0, totalDurationMs: 180, amplitude: 0.74);
-        _accentHandle = GCHandle.Alloc(_accentClickWav, GCHandleType.Pinned);
-        _normalHandle = GCHandle.Alloc(_normalClickWav, GCHandleType.Pinned);
-        _accentPtr = _accentHandle.AddrOfPinnedObject();
-        _normalPtr = _normalHandle.AddrOfPinnedObject();
+        RebuildSingleClickBuffers();
 
         _timer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
         _timer.Tick += OnTimerTick;
+
+        _volumeRestartDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(90)
+        };
+        _volumeRestartDebounceTimer.Tick += (_, _) =>
+        {
+            _volumeRestartDebounceTimer.Stop();
+            if (_running && !_externalSync && !_disposed)
+                StartStandaloneHardwareLoop();
+        };
+    }
+
+    private void RebuildSingleClickBuffers()
+    {
+        _accentPtr = IntPtr.Zero;
+        _normalPtr = IntPtr.Zero;
+        if (_accentHandle.IsAllocated) _accentHandle.Free();
+        if (_normalHandle.IsAllocated) _normalHandle.Free();
+
+        // 180ms full-tail woodblock clicks so Windows WASAPI / Bluetooth / USB DAC endpoints never swallow short bursts
+        _accentClickWav = BuildWoodblockWav(frequencyHz: 1320.0, totalDurationMs: 180, amplitude: 0.92 * _volume);
+        _normalClickWav = BuildWoodblockWav(frequencyHz: 920.0, totalDurationMs: 180, amplitude: 0.74 * _volume);
+        _accentHandle = GCHandle.Alloc(_accentClickWav, GCHandleType.Pinned);
+        _normalHandle = GCHandle.Alloc(_normalClickWav, GCHandleType.Pinned);
+        _accentPtr = _accentHandle.AddrOfPinnedObject();
+        _normalPtr = _normalHandle.AddrOfPinnedObject();
     }
 
     public void Start(int bpm, int beatsPerBar = 4, bool externalSync = false)
@@ -145,6 +188,7 @@ internal sealed class MetronomeService : IDisposable
         if (!_running) return;
         _running = false;
         _timer.Stop();
+        _volumeRestartDebounceTimer.Stop();
         _clock.Stop();
         _currentBeat = 0;
         _lastReportedTotalBeat = -1;
@@ -158,7 +202,7 @@ internal sealed class MetronomeService : IDisposable
         _currentBeat = 0;
 
         // Synthesize a continuous sample-accurate 1-bar stereo PCM loop so audio hardware never sleeps between slow beats (e.g., 30-45 BPM)
-        var barLoopWav = BuildBarLoopWav(_bpm, _beatsPerBar);
+        var barLoopWav = BuildBarLoopWav(_bpm, _beatsPerBar, _volume);
         _usingHardwareLoop = _waveOut.TryPlayWav(barLoopWav, loop: true);
         _clock.Restart();
 
@@ -220,6 +264,7 @@ internal sealed class MetronomeService : IDisposable
 
     private void PlaySingleClickSound(bool isAccent)
     {
+        if (_volume <= 0.001) return;
         var wav = isAccent ? _accentClickWav : _normalClickWav;
         if (_waveOut.TryPlayWav(wav, loop: false))
             return;
@@ -238,23 +283,27 @@ internal sealed class MetronomeService : IDisposable
         }
     }
 
-    internal static byte[] BuildBarLoopWav(int bpm, int beatsPerBar)
+    internal static byte[] BuildBarLoopWav(int bpm, int beatsPerBar, double volume = 1.0)
     {
         var clampedBpm = Math.Clamp(bpm <= 0 ? 80 : bpm, 30, 240);
         var clampedBeats = beatsPerBar is 2 or 3 or 4 or 6 ? beatsPerBar : 4;
+        var clampedVol = Math.Clamp(volume, 0.0, 1.0);
         var samplesPerBeat = Math.Max(4410, (int)Math.Round(SampleRate * (60.0 / clampedBpm)));
         var totalSamples = samplesPerBeat * clampedBeats;
         var pcm = new double[totalSamples];
 
-        for (var beat = 0; beat < clampedBeats; beat++)
+        if (clampedVol > 0.001)
         {
-            var isDownbeat = beat == 0;
-            var startSample = beat * samplesPerBeat;
-            MixWoodblockClick(
-                pcm,
-                startSample,
-                frequencyHz: isDownbeat ? 1320.0 : 920.0,
-                amplitude: isDownbeat ? 0.92 : 0.72);
+            for (var beat = 0; beat < clampedBeats; beat++)
+            {
+                var isDownbeat = beat == 0;
+                var startSample = beat * samplesPerBeat;
+                MixWoodblockClick(
+                    pcm,
+                    startSample,
+                    frequencyHz: isDownbeat ? 1320.0 : 920.0,
+                    amplitude: (isDownbeat ? 0.92 : 0.72) * clampedVol);
+            }
         }
 
         return EncodeStereoWavFromMono(pcm);

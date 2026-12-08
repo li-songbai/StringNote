@@ -9,7 +9,7 @@
 - **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
 - **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
 - **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，仅引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI`）
+- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`NAudio`、`SoundTouch.Net`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI`）
 
 ---
 
@@ -19,7 +19,7 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth 立体声实录吉他引擎：内置 Martin 6 弦钢弦 48kHz + FreePats CC0 Fender 电吉他 + 尼龙古典 + Martin/Fender 音箱箱体 DSP + 15 路旋律通道隔离与 ±12 半音 RPN 滑音/揉弦/CC11 快释止音 + 四音色独立自定义 .sf2 槽位）、WinWaveOutPlayer（零依赖 winmm waveOut 44.1kHz 立体声持久音频流、硬件循环与 waveOutGetPosition 采样级时钟）、ScoreShareCodec（v2 列式二进制 + 自适应 GB18030/UTF-8 + Brotli + CRC32 压缩引擎、Unicode 变体选择符 2 行隐形口令、XIANPU://v2/v1 兼容编解码与 PNG tEXt 隐形曲谱数据嵌入/提取）、ScoreShareCardService（弦笺曲谱名片卡 1080×540 高清绘制 + ZXing.Net 二维码编解码，支持微信免原图拖图与 Ctrl+V 贴图导入）、WinAudioDeckBackend（WPF MediaPlayer 状态机 + 原生 MCI 双引擎回退播放）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth 立体声实录吉他引擎：内置 Martin 6 弦钢弦 48kHz + FreePats CC0 Fender 电吉他 + 尼龙古典 + Martin/Fender 音箱箱体 DSP + 15 路旋律通道隔离与 ±12 半音 RPN 滑音/揉弦/CC11 快释止音 + 四音色独立自定义 .sf2 槽位）、WinWaveOutPlayer（零依赖 winmm waveOut 44.1kHz 立体声持久音频流、独立软件增益、硬件循环与 waveOutGetPosition 采样级时钟）、ScoreShareCodec（v2 列式二进制 + 自适应 GB18030/UTF-8 + Brotli + CRC32 压缩引擎、Unicode 变体选择符 2 行隐形口令、XIANPU://v2/v1 兼容编解码与 PNG tEXt 隐形曲谱数据嵌入/提取）、ScoreShareCardService（弦笺曲谱名片卡 1080×540 演出票根风高清绘制 + ZXing.Net 二维码编解码，支持微信免原图拖图与 Ctrl+V 贴图导入）、WinAudioDeckBackend（NAudio 3.x + SoundTouch.Net 零拷贝流式变速不变调/升降调伴奏引擎 + 声卡硬件 DAC 时钟同步）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（带通滤波 + 亚谐波防跳八度 YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
@@ -87,7 +87,9 @@ StringNote/
   - 文本层级：主墨 `#18181B`、正文 `#3F3F46`、次要 `#71717A`
   - 警示色：`#DC2626`（Hover `#B91C1C`）
 - **弹窗与小屏规范**：弹窗统一遵循 [`DESIGN.md`](DESIGN.md) 与 `AppDialogs` 规范，按 `SystemParameters.WorkArea` 限制最大宽高，保证 13 寸小屏（1366×768 / 125%–150% 缩放）完整可见。
-- **克制 NuGet 依赖**：除微软官方 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、纯 C# 音色引擎 `MeltySynth`、轻量纯托管二维码引擎 `ZXing.Net` 与现代组件库 `WPF-UI`（MIT）外，避免引入冗余第三方包以保持安装包精简。
+- **第三方 NuGet 依赖规范（确认制，不静默引入）**：
+  - 核心领域逻辑（谱面渲染、和弦引擎、曲库等）保持自控；涉及复杂底层设施（如音频混音/DSP、变速变调、乐谱格式解析、AI 推理等）时，**优先评估并复用成熟、活跃、协议友好（MIT / BSD / Apache-2.0 / MPL-2.0 / LGPL）的第三方库**，避免重复手搓脆弱的底层轮子。
+  - **禁止静默引入**：新增任何 NuGet 依赖前，必须先向开发者说明「包名、开源协议、预计体积增量、替代/解决的问题」，经确认后再写入 `.csproj`。
 
 ### 3.2 数据与兼容性
 - **本地数据路径**：默认 `%LocalAppData%\Xianpu\stringnote.db`（WAL 模式 + FTS5 索引），托管音频等二进制资源存放于 `assets/` 目录（按 SHA-256 去重）；检测到旧版 `library.json` 时自动无损迁移并归档至 `backups/`；测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。

@@ -23,7 +23,9 @@ internal static class SettingsDialog
         Window owner,
         LibraryStore store,
         Func<LibraryData> getCurrentLibrary,
-        Action<LibraryData, string> applyLoadedLibrary)
+        Action<LibraryData, string> applyLoadedLibrary,
+        Action<double, double, double>? onAudioVolumesChanged = null,
+        Action? onPreferencesChanged = null)
     {
         var workArea = SystemParameters.WorkArea;
         var winWidth = Math.Max(640, Math.Min(760, workArea.Width * 0.86));
@@ -197,8 +199,218 @@ internal static class SettingsDialog
         kpiGrid.Children.Add(mediaKpiCard);
         contentStack.Children.Add(kpiGrid);
 
-        // ─── Section 2: Studio Guitar SoundFont (.sf2) 4-Slot Engine ─────────────────
-        contentStack.Children.Add(AppDialogs.CreateSectionHeader("吉他实录音色引擎（MeltySynth）"));
+        // ─── Section 2: Studio Guitar SoundFont (.sf2) & Independent Volume Mixer ────
+        contentStack.Children.Add(AppDialogs.CreateSectionHeader("独立音量与吉他实录音色（MeltySynth）"));
+
+        var previewAudio = new GuitarAudioService { Volume = store.AuditionVolume };
+        window.Closed += (_, _) => previewAudio.Dispose();
+
+        var volGrid = new Grid();
+        volGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        volGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
+        volGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        volGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
+        volGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+        volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+
+        var audLbl = new TextBlock
+        {
+            Text = "吉他试听音量",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var audSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = Math.Round(store.AuditionVolume * 100.0),
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 8, 0)
+        };
+        var audPctText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(store.AuditionVolume * 100.0)}%",
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right
+        };
+        Grid.SetRow(audLbl, 0); Grid.SetColumn(audLbl, 0);
+        Grid.SetRow(audSlider, 0); Grid.SetColumn(audSlider, 1);
+        Grid.SetRow(audPctText, 0); Grid.SetColumn(audPctText, 2);
+
+        var backLbl = new TextBlock
+        {
+            Text = "伴奏音频音量",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var backSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = Math.Round(store.BackingVolume * 100.0),
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 8, 0)
+        };
+        var backPctText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(store.BackingVolume * 100.0)}%",
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right
+        };
+        Grid.SetRow(backLbl, 2); Grid.SetColumn(backLbl, 0);
+        Grid.SetRow(backSlider, 2); Grid.SetColumn(backSlider, 1);
+        Grid.SetRow(backPctText, 2); Grid.SetColumn(backPctText, 2);
+
+        var metLbl = new TextBlock
+        {
+            Text = "节拍器音量",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.BodyBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var metSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = Math.Round(store.MetronomeVolume * 100.0),
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 8, 0)
+        };
+        var metPctText = new TextBlock
+        {
+            Text = $"{(int)Math.Round(store.MetronomeVolume * 100.0)}%",
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.TitleBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right
+        };
+        Grid.SetRow(metLbl, 4); Grid.SetColumn(metLbl, 0);
+        Grid.SetRow(metSlider, 4); Grid.SetColumn(metSlider, 1);
+        Grid.SetRow(metPctText, 4); Grid.SetColumn(metPctText, 2);
+
+        volGrid.Children.Add(audLbl);
+        volGrid.Children.Add(audSlider);
+        volGrid.Children.Add(audPctText);
+        volGrid.Children.Add(backLbl);
+        volGrid.Children.Add(backSlider);
+        volGrid.Children.Add(backPctText);
+        volGrid.Children.Add(metLbl);
+        volGrid.Children.Add(metSlider);
+        volGrid.Children.Add(metPctText);
+
+        audSlider.ValueChanged += (_, e) =>
+        {
+            var v = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+            audPctText.Text = $"{(int)Math.Round(v * 100.0)}%";
+            previewAudio.Volume = v;
+            store.SetAuditionVolume(v);
+            onAudioVolumesChanged?.Invoke(v, store.BackingVolume, store.MetronomeVolume);
+        };
+        backSlider.ValueChanged += (_, e) =>
+        {
+            var v = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+            backPctText.Text = $"{(int)Math.Round(v * 100.0)}%";
+            store.SetBackingVolume(v);
+            onAudioVolumesChanged?.Invoke(store.AuditionVolume, v, store.MetronomeVolume);
+        };
+        metSlider.ValueChanged += (_, e) =>
+        {
+            var v = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+            metPctText.Text = $"{(int)Math.Round(v * 100.0)}%";
+            store.SetMetronomeVolume(v);
+            onAudioVolumesChanged?.Invoke(store.AuditionVolume, store.BackingVolume, v);
+        };
+
+        var volCard = new Ui.CardExpander
+        {
+            IsExpanded = true,
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            ContentPadding = new Thickness(14, 10, 14, 12),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Speaker224, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "独立音量调节（试听 / 伴奏 / 节拍器）",
+                "三轨独立控制吉他试听、原曲伴奏与节拍器木鱼音量，互不干扰"),
+            Content = volGrid
+        };
+        contentStack.Children.Add(volCard);
+
+        var autoMetroToggle = new Ui.ToggleSwitch
+        {
+            IsChecked = store.AutoMetronomeOnTabPreview,
+            OnContent = "已开启",
+            OffContent = "已关闭",
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "开启后，在曲谱中试听六线谱时自动跟随拍速拉起锁拍节拍器；试听结束自动停止（不影响手动常开节拍器）"
+        };
+        autoMetroToggle.Checked += (_, _) => { store.SetAutoMetronomeOnTabPreview(true); onPreferencesChanged?.Invoke(); };
+        autoMetroToggle.Unchecked += (_, _) => { store.SetAutoMetronomeOnTabPreview(false); onPreferencesChanged?.Invoke(); };
+
+        var autoMetroCard = new Ui.CardControl
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.MusicNote224, 18, AppDialogs.AccentBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "试听六线谱时自动开启节拍器",
+                "点击试听六线谱时自动声卡锁拍打拍，播完或停止试听后自动关闭"),
+            Content = autoMetroToggle
+        };
+        contentStack.Children.Add(autoMetroCard);
+
+        var trayCloseToggle = new Ui.ToggleSwitch
+        {
+            IsChecked = store.MinimizeToTrayOnClose,
+            OnContent = "已开启",
+            OffContent = "已关闭",
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "开启后，点击主窗口右上角关闭按钮将隐藏到右下角系统托盘常驻（右键托盘图标可随时调音、打拍或彻底退出）"
+        };
+        trayCloseToggle.Checked += (_, _) => { store.SetMinimizeToTrayOnClose(true); onPreferencesChanged?.Invoke(); };
+        trayCloseToggle.Unchecked += (_, _) => { store.SetMinimizeToTrayOnClose(false); onPreferencesChanged?.Invoke(); };
+
+        var trayCloseCard = new Ui.CardControl
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.White,
+            BorderBrush = AppDialogs.CardBorderBrush,
+            Padding = new Thickness(14, 10, 14, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Icon = AppDialogs.CreateFluentIcon(Ui.SymbolRegular.Window24, 18, AppDialogs.TitleBrush),
+            Header = AppDialogs.CreateCardHeader(
+                "点关闭按钮时隐藏到系统托盘",
+                "适合桌面常驻练琴：右键右下角图标可随时打开调音器、后台节拍器或彻底退出"),
+            Content = trayCloseToggle
+        };
+        contentStack.Children.Add(trayCloseCard);
 
         var toneShapeToggle = new Ui.ToggleSwitch
         {
@@ -242,9 +454,6 @@ internal static class SettingsDialog
             Foreground = AppDialogs.TitleBrush
         });
         sfHeaderStack.Children.Add(sfStatusText);
-
-        var previewAudio = new GuitarAudioService();
-        window.Closed += (_, _) => previewAudio.Dispose();
 
         (GuitarToneKind Tone, string Name, int[] PreviewChord, bool Arpeggio)[] toneSlots =
         [

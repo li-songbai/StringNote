@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
 
@@ -402,8 +404,191 @@ public partial class MainWindow
     private void ToggleMaximize_Click(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
-    private void ExitWindow_Click(object sender, RoutedEventArgs e) =>
+    private void ExitWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_store.MinimizeToTrayOnClose)
+        {
+            HideToTray();
+            return;
+        }
         ExitApplication();
+    }
+
+    private void HideToTray()
+    {
+        CommitPendingEditsBeforeExit();
+        Hide();
+        _trayService?.ShowMinimizedTipOnce();
+    }
+
+    private TrayMenuState BuildCurrentTrayState()
+    {
+        var effBpm = _metronome.IsRunning
+            ? _metronome.Bpm
+            : (_selectedSong is { Bpm: >= 30 and <= 240 } ? _selectedSong.Bpm : _trayPreferredBpm);
+        var muted = _scoreAudio.Volume <= 0.005 && _backingVolume <= 0.005 && _metronome.Volume <= 0.005;
+        return new TrayMenuState(
+            MetronomeRunning: _metronome.IsRunning,
+            MetronomeBpm: effBpm,
+            ActiveTone: _scoreAudio.Tone,
+            AutoMetronomeOnTabPreview: _store.AutoMetronomeOnTabPreview,
+            MinimizeToTrayOnClose: _store.MinimizeToTrayOnClose,
+            IsAudioMuted: muted);
+    }
+
+    private void SyncTrayMenuState()
+    {
+        _trayService?.UpdateState(BuildCurrentTrayState());
+    }
+
+    private void SyncTrayAndPreferenceUi()
+    {
+        SyncAudioVolumeControls(_scoreAudio.Volume, _backingVolume, _metronome.Volume);
+        SyncTrayMenuState();
+    }
+
+    private TrayMenuCallbacks CreateTrayMenuCallbacks() => new(
+        OnShowRequested: RestoreFromTray,
+        OnOpenTunerRequested: () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            RestoreFromTray();
+            OpenTunerDialog(null);
+        })),
+        OnToggleMetronomeRequested: () => Dispatcher.BeginInvoke(new Action(ToggleMetronomeFromTray)),
+        OnSetMetronomeBpmRequested: bpm => Dispatcher.BeginInvoke(new Action(() => SetMetronomeBpmFromTray(bpm))),
+        OnSwitchWorkspaceRequested: mode => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            RestoreFromTray();
+            switch (mode)
+            {
+                case "practice":
+                    _vm.EnterPracticeModeCommand.Execute(null);
+                    break;
+                case "daily_gym":
+                    _vm.EnterDailyGymModeCommand.Execute(null);
+                    break;
+                case "transcribe":
+                    _vm.EnterTranscribeModeCommand.Execute(null);
+                    break;
+                default:
+                    _vm.EnterEditModeCommand.Execute(null);
+                    break;
+            }
+        })),
+        OnSelectToneRequested: tone => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            ApplySharedGuitarToneFromStudio(tone);
+            SoundFontGuitarEngine.PrewarmToneAsync(tone);
+            TheoryStudio?.SetTone(tone, notifyHost: false);
+            SetStatus($"已从系统托盘切换默认吉他音色：{GuitarAudioService.GetToneDisplayName(tone)}。");
+        })),
+        OnToggleAutoMetronomeOnTabPreview: enabled => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _store.SetAutoMetronomeOnTabPreview(enabled);
+            SyncTrayAndPreferenceUi();
+            SetStatus(enabled
+                ? "已开启：试听六线谱时自动拉起锁拍节拍器。"
+                : "已关闭：试听六线谱时不再自动开启节拍器。");
+        })),
+        OnToggleMinimizeToTrayOnClose: enabled => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _store.SetMinimizeToTrayOnClose(enabled);
+            SyncTrayMenuState();
+            SetStatus(enabled
+                ? "已开启：点击主窗口关闭按钮时隐藏到右下角托盘。"
+                : "已关闭：点击主窗口关闭按钮时直接退出程序。");
+        })),
+        OnToggleMuteAllRequested: () => Dispatcher.BeginInvoke(new Action(ToggleMuteAllFromTray)),
+        OnOpenSettingsRequested: () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            RestoreFromTray();
+            Settings_Click(this, new RoutedEventArgs());
+        })),
+        OnOpenDataDirRequested: () => Dispatcher.BeginInvoke(new Action(OpenDataDirectoryFromTray)),
+        OnCheckUpdateRequested: () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            RestoreFromTray();
+            CheckUpdate_Click(this, new RoutedEventArgs());
+        })),
+        OnExitRequested: () => Dispatcher.BeginInvoke(new Action(ExitApplication)));
+
+    private void ToggleMetronomeFromTray()
+    {
+        if (_metronome.IsRunning)
+        {
+            _metronomeAutoStartedForTab = false;
+            _metronome.Stop();
+            _vm.Practice.SetMetronomeStopped();
+            SetMetronomeToggleCheckedQuietly(false);
+            UpdatePracticeDockMetronomeVisual(active: false);
+            SyncTrayMenuState();
+            SetStatus("已从系统托盘停止节拍器。");
+            return;
+        }
+
+        var bpm = _selectedSong is { Bpm: >= 30 and <= 240 } ? _selectedSong.Bpm : _trayPreferredBpm;
+        var beats = _vm.Practice.CurrentBeatsPerBar;
+        _metronomeAutoStartedForTab = false;
+        _metronome.Start(bpm, beats, externalSync: false);
+        _trayPreferredBpm = bpm;
+        _vm.Practice.SetMetronomeRunning(bpm);
+        SetMetronomeToggleCheckedQuietly(true);
+        UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: beats, bpm: bpm);
+        SyncTrayMenuState();
+        SetStatus($"已从系统托盘开启后台节拍器：{bpm} BPM（{_vm.Practice.MetronomeMeterLabel} 拍）。");
+    }
+
+    private void SetMetronomeBpmFromTray(int bpm)
+    {
+        var clamped = Math.Clamp(bpm, 30, 240);
+        _trayPreferredBpm = clamped;
+        _metronomeAutoStartedForTab = false;
+        var beats = _vm.Practice.CurrentBeatsPerBar;
+        if (_metronome.IsRunning)
+            _metronome.Bpm = clamped;
+        else
+            _metronome.Start(clamped, beats, externalSync: false);
+        _vm.Practice.SetMetronomeRunning(clamped);
+        SetMetronomeToggleCheckedQuietly(true);
+        UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: beats, bpm: clamped);
+        SyncTrayMenuState();
+        SetStatus($"已从系统托盘设置并开启节拍器：{clamped} BPM。");
+    }
+
+    private void ToggleMuteAllFromTray()
+    {
+        var currentlyMuted = _scoreAudio.Volume <= 0.005 && _backingVolume <= 0.005 && _metronome.Volume <= 0.005;
+        if (currentlyMuted)
+        {
+            ApplyAudioVolumes(
+                Math.Clamp(_lastNonZeroAuditionVolume, 0.25, 1.0),
+                Math.Clamp(_lastNonZeroBackingVolume, 0.25, 1.0),
+                Math.Clamp(_lastNonZeroMetronomeVolume, 0.25, 1.0),
+                persist: true,
+                refreshLiveTab: true);
+            SetStatus("已从系统托盘恢复三轨音频音量。");
+        }
+        else
+        {
+            ApplyAudioVolumes(0.0, 0.0, 0.0, persist: true, refreshLiveTab: true);
+            SetStatus("已从系统托盘一键静音全部音频。");
+        }
+    }
+
+    private void OpenDataDirectoryFromTray()
+    {
+        try
+        {
+            var dir = _store.DataDirectory;
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"打开曲库数据目录失败：{ex.Message}");
+        }
+    }
 
     protected override void SetWindowChrome()
     {
@@ -460,6 +645,7 @@ public partial class MainWindow
 
     private void ExitApplication()
     {
+        _isExplicitExit = true;
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();
@@ -475,6 +661,12 @@ public partial class MainWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (!_isExplicitExit && _store.MinimizeToTrayOnClose)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
         CommitPendingEditsBeforeExit();
         StopAutoScroll(clearSession: true);
         StopMainScoreTabPreview();

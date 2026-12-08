@@ -3932,4 +3932,408 @@ public sealed class CoreLogicTests
             Assert.True(peak > 12000, $"Expected punchy woodblock peak on beat {beat + 1}, got {peak}");
         }
     }
+
+    [Fact]
+    public void PitchDetector_ResistsLaptopMicOctaveUpErrorsHumAndNoise()
+    {
+        const int sr = 44100;
+        var std = MusicTheoryCatalog.GetTuning("standard");
+
+        static float[] MakeLaptopMicLowString(double f0Hz, double fundAmp, double harm2Amp, double harm3Amp, double hum50Amp, double noiseAmp, int len = 6144)
+        {
+            var rng = new Random(2026);
+            var buf = new float[len];
+            for (var i = 0; i < len; i++)
+            {
+                var t = (double)i / sr;
+                var sig = fundAmp * Math.Sin(2.0 * Math.PI * f0Hz * t)
+                        + harm2Amp * Math.Sin(2.0 * Math.PI * f0Hz * 2.0 * t)
+                        + harm3Amp * Math.Sin(2.0 * Math.PI * f0Hz * 3.0 * t)
+                        + hum50Amp * Math.Sin(2.0 * Math.PI * 50.0 * t)
+                        + noiseAmp * (rng.NextDouble() * 2.0 - 1.0);
+                buf[i] = (float)(sig * 0.45);
+            }
+            return buf;
+        }
+
+        // 1. Bass-starved laptop mic on 6th string E2 (82.4069 Hz): 2nd harmonic is ~4.8x louder than fundamental + 50Hz mains hum + noise
+        var weakE2 = MakeLaptopMicLowString(82.4069, fundAmp: 0.16, harm2Amp: 0.78, harm3Amp: 0.28, hum50Amp: 0.22, noiseAmp: 0.04);
+        var e2 = Xianpu.Desktop.Services.PitchDetector.Detect(weakE2, sr, 440.0, std);
+        Assert.NotNull(e2);
+        Assert.Equal(40, e2!.NearestMidi);
+        Assert.Equal(0, e2.MatchedTuningStringIndex);
+        Assert.True(Math.Abs(e2.TargetStringCentsError!.Value) < 3.0, $"Weak-fundamental E2 error too high: {e2.TargetStringCentsError:F2}¢ (freq={e2.FrequencyHz:F2}Hz)");
+
+        // 2. Bass-starved laptop mic on 5th string A2 (110.0 Hz)
+        var weakA2 = MakeLaptopMicLowString(110.0, fundAmp: 0.18, harm2Amp: 0.80, harm3Amp: 0.25, hum50Amp: 0.18, noiseAmp: 0.04);
+        var a2 = Xianpu.Desktop.Services.PitchDetector.Detect(weakA2, sr, 440.0, std);
+        Assert.NotNull(a2);
+        Assert.Equal(45, a2!.NearestMidi);
+        Assert.Equal(1, a2.MatchedTuningStringIndex);
+        Assert.True(Math.Abs(a2.TargetStringCentsError!.Value) < 3.0, $"Weak-fundamental A2 error too high: {a2.TargetStringCentsError:F2}¢ (freq={a2.FrequencyHz:F2}Hz)");
+
+        // 3. Genuine E3 (164.8138 Hz) must NOT falsely drop an octave down to E2!
+        var genuineE3 = MakeLaptopMicLowString(164.8138, fundAmp: 0.55, harm2Amp: 0.25, harm3Amp: 0.12, hum50Amp: 0.05, noiseAmp: 0.02);
+        var e3 = Xianpu.Desktop.Services.PitchDetector.Detect(genuineE3, sr, 440.0, tuning: null);
+        Assert.NotNull(e3);
+        Assert.Equal(52, e3!.NearestMidi);
+        Assert.True(Math.Abs(e3.CentsError) < 3.0, $"Genuine E3 must not octave-drop, got {e3.FrequencyHz:F2}Hz");
+
+        // 4. Locked-string mode narrows search around target string cleanly
+        var lockedE2 = Xianpu.Desktop.Services.PitchDetector.Detect(weakE2, sr, 440.0, std, lockedTuningStringIndex: 0);
+        Assert.NotNull(lockedE2);
+        Assert.Equal(0, lockedE2!.MatchedTuningStringIndex);
+        Assert.True(Math.Abs(lockedE2.TargetStringCentsError!.Value) < 3.0);
+    }
+
+    [Fact]
+    public void IndependentAudioVolumes_ScalePcmProportionallyWithoutCrosstalk()
+    {
+        // 1. Metronome bar loop scales proportionally with volume (independent of GuitarAudioService.Volume)
+        var fullLoop = MetronomeService.BuildBarLoopWav(bpm: 80, beatsPerBar: 4, volume: 1.0);
+        var quarterLoop = MetronomeService.BuildBarLoopWav(bpm: 80, beatsPerBar: 4, volume: 0.25);
+        var mutedLoop = MetronomeService.BuildBarLoopWav(bpm: 80, beatsPerBar: 4, volume: 0.0);
+
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(fullLoop, out var fullPcm));
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(quarterLoop, out var quarterPcm));
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(mutedLoop, out var mutedPcm));
+        Assert.Equal(fullPcm.Length, mutedPcm.Length); // Muted loop preserves exact length for visual beat clock
+
+        static int MeasurePeak(byte[] pcm)
+        {
+            var peak = 0;
+            for (var i = 0; i < Math.Min(pcm.Length, 44100 / 10 * 4); i += 2)
+                peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(pcm, i)));
+            return peak;
+        }
+
+        var fullPeak = MeasurePeak(fullPcm);
+        var quarterPeak = MeasurePeak(quarterPcm);
+        var mutedPeak = MeasurePeak(mutedPcm);
+        Assert.True(fullPeak > 15000);
+        Assert.InRange(quarterPeak / (double)fullPeak, 0.22, 0.28);
+        Assert.Equal(0, mutedPeak);
+
+        // 2. WinWaveOutPlayer software PCM16 gain scaling works independently per stream
+        var scaledPcm = (byte[])fullPcm.Clone();
+        Xianpu.Desktop.Services.WinWaveOutPlayer.ApplyPcm16GainInPlace(scaledPcm, 0.5);
+        var halfPeak = MeasurePeak(scaledPcm);
+        Assert.InRange(halfPeak / (double)fullPeak, 0.47, 0.53);
+
+        Xianpu.Desktop.Services.WinWaveOutPlayer.ApplyPcm16GainInPlace(scaledPcm, 0.0);
+        Assert.Equal(0, MeasurePeak(scaledPcm));
+    }
+
+    [Fact]
+    public void ScaleDrillAudioEngine_RendersSampleExactLoopCountInAndIndependentDemoMetronomeMix()
+    {
+        var std = MusicTheoryCatalog.GetTuning("standard");
+        var chromatic = MusicTheoryCatalog.GetScale("chromatic");
+        var drill = ScaleDrillCatalog.Generate(
+            tonicPitch: 0,
+            scale: chromatic,
+            tuning: std,
+            capo: 0,
+            activeCagedFilter: "ALL",
+            posMode: DrillPositionMode.FixedWindow5To8,
+            pattern: DrillPatternKind.Spider1234,
+            subdivision: DrillSubdivision.Sixteenth,
+            accentMode: DrillAccentMode.BeatDownbeat,
+            fixedWindowStartFret: 5);
+
+        Assert.Equal(48, drill.Events.Count); // 6 strings up + 6 strings down = 48 sixteenth notes = 3 bars
+        var tracks = GuitarAudioService.RenderDrillGuitarTracks(drill.Events, bpm: 76, notesPerBeat: drill.NotesPerBeat, GuitarToneKind.Acoustic);
+        Assert.Equal(48 * tracks.StepSamples, tracks.TotalSamples);
+
+        // 1. 4-beat count-in matches drill beat sample grid with 0-sample drift
+        var countInWav = GuitarAudioService.BuildDrillCountInWav(tracks.StepSamples, tracks.NotesPerBeat, metronomeVolume: 0.9, beats: 4);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(countInWav, out var countInPcm));
+        Assert.Equal(4 * tracks.NotesPerBeat * tracks.StepSamples * 4, countInPcm.Length);
+
+        // 2. Click-only mix has uniform sample-exact clicks on ALL 12 beats (including turnaround Beat 3 of Bar 2)
+        var clickOnlyFull = GuitarAudioService.MixDrillLoopWav(tracks, playGuitarDemo: false, guitarVolume: 0.8, metronomeMode: 1, metronomeVolume: 1.0);
+        var clickOnlySoft = GuitarAudioService.MixDrillLoopWav(tracks, playGuitarDemo: false, guitarVolume: 0.8, metronomeMode: 1, metronomeVolume: 0.3);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(clickOnlyFull, out var clickFullPcm));
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(clickOnlySoft, out var clickSoftPcm));
+        Assert.Equal(tracks.TotalSamples * 4, clickFullPcm.Length);
+
+        var beatSamples = tracks.StepSamples * tracks.NotesPerBeat;
+        var beatPeaks = new int[12];
+        for (var b = 0; b < 12; b++)
+        {
+            var startByte = b * beatSamples * 4;
+            var peak = 0;
+            for (var i = startByte; i < startByte + 44100 / 25 * 4; i += 2)
+                peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(clickFullPcm, i)));
+            beatPeaks[b] = peak;
+            Assert.True(peak > 14000, $"Beat {b + 1} click should be crisp and steady, got {peak}");
+        }
+        // Normal beats (e.g., Bar 1 Beat 2 vs Bar 2 Beat 3 turnaround) must have identical peak (zero normalization pumping!)
+        Assert.InRange(Math.Abs(beatPeaks[1] - beatPeaks[6]), 0, 2);
+
+        // Metronome volume scales click peak proportionally without affecting guitar-only mix
+        var softBeat1Peak = 0;
+        for (var i = 0; i < 44100 / 25 * 4; i += 2)
+            softBeat1Peak = Math.Max(softBeat1Peak, Math.Abs((int)BitConverter.ToInt16(clickSoftPcm, i)));
+        Assert.InRange(softBeat1Peak / (double)beatPeaks[0], 0.27, 0.33);
+
+        // 3. Demo-only mix is completely unaffected by metronomeVolume
+        var demoOnlyA = GuitarAudioService.MixDrillLoopWav(tracks, playGuitarDemo: true, guitarVolume: 0.75, metronomeMode: 0, metronomeVolume: 1.0);
+        var demoOnlyB = GuitarAudioService.MixDrillLoopWav(tracks, playGuitarDemo: true, guitarVolume: 0.75, metronomeMode: 0, metronomeVolume: 0.0);
+        Assert.Equal(demoOnlyA, demoOnlyB);
+
+        // 4. Mid-cycle live remix remainder matches exact remaining sample count
+        var midOffset = tracks.TotalSamples / 2;
+        var remWav = GuitarAudioService.MixDrillLoopWav(tracks, playGuitarDemo: true, guitarVolume: 0.75, metronomeMode: 1, metronomeVolume: 0.8, startSampleOffset: midOffset);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(remWav, out var remPcm));
+        Assert.Equal((tracks.TotalSamples - midOffset) * 4, remPcm.Length);
+    }
+
+    [Fact]
+    public void TrayService_BuildsDynamicStatusTooltipWithinWinFormsLimit()
+    {
+        var idle = TrayService.BuildTooltipText(new TrayMenuState(
+            MetronomeRunning: false,
+            MetronomeBpm: 80,
+            ActiveTone: GuitarToneKind.Acoustic,
+            AutoMetronomeOnTabPreview: false,
+            MinimizeToTrayOnClose: false,
+            IsAudioMuted: false));
+        Assert.Equal("弦笺 · StringNote", idle);
+        Assert.True(idle.Length <= 63);
+
+        var running = TrayService.BuildTooltipText(new TrayMenuState(
+            MetronomeRunning: true,
+            MetronomeBpm: 92,
+            ActiveTone: GuitarToneKind.ElectricClean,
+            AutoMetronomeOnTabPreview: true,
+            MinimizeToTrayOnClose: true,
+            IsAudioMuted: false));
+        Assert.Contains("92 BPM", running);
+        Assert.True(running.Length <= 63);
+
+        var muted = TrayService.BuildTooltipText(new TrayMenuState(
+            MetronomeRunning: true,
+            MetronomeBpm: 92,
+            ActiveTone: GuitarToneKind.Acoustic,
+            AutoMetronomeOnTabPreview: false,
+            MinimizeToTrayOnClose: false,
+            IsAudioMuted: true));
+        Assert.Contains("已静音", muted);
+        Assert.True(muted.Length <= 63);
+    }
+
+    [Fact]
+    public void BackingSyncTimeline_AndSyncOffsetSecPersistence_WorkCleanly()
+    {
+        // 1. Lightweight playhead timeline matches exact BPM math without SoundFont synthesis
+        var sec = new TabSection
+        {
+            Title = "Solo",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 8,
+            Bars =
+            [
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    Notes =
+                    [
+                        new TabNote { StringIndex = 1, Column = 0, Fret = "11" },
+                        new TabNote { StringIndex = 1, Column = 4, Fret = "13" }
+                    ]
+                }
+            ]
+        };
+        var steps = TabPainter.BuildPlaybackSteps(sec, MusicTheoryCatalog.Tunings[0], capo: 0);
+        var (timeline, totalMs, beatsPerBar, beatDen) = GuitarAudioService.BuildTabPlayheadTimeline(sec, steps, bpm: 75);
+        Assert.Equal(4, beatsPerBar);
+        Assert.Equal(4, beatDen);
+        Assert.Equal(3200, totalMs); // 1 bar of 4/4 at 75 BPM = 4 * 800ms = 3200ms
+        Assert.NotEmpty(timeline);
+        Assert.Equal(0, timeline[0].OffsetMs);
+
+        // 2. SyncOffsetSec round-trips cleanly through SQLite audio_deck_tracks
+        var tmpDir = Path.Combine(Path.GetTempPath(), "XianpuSyncOffsetTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var store = new LibraryStore(tmpDir);
+            var dummyWav = MetronomeService.BuildWoodblockWav(920, 120, 0.5);
+            var srcWavPath = Path.Combine(tmpDir, "backing.wav");
+            File.WriteAllBytes(srcWavPath, dummyWav);
+            var (asset, _, _) = store.MediaAssets.ImportAudioFile(srcWavPath);
+
+            var rec = new AudioDeckTrackRecord(
+                Id: "trk-sync-1",
+                AssetId: asset.Id,
+                SongId: "song-solo-1",
+                Title: "Solo 伴奏",
+                LoopASec: 0.0,
+                LoopBSec: 32.0,
+                SpeedRatio: 0.70,
+                DetectedKey: "F#",
+                UserKey: "F#",
+                IsMinor: false,
+                LastPlayedAt: DateTime.Now,
+                RelativePath: asset.RelativePath,
+                SizeBytes: asset.SizeBytes,
+                SyncOffsetSec: 1.45,
+                BaseBpm: 75);
+            Xianpu.Desktop.Services.SqliteLibraryRepository.UpsertAudioDeckTrack(store.LibraryPath, rec);
+
+            var loaded = Xianpu.Desktop.Services.SqliteLibraryRepository.ListAudioDeckTracks(store.LibraryPath);
+            var match = Assert.Single(loaded, t => t.Id == "trk-sync-1");
+            Assert.Equal(1.45, match.SyncOffsetSec, precision: 2);
+            Assert.Equal(0.70, match.SpeedRatio, precision: 2);
+            Assert.Equal(75, match.BaseBpm);
+
+            // 3. Bidirectional BPM <-> continuous SpeedRatio coupling math
+            var (spd55, eff55) = MainWindow.ComputeCoupledBackingSpeed(baseBpm: 75, targetBpm: 55);
+            Assert.InRange(spd55, 0.73, 0.74);
+            Assert.Equal(55, eff55);
+
+            var (spdFloor, effFloor) = MainWindow.ComputeCoupledBackingSpeed(baseBpm: 75, targetBpm: 30);
+            Assert.Equal(0.50, spdFloor, precision: 2);
+            Assert.Equal(38, effFloor);
+
+            var (spdFull, effFull) = MainWindow.ComputeCoupledBackingSpeed(baseBpm: 75, targetBpm: 75);
+            Assert.Equal(1.00, spdFull, precision: 2);
+            Assert.Equal(75, effFull);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void PcmTimeStretcher_PreservesPitchAndDoublesDurationAtHalfSpeed()
+    {
+        const int sr = Xianpu.Desktop.Services.PcmTimeStretcher.TargetSampleRate;
+        const int srcLen = sr * 3 / 2; // 1.5s @ 44.1 kHz
+        const double freqHz = 440.0;   // A4
+
+        var srcL = new float[srcLen];
+        var srcR = new float[srcLen];
+        for (var i = 0; i < srcLen; i++)
+        {
+            var s = (float)(0.65 * Math.Sin(2.0 * Math.PI * freqHz * i / sr));
+            srcL[i] = s;
+            srcR[i] = s * 0.85f;
+        }
+
+        // 1. 0.50x doubles duration accurately while preserving A4 (440 Hz) pitch!
+        var (halfL, halfR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.50);
+        Assert.Equal(halfL.Length, halfR.Length);
+        Assert.InRange(halfL.Length, (int)(srcLen * 1.98), (int)(srcLen * 2.02));
+
+        // Measure pitch in the middle of stretched buffer (skip edges)
+        var slice = new float[8192];
+        Array.Copy(halfL, halfL.Length / 2 - 4096, slice, 0, slice.Length);
+        var detectedHalf = Xianpu.Desktop.Services.PitchDetector.Detect(slice, sr);
+        Assert.NotNull(detectedHalf);
+        var centsHalf = 1200.0 * Math.Log2(detectedHalf!.FrequencyHz / freqHz);
+        Assert.InRange(Math.Abs(centsHalf), 0.0, 15.0);
+
+        // Stereo balance preserved
+        var rmsL = Math.Sqrt(halfL.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
+        var rmsR = Math.Sqrt(halfR.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
+        Assert.True(rmsL > 0.35);
+        Assert.InRange(rmsR / rmsL, 0.80, 0.90);
+
+        // 2. 0.75x stretches duration by 4/3 and encodes valid 44.1 kHz Stereo WAV
+        var (slowL, slowR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.75);
+        var expectedSlow = (int)Math.Round(srcLen / 0.75);
+        Assert.InRange(slowL.Length, expectedSlow - 64, expectedSlow + 64);
+
+        var wav = Xianpu.Desktop.Services.PcmTimeStretcher.EncodeStereo44100Wav(slowL, slowR);
+        Assert.Equal(44 + slowL.Length * 4, wav.Length);
+
+        // 3. 48 kHz -> 44.1 kHz linear resampler preserves duration and pitch
+        var src48 = new float[48000];
+        for (var i = 0; i < src48.Length; i++)
+            src48[i] = (float)(0.6 * Math.Sin(2.0 * Math.PI * 329.63 * i / 48000.0));
+        var (resL, _) = Xianpu.Desktop.Services.PcmTimeStretcher.ResampleStereoTo44100(src48, src48, 48000);
+        Assert.InRange(resL.Length, sr - 16, sr + 16);
+        var sliceRes = new float[8192];
+        Array.Copy(resL, 12000, sliceRes, 0, sliceRes.Length);
+        var detectedRes = Xianpu.Desktop.Services.PitchDetector.Detect(sliceRes, sr);
+        Assert.NotNull(detectedRes);
+        var centsRes = 1200.0 * Math.Log2(detectedRes!.FrequencyHz / 329.63);
+        Assert.InRange(Math.Abs(centsRes), 0.0, 10.0);
+    }
+
+    [Fact]
+    public void SoundTouchSampleProvider_StreamsHalfSpeedAndPitchShiftAccurately()
+    {
+        const int sr = 44100;
+        const int srcFrames = sr * 2; // 2.0s stereo
+        const double freqHz = 440.0;
+        var interleaved = new float[srcFrames * 2];
+        for (var i = 0; i < srcFrames; i++)
+        {
+            var s = (float)(0.65 * Math.Sin(2.0 * Math.PI * freqHz * i / sr));
+            interleaved[i * 2] = s;
+            interleaved[i * 2 + 1] = s;
+        }
+
+        // 1. 0.50x tempo doubles output frames while preserving 440 Hz pitch
+        var src1 = new MemoryFloatSampleProvider(interleaved, sr, 2);
+        var st1 = new Xianpu.Desktop.Services.SoundTouchSampleProvider(src1) { Tempo = 0.50 };
+        var out1 = DrainSamples(st1);
+        var outFrames1 = out1.Length / 2;
+        Assert.InRange(outFrames1, (int)(srcFrames * 1.92), (int)(srcFrames * 2.08));
+
+        var monoSlice1 = new float[8192];
+        var mid1 = outFrames1 / 2 - 4096;
+        for (var i = 0; i < monoSlice1.Length; i++)
+            monoSlice1[i] = out1[(mid1 + i) * 2];
+        var p1 = Xianpu.Desktop.Services.PitchDetector.Detect(monoSlice1, sr);
+        Assert.NotNull(p1);
+        Assert.InRange(Math.Abs(1200.0 * Math.Log2(p1!.FrequencyHz / freqHz)), 0.0, 15.0);
+
+        // 2. +2 semitones pitch shift at 1.00x tempo shifts A4 (440 Hz) to B4 (493.88 Hz)
+        var src2 = new MemoryFloatSampleProvider(interleaved, sr, 2);
+        var st2 = new Xianpu.Desktop.Services.SoundTouchSampleProvider(src2) { Tempo = 1.0, PitchSemiTones = 2.0 };
+        var out2 = DrainSamples(st2);
+        var outFrames2 = out2.Length / 2;
+        var monoSlice2 = new float[8192];
+        var mid2 = outFrames2 / 2 - 4096;
+        for (var i = 0; i < monoSlice2.Length; i++)
+            monoSlice2[i] = out2[(mid2 + i) * 2];
+        var p2 = Xianpu.Desktop.Services.PitchDetector.Detect(monoSlice2, sr);
+        Assert.NotNull(p2);
+        Assert.InRange(Math.Abs(1200.0 * Math.Log2(p2!.FrequencyHz / 493.883)), 0.0, 20.0);
+    }
+
+    private static float[] DrainSamples(NAudio.Wave.ISampleProvider provider)
+    {
+        var result = new List<float>(44100 * 8);
+        var chunk = new float[4096];
+        while (true)
+        {
+            var n = provider.Read(chunk.AsSpan());
+            if (n <= 0) break;
+            for (var i = 0; i < n; i++)
+                result.Add(chunk[i]);
+        }
+        return [.. result];
+    }
+
+    private sealed class MemoryFloatSampleProvider(float[] data, int sampleRate, int channels) : NAudio.Wave.ISampleProvider
+    {
+        private int _pos;
+        public NAudio.Wave.WaveFormat WaveFormat { get; } = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
+
+        public int Read(Span<float> buffer)
+        {
+            var avail = Math.Min(buffer.Length, data.Length - _pos);
+            if (avail <= 0) return 0;
+            data.AsSpan(_pos, avail).CopyTo(buffer);
+            _pos += avail;
+            return avail;
+        }
+    }
 }

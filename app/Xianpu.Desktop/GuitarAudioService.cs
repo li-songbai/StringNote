@@ -23,6 +23,20 @@ public sealed record TabRenderedPlayback(
     IReadOnlyList<TabScheduledPlayhead> PlayheadTimeline,
     int TotalDurationMs);
 
+public sealed record DrillAudioTracks(
+    double[] GuitarLeft,
+    double[] GuitarRight,
+    int TotalSamples,
+    int StepSamples,
+    int NotesPerBeat,
+    int Bpm,
+    IReadOnlyList<DrillStepEvent> Events)
+{
+    public double StepDurationMs => StepSamples * 1000.0 / 44100.0;
+    public double BeatDurationMs => StepSamples * NotesPerBeat * 1000.0 / 44100.0;
+    public double CycleDurationMs => TotalSamples * 1000.0 / 44100.0;
+}
+
 /// <summary>
 /// Zero-dependency guitar plucked-string synthesizer using Karplus-Strong physical modeling
 /// (supporting steel acoustic, classical nylon, electric clean, light overdrive lead, and expressive pitch bend/vibrato)
@@ -64,6 +78,7 @@ public sealed class GuitarAudioService : IDisposable
     private volatile bool _disposed;
 
     public static GuitarToneKind DefaultTone { get; set; } = GuitarToneKind.Acoustic;
+    public static double DefaultVolume { get; set; } = 0.78;
 
     public bool IsMuted { get; set; }
     public GuitarToneKind Tone { get; set; } = DefaultTone;
@@ -71,10 +86,12 @@ public sealed class GuitarAudioService : IDisposable
     public void PlayCountInClick(bool isDownbeat)
     {
         if (_disposed || IsMuted) return;
-        var wav = SynthesizeDrillStepWav(null, false, playClick: true, isDownbeatClick: isDownbeat, durationMs: 140, masterVolume: Volume);
+        var clickVol = Math.Clamp(MetronomeService.DefaultVolume, 0.0, 1.0);
+        if (clickVol <= 0.001) return;
+        var wav = SynthesizeDrillStepWav(null, false, playClick: true, isDownbeatClick: isDownbeat, durationMs: 140, masterVolume: clickVol);
         PlayWavBytes(wav);
     }
-    public double Volume { get; set; } = 0.78;
+    public double Volume { get; set; } = DefaultVolume;
 
     public void PlayNote(int midiNote, int durationMs = 1150)
     {
@@ -334,10 +351,17 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
-    public void PlayPreRenderedWav(byte[]? wav)
+    public void PlayPreRenderedWav(byte[]? wav, double gain = 1.0, double startOffsetMs = 0.0)
     {
         if (_disposed || IsMuted || wav is null || wav.Length <= 44) return;
-        PlayWavBytes(wav);
+        PlayWavBytes(wav, gain, startOffsetMs);
+    }
+
+    public bool PlayIntroThenLoopWav(byte[]? introWav, byte[]? loopWav, double startClockOffsetMs = 0.0)
+    {
+        if (_disposed || IsMuted || loopWav is null || loopWav.Length <= 44)
+            return false;
+        return _waveOut.TryPlayIntroThenLoopWav(introWav, loopWav, startClockOffsetMs);
     }
 
     public bool TryGetPlaybackPositionMs(out double positionMs) =>
@@ -359,6 +383,51 @@ public sealed class GuitarAudioService : IDisposable
         public int FastReleaseMs;
         public bool IsTiedToNext;
         public bool IsLeadSingleNote;
+    }
+
+    /// <summary>
+    /// Computes an exact millisecond playhead timeline for a TAB section without synthesizing audio,
+    /// enabling instant master-clock synchronization between backing tracks, visual playhead cursors, and metronome clicks.
+    /// </summary>
+    public static (IReadOnlyList<TabScheduledPlayhead> Timeline, int TotalDurationMs, int BeatsPerBar, int BeatDen) BuildTabPlayheadTimeline(
+        TabSection? section,
+        IReadOnlyList<TabPlaybackStep>? steps,
+        double bpm)
+    {
+        if (section is null || steps is null || steps.Count == 0)
+            return ([], 0, 4, 4);
+
+        var beatsPerBar = 4;
+        var beatDen = 4;
+        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
+            int.TryParse(topS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) &&
+            int.TryParse(botS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var den) &&
+            num > 0 && den > 0)
+        {
+            beatsPerBar = num;
+            beatDen = den;
+        }
+
+        var quarterBeatsPerBar = beatsPerBar * (4.0 / beatDen);
+        var clampedBpm = Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
+        var msPerBar = (60000.0 / clampedBpm) * quarterBeatsPerBar;
+
+        var timeline = new List<TabScheduledPlayhead>(steps.Count);
+        var cursorMs = 0.0;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
+                ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
+                : Math.Max(1, section.ColumnsPerBar);
+            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 16000.0);
+            var stepStartMs = (int)Math.Round(cursorMs);
+            var stepDurMs = Math.Max(28, (int)Math.Round(stepMsD));
+            timeline.Add(new TabScheduledPlayhead(step.BarIndex, step.Column, stepStartMs, stepDurMs));
+            cursorMs += stepMsD;
+        }
+
+        return (timeline, Math.Max(0, (int)Math.Round(cursorMs)), beatsPerBar, beatDen);
     }
 
     /// <summary>
@@ -1030,6 +1099,323 @@ public sealed class GuitarAudioService : IDisposable
     }
 
     /// <summary>
+    /// Pre-renders an entire scale-drill loop's guitar demo track at unity gain (normalized once as a whole)
+    /// so every string/fret has rock-solid dynamics and can be mixed independently with a sample-exact metronome click track.
+    /// </summary>
+    public static DrillAudioTracks RenderDrillGuitarTracks(
+        IReadOnlyList<DrillStepEvent> events,
+        int bpm,
+        int notesPerBeat,
+        GuitarToneKind tone = GuitarToneKind.Acoustic)
+    {
+        var clampedBpm = Math.Clamp(bpm <= 0 ? 76 : bpm, 30, 240);
+        var clampedNpb = Math.Clamp(notesPerBeat, 1, 6);
+        var stepSamples = Math.Max(2205, (int)Math.Round(SampleRate * (60.0 / clampedBpm / clampedNpb)));
+        var stepMsExact = stepSamples * 1000.0 / SampleRate;
+        var count = Math.Max(1, events.Count);
+        var maxSamples = SampleRate * 180; // 3-minute safety ceiling
+        var totalSamples = (int)Math.Min(maxSamples, (long)stepSamples * count);
+        var totalMs = Math.Max(200, (int)Math.Ceiling(totalSamples * 1000.0 / SampleRate));
+
+        var sfEvents = new List<SoundFontNoteEvent>(events.Count * 2);
+        var pending = new List<(int Midi, int StringIdx, int OffsetMs, int DurationMs, int Velocity, int FastReleaseMs)>(events.Count * 2);
+        var lastOnStringIdx = new int[6];
+        Array.Fill(lastOnStringIdx, -1);
+
+        for (var i = 0; i < events.Count; i++)
+        {
+            var ev = events[i];
+            var startSamples = (long)i * stepSamples;
+            if (startSamples >= totalSamples) break;
+            var offsetMs = (int)Math.Round(i * stepMsExact);
+            var noteDurMs = Math.Clamp((int)Math.Round(stepMsExact * 1.18), 85, 580);
+            if (offsetMs + noteDurMs > totalMs - 10)
+                noteDurMs = Math.Max(45, totalMs - offsetMs - 10);
+
+            var str = Math.Clamp(ev.StringIdx, 0, 5);
+            if (lastOnStringIdx[str] >= 0)
+            {
+                var prev = pending[lastOnStringIdx[str]];
+                if (prev.OffsetMs < offsetMs && prev.OffsetMs + prev.DurationMs > offsetMs)
+                {
+                    pending[lastOnStringIdx[str]] = prev with
+                    {
+                        DurationMs = Math.Max(36, offsetMs - prev.OffsetMs),
+                        FastReleaseMs = 18
+                    };
+                }
+            }
+
+            if (ev.Midi is >= 24 and <= 108)
+            {
+                lastOnStringIdx[str] = pending.Count;
+                pending.Add((ev.Midi, str, offsetMs, noteDurMs, ev.IsAccent ? 118 : 88, 18));
+            }
+
+            if (ev.SecondaryMidi is { } m2 and >= 24 and <= 108)
+            {
+                var str2 = Math.Clamp(ev.SecondaryStringIdx ?? ((str + 1) % 6), 0, 5);
+                if (lastOnStringIdx[str2] >= 0)
+                {
+                    var prev2 = pending[lastOnStringIdx[str2]];
+                    if (prev2.OffsetMs < offsetMs && prev2.OffsetMs + prev2.DurationMs > offsetMs)
+                    {
+                        pending[lastOnStringIdx[str2]] = prev2 with
+                        {
+                            DurationMs = Math.Max(36, offsetMs - prev2.OffsetMs),
+                            FastReleaseMs = 18
+                        };
+                    }
+                }
+                lastOnStringIdx[str2] = pending.Count;
+                pending.Add((m2, str2, Math.Min(totalMs - 30, offsetMs + 10), Math.Max(45, noteDurMs - 10), ev.IsAccent ? 112 : 84, 18));
+            }
+        }
+
+        foreach (var p in pending)
+        {
+            sfEvents.Add(new SoundFontNoteEvent(
+                p.Midi,
+                p.OffsetMs,
+                p.DurationMs,
+                Velocity: p.Velocity,
+                StringChannel: p.StringIdx,
+                FastReleaseMs: p.FastReleaseMs));
+        }
+
+        var left = new double[totalSamples];
+        var right = new double[totalSamples];
+
+        if (sfEvents.Count > 0 && SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalMs + 40, out var sfL, out var sfR))
+        {
+            var copyLen = Math.Min(totalSamples, Math.Min(sfL.Length, sfR.Length));
+            Array.Copy(sfL, left, copyLen);
+            Array.Copy(sfR, right, copyLen);
+        }
+        else
+        {
+            var mono = new double[totalSamples];
+            foreach (var p in pending)
+            {
+                var freq = 440.0 * Math.Pow(2.0, (p.Midi - 69) / 12.0);
+                if (freq is < 55.0 or > 2200.0) continue;
+                var startSample = Math.Clamp(MsToSamples(p.OffsetMs), 0, totalSamples - 1);
+                var lenSamples = Math.Min(totalSamples - startSample, MsToSamples(p.DurationMs));
+                if (lenSamples > 16)
+                    RenderKarplusStrongPluck(mono, startSample, lenSamples, freq, p.Velocity >= 108 ? 0.86 : 0.58, tone);
+            }
+            ApplyToneShaping(mono, tone);
+            Array.Copy(mono, left, totalSamples);
+            Array.Copy(mono, right, totalSamples);
+        }
+
+        // Normalize guitar loop ONCE as a whole to clean unity level (0.80) so low & high strings stay completely even
+        var peak = 0.0005;
+        for (var i = 0; i < totalSamples; i++)
+        {
+            if (!double.IsFinite(left[i])) left[i] = 0.0;
+            if (!double.IsFinite(right[i])) right[i] = 0.0;
+            var a = Math.Max(Math.Abs(left[i]), Math.Abs(right[i]));
+            if (a > peak) peak = a;
+        }
+        var gain = peak > 0.001 ? Math.Min(2.35, 0.80 / peak) : 1.0;
+        for (var i = 0; i < totalSamples; i++)
+        {
+            left[i] *= gain;
+            right[i] *= gain;
+        }
+
+        // Smooth 8ms loop-boundary tail fade to guarantee click-free hardware looping
+        var fadeSamples = Math.Min(totalSamples / 8, SampleRate * 8 / 1000);
+        for (var i = 0; i < fadeSamples; i++)
+        {
+            var factor = 1.0 - (double)i / fadeSamples;
+            left[totalSamples - fadeSamples + i] *= factor;
+            right[totalSamples - fadeSamples + i] *= factor;
+        }
+
+        return new DrillAudioTracks(left, right, totalSamples, stepSamples, clampedNpb, clampedBpm, events);
+    }
+
+    /// <summary>
+    /// Mixes a pre-rendered drill guitar track with sample-exact studio woodblock metronome clicks using completely
+    /// independent volumes (zero cross-ducking or per-note normalization pumping).
+    /// Supports <paramref name="startSampleOffset"/> to build seamless mid-cycle live-remix remainder buffers.
+    /// </summary>
+    public static byte[] MixDrillLoopWav(
+        DrillAudioTracks tracks,
+        bool playGuitarDemo,
+        double guitarVolume,
+        int metronomeMode,
+        double metronomeVolume,
+        int startSampleOffset = 0)
+    {
+        var total = tracks.TotalSamples;
+        var offset = Math.Clamp(startSampleOffset, 0, Math.Max(0, total - 1));
+        var outSamples = total - offset;
+        if (outSamples <= 0)
+            return [];
+
+        var gVol = playGuitarDemo ? Math.Clamp(guitarVolume, 0.0, 1.0) : 0.0;
+        var mVol = metronomeMode is 1 or 2 ? Math.Clamp(metronomeVolume, 0.0, 1.0) : 0.0;
+
+        var left = new double[outSamples];
+        var right = new double[outSamples];
+
+        if (gVol > 0.001)
+        {
+            for (var i = 0; i < outSamples; i++)
+            {
+                left[i] = tracks.GuitarLeft[offset + i] * gVol;
+                right[i] = tracks.GuitarRight[offset + i] * gVol;
+            }
+        }
+
+        if (mVol > 0.001)
+        {
+            var npb = Math.Max(1, tracks.NotesPerBeat);
+            for (var i = 0; i < tracks.Events.Count; i++)
+            {
+                var ev = tracks.Events[i];
+                if (!ev.IsBeatStart) continue;
+                var beatInBar = ev.Column / npb;
+                var shouldClick = false;
+                var isDownbeat = false;
+                if (metronomeMode == 1)
+                {
+                    shouldClick = true;
+                    isDownbeat = beatInBar == 0;
+                }
+                else if (metronomeMode == 2 && beatInBar is 1 or 3)
+                {
+                    shouldClick = true;
+                    isDownbeat = true;
+                }
+                if (!shouldClick) continue;
+
+                var absSample = i * tracks.StepSamples;
+                var localSample = absSample - offset;
+                if (localSample >= outSamples) break;
+                if (localSample + (int)(SampleRate * 0.048) <= 0) continue;
+
+                MixStudioWoodblockClickStereo(
+                    left,
+                    right,
+                    localSample,
+                    frequencyHz: isDownbeat ? 1320.0 : 920.0,
+                    amplitude: (isDownbeat ? 0.76 : 0.58) * mVol);
+            }
+        }
+
+        // Tiny 4ms fade-in when resuming mid-cycle so live mute/unmute has zero pop
+        if (offset > 0)
+        {
+            var fadeIn = Math.Min(outSamples, SampleRate * 4 / 1000);
+            for (var i = 0; i < fadeIn; i++)
+            {
+                var f = (double)i / fadeIn;
+                left[i] *= f;
+                right[i] *= f;
+            }
+        }
+
+        return EncodeStereoPcm16Wav(left, right);
+    }
+
+    /// <summary>
+    /// Builds a sample-exact 4-beat metronome count-in WAV whose beat length matches <paramref name="stepSamples"/> * <paramref name="notesPerBeat"/>
+    /// so Count-In Beat 4 transitions to Drill Bar 1 Beat 1 with 0.000ms phase drift.
+    /// </summary>
+    public static byte[] BuildDrillCountInWav(int stepSamples, int notesPerBeat, double metronomeVolume, int beats = 4)
+    {
+        var clampedBeats = Math.Clamp(beats, 1, 8);
+        var beatSamples = Math.Max(4410, stepSamples * Math.Max(1, notesPerBeat));
+        var totalSamples = beatSamples * clampedBeats;
+        var mVol = Math.Clamp(metronomeVolume, 0.0, 1.0);
+        var left = new double[totalSamples];
+        var right = new double[totalSamples];
+
+        if (mVol > 0.001)
+        {
+            for (var b = 0; b < clampedBeats; b++)
+            {
+                var isDownbeat = b == 0;
+                MixStudioWoodblockClickStereo(
+                    left,
+                    right,
+                    b * beatSamples,
+                    frequencyHz: isDownbeat ? 1320.0 : 920.0,
+                    amplitude: (isDownbeat ? 0.78 : 0.60) * mVol);
+            }
+        }
+
+        return EncodeStereoPcm16Wav(left, right);
+    }
+
+    private static void MixStudioWoodblockClickStereo(double[] left, double[] right, int startSample, double frequencyHz, double amplitude)
+    {
+        var clickSamples = (int)(SampleRate * 0.048);
+        var first = Math.Max(0, -startSample);
+        var last = Math.Min(clickSamples, left.Length - startSample);
+        for (var i = first; i < last; i++)
+        {
+            var t = i / (double)SampleRate;
+            var attack = i < 24 ? i / 24.0 : 1.0;
+            var bodyEnv = Math.Exp(-t * 92.0);
+            var transientEnv = Math.Exp(-t * 420.0);
+            var body = Math.Sin(2.0 * Math.PI * frequencyHz * t) * 0.72
+                       + Math.Sin(2.0 * Math.PI * frequencyHz * 2.38 * t) * 0.28;
+            var mallet = Math.Sin(2.0 * Math.PI * frequencyHz * 3.85 * t) * 0.35 * transientEnv;
+            var val = (body * bodyEnv + mallet) * attack * amplitude;
+            var idx = startSample + i;
+            left[idx] += val;
+            right[idx] += val;
+        }
+    }
+
+    private static byte[] EncodeStereoPcm16Wav(double[] left, double[] right)
+    {
+        var totalSamples = Math.Min(left.Length, right.Length);
+        var dataSize = totalSamples * 4;
+        using var ms = new MemoryStream(44 + dataSize);
+        using var writer = new BinaryWriter(ms);
+
+        writer.Write("RIFF"u8);
+        writer.Write(36 + dataSize);
+        writer.Write("WAVE"u8);
+        writer.Write("fmt "u8);
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write((short)2);
+        writer.Write(SampleRate);
+        writer.Write(SampleRate * 4);
+        writer.Write((short)4);
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(dataSize);
+
+        static double SoftLimit(double x)
+        {
+            const double knee = 0.92;
+            var abs = Math.Abs(x);
+            if (abs <= knee) return x;
+            var limited = knee + (1.0 - knee) * Math.Tanh((abs - knee) / (1.0 - knee));
+            return Math.CopySign(limited, x);
+        }
+
+        for (var i = 0; i < totalSamples; i++)
+        {
+            // Continuous C1 soft limiter prevents digital clipping when loud guitar + click coincide
+            var l = SoftLimit(left[i]);
+            var r = SoftLimit(right[i]);
+            writer.Write((short)(Math.Clamp(l, -1.0, 1.0) * 32767.0));
+            writer.Write((short)(Math.Clamp(r, -1.0, 1.0) * 32767.0));
+        }
+
+        return ms.ToArray();
+    }
+
+    /// <summary>
     /// Plays a single real-time drill step mixing optional guitar pluck (with accent punch)
     /// and optional woodblock metronome click into a single WAV buffer so winmm PlaySound never cuts off either layer.
     /// </summary>
@@ -1158,12 +1544,12 @@ public sealed class GuitarAudioService : IDisposable
         }
     }
 
-    private void PlayWavBytes(byte[] wav)
+    private void PlayWavBytes(byte[] wav, double gain = 1.0, double startOffsetMs = 0.0)
     {
         if (_disposed || wav is null || wav.Length <= 44) return;
 
         // Primary path: dedicated persistent 44.1 kHz stereo waveOut stream (zero PlaySound session-teardown drops)
-        if (_waveOut.TryPlayWav(wav))
+        if (_waveOut.TryPlayWav(wav, loop: false, gain: gain, startOffsetMs: startOffsetMs))
             return;
 
         // Fallback path if waveOut is unavailable on the host

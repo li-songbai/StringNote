@@ -104,7 +104,9 @@ public sealed record AudioDeckTrackRecord(
     bool IsMinor,
     DateTime LastPlayedAt,
     string RelativePath = "",
-    long SizeBytes = 0);
+    long SizeBytes = 0,
+    double SyncOffsetSec = 0.0,
+    int BaseBpm = 0);
 
 public sealed record MediaStorageSummary(
     int AssetCount,

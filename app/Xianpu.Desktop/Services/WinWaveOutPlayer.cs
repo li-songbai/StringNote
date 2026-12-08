@@ -89,17 +89,46 @@ internal sealed class WinWaveOutPlayer : IDisposable
     private IntPtr _activeHdrPtr = IntPtr.Zero;
     private byte[]? _activePcm;
     private GCHandle _activePcmHandle;
+    private IntPtr _queuedLoopHdrPtr = IntPtr.Zero;
+    private byte[]? _queuedLoopPcm;
+    private GCHandle _queuedLoopPcmHandle;
+    private double _startOffsetMs;
     private bool _disposed;
 
     /// <summary>
     /// Plays an in-memory 44.1 kHz 16-bit PCM WAV (mono or stereo) on the persistent waveOut device.
+    /// Applies independent software PCM gain scaling (avoiding process-wide Windows WASAPI waveOutSetVolume crosstalk)
+    /// and optional millisecond seek offset so live volume changes mid-playback stay locked to the hardware clock.
     /// When <paramref name="loop"/> is true, loops the buffer seamlessly in hardware via WHDR_BEGINLOOP|WHDR_ENDLOOP.
     /// Returns true if successfully queued to waveOut; returns false if waveOut is unavailable so caller may fall back.
     /// </summary>
-    public bool TryPlayWav(byte[] wav, bool loop = false)
+    public bool TryPlayWav(byte[] wav, bool loop = false, double gain = 1.0, double startOffsetMs = 0.0)
     {
         if (!TryExtractStereoPcm16(wav, out var stereoPcm) || stereoPcm.Length == 0)
             return false;
+
+        var effectiveOffsetMs = 0.0;
+        if (!loop && startOffsetMs > 0.5)
+        {
+            const int bytesPerFrame = TargetChannels * (TargetBitsPerSample / 8); // 4 bytes
+            var totalFrames = stereoPcm.Length / bytesPerFrame;
+            var startFrame = (int)Math.Round(startOffsetMs * TargetSampleRate / 1000.0);
+            if (startFrame >= totalFrames - 16)
+                return true;
+            if (startFrame > 0)
+            {
+                var startByte = startFrame * bytesPerFrame;
+                var remainingBytes = stereoPcm.Length - startByte;
+                var sliced = new byte[remainingBytes];
+                Buffer.BlockCopy(stereoPcm, startByte, sliced, 0, remainingBytes);
+                stereoPcm = sliced;
+                effectiveOffsetMs = startFrame * 1000.0 / TargetSampleRate;
+            }
+        }
+
+        var clampedGain = Math.Clamp(gain, 0.0, 1.5);
+        if (Math.Abs(clampedGain - 1.0) > 0.001)
+            ApplyPcm16GainInPlace(stereoPcm, clampedGain);
 
         lock (_lock)
         {
@@ -113,7 +142,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
 
                 try
                 {
-                    StopAndReleaseActiveBufferLocked(forceReset: loop);
+                    StopAndReleaseActiveBufferLocked(forceReset: loop || effectiveOffsetMs > 0.0);
 
                     var hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
                     var handle = GCHandle.Alloc(stereoPcm, GCHandleType.Pinned);
@@ -152,6 +181,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
                         _activePcm = stereoPcm;
                         _activePcmHandle = handle;
                         _activeHdrPtr = hdrPtr;
+                        _startOffsetMs = effectiveOffsetMs;
                         return true;
                     }
                     catch
@@ -170,6 +200,126 @@ internal sealed class WinWaveOutPlayer : IDisposable
             }
 
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Queues an optional one-shot intro WAV (e.g., 4-beat count-in or current-cycle remainder) immediately followed
+    /// by a hardware-looping WAV on the same HWAVEOUT FIFO queue for 0.00ms sample-exact transitions and loops.
+    /// </summary>
+    public bool TryPlayIntroThenLoopWav(byte[]? introWav, byte[] loopWav, double startClockOffsetMs = 0.0)
+    {
+        if (introWav is null || introWav.Length <= 44)
+            return TryPlayWav(loopWav, loop: true);
+
+        if (!TryExtractStereoPcm16(introWav, out var introPcm) || introPcm.Length == 0)
+            return TryPlayWav(loopWav, loop: true);
+
+        if (!TryExtractStereoPcm16(loopWav, out var loopPcm) || loopPcm.Length == 0)
+            return false;
+
+        lock (_lock)
+        {
+            if (_disposed)
+                return true;
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                if (!EnsureDeviceOpenLocked())
+                    return false;
+
+                try
+                {
+                    StopAndReleaseActiveBufferLocked(forceReset: true);
+
+                    var hdrSize = (uint)Marshal.SizeOf<WaveHdr>();
+                    var introHandle = GCHandle.Alloc(introPcm, GCHandleType.Pinned);
+                    var loopHandle = GCHandle.Alloc(loopPcm, GCHandleType.Pinned);
+                    var introHdrPtr = Marshal.AllocHGlobal((int)hdrSize);
+                    var loopHdrPtr = Marshal.AllocHGlobal((int)hdrSize);
+                    var introPrepared = false;
+                    var loopPrepared = false;
+                    try
+                    {
+                        var introHdr = new WaveHdr
+                        {
+                            lpData = introHandle.AddrOfPinnedObject(),
+                            dwBufferLength = (uint)introPcm.Length,
+                            dwFlags = 0u,
+                            dwLoops = 0u
+                        };
+                        Marshal.StructureToPtr(introHdr, introHdrPtr, false);
+
+                        var loopHdr = new WaveHdr
+                        {
+                            lpData = loopHandle.AddrOfPinnedObject(),
+                            dwBufferLength = (uint)loopPcm.Length,
+                            dwFlags = WhdrBeginLoop | WhdrEndLoop,
+                            dwLoops = uint.MaxValue
+                        };
+                        Marshal.StructureToPtr(loopHdr, loopHdrPtr, false);
+
+                        if (waveOutPrepareHeader(_hWaveOut, introHdrPtr, hdrSize) != MmSysErrNoError)
+                            throw new InvalidOperationException("waveOutPrepareHeader(intro) failed");
+                        introPrepared = true;
+
+                        if (waveOutPrepareHeader(_hWaveOut, loopHdrPtr, hdrSize) != MmSysErrNoError)
+                            throw new InvalidOperationException("waveOutPrepareHeader(loop) failed");
+                        loopPrepared = true;
+
+                        if (waveOutWrite(_hWaveOut, introHdrPtr, hdrSize) != MmSysErrNoError)
+                            throw new InvalidOperationException("waveOutWrite(intro) failed");
+
+                        if (waveOutWrite(_hWaveOut, loopHdrPtr, hdrSize) != MmSysErrNoError)
+                            throw new InvalidOperationException("waveOutWrite(loop) failed");
+
+                        _activePcm = introPcm;
+                        _activePcmHandle = introHandle;
+                        _activeHdrPtr = introHdrPtr;
+                        _queuedLoopPcm = loopPcm;
+                        _queuedLoopPcmHandle = loopHandle;
+                        _queuedLoopHdrPtr = loopHdrPtr;
+                        _startOffsetMs = Math.Max(0.0, startClockOffsetMs);
+                        return true;
+                    }
+                    catch
+                    {
+                        try { _ = waveOutReset(_hWaveOut); } catch { }
+                        if (loopPrepared)
+                            try { _ = waveOutUnprepareHeader(_hWaveOut, loopHdrPtr, hdrSize); } catch { }
+                        if (introPrepared)
+                            try { _ = waveOutUnprepareHeader(_hWaveOut, introHdrPtr, hdrSize); } catch { }
+                        if (loopHdrPtr != IntPtr.Zero) Marshal.FreeHGlobal(loopHdrPtr);
+                        if (introHdrPtr != IntPtr.Zero) Marshal.FreeHGlobal(introHdrPtr);
+                        if (loopHandle.IsAllocated) loopHandle.Free();
+                        if (introHandle.IsAllocated) introHandle.Free();
+                        CloseDeviceLocked();
+                    }
+                }
+                catch
+                {
+                    CloseDeviceLocked();
+                }
+            }
+
+            return false;
+        }
+    }
+
+    internal static void ApplyPcm16GainInPlace(byte[] pcm16, double gain)
+    {
+        if (gain <= 0.0001)
+        {
+            Array.Clear(pcm16);
+            return;
+        }
+        var sampleCount = pcm16.Length / 2;
+        for (var i = 0; i < sampleCount; i++)
+        {
+            var offset = i * 2;
+            var sample = BinaryPrimitives.ReadInt16LittleEndian(pcm16.AsSpan(offset, 2));
+            var scaled = Math.Clamp((int)Math.Round(sample * gain), short.MinValue, short.MaxValue);
+            BinaryPrimitives.WriteInt16LittleEndian(pcm16.AsSpan(offset, 2), (short)scaled);
         }
     }
 
@@ -194,17 +344,17 @@ internal sealed class WinWaveOutPlayer : IDisposable
 
                 if (mm.wType == TimeBytes)
                 {
-                    positionMs = mm.value * 1000.0 / (TargetSampleRate * TargetChannels * (TargetBitsPerSample / 8));
+                    positionMs = _startOffsetMs + mm.value * 1000.0 / (TargetSampleRate * TargetChannels * (TargetBitsPerSample / 8));
                     return true;
                 }
                 if (mm.wType == TimeSamples)
                 {
-                    positionMs = mm.value * 1000.0 / TargetSampleRate;
+                    positionMs = _startOffsetMs + mm.value * 1000.0 / TargetSampleRate;
                     return true;
                 }
                 if (mm.wType == TimeMs)
                 {
-                    positionMs = mm.value;
+                    positionMs = _startOffsetMs + mm.value;
                     return true;
                 }
                 return false;
@@ -272,7 +422,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
 
     private void StopAndReleaseActiveBufferLocked(bool forceReset = false)
     {
-        var needReset = forceReset;
+        var needReset = forceReset || _queuedLoopHdrPtr != IntPtr.Zero;
         if (!needReset && _activeHdrPtr != IntPtr.Zero)
         {
             try
@@ -293,6 +443,20 @@ internal sealed class WinWaveOutPlayer : IDisposable
             try { _ = waveOutReset(_hWaveOut); } catch { }
         }
 
+        if (_queuedLoopHdrPtr != IntPtr.Zero)
+        {
+            if (_hWaveOut != IntPtr.Zero)
+            {
+                try { _ = waveOutUnprepareHeader(_hWaveOut, _queuedLoopHdrPtr, (uint)Marshal.SizeOf<WaveHdr>()); } catch { }
+            }
+            Marshal.FreeHGlobal(_queuedLoopHdrPtr);
+            _queuedLoopHdrPtr = IntPtr.Zero;
+        }
+
+        if (_queuedLoopPcmHandle.IsAllocated)
+            _queuedLoopPcmHandle.Free();
+        _queuedLoopPcm = null;
+
         if (_activeHdrPtr != IntPtr.Zero)
         {
             if (_hWaveOut != IntPtr.Zero)
@@ -306,6 +470,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
         if (_activePcmHandle.IsAllocated)
             _activePcmHandle.Free();
         _activePcm = null;
+        _startOffsetMs = 0.0;
     }
 
     private void CloseDeviceLocked()

@@ -20,7 +20,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     private readonly LibraryStore _store = new();
     private readonly MainViewModel _vm = new();
-    private readonly Wpf.Ui.SnackbarService _snackbarService = new();
+    private DispatcherTimer? _studioToastTimer;
     private LibraryData _library { get => _vm.Library; set => _vm.Library = value; }
     private SongModel? _selectedSong { get => _vm.SelectedSong; set => _vm.SelectedSong = value; }
     private bool _initializing;
@@ -49,6 +49,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private int _tabPreviewLastMetronomeBeat = -1;
     private int _tabPreviewRenderToken;
     private TabSection? _playingTabSection;
+    private bool _metronomeAutoStartedForTab;
+    private bool _syncingMetronomeToggle;
+    private bool _isExplicitExit;
+    private int _trayPreferredBpm = 80;
     private string? _lastHandledShareToken;
     private bool _isPromptingShareToken;
     private readonly DispatcherTimer _autoScrollTimer;
@@ -74,7 +78,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     public MainWindow()
     {
         InitializeComponent();
-        _snackbarService.SetSnackbarPresenter(RootSnackbarPresenter);
         DataContext = _vm;
         _vm.AttachDialogService(new Services.WpfDialogService(this));
         _vm.UndoRequested += PerformUndo;
@@ -129,7 +132,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             },
             onBindDeckTrackToCurrentSong: BindRealSongDeckTrackToCurrentSong,
             onCreateSongFromDeckTrack: CreateNewSongFromRealSongDeckTrack,
-            onToneChanged: ApplySharedGuitarToneFromStudio);
+            onToneChanged: ApplySharedGuitarToneFromStudio,
+            onOpenVolumeMixer: OpenVolumeMixerForTarget);
         ApplyAdaptiveInitialWindowSize();
         LoadWindowIcon();
 
@@ -149,6 +153,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             RefreshLibraryList();
         };
         _metronome.BeatTick += OnMetronomeBeatTick;
+        ApplyAudioVolumes(_store.AuditionVolume, _store.BackingVolume, _store.MetronomeVolume, persist: false, refreshLiveTab: false);
 
         SourceInitialized += (_, _) =>
         {
@@ -163,14 +168,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         LoadInitialState();
 
-        _trayService = new TrayService(
-            RestoreFromTray,
-            () =>
-            {
-                RestoreFromTray();
-                CheckUpdate_Click(this, new RoutedEventArgs());
-            },
-            ExitApplication);
+        _trayService = new TrayService(CreateTrayMenuCallbacks(), BuildCurrentTrayState());
 
         ScoreSurface.Changed += () =>
         {
@@ -228,7 +226,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                     "本地曲库读取异常",
                     $"启动时未能正常读取原曲库文件（可能是网盘同步冲突或异常关机导致）：\n{_startupLoadErrorMessage}{quarantineHint}\n\n为防止数据被覆盖，已暂时载入示例曲谱。你可以点击下方按钮从历史快照中一键恢复。",
                     actionLabel: "打开设置与备份",
-                    actionCallback: () => SettingsDialog.Show(this, _store, () => _library, ApplyReplacedLibrary));
+                    actionCallback: () => SettingsDialog.Show(this, _store, () => _library, ApplyReplacedLibrary, ApplyAudioVolumesFromSettings, SyncTrayAndPreferenceUi));
                 _startupLoadErrorMessage = null;
             }
 
@@ -666,20 +664,81 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Wpf.Ui.Controls.SymbolRegular icon = Wpf.Ui.Controls.SymbolRegular.CheckmarkCircle24,
         int timeoutSeconds = 2)
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || StudioToastHost is null) return;
         try
         {
-            _snackbarService.Show(
-                title,
-                message,
-                appearance,
-                new Wpf.Ui.Controls.SymbolIcon(icon),
-                TimeSpan.FromSeconds(timeoutSeconds));
+            StudioToastTitle.Text = title ?? "";
+            StudioToastMessage.Text = message ?? "";
+            StudioToastMessage.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+            StudioToastIcon.Symbol = icon;
+
+            switch (appearance)
+            {
+                case Wpf.Ui.Controls.ControlAppearance.Danger:
+                    StudioToastIconBadge.Background = new SolidColorBrush(Color.FromRgb(254, 242, 242));
+                    StudioToastIcon.Foreground = AppDialogs.DangerBrush;
+                    StudioToastHost.BorderBrush = new SolidColorBrush(Color.FromRgb(254, 202, 202));
+                    break;
+                case Wpf.Ui.Controls.ControlAppearance.Caution:
+                    StudioToastIconBadge.Background = new SolidColorBrush(Color.FromRgb(255, 251, 235));
+                    StudioToastIcon.Foreground = AppDialogs.WarningBrush;
+                    StudioToastHost.BorderBrush = new SolidColorBrush(Color.FromRgb(253, 230, 138));
+                    break;
+                case Wpf.Ui.Controls.ControlAppearance.Info:
+                    StudioToastIconBadge.Background = new SolidColorBrush(Color.FromRgb(244, 244, 245));
+                    StudioToastIcon.Foreground = AppDialogs.BodyBrush;
+                    StudioToastHost.BorderBrush = AppDialogs.CardBorderBrush;
+                    break;
+                default:
+                    StudioToastIconBadge.Background = AppDialogs.AccentLightBrush;
+                    StudioToastIcon.Foreground = AppDialogs.AccentBrush;
+                    StudioToastHost.BorderBrush = AppDialogs.AccentTintBorderBrush;
+                    break;
+            }
+
+            StudioToastHost.BeginAnimation(OpacityProperty, null);
+            StudioToastTransform.BeginAnimation(TranslateTransform.YProperty, null);
+            StudioToastHost.Visibility = Visibility.Visible;
+
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            StudioToastHost.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+            StudioToastTransform.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(-8.0, 0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+
+            _studioToastTimer ??= new DispatcherTimer();
+            _studioToastTimer.Stop();
+            _studioToastTimer.Tick -= OnStudioToastTimerTick;
+            _studioToastTimer.Tick += OnStudioToastTimerTick;
+            _studioToastTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 2, 6));
+            _studioToastTimer.Start();
         }
         catch
         {
             // Never interrupt editing if toast presenter is unavailable.
         }
+    }
+
+    private void OnStudioToastTimerTick(object? sender, EventArgs e)
+    {
+        _studioToastTimer?.Stop();
+        HideStudioToast();
+    }
+
+    private void DismissStudioToast_Click(object sender, RoutedEventArgs e)
+    {
+        _studioToastTimer?.Stop();
+        HideStudioToast();
+    }
+
+    private void HideStudioToast()
+    {
+        if (StudioToastHost is null || StudioToastHost.Visibility != Visibility.Visible) return;
+        var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(StudioToastHost.Opacity, 0.0, TimeSpan.FromMilliseconds(150));
+        fadeOut.Completed += (_, _) =>
+        {
+            if (StudioToastHost.Opacity <= 0.02)
+                StudioToastHost.Visibility = Visibility.Collapsed;
+        };
+        StudioToastHost.BeginAnimation(OpacityProperty, fadeOut);
     }
 
     private string? PromptSingleLine(string title, string label, string initial = "") =>

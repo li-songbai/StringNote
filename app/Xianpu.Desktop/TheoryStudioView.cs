@@ -69,6 +69,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private Action<AudioDeckTrackRecord, string?>? _onBindDeckTrackToCurrentSong;
     private Action<AudioDeckTrackRecord, string?>? _onCreateSongFromDeckTrack;
     private Action<GuitarToneKind>? _onToneChanged;
+    private Action<UIElement>? _onOpenVolumeMixer;
     private LibraryStore? _store;
 
     // Top fretboard bar controls
@@ -106,7 +107,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
     private int _lastDailyGymTab = TabDrills;
     private int _lastTranscribeTab = TabLessons;
     private StackPanel _tabBarPanel = null!;
-    private Border _dailyGymBanner = null!;
+    private StackPanel _dailyGymNavRight = null!;
+    private StackPanel _transcribeNavRight = null!;
     private TextBlock _dailyGymSummaryText = null!;
     private readonly StackPanel[] _tabWrappers = new StackPanel[7];
     private readonly Button[] _tabButtons = new Button[7];
@@ -359,7 +361,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Action<StudioWorkbench>? onWorkbenchRequested = null,
         Action<AudioDeckTrackRecord, string?>? onBindDeckTrackToCurrentSong = null,
         Action<AudioDeckTrackRecord, string?>? onCreateSongFromDeckTrack = null,
-        Action<GuitarToneKind>? onToneChanged = null)
+        Action<GuitarToneKind>? onToneChanged = null,
+        Action<UIElement>? onOpenVolumeMixer = null)
     {
         _getCurrentSong = getCurrentSong;
         _getLibrary = getLibrary;
@@ -373,7 +376,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         _onBindDeckTrackToCurrentSong = onBindDeckTrackToCurrentSong;
         _onCreateSongFromDeckTrack = onCreateSongFromDeckTrack;
         _onToneChanged = onToneChanged;
+        _onOpenVolumeMixer = onOpenVolumeMixer;
         SetTone(GuitarAudioService.DefaultTone, notifyHost: false);
+        SetVolume(GuitarAudioService.DefaultVolume);
         RebuildLessonList();
         UpdateLessonMasteredButton();
         RefreshNotesList();
@@ -405,13 +410,31 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         }
         if (notifyHost)
             _onToneChanged?.Invoke(tone);
+        _drillStage?.OnToneChanged();
+    }
+
+    public void SetVolume(double volume)
+    {
+        var clamped = Math.Clamp(volume, 0.0, 1.0);
+        _audio.Volume = clamped;
+        GuitarAudioService.DefaultVolume = clamped;
+        _drillStage?.OnAudioVolumesChanged();
+    }
+
+    public void SetAudioVolumes(double auditionVolume, double metronomeVolume)
+    {
+        var clampedAud = Math.Clamp(auditionVolume, 0.0, 1.0);
+        var clampedMet = Math.Clamp(metronomeVolume, 0.0, 1.0);
+        _audio.Volume = clampedAud;
+        GuitarAudioService.DefaultVolume = clampedAud;
+        MetronomeService.DefaultVolume = clampedMet;
+        _drillStage?.OnAudioVolumesChanged();
     }
 
     public void SetWorkbench(StudioWorkbench workbench, bool notifyHost = false)
     {
         _workbench = workbench;
-        if (_dailyGymBanner is not null)
-            _dailyGymBanner.Visibility = workbench == StudioWorkbench.DailyGym ? Visibility.Visible : Visibility.Collapsed;
+        SyncNavRightActionsVisibility();
 
         RebuildWorkbenchTabStrip();
         RefreshDailyGymSummary();
@@ -423,6 +446,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         SwitchTab(targetTab, allowWorkbenchSync: false);
         if (notifyHost)
             _onWorkbenchRequested?.Invoke(workbench);
+    }
+
+    private void SyncNavRightActionsVisibility()
+    {
+        var isDailyGym = _workbench == StudioWorkbench.DailyGym;
+        if (_dailyGymNavRight is not null)
+            _dailyGymNavRight.Visibility = isDailyGym ? Visibility.Visible : Visibility.Collapsed;
+        if (_transcribeNavRight is not null)
+            _transcribeNavRight.Visibility = isDailyGym ? Visibility.Collapsed : Visibility.Visible;
     }
 
     public void OpenGrooveWorkshopForCurrentSong()
@@ -749,68 +781,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         Grid.SetRow(boardCard, 0);
         root.Children.Add(boardCard);
 
-        // ─── Row 1: Flush Pure-White Lower Workspace (Zero Nested Outer Card) ────────
+        // ─── Row 1: Flush Pure-White Lower Workspace (Unified Tab + Contextual Actions Bar) ──
         var studioGrid = new Grid { Background = Brushes.White };
-        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Compact Daily Gym Summary Bar
-        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Underline Workbench Tabs
+        studioGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Single-row Underline Tabs + Contextual Right Actions
         studioGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Active Stage
 
-        // Compact Daily Gym Check-In & Quick-Launch Strip (visible only in DailyGym workbench)
-        _dailyGymBanner = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            Background = SoftSurface,
-            BorderBrush = WarmPaperBorder,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(18, 5, 18, 5)
-        };
-        var gymDock = new DockPanel();
-        var gymActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-        var startDrillRoutineBtn = CreatePillButton("", isPrimary: false,
-            toolTip: "切入「指板练功房」并立即启动每日自动连播日课");
-        startDrillRoutineBtn.Background = AppDialogs.AccentLightBrush;
-        startDrillRoutineBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207));
-        startDrillRoutineBtn.Foreground = AppDialogs.AccentHoverBrush;
-        startDrillRoutineBtn.FontWeight = FontWeights.SemiBold;
-        startDrillRoutineBtn.Content = AppIcons.IconLabel(AppIcons.Flame, "开始今日连播", iconSize: 12.5, gap: 5);
-        startDrillRoutineBtn.Margin = new Thickness(0, 0, 8, 0);
-        startDrillRoutineBtn.Click += (_, _) =>
-        {
-            SwitchTab(TabDrills, allowWorkbenchSync: false);
-            _drillStage?.StartDailyWorkoutFromShortcut();
-        };
-        gymActions.Children.Add(startDrillRoutineBtn);
-
-        var startEarWarmupBtn = CreatePillButton("", isPrimary: false,
-            toolTip: "切入「五阶练耳训练」并立即开始 8 题综合热身");
-        startEarWarmupBtn.Content = AppIcons.IconLabel(AppIcons.Clock, "5 分钟练耳热身", iconSize: 12.5, gap: 5);
-        startEarWarmupBtn.Click += (_, _) =>
-        {
-            SwitchTab(TabEarTrainer, allowWorkbenchSync: false);
-            _earStage?.StartDailyWarmupFromShortcut();
-        };
-        gymActions.Children.Add(startEarWarmupBtn);
-
-        DockPanel.SetDock(gymActions, Dock.Right);
-        gymDock.Children.Add(gymActions);
-
-        _dailyGymSummaryText = new TextBlock
-        {
-            Text = "今日练功：加载中...",
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = AppDialogs.BodyBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 0, 12, 0)
-        };
-        gymDock.Children.Add(_dailyGymSummaryText);
-        _dailyGymBanner.Child = gymDock;
-        Grid.SetRow(_dailyGymBanner, 0);
-        studioGrid.Children.Add(_dailyGymBanner);
-
-        // Modern Linear-Style Underline Tab Navigation Bar (Zero Clipart Emojis)
+        // Modern Linear-Style Underline Tab Navigation Bar (Merges DailyGym summary cleanly on the right)
         var navBorder = new Border
         {
             Background = Brushes.White,
@@ -820,11 +796,57 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         var navDock = new DockPanel();
 
-        var navRightActions = new StackPanel
+        var navRightHost = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0)
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+
+        // Contextual right actions for DailyGym: quiet summary pill + quick 5-min ear warmup (no redundant extra row!)
+        _dailyGymNavRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        _dailyGymSummaryText = new TextBlock
+        {
+            Text = "今日 0 分钟 · 练耳待开启",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AppDialogs.MutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var summaryPill = new Border
+        {
+            Background = SoftSurface,
+            BorderBrush = CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(9, 3, 9, 3),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _dailyGymSummaryText
+        };
+        _dailyGymNavRight.Children.Add(summaryPill);
+
+        var startEarWarmupBtn = CreateGhostActionButton("",
+            toolTip: "切入「五阶练耳训练」并立即开始 8 题综合热身");
+        startEarWarmupBtn.Content = AppIcons.IconLabel(AppIcons.Clock, "5 分钟练耳热身", iconSize: 12.5, gap: 5);
+        startEarWarmupBtn.Click += (_, _) =>
+        {
+            SwitchTab(TabEarTrainer, allowWorkbenchSync: false);
+            _earStage?.StartDailyWarmupFromShortcut();
+        };
+        _dailyGymNavRight.Children.Add(startEarWarmupBtn);
+
+        // Contextual right actions for TranscribeAndTheory: Solo composer + fretboard snapshot
+        _transcribeNavRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
         };
 
         var soloFromBoardBtn = CreateGhostActionButton("",
@@ -836,10 +858,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             var ctx = BuildCurrentFretboardSoloContext();
             _onOpenElectricSoloImport?.Invoke(ctx);
         };
-        navRightActions.Children.Add(soloFromBoardBtn);
+        _transcribeNavRight.Children.Add(soloFromBoardBtn);
 
         var navSep = new Border { Width = 1, Height = 12, Background = CardBorder, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) };
-        navRightActions.Children.Add(navSep);
+        _transcribeNavRight.Children.Add(navSep);
 
         var quickSaveSnapBtn = CreateGhostActionButton("", toolTip: "随时把上方指板的调号、CAGED 把位与和弦拍成快照存入「我的乐理收集本」");
         quickSaveSnapBtn.Content = AppIcons.IconLabel(AppIcons.Bookmark, "收藏当前指板", iconSize: 12.5, gap: 5);
@@ -848,10 +870,12 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             SwitchTab(5);
             CreateTheoryNoteFromCurrentFretboard();
         };
-        navRightActions.Children.Add(quickSaveSnapBtn);
+        _transcribeNavRight.Children.Add(quickSaveSnapBtn);
 
-        DockPanel.SetDock(navRightActions, Dock.Right);
-        navDock.Children.Add(navRightActions);
+        navRightHost.Children.Add(_dailyGymNavRight);
+        navRightHost.Children.Add(_transcribeNavRight);
+        DockPanel.SetDock(navRightHost, Dock.Right);
+        navDock.Children.Add(navRightHost);
 
         _tabBarPanel = new StackPanel { Orientation = Orientation.Horizontal };
         (string IconPath, string Label)[] tabSpecs =
@@ -899,7 +923,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         navDock.Children.Add(tabBarScroll);
         navBorder.Child = navDock;
-        Grid.SetRow(navBorder, 1);
+        Grid.SetRow(navBorder, 0);
         studioGrid.Children.Add(navBorder);
 
         _drillStage = new ScaleDrillStageView(
@@ -918,7 +942,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
                 _onSongMutated?.Invoke();
                 _onLibraryMutated?.Invoke();
             },
-            msg => _setStatus?.Invoke(msg));
+            msg => _setStatus?.Invoke(msg),
+            target => _onOpenVolumeMixer?.Invoke(target));
 
         _earStage = new EarTrainerStageView(
             _fretboard,
@@ -969,7 +994,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         foreach (var page in _tabPages)
             tabHost.Children.Add(page);
 
-        Grid.SetRow(tabHost, 2);
+        Grid.SetRow(tabHost, 1);
         studioGrid.Children.Add(tabHost);
 
         Grid.SetRow(studioGrid, 1);
@@ -2653,10 +2678,10 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             ? (int)Math.Round(100.0 * lib.EarTotalCorrect / lib.EarTotalAttempts)
             : 0;
         var earPart = lib.EarTotalAttempts > 0
-            ? $"练耳累计 {lib.EarTotalCorrect}/{lib.EarTotalAttempts} 题（命中率 {earAcc}%）"
-            : "练耳待开启（推荐 5 分钟热身）";
-        var streakPart = streak > 0 ? $" · 连续打卡 {streak} 天" : "";
-        _dailyGymSummaryText.Text = $"今日练手 {todayMins} 分钟{streakPart}   ·   {earPart}";
+            ? $"练耳 {lib.EarTotalCorrect}/{lib.EarTotalAttempts} ({earAcc}%)"
+            : "练耳待开启";
+        var streakPart = streak > 0 ? $" · 连签 {streak} 天" : "";
+        _dailyGymSummaryText.Text = $"今日 {todayMins} 分钟{streakPart} · {earPart}";
     }
 
     private void SwitchTab(int idx, bool allowWorkbenchSync = true)
@@ -2669,8 +2694,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         if (allowWorkbenchSync && ownerWorkbench != _workbench)
         {
             _workbench = ownerWorkbench;
-            if (_dailyGymBanner is not null)
-                _dailyGymBanner.Visibility = _workbench == StudioWorkbench.DailyGym ? Visibility.Visible : Visibility.Collapsed;
+            SyncNavRightActionsVisibility();
             RebuildWorkbenchTabStrip();
             _onWorkbenchRequested?.Invoke(_workbench);
         }

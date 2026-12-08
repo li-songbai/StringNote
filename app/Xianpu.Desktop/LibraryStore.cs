@@ -16,6 +16,11 @@ public sealed class AppSettings
     public string CustomElectricCleanSoundFontPath { get; set; } = "";
     public string CustomElectricOverdriveSoundFontPath { get; set; } = "";
     public bool EnableGuitarToneShaping { get; set; } = true;
+    public double AuditionVolume { get; set; } = 0.78;
+    public double BackingVolume { get; set; } = 0.88;
+    public double MetronomeVolume { get; set; } = 0.85;
+    public bool AutoMetronomeOnTabPreview { get; set; } = false;
+    public bool MinimizeToTrayOnClose { get; set; } = false;
 }
 
 public sealed record LibraryBackupInfo(
@@ -90,6 +95,16 @@ public sealed class LibraryStore
 
     public bool EnableGuitarToneShaping => _settings.EnableGuitarToneShaping;
 
+    public double AuditionVolume => Math.Clamp(_settings.AuditionVolume, 0.0, 1.0);
+
+    public double BackingVolume => Math.Clamp(_settings.BackingVolume, 0.0, 1.0);
+
+    public double MetronomeVolume => Math.Clamp(_settings.MetronomeVolume, 0.0, 1.0);
+
+    public bool AutoMetronomeOnTabPreview => _settings.AutoMetronomeOnTabPreview;
+
+    public bool MinimizeToTrayOnClose => _settings.MinimizeToTrayOnClose;
+
     public string GetCustomSoundFontPath(GuitarToneKind tone) => tone switch
     {
         GuitarToneKind.ClassicalNylon => _settings.CustomNylonSoundFontPath ?? "",
@@ -148,6 +163,44 @@ public sealed class LibraryStore
         _settings.EnableGuitarToneShaping = enabled;
         SaveSettings(_settings);
         SoundFontGuitarEngine.EnableToneShaping = enabled;
+    }
+
+    public void SetAuditionVolume(double volume)
+    {
+        var clamped = Math.Clamp(volume, 0.0, 1.0);
+        if (Math.Abs(_settings.AuditionVolume - clamped) < 0.001) return;
+        _settings.AuditionVolume = clamped;
+        SaveSettings(_settings);
+    }
+
+    public void SetBackingVolume(double volume)
+    {
+        var clamped = Math.Clamp(volume, 0.0, 1.0);
+        if (Math.Abs(_settings.BackingVolume - clamped) < 0.001) return;
+        _settings.BackingVolume = clamped;
+        SaveSettings(_settings);
+    }
+
+    public void SetMetronomeVolume(double volume)
+    {
+        var clamped = Math.Clamp(volume, 0.0, 1.0);
+        if (Math.Abs(_settings.MetronomeVolume - clamped) < 0.001) return;
+        _settings.MetronomeVolume = clamped;
+        SaveSettings(_settings);
+    }
+
+    public void SetAutoMetronomeOnTabPreview(bool enabled)
+    {
+        if (_settings.AutoMetronomeOnTabPreview == enabled) return;
+        _settings.AutoMetronomeOnTabPreview = enabled;
+        SaveSettings(_settings);
+    }
+
+    public void SetMinimizeToTrayOnClose(bool enabled)
+    {
+        if (_settings.MinimizeToTrayOnClose == enabled) return;
+        _settings.MinimizeToTrayOnClose = enabled;
+        SaveSettings(_settings);
     }
 
     public string DataDirectory
@@ -211,6 +264,9 @@ public sealed class LibraryStore
             var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new AppSettings();
             loaded.CustomDataDirectory = (loaded.CustomDataDirectory ?? "").Trim();
             loaded.MaxRollingBackups = Math.Clamp(loaded.MaxRollingBackups <= 0 ? DefaultMaxRollingBackups : loaded.MaxRollingBackups, 1, 20);
+            loaded.AuditionVolume = double.IsFinite(loaded.AuditionVolume) ? Math.Clamp(loaded.AuditionVolume, 0.0, 1.0) : 0.78;
+            loaded.BackingVolume = double.IsFinite(loaded.BackingVolume) ? Math.Clamp(loaded.BackingVolume, 0.0, 1.0) : 0.88;
+            loaded.MetronomeVolume = double.IsFinite(loaded.MetronomeVolume) ? Math.Clamp(loaded.MetronomeVolume, 0.0, 1.0) : 0.85;
             return loaded;
         }
         catch

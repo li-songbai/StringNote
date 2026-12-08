@@ -20,7 +20,7 @@ internal static class TunerDialog
         var window = AppDialogs.CreateCardWindow(
             owner,
             "吉他实时调音器",
-            "纯本地零延迟 YIN 基频检测（支持 9 种内置调弦与十二平均律；点击下方琴弦卡片可听基准音并锁定单弦）",
+            "纯本地零延迟带通 YIN 调音（自动滤除底噪与低弦倍频误判；点击下方琴弦卡片可听基准音并锁定单弦）",
             winWidth,
             winHeight,
             resizable: false,
@@ -155,6 +155,7 @@ internal static class TunerDialog
         var pegButtons = new Button[6];
         var pegTitleTexts = new TextBlock[6];
         var pegSubTexts = new TextBlock[6];
+        Action? resetSmoothingAction = null;
 
         void RefreshStringPegs(int? activeStrIdx)
         {
@@ -233,6 +234,7 @@ internal static class TunerDialog
                 var midi = activeTuning.OpenMidi[strIdx];
                 PlayReferenceNote(refAudio, midi, a4Hz);
                 lockedStringIdx = lockedStringIdx == strIdx ? null : strIdx;
+                resetSmoothingAction?.Invoke();
                 RefreshStringPegs(lockedStringIdx);
             };
             Grid.SetColumn(btn, s);
@@ -319,23 +321,45 @@ internal static class TunerDialog
         Grid.SetRow(bottomStack, 1);
         root.Children.Add(bottomStack);
 
-        // ─── Live Pitch Detection Loop (30 Hz) ────────────────────────────────────────
-        var sampleBuf = new float[4096];
+        // ─── Live Pitch Detection Loop (30 Hz, Laptop-Mic Stabilized) ─────────────────
+        var sampleBuf = new float[6144]; // ~139ms window for superior E2/A2 low-string resolution on laptop mics
+        var centWindow = new double[5];
+        var freqWindow = new double[5];
+        var windowCount = 0;
+        var windowPos = 0;
         var smoothedCents = 0.0;
+        var smoothedFreq = 0.0;
         var hasActiveSignal = false;
         var silenceFrames = 0;
+        var noiseFloorRms = 0.004;
+        int? activeMatchedStr = null;
+        int? pendingSwitchStr = null;
+        var pendingSwitchFrames = 0;
+
+        void ResetSmoothing()
+        {
+            windowCount = 0;
+            windowPos = 0;
+            hasActiveSignal = false;
+            activeMatchedStr = null;
+            pendingSwitchStr = null;
+            pendingSwitchFrames = 0;
+        }
+        resetSmoothingAction = ResetSmoothing;
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
 
         void StartListening()
         {
+            ResetSmoothing();
+            noiseFloorRms = 0.004;
             var devId = (deviceBox.SelectedItem as ComboBoxItem)?.Tag is int id ? id : -1;
             if (capture.TryStart(devId, out var err))
             {
                 SetMicButtonVisual("停止监听", listening: true);
                 SetStatusBanner(isChromatic
-                    ? "麦克风已就绪（半音阶模式）：拨响任意琴弦查看实时音准。"
-                    : $"麦克风已就绪（{activeTuning.Name}）：依次拨响空弦，指针居中变绿即调准。");
+                    ? "麦克风已就绪（半音阶 · 已启用带通降噪与中值防抖）：拨响任意琴弦查看实时音准。"
+                    : $"麦克风已就绪（{activeTuning.Name} · 点击琴弦卡片可锁定单弦）：若笔记本麦克风断音，可在系统声音设置中关闭「音频增强」。");
                 timer.Start();
             }
             else
@@ -353,26 +377,79 @@ internal static class TunerDialog
             if (got < 2048) return;
 
             var span = sampleBuf.AsSpan(0, got);
+            var rawRms = ComputeQuickRms(span);
+            var dynamicGate = (float)Math.Clamp(noiseFloorRms * 2.25, 0.0035, 0.030);
+
             var detected = PitchDetector.Detect(
                 span,
                 WinMicCaptureService.SampleRate,
                 a4Hz,
                 isChromatic ? null : activeTuning,
-                isChromatic ? null : lockedStringIdx);
+                isChromatic ? null : lockedStringIdx,
+                minRmsThreshold: dynamicGate);
 
-            if (detected is null)
+            if (detected is null || detected.Confidence < 0.72)
             {
+                // Slowly track ambient noise floor only during non-pitched / idle frames
+                if (rawRms < 0.035)
+                    noiseFloorRms = rawRms < noiseFloorRms
+                        ? noiseFloorRms * 0.88 + rawRms * 0.12
+                        : noiseFloorRms * 0.985 + rawRms * 0.015;
+
                 silenceFrames++;
                 if (silenceFrames > 14)
                 {
-                    hasActiveSignal = false;
-                    gaugeCanvas.SetIdle(ComputeQuickRms(span));
+                    ResetSmoothing();
+                    gaugeCanvas.SetIdle(rawRms);
                     RefreshStringPegs(lockedStringIdx);
                 }
                 return;
             }
 
             silenceFrames = 0;
+
+            // String-switch hysteresis in auto-detect mode: require 2 consistent frames before jumping strings
+            if (!isChromatic && lockedStringIdx is null && detected.MatchedTuningStringIndex is { } candidateStr)
+            {
+                if (activeMatchedStr is null)
+                {
+                    activeMatchedStr = candidateStr;
+                    pendingSwitchStr = null;
+                    pendingSwitchFrames = 0;
+                }
+                else if (candidateStr != activeMatchedStr.Value)
+                {
+                    if (pendingSwitchStr == candidateStr)
+                    {
+                        pendingSwitchFrames++;
+                        if (pendingSwitchFrames >= 2)
+                        {
+                            activeMatchedStr = candidateStr;
+                            pendingSwitchStr = null;
+                            pendingSwitchFrames = 0;
+                            windowCount = 0;
+                            windowPos = 0;
+                            hasActiveSignal = false;
+                        }
+                        else
+                        {
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        pendingSwitchStr = candidateStr;
+                        pendingSwitchFrames = 1;
+                        return;
+                    }
+                }
+                else
+                {
+                    pendingSwitchStr = null;
+                    pendingSwitchFrames = 0;
+                }
+            }
+
             var displayCents = !isChromatic && detected.TargetStringCentsError.HasValue
                 ? detected.TargetStringCentsError.Value
                 : detected.CentsError;
@@ -380,17 +457,34 @@ internal static class TunerDialog
                 ? MusicTheoryCatalog.MidiToNoteWithOctave(detected.TargetStringMidi.Value, preferFlats: false)
                 : detected.NoteNameWithOctave;
             var strHint = !isChromatic && detected.MatchedTuningStringIndex is { } sIdx
-                ? $"第 {6 - sIdx} 弦目标 {displayNote}"
+                ? (lockedStringIdx == sIdx ? $"第 {6 - sIdx} 弦（已锁定）目标 {displayNote}" : $"第 {6 - sIdx} 弦目标 {displayNote}")
                 : $"半音阶识别 {displayNote}";
+
+            // Reject single-frame wild spike outliers once needle is locked onto a sustained note
+            if (hasActiveSignal && windowCount >= 3 && Math.Abs(displayCents - smoothedCents) > 65.0 && detected.Confidence < 0.90)
+                return;
+
+            // 5-frame median filter eliminates transient pick-attack and fan-noise spikes
+            centWindow[windowPos] = displayCents;
+            freqWindow[windowPos] = detected.FrequencyHz;
+            windowPos = (windowPos + 1) % centWindow.Length;
+            if (windowCount < centWindow.Length) windowCount++;
+
+            var medianCents = ComputeMedian(centWindow, windowCount);
+            var medianFreq = ComputeMedian(freqWindow, windowCount);
 
             if (!hasActiveSignal)
             {
-                smoothedCents = displayCents;
+                smoothedCents = medianCents;
+                smoothedFreq = medianFreq;
                 hasActiveSignal = true;
             }
             else
             {
-                smoothedCents += (displayCents - smoothedCents) * 0.32;
+                // Adaptive EMA: snappy when far from target (>12¢), calm and steady when fine-tuning near 0¢
+                var alpha = Math.Abs(medianCents - smoothedCents) > 12.0 ? 0.42 : 0.22;
+                smoothedCents += (medianCents - smoothedCents) * alpha;
+                smoothedFreq += (medianFreq - smoothedFreq) * alpha;
             }
 
             if (!isChromatic && detected.MatchedTuningStringIndex is { } mStr and >= 0 and <= 5)
@@ -408,7 +502,7 @@ internal static class TunerDialog
                 RefreshStringPegs(mStr);
             }
 
-            gaugeCanvas.UpdateReading(displayNote, strHint, detected.FrequencyHz, smoothedCents, detected.RmsLevel);
+            gaugeCanvas.UpdateReading(displayNote, strHint, smoothedFreq, smoothedCents, detected.RmsLevel);
         };
 
         tuningBox.SelectionChanged += (_, _) =>
@@ -417,6 +511,7 @@ internal static class TunerDialog
             Array.Clear(tunedFlags);
             Array.Clear(inTuneHoldCount);
             lockedStringIdx = null;
+            ResetSmoothing();
             if (tag == "__chromatic__")
             {
                 isChromatic = true;
@@ -506,6 +601,18 @@ internal static class TunerDialog
         for (var i = 0; i < samples.Length; i += 4)
             sum += samples[i] * samples[i];
         return Math.Sqrt(sum / Math.Max(1, samples.Length / 4));
+    }
+
+    private static double ComputeMedian(double[] values, int count)
+    {
+        if (count <= 0) return 0.0;
+        if (count == 1) return values[0];
+        Span<double> tmp = stackalloc double[count];
+        for (var i = 0; i < count; i++)
+            tmp[i] = values[i];
+        tmp.Sort();
+        var mid = count / 2;
+        return (count & 1) == 1 ? tmp[mid] : (tmp[mid - 1] + tmp[mid]) * 0.5;
     }
 
     private sealed class TunerGaugeCanvas : FrameworkElement
@@ -636,7 +743,7 @@ internal static class TunerDialog
 
             var detailStr = _active
                 ? $"{_subtitle}  ·  {_freqHz:F1} Hz  ·  {(_cents >= 0 ? "+" : "")}{_cents:F1} ¢"
-                : "提示：可切换 9 种吉他调弦，或点击下方琴弦听基准音";
+                : "提示：低音弦建议先点击下方 6/5 弦锁定单弦，靠近吉他音孔拨弦更稳";
             var detailFt = MakeText(detailStr, 11, MetaFont, MutedText, dpi);
             dc.DrawText(detailFt, new Point(cx - detailFt.Width / 2, cy + 69));
 

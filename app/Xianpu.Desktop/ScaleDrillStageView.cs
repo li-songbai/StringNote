@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -71,8 +72,10 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
     private readonly Action _onLibraryMutated;
     private readonly Action _onSongMutated;
     private readonly Action<string> _setStatus;
+    private readonly Action<UIElement>? _onOpenVolumeMixer;
 
     private readonly DispatcherTimer _tickTimer = new(DispatcherPriority.Render);
+    private readonly DispatcherTimer _volumeRemixDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly DispatcherTimer _workoutSecondTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DrillTabSurface _tabSurface = new();
     private readonly CircleOfFifthsDial _cofDial = new();
@@ -97,9 +100,13 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
     private Button _countInBtn = null!;
     private Button _guitarSoundBtn = null!;
     private readonly Button[] _metroModeBtns = new Button[3];
+    private Button _volumeBtn = null!;
     private TextBlock _bpmText = null!;
     private Button _speedTrainerBtn = null!;
     private Button _stampBpmBtn = null!;
+    private Button _recipeToggleBtn = null!;
+    private Border _recipeDrawer = null!;
+    private bool _recipeExpanded;
     private Button _clearLoopBtn = null!;
 
     private readonly Dictionary<DrillPositionMode, Button> _posModeBtns = [];
@@ -127,10 +134,18 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
     private int _loopEndBar = -1;
 
     private bool _isPlaying;
-    private int _countInRemaining;
     private int _playEventIdx;
     private int _savedTonicBeforeCof;
     private string _savedCagedBeforeCof = "ALL";
+    private DrillAudioTracks? _renderedDrillTracks;
+    private int _drillRenderToken;
+    private double _countInDurationMs;
+    private double _cycleDurationMs;
+    private double _playClockBaseOffsetMs;
+    private Stopwatch? _playClock;
+    private int _lastDisplayedCountInBeat = -1;
+    private int _lastDisplayedStepIdx = -1;
+    private int _lastCompletedCycle;
 
     // Daily Workout Runner state
     private bool _workoutActive;
@@ -150,7 +165,8 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         Func<LibraryData?> getLibrary,
         Action onLibraryMutated,
         Action onSongMutated,
-        Action<string> setStatus)
+        Action<string> setStatus,
+        Action<UIElement>? onOpenVolumeMixer = null)
     {
         _fretboard = fretboard;
         _audio = audio;
@@ -160,14 +176,35 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         _onLibraryMutated = onLibraryMutated;
         _onSongMutated = onSongMutated;
         _setStatus = setStatus;
+        _onOpenVolumeMixer = onOpenVolumeMixer;
 
+        _tickTimer.Interval = TimeSpan.FromMilliseconds(16);
         _tickTimer.Tick += OnDrillTick;
+        _volumeRemixDebounceTimer.Tick += (_, _) =>
+        {
+            _volumeRemixDebounceTimer.Stop();
+            RemixActiveDrillAudio();
+        };
         _workoutSecondTimer.Tick += OnWorkoutSecondTick;
         _tabSurface.BarClicked += OnTabBarClicked;
 
         Content = BuildLayout();
         RebuildWorkoutStationChips();
         ApplyPreset(_activePreset, applyRecommendedScale: false);
+    }
+
+    public void OnAudioVolumesChanged()
+    {
+        if (!_isPlaying || _renderedDrillTracks is null)
+            return;
+        _volumeRemixDebounceTimer.Stop();
+        _volumeRemixDebounceTimer.Start();
+    }
+
+    public void OnToneChanged()
+    {
+        if (_isPlaying)
+            StartDrillEngine(includeCountIn: false);
     }
 
     public void OnTabActivated()
@@ -224,9 +261,15 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
     private void StopDrillEngineOnly()
     {
+        _drillRenderToken++;
+        _volumeRemixDebounceTimer.Stop();
+        _renderedDrillTracks = null;
+        _playClock?.Stop();
+        _playClock = null;
         if (!_isPlaying) return;
         _isPlaying = false;
         _tickTimer.Stop();
+        _audio.Stop();
         _playBtn.Content = "▶ 开始跟练";
         _fretboard.SetDrillLookahead(null, null);
         _liveKeyHudText.Visibility = Visibility.Collapsed;
@@ -382,20 +425,34 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
         var rightOutBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
 
-        var workbookBtn = CreatePillButton("练习册打印/PDF", isPrimary: false, toolTip: "多选勾选多条练习，一键排版输出防断行 A4 练习册 PDF 或合集长图", icon: Wpf.Ui.Controls.SymbolRegular.Book24);
-        workbookBtn.Margin = new Thickness(0, 0, 6, 0);
-        workbookBtn.Click += (_, _) => OpenWorkbookDialog();
+        _stampBpmBtn = CreatePillButton("打卡当前速度", isPrimary: false, toolTip: "记录当前 BPM 并生成速度成长折线轨迹", icon: Wpf.Ui.Controls.SymbolRegular.Star24);
+        _stampBpmBtn.Margin = new Thickness(0, 0, 6, 0);
+        _stampBpmBtn.Click += (_, _) => StampMasteredBpm();
 
-        var exportPngBtn = CreatePillButton("单图PNG", isPrimary: false, toolTip: "导出当前单条练习的高清 PNG", icon: Wpf.Ui.Controls.SymbolRegular.Image24);
-        exportPngBtn.Margin = new Thickness(0, 0, 6, 0);
-        exportPngBtn.Click += (_, _) => ExportDrillPng();
+        var exportMenuBtn = CreatePillButton("导出 ▾", isPrimary: false, toolTip: "练习册打印 / PDF、导出单图 PNG 或插入当前曲谱", icon: Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
+        exportMenuBtn.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { PlacementTarget = exportMenuBtn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
 
-        var insertSongBtn = CreatePillButton("插入曲谱", isPrimary: false, toolTip: "将本条练习作为六线谱段落插入当前曲谱末尾", icon: Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
-        insertSongBtn.Click += (_, _) => InsertDrillIntoCurrentSong();
+            var workbookItem = new MenuItem { Header = "练习册打印 / 导出 PDF（多课合集防断行）..." };
+            workbookItem.Click += (_, _) => OpenWorkbookDialog();
+            menu.Items.Add(workbookItem);
 
-        rightOutBtns.Children.Add(workbookBtn);
-        rightOutBtns.Children.Add(exportPngBtn);
-        rightOutBtns.Children.Add(insertSongBtn);
+            var pngItem = new MenuItem { Header = "导出当前练习高清图片 (PNG)..." };
+            pngItem.Click += (_, _) => ExportDrillPng();
+            menu.Items.Add(pngItem);
+
+            menu.Items.Add(new Separator());
+
+            var insertItem = new MenuItem { Header = "将本条练习插入当前曲谱末尾" };
+            insertItem.Click += (_, _) => InsertDrillIntoCurrentSong();
+            menu.Items.Add(insertItem);
+
+            menu.IsOpen = true;
+        };
+
+        rightOutBtns.Children.Add(_stampBpmBtn);
+        rightOutBtns.Children.Add(exportMenuBtn);
         DockPanel.SetDock(rightOutBtns, Dock.Right);
         bannerDock.Children.Add(rightOutBtns);
 
@@ -478,54 +535,49 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         Grid.SetRow(bannerCard, 1);
         rightGrid.Children.Add(bannerCard);
 
-        // Row 2: Transport + Recipe Cockpit
+        // Row 2: Single-Row Studio Transport Bar + Collapsible Recipe Drawer
         var ctrlCard = new Border
         {
             Background = SoftSurface,
+            BorderBrush = WarmPaperBorder,
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(12, 7, 12, 7),
             Margin = new Thickness(0, 0, 0, 8)
         };
         var ctrlStack = new StackPanel();
 
-        var rowA = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 5) };
+        static Border MakeGroupDivider() => new()
+        {
+            Width = 1,
+            Height = 18,
+            Background = CardBorder,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 2, 10, 2)
+        };
 
-        _playBtn = CreatePillButton("▶ 开始跟练", isPrimary: true, toolTip: "启动指板预判箭头与下方六线谱动态游标同步跟练");
+        var rowA = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        // Group 1: Transport & Tempo
+        _playBtn = CreatePillButton("▶ 开始跟练", isPrimary: true, toolTip: "启动指板预判箭头与下方六线谱动态游标同步跟练 (Space)");
         _playBtn.Margin = new Thickness(0, 2, 8, 2);
         _playBtn.Click += (_, _) => TogglePlayback();
         rowA.Children.Add(_playBtn);
-
-        _countInBtn = CreatePillButton("预备 4拍", isPrimary: false, toolTip: "开启后先打 4 拍木鱼倒数再进入第 1 音");
-        _countInBtn.Margin = new Thickness(0, 2, 6, 2);
-        _countInBtn.Click += (_, _) => { _useCountIn = !_useCountIn; StyleTogglePill(_countInBtn, _useCountIn); };
-        StyleTogglePill(_countInBtn, _useCountIn);
-        rowA.Children.Add(_countInBtn);
-
-        _guitarSoundBtn = CreatePillButton("示范音", isPrimary: false, toolTip: "可随时关闭示范音，仅留节拍器与指板光点跟弹", icon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
-        _guitarSoundBtn.Margin = new Thickness(0, 2, 8, 2);
-        _guitarSoundBtn.Click += (_, _) => { _playGuitarDemo = !_playGuitarDemo; StyleTogglePill(_guitarSoundBtn, _playGuitarDemo); };
-        StyleTogglePill(_guitarSoundBtn, _playGuitarDemo);
-        rowA.Children.Add(_guitarSoundBtn);
-
-        var metroSeg = CreateSegTrack();
-        metroSeg.Margin = new Thickness(0, 2, 8, 2);
-        string[] metroLabels = ["节拍:关", "♩ 正拍", "♩ 2&4反拍"];
-        for (var m = 0; m < 3; m++)
-        {
-            var mode = m;
-            var mb = CreateSegBtn(metroLabels[m]);
-            mb.Click += (_, _) => { _metronomeMode = mode; UpdateMetroSegStyles(); };
-            _metroModeBtns[m] = mb;
-            ((StackPanel)metroSeg.Child).Children.Add(mb);
-        }
-        UpdateMetroSegStyles();
-        rowA.Children.Add(metroSeg);
 
         var bpmSeg = CreateSegTrack();
         bpmSeg.Margin = new Thickness(0, 2, 8, 2);
         var minusBtn = CreateSegBtn("−", 22);
         minusBtn.Click += (_, _) => AdjustBpm(-4);
-        _bpmText = new TextBlock { Text = "76 BPM", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = AppDialogs.TitleBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+        _bpmText = new TextBlock
+        {
+            Text = "76 BPM",
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = AppDialogs.TitleBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0)
+        };
         var plusBtn = CreateSegBtn("+", 22);
         plusBtn.Click += (_, _) => AdjustBpm(4);
         ((StackPanel)bpmSeg.Child).Children.Add(minusBtn);
@@ -533,18 +585,86 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         ((StackPanel)bpmSeg.Child).Children.Add(plusBtn);
         rowA.Children.Add(bpmSeg);
 
+        rowA.Children.Add(MakeGroupDivider());
+
+        // Group 2: Sound & Metronome
+        _guitarSoundBtn = CreatePillButton("示范音", isPrimary: false, toolTip: "独立开关吉他示范音（可只留节拍器与指板光点跟弹，右侧「音量」可分别调大小）", icon: Wpf.Ui.Controls.SymbolRegular.MusicNote224);
+        _guitarSoundBtn.Margin = new Thickness(0, 2, 6, 2);
+        _guitarSoundBtn.Click += (_, _) =>
+        {
+            _playGuitarDemo = !_playGuitarDemo;
+            StyleTogglePill(_guitarSoundBtn, _playGuitarDemo);
+            if (_isPlaying) RemixActiveDrillAudio();
+        };
+        StyleTogglePill(_guitarSoundBtn, _playGuitarDemo);
+        rowA.Children.Add(_guitarSoundBtn);
+
+        var metroSeg = CreateSegTrack();
+        metroSeg.Margin = new Thickness(0, 2, 6, 2);
+        string[] metroLabels = ["节拍:关", "♩ 正拍", "♩ 2&4反拍"];
+        for (var m = 0; m < 3; m++)
+        {
+            var mode = m;
+            var mb = CreateSegBtn(metroLabels[m]);
+            mb.Click += (_, _) =>
+            {
+                _metronomeMode = mode;
+                UpdateMetroSegStyles();
+                if (_isPlaying) RemixActiveDrillAudio();
+            };
+            _metroModeBtns[m] = mb;
+            ((StackPanel)metroSeg.Child).Children.Add(mb);
+        }
+        UpdateMetroSegStyles();
+        rowA.Children.Add(metroSeg);
+
+        _volumeBtn = CreatePillButton("音量", isPrimary: false, toolTip: "分别调节示范音与节拍器的独立音量（跟练中实时生效）", icon: Wpf.Ui.Controls.SymbolRegular.Speaker224);
+        _volumeBtn.Margin = new Thickness(0, 2, 8, 2);
+        _volumeBtn.Click += (_, _) => _onOpenVolumeMixer?.Invoke(_volumeBtn);
+        rowA.Children.Add(_volumeBtn);
+
+        rowA.Children.Add(MakeGroupDivider());
+
+        // Group 3: Practice Aids & Collapsible Recipe Toggle
+        _countInBtn = CreatePillButton("预备 4拍", isPrimary: false, toolTip: "开启后先打 4 拍木鱼倒数，0ms 无缝切入第 1 音");
+        _countInBtn.Margin = new Thickness(0, 2, 6, 2);
+        _countInBtn.Click += (_, _) => { _useCountIn = !_useCountIn; StyleTogglePill(_countInBtn, _useCountIn); };
+        StyleTogglePill(_countInBtn, _useCountIn);
+        rowA.Children.Add(_countInBtn);
+
         _speedTrainerBtn = CreatePillButton("阶梯提速", isPrimary: false, toolTip: "每完整弹完一轮自动 +4 BPM", icon: Wpf.Ui.Controls.SymbolRegular.TopSpeed24);
         _speedTrainerBtn.Margin = new Thickness(0, 2, 6, 2);
         _speedTrainerBtn.Click += (_, _) => { _speedTrainer = !_speedTrainer; StyleTogglePill(_speedTrainerBtn, _speedTrainer, "#D97706"); };
         rowA.Children.Add(_speedTrainerBtn);
 
-        _stampBpmBtn = CreatePillButton("打卡当前速度", isPrimary: false, toolTip: "记录当前 BPM 并生成速度成长折线轨迹", icon: Wpf.Ui.Controls.SymbolRegular.Star24);
-        _stampBpmBtn.Margin = new Thickness(0, 2, 0, 2);
-        _stampBpmBtn.Click += (_, _) => StampMasteredBpm();
-        rowA.Children.Add(_stampBpmBtn);
+        _recipeToggleBtn = CreatePillButton("配方 ▾", isPrimary: false, toolTip: "展开或收起把位、细分（八分/三连音/十六分）与重音移位等进阶变形配方", icon: Wpf.Ui.Controls.SymbolRegular.Options24);
+        _recipeToggleBtn.Margin = new Thickness(0, 2, 6, 2);
+        _recipeToggleBtn.Click += (_, _) =>
+        {
+            _recipeExpanded = !_recipeExpanded;
+            _recipeDrawer.Visibility = _recipeExpanded ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRecipeToggleSummary();
+        };
+        rowA.Children.Add(_recipeToggleBtn);
+
+        _clearLoopBtn = CreatePillButton("取消选段循环", isPrimary: false, icon: Wpf.Ui.Controls.SymbolRegular.Dismiss24);
+        _clearLoopBtn.Visibility = Visibility.Collapsed;
+        _clearLoopBtn.Padding = new Thickness(8, 2, 8, 2);
+        _clearLoopBtn.Margin = new Thickness(0, 2, 0, 2);
+        _clearLoopBtn.FontSize = 11;
+        _clearLoopBtn.Click += (_, _) =>
+        {
+            _loopStartBar = -1;
+            _loopEndBar = -1;
+            _clearLoopBtn.Visibility = Visibility.Collapsed;
+            _tabSurface.SetPlayhead(new TabPlayheadState(-1, -1, -1, -1));
+            if (_isPlaying) StartDrillEngine(includeCountIn: false);
+        };
+        rowA.Children.Add(_clearLoopBtn);
 
         ctrlStack.Children.Add(rowA);
 
+        // Collapsible Row B: Advanced Drill Recipe (Position / Subdivision / Accent Displacement)
         var rowB = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         rowB.Children.Add(MakeMiniLabel("把位"));
         var posSeg = CreateSegTrack();
@@ -570,6 +690,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
                 _fretboard.Refresh();
                 UpdateRecipeSegStyles();
                 RebuildDrill();
+                if (_isPlaying) StartDrillEngine(includeCountIn: false);
             };
             _posModeBtns[m] = b;
             ((StackPanel)posSeg.Child).Children.Add(b);
@@ -583,7 +704,13 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         {
             var s = sd;
             var b = CreateSegBtn(lbl);
-            b.Click += (_, _) => { _subdivision = s; UpdateTimerIntervalIfPlaying(); UpdateRecipeSegStyles(); RebuildDrill(); };
+            b.Click += (_, _) =>
+            {
+                _subdivision = s;
+                UpdateRecipeSegStyles();
+                RebuildDrill();
+                if (_isPlaying) StartDrillEngine(includeCountIn: false);
+            };
             _subdivBtns[s] = b;
             ((StackPanel)subSeg.Child).Children.Add(b);
         }
@@ -591,7 +718,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
         rowB.Children.Add(MakeMiniLabel("重音移位"));
         var accSeg = CreateSegTrack();
-        accSeg.Margin = new Thickness(0, 2, 8, 2);
+        accSeg.Margin = new Thickness(0, 2, 0, 2);
         foreach (var (am, lbl, tip) in new[]
         {
             (DrillAccentMode.None, "无", "均匀音量"),
@@ -605,26 +732,28 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             var a = am;
             var b = CreateSegBtn(lbl);
             b.ToolTip = tip;
-            b.Click += (_, _) => { _accentMode = a; UpdateRecipeSegStyles(); RebuildDrill(); };
+            b.Click += (_, _) =>
+            {
+                _accentMode = a;
+                UpdateRecipeSegStyles();
+                RebuildDrill();
+                if (_isPlaying) StartDrillEngine(includeCountIn: false);
+            };
             _accentBtns[a] = b;
             ((StackPanel)accSeg.Child).Children.Add(b);
         }
         rowB.Children.Add(accSeg);
 
-        _clearLoopBtn = CreatePillButton("✕ 取消选段循环", isPrimary: false);
-        _clearLoopBtn.Visibility = Visibility.Collapsed;
-        _clearLoopBtn.Padding = new Thickness(8, 2, 8, 2);
-        _clearLoopBtn.FontSize = 11;
-        _clearLoopBtn.Click += (_, _) =>
+        _recipeDrawer = new Border
         {
-            _loopStartBar = -1;
-            _loopEndBar = -1;
-            _clearLoopBtn.Visibility = Visibility.Collapsed;
-            _tabSurface.SetPlayhead(new TabPlayheadState(-1, -1, -1, -1));
+            Visibility = Visibility.Collapsed,
+            BorderBrush = WarmPaperBorder,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Margin = new Thickness(0, 7, 0, 0),
+            Padding = new Thickness(0, 7, 0, 1),
+            Child = rowB
         };
-        rowB.Children.Add(_clearLoopBtn);
-
-        ctrlStack.Children.Add(rowB);
+        ctrlStack.Children.Add(_recipeDrawer);
         ctrlCard.Child = ctrlStack;
         Grid.SetRow(ctrlCard, 2);
         rightGrid.Children.Add(ctrlCard);
@@ -809,7 +938,8 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         if (_workoutRestSecondsLeft > 0)
         {
             _workoutRestSecondsLeft--;
-            _audio.PlayDrillStep(null, false, playClick: _workoutRestSecondsLeft <= 3, isDownbeatClick: _workoutRestSecondsLeft == 0, durationMs: 140);
+            if (_workoutRestSecondsLeft <= 3)
+                _audio.PlayCountInClick(isDownbeat: _workoutRestSecondsLeft == 0);
             if (_workoutRestSecondsLeft <= 0)
             {
                 LaunchCurrentWorkoutStation();
@@ -1134,7 +1264,7 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             _cofDial.Reset(_fretboard.TonicPitch);
     }
 
-    // ─── Playback Engine ──────────────────────────────────────────────────────────
+    // ─── Sample-Accurate Hardware-Clock Playback Engine ───────────────────────────
 
     private void TogglePlayback()
     {
@@ -1144,102 +1274,194 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
             else StopDrillEngineOnly();
             return;
         }
-        StartDrillEngine();
+        StartDrillEngine(includeCountIn: true);
     }
 
-    private void StartDrillEngine()
+    private async void StartDrillEngine(bool includeCountIn = true)
     {
         if (_currentDrill is null || _currentDrill.Events.Count == 0)
             RebuildDrill();
         if (_currentDrill is null || _currentDrill.Events.Count == 0)
             return;
 
-        _savedTonicBeforeCof = _fretboard.TonicPitch;
-        _savedCagedBeforeCof = _fretboard.ActiveCagedFilter;
-        _fretboard.HighlightedChord = null;
-        _fretboard.JamTargetColorMode = false;
+        var startIdx = FindStartEventIndex();
+        var endIdx = FindEndEventIndex();
+        if (endIdx < startIdx || endIdx >= _currentDrill.Events.Count)
+            return;
+
+        var loopEvents = _currentDrill.Events.GetRange(startIdx, endIdx - startIdx + 1);
+        if (loopEvents.Count == 0)
+            return;
+
+        if (!_isPlaying)
+        {
+            _savedTonicBeforeCof = _fretboard.TonicPitch;
+            _savedCagedBeforeCof = _fretboard.ActiveCagedFilter;
+            _fretboard.HighlightedChord = null;
+            _fretboard.JamTargetColorMode = false;
+        }
 
         _isPlaying = true;
         _playBtn.Content = "■ 停止跟练";
-        _playEventIdx = FindStartEventIndex();
+        _tickTimer.Stop();
+        _volumeRemixDebounceTimer.Stop();
+        _audio.Stop();
 
-        if (_useCountIn)
+        var token = ++_drillRenderToken;
+        var bpm = _bpm;
+        var notesPerBeat = _currentDrill.NotesPerBeat;
+        var tone = _audio.Tone;
+        var doCountIn = includeCountIn && _useCountIn;
+
+        DrillAudioTracks tracks;
+        try
         {
-            _countInRemaining = 4;
-            _tickTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(160, 60000.0 / _bpm));
-            TriggerCountInBeat();
-            _tickTimer.Start();
+            tracks = await Task.Run(() => GuitarAudioService.RenderDrillGuitarTracks(loopEvents, bpm, notesPerBeat, tone));
         }
-        else
+        catch
         {
-            _countInRemaining = 0;
-            UpdateTimerIntervalIfPlaying();
-            ExecuteDrillStep();
-            _tickTimer.Start();
+            if (token == _drillRenderToken)
+                StopDrillEngineOnly();
+            return;
         }
+
+        if (token != _drillRenderToken || !_isPlaying || _disposed)
+            return;
+
+        _renderedDrillTracks = tracks;
+        _cycleDurationMs = tracks.CycleDurationMs;
+        _countInDurationMs = doCountIn ? tracks.BeatDurationMs * 4.0 : 0.0;
+        _playClockBaseOffsetMs = 0.0;
+        _lastDisplayedCountInBeat = -1;
+        _lastDisplayedStepIdx = -1;
+        _lastCompletedCycle = 0;
+
+        var metroVol = MetronomeService.DefaultVolume;
+        var loopWav = GuitarAudioService.MixDrillLoopWav(
+            tracks,
+            playGuitarDemo: _playGuitarDemo,
+            guitarVolume: _audio.Volume,
+            metronomeMode: _metronomeMode,
+            metronomeVolume: metroVol);
+
+        // During 4-beat count-in, metronome clicks ALWAYS lead the player in cleanly (0.00ms seam into Beat 1)
+        var introWav = doCountIn
+            ? GuitarAudioService.BuildDrillCountInWav(tracks.StepSamples, tracks.NotesPerBeat, metroVol, beats: 4)
+            : null;
+
+        _audio.PlayIntroThenLoopWav(introWav, loopWav, startClockOffsetMs: 0.0);
+        _playClock = Stopwatch.StartNew();
+        _tickTimer.Interval = TimeSpan.FromMilliseconds(16);
+        OnDrillTick(null, EventArgs.Empty);
+        _tickTimer.Start();
     }
 
-    private void TriggerCountInBeat()
+    private void RemixActiveDrillAudio()
     {
-        var beatNum = 5 - _countInRemaining;
-        _liveKeyHudText.Visibility = Visibility.Visible;
-        _liveKeyHudText.Text = $"⏳ 预备拍倒数：{beatNum} / 4  —  请将左手就位！";
+        if (!_isPlaying || _disposed || _renderedDrillTracks is not { } tracks)
+            return;
 
-        if (_currentDrill is { Events.Count: > 0 })
+        var posMs = GetActivePlaybackPositionMs();
+        var metroVol = MetronomeService.DefaultVolume;
+        var fullLoopWav = GuitarAudioService.MixDrillLoopWav(
+            tracks,
+            playGuitarDemo: _playGuitarDemo,
+            guitarVolume: _audio.Volume,
+            metronomeMode: _metronomeMode,
+            metronomeVolume: metroVol,
+            startSampleOffset: 0);
+
+        if (posMs < _countInDurationMs)
         {
-            var first = _currentDrill.Events[Math.Clamp(_playEventIdx, 0, _currentDrill.Events.Count - 1)];
-            _fretboard.SetDrillLookahead(null, (first.StringIdx, first.Fret));
+            // Still inside count-in: update remaining count-in clicks + new loop cleanly
+            var remainBeats = Math.Clamp((int)Math.Ceiling((_countInDurationMs - posMs) / Math.Max(50.0, tracks.BeatDurationMs)), 1, 4);
+            var introWav = GuitarAudioService.BuildDrillCountInWav(tracks.StepSamples, tracks.NotesPerBeat, metroVol, beats: remainBeats);
+            _countInDurationMs = tracks.BeatDurationMs * remainBeats;
+            _playClockBaseOffsetMs = 0.0;
+            _lastDisplayedCountInBeat = -1;
+            _audio.PlayIntroThenLoopWav(introWav, fullLoopWav, startClockOffsetMs: 0.0);
+            _playClock = Stopwatch.StartNew();
+            return;
         }
 
-        _audio.PlayDrillStep(midiNote: null, isNoteAccent: false, playClick: true, isDownbeatClick: beatNum == 1, durationMs: 180);
+        // Mid-drill live remix: play remaining samples of current cycle seamlessly into full hardware loop
+        var cycleElapsedMs = (posMs - _countInDurationMs) % Math.Max(1.0, tracks.CycleDurationMs);
+        var offsetSamples = (int)Math.Clamp(Math.Round(cycleElapsedMs * 44100.0 / 1000.0), 0, Math.Max(0, tracks.TotalSamples - 64));
+        var remainderWav = GuitarAudioService.MixDrillLoopWav(
+            tracks,
+            playGuitarDemo: _playGuitarDemo,
+            guitarVolume: _audio.Volume,
+            metronomeMode: _metronomeMode,
+            metronomeVolume: metroVol,
+            startSampleOffset: offsetSamples);
+
+        _countInDurationMs = 0.0;
+        _playClockBaseOffsetMs = cycleElapsedMs;
+        _lastCompletedCycle = 0;
+        _audio.PlayIntroThenLoopWav(remainderWav, fullLoopWav, startClockOffsetMs: cycleElapsedMs);
+        _playClock = Stopwatch.StartNew();
+    }
+
+    private double GetActivePlaybackPositionMs()
+    {
+        if (_audio.TryGetPlaybackPositionMs(out var audioMs))
+            return audioMs;
+        return _playClockBaseOffsetMs + (_playClock?.Elapsed.TotalMilliseconds ?? 0.0);
     }
 
     private void OnDrillTick(object? sender, EventArgs e)
     {
-        if (!_isPlaying || _currentDrill is null || _currentDrill.Events.Count == 0)
+        if (!_isPlaying || _renderedDrillTracks is not { } tracks || tracks.Events.Count == 0)
+            return;
+
+        var posMs = GetActivePlaybackPositionMs();
+
+        // Phase 1: 4-beat Metronome Count-In
+        if (_countInDurationMs > 0.5 && posMs < _countInDurationMs)
         {
-            StopDrillEngineOnly();
+            var beatIdx = Math.Clamp((int)Math.Floor(posMs / Math.Max(50.0, tracks.BeatDurationMs)) + 1, 1, 4);
+            if (beatIdx != _lastDisplayedCountInBeat)
+            {
+                _lastDisplayedCountInBeat = beatIdx;
+                _liveKeyHudText.Visibility = Visibility.Visible;
+                _liveKeyHudText.Text = $"预备拍倒数：{beatIdx} / 4  —  节拍器已介入，请将左手就位准备弹响第 1 音";
+                var first = tracks.Events[0];
+                _fretboard.SetDrillLookahead(null, (first.StringIdx, first.Fret));
+                _tabSurface.SetPlayhead(new TabPlayheadState(first.BarIndex, -1, _loopStartBar, _loopEndBar));
+            }
             return;
         }
 
-        if (_countInRemaining > 1)
+        // Phase 2: Sample-locked Drill Loop
+        var drillElapsedMs = Math.Max(0.0, posMs - _countInDurationMs);
+        var cycleMs = Math.Max(1.0, _cycleDurationMs);
+        var completedCycles = (int)Math.Floor(drillElapsedMs / cycleMs);
+
+        if (_speedTrainer && completedCycles > _lastCompletedCycle && _bpm < 160)
         {
-            _countInRemaining--;
-            TriggerCountInBeat();
+            _lastCompletedCycle = completedCycles;
+            _bpm = Math.Min(160, _bpm + 4);
+            _bpmText.Text = $"{_bpm} BPM";
+            _setStatus($"阶梯提速：已完成一轮，速度自动提升至 {_bpm} BPM。");
+            StartDrillEngine(includeCountIn: false);
             return;
         }
-        if (_countInRemaining == 1)
-        {
-            _countInRemaining = 0;
-            UpdateTimerIntervalIfPlaying();
-        }
 
-        ExecuteDrillStep();
+        var inCycleMs = drillElapsedMs - completedCycles * cycleMs;
+        var stepIdx = Math.Clamp((int)Math.Floor(inCycleMs / Math.Max(1.0, tracks.StepDurationMs)), 0, tracks.Events.Count - 1);
+        if (stepIdx == _lastDisplayedStepIdx)
+            return;
+
+        _lastDisplayedStepIdx = stepIdx;
+        _playEventIdx = stepIdx;
+        UpdateDrillVisualForStep(tracks, stepIdx);
     }
 
-    private void ExecuteDrillStep()
+    private void UpdateDrillVisualForStep(DrillAudioTracks tracks, int stepIdx)
     {
-        if (_currentDrill is null || _currentDrill.Events.Count == 0) return;
-
-        var startIdx = FindStartEventIndex();
-        var endIdx = FindEndEventIndex();
-        if (_playEventIdx > endIdx || _playEventIdx >= _currentDrill.Events.Count)
-        {
-            if (_speedTrainer && _bpm < 160)
-            {
-                _bpm = Math.Min(160, _bpm + 4);
-                _bpmText.Text = $"{_bpm} BPM";
-                UpdateTimerIntervalIfPlaying();
-                _setStatus($"阶梯提速：已完成一轮，速度自动提升至 {_bpm} BPM。");
-            }
-            _playEventIdx = startIdx;
-        }
-
-        var ev = _currentDrill.Events[_playEventIdx];
-        var nextIdx = _playEventIdx + 1 <= endIdx && _playEventIdx + 1 < _currentDrill.Events.Count
-            ? _playEventIdx + 1
-            : startIdx;
-        var nxt = _currentDrill.Events[nextIdx];
+        var ev = tracks.Events[stepIdx];
+        var nextIdx = (stepIdx + 1) % tracks.Events.Count;
+        var nxt = tracks.Events[nextIdx];
 
         if (IsCircleOfFifthsPattern(_activePreset.Pattern))
         {
@@ -1272,34 +1494,6 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         var barY = _tabSurface.GetBarVerticalOffset(ev.BarIndex);
         if (barY >= 0 && (barY < _tabScroll.VerticalOffset || barY > _tabScroll.VerticalOffset + _tabScroll.ViewportHeight - 110))
             _tabScroll.ScrollToVerticalOffset(Math.Max(0, barY - 24));
-
-        var beatInBar = ev.Column / Math.Max(1, _currentDrill.NotesPerBeat);
-        var shouldClick = false;
-        var isAccentClick = false;
-        if (ev.IsBeatStart)
-        {
-            if (_metronomeMode == 1)
-            {
-                shouldClick = true;
-                isAccentClick = beatInBar == 0;
-            }
-            else if (_metronomeMode == 2 && beatInBar is 1 or 3)
-            {
-                shouldClick = true;
-                isAccentClick = true;
-            }
-        }
-
-        var noteDurationMs = Math.Clamp((int)(GetStepIntervalMs() * 1.35), 130, 620);
-        _audio.PlayDrillStep(
-            midiNote: _playGuitarDemo ? ev.Midi : null,
-            isNoteAccent: ev.IsAccent,
-            playClick: shouldClick,
-            isDownbeatClick: isAccentClick,
-            durationMs: noteDurationMs,
-            secondaryMidiNote: _playGuitarDemo ? ev.SecondaryMidi : null);
-
-        _playEventIdx++;
     }
 
     private int FindStartEventIndex()
@@ -1318,23 +1512,12 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         return idx >= 0 ? idx : _currentDrill.Events.Count - 1;
     }
 
-    private double GetStepIntervalMs()
-    {
-        var notesPerBeat = _currentDrill?.NotesPerBeat ?? (int)_subdivision;
-        return Math.Max(55.0, 60000.0 / _bpm / Math.Max(1, notesPerBeat));
-    }
-
-    private void UpdateTimerIntervalIfPlaying()
-    {
-        if (_isPlaying && _countInRemaining == 0)
-            _tickTimer.Interval = TimeSpan.FromMilliseconds(GetStepIntervalMs());
-    }
-
     private void AdjustBpm(int delta)
     {
         _bpm = Math.Clamp(_bpm + delta, 40, 180);
         _bpmText.Text = $"{_bpm} BPM";
-        UpdateTimerIntervalIfPlaying();
+        if (_isPlaying)
+            StartDrillEngine(includeCountIn: false);
     }
 
     private void OnTabBarClicked(int barIndex, bool shiftHeld)
@@ -1363,10 +1546,13 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
 
         _clearLoopBtn.Visibility = _loopStartBar >= 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_isPlaying)
-            _playEventIdx = FindStartEventIndex();
+        {
+            StartDrillEngine(includeCountIn: false);
+            return;
+        }
 
         _tabSurface.SetPlayhead(new TabPlayheadState(
-            _isPlaying && _playEventIdx < _currentDrill.Events.Count ? _currentDrill.Events[_playEventIdx].BarIndex : -1,
+            -1,
             -1,
             _loopStartBar,
             _loopEndBar));
@@ -1500,6 +1686,32 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         foreach (var (m, b) in _posModeBtns) StyleSegBtn(b, m == _posMode);
         foreach (var (s, b) in _subdivBtns) StyleSegBtn(b, s == _subdivision);
         foreach (var (a, b) in _accentBtns) StyleSegBtn(b, a == _accentMode);
+        UpdateRecipeToggleSummary();
+    }
+
+    private void UpdateRecipeToggleSummary()
+    {
+        if (_recipeToggleBtn is null) return;
+        var posLabel = _posMode switch
+        {
+            DrillPositionMode.FixedWindow5To8 => "固定品窗",
+            DrillPositionMode.ThreeNotesPerString => "3NPS",
+            _ => "CAGED"
+        };
+        var subLabel = _subdivision switch
+        {
+            DrillSubdivision.Eighth => "八分",
+            DrillSubdivision.Triplet => "三连音",
+            _ => "十六分"
+        };
+        var arrow = _recipeExpanded ? "▴" : "▾";
+        var summary = $"配方：{posLabel}·{subLabel} {arrow}";
+        if (_recipeToggleBtn.Content is StackPanel sp && sp.Children.Count >= 2 && sp.Children[1] is TextBlock tb)
+            tb.Text = summary;
+        else
+            _recipeToggleBtn.Content = summary;
+
+        StyleTogglePill(_recipeToggleBtn, _recipeExpanded);
     }
 
     private void UpdateCofOptionStyles()

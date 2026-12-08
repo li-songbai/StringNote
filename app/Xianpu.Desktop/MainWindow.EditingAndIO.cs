@@ -1414,7 +1414,19 @@ public partial class MainWindow
         _tabPreviewLastTimelineIdx = -1;
         _tabPreviewLastMetronomeBeat = -1;
         _playingTabSection = null;
-        _metronome.SetExternalSyncMode(false);
+        if (_metronomeAutoStartedForTab)
+        {
+            _metronomeAutoStartedForTab = false;
+            _metronome.Stop();
+            _vm.Practice.SetMetronomeStopped();
+            SetMetronomeToggleCheckedQuietly(false);
+            UpdatePracticeDockMetronomeVisual(active: false);
+            SyncTrayMenuState();
+        }
+        else
+        {
+            _metronome.SetExternalSyncMode(false);
+        }
         _scoreAudio.Stop();
         ScoreSurface?.SetTabSectionPlayhead(null, null);
     }
@@ -1429,6 +1441,7 @@ public partial class MainWindow
         }
 
         StopMainScoreTabPreview();
+        StopPracticeBackingAudio(closeMedia: false);
         _vm.CommitBpmText();
         var capo = GuitarAudioService.ParseCapoFret(_selectedSong?.Capo);
         var sectionSnapshot = section.Clone();
@@ -1442,7 +1455,6 @@ public partial class MainWindow
         var token = ++_tabPreviewRenderToken;
         var bpm = _selectedSong is { Bpm: > 0 } s ? Math.Clamp(s.Bpm, 24, 240) : 92;
         var tone = _scoreAudio.Tone;
-        var volume = _scoreAudio.Volume;
 
         _playingTabSection = section;
         SetStatus($"正在渲染高清立体声六线谱「{section.Title}」（{bpm} BPM）...");
@@ -1450,7 +1462,8 @@ public partial class MainWindow
         TabRenderedPlayback rendered;
         try
         {
-            rendered = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, bpm, volume, tone));
+            // Render at unity gain (1.0) so live audition volume changes scale PCM in <2ms without re-synthesizing SoundFont
+            rendered = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, bpm, masterVolume: 1.0, tone));
         }
         catch
         {
@@ -1494,8 +1507,20 @@ public partial class MainWindow
         }
 
         if (_metronome.IsRunning)
+        {
+            _metronomeAutoStartedForTab = false;
             _metronome.SetExternalSyncMode(true);
-        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes);
+        }
+        else if (_store.AutoMetronomeOnTabPreview)
+        {
+            _metronomeAutoStartedForTab = true;
+            _metronome.Start(_tabPreviewBpm, _tabPreviewBeatsPerBar, externalSync: true);
+            _vm.Practice.SetMetronomeRunning(_tabPreviewBpm);
+            SetMetronomeToggleCheckedQuietly(true);
+            UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: _tabPreviewBeatsPerBar, bpm: _tabPreviewBpm);
+            SyncTrayMenuState();
+        }
+        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes, gain: _scoreAudio.Volume);
         _tabPreviewClock = System.Diagnostics.Stopwatch.StartNew();
         SetStatus($"正在试听六线谱「{section.Title}」（{bpm} BPM · 跟着绿色光标练节奏，右键可随时停止）...");
         UpdateMainScoreTabPreviewPlayhead();
@@ -1537,6 +1562,20 @@ public partial class MainWindow
         var playhead = TabPainter.EvaluatePlayheadAt(timeline, elapsedMs, ref _tabPreviewLastTimelineIdx);
         if (playhead is not null)
             ScoreSurface.SetTabSectionPlayhead(section.Id, playhead);
+    }
+
+    private void RefreshActiveTabPreviewVolume()
+    {
+        if (_playingTabSection is null || _tabPreviewRendered is not { } rendered || _tabPreviewClock is null)
+            return;
+
+        var currentMs = _scoreAudio.TryGetPlaybackPositionMs(out var audioMs)
+            ? audioMs
+            : _tabPreviewClock.Elapsed.TotalMilliseconds;
+        if (currentMs >= rendered.TotalDurationMs - 40)
+            return;
+
+        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes, gain: _scoreAudio.Volume, startOffsetMs: Math.Max(0.0, currentMs));
     }
 
     private void SongField_TextChanged(object sender, TextChangedEventArgs e)

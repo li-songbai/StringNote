@@ -218,11 +218,16 @@ public static class SqliteLibraryRepository
                 user_key TEXT NOT NULL DEFAULT '',
                 is_minor INTEGER NOT NULL DEFAULT 0,
                 last_played_at TEXT NOT NULL,
+                sync_offset_sec REAL NOT NULL DEFAULT 0,
+                base_bpm INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (asset_id) REFERENCES media_assets(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_deck_tracks_last_played ON audio_deck_tracks(last_played_at DESC);
             """;
         cmd.ExecuteNonQuery();
+
+        EnsureColumnExists(conn, "audio_deck_tracks", "sync_offset_sec", "REAL NOT NULL DEFAULT 0");
+        EnsureColumnExists(conn, "audio_deck_tracks", "base_bpm", "INTEGER NOT NULL DEFAULT 0");
 
         using var checkCmd = conn.CreateCommand();
         checkCmd.CommandText = "SELECT value FROM schema_meta WHERE key = 'schema_version';";
@@ -247,6 +252,23 @@ public static class SqliteLibraryRepository
         cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1;";
         cmd.Parameters.AddWithValue("$name", tableName);
         return cmd.ExecuteScalar() is not null;
+    }
+
+    private static void EnsureColumnExists(SqliteConnection conn, string tableName, string columnName, string columnDef)
+    {
+        using var check = conn.CreateCommand();
+        check.CommandText = $"PRAGMA table_info({tableName});";
+        using var reader = check.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        reader.Close();
+
+        using var alter = conn.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnDef};";
+        alter.ExecuteNonQuery();
     }
 
     public static LibraryData LoadLibrary(string dbPath, bool readOnly = false)
@@ -896,7 +918,7 @@ public static class SqliteLibraryRepository
         cmd.CommandText = """
             SELECT t.id, t.asset_id, t.song_id, t.title, t.loop_a_sec, t.loop_b_sec,
                    t.speed_ratio, t.detected_key, t.user_key, t.is_minor, t.last_played_at,
-                   a.relative_path, a.size_bytes
+                   a.relative_path, a.size_bytes, t.sync_offset_sec, t.base_bpm
             FROM audio_deck_tracks t
             INNER JOIN media_assets a ON a.id = t.asset_id
             ORDER BY t.last_played_at DESC;
@@ -917,7 +939,9 @@ public static class SqliteLibraryRepository
                 IsMinor: r.GetInt32(9) != 0,
                 LastPlayedAt: ParseIsoDate(r.GetString(10)),
                 RelativePath: r.GetString(11),
-                SizeBytes: r.GetInt64(12)));
+                SizeBytes: r.GetInt64(12),
+                SyncOffsetSec: r.IsDBNull(13) ? 0.0 : r.GetDouble(13),
+                BaseBpm: r.IsDBNull(14) ? 0 : r.GetInt32(14)));
         }
         return list;
     }
@@ -929,8 +953,8 @@ public static class SqliteLibraryRepository
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO audio_deck_tracks
-                (id, asset_id, song_id, title, loop_a_sec, loop_b_sec, speed_ratio, detected_key, user_key, is_minor, last_played_at)
-            VALUES ($id, $assetId, $songId, $title, $la, $lb, $speed, $dKey, $uKey, $minor, $at)
+                (id, asset_id, song_id, title, loop_a_sec, loop_b_sec, speed_ratio, detected_key, user_key, is_minor, last_played_at, sync_offset_sec, base_bpm)
+            VALUES ($id, $assetId, $songId, $title, $la, $lb, $speed, $dKey, $uKey, $minor, $at, $syncOff, $baseBpm)
             ON CONFLICT(id) DO UPDATE SET
                 song_id = excluded.song_id,
                 title = excluded.title,
@@ -940,7 +964,9 @@ public static class SqliteLibraryRepository
                 detected_key = excluded.detected_key,
                 user_key = excluded.user_key,
                 is_minor = excluded.is_minor,
-                last_played_at = excluded.last_played_at;
+                last_played_at = excluded.last_played_at,
+                sync_offset_sec = excluded.sync_offset_sec,
+                base_bpm = excluded.base_bpm;
             """;
         cmd.Parameters.AddWithValue("$id", track.Id);
         cmd.Parameters.AddWithValue("$assetId", track.AssetId);
@@ -953,6 +979,8 @@ public static class SqliteLibraryRepository
         cmd.Parameters.AddWithValue("$uKey", track.UserKey ?? "");
         cmd.Parameters.AddWithValue("$minor", track.IsMinor ? 1 : 0);
         cmd.Parameters.AddWithValue("$at", FormatIsoDate(track.LastPlayedAt));
+        cmd.Parameters.AddWithValue("$syncOff", double.IsFinite(track.SyncOffsetSec) ? Math.Max(0.0, track.SyncOffsetSec) : 0.0);
+        cmd.Parameters.AddWithValue("$baseBpm", track.BaseBpm is >= 24 and <= 240 ? track.BaseBpm : 0);
         cmd.ExecuteNonQuery();
     }
 

@@ -313,7 +313,7 @@ public partial class MainWindow
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
-        SettingsDialog.Show(this, _store, () => _library, ApplyReplacedLibrary);
+        SettingsDialog.Show(this, _store, () => _library, ApplyReplacedLibrary, ApplyAudioVolumesFromSettings, SyncTrayAndPreferenceUi);
     }
 
     private void ApplyReplacedLibrary(LibraryData newLibrary, string statusMessage)
