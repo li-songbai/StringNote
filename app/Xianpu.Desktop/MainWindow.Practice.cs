@@ -78,11 +78,11 @@ public partial class MainWindow
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
 
-        var tokenItem = new MenuItem { Header = "粘贴弦笺口令导入..." };
+        var tokenItem = new MenuItem { Header = "粘贴弦笺口令 / 剪贴板二维码图导入..." };
         tokenItem.Click += ImportShareToken_Click;
         menu.Items.Add(tokenItem);
 
-        var projectItem = new MenuItem { Header = "导入曲谱文件 / 弦笺原图 (.xianpu.json / .png)..." };
+        var projectItem = new MenuItem { Header = "导入曲谱文件 / 名片二维码图 / 弦笺原图..." };
         projectItem.Click += OpenProject_Click;
         menu.Items.Add(projectItem);
 
@@ -130,9 +130,17 @@ public partial class MainWindow
         if (ExportMenuButton is null) return;
         var menu = new ContextMenu { PlacementTarget = ExportMenuButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
 
-        var copyTokenItem = new MenuItem { Header = "复制弦笺口令分享（发微信/QQ 一键导入）" };
+        var copyTokenItem = new MenuItem { Header = "复制隐形口令分享（发微信仅 2 行无乱码）" };
         copyTokenItem.Click += CopyShareToken_Click;
         menu.Items.Add(copyTokenItem);
+
+        var shareCardItem = new MenuItem { Header = "生成曲谱名片卡（二维码图 · 发微信免原图）..." };
+        shareCardItem.Click += ShowShareCardDialog_Click;
+        menu.Items.Add(shareCardItem);
+
+        var visibleTokenItem = new MenuItem { Header = "复制纯文本备用口令 (v2 极简码)" };
+        visibleTokenItem.Click += CopyVisibleShareToken_Click;
+        menu.Items.Add(visibleTokenItem);
 
         menu.Items.Add(new Separator());
 

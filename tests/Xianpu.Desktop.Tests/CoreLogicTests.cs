@@ -3238,4 +3238,296 @@ public sealed class CoreLogicTests
             }
         }
     }
+
+    [Fact]
+    public void ScoreShareCodec_V2BinaryAndStealthVariationSelectors_RoundTripLosslesslyAndBeatV1Size()
+    {
+        var barTemplate = new TabBar
+        {
+            ColumnCount = 16,
+            RepeatStart = true,
+            RepeatEnd = true,
+            RepeatCount = 3,
+            AlternateEnding = 1,
+            Notes =
+            [
+                new TabNote { Column = 0, StringIndex = 5, Fret = "3", LinkToNext = TabLinkKind.HammerOn },
+                new TabNote { Column = 2, StringIndex = 4, Fret = "5", Technique = TabNoteTechnique.Vibrato },
+                new TabNote { Column = 4, StringIndex = 2, Fret = "15", GraceFret = "13", GraceLink = TabLinkKind.Slide },
+                new TabNote { Column = 6, StringIndex = 1, Fret = "X" },
+                new TabNote { Column = 8, StringIndex = 0, Fret = "12", Technique = TabNoteTechnique.BendFullVibrato }
+            ],
+            ChordMarks = [new TabChordMark { Column = 0, Text = "G" }, new TabChordMark { Column = 8, Text = "D/F#" }],
+            ColumnMetas =
+            [
+                new TabColumnMeta { Column = 0, Duration = TabDuration.Eighth, Dotted = true, PalmMute = true, Accent = true },
+                new TabColumnMeta { Column = 2, Duration = TabDuration.Sixteenth, Strum = TabStrumKind.Down, LetRing = true },
+                new TabColumnMeta { Column = 4, Duration = TabDuration.Sixteenth, TupletGroup = 3 },
+                new TabColumnMeta { Column = 8, Duration = TabDuration.Quarter, IsRest = false }
+            ]
+        };
+
+        var song = new SongModel
+        {
+            Title = "晴天路口",
+            Artist = "测试吉他手",
+            OriginalKey = "G",
+            SelectedKey = "C",
+            Capo = "夹2品",
+            Bpm = 84,
+            Category = "民谣原创",
+            ChordDisplayMode = "first-diagram",
+            ColumnMode = 2,
+            ShowChordGuide = true,
+            ShowTabSections = true,
+            Lines =
+            [
+                new LyricLine
+                {
+                    PartTitle = "主歌 A",
+                    Text = "风吹过旧街口 路灯把影子拉长",
+                    AltLyrics = ["第二段主歌 夕阳染红了窗台"],
+                    RepeatCount = 2,
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, BeforeChar = true, Name = "C", ShapeId = "C_open" },
+                        new ChordPlacement { Position = 7, BeforeChar = false, Name = "G", ShapeId = "" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "如果时间能倒流 回到相遇的路口",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Am" },
+                        new ChordPlacement { Position = 8, Name = "Em" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "如果时间能倒流 回到相遇的路口",
+                    IsReferenceLine = true,
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "F" },
+                        new ChordPlacement { Position = 8, Name = "G" }
+                    ]
+                }
+            ],
+            TabSections =
+            [
+                new TabSection
+                {
+                    Kind = TabSectionKind.Interlude,
+                    Title = "间奏 Solo",
+                    InsertAfterLineIndex = 1,
+                    TimeSignature = "6/8",
+                    ColumnsPerBar = 16,
+                    ShowRhythmStems = false,
+                    Bars = [barTemplate.Clone(), barTemplate.Clone(), barTemplate.Clone(), barTemplate.Clone()]
+                }
+            ]
+        };
+
+        // 1. v2 compact token must be significantly shorter than v1 JSON token
+        var v1Token = Xianpu.Desktop.Services.ScoreShareCodec.EncodeSongToToken(song);
+        var v2Token = Xianpu.Desktop.Services.ScoreShareCodec.EncodeSongToCompactToken(song);
+        Assert.StartsWith("XIANPU://v2/", v2Token);
+        Assert.True(v2Token.Length < v1Token.Length * 0.70, $"Expected v2 ({v2Token.Length}) < 70% of v1 ({v1Token.Length})");
+
+        // 2. Visible v2 message round-trip (with simulated chat line break)
+        var visibleMsg = Xianpu.Desktop.Services.ScoreShareCodec.FormatVisibleShareMessage(song);
+        var wrappedVisible = visibleMsg.Insert(visibleMsg.Length - 15, "\r\n");
+        Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryDecodeSongFromText(wrappedVisible, out var decodedV2, out var errV2), errV2);
+        Assert.NotNull(decodedV2);
+        AssertFullSongFidelity(song, decodedV2!);
+
+        // 3. Stealth Variation-Selector share message: zero visible gibberish + survives extra surrounding emojis (U+FE0F)
+        var stealthMsg = Xianpu.Desktop.Services.ScoreShareCodec.FormatStealthShareMessage(song);
+        Assert.Contains("【弦笺曲谱】", stealthMsg);
+        Assert.DoesNotContain("XIANPU://", stealthMsg);
+        var noisyChatMsg = "❤️ 分享一首超好弹的谱子\r\n" + stealthMsg + "\r\n✌️ 收到回我";
+        Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryExtractToken(noisyChatMsg, out var stealthFp));
+        Assert.StartsWith("XIANPU://stealth/", stealthFp);
+        Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryDecodeSongFromText(noisyChatMsg, out var decodedStealth, out var errStealth), errStealth);
+        Assert.NotNull(decodedStealth);
+        AssertFullSongFidelity(song, decodedStealth!);
+
+        // 4. Truncated/corrupted stealth payload is rejected cleanly by CRC32
+        var truncated = stealthMsg[..^Math.Min(40, stealthMsg.Length / 3)];
+        Assert.False(Xianpu.Desktop.Services.ScoreShareCodec.TryDecodeSongFromText(truncated, out _, out _));
+
+        static void AssertFullSongFidelity(SongModel expected, SongModel actual)
+        {
+            Assert.Equal(expected.Title, actual.Title);
+            Assert.Equal(expected.Artist, actual.Artist);
+            Assert.Equal(expected.OriginalKey, actual.OriginalKey);
+            Assert.Equal(expected.SelectedKey, actual.SelectedKey);
+            Assert.Equal(expected.Capo, actual.Capo);
+            Assert.Equal(expected.Bpm, actual.Bpm);
+            Assert.Equal(expected.Category, actual.Category);
+            Assert.Equal(expected.ChordDisplayMode, actual.ChordDisplayMode);
+            Assert.Equal(expected.ColumnMode, actual.ColumnMode);
+            Assert.Equal(expected.ShowChordGuide, actual.ShowChordGuide);
+            Assert.Equal(expected.ShowTabSections, actual.ShowTabSections);
+
+            Assert.Equal(expected.Lines.Count, actual.Lines.Count);
+            Assert.Equal("主歌 A", actual.Lines[0].PartTitle);
+            Assert.Equal(2, actual.Lines[0].RepeatCount);
+            Assert.Single(actual.Lines[0].AltLyrics);
+            Assert.Equal("第二段主歌 夕阳染红了窗台", actual.Lines[0].AltLyrics[0]);
+            Assert.True(actual.Lines[0].Chords[0].BeforeChar);
+            Assert.Equal("C_open", actual.Lines[0].Chords[0].ShapeId);
+            Assert.True(actual.Lines[2].IsReferenceLine);
+
+            Assert.Single(actual.TabSections);
+            var sec = actual.TabSections[0];
+            Assert.Equal(TabSectionKind.Interlude, sec.Kind);
+            Assert.Equal("间奏 Solo", sec.Title);
+            Assert.Equal(1, sec.InsertAfterLineIndex);
+            Assert.Equal("6/8", sec.TimeSignature);
+            Assert.Equal(16, sec.ColumnsPerBar);
+            Assert.False(sec.ShowRhythmStems);
+            Assert.Equal(4, sec.Bars.Count);
+            var b3 = sec.Bars[3];
+            Assert.True(b3.RepeatStart);
+            Assert.True(b3.RepeatEnd);
+            Assert.Equal(3, b3.RepeatCount);
+            Assert.Equal(1, b3.AlternateEnding);
+            Assert.Equal(5, b3.Notes.Count);
+            Assert.Equal("13", b3.Notes[2].GraceFret);
+            Assert.Equal(TabLinkKind.Slide, b3.Notes[2].GraceLink);
+            Assert.Equal("X", b3.Notes[3].Fret);
+            Assert.Equal(TabNoteTechnique.BendFullVibrato, b3.Notes[4].Technique);
+            Assert.Equal(2, b3.ChordMarks.Count);
+            Assert.Equal("D/F#", b3.ChordMarks[1].Text);
+            Assert.Equal(3, b3.ColumnMetas[2].TupletGroup);
+            Assert.Equal(TabStrumKind.Down, b3.ColumnMetas[1].Strum);
+        }
+    }
+
+    [Fact]
+    public void ScoreShareCardService_QrCardSurvivesWeChatLossyJpegCompressionAndResize()
+    {
+        Exception? threadEx = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var song = new SongModel
+                {
+                    Title = "蓝调名片测试",
+                    Artist = "弦笺乐手",
+                    OriginalKey = "Am",
+                    SelectedKey = "Am",
+                    Capo = "夹3品",
+                    Bpm = 96,
+                    Category = LibraryData.CategoryVocal,
+                    Lines =
+                    [
+                        new LyricLine
+                        {
+                            PartTitle = "副歌",
+                            Text = "弹一首不需要原图也能传的吉他谱",
+                            Chords =
+                            [
+                                new ChordPlacement { Position = 0, Name = "Am7" },
+                                new ChordPlacement { Position = 6, Name = "Dm7" },
+                                new ChordPlacement { Position = 12, Name = "G7" }
+                            ]
+                        }
+                    ],
+                    TabSections =
+                    [
+                        new TabSection
+                        {
+                            Title = "前奏",
+                            ColumnsPerBar = 8,
+                            Bars =
+                            [
+                                new TabBar
+                                {
+                                    ColumnCount = 8,
+                                    Notes =
+                                    [
+                                        new TabNote { Column = 0, StringIndex = 4, Fret = "0" },
+                                        new TabNote { Column = 2, StringIndex = 2, Fret = "2", LinkToNext = TabLinkKind.HammerOn },
+                                        new TabNote { Column = 4, StringIndex = 1, Fret = "1" }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                };
+
+                // 1. Render studio QR share card PNG
+                Assert.True(
+                    Xianpu.Desktop.Services.ScoreShareCardService.TryRenderShareCard(
+                        song,
+                        out var pngBytes,
+                        out var previewBitmap,
+                        out var payloadBytes,
+                        out var renderErr),
+                    renderErr);
+                Assert.NotNull(previewBitmap);
+                Assert.True(pngBytes.Length > 2000);
+                Assert.True(payloadBytes > 20 && payloadBytes < 400);
+
+                // 2. PNG tEXt fast-path succeeds
+                Assert.True(Xianpu.Desktop.Services.ScoreShareCodec.TryExtractSongFromPngBytes(pngBytes, out var fromText));
+                Assert.Equal("蓝调名片测试", fromText!.Title);
+
+                // 3. Simulate WeChat non-original image: strip PNG metadata, scale down to 85%, and re-encode as lossy JPEG (Quality=72)
+                var scaled = new System.Windows.Media.Imaging.TransformedBitmap(
+                    previewBitmap!,
+                    new System.Windows.Media.ScaleTransform(0.85, 0.85));
+                var jpgEncoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 72 };
+                jpgEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(scaled));
+                using var jpgMs = new MemoryStream();
+                jpgEncoder.Save(jpgMs);
+                var jpgBytes = jpgMs.ToArray();
+
+                // Verify PNG tEXt is completely gone in JPEG
+                Assert.False(Xianpu.Desktop.Services.ScoreShareCodec.TryExtractSongFromPngBytes(jpgBytes, out _));
+
+                // Save temporary JPG and verify ScoreShareCardService decodes QR seamlessly!
+                var tmpJpg = Path.Combine(Path.GetTempPath(), $"stringnote_qr_test_{Guid.NewGuid():N}.jpg");
+                try
+                {
+                    File.WriteAllBytes(tmpJpg, jpgBytes);
+                    Assert.True(
+                        Xianpu.Desktop.Services.ScoreShareCardService.TryDecodeSongFromImageFile(
+                            tmpJpg,
+                            out var decodedFromJpg,
+                            out var sourceLabel,
+                            out var decodeErr),
+                        decodeErr);
+                    Assert.NotNull(decodedFromJpg);
+                    Assert.Equal("弦笺曲谱二维码", sourceLabel);
+                    Assert.Equal("蓝调名片测试", decodedFromJpg!.Title);
+                    Assert.Equal("Am", decodedFromJpg.SelectedKey);
+                    Assert.Equal("夹3品", decodedFromJpg.Capo);
+                    Assert.Equal(96, decodedFromJpg.Bpm);
+                    Assert.Single(decodedFromJpg.Lines);
+                    Assert.Equal("Am7", decodedFromJpg.Lines[0].Chords[0].Name);
+                    Assert.Single(decodedFromJpg.TabSections);
+                    Assert.Equal(TabLinkKind.HammerOn, decodedFromJpg.TabSections[0].Bars[0].Notes[1].LinkToNext);
+                }
+                finally
+                {
+                    if (File.Exists(tmpJpg)) File.Delete(tmpJpg);
+                }
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (threadEx is not null)
+            throw new Exception("STA QR Share Card test failed", threadEx);
+    }
 }
