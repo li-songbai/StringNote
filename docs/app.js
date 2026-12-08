@@ -142,23 +142,23 @@
     const rowGap = 7.5;
 
     let svg = `<svg class="chord-diagram-svg" viewBox="0 0 ${width} ${height}" aria-label="${chordName} 指法图">`;
-    svg += `<text x="${width / 2}" y="10" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="9.5" font-weight="700" fill="#2F6B48">${chordName}</text>`;
+    svg += `<text x="${width / 2}" y="10" text-anchor="middle" font-family="JetBrains Mono, Consolas, monospace" font-size="9.5" font-weight="700" fill="#236B46">${chordName}</text>`;
 
     if (base === 1) {
-      svg += `<line x1="${left}" y1="${top}" x2="${left + colGap * 5}" y2="${top}" stroke="#1B2620" stroke-width="2" />`;
+      svg += `<line x1="${left}" y1="${top}" x2="${left + colGap * 5}" y2="${top}" stroke="#18181B" stroke-width="2" />`;
     } else {
-      svg += `<line x1="${left}" y1="${top}" x2="${left + colGap * 5}" y2="${top}" stroke="#8FA097" stroke-width="1" />`;
-      svg += `<text x="2.5" y="${top + 6.5}" font-family="JetBrains Mono, monospace" font-size="6.5" fill="#66776E">${base}</text>`;
+      svg += `<line x1="${left}" y1="${top}" x2="${left + colGap * 5}" y2="${top}" stroke="#A1A1AA" stroke-width="1" />`;
+      svg += `<text x="2.5" y="${top + 6.5}" font-family="JetBrains Mono, monospace" font-size="6.5" fill="#71717A">${base}</text>`;
     }
 
     for (let r = 1; r <= 4; r++) {
       const y = top + r * rowGap;
-      svg += `<line x1="${left}" y1="${y}" x2="${left + colGap * 5}" y2="${y}" stroke="#CDD7D1" stroke-width="0.9" />`;
+      svg += `<line x1="${left}" y1="${y}" x2="${left + colGap * 5}" y2="${y}" stroke="#D4D4D8" stroke-width="0.9" />`;
     }
 
     for (let s = 0; s < 6; s++) {
       const x = left + s * colGap;
-      svg += `<line x1="${x}" y1="${top}" x2="${x}" y2="${top + rowGap * 4}" stroke="#8FA097" stroke-width="0.85" />`;
+      svg += `<line x1="${x}" y1="${top}" x2="${x}" y2="${top + rowGap * 4}" stroke="#A1A1AA" stroke-width="0.85" />`;
     }
 
     let barreStart = -1;
@@ -175,22 +175,22 @@
         const bx = left + barreStart * colGap - 2.5;
         const bw = (barreEnd - barreStart) * colGap + 5;
         const by = top + (relBarre - 0.5) * rowGap - 2.5;
-        svg += `<rect x="${bx}" y="${by}" width="${bw}" height="5" rx="2.5" ry="2.5" fill="#2F6B48" />`;
+        svg += `<rect x="${bx}" y="${by}" width="${bw}" height="5" rx="2.5" ry="2.5" fill="#236B46" />`;
       }
     }
 
     shape.frets.forEach((fret, sIdx) => {
       const x = left + sIdx * colGap;
       if (fret === null) {
-        svg += `<text x="${x}" y="${top - 3}" text-anchor="middle" font-size="7" fill="#8FA097">×</text>`;
+        svg += `<text x="${x}" y="${top - 3}" text-anchor="middle" font-size="7" fill="#A1A1AA">×</text>`;
       } else if (fret === 0) {
-        svg += `<circle cx="${x}" cy="${top - 5}" r="2" fill="none" stroke="#66776E" stroke-width="0.9" />`;
+        svg += `<circle cx="${x}" cy="${top - 5}" r="2" fill="none" stroke="#71717A" stroke-width="0.9" />`;
       } else {
         if (shape.barre && fret === shape.barre && sIdx >= barreStart && sIdx <= barreEnd) return;
         const relFret = fret - base + 1;
         if (relFret >= 1 && relFret <= 4) {
           const cy = top + (relFret - 0.5) * rowGap;
-          svg += `<circle cx="${x}" cy="${cy}" r="2.5" fill="#2F6B48" />`;
+          svg += `<circle cx="${x}" cy="${cy}" r="2.5" fill="#236B46" />`;
         }
       }
     });
@@ -379,7 +379,7 @@
       const fEnd = Math.min(frets, fEndRaw);
       const rx = fStart === 0 ? leftPad - 12 : leftPad + (fStart - 1) * fretW + 4;
       const rw = (fEnd - Math.max(0, fStart - 1)) * fretW - 6;
-      const col = CAGED_COLORS[fbState.caged] || '#2F6B48';
+      const col = CAGED_COLORS[fbState.caged] || '#236B46';
       out += `<rect x="${rx}" y="${topPad - 12}" width="${Math.max(40, rw)}" height="${boardH + 24}" rx="8" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="1.8" />`;
     }
 
@@ -424,9 +424,9 @@
         const isRoot = iv === 0;
         const isChordTone = iv === 4 || iv === 7;
         const fill = isRoot
-          ? '#2F6B48'
+          ? '#236B46'
           : (isChordTone ? '#D97706' : '#F8FAFC');
-        const textFill = isRoot || isChordTone ? '#FFFFFF' : '#1B2620';
+        const textFill = isRoot || isChordTone ? '#FFFFFF' : '#18181B';
         const opacity = inBox ? 1 : 0.24;
         const deg = DEGREE_MAP[iv];
         const noteName = NOTE_NAMES[pc];
@@ -452,7 +452,7 @@
 
         const readout = document.getElementById('fb-live-readout');
         if (readout) {
-          readout.textContent = `🔊 ${note}（${strNum}弦 ${fretNum}品 · 首调 ${deg} 级音）`;
+          readout.textContent = `当前试听：${note}（${strNum}弦 ${fretNum}品 · 首调 ${deg} 级音）`;
         }
       });
     });
@@ -596,27 +596,27 @@
     if (descEl) descEl.textContent = preset.desc;
 
     let out = '';
-    out += '<text x="12" y="30" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#2F6B48">T</text>';
-    out += '<text x="12" y="52" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#2F6B48">A</text>';
-    out += '<text x="12" y="74" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#2F6B48">B</text>';
+    out += '<text x="12" y="30" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#236B46">T</text>';
+    out += '<text x="12" y="52" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#236B46">A</text>';
+    out += '<text x="12" y="74" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#236B46">B</text>';
 
     for (let s = 0; s < 6; s++) {
       const y = 16 + s * 12;
-      out += `<line x1="34" y1="${y}" x2="744" y2="${y}" stroke="#C8D3CD" stroke-width="1" />`;
+      out += `<line x1="34" y1="${y}" x2="744" y2="${y}" stroke="#D4D4D8" stroke-width="1" />`;
     }
     // Barlines (2 bars)
     [34, 389, 740].forEach((x) => {
-      out += `<line x1="${x}" y1="16" x2="${x}" y2="76" stroke="#66776E" stroke-width="1.4" />`;
+      out += `<line x1="${x}" y1="16" x2="${x}" y2="76" stroke="#71717A" stroke-width="1.4" />`;
     });
-    out += '<line x1="744" y1="16" x2="744" y2="76" stroke="#66776E" stroke-width="2.6" />';
+    out += '<line x1="744" y1="16" x2="744" y2="76" stroke="#71717A" stroke-width="2.6" />';
 
     preset.notes.forEach((n) => {
       const barOffset = n.col >= 8 ? 16 : 0;
       const x = 58 + n.col * 42 + barOffset;
       const y = 16 + n.str * 12;
       const isSlap = n.txt === '✕';
-      out += `<rect x="${x - 9}" y="${y - 7}" width="18" height="14" fill="#FAF9F5" />`;
-      out += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700" fill="${isSlap ? '#2F6B48' : '#1B2620'}">${n.txt}</text>`;
+      out += `<rect x="${x - 9}" y="${y - 7}" width="18" height="14" fill="#F4F4F5" />`;
+      out += `<text x="${x}" y="${y + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700" fill="${isSlap ? '#236B46' : '#18181B'}">${n.txt}</text>`;
     });
 
     svg.innerHTML = out;
@@ -678,7 +678,7 @@
         const hz = btn.getAttribute('data-tuner-hz');
         playPluckedMidi(midi, 0, 0.2);
         if (readout) {
-          readout.textContent = `🔊 ${preset.label} · ${str} 弦基准音 ${note}（${hz} Hz · A4 = 440 Hz）`;
+          readout.textContent = `当前参考音：${preset.label} · ${str} 弦 ${note}（${hz} Hz · A4 = 440 Hz）`;
         }
       });
     });
@@ -705,6 +705,185 @@
         lick.forEach((n) => playPluckedMidi(n.midi, n.t, 0.17));
       });
     }
+  }
+
+  // ─── Real-App Screenshot Gallery & Full-Res Lightbox ───────────────────────
+  const GALLERY_ITEMS = [
+    {
+      src: './images/01-editor-workspace.png',
+      alt: '写谱编曲主界面全景',
+      badge: 'Ctrl+1 · 主工作区',
+      title: '写谱编曲主界面全景',
+      desc: '左侧可折叠 SQLite 曲库与拖拽分类胶囊，中央为所见即所得的高清乐谱纸面，原生支持首现指法图、叠行歌词与内嵌六线谱。',
+      bullets: [
+        '单击歌词即填和弦，双击或按 F2 纸面原位改词（和弦字位自动跟随）',
+        'Viterbi 动态规划一键「顺畅把位」，兼顾易按度与相邻换把衔接',
+        '支持单栏 / 双栏对照、谱首和弦总览与无选中框高清 PNG / A4 PDF 导出'
+      ]
+    },
+    {
+      src: './images/04-tab-editor.png',
+      alt: '独立六线谱编辑器与 Solo 试听',
+      badge: 'TAB 编辑器 · 16 种技巧',
+      title: '独立六线谱编辑器与 Solo 啃谱三件套',
+      desc: '支持完整节拍时值、三连音/六连音、扫弦方向、打板 ✕、跳房子反复记号与 16 种木/电吉他演奏技巧，四层防重叠排版清晰不挤字。',
+      bullets: [
+        '内置 MeltySynth 4 档立体声实录 SoundFont（钢弦/尼龙/电清音/电过载）',
+        '支持 ±12 半音无断层滑音/揉弦、50%–100% 变速、4 拍预备拍与 A–B 循环',
+        'Alt+↑/↓ 一键同音换弦移把位，支持零依赖导出标准多轨 MIDI（.mid）'
+      ]
+    },
+    {
+      src: './images/07-share-card-dialog.png',
+      alt: '零后端曲谱分享与免原图名片卡弹窗',
+      badge: 'v2 零后端分享 · 微信免原图',
+      title: '2 行隐形弦笺口令 & 免原图曲谱名片卡',
+      desc: '全新 v2 列式二进制 + GB18030 + Brotli 压缩协议，无需服务器与登录，通过微信普通聊天或压缩图即可把完整可编辑活谱传给好友。',
+      bullets: [
+        '2 行隐形口令把整首歌编码隐形藏在符号中，发微信群清爽不刷屏',
+        '1080×540 高容错二维码名片卡，微信免勾选「原图」压缩也能秒扫还原',
+        '好友复制消息或右键复制/截图名片卡，切回弦笺按 Ctrl+V 一键导入'
+      ]
+    },
+    {
+      src: './images/06-ai-arrange-solo.png',
+      alt: 'AI 双区电吉他乐手风编排界面',
+      badge: 'AI 编排区 · 两阶段乐手参考',
+      title: 'AI 电吉他编排：6 位经典乐手风格参考',
+      desc: '区分「识谱导入」与「AI 编排」双区，零 API Key 对接任意大模型；两阶段工作流先构思乐句架构再落位到可弹把位。',
+      bullets: [
+        '内置 6 位经典乐手风格预设，亦支持自由输入任意目标乐手与情绪参考',
+        '可选附带当前曲谱和弦走向与乐理指板锁定把位区间，生成更贴合的 Solo',
+        '导入回复后自动执行本地跨把大跳检测与调内音体检，即刻实录音色试听'
+      ]
+    },
+    {
+      src: './images/09-daily-gym-drill.png',
+      alt: '指板练功房 39 套渐进训练台',
+      badge: 'Ctrl+3 · 每日练功房',
+      title: '指板练功房：39 套训练 + 动态游标 TAB',
+      desc: '共用 0–17 品互动矢量指板，涵盖爬格子、跨把滑音、模进重音、音程跳音、顺阶琶音、五度圈与顺阶 3/6/10 度双音和声 6 大单元。',
+      bullets: [
+        '上方指板实时预判下一音轨迹箭头，下方同步游标高亮六线谱与五度圈 HUD',
+        '支持自动阶梯提速、BPM 成长折线轨迹与每日多站自动连播日课打卡',
+        '勾选多套课程一键合并导出 A4 防断行纸质练习册或矢量 PDF'
+      ]
+    },
+    {
+      src: './images/14-theory-progression-groove.png',
+      alt: '进行靶向音、离调编配与 16 套伴奏律动',
+      badge: 'Ctrl+4 · 扒谱与指板',
+      title: '进行靶向音、离调编配与 16 套伴奏律动',
+      desc: '把和弦进行直接映射到指板靶向音，支持按律动型整小节无缝试听，并提供非破坏式离调编配与一键生成规范 TAB 插谱。',
+      bullets: [
+        '内置 16 套右手律动织体（53231323、扫弦打板 ✕、Travis、Bossa/R&B 等）',
+        '非破坏式「离调编配」支持 24 个临时首调自动生成 2–5–1 / 三全音代理 / 经过减七',
+        '实时对比「原进行」与「离调编配」无缝衔接听感，一键生成前奏/间奏 TAB'
+      ]
+    },
+    {
+      src: './images/15-tuner-dialog.png',
+      alt: '9 调弦实时麦克风调音器弹窗',
+      badge: 'YIN ±1 音分 · 零依赖调音',
+      title: '9 调弦实时麦克风调音器',
+      desc: '纯本地 winmm 多设备采集 + 高精度 YIN 基频检测，内置 9 种吉他调弦与半音阶模式，点击弦钮即可听基准音并支持单弦锁定。',
+      bullets: [
+        '支持 Standard、Eb、Drop D、DADGAD、Open G/D 等 9 种调弦与半音阶',
+        '2D 指针表盘精确到 ±1 音分，支持 A4 = 432 / 440 / 442 Hz 基准切换',
+        '原生 Win11 Fluent 卡片窗口，外置声卡与内置麦克风热切换即开即用'
+      ]
+    }
+  ];
+
+  let activeGalleryIdx = 0;
+
+  function renderGalleryItem(idx) {
+    const item = GALLERY_ITEMS[idx] || GALLERY_ITEMS[0];
+    activeGalleryIdx = idx;
+
+    const imgEl = document.getElementById('gallery-main-img');
+    const badgeEl = document.getElementById('gallery-badge');
+    const titleEl = document.getElementById('gallery-title');
+    const descEl = document.getElementById('gallery-desc');
+    const bulletsEl = document.getElementById('gallery-bullets');
+
+    if (imgEl) {
+      imgEl.src = item.src;
+      imgEl.alt = item.alt;
+    }
+    if (badgeEl) badgeEl.textContent = item.badge;
+    if (titleEl) titleEl.textContent = item.title;
+    if (descEl) descEl.textContent = item.desc;
+    if (bulletsEl) {
+      bulletsEl.innerHTML = item.bullets.map((b) => `<li>${b}</li>`).join('');
+    }
+  }
+
+  function bindScreenshotGallery() {
+    const tabs = document.querySelectorAll('[data-gallery-idx]');
+    if (!tabs.length) return;
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const idx = Number(tab.getAttribute('data-gallery-idx') || 0);
+        tabs.forEach((t) => {
+          const isActive = t === tab;
+          t.classList.toggle('active', isActive);
+          t.setAttribute('aria-selected', String(isActive));
+        });
+        renderGalleryItem(idx);
+      });
+    });
+  }
+
+  function bindLightbox() {
+    const backdrop = document.getElementById('screenshot-lightbox');
+    const imgEl = document.getElementById('lightbox-img');
+    const captionEl = document.getElementById('lightbox-caption');
+    const closeBtn = document.getElementById('lightbox-close');
+    if (!backdrop || !imgEl) return;
+
+    function openLightbox(src, caption) {
+      if (!src) return;
+      imgEl.src = src;
+      imgEl.alt = caption || '弦笺高清实景截图';
+      if (captionEl) captionEl.textContent = caption || '高清实景截图预览';
+      backdrop.classList.add('open');
+      backdrop.setAttribute('aria-hidden', 'false');
+      document.body.style.overflow = 'hidden';
+      if (closeBtn) closeBtn.focus();
+    }
+
+    function closeLightbox() {
+      if (!backdrop.classList.contains('open')) return;
+      backdrop.classList.remove('open');
+      backdrop.setAttribute('aria-hidden', 'true');
+      document.body.style.overflow = '';
+    }
+
+    const zoomTrigger = document.getElementById('gallery-zoom-trigger');
+    if (zoomTrigger) {
+      zoomTrigger.addEventListener('click', () => {
+        const item = GALLERY_ITEMS[activeGalleryIdx] || GALLERY_ITEMS[0];
+        openLightbox(item.src, `${item.title} — ${item.badge}`);
+      });
+    }
+
+    document.querySelectorAll('[data-lightbox-src]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const src = el.getAttribute('data-lightbox-src');
+        const caption = el.getAttribute('data-lightbox-caption') || el.getAttribute('alt') || '';
+        openLightbox(src, caption);
+      });
+    });
+
+    if (closeBtn) closeBtn.addEventListener('click', closeLightbox);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeLightbox();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeLightbox();
+    });
   }
 
   // ─── Complete Feature Catalog Filter ───────────────────────────────────────
@@ -765,6 +944,8 @@
   document.addEventListener('DOMContentLoaded', () => {
     bindSheetControls();
     renderPreviewSheet();
+    bindScreenshotGallery();
+    bindLightbox();
     bindStudioTabs();
     bindFretboardControls();
     renderInteractiveFretboard();
