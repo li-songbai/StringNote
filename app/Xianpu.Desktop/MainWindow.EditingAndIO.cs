@@ -152,8 +152,8 @@ public partial class MainWindow
 
         var previewFrame = new Border
         {
-            Background = AppDialogs.SurfaceBrush,
-            BorderBrush = AppDialogs.BorderBrush,
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(8),
