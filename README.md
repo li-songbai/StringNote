@@ -3,7 +3,7 @@
 **弦笺 (StringNote)** 是一款面向 Windows 的轻量原生吉他记谱桌面应用，专注于**弹唱谱与指弹六线谱的极简制作、排版与高清导出**。
 
 🌐 **项目主页**：[https://li-songbai.github.io/StringNote/](https://li-songbai.github.io/StringNote/)  
-📖 **图文使用说明书**：[docs/USER_GUIDE.md](docs/USER_GUIDE.md)（全功能页面截图 + 新手上手 + 快捷键速查）  
+📖 **图文使用说明书**：[在线阅读（Markdown）](docs/USER_GUIDE.md) · [离线 PDF 版下载（含全套高清截图）](docs/USER_GUIDE.pdf)  
 📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.6.2）
 
 ---
