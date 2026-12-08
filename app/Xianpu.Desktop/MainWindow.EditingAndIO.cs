@@ -74,15 +74,31 @@ public partial class MainWindow
         CopyShareTokenForSong(_selectedSong);
     }
 
+    private void CopyVisibleShareToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        CommitFields();
+        CopyVisibleShareTokenForSong(_selectedSong);
+    }
+
+    private void ShowShareCardDialog_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSong is null) return;
+        CommitFields();
+        ShowShareCardDialogForSong(_selectedSong);
+    }
+
     private void CopyShareTokenForSong(SongModel song)
     {
         try
         {
-            var shareMsg = Services.ScoreShareCodec.FormatShareMessage(song);
+            var shareMsg = Services.ScoreShareCodec.FormatStealthShareMessage(song);
             if (Services.ScoreShareCodec.TryExtractToken(shareMsg, out var token))
                 _lastHandledShareToken = token; // Prevent prompting ourselves when window re-activates
             Clipboard.SetText(shareMsg);
-            SetStatus($"已复制《{song.Title}》的弦笺口令（共 {shareMsg.Length} 字），直接发到微信/QQ，好友复制后打开弦笺即可一键导入！");
+            var payloadBytes = Services.ScoreShareCodec.EncodeSongPayloadV2(song).Length;
+            SetStatus($"已复制《{song.Title}》的隐形弦笺口令（视觉仅 2 行无乱码 · 载荷 {payloadBytes} B），直接发微信/QQ，好友复制整条消息打开弦笺即可导入！");
+            ShowToast("已复制隐形弦笺口令", $"《{song.Title}》发到微信仅显示 2 行干净文字（无乱码刷屏）。");
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
         {
@@ -90,9 +106,158 @@ public partial class MainWindow
         }
     }
 
+    private void CopyVisibleShareTokenForSong(SongModel song)
+    {
+        try
+        {
+            var shareMsg = Services.ScoreShareCodec.FormatVisibleShareMessage(song);
+            if (Services.ScoreShareCodec.TryExtractToken(shareMsg, out var token))
+                _lastHandledShareToken = token;
+            Clipboard.SetText(shareMsg);
+            SetStatus($"已复制《{song.Title}》的纯文本 v2 极简口令（共 {shareMsg.Length} 字），适合贴吧/论坛等不支持隐形字符的平台。");
+            ShowToast("已复制纯文本备用口令", $"《{song.Title}》v2 极简码（共 {shareMsg.Length} 字）。");
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        {
+            AppDialogs.ShowError(this, "复制失败", $"无法写入剪贴板：{ex.Message}");
+        }
+    }
+
+    private void ShowShareCardDialogForSong(SongModel song)
+    {
+        if (!Services.ScoreShareCardService.TryRenderShareCard(
+                song,
+                out var pngBytes,
+                out var previewBitmap,
+                out var payloadBytes,
+                out var error) ||
+            previewBitmap is null)
+        {
+            AppDialogs.ShowError(this, "无法生成曲谱名片卡", error ?? "生成曲谱二维码失败。");
+            return;
+        }
+
+        var dialog = AppDialogs.CreateCardWindow(
+            this,
+            "弦笺曲谱名片卡（微信免原图）",
+            $"《{song.Title}》· v2 极简压缩 {payloadBytes} 字节 · 发微信无需勾选原图，好友复制图片回弦笺 Ctrl+V 或拖入窗口即可导入",
+            660,
+            null,
+            false,
+            out var root,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Share24);
+
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var previewFrame = new Border
+        {
+            Background = AppDialogs.SubtleSurfaceBrush,
+            BorderBrush = AppDialogs.SubtleBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(8),
+            Margin = new Thickness(0, 0, 0, 14),
+            Child = new Image
+            {
+                Source = previewBitmap,
+                Stretch = Stretch.Uniform,
+                MaxHeight = 320,
+                SnapsToDevicePixels = true
+            }
+        };
+        RenderOptions.SetBitmapScalingMode(previewFrame.Child, BitmapScalingMode.HighQuality);
+        Grid.SetRow(previewFrame, 0);
+        root.Children.Add(previewFrame);
+
+        var footer = new DockPanel();
+        var fallbackBtn = AppDialogs.CreateSecondaryButton(this, "复制纯文本口令 (v2)");
+        fallbackBtn.Content = AppDialogs.CreateIconLabel(Wpf.Ui.Controls.SymbolRegular.Document24, "复制纯文本口令 (v2)");
+        fallbackBtn.ToolTip = "若目标平台无法发图或过滤隐形字符，可复制纯文本 v2 极简口令";
+        fallbackBtn.Click += (_, _) =>
+        {
+            CopyVisibleShareTokenForSong(song);
+            AppDialogs.CloseWithResult(dialog, true);
+        };
+        DockPanel.SetDock(fallbackBtn, Dock.Left);
+        footer.Children.Add(fallbackBtn);
+
+        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var savePngBtn = AppDialogs.CreateSecondaryButton(this, "保存名片 PNG…");
+        savePngBtn.Content = AppDialogs.CreateIconLabel(Wpf.Ui.Controls.SymbolRegular.ArrowDownload24, "保存名片 PNG…");
+        savePngBtn.Margin = new Thickness(0, 0, 8, 0);
+        savePngBtn.Click += (_, _) =>
+        {
+            var saveDlg = new SaveFileDialog
+            {
+                Filter = "PNG 名片图片 (*.png)|*.png",
+                FileName = SafeFileName(song.Title) + "_弦笺名片.png",
+                DefaultExt = ".png",
+                AddExtension = true,
+                Title = "保存弦笺曲谱名片卡"
+            };
+            if (saveDlg.ShowDialog(dialog) != true) return;
+            try
+            {
+                File.WriteAllBytes(saveDlg.FileName, pngBytes);
+                SetStatus($"曲谱名片卡已保存：{Path.GetFileName(saveDlg.FileName)}（内置二维码与 PNG 隐形数据）");
+                ShowToast("曲谱名片卡已保存", Path.GetFileName(saveDlg.FileName));
+                AppDialogs.CloseWithResult(dialog, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppDialogs.ShowError(dialog, "保存失败", ex.Message);
+            }
+        };
+
+        var copyImgBtn = AppDialogs.CreatePrimaryButton(this, "复制名片图片发微信", minWidth: 152);
+        copyImgBtn.Content = AppDialogs.CreateIconLabel(Wpf.Ui.Controls.SymbolRegular.Copy24, "复制名片图片发微信");
+        copyImgBtn.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetImage(previewBitmap);
+                SetStatus($"已复制《{song.Title}》的曲谱名片卡图片，在微信/QQ 直接 Ctrl+V 发送即可（无需勾选原图）！");
+                ShowToast("已复制曲谱名片卡", "直接去微信/QQ Ctrl+V 发送即可（免原图）。");
+                AppDialogs.CloseWithResult(dialog, true);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+            {
+                AppDialogs.ShowError(dialog, "复制失败", $"无法写入图片到剪贴板：{ex.Message}");
+            }
+        };
+
+        rightBtns.Children.Add(savePngBtn);
+        rightBtns.Children.Add(copyImgBtn);
+        footer.Children.Add(rightBtns);
+        Grid.SetRow(footer, 1);
+        root.Children.Add(footer);
+
+        dialog.ShowDialog();
+    }
+
     private void ImportShareToken_Click(object sender, RoutedEventArgs e)
     {
-        // If clipboard already contains a valid token, decode directly without making the user paste again
+        // 1. If clipboard already contains a QR share card image, decode immediately!
+        try
+        {
+            if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } clipImg &&
+                Services.ScoreShareCardService.TryDecodeSongFromBitmapSource(clipImg, out var imgSong, out _) &&
+                imgSong is not null)
+            {
+                if (PromptConfirmImportSharedSong(imgSong, "检测到剪贴板中的弦笺曲谱名片卡"))
+                {
+                    ImportDecodedSharedSong(imgSong, "曲谱名片二维码");
+                    return;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore clipboard image lock
+        }
+
+        // 2. If clipboard already contains a valid token (stealth VS / v2 / v1), decode directly
         try
         {
             if (Clipboard.ContainsText())
@@ -118,12 +283,13 @@ public partial class MainWindow
 
         var dialog = AppDialogs.CreateCardWindow(
             this,
-            "粘贴弦笺口令导入",
-            "把好友发来的整段【弦笺曲谱】消息或 XIANPU://v1/... 口令粘贴到下方即可一键导入",
-            520,
+            "粘贴弦笺口令 / 扫码导入",
+            "把好友发来的【弦笺曲谱】隐形消息或 XIANPU://v2/... 口令粘贴到下方；也可直接读取剪贴板中的曲谱名片图",
+            540,
             null,
             false,
-            out var root);
+            out var root,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.ClipboardPaste24);
 
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -143,12 +309,43 @@ public partial class MainWindow
         Grid.SetRow(inputBox, 0);
         root.Children.Add(inputBox);
 
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        SongModel? decodedSong = null;
+        var decodedSource = "弦笺口令";
+
+        var footer = new DockPanel();
+        var pasteImgBtn = AppDialogs.CreateSecondaryButton(this, "读取剪贴板二维码图");
+        pasteImgBtn.Content = AppDialogs.CreateIconLabel(Wpf.Ui.Controls.SymbolRegular.Image24, "读取剪贴板二维码图");
+        pasteImgBtn.Click += (_, _) =>
+        {
+            try
+            {
+                if (!Clipboard.ContainsImage() || Clipboard.GetImage() is not { } img)
+                {
+                    AppDialogs.ShowInfo(dialog, "剪贴板中没有图片", "请先在微信/QQ 右键「复制图片」或截图曲谱名片卡，再点此按钮（也可在主界面直接按 Ctrl+V）。");
+                    return;
+                }
+                if (!Services.ScoreShareCardService.TryDecodeSongFromBitmapSource(img, out var parsed, out var err) || parsed is null)
+                {
+                    AppDialogs.ShowError(dialog, "未识别到曲谱二维码", err ?? "这张图片里未找到有效的弦笺曲谱二维码。");
+                    return;
+                }
+                decodedSong = parsed;
+                decodedSource = "曲谱名片二维码";
+                AppDialogs.CloseWithResult(dialog, true);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+            {
+                AppDialogs.ShowError(dialog, "读取失败", $"无法读取剪贴板图片：{ex.Message}");
+            }
+        };
+        DockPanel.SetDock(pasteImgBtn, Dock.Left);
+        footer.Children.Add(pasteImgBtn);
+
+        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancelBtn = AppDialogs.CreateSecondaryButton(this, "取消");
         cancelBtn.Margin = new Thickness(0, 0, 8, 0);
         cancelBtn.Click += (_, _) => AppDialogs.CloseWithResult(dialog, false);
 
-        SongModel? decodedSong = null;
         var okBtn = AppDialogs.CreatePrimaryButton(this, "解析并导入", minWidth: 100);
         okBtn.Click += (_, _) =>
         {
@@ -160,16 +357,73 @@ public partial class MainWindow
             if (Services.ScoreShareCodec.TryExtractToken(inputBox.Text, out var tok))
                 _lastHandledShareToken = tok;
             decodedSong = parsed;
+            decodedSource = "弦笺口令";
             AppDialogs.CloseWithResult(dialog, true);
         };
-        footer.Children.Add(cancelBtn);
-        footer.Children.Add(okBtn);
+        rightBtns.Children.Add(cancelBtn);
+        rightBtns.Children.Add(okBtn);
+        footer.Children.Add(rightBtns);
         Grid.SetRow(footer, 1);
         root.Children.Add(footer);
 
         dialog.Loaded += (_, _) => inputBox.Focus();
         if (dialog.ShowDialog() == true && decodedSong is not null)
-            ImportDecodedSharedSong(decodedSong, "弦笺口令");
+            ImportDecodedSharedSong(decodedSong, decodedSource);
+    }
+
+    private bool TryHandleGlobalPasteImport()
+    {
+        if (_isPromptingShareToken || !IsLoaded || !IsVisible)
+            return false;
+
+        try
+        {
+            if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } clipImg)
+            {
+                if (Services.ScoreShareCardService.TryDecodeSongFromBitmapSource(clipImg, out var imgSong, out _) && imgSong is not null)
+                {
+                    _isPromptingShareToken = true;
+                    try
+                    {
+                        if (PromptConfirmImportSharedSong(imgSong, "识别到剪贴板曲谱名片卡"))
+                            ImportDecodedSharedSong(imgSong, "曲谱名片二维码");
+                        return true;
+                    }
+                    finally
+                    {
+                        _isPromptingShareToken = false;
+                    }
+                }
+            }
+
+            if (Clipboard.ContainsText())
+            {
+                var clipText = Clipboard.GetText();
+                if (Services.ScoreShareCodec.TryExtractToken(clipText, out var token) &&
+                    Services.ScoreShareCodec.TryDecodeSongFromText(clipText, out var song, out _) &&
+                    song is not null)
+                {
+                    _lastHandledShareToken = token;
+                    _isPromptingShareToken = true;
+                    try
+                    {
+                        if (PromptConfirmImportSharedSong(song, "识别到剪贴板弦笺口令"))
+                            ImportDecodedSharedSong(song, "弦笺口令");
+                        return true;
+                    }
+                    finally
+                    {
+                        _isPromptingShareToken = false;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore clipboard busy state
+        }
+
+        return false;
     }
 
     private void CheckClipboardForShareToken()

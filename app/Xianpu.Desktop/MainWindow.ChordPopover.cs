@@ -945,11 +945,11 @@ public partial class MainWindow
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "弦谱文件 / 弦笺原图 (*.xianpu.json;*.json;*.png)|*.xianpu.json;*.json;*.png|所有文件 (*.*)|*.*",
-            Title = "导入弦谱文件或弦笺原图"
+            Filter = "弦谱文件 / 曲谱图片 (*.xianpu.json;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.xianpu.json;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp|所有文件 (*.*)|*.*",
+            Title = "导入弦谱文件、曲谱名片卡或弦笺原图"
         };
         if (dialog.ShowDialog(this) != true) return;
-        if (dialog.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        if (SupportedScoreImageExtensions.Contains(Path.GetExtension(dialog.FileName)))
             LoadFromFilePath(dialog.FileName);
         else
             OpenProjectFile(dialog.FileName);
@@ -970,6 +970,11 @@ public partial class MainWindow
         }
     }
 
+    private static readonly HashSet<string> SupportedScoreImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"
+    };
+
     private static readonly HashSet<string> SupportedLyricTextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".lrc", ".txt", ".md"
@@ -989,18 +994,19 @@ public partial class MainWindow
         }
 
         var ext = Path.GetExtension(filePath);
-        if (string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+        if (SupportedScoreImageExtensions.Contains(ext))
         {
-            if (Services.ScoreShareCodec.TryExtractSongFromPngFile(filePath, out var embeddedSong) && embeddedSong is not null)
+            if (Services.ScoreShareCardService.TryDecodeSongFromImageFile(filePath, out var embeddedSong, out var sourceLabel, out _) &&
+                embeddedSong is not null)
             {
-                ImportDecodedSharedSong(embeddedSong, "弦笺原图 PNG");
+                ImportDecodedSharedSong(embeddedSong, sourceLabel);
                 return true;
             }
 
             AppDialogs.ShowInfo(
                 this,
-                "未检测到内嵌曲谱数据",
-                "这张 PNG 图片不包含弦笺内嵌曲谱数据（普通曲谱图片或微信压缩后的非原图无法直接还原）。\n\n你可以点击顶栏「+ 导入 → AI 识谱导入」来识别普通曲谱图片，或让好友发送「原图」或「弦笺口令」。");
+                "未检测到曲谱数据或二维码",
+                "这张图片既不包含弦笺 PNG 隐形数据，也未识别到有效的「弦笺曲谱名片卡」二维码。\n\n你可以点击顶栏「+ 导入 → AI 识谱导入」来识别普通曲谱图片，或让好友发送「曲谱名片卡（免原图）」或「隐形口令」。");
             return false;
         }
 
@@ -1012,18 +1018,18 @@ public partial class MainWindow
 
         if (AudioFileExtensions.Contains(ext))
         {
-            SetStatus("音频文件不能作为歌词谱导入：请进入「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌定调台」导入或拖入音频！");
+            SetStatus("音频文件不能作为歌词谱导入：请进入「扒谱与指板 → 真歌定调台」导入或拖入音频！");
             AppDialogs.ShowInfo(
                 this,
                 "音频文件请在真歌定调台导入",
-                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱、弦笺导出原图 PNG 或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请切到「🎼 乐理指板 → 👂 练耳扒谱室 → 🎧 真歌定调台」再拖入或点击导入歌曲。");
+                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱、弦笺名片卡/原图图片或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请切到「扒谱与指板 → 真歌定调台」再拖入或点击导入歌曲。");
             return false;
         }
 
         AppDialogs.ShowError(
             this,
             "不支持的文件格式",
-            $"主谱面仅支持拖入 .xianpu.json 曲谱、弦笺导出原图 PNG 或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
+            $"主谱面仅支持拖入 .xianpu.json 曲谱、弦笺名片卡/原图图片（PNG/JPG）或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
         return false;
     }
 }

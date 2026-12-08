@@ -280,7 +280,11 @@ public sealed class ScaleDrillStageView : UserControl, IDisposable
         wkStack.Children.Add(streakHeaderRow);
 
         var wkRow = new DockPanel();
-        _startWorkoutBtn = CreatePillButton("▶ 开练", isPrimary: true, toolTip: "一键开启多科目自动倒计时热身日课（带组间 8 秒放松换手倒数）");
+        _startWorkoutBtn = CreatePillButton("▶ 开练", isPrimary: false, toolTip: "一键开启多科目自动倒计时热身日课（带组间 8 秒放松换手倒数）");
+        _startWorkoutBtn.Background = AppDialogs.AccentLightBrush;
+        _startWorkoutBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207));
+        _startWorkoutBtn.Foreground = AppDialogs.AccentHoverBrush;
+        _startWorkoutBtn.FontWeight = FontWeights.SemiBold;
         _startWorkoutBtn.Margin = new Thickness(6, 0, 0, 0);
         _startWorkoutBtn.Click += (_, _) => ToggleDailyWorkout();
         DockPanel.SetDock(_startWorkoutBtn, Dock.Right);

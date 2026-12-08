@@ -14,8 +14,8 @@ internal static class TunerDialog
     public static void Show(Window? owner, string? initialTuningId = null)
     {
         var workArea = SystemParameters.WorkArea;
-        var winWidth = Math.Max(520, Math.Min(610, workArea.Width * 0.80));
-        var winHeight = Math.Max(460, Math.Min(560, workArea.Height * 0.86));
+        var winWidth = Math.Max(560, Math.Min(650, workArea.Width * 0.82));
+        var winHeight = Math.Max(480, Math.Min(580, workArea.Height * 0.86));
 
         var window = AppDialogs.CreateCardWindow(
             owner,
@@ -58,8 +58,14 @@ internal static class TunerDialog
         Grid.SetRow(surfaceFrame, 0);
         root.Children.Add(surfaceFrame);
 
-        // ─── Row 0: Controls Card ─────────────────────────────────────────────────────
-        var topWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        // ─── Row 0: Controls Card (Responsive 6-Column Grid, Zero Text Clipping) ──────
+        var topGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         static TextBlock MakeLbl(string text) => new()
         {
@@ -68,11 +74,14 @@ internal static class TunerDialog
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 6, 2)
+            Margin = new Thickness(0, 0, 6, 0)
         };
 
-        topWrap.Children.Add(MakeLbl("调弦"));
-        var tuningBox = new ComboBox { Width = 174, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
+        var lblTuning = MakeLbl("调弦");
+        Grid.SetColumn(lblTuning, 0);
+        topGrid.Children.Add(lblTuning);
+
+        var tuningBox = new ComboBox { Width = 178, Height = 28, FontSize = 11.5, Margin = new Thickness(0, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center };
         tuningBox.Items.Add(new ComboBoxItem { Content = "十二平均律 (半音阶)", Tag = "__chromatic__" });
         var selectedTuningComboIdx = 1;
         for (var i = 0; i < MusicTheoryCatalog.Tunings.Count; i++)
@@ -83,23 +92,32 @@ internal static class TunerDialog
                 selectedTuningComboIdx = i + 1;
         }
         tuningBox.SelectedIndex = selectedTuningComboIdx;
-        topWrap.Children.Add(tuningBox);
+        Grid.SetColumn(tuningBox, 1);
+        topGrid.Children.Add(tuningBox);
 
-        topWrap.Children.Add(MakeLbl("基准"));
-        var a4Box = new ComboBox { Width = 74, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 10, 2) };
+        var lblA4 = MakeLbl("基准");
+        Grid.SetColumn(lblA4, 2);
+        topGrid.Children.Add(lblA4);
+
+        var a4Box = new ComboBox { Width = 92, Height = 28, FontSize = 11.5, Margin = new Thickness(0, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center };
         a4Box.Items.Add(new ComboBoxItem { Content = "440 Hz", Tag = 440.0 });
         a4Box.Items.Add(new ComboBoxItem { Content = "432 Hz", Tag = 432.0 });
         a4Box.Items.Add(new ComboBoxItem { Content = "442 Hz", Tag = 442.0 });
         a4Box.SelectedIndex = 0;
-        topWrap.Children.Add(a4Box);
+        Grid.SetColumn(a4Box, 3);
+        topGrid.Children.Add(a4Box);
 
-        topWrap.Children.Add(MakeLbl("输入"));
-        var deviceBox = new ComboBox { Width = 158, Height = 26, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 2) };
+        var lblInput = MakeLbl("输入");
+        Grid.SetColumn(lblInput, 4);
+        topGrid.Children.Add(lblInput);
+
+        var deviceBox = new ComboBox { MinWidth = 140, Height = 28, FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
         var devices = WinMicCaptureService.ListInputDevices();
         foreach (var d in devices)
             deviceBox.Items.Add(new ComboBoxItem { Content = d.Name, Tag = d.DeviceId });
         deviceBox.SelectedIndex = 0;
-        topWrap.Children.Add(deviceBox);
+        Grid.SetColumn(deviceBox, 5);
+        topGrid.Children.Add(deviceBox);
 
         var controlsCard = new Border
         {
@@ -107,9 +125,9 @@ internal static class TunerDialog
             BorderBrush = AppDialogs.CardBorderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 7, 12, 7),
+            Padding = new Thickness(12, 8, 12, 8),
             Margin = new Thickness(0, 0, 0, 8),
-            Child = topWrap
+            Child = topGrid
         };
         Grid.SetRow(controlsCard, 0);
         surfaceGrid.Children.Add(controlsCard);
@@ -545,8 +563,11 @@ internal static class TunerDialog
 
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var cx = w / 2.0;
-            var radius = Math.Min(w * 0.37, h * 0.54);
-            var cy = Math.Min(h - 72, radius + 34);
+            const double bottomReserve = 104.0;
+            const double topPadding = 26.0;
+            var maxRadiusForHeight = Math.Max(64.0, h - bottomReserve - topPadding);
+            var radius = Math.Min(w * 0.35, maxRadiusForHeight);
+            var cy = Math.Min(h - bottomReserve, topPadding + radius);
 
             // Outer 140-degree arc (-70 deg to +70 deg from top vertical)
             DrawArc(dc, TrackPen, cx, cy, radius, -70, +70);
@@ -598,10 +619,10 @@ internal static class TunerDialog
             dc.DrawEllipse(statusBrush, null, new Point(cx, cy), 5.5, 5.5);
 
             // Big Note readout
-            var noteFt = MakeText(_active ? _note : "--", 34, BigNoteFont, _active ? statusBrush : MutedText, dpi);
-            dc.DrawText(noteFt, new Point(cx - noteFt.Width / 2, cy + 10));
+            var noteFt = MakeText(_active ? _note : "--", 32, BigNoteFont, _active ? statusBrush : MutedText, dpi);
+            dc.DrawText(noteFt, new Point(cx - noteFt.Width / 2, cy + 6));
 
-            // Guidance + Hz / Cents line
+            // Guidance + Hz / Cents line (well separated from RMS meter below)
             var guidance = !_active
                 ? "请拨响任意琴弦..."
                 : absCents <= 5.0
@@ -611,18 +632,18 @@ internal static class TunerDialog
                         : $"▲ 偏高 {absCents:F1} 音分（请拧松弦钮）";
 
             var guideFt = MakeText(guidance, 12.5, LabelFont, statusBrush, dpi);
-            dc.DrawText(guideFt, new Point(cx - guideFt.Width / 2, cy + 52));
+            dc.DrawText(guideFt, new Point(cx - guideFt.Width / 2, cy + 48));
 
             var detailStr = _active
                 ? $"{_subtitle}  ·  {_freqHz:F1} Hz  ·  {(_cents >= 0 ? "+" : "")}{_cents:F1} ¢"
                 : "提示：可切换 9 种吉他调弦，或点击下方琴弦听基准音";
             var detailFt = MakeText(detailStr, 11, MetaFont, MutedText, dpi);
-            dc.DrawText(detailFt, new Point(cx - detailFt.Width / 2, cy + 72));
+            dc.DrawText(detailFt, new Point(cx - detailFt.Width / 2, cy + 69));
 
-            // Subtle input RMS level bar at very bottom
+            // Subtle input RMS level bar cleanly below detail text
             var barW = Math.Min(220, w - 40);
             var barX = cx - barW / 2;
-            var barY = h - 8;
+            var barY = Math.Max(cy + 92, h - 10);
             dc.DrawRoundedRectangle(TrackBrush, null, new Rect(barX, barY, barW, 4), 2, 2);
             var fillRatio = Math.Clamp(_rms * 7.5, 0.0, 1.0);
             if (fillRatio > 0.02)

@@ -54,6 +54,14 @@ public partial class MainWindow
                 e.Handled = true;
                 return;
             }
+            if (e.Key == Key.V && !IsInlineLyricEditorOpen && !ChordPopover.IsOpen)
+            {
+                if (TryHandleGlobalPasteImport())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
         }
 
         if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not TextBoxBase)

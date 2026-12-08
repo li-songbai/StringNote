@@ -1,0 +1,30 @@
+name: Capture Manual Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  capture-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Capture WPF UI Screenshots
+        shell: pwsh
+        run: |
+          $env:STRINGNOTE_CAPTURE_DOCS_DIR = "${{ github.workspace }}\captured-docs-images"
+          dotnet test tests/Xianpu.Desktop.Tests/Xianpu.Desktop.Tests.csproj -c Release --filter "FullyQualifiedName~DocScreenshotGenerator.CaptureManualScreenshots" --verbosity normal
+
+      - name: Upload Screenshots Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-screenshots
+          path: captured-docs-images/*.png
+          retention-days: 7

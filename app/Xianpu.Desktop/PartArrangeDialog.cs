@@ -81,7 +81,7 @@ internal static class PartArrangeDialog
         autoSegBtn.Margin = new Thickness(0, 2, 6, 2);
         autoSegBtn.ToolTip = "根据重复片段和句数节律自动切分段落";
 
-        var foldStackBtn = AppDialogs.CreatePrimaryButton(owner, "合并勾选段为叠行", minWidth: 126);
+        var foldStackBtn = AppDialogs.CreateAccentOutlineButton(owner, "合并勾选段为叠行", minWidth: 126);
         foldStackBtn.Margin = new Thickness(0, 2, 6, 2);
         foldStackBtn.ToolTip = "勾选 2~4 个结构相近的段落，合并成一套和弦下的多遍叠行歌词";
 

@@ -155,10 +155,9 @@ internal static class AiImportDialog
         var arrangeOptionsBorder = new Border
         {
             Background = AppDialogs.SubtleSurfaceBrush,
-            BorderBrush = AppDialogs.CardBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(11, 8, 11, 8),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(10, 8, 10, 8),
             Margin = new Thickness(0, 0, 0, 8),
             Visibility = initialMode == AiImportMode.ElectricSolo ? Visibility.Visible : Visibility.Collapsed
         };
@@ -166,16 +165,23 @@ internal static class AiImportDialog
         var arrangeStack = new StackPanel();
 
         // Row 1: Optional Guitarist Reference Chips + Custom Input
-        var guitaristRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        guitaristRow.Children.Add(new TextBlock
+        var guitaristGrid = new Grid();
+        guitaristGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+        guitaristGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var guitaristLbl = new TextBlock
         {
             Text = "参考乐手",
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = AppDialogs.MutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 8, 2)
-        });
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 5, 8, 2)
+        };
+        Grid.SetColumn(guitaristLbl, 0);
+        guitaristGrid.Children.Add(guitaristLbl);
+
+        var guitaristRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
         string? selectedPresetId = null; // null = AI 结合原曲推荐
         var presetChipBtns = new List<(string? Id, Button Btn)>();
@@ -223,24 +229,32 @@ internal static class AiImportDialog
         customGuitaristGrid.Children.Add(customGuitaristBox);
         customGuitaristGrid.Children.Add(customPlaceholder);
         guitaristRow.Children.Add(customGuitaristGrid);
-        arrangeStack.Children.Add(guitaristRow);
+        Grid.SetColumn(guitaristRow, 1);
+        guitaristGrid.Children.Add(guitaristRow);
+        arrangeStack.Children.Add(guitaristGrid);
 
-        // Row 2: Optional Song & Fretboard Soft Context Checkboxes
+        // Row 2: Optional Song & Fretboard Soft Context Checkboxes (Left-aligned in Column 1)
         CheckBox? useCurrentSongCheck = null;
         CheckBox? useFretboardCheck = null;
         if (currentSongSource is not null || fretboardContext is not null)
         {
-            var ctxRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            ctxRow.Children.Add(new TextBlock
+            var ctxGrid = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            ctxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            ctxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var ctxLbl = new TextBlock
             {
                 Text = "参考上下文",
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = AppDialogs.MutedBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 8, 2)
-            });
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 3, 8, 2)
+            };
+            Grid.SetColumn(ctxLbl, 0);
+            ctxGrid.Children.Add(ctxLbl);
 
+            var ctxChecks = new StackPanel();
             if (currentSongSource is not null)
             {
                 useCurrentSongCheck = new CheckBox
@@ -250,11 +264,11 @@ internal static class AiImportDialog
                     FontSize = 11.5,
                     Foreground = AppDialogs.BodyBrush,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 2, 14, 2),
+                    Margin = new Thickness(0, 1, 0, 3),
                     Cursor = Cursors.Hand,
                     ToolTip = $"将当前曲谱的实际音高和弦进行（{string.Join(" → ", currentSongSource.ConcertChordProgression.Take(6))}）附带给 AI 作为和声参考"
                 };
-                ctxRow.Children.Add(useCurrentSongCheck);
+                ctxChecks.Children.Add(useCurrentSongCheck);
             }
 
             if (fretboardContext is not null)
@@ -266,14 +280,16 @@ internal static class AiImportDialog
                     FontSize = 11.5,
                     Foreground = AppDialogs.BodyBrush,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 2, 0, 2),
+                    Margin = new Thickness(0, 1, 0, 1),
                     Cursor = Cursors.Hand,
                     ToolTip = "将当前乐理指板的调性与关注把位作为软参考附带给 AI（不强迫限制发挥）"
                 };
-                ctxRow.Children.Add(useFretboardCheck);
+                ctxChecks.Children.Add(useFretboardCheck);
             }
 
-            arrangeStack.Children.Add(ctxRow);
+            Grid.SetColumn(ctxChecks, 1);
+            ctxGrid.Children.Add(ctxChecks);
+            arrangeStack.Children.Add(ctxGrid);
         }
 
         arrangeOptionsBorder.Child = arrangeStack;
@@ -281,8 +297,8 @@ internal static class AiImportDialog
 
         var promptBox = new TextBox
         {
-            MinHeight = 82,
-            MaxHeight = 132,
+            MinHeight = 76,
+            MaxHeight = 104,
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -647,7 +663,7 @@ internal static class AiImportDialog
         appendBtn.Click += (_, _) => TryImport(append: true);
         importNewBtn.Click += (_, _) => TryImport(append: false);
 
-        window.Loaded += (_, _) => inputBox.Focus();
+        window.Loaded += (_, _) => copyPromptBtn.Focus();
 
         var ok = window.ShowDialog() == true;
         return ok && parsedResult is not null

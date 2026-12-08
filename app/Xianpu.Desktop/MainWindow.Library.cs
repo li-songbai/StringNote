@@ -538,7 +538,7 @@ public partial class MainWindow
         favItem.Click += ToggleSelectedFavorite_Click;
         menu.Items.Add(favItem);
 
-        var shareTokenItem = CreateSongContextMenuItem("复制弦笺口令分享", Wpf.Ui.Controls.SymbolRegular.Share24);
+        var shareTokenItem = CreateSongContextMenuItem("复制隐形口令分享（2 行无乱码）", Wpf.Ui.Controls.SymbolRegular.Share24);
         shareTokenItem.Click += (_, _) =>
         {
             if (ReferenceEquals(targetSong, _selectedSong))
@@ -546,6 +546,15 @@ public partial class MainWindow
             CopyShareTokenForSong(targetSong);
         };
         menu.Items.Add(shareTokenItem);
+
+        var shareCardItem = CreateSongContextMenuItem("生成曲谱名片卡（二维码）…", Wpf.Ui.Controls.SymbolRegular.Image24);
+        shareCardItem.Click += (_, _) =>
+        {
+            if (ReferenceEquals(targetSong, _selectedSong))
+                CommitFields();
+            ShowShareCardDialogForSong(targetSong);
+        };
+        menu.Items.Add(shareCardItem);
 
         var dupItem = CreateSongContextMenuItem("复制副本", Wpf.Ui.Controls.SymbolRegular.Copy24);
         dupItem.Click += DuplicateSong_Click;
@@ -1014,7 +1023,7 @@ public partial class MainWindow
     {
         if (ListFavoriteButton is null) return;
         var fav = _selectedSong?.Favorite == true;
-        ListFavoriteButton.Content = fav ? "★ 已收藏" : "☆ 收藏";
+        ListFavoriteButton.Content = fav ? "★ 收藏" : "☆ 收藏";
         if (fav)
         {
             ListFavoriteButton.Background = ChipFavActiveBg;

@@ -623,13 +623,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Background = Brushes.White,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(20, 10, 20, 8)
+            Padding = new Thickness(18, 7, 18, 6)
         };
 
         var boardStack = new StackPanel();
 
         // Top minimal status + legend + clean monochrome audio controls
-        var topStrip = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var topStrip = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
 
         var rightActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
@@ -649,7 +649,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         syncSongBtn.Click += (_, _) => SyncWithCurrentSong(silent: false);
 
         var isCompactScreen = SystemParameters.WorkArea.Height <= 760;
-        _fretboard.Height = isCompactScreen ? 176 : 216;
+        _fretboard.Height = isCompactScreen ? 182 : 202;
+        _fretboard.Margin = new Thickness(0, 0, 0, 2);
 
         var compactBtn = CreateGhostActionButton("", toolTip: "收紧或展开指板高度，留出更多下方学习与练功房空间");
         compactBtn.Content = AppIcons.IconLabel(isCompactScreen ? AppIcons.ChevronDown : AppIcons.ChevronUp, isCompactScreen ? "展开" : "精简", iconSize: 12, gap: 4);
@@ -658,8 +659,31 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         compactBtn.Click += (_, _) =>
         {
             isCompactBoard = !isCompactBoard;
-            _fretboard.Height = isCompactBoard ? 168 : 220;
+            _fretboard.Height = isCompactBoard ? 178 : 220;
             compactBtn.Content = AppIcons.IconLabel(isCompactBoard ? AppIcons.ChevronDown : AppIcons.ChevronUp, isCompactBoard ? "展开" : "精简", iconSize: 12, gap: 4);
+        };
+
+        var woodSeg = CreateSegmentedContainer();
+        woodSeg.Margin = new Thickness(0, 0, 6, 0);
+        var woodStack = (StackPanel)woodSeg.Child;
+        _mapleWoodBtn = CreateSegButton("枫木");
+        _mapleWoodBtn.Click += (_, _) => { _fretboard.DarkRosewood = false; UpdateWoodSegStyles(); _fretboard.Refresh(); };
+        _roseWoodBtn = CreateSegButton("玫瑰木");
+        _roseWoodBtn.Click += (_, _) => { _fretboard.DarkRosewood = true; UpdateWoodSegStyles(); _fretboard.Refresh(); };
+        woodStack.Children.Add(_mapleWoodBtn);
+        woodStack.Children.Add(_roseWoodBtn);
+
+        _toneBox = new ComboBox { Width = 104, Height = 26, Margin = new Thickness(0, 0, 6, 0), ToolTip = "切换指板、和弦与练功房的吉他物理建模音色（全应用同步）" };
+        foreach (var (kind, label) in GuitarAudioService.AllTones)
+            _toneBox.Items.Add(new ComboBoxItem { Content = label, Tag = kind });
+        _toneBox.SelectedIndex = 0;
+        _toneBox.SelectionChanged += (_, _) =>
+        {
+            if (_syncingControls || _toneBox.SelectedItem is not ComboBoxItem { Tag: GuitarToneKind tk }) return;
+            _audio.Tone = tk;
+            GuitarAudioService.DefaultTone = tk;
+            _onToneChanged?.Invoke(tk);
+            _setStatus?.Invoke($"已切换吉他试听音色：{GuitarAudioService.GetToneDisplayName(tk)}。");
         };
 
         _muteBtn = CreateGhostActionButton("", toolTip: "静音 / 取消静音");
@@ -672,6 +696,9 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             StyleTogglePill(_muteBtn, _audio.IsMuted, "#DC2626");
         };
 
+        rightActions.Children.Add(woodSeg);
+        rightActions.Children.Add(_toneBox);
+        rightActions.Children.Add(new Border { Width = 1, Height = 14, Background = CardBorder, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
         rightActions.Children.Add(playShapeBtn);
         rightActions.Children.Add(playTriadBtn);
         rightActions.Children.Add(syncSongBtn);
@@ -734,13 +761,17 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Background = SoftSurface,
             BorderBrush = WarmPaperBorder,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(20, 8, 20, 8)
+            Padding = new Thickness(18, 5, 18, 5)
         };
         var gymDock = new DockPanel();
         var gymActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-        var startDrillRoutineBtn = CreatePillButton("", isPrimary: true,
+        var startDrillRoutineBtn = CreatePillButton("", isPrimary: false,
             toolTip: "切入「指板练功房」并立即启动每日自动连播日课");
+        startDrillRoutineBtn.Background = AppDialogs.AccentLightBrush;
+        startDrillRoutineBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(197, 224, 207));
+        startDrillRoutineBtn.Foreground = AppDialogs.AccentHoverBrush;
+        startDrillRoutineBtn.FontWeight = FontWeights.SemiBold;
         startDrillRoutineBtn.Content = AppIcons.IconLabel(AppIcons.Flame, "开始今日连播", iconSize: 12.5, gap: 5);
         startDrillRoutineBtn.Margin = new Thickness(0, 0, 8, 0);
         startDrillRoutineBtn.Click += (_, _) =>
@@ -973,15 +1004,15 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             Background = Brushes.Transparent,
             BorderBrush = WarmPaperBorder,
             BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(0, 7, 0, 0),
-            Margin = new Thickness(0, 4, 0, 0)
+            Padding = new Thickness(0, 5, 0, 0),
+            Margin = new Thickness(0, 2, 0, 0)
         };
 
         var wrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
         // 1. Key + Scale
         wrap.Children.Add(MakeDockLabel("调号"));
-        _tonicBox = new ComboBox { Width = 54, Height = 26, Margin = new Thickness(0, 2, 8, 2) };
+        _tonicBox = new ComboBox { Width = 50, Height = 26, Margin = new Thickness(0, 2, 6, 2) };
         for (var i = 0; i < 12; i++)
             _tonicBox.Items.Add(new ComboBoxItem { Content = MusicTheoryCatalog.TonicLabels[i], Tag = i });
         _tonicBox.SelectionChanged += (_, _) =>
@@ -993,7 +1024,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         wrap.Children.Add(_tonicBox);
 
-        _scaleBox = new ComboBox { Width = 172, Height = 26, Margin = new Thickness(0, 2, 10, 2) };
+        _scaleBox = new ComboBox { Width = 148, Height = 26, Margin = new Thickness(0, 2, 8, 2) };
         foreach (var sc in MusicTheoryCatalog.Scales)
             _scaleBox.Items.Add(new ComboBoxItem { Content = $"{sc.Name}", Tag = sc.Id });
         _scaleBox.SelectionChanged += (_, _) =>
@@ -1006,7 +1037,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         // 2. Segmented Label Mode Switcher (音级 | 音名 | 音程)
         var labelSeg = CreateSegmentedContainer();
-        labelSeg.Margin = new Thickness(0, 2, 10, 2);
+        labelSeg.Margin = new Thickness(0, 2, 8, 2);
         var labelSegStack = (StackPanel)labelSeg.Child;
         (FretboardLabelMode Mode, string Text)[] labelItems =
         [
@@ -1058,7 +1089,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         wrap.Children.Add(coordSeg);
 
         _cagedTrackBorder = CreateSegmentedContainer();
-        _cagedTrackBorder.Margin = new Thickness(0, 2, 8, 2);
+        _cagedTrackBorder.Margin = new Thickness(0, 2, 6, 2);
         var cagedStack = (StackPanel)_cagedTrackBorder.Child;
         (string Code, string Label, string Tip)[] cagedItems =
         [
@@ -1073,7 +1104,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         foreach (var (code, label, tip) in cagedItems)
         {
             var c = code;
-            var btn = CreateSegButton(label, minWidth: c.Length == 1 ? 24 : 28);
+            var btn = CreateSegButton(label, minWidth: c.Length == 1 ? 22 : 25);
             btn.ToolTip = tip;
             btn.Click += (_, _) =>
             {
@@ -1098,13 +1129,13 @@ public sealed class TheoryStudioView : UserControl, IDisposable
 
         _threeNpsTrackBorder = CreateSegmentedContainer();
         _threeNpsTrackBorder.Visibility = Visibility.Collapsed;
-        _threeNpsTrackBorder.Margin = new Thickness(0, 2, 8, 2);
+        _threeNpsTrackBorder.Margin = new Thickness(0, 2, 6, 2);
         var npsStack = (StackPanel)_threeNpsTrackBorder.Child;
         for (var p = 0; p <= 7; p++)
         {
             var posNum = p;
             var lbl = posNum == 0 ? "全" : $"{posNum}把";
-            var nb = CreateSegButton(lbl, minWidth: 26);
+            var nb = CreateSegButton(lbl, minWidth: 25);
             nb.ToolTip = posNum == 0 ? "显示全部 7 个每弦三音把位" : $"聚焦 3NPS 第 {posNum} 把位";
             nb.Click += (_, _) =>
             {
@@ -1120,8 +1151,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         wrap.Children.Add(_threeNpsTrackBorder);
 
         _capsulePillBtn = CreatePillButton("双音胶囊", isPrimary: false, toolTip: "用柔和胶囊圈出每根弦上的五声音阶双音对");
-        _capsulePillBtn.Padding = new Thickness(9, 3, 9, 3);
-        _capsulePillBtn.Margin = new Thickness(0, 2, 10, 2);
+        _capsulePillBtn.Padding = new Thickness(8, 3, 8, 3);
+        _capsulePillBtn.Margin = new Thickness(0, 2, 6, 2);
         _capsulePillBtn.Click += (_, _) =>
         {
             _fretboard.ShowCapsules = !_fretboard.ShowCapsules;
@@ -1131,8 +1162,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         wrap.Children.Add(_capsulePillBtn);
 
-        // 4. Tuning + Capo + Wood Segmented Switch
-        _tuningBox = new ComboBox { Width = 152, Height = 26, Margin = new Thickness(0, 2, 6, 2), ToolTip = "切换吉他调弦（Standard / Drop D / DADGAD / Open G 等）" };
+        // 4. Tuning + Capo (now fits comfortably on 1 single row with full labels unclipped)
+        _tuningBox = new ComboBox { Width = 156, Height = 26, Margin = new Thickness(0, 2, 6, 2), ToolTip = "切换吉他调弦（Standard / Drop D / DADGAD / Open G 等）" };
         foreach (var t in MusicTheoryCatalog.Tunings)
             _tuningBox.Items.Add(new ComboBoxItem { Content = t.Name, Tag = t.Id });
         _tuningBox.SelectionChanged += (_, _) =>
@@ -1143,7 +1174,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         };
         wrap.Children.Add(_tuningBox);
 
-        _capoBox = new ComboBox { Width = 82, Height = 26, Margin = new Thickness(0, 2, 8, 2), ToolTip = "变调夹品位" };
+        _capoBox = new ComboBox { Width = 84, Height = 26, Margin = new Thickness(0, 2, 0, 2), ToolTip = "变调夹品位" };
         _capoBox.Items.Add(new ComboBoxItem { Content = "不夹", Tag = 0 });
         for (var c = 1; c <= 11; c++)
             _capoBox.Items.Add(new ComboBoxItem { Content = $"Capo {c}", Tag = c });
@@ -1154,33 +1185,6 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             NotifyFretboardManualChange();
         };
         wrap.Children.Add(_capoBox);
-
-        var woodSeg = CreateSegmentedContainer();
-        woodSeg.Margin = new Thickness(0, 2, 8, 2);
-        var woodStack = (StackPanel)woodSeg.Child;
-        _mapleWoodBtn = CreateSegButton("枫木");
-        _mapleWoodBtn.Click += (_, _) => { _fretboard.DarkRosewood = false; UpdateWoodSegStyles(); _fretboard.Refresh(); };
-        _roseWoodBtn = CreateSegButton("玫瑰木");
-        _roseWoodBtn.Click += (_, _) => { _fretboard.DarkRosewood = true; UpdateWoodSegStyles(); _fretboard.Refresh(); };
-        woodStack.Children.Add(_mapleWoodBtn);
-        woodStack.Children.Add(_roseWoodBtn);
-        wrap.Children.Add(woodSeg);
-
-        // 5. Guitar Tone Selector (木吉他 / 古典吉他 / 电吉他清音 / 电吉他过载)
-        wrap.Children.Add(MakeDockLabel("音色"));
-        _toneBox = new ComboBox { Width = 88, Height = 26, Margin = new Thickness(0, 2, 0, 2), ToolTip = "切换指板、和弦与练功房的吉他物理建模音色（全应用同步）" };
-        foreach (var (kind, label) in GuitarAudioService.AllTones)
-            _toneBox.Items.Add(new ComboBoxItem { Content = label, Tag = kind });
-        _toneBox.SelectedIndex = 0;
-        _toneBox.SelectionChanged += (_, _) =>
-        {
-            if (_syncingControls || _toneBox.SelectedItem is not ComboBoxItem { Tag: GuitarToneKind tk }) return;
-            _audio.Tone = tk;
-            GuitarAudioService.DefaultTone = tk;
-            _onToneChanged?.Invoke(tk);
-            _setStatus?.Invoke($"已切换吉他试听音色：{GuitarAudioService.GetToneDisplayName(tk)}。");
-        };
-        wrap.Children.Add(_toneBox);
 
         dock.Child = wrap;
         return dock;
