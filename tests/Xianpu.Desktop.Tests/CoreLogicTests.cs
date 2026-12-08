@@ -500,7 +500,7 @@ public sealed class CoreLogicTests
             [
                 new LyricLine { Text = "第一句" },
                 new LyricLine { Text = "第二句" },
-                new LyricLine { Text = "同副歌", ReferencePartTitle = "副歌" }
+                new LyricLine { Text = "同副歌", IsReferenceLine = true }
             ],
             TabSections =
             [
