@@ -38,7 +38,10 @@ public static class SoundFontGuitarEngine
     private const int ReleaseTailGuardSamples = (int)(SampleRate * 0.28); // 280ms guard so pitch-bend never bleeds into a releasing tail
     private static readonly int[] MelodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]; // 15 melodic channels (skip GM ch 9 percussion)
 
-    private static readonly ConcurrentDictionary<string, SoundFont?> SoundFontCache = new(StringComparer.OrdinalIgnoreCase);
+    private static int MsToSamples(long ms) => (int)Math.Round(SampleRate * (ms / 1000.0));
+
+    private static readonly ConcurrentDictionary<string, SoundFont> SoundFontCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object SoundFontLoadLock = new();
     private static readonly ConcurrentDictionary<GuitarToneKind, string?> PerToneCustomPaths = new();
 
     private static string? _customSoundFontPath;
@@ -85,6 +88,25 @@ public static class SoundFontGuitarEngine
     };
 
     public static bool IsAvailableForTone(GuitarToneKind tone) => ResolveSoundFont(tone) is not null;
+
+    /// <summary>
+    /// Preloads the SoundFont bank for <paramref name="tone"/> on a background thread so switching tones
+    /// mid-playback never stalls the UI timer waiting for a 10+ MB .sf2 disk read.
+    /// </summary>
+    public static void PrewarmToneAsync(GuitarToneKind tone)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _ = ResolveSoundFont(tone);
+            }
+            catch
+            {
+                // Best-effort prewarm; fallback synthesizer handles missing SoundFonts cleanly
+            }
+        });
+    }
 
     public static string GetToneSourceSummary(GuitarToneKind tone)
     {
@@ -140,8 +162,8 @@ public static class SoundFontGuitarEngine
             return false;
 
         var (sf, bank, patch, isCustomOverride) = resolved.Value;
-        var clampedMs = Math.Clamp(totalMs, 120, 120_000);
-        var totalSamples = (int)(SampleRate * clampedMs / 1000.0);
+        var clampedMs = Math.Clamp(totalMs, 120, 300_000);
+        var totalSamples = MsToSamples(clampedMs);
         if (totalSamples <= 32)
             return false;
 
@@ -216,8 +238,8 @@ public static class SoundFontGuitarEngine
         for (var i = 0; i < orderedEvents.Count; i++)
         {
             var ev = orderedEvents[i];
-            var startSample = Math.Clamp((int)(SampleRate * ev.OffsetMs / 1000.0), 0, totalSamples - 16);
-            var endSample = Math.Clamp((int)(SampleRate * (ev.OffsetMs + ev.DurationMs) / 1000.0), startSample + 64, totalSamples - 1);
+            var startSample = Math.Clamp(MsToSamples(ev.OffsetMs), 0, totalSamples - 16);
+            var endSample = Math.Clamp(MsToSamples((long)ev.OffsetMs + ev.DurationMs), startSample + 64, totalSamples - 1);
             var hasSlideIn = ev.SlideInMs > 0 && Math.Abs(ev.SlideStartSemitones) > 0.01;
             var hasSlideOut = ev.SlideOutMs > 0 && Math.Abs(ev.SlideEndSemitones) > 0.01;
             var hasTechBend = HasPitchModulation(ev.LeadTechnique);
@@ -225,7 +247,7 @@ public static class SoundFontGuitarEngine
 
             var ch = AllocateVoiceChannel(startSample);
             var fastRelSamples = ev.FastReleaseMs > 0
-                ? Math.Clamp((int)(SampleRate * ev.FastReleaseMs / 1000.0), 320, (int)(SampleRate * 0.12))
+                ? Math.Clamp(MsToSamples(ev.FastReleaseMs), 320, (int)(SampleRate * 0.12))
                 : 0;
             channelLastEnd[ch] = endSample;
             channelFreeAfter[ch] = endSample + (fastRelSamples > 0 ? fastRelSamples + (int)(SampleRate * 0.03) : ReleaseTailGuardSamples);
@@ -241,9 +263,9 @@ public static class SoundFontGuitarEngine
             {
                 anyPitchMod = true;
                 var lenSamples = Math.Max(64, endSample - startSample);
-                var slideInSamples = hasSlideIn ? Math.Clamp((int)(SampleRate * ev.SlideInMs / 1000.0), 48, Math.Max(48, lenSamples - 32)) : 0;
-                var slideOutSamples = hasSlideOut ? Math.Clamp((int)(SampleRate * ev.SlideOutMs / 1000.0), 48, Math.Max(48, lenSamples - 32)) : 0;
-                var vibDelaySamples = ev.VibratoDelayMs > 0 ? Math.Clamp((int)(SampleRate * ev.VibratoDelayMs / 1000.0), 0, Math.Max(0, lenSamples - 64)) : 0;
+                var slideInSamples = hasSlideIn ? Math.Clamp(MsToSamples(ev.SlideInMs), 48, Math.Max(48, lenSamples - 32)) : 0;
+                var slideOutSamples = hasSlideOut ? Math.Clamp(MsToSamples(ev.SlideOutMs), 48, Math.Max(48, lenSamples - 32)) : 0;
+                var vibDelaySamples = ev.VibratoDelayMs > 0 ? Math.Clamp(MsToSamples(ev.VibratoDelayMs), 0, Math.Max(0, lenSamples - 64)) : 0;
                 modIdx = channelMods[ch].Count;
                 channelMods[ch].Add(new ChannelPitchMod(
                     startSample,
@@ -896,18 +918,28 @@ public static class SoundFontGuitarEngine
 
     private static SoundFont? LoadCached(string path)
     {
-        return SoundFontCache.GetOrAdd(path, static p =>
+        if (SoundFontCache.TryGetValue(path, out var existing))
+            return existing;
+
+        lock (SoundFontLoadLock)
         {
+            if (SoundFontCache.TryGetValue(path, out existing))
+                return existing;
+
             try
             {
-                if (!File.Exists(p)) return null;
-                return new SoundFont(p);
+                if (!File.Exists(path))
+                    return null;
+                var loaded = new SoundFont(path);
+                SoundFontCache[path] = loaded;
+                return loaded;
             }
             catch
             {
+                // Never permanently cache null on a transient load error
                 return null;
             }
-        });
+        }
     }
 
     private static bool TryFindBestPreset(SoundFont sf, GuitarToneKind tone, out int bank, out int patch)

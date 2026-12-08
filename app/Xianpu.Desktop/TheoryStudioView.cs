@@ -682,6 +682,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
             if (_syncingControls || _toneBox.SelectedItem is not ComboBoxItem { Tag: GuitarToneKind tk }) return;
             _audio.Tone = tk;
             GuitarAudioService.DefaultTone = tk;
+            Services.SoundFontGuitarEngine.PrewarmToneAsync(tk);
             _onToneChanged?.Invoke(tk);
             _setStatus?.Invoke($"已切换吉他试听音色：{GuitarAudioService.GetToneDisplayName(tk)}。");
         };

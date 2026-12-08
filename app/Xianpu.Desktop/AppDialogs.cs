@@ -18,6 +18,8 @@ internal static class AppDialogs
     internal static readonly SolidColorBrush AccentBrush = Freeze(new SolidColorBrush(AccentColor));
     internal static readonly SolidColorBrush AccentHoverBrush = Freeze(new SolidColorBrush(AccentHoverColor));
     internal static readonly SolidColorBrush AccentLightBrush = Freeze(new SolidColorBrush(AccentLightColor));
+    internal static readonly SolidColorBrush AccentTintBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(197, 224, 207))); // #C5E0CF
+    internal static readonly SolidColorBrush WarningBrush = Freeze(new SolidColorBrush(Color.FromRgb(217, 119, 6)));            // #D97706
     internal static readonly SolidColorBrush DangerBrush = Freeze(new SolidColorBrush(DangerColor));
     internal static readonly SolidColorBrush DangerHoverBrush = Freeze(new SolidColorBrush(DangerHoverColor));
     internal static readonly SolidColorBrush CardBackgroundBrush = Freeze(new SolidColorBrush(Colors.White));

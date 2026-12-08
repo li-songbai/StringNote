@@ -8,7 +8,9 @@ public sealed record TabPlayheadState(
     int ActiveBarIndex = -1,
     int ActiveColumn = -1,
     int LoopStartBar = -1,
-    int LoopEndBar = -1);
+    int LoopEndBar = -1,
+    double StepProgress = -1.0,
+    int NextSameBarColumn = -1);
 
 public readonly record struct TabPlaybackNote(
     int Midi,
@@ -80,6 +82,11 @@ public static class TabPainter
     private static readonly Pen DashedRingPen = CreateDashedPen(Green, 0.95);
     private static readonly Brush PlayheadColFill = Freeze(new SolidColorBrush(Color.FromArgb(42, 47, 107, 72)));
     private static readonly Brush PlayheadAccentFill = Freeze(new SolidColorBrush(Color.FromArgb(56, 226, 98, 36)));
+    private static readonly Brush PlayheadCursorBrush = Freeze(new SolidColorBrush(Color.FromRgb(35, 107, 70)));
+    private static readonly Pen PlayheadCursorPen = FreezePen(new Pen(PlayheadCursorBrush, 2.0) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+    private static readonly Pen PlayheadAccentCursorPen = FreezePen(new Pen(AccentOrangeBrush, 2.0) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+    private static readonly Brush PlayheadHaloBrush = Freeze(new SolidColorBrush(Color.FromArgb(34, 35, 107, 70)));
+    private static readonly Brush PlayheadAccentHaloBrush = Freeze(new SolidColorBrush(Color.FromArgb(42, 217, 102, 31)));
     private static readonly Brush LoopBarFill = Freeze(new SolidColorBrush(Color.FromArgb(20, 37, 99, 235)));
     private static readonly Pen LoopBarPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(140, 37, 99, 235))), 1.2) { DashStyle = DashStyles.Dash });
     private static readonly Brush AccentOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(217, 102, 31)));
@@ -749,10 +756,131 @@ public static class TabPainter
                         dc.DrawLine(BarlinePen, new Point(barRight, staffTop), new Point(barRight, staffBottom));
                     }
                 }
+
+                // Smooth Guitar-Pro-style vertical rhythm cursor needle (drawn on top of notes & stems for clear slow-tempo tracking)
+                if (playhead is not null && playhead.ActiveBarIndex == barIndex &&
+                    playhead.ActiveColumn >= 0 && playhead.ActiveColumn < colCount)
+                {
+                    var isAccentedCol = bar.ColumnMetas.Any(m => m.Column == playhead.ActiveColumn && m.Accent);
+                    var startX = colLayout.GetCenter(playhead.ActiveColumn);
+                    double cursorX;
+                    if (playhead.StepProgress >= 0.0)
+                    {
+                        var endX = playhead.NextSameBarColumn > playhead.ActiveColumn && playhead.NextSameBarColumn < colCount
+                            ? colLayout.GetCenter(playhead.NextSameBarColumn)
+                            : Math.Max(startX, barRight - 2.0);
+                        cursorX = startX + (endX - startX) * Math.Clamp(playhead.StepProgress, 0.0, 1.0);
+                    }
+                    else
+                    {
+                        cursorX = startX;
+                    }
+
+                    var cursorTop = staffTop - 9.0;
+                    var cursorBottom = staffBottom + (section.ShowRhythmStems ? 22.0 : 8.0);
+                    DrawPlayheadCursorNeedle(dc, cursorX, cursorTop, cursorBottom, isAccentedCol, scale: 1.0);
+                }
             }
 
             y += ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap;
         }
+    }
+
+    internal static void DrawPlayheadCursorNeedle(
+        DrawingContext dc,
+        double cursorX,
+        double topY,
+        double bottomY,
+        bool isAccented,
+        double scale = 1.0)
+    {
+        var haloBrush = isAccented ? PlayheadAccentHaloBrush : PlayheadHaloBrush;
+        var brush = isAccented ? AccentOrangeBrush : PlayheadCursorBrush;
+        var pen = Math.Abs(scale - 1.0) < 0.01
+            ? (isAccented ? PlayheadAccentCursorPen : PlayheadCursorPen)
+            : FreezePen(new Pen(brush, 2.0 * scale) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+
+        var haloW = 6.0 * scale;
+        dc.DrawRoundedRectangle(haloBrush, null, new Rect(cursorX - haloW / 2, topY, haloW, Math.Max(4.0, bottomY - topY)), 3.0 * scale, 3.0 * scale);
+        dc.DrawLine(pen, new Point(cursorX, topY), new Point(cursorX, bottomY));
+
+        // Crisp downward triangle cap (▼) above string 1 so slow-tempo practice tracking stays effortless
+        var triHalfW = 4.2 * scale;
+        var triH = 5.4 * scale;
+        var tipY = topY + 1.5 * scale;
+        var capGeo = new StreamGeometry();
+        using (var ctx = capGeo.Open())
+        {
+            ctx.BeginFigure(new Point(cursorX - triHalfW, tipY - triH), isFilled: true, isClosed: true);
+            ctx.LineTo(new Point(cursorX + triHalfW, tipY - triH), isStroked: false, isSmoothJoin: false);
+            ctx.LineTo(new Point(cursorX, tipY), isStroked: false, isSmoothJoin: false);
+        }
+        capGeo.Freeze();
+        dc.DrawGeometry(brush, null, capGeo);
+    }
+
+    /// <summary>
+    /// Evaluates the smooth playhead state at <paramref name="elapsedMs"/> along a pre-rendered timeline.
+    /// Automatically coalesces consecutive same-(BarIndex, Column) entries (e.g., note + trailing rest)
+    /// so the vertical cursor glides smoothly and monotonically from each note to the next without snapping back.
+    /// </summary>
+    public static TabPlayheadState? EvaluatePlayheadAt(
+        IReadOnlyList<TabScheduledPlayhead> timeline,
+        double elapsedMs,
+        ref int lastIndex,
+        int loopStartBar = -1,
+        int loopEndBar = -1)
+    {
+        if (timeline is null || timeline.Count == 0)
+            return null;
+
+        var safeMs = Math.Max(0.0, elapsedMs);
+        var idx = Math.Clamp(lastIndex, 0, timeline.Count - 1);
+        if (timeline[idx].OffsetMs > safeMs)
+            idx = 0;
+        while (idx + 1 < timeline.Count && timeline[idx + 1].OffsetMs <= safeMs)
+            idx++;
+
+        lastIndex = idx;
+        var cur = timeline[idx];
+
+        // Coalesce contiguous entries sharing the same (BarIndex, Column) — e.g. a note followed by a trailing rest at the same col
+        var groupStartIdx = idx;
+        while (groupStartIdx > 0 &&
+               timeline[groupStartIdx - 1].BarIndex == cur.BarIndex &&
+               timeline[groupStartIdx - 1].Column == cur.Column)
+        {
+            groupStartIdx--;
+        }
+
+        var groupEndIdx = idx;
+        while (groupEndIdx + 1 < timeline.Count &&
+               timeline[groupEndIdx + 1].BarIndex == cur.BarIndex &&
+               timeline[groupEndIdx + 1].Column == cur.Column)
+        {
+            groupEndIdx++;
+        }
+
+        double groupStartMs = timeline[groupStartIdx].OffsetMs;
+        var lastInGroup = timeline[groupEndIdx];
+        double groupEndMs = lastInGroup.OffsetMs + Math.Max(1, lastInGroup.DurationMs);
+        if (groupEndIdx + 1 < timeline.Count && timeline[groupEndIdx + 1].OffsetMs > groupStartMs)
+            groupEndMs = timeline[groupEndIdx + 1].OffsetMs;
+
+        var progress = Math.Clamp((safeMs - groupStartMs) / Math.Max(1.0, groupEndMs - groupStartMs), 0.0, 1.0);
+        var nextSameBarCol = groupEndIdx + 1 < timeline.Count &&
+                             timeline[groupEndIdx + 1].BarIndex == cur.BarIndex &&
+                             timeline[groupEndIdx + 1].Column > cur.Column
+            ? timeline[groupEndIdx + 1].Column
+            : -1;
+
+        return new TabPlayheadState(
+            ActiveBarIndex: cur.BarIndex,
+            ActiveColumn: cur.Column,
+            LoopStartBar: loopStartBar,
+            LoopEndBar: loopEndBar,
+            StepProgress: progress,
+            NextSameBarColumn: nextSameBarCol);
     }
 
     public static bool TryParseTimeSignature(string? raw, out string topNum, out string bottomNum)

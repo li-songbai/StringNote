@@ -51,13 +51,17 @@ public sealed class GuitarAudioService : IDisposable
     private const uint SndMemory = 0x0004;
     private const int SampleRate = 44100;
 
+    private static int MsToSamples(long ms) => (int)Math.Round(SampleRate * (ms / 1000.0));
+
     [DllImport("winmm.dll", SetLastError = false)]
     private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
 
+    private static readonly object PlaySoundGlobalLock = new();
+    private readonly WinWaveOutPlayer _waveOut = new();
     private readonly object _lock = new();
     private byte[]? _currentWav;
     private GCHandle _currentHandle;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public static GuitarToneKind DefaultTone { get; set; } = GuitarToneKind.Acoustic;
 
@@ -262,6 +266,11 @@ public sealed class GuitarAudioService : IDisposable
         var peak = 0.001;
         for (var i = 0; i < totalSamples; i++)
         {
+            if (!double.IsFinite(mix[i]))
+            {
+                mix[i] = 0.0;
+                continue;
+            }
             var abs = Math.Abs(mix[i]);
             if (abs > peak) peak = abs;
         }
@@ -331,6 +340,9 @@ public sealed class GuitarAudioService : IDisposable
         PlayWavBytes(wav);
     }
 
+    public bool TryGetPlaybackPositionMs(out double positionMs) =>
+        _waveOut.TryGetPlaybackPositionMs(out positionMs);
+
     private sealed class PendingTabAudioNote
     {
         public int Midi;
@@ -390,7 +402,7 @@ public sealed class GuitarAudioService : IDisposable
             var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
                 ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
                 : Math.Max(1, section.ColumnsPerBar);
-            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 6000.0);
+            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 16000.0);
             var stepStartMs = (int)Math.Round(cursorMs);
             var stepDurMs = Math.Max(28, (int)Math.Round(stepMsD));
 
@@ -593,7 +605,7 @@ public sealed class GuitarAudioService : IDisposable
 
         var musicalEndMs = Math.Max(120, (int)Math.Round(cursorMs));
         var tailMs = isElectric ? 560 : 420;
-        var totalRenderMs = Math.Clamp(musicalEndMs + tailMs, 240, 120_000);
+        var totalRenderMs = Math.Clamp(musicalEndMs + tailMs, 240, 300_000);
 
         if (pending.Count > 0)
         {
@@ -621,22 +633,22 @@ public sealed class GuitarAudioService : IDisposable
             {
                 foreach (var slapMs in slapOffsetsMs)
                 {
-                    var offSamples = (int)(SampleRate * slapMs / 1000.0);
+                    var offSamples = MsToSamples(slapMs);
                     MixPercussiveSlapStereo(sfL, sfR, offSamples, gainScale: 0.90);
                 }
                 return new TabRenderedPlayback(NormalizeAndEncodeStereoWav(sfL, sfR, masterVolume), timeline, musicalEndMs);
             }
 
             // Fallback to built-in Karplus-Strong mixer if no SoundFont is present
-            var totalSamples = (int)(SampleRate * totalRenderMs / 1000.0);
+            var totalSamples = MsToSamples(totalRenderMs);
             var mix = new double[totalSamples];
             foreach (var p in pending)
             {
                 if (p.OffsetMs >= totalRenderMs - 40) continue;
                 var freq = 440.0 * Math.Pow(2.0, (p.Midi - 69) / 12.0);
                 if (freq is < 55.0 or > 2200.0) continue;
-                var startSample = Math.Max(0, (int)(SampleRate * p.OffsetMs / 1000.0));
-                var lenSamples = Math.Min(totalSamples - startSample, Math.Max(64, (int)(SampleRate * p.DurationMs / 1000.0)));
+                var startSample = Math.Max(0, MsToSamples(p.OffsetMs));
+                var lenSamples = Math.Min(totalSamples - startSample, Math.Max(64, MsToSamples(p.DurationMs)));
                 if (lenSamples <= 32) continue;
                 var gain = 0.62 * (p.Velocity / 100.0);
                 if (p.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
@@ -656,12 +668,12 @@ public sealed class GuitarAudioService : IDisposable
         }
 
         // Pure slap / rest section
-        var emptySamples = (int)(SampleRate * totalRenderMs / 1000.0);
+        var emptySamples = MsToSamples(totalRenderMs);
         var outL = new double[emptySamples];
         var outR = new double[emptySamples];
         foreach (var slapMs in slapOffsetsMs)
         {
-            var offSamples = (int)(SampleRate * slapMs / 1000.0);
+            var offSamples = MsToSamples(slapMs);
             MixPercussiveSlapStereo(outL, outR, offSamples, gainScale: 0.90);
         }
         return new TabRenderedPlayback(NormalizeAndEncodeStereoWav(outL, outR, masterVolume), timeline, musicalEndMs);
@@ -1132,30 +1144,46 @@ public sealed class GuitarAudioService : IDisposable
 
     public void Stop()
     {
-        lock (_lock)
+        _waveOut.Stop();
+        lock (PlaySoundGlobalLock)
         {
-            try { PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync); } catch { }
-            ReleasePinned();
+            lock (_lock)
+            {
+                if (_currentHandle.IsAllocated)
+                {
+                    try { PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync); } catch { }
+                    ReleasePinned();
+                }
+            }
         }
     }
 
     private void PlayWavBytes(byte[] wav)
     {
-        lock (_lock)
+        if (_disposed || wav is null || wav.Length <= 44) return;
+
+        // Primary path: dedicated persistent 44.1 kHz stereo waveOut stream (zero PlaySound session-teardown drops)
+        if (_waveOut.TryPlayWav(wav))
+            return;
+
+        // Fallback path if waveOut is unavailable on the host
+        lock (PlaySoundGlobalLock)
         {
-            if (_disposed) return;
-            try
+            lock (_lock)
             {
-                // Stop previous sound cleanly before releasing its pinned buffer
-                PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync);
-                ReleasePinned();
-                _currentWav = wav;
-                _currentHandle = GCHandle.Alloc(_currentWav, GCHandleType.Pinned);
-                PlaySound(_currentHandle.AddrOfPinnedObject(), IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
-            }
-            catch
-            {
-                // Never crash UI on missing/busy audio devices
+                if (_disposed) return;
+                try
+                {
+                    PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync);
+                    ReleasePinned();
+                    _currentWav = wav;
+                    _currentHandle = GCHandle.Alloc(_currentWav, GCHandleType.Pinned);
+                    PlaySound(_currentHandle.AddrOfPinnedObject(), IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
+                }
+                catch
+                {
+                    // Never crash UI on missing/busy audio devices
+                }
             }
         }
     }
@@ -1455,6 +1483,8 @@ public sealed class GuitarAudioService : IDisposable
         var peak = 0.0005;
         for (var i = 0; i < totalSamples; i++)
         {
+            if (!double.IsFinite(left[i])) left[i] = 0.0;
+            if (!double.IsFinite(right[i])) right[i] = 0.0;
             var aL = Math.Abs(left[i]);
             var aR = Math.Abs(right[i]);
             if (aL > peak) peak = aL;
@@ -1536,5 +1566,6 @@ public sealed class GuitarAudioService : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop();
+        _waveOut.Dispose();
     }
 }

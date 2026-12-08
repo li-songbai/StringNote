@@ -27,9 +27,15 @@ public partial class MainWindow
     private void BpmBox_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_initializing || _selectedSong is null) return;
+        var prevBpm = _selectedSong.Bpm;
         _vm.CommitBpmText();
         _headerSaveDebounceTimer.Stop();
         SaveLibraryQuietly();
+        if (_playingTabSection is { } activeTab && _selectedSong.Bpm != prevBpm)
+        {
+            StopMainScoreTabPreview();
+            ToggleMainScoreTabPreview(activeTab);
+        }
     }
 
     private void PrintPdf_Click(object sender, RoutedEventArgs e)
@@ -378,6 +384,7 @@ public partial class MainWindow
             return;
         _scoreAudio.Tone = tone;
         GuitarAudioService.DefaultTone = tone;
+        SoundFontGuitarEngine.PrewarmToneAsync(tone);
         TheoryStudio?.SetTone(tone, notifyHost: false);
         SetStatus($"已切换全应用试听音色：{GuitarAudioService.GetToneDisplayName(tone)}。");
     }
@@ -452,6 +459,7 @@ public partial class MainWindow
             _autoScrollClock.Restart();
             _autoScrollTimer.Start();
             _vm.Practice.SetAutoScrollState(true);
+            UpdatePracticeDockScrollVisual(active: true);
             SetStatus("已开启自动滚屏（按 Space 空格键可随时暂停/继续）。");
         }
         else
@@ -459,8 +467,69 @@ public partial class MainWindow
             _autoScrollTimer.Stop();
             _autoScrollClock.Stop();
             _vm.Practice.SetAutoScrollState(false);
+            UpdatePracticeDockScrollVisual(active: false);
             if (_autoScrollEngaged)
                 SetStatus("自动滚屏已暂停（按 Space 空格键可继续）。");
+        }
+    }
+
+    private void UpdatePracticeDockScrollVisual(bool active)
+    {
+        if (DockScrollIcon is not null)
+        {
+            DockScrollIcon.Symbol = active ? Wpf.Ui.Controls.SymbolRegular.Pause24 : Wpf.Ui.Controls.SymbolRegular.Play24;
+            DockScrollIcon.Filled = active;
+        }
+        if (DockScrollText is not null)
+            DockScrollText.Text = active ? "暂停滚屏 (Space)" : "滚屏 (Space)";
+    }
+
+    private void UpdatePracticeDockMetronomeVisual(bool active, int beat = 0, int beatsPerBar = 4, int bpm = 0)
+    {
+        if (DockMetronomeBtn is null) return;
+        if (active)
+        {
+            DockMetronomeBtn.Background = AppDialogs.AccentBrush;
+            DockMetronomeBtn.BorderBrush = AppDialogs.AccentTintBorderBrush;
+            DockMetronomeBtn.Foreground = Brushes.White;
+            DockMetronomeBtn.FontWeight = FontWeights.SemiBold;
+            if (DockMetronomeIcon is not null)
+            {
+                DockMetronomeIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.Speaker224;
+                DockMetronomeIcon.Filled = true;
+                DockMetronomeIcon.Foreground = Brushes.White;
+            }
+            if (DockMetronomeBeatDot is not null)
+            {
+                DockMetronomeBeatDot.Visibility = Visibility.Visible;
+                DockMetronomeBeatDot.Fill = beat == 1
+                    ? AppDialogs.WarningBrush
+                    : AppDialogs.AccentTintBorderBrush;
+            }
+            if (DockMetronomeText is not null)
+            {
+                var effBpm = bpm > 0 ? bpm : _metronome.Bpm;
+                DockMetronomeText.Text = beat > 0
+                    ? $"节拍器 · {effBpm} BPM · {beat}/{beatsPerBar}"
+                    : $"节拍器 · {effBpm} BPM";
+            }
+        }
+        else
+        {
+            DockMetronomeBtn.Background = AppDialogs.InkHoverBrush;
+            DockMetronomeBtn.BorderBrush = AppDialogs.BodyBrush;
+            DockMetronomeBtn.Foreground = AppDialogs.SubtleSurfaceBrush;
+            DockMetronomeBtn.FontWeight = FontWeights.Normal;
+            if (DockMetronomeIcon is not null)
+            {
+                DockMetronomeIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.MusicNote224;
+                DockMetronomeIcon.Filled = false;
+                DockMetronomeIcon.Foreground = AppDialogs.FaintBrush;
+            }
+            if (DockMetronomeBeatDot is not null)
+                DockMetronomeBeatDot.Visibility = Visibility.Collapsed;
+            if (DockMetronomeText is not null)
+                DockMetronomeText.Text = "节拍器";
         }
     }
 
@@ -512,17 +581,32 @@ public partial class MainWindow
         var active = MetronomeToggle.IsChecked == true;
         if (active)
         {
+            _vm.CommitBpmText();
             var bpm = _selectedSong is { Bpm: >= 30 and <= 240 } ? _selectedSong.Bpm : 80;
-            var beats = _vm.Practice.CurrentBeatsPerBar;
-            var label = _vm.Practice.MetronomeMeterLabel;
-            _metronome.Start(bpm, beats);
-            _vm.Practice.SetMetronomeRunning(bpm);
-            SetStatus($"节拍器已开启：{bpm} BPM（{label} 拍）。");
+            var isSyncedToTab = _playingTabSection is not null && _tabPreviewRendered is not null;
+            var beats = isSyncedToTab ? _tabPreviewBeatsPerBar : _vm.Practice.CurrentBeatsPerBar;
+            var effBpm = isSyncedToTab ? _tabPreviewBpm : bpm;
+            var label = isSyncedToTab ? $"{_tabPreviewBeatsPerBar}/{_tabPreviewBeatDen}" : _vm.Practice.MetronomeMeterLabel;
+            if (isSyncedToTab)
+            {
+                var elapsedMs = _scoreAudio.TryGetPlaybackPositionMs(out var audioMs)
+                    ? audioMs
+                    : (_tabPreviewClock?.Elapsed.TotalMilliseconds ?? 0.0);
+                var beatMs = (60000.0 / Math.Max(24, _tabPreviewBpm)) * (4.0 / Math.Max(1, _tabPreviewBeatDen));
+                _tabPreviewLastMetronomeBeat = (int)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, beatMs));
+            }
+            _metronome.Start(effBpm, beats, externalSync: isSyncedToTab);
+            _vm.Practice.SetMetronomeRunning(effBpm);
+            UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: beats, bpm: effBpm);
+            SetStatus(isSyncedToTab
+                ? $"节拍器已开启并与六线谱声卡锁拍同步：{effBpm} BPM（{label} 拍）。"
+                : $"节拍器已开启：{effBpm} BPM（{label} 拍）。");
         }
         else
         {
             _metronome.Stop();
             _vm.Practice.SetMetronomeStopped();
+            UpdatePracticeDockMetronomeVisual(active: false);
             SetStatus("节拍器已停止。");
         }
     }
@@ -531,6 +615,8 @@ public partial class MainWindow
     {
         var (label, beats) = _vm.Practice.CycleMeter();
         _metronome.BeatsPerBar = beats;
+        if (_metronome.IsRunning)
+            UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: beats, bpm: _metronome.Bpm);
         SetStatus($"节拍器拍号已切换为 {label}。");
     }
 
@@ -539,6 +625,8 @@ public partial class MainWindow
         _vm.Practice.UpdateBeat(beat, beatsPerBar, _metronome.Bpm);
         if (MetronomeBeatText is not null)
             MetronomeBeatText.Foreground = beat == 1 ? AppDialogs.AccentBrush : AppDialogs.MutedBrush;
+        if (_metronome.IsRunning)
+            UpdatePracticeDockMetronomeVisual(active: true, beat: beat, beatsPerBar: beatsPerBar, bpm: _metronome.Bpm);
     }
 
     // ─── Per-Song Backing Track / Original Audio Practice Strip (F5 Focus Mode) ───────

@@ -684,8 +684,23 @@
                                     <ui:SymbolIcon Symbol="MusicNote224" FontSize="14" Foreground="#A1A1AA" Margin="0,0,5,0" VerticalAlignment="Center" />
                                     <TextBlock Text="练琴专注模式" Foreground="#E4E4E7" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </StackPanel>
-                                <Button Content="▶ 滚屏 / 暂停 (Space)" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Margin="0,2,8,2" Click="DockToggleScroll_Click" />
-                                <Button Content="♩ 节拍器" Padding="10,4" FontSize="11.5" Margin="0,2,8,2" Click="DockToggleMetronome_Click" />
+                                <Button x:Name="DockScrollBtn" Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Margin="0,2,8,2"
+                                        Click="DockToggleScroll_Click" ToolTip="开始 / 暂停自动滚屏 (快捷键 Space)">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon x:Name="DockScrollIcon" Symbol="Play24" FontSize="13" Foreground="#FFFFFF" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="DockScrollText" Text="滚屏 (Space)" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="DockMetronomeBtn" Padding="10,4" FontSize="11.5" Margin="0,2,8,2"
+                                        Background="#27272A" Foreground="#F4F4F5" BorderBrush="#3F3F46"
+                                        Click="DockToggleMetronome_Click"
+                                        ToolTip="开启 / 关闭节拍器（点击切换，试听六线谱时自动与声卡锁拍同步）">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon x:Name="DockMetronomeIcon" Symbol="MusicNote224" FontSize="13" Foreground="#A1A1AA" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <Ellipse x:Name="DockMetronomeBeatDot" Width="6" Height="6" Fill="#C5E0CF" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                        <TextBlock x:Name="DockMetronomeText" Text="节拍器" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Button Padding="10,4" FontSize="11.5" Margin="0,2,8,2"
                                         Background="#27272A" Foreground="#F4F4F5" BorderBrush="#3F3F46"
                                         Click="OpenTuner_Click" ToolTip="打开多调弦实时麦克风调音器">

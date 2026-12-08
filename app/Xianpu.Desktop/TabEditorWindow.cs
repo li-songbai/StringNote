@@ -785,8 +785,8 @@ internal static class TabEditorWindow
 
             playTabBtn.Content = loopStartBar >= 0 ? "■ 停止循环" : "■ 停止试听";
             playLastTimelineIdx = -1;
-            playClock = System.Diagnostics.Stopwatch.StartNew();
             tabAudio.PlayPreRenderedWav(renderedPlayback.WavBytes);
+            playClock = System.Diagnostics.Stopwatch.StartNew();
             playTimer.Interval = TimeSpan.FromMilliseconds(16);
             UpdateRenderedPlayhead();
             playTimer.Start();
@@ -800,9 +800,10 @@ internal static class TabEditorWindow
                 return;
             }
 
-            var elapsedMs = playClock.ElapsedMilliseconds;
+            var wallElapsedMs = playClock.Elapsed.TotalMilliseconds;
+            var elapsedMs = tabAudio.TryGetPlaybackPositionMs(out var audioMs) ? audioMs : wallElapsedMs;
             var timeline = renderedPlayback.PlayheadTimeline;
-            if (elapsedMs >= renderedPlayback.TotalDurationMs)
+            if (elapsedMs >= renderedPlayback.TotalDurationMs || wallElapsedMs >= renderedPlayback.TotalDurationMs + 1000)
             {
                 if (loopStartBar >= 0 && playSteps.Count > 0)
                 {
@@ -810,28 +811,28 @@ internal static class TabEditorWindow
                     StartRenderedAudioPlayback(playRenderToken);
                     return;
                 }
-                if (elapsedMs >= renderedPlayback.TotalDurationMs + 180)
+                if (elapsedMs >= renderedPlayback.TotalDurationMs + 180 || wallElapsedMs >= renderedPlayback.TotalDurationMs + 1200)
                 {
                     StopTabPreview();
                     return;
                 }
             }
 
-            var idx = Math.Max(0, playLastTimelineIdx);
-            while (idx + 1 < timeline.Count && timeline[idx + 1].OffsetMs <= elapsedMs)
-                idx++;
-
-            if (idx != playLastTimelineIdx && idx < timeline.Count)
+            var prevIdx = playLastTimelineIdx;
+            var ph = TabPainter.EvaluatePlayheadAt(timeline, elapsedMs, ref playLastTimelineIdx);
+            if (ph is not null)
             {
-                playLastTimelineIdx = idx;
-                var cur = timeline[idx];
-                canvas.SetPlaybackHighlight((cur.BarIndex, cur.Column));
+                var stepChanged = playLastTimelineIdx != prevIdx;
+                canvas.SetPlaybackHighlight((ph.ActiveBarIndex, ph.ActiveColumn), ph.StepProgress, ph.NextSameBarColumn);
 
-                // Auto-scroll active row into view when section spans multiple rows
-                var activeRow = cur.BarIndex / 2;
-                var rowTopY = 16 + activeRow * (58 + 100 + 48);
-                if (rowTopY < canvasScroller.VerticalOffset || rowTopY + 150 > canvasScroller.VerticalOffset + canvasScroller.ViewportHeight)
-                    canvasScroller.ScrollToVerticalOffset(Math.Max(0, rowTopY - 24));
+                if (stepChanged)
+                {
+                    // Auto-scroll active row into view when section spans multiple rows
+                    var activeRow = ph.ActiveBarIndex / 2;
+                    var rowTopY = 16 + activeRow * (58 + 100 + 48);
+                    if (rowTopY < canvasScroller.VerticalOffset || rowTopY + 150 > canvasScroller.VerticalOffset + canvasScroller.ViewportHeight)
+                        canvasScroller.ScrollToVerticalOffset(Math.Max(0, rowTopY - 24));
+                }
             }
         }
 
@@ -1268,6 +1269,7 @@ internal static class TabEditorWindow
             {
                 activeTone = tk;
                 tabAudio.Tone = tk;
+                Services.SoundFontGuitarEngine.PrewarmToneAsync(tk);
             }
             canvas.Focus();
         };
@@ -2172,6 +2174,8 @@ internal static class TabEditorWindow
         private (int Bar, int Column, int StringIndex) _cursor = (0, 0, 0);
         private (int Bar, int Column, int StringIndex)? _hover;
         private (int Bar, int Column)? _playbackHighlight;
+        private double _playbackStepProgress = -1.0;
+        private int _playbackNextSameBarCol = -1;
         private int _loopStartBar = -1;
         private int _loopEndBar = -1;
         private DateTime _lastDigitTime = DateTime.MinValue;
@@ -2205,10 +2209,15 @@ internal static class TabEditorWindow
         private static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
         private static Pen FreezePen(Pen p) { p.Freeze(); return p; }
 
-        public void SetPlaybackHighlight((int Bar, int Column)? highlight)
+        public void SetPlaybackHighlight((int Bar, int Column)? highlight, double stepProgress = -1.0, int nextSameBarCol = -1)
         {
-            if (_playbackHighlight == highlight) return;
+            if (_playbackHighlight == highlight &&
+                Math.Abs(_playbackStepProgress - stepProgress) < 0.002 &&
+                _playbackNextSameBarCol == nextSameBarCol)
+                return;
             _playbackHighlight = highlight;
+            _playbackStepProgress = stepProgress;
+            _playbackNextSameBarCol = nextSameBarCol;
             InvalidateVisual();
         }
 
@@ -2725,6 +2734,32 @@ internal static class TabEditorWindow
 
                     if (!bar.RepeatEnd)
                         dc.DrawLine(BarPen, new Point(barRight, staffTop), new Point(barRight, staffBottom));
+
+                    // Crisp sweeping vertical rhythm cursor needle on top of notes & stems
+                    if (_playbackHighlight is { } phNeedle && phNeedle.Bar == bIdx && phNeedle.Column >= 0 && phNeedle.Column < colCount)
+                    {
+                        var isAccentedCol = bar.ColumnMetas.Any(m => m.Column == phNeedle.Column && m.Accent);
+                        var startX = barLeft + (phNeedle.Column + 0.5) * colWidth;
+                        double cursorX;
+                        if (_playbackStepProgress >= 0.0)
+                        {
+                            var endX = _playbackNextSameBarCol > phNeedle.Column && _playbackNextSameBarCol < colCount
+                                ? barLeft + (_playbackNextSameBarCol + 0.5) * colWidth
+                                : Math.Max(startX, barRight - 2.0);
+                            cursorX = startX + (endX - startX) * Math.Clamp(_playbackStepProgress, 0.0, 1.0);
+                        }
+                        else
+                        {
+                            cursorX = startX;
+                        }
+                        TabPainter.DrawPlayheadCursorNeedle(
+                            dc,
+                            cursorX,
+                            staffTop - 12.0,
+                            staffBottom + (_section.ShowRhythmStems ? 28.0 : 10.0),
+                            isAccentedCol,
+                            scale: 1.25);
+                    }
                 }
             }
         }

@@ -43,6 +43,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private TabRenderedPlayback? _tabPreviewRendered;
     private System.Diagnostics.Stopwatch? _tabPreviewClock;
     private int _tabPreviewLastTimelineIdx = -1;
+    private int _tabPreviewBpm = 92;
+    private int _tabPreviewBeatsPerBar = 4;
+    private int _tabPreviewBeatDen = 4;
+    private int _tabPreviewLastMetronomeBeat = -1;
     private int _tabPreviewRenderToken;
     private TabSection? _playingTabSection;
     private string? _lastHandledShareToken;
@@ -89,7 +93,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _vm.BpmChangedWhileEditing += bpm =>
         {
             if (_metronome.IsRunning)
+            {
                 _metronome.Bpm = bpm;
+                _vm.Practice.SetMetronomeRunning(bpm);
+                UpdatePracticeDockMetronomeVisual(active: true, beat: 0, beatsPerBar: _metronome.BeatsPerBar, bpm: bpm);
+            }
         };
         _vm.WorkspaceModeChanged += ApplyWorkspaceMode;
         TheoryStudio.AttachHost(

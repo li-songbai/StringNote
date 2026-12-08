@@ -83,17 +83,49 @@ internal static class LyricLineEditHelper
         foreach (var chord in line.Chords)
         {
             if (chord.Position < splitPos)
-            {
-                chord.Position = Math.Clamp(chord.Position, 0, leftText.Length);
                 stayChords.Add(chord);
-            }
             else
-            {
-                chord.Position = Math.Clamp(chord.Position - splitPos - rightTrimmedLeading, 0, rightText.Length);
                 movedChords.Add(chord);
+        }
+
+        // Preserve trailing spaces on left if multiple trailing chords sit past trimmed text
+        var trailingStayCount = stayChords.Count(c => c.Position >= leftText.Length);
+        if (trailingStayCount >= 2)
+        {
+            var maxStayPos = stayChords.Max(c => c.Position);
+            var keepLeftLen = Math.Min(rawLeft.Length, Math.Max(leftText.Length, maxStayPos + 1));
+            leftText = rawLeft[..keepLeftLen];
+        }
+
+        // Preserve leading spaces on right if a chord sits on a leading space and would collide at index 0
+        var leadingMoved = movedChords.Where(c => c.Position - splitPos < rightTrimmedLeading).ToList();
+        if (leadingMoved.Count > 0)
+        {
+            var hasCharZeroChord = movedChords.Any(c => c.Position - splitPos == rightTrimmedLeading);
+            if (leadingMoved.Count >= 2 || hasCharZeroChord)
+            {
+                var minMovedRel = leadingMoved.Min(c => c.Position - splitPos);
+                rightTrimmedLeading = Math.Clamp(minMovedRel, 0, rawRight.Length);
+                rightText = rawRight[rightTrimmedLeading..];
             }
         }
 
+        foreach (var chord in stayChords)
+            chord.Position = Math.Clamp(chord.Position, 0, leftText.Length);
+
+        foreach (var chord in movedChords)
+            chord.Position = Math.Clamp(chord.Position - splitPos - rightTrimmedLeading, 0, rightText.Length);
+
+        stayChords.Sort((a, b) =>
+        {
+            var cmp = a.Position.CompareTo(b.Position);
+            return cmp != 0 ? cmp : (a.BeforeChar == b.BeforeChar ? 0 : (a.BeforeChar ? -1 : 1));
+        });
+        movedChords.Sort((a, b) =>
+        {
+            var cmp = a.Position.CompareTo(b.Position);
+            return cmp != 0 ? cmp : (a.BeforeChar == b.BeforeChar ? 0 : (a.BeforeChar ? -1 : 1));
+        });
         DeduplicateAnchors(stayChords);
         DeduplicateAnchors(movedChords);
 
@@ -173,34 +205,69 @@ internal static class LyricLineEditHelper
         var rightText = rawRight.TrimStart();
         var rightTrimmedLeading = rawRight.Length - rightText.Length;
 
-        var hasFirstTrailingChord = first.Chords.Any(c => c.Position >= leftText.Length);
-        var hasSecondLeadingBeforeChord = second.Chords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0 && c.BeforeChar);
-        var hasSecondLeadingChord = second.Chords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0);
+        var sortedFirstChords = first.Chords
+            .OrderBy(c => c.Position)
+            .ThenBy(c => c.BeforeChar ? 0 : 1)
+            .ToList();
+        var sortedSecondChords = second.Chords
+            .OrderBy(c => c.Position)
+            .ThenBy(c => c.BeforeChar ? 0 : 1)
+            .ToList();
+
+        var firstBodyChords = new List<ChordPlacement>();
+        var firstTrailingChords = new List<ChordPlacement>();
+        foreach (var chord in sortedFirstChords)
+        {
+            if (chord.Position >= leftText.Length)
+                firstTrailingChords.Add(chord);
+            else
+                firstBodyChords.Add(chord);
+        }
+
+        var secondLeadingSpaceChords = new List<ChordPlacement>();
+        var secondBodyChords = new List<ChordPlacement>();
+        if (rightText.Length > 0)
+        {
+            foreach (var chord in sortedSecondChords)
+            {
+                if (chord.Position < rightTrimmedLeading)
+                    secondLeadingSpaceChords.Add(chord);
+                else
+                    secondBodyChords.Add(chord);
+            }
+        }
+
+        // All chords anchored in the seam zone (first's trailing chords + second's leading-space or chord-only chords)
+        var seamChords = new List<ChordPlacement>(firstTrailingChords.Count + secondLeadingSpaceChords.Count + (rightText.Length == 0 ? sortedSecondChords.Count : 0));
+        seamChords.AddRange(firstTrailingChords);
+        if (rightText.Length > 0)
+            seamChords.AddRange(secondLeadingSpaceChords);
+        else
+            seamChords.AddRange(sortedSecondChords);
+
+        var hasSecondLeadingBeforeChord = secondBodyChords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0 && c.BeforeChar);
+        var hasSecondLeadingChord = secondBodyChords.Any(c => Math.Max(0, c.Position - rightTrimmedLeading) == 0);
 
         string sep;
-        if (leftText.Length == 0 && rightText.Length == 0)
+        if (rightText.Length == 0)
         {
-            sep = first.Chords.Count > 0 && second.Chords.Count > 0 ? "   " : "";
+            // Merging into a trailing chord-only tail: allocate distinct spaced slots whenever >= 2 seam chords exist
+            sep = seamChords.Count >= 2 ? new string(' ', (seamChords.Count - 1) * 2 + 1) : "";
+        }
+        else if (seamChords.Count > 0)
+        {
+            // Give every seam chord its own spaced slot (stride 2) + 1 extra breathing space when second phrase starts with a chord
+            var extraBreathing = hasSecondLeadingBeforeChord || hasSecondLeadingChord ? 1 : 0;
+            sep = new string(' ', seamChords.Count * 2 + extraBreathing);
         }
         else if (leftText.Length == 0)
         {
-            sep = first.Chords.Count > 0
-                ? (hasSecondLeadingBeforeChord ? "   " : "  ")
-                : "";
-        }
-        else if (rightText.Length == 0)
-        {
-            sep = second.Chords.Count > 0 && hasFirstTrailingChord ? "  " : "";
+            sep = "";
         }
         else
         {
             var endsWithPausePunct = EndsWithFullwidthPausePunct(leftText);
-            if (hasFirstTrailingChord)
-            {
-                // Keep first line's trailing chord on space 0, with 1-2 spaces of air before second phrase
-                sep = hasSecondLeadingBeforeChord || hasSecondLeadingChord ? "   " : "  ";
-            }
-            else if (hasSecondLeadingBeforeChord)
+            if (hasSecondLeadingBeforeChord)
             {
                 // Leave >=17px visual breathing gap for the 13px BeforeChar pickup bracket before char 0 of second phrase
                 sep = endsWithPausePunct ? "  " : "   ";
@@ -214,23 +281,33 @@ internal static class LyricLineEditHelper
         var mergedText = leftText + sep + rightText;
         var secondOffset = leftText.Length + sep.Length;
 
-        var mergedChords = new List<ChordPlacement>(first.Chords.Count + second.Chords.Count);
-        foreach (var chord in first.Chords)
+        var mergedChords = new List<ChordPlacement>(sortedFirstChords.Count + sortedSecondChords.Count);
+        foreach (var chord in firstBodyChords)
         {
-            if (chord.Position >= leftText.Length)
-            {
-                // Anchor trailing chord of the first line cleanly at the seam right after leftText
-                chord.Position = Math.Clamp(leftText.Length, 0, mergedText.Length);
-                chord.BeforeChar = false;
-            }
-            else
-            {
-                chord.Position = Math.Clamp(chord.Position, 0, leftText.Length);
-            }
+            chord.Position = Math.Clamp(chord.Position, 0, leftText.Length);
             mergedChords.Add(chord);
         }
 
-        foreach (var chord in second.Chords)
+        if (rightText.Length == 0 && seamChords.Count == 1)
+        {
+            var single = seamChords[0];
+            single.Position = Math.Clamp(leftText.Length, 0, mergedText.Length);
+            if (firstTrailingChords.Count == 0)
+                single.BeforeChar = false;
+            mergedChords.Add(single);
+        }
+        else
+        {
+            for (var i = 0; i < seamChords.Count; i++)
+            {
+                var chord = seamChords[i];
+                chord.Position = Math.Clamp(leftText.Length + i * 2, 0, mergedText.Length);
+                chord.BeforeChar = false;
+                mergedChords.Add(chord);
+            }
+        }
+
+        foreach (var chord in secondBodyChords)
         {
             var relPos = Math.Clamp(chord.Position - rightTrimmedLeading, 0, rightText.Length);
             chord.Position = Math.Clamp(secondOffset + relPos, 0, mergedText.Length);

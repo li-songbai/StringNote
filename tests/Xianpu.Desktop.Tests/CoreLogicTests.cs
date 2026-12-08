@@ -3684,4 +3684,252 @@ public sealed class CoreLogicTests
         if (threadEx is not null)
             throw new Exception("STA QR Share Card test failed", threadEx);
     }
+
+    [Fact]
+    public void LyricLineEditHelper_MergeAdjacentLines_PreservesMultipleTrailingAndLeadingChordsWithoutSwallowing()
+    {
+        // Exact real-world scenario: first line has TWO trailing chords at line end (Em7 BeforeChar + G5/D trailing)
+        var song = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "整理一遍又一遍又一遍",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, BeforeChar = true, Name = "D/C", ShapeId = "D/C" },
+                        new ChordPlacement { Position = 4, BeforeChar = true, Name = "Bm7", ShapeId = "Bm7" },
+                        new ChordPlacement { Position = 10, BeforeChar = true, Name = "Em7", ShapeId = "Em7" },
+                        new ChordPlacement { Position = 10, BeforeChar = false, Name = "G5/D", ShapeId = "G5/D" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "爱情是你的抗体我的病原",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 3, BeforeChar = false, Name = "Csus2", ShapeId = "Csus2" },
+                        new ChordPlacement { Position = 7, BeforeChar = false, Name = "Bm7", ShapeId = "Bm7" }
+                    ]
+                }
+            ]
+        };
+
+        var mergedIdx = LyricLineEditHelper.MergeAdjacentLines(song, 0);
+        Assert.Equal(0, mergedIdx);
+        Assert.Single(song.Lines);
+
+        var merged = song.Lines[0];
+        Assert.Equal(["D/C", "Bm7", "Em7", "G5/D", "Csus2", "Bm7"], merged.Chords.Select(c => c.Name).ToArray());
+
+        var aiIdx = merged.Text.IndexOf('爱');
+        Assert.True(aiIdx >= 14, $"Expected generous seam space before '爱', got '{merged.Text}'");
+        Assert.Equal(10, merged.Chords[2].Position); // Em7
+        Assert.Equal(12, merged.Chords[3].Position); // G5/D
+        Assert.Equal('你', merged.Text[merged.Chords[4].Position]);
+        Assert.Equal('我', merged.Text[merged.Chords[5].Position]);
+
+        // Round-trip split right before '爱' must also keep all 4 chords on line 0 without swallowing G5/D
+        LyricLineEditHelper.SplitLineAt(song, 0, merged.Text, aiIdx);
+        Assert.Equal(2, song.Lines.Count);
+        Assert.Equal(["D/C", "Bm7", "Em7", "G5/D"], song.Lines[0].Chords.Select(c => c.Name).ToArray());
+        Assert.Equal(["Csus2", "Bm7"], song.Lines[1].Chords.Select(c => c.Name).ToArray());
+        Assert.Equal('你', song.Lines[1].Text[song.Lines[1].Chords[0].Position]);
+        Assert.Equal('我', song.Lines[1].Text[song.Lines[1].Chords[1].Position]);
+
+        // Additional edge case: first has 2 trailing chords + second has leading-space chord + chord on char 0
+        var songSeamDense = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "晚风吹过  ",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 4, Name = "F", ShapeId = "F" },
+                        new ChordPlacement { Position = 5, Name = "G", ShapeId = "G" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "  夜色",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 0, Name = "Am", ShapeId = "Am" },
+                        new ChordPlacement { Position = 2, Name = "Em", ShapeId = "Em" }
+                    ]
+                }
+            ]
+        };
+
+        LyricLineEditHelper.MergeAdjacentLines(songSeamDense, 0);
+        Assert.Equal(["F", "G", "Am", "Em"], songSeamDense.Lines[0].Chords.Select(c => c.Name).ToArray());
+        Assert.Equal(4, songSeamDense.Lines[0].Chords.Select(c => (c.Position, c.BeforeChar)).Distinct().Count());
+        Assert.Equal('夜', songSeamDense.Lines[0].Text[songSeamDense.Lines[0].Chords[3].Position]);
+
+        // Merging a lyric line with trailing chords into a chord-only empty line preserves all chords
+        var songEmptyTail = new SongModel
+        {
+            Lines =
+            [
+                new LyricLine
+                {
+                    Text = "尾奏",
+                    Chords =
+                    [
+                        new ChordPlacement { Position = 2, BeforeChar = true, Name = "C", ShapeId = "C" },
+                        new ChordPlacement { Position = 2, BeforeChar = false, Name = "G", ShapeId = "G" }
+                    ]
+                },
+                new LyricLine
+                {
+                    Text = "",
+                    Chords = [new ChordPlacement { Position = 0, Name = "Am", ShapeId = "Am" }]
+                }
+            ]
+        };
+        LyricLineEditHelper.MergeAdjacentLines(songEmptyTail, 0);
+        Assert.Equal(["C", "G", "Am"], songEmptyTail.Lines[0].Chords.Select(c => c.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task WinWaveOutPlayer_ExtractsStereoAndUpmixesMonoWav_AndHandlesConcurrentToneSwitches()
+    {
+        // 1. Mono count-in click WAV upmixes cleanly to stereo PCM-16 (L == R) with non-zero audio
+        var clickWav = GuitarAudioService.SynthesizeDrillStepWav(
+            midiNote: null,
+            isNoteAccent: false,
+            playClick: true,
+            isDownbeatClick: true,
+            durationMs: 140,
+            masterVolume: 0.78);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(clickWav, out var clickStereo));
+        Assert.True(clickStereo.Length > 0 && clickStereo.Length % 4 == 0);
+        var clickPeak = 0;
+        for (var i = 0; i < clickStereo.Length; i += 4)
+        {
+            var l = BitConverter.ToInt16(clickStereo, i);
+            var r = BitConverter.ToInt16(clickStereo, i + 2);
+            Assert.Equal(l, r);
+            clickPeak = Math.Max(clickPeak, Math.Abs((int)l));
+        }
+        Assert.True(clickPeak > 1000, $"Expected audible click peak, got {clickPeak}");
+
+        // 2. Concurrent synthesis across all 4 tones (simulating mid-playback tone switching) yields non-silent stereo PCM
+        var tones = new[]
+        {
+            GuitarToneKind.Acoustic,
+            GuitarToneKind.ClassicalNylon,
+            GuitarToneKind.ElectricClean,
+            GuitarToneKind.ElectricOverdrive
+        };
+
+        var tasks = tones.Select((tone, idx) => Task.Run(() =>
+        {
+            var wav = GuitarAudioService.SynthesizeDrillStepWav(
+                midiNote: 60 + idx * 2,
+                isNoteAccent: idx % 2 == 0,
+                playClick: true,
+                isDownbeatClick: idx == 0,
+                durationMs: 320,
+                masterVolume: 0.78,
+                tone: tone);
+            Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(wav, out var pcm));
+            var peak = 0;
+            for (var i = 0; i < pcm.Length; i += 2)
+                peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(pcm, i)));
+            Assert.True(peak > 1500, $"Tone {tone} produced near-silent PCM peak={peak}");
+        })).ToArray();
+
+        await Task.WhenAll(tasks);
+    }
+
+    [Fact]
+    public void GuitarAudioService_SlowBpmLongTabSection_Exceeding49Seconds_RendersWithoutIntOverflow()
+    {
+        // 9 bars of 4/4 at BPM 30 = 72 seconds (> int.MaxValue / 44100 ≈ 48.7s, which previously overflowed int32!)
+        var bars = new List<TabBar>();
+        for (var b = 0; b < 9; b++)
+        {
+            var bar = new TabBar { ColumnCount = 8 };
+            if (b == 0)
+            {
+                // Dotted half rest (6 seconds at BPM 30) + 2 eighth pickup notes
+                bar.ColumnMetas.Add(new TabColumnMeta { Column = 0, Duration = TabDuration.Half, Dotted = true, IsRest = true });
+                bar.Notes.Add(new TabNote { Column = 6, StringIndex = 3, Fret = "13" });
+                bar.Notes.Add(new TabNote { Column = 7, StringIndex = 2, Fret = "11" });
+            }
+            else
+            {
+                bar.Notes.Add(new TabNote { Column = 0, StringIndex = 2, Fret = "11" });
+                bar.Notes.Add(new TabNote { Column = 4, StringIndex = 1, Fret = "12" });
+            }
+            bars.Add(bar);
+        }
+
+        var section = new TabSection
+        {
+            Title = "Slow Practice Solo",
+            TimeSignature = "4/4",
+            ColumnsPerBar = 8,
+            Bars = bars
+        };
+
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+        var rendered = GuitarAudioService.SynthesizeTabSectionPlayback(section, steps, bpm: 30, masterVolume: 0.78, tone: GuitarToneKind.ElectricClean);
+
+        Assert.True(rendered.TotalDurationMs >= 70_000, $"Expected >= 70s at BPM 30, got {rendered.TotalDurationMs}ms");
+        Assert.True(rendered.WavBytes.Length > 10_000_000, $"Expected > 10MB stereo WAV, got {rendered.WavBytes.Length} bytes");
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(rendered.WavBytes, out var pcm));
+
+        // Verify audio in bar 8 (past the old 48.7s overflow cliff!) is genuinely audible
+        var bar8OffsetSamples = (int)(44100L * 64); // ~64s
+        var bar8ByteStart = Math.Min(pcm.Length - 4000, bar8OffsetSamples * 4);
+        var latePeak = 0;
+        for (var i = bar8ByteStart; i < Math.Min(pcm.Length, bar8ByteStart + 44100 * 4); i += 2)
+            latePeak = Math.Max(latePeak, Math.Abs((int)BitConverter.ToInt16(pcm, i)));
+        Assert.True(latePeak > 1000, $"Expected audible note near bar 9 (~64s), got peak={latePeak}");
+
+        // Verify EvaluatePlayheadAt coalesces note + trailing-rest steps at the same (Bar, Col) without snapping backwards
+        var syntheticTimeline = new List<TabScheduledPlayhead>
+        {
+            new(0, 4, 1000, 1000), // note at col 4 (1000..2000ms)
+            new(0, 4, 2000, 1000), // trailing rest at col 4 (2000..3000ms)
+            new(0, 8, 3000, 1000)  // next note at col 8 (3000..4000ms)
+        };
+        var cursorIdx = -1;
+        var phAt1500 = TabPainter.EvaluatePlayheadAt(syntheticTimeline, 1500, ref cursorIdx)!;
+        var phAt2500 = TabPainter.EvaluatePlayheadAt(syntheticTimeline, 2500, ref cursorIdx)!;
+        Assert.Equal(4, phAt1500.ActiveColumn);
+        Assert.Equal(8, phAt1500.NextSameBarColumn); // Must target col 8, NOT -1 (barRight)!
+        Assert.InRange(phAt1500.StepProgress, 0.24, 0.26);
+        Assert.Equal(4, phAt2500.ActiveColumn);
+        Assert.Equal(8, phAt2500.NextSameBarColumn);
+        Assert.InRange(phAt2500.StepProgress, 0.74, 0.76);
+    }
+
+    [Fact]
+    public void MetronomeService_BuildsFullTailClicksAndContinuousBarLoopWavWithAudibleBeats()
+    {
+        var singleClick = MetronomeService.BuildWoodblockWav(1320.0, totalDurationMs: 180, amplitude: 0.92);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(singleClick, out var singlePcm));
+        Assert.True(singlePcm.Length >= 44100 * 4 * 170 / 1000, "Single metronome click should include >=170ms tail");
+
+        var loopWav = MetronomeService.BuildBarLoopWav(bpm: 45, beatsPerBar: 4);
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(loopWav, out var loopPcm));
+        // 4 beats at 45 BPM = 5.333s -> ~940,800 bytes of 44.1kHz stereo 16-bit PCM
+        var samplesPerBeat = (int)Math.Round(44100 * (60.0 / 45.0));
+        Assert.Equal(samplesPerBeat * 4 * 4, loopPcm.Length);
+
+        for (var beat = 0; beat < 4; beat++)
+        {
+            var byteStart = beat * samplesPerBeat * 4;
+            var peak = 0;
+            for (var i = byteStart; i < byteStart + 44100 / 20 * 4; i += 2)
+                peak = Math.Max(peak, Math.Abs((int)BitConverter.ToInt16(loopPcm, i)));
+            Assert.True(peak > 12000, $"Expected punchy woodblock peak on beat {beat + 1}, got {peak}");
+        }
+    }
 }
