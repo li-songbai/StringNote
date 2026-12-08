@@ -2,12 +2,6 @@ name: Capture Manual Screenshots
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - docs/user-guide-and-screenshots
-    paths:
-      - 'tests/Xianpu.Desktop.Tests/DocScreenshotGenerator.cs'
-      - '.github/workflows/capture-docs-screenshots.yml'
 
 jobs:
   capture-windows:
