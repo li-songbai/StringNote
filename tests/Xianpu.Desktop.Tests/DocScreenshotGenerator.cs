@@ -58,8 +58,8 @@ public sealed class DocScreenshotGenerator
                 var vm = GetPrivateField<MainViewModel>(mainWin, "_vm");
                 var theoryStudio = GetPrivateField<TheoryStudioView>(mainWin, "TheoryStudio");
                 var activeStore = GetPrivateField<LibraryStore>(mainWin, "_store");
-                var activeLib = GetPrivateField<LibraryData>(mainWin, "_library");
-                var selectedSong = GetPrivateField<SongModel>(mainWin, "_selectedSong") ?? vocalSong;
+                var activeLib = vm.Library;
+                var selectedSong = vm.SelectedSong ?? vocalSong;
 
                 // ── 01. 写谱编曲主界面（曲库 + 首现指法图 + 谱首和弦总览 + 前奏六线谱）──
                 vm.EnterEditModeCommand.Execute(null);
