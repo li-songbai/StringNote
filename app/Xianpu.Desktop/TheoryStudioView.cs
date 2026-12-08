@@ -649,7 +649,8 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         syncSongBtn.Click += (_, _) => SyncWithCurrentSong(silent: false);
 
         var isCompactScreen = SystemParameters.WorkArea.Height <= 760;
-        _fretboard.Height = isCompactScreen ? 176 : 196;
+        _fretboard.Height = isCompactScreen ? 182 : 202;
+        _fretboard.Margin = new Thickness(0, 0, 0, 2);
 
         var compactBtn = CreateGhostActionButton("", toolTip: "收紧或展开指板高度，留出更多下方学习与练功房空间");
         compactBtn.Content = AppIcons.IconLabel(isCompactScreen ? AppIcons.ChevronDown : AppIcons.ChevronUp, isCompactScreen ? "展开" : "精简", iconSize: 12, gap: 4);
@@ -658,7 +659,7 @@ public sealed class TheoryStudioView : UserControl, IDisposable
         compactBtn.Click += (_, _) =>
         {
             isCompactBoard = !isCompactBoard;
-            _fretboard.Height = isCompactBoard ? 172 : 216;
+            _fretboard.Height = isCompactBoard ? 178 : 220;
             compactBtn.Content = AppIcons.IconLabel(isCompactBoard ? AppIcons.ChevronDown : AppIcons.ChevronUp, isCompactBoard ? "展开" : "精简", iconSize: 12, gap: 4);
         };
 

@@ -1353,6 +1353,22 @@ public sealed class FretboardCanvas : FrameworkElement
                 var px = Math.Clamp(labelAnchor.X - pw / 2.0, _boardLeft, _fretX[TotalFrets] - pw);
                 var py = Math.Clamp(labelAnchor.Y - ph / 2.0, _boardTop - 20.0, _boardTop + _boardHeight - ph + 4.0);
                 var rect = new Rect(px, py, pw, ph);
+
+                // Avoid colliding with either endpoint note dot (e.g., short adjacent-string arrows like 3→2弦, 2→1弦)
+                static bool OverlapsDot(Rect r, double nx, double ny) =>
+                    r.IntersectsWith(new Rect(nx - 12.5, ny - 12.5, 25.0, 25.0));
+
+                if (!sameString && (OverlapsDot(rect, x1, y1) || OverlapsDot(rect, x2, y2)))
+                {
+                    var rightX = Math.Max(x1, x2) + 15.0;
+                    var midY = (y1 + y2) / 2.0;
+                    var nudgedX = rightX + pw <= _fretX[TotalFrets]
+                        ? rightX
+                        : Math.Max(_boardLeft, Math.Min(x1, x2) - pw - 15.0);
+                    var nudgedY = Math.Clamp(midY - ph / 2.0, _boardTop + 1.0, _boardTop + _boardHeight - ph - 1.0);
+                    rect = new Rect(nudgedX, nudgedY, pw, ph);
+                }
+
                 dc.DrawRoundedRectangle(SoftShadowBrush, null, new Rect(rect.X + 0.8, rect.Y + 1.4, rect.Width, rect.Height), 8, 8);
                 dc.DrawRoundedRectangle(strokeBrush, null, rect, 8, 8);
                 dc.DrawText(ft, new Point(rect.Left + 5, rect.Top + (ph - ft.Height) / 2.0));

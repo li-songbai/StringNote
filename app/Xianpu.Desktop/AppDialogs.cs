@@ -53,17 +53,18 @@ internal static class AppDialogs
         Wpf.Ui.Controls.SymbolRegular? badgeIcon = null)
     {
         var workArea = SystemParameters.WorkArea;
-        var clampedWidth = Math.Min(width + 28, Math.Max(340, workArea.Width - 24));
-        var window = new Window
+        var clampedWidth = Math.Min(width, Math.Max(340, workArea.Width - 24));
+        var window = new Wpf.Ui.Controls.FluentWindow
         {
             Title = title,
             Width = clampedWidth,
             MaxWidth = Math.Max(340, workArea.Width - 16),
             MaxHeight = Math.Max(260, workArea.Height - 16),
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-            ResizeMode = resizable ? ResizeMode.CanResizeWithGrip : ResizeMode.NoResize,
+            ExtendsContentIntoTitleBar = true,
+            WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.None,
+            WindowCornerPreference = Wpf.Ui.Controls.WindowCornerPreference.Round,
+            Background = CardBackgroundBrush,
+            ResizeMode = resizable ? ResizeMode.CanResize : ResizeMode.NoResize,
             ShowInTaskbar = false,
             FontFamily = owner?.FontFamily ?? new FontFamily("Microsoft YaHei UI"),
             Foreground = TitleBrush
@@ -81,7 +82,7 @@ internal static class AppDialogs
 
         if (height.HasValue)
         {
-            var clampedHeight = Math.Min(height.Value + 28, Math.Max(260, workArea.Height - 24));
+            var clampedHeight = Math.Min(height.Value, Math.Max(260, workArea.Height - 24));
             window.Height = clampedHeight;
             if (resizable)
             {
@@ -94,21 +95,11 @@ internal static class AppDialogs
             window.SizeToContent = SizeToContent.Height;
         }
 
-        var outerContainer = new Grid { Margin = new Thickness(14) };
-
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
             Background = CardBackgroundBrush,
             BorderBrush = CardBorderBrush,
-            BorderThickness = new Thickness(1),
-            Effect = new DropShadowEffect
-            {
-                BlurRadius = 22,
-                ShadowDepth = 4,
-                Opacity = 0.16,
-                Color = Color.FromRgb(15, 23, 42)
-            }
+            BorderThickness = new Thickness(1)
         };
 
         var cardLayout = new Grid();
@@ -116,10 +107,10 @@ internal static class AppDialogs
         cardLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cardLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Draggable header
+        // Draggable native-chrome header (symmetrical 18px horizontal alignment with body & footer)
         var headerGrid = new Grid
         {
-            Margin = new Thickness(18, 14, 14, 12),
+            Margin = new Thickness(18, 14, 18, 12),
             Background = Brushes.Transparent,
             Cursor = Cursors.Arrow
         };
@@ -129,23 +120,34 @@ internal static class AppDialogs
 
         headerGrid.MouseLeftButtonDown += (_, e) =>
         {
-            if (e.LeftButton == MouseButtonState.Pressed)
-                window.DragMove();
+            if (e.LeftButton == MouseButtonState.Pressed && e.ClickCount == 1)
+            {
+                try { window.DragMove(); } catch { }
+            }
         };
 
         var resolvedBadgeColor = badgeColor ?? AccentColor;
+        var isDangerBadge = resolvedBadgeColor == DangerColor || resolvedBadgeColor == ErrorBadgeColor;
+        var badgeBgBrush = isDangerBadge
+            ? Freeze(new SolidColorBrush(Color.FromRgb(254, 242, 242))) // #FEF2F2
+            : AccentLightBrush;                                         // #EEF6F1
+        var badgeBorderBrush = isDangerBadge
+            ? Freeze(new SolidColorBrush(Color.FromRgb(254, 202, 202))) // #FECACA
+            : Freeze(new SolidColorBrush(Color.FromRgb(197, 224, 207))); // #C5E0CF
+        var badgeFgBrush = isDangerBadge ? DangerBrush : AccentBrush;
+
         UIElement badgeChild = badgeIcon.HasValue
             ? new Wpf.Ui.Controls.SymbolIcon(badgeIcon.Value)
             {
-                FontSize = 14,
-                Foreground = Brushes.White,
+                FontSize = 14.5,
+                Foreground = badgeFgBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
             : new TextBlock
             {
                 Text = badgeText,
-                Foreground = Brushes.White,
+                Foreground = badgeFgBrush,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -154,10 +156,12 @@ internal static class AppDialogs
 
         var badge = new Border
         {
-            Width = 26,
-            Height = 26,
+            Width = 28,
+            Height = 28,
             CornerRadius = new CornerRadius(7),
-            Background = Freeze(new SolidColorBrush(resolvedBadgeColor)),
+            Background = badgeBgBrush,
+            BorderBrush = badgeBorderBrush,
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0),
             Child = badgeChild
@@ -191,6 +195,7 @@ internal static class AppDialogs
         headerGrid.Children.Add(titleStack);
 
         var closeBtn = CreateCloseButton(window);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
         Grid.SetColumn(closeBtn, 2);
         headerGrid.Children.Add(closeBtn);
 
@@ -213,8 +218,7 @@ internal static class AppDialogs
         cardLayout.Children.Add(bodyHost);
 
         card.Child = cardLayout;
-        outerContainer.Children.Add(card);
-        window.Content = outerContainer;
+        window.Content = card;
 
         return window;
     }
