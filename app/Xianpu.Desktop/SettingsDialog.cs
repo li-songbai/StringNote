@@ -499,9 +499,18 @@ internal static class SettingsDialog
                 resetDirBtn.IsEnabled = false;
             }
 
-            var dbSizeKb = File.Exists(store.LibraryPath) ? Math.Max(1, (int)Math.Round(new FileInfo(store.LibraryPath).Length / 1024.0)) : 0;
+            long dbTotalBytes = 0;
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                var p = store.LibraryPath + suffix;
+                if (File.Exists(p))
+                    dbTotalBytes += new FileInfo(p).Length;
+            }
             var songCount = getCurrentLibrary().Songs.Count;
-            dbKpiValue.Text = $"stringnote.db · {songCount} 首曲谱 · {dbSizeKb} KB";
+            var dbSizeLabel = dbTotalBytes > 0
+                ? $"{Math.Max(1, (int)Math.Round(dbTotalBytes / 1024.0))} KB"
+                : (songCount > 0 ? "内存中" : "尚未落盘");
+            dbKpiValue.Text = $"stringnote.db · {songCount} 首曲谱 · {dbSizeLabel}";
 
             var media = store.MediaAssets.GetStorageSummary();
             var mediaMb = media.TotalBytes / (1024.0 * 1024.0);

@@ -154,7 +154,9 @@ internal static class HarmonyAssistantDialog
 
                 var applyBtn = isCurrent
                     ? AppDialogs.CreateSecondaryButton(owner, "当前正在使用", minWidth: 98)
-                    : AppDialogs.CreatePrimaryButton(owner, "一键应用", minWidth: 94);
+                    : isBest
+                        ? AppDialogs.CreatePrimaryButton(owner, "一键应用", minWidth: 94)
+                        : AppDialogs.CreateAccentOutlineButton(owner, "应用此方案", minWidth: 94);
                 applyBtn.Padding = new Thickness(10, 4, 10, 4);
                 applyBtn.FontSize = 11.5;
                 applyBtn.IsEnabled = !isCurrent;
@@ -246,21 +248,26 @@ internal static class HarmonyAssistantDialog
                 });
                 foreach (var pat in report.DetectedPatterns)
                 {
+                    var patInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    patInner.Children.Add(AppDialogs.CreateFluentIcon(Ui.SymbolRegular.MusicNote224, 12, AppDialogs.AccentBrush));
+                    patInner.Children.Add(new TextBlock
+                    {
+                        Text = pat,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = AppDialogs.TitleBrush,
+                        Margin = new Thickness(5, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
                     patWrap.Children.Add(new Border
                     {
-                        Background = new SolidColorBrush(Color.FromRgb(254, 243, 199)),
-                        BorderBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+                        Background = new SolidColorBrush(Color.FromRgb(253, 251, 246)), // #FDFBF6 Warm Theory Paper
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(232, 226, 211)), // #E8E2D3
                         BorderThickness = new Thickness(1),
                         CornerRadius = new CornerRadius(12),
-                        Padding = new Thickness(10, 3, 10, 3),
+                        Padding = new Thickness(9, 3, 10, 3),
                         Margin = new Thickness(0, 0, 6, 4),
-                        Child = new TextBlock
-                        {
-                            Text = pat,
-                            FontSize = 11.5,
-                            FontWeight = FontWeights.Bold,
-                            Foreground = new SolidColorBrush(Color.FromRgb(146, 64, 14))
-                        }
+                        Child = patInner
                     });
                 }
                 mainStack.Children.Add(patWrap);

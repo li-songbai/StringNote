@@ -300,13 +300,17 @@ public sealed partial class EarTrainerStageView
             Visibility = string.IsNullOrEmpty(_deckFilePath) ? Visibility.Visible : Visibility.Collapsed,
             Background = Brushes.White,
             BorderBrush = SoftHoverBorder,
-            BorderThickness = new Thickness(1.4),
+            BorderThickness = new Thickness(1.2),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(24, 38, 24, 38),
+            Padding = new Thickness(28, 62, 28, 62),
             Cursor = Cursors.Hand
         };
         _deckEmptyDropZone.MouseLeftButtonUp += (_, _) => OpenLocalAudioFileDialog();
         var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        var emptyIcon = AppDialogs.CreateFluentIcon(Wpf.Ui.Controls.SymbolRegular.Headphones24, 28, AppDialogs.AccentBrush);
+        emptyIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        emptyIcon.Margin = new Thickness(0, 0, 0, 10);
+        emptyStack.Children.Add(emptyIcon);
         emptyStack.Children.Add(new TextBlock
         {
             Text = "点击此处或将 MP3 / FLAC / WAV / M4A 歌曲拖入工作台",
@@ -776,24 +780,17 @@ public sealed partial class EarTrainerStageView
 
         if (filtered.Count == 0)
         {
-            _deckTrackListPanel.Children.Add(new Border
+            _deckTrackListPanel.Children.Add(new TextBlock
             {
-                Background = Brushes.White,
-                BorderBrush = CardBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 18, 12, 18),
-                Child = new TextBlock
-                {
-                    Text = allTracks.Count == 0
-                        ? "暂未导入真歌。\n点击右上角「＋ 导入歌曲」或把音频拖入右侧即可永久托管保存。"
-                        : "没有匹配的曲目。",
-                    FontSize = 11.5,
-                    Foreground = AppDialogs.MutedBrush,
-                    TextWrapping = TextWrapping.Wrap,
-                    LineHeight = 18,
-                    TextAlignment = TextAlignment.Center
-                }
+                Text = allTracks.Count == 0
+                    ? "暂未导入真歌。\n点击上方「＋ 导入歌曲」或拖入右侧即可永久托管保存。"
+                    : "没有匹配的曲目。",
+                FontSize = 11.5,
+                Foreground = AppDialogs.MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(8, 28, 8, 24)
             });
             return;
         }

@@ -315,6 +315,8 @@ public partial class MainWindow
 
         if (TopEditLeftActions is not null)
             TopEditLeftActions.Visibility = isEdit ? Visibility.Visible : Visibility.Collapsed;
+        if (CaptionSongTitle is not null)
+            CaptionSongTitle.Visibility = isEdit ? Visibility.Collapsed : Visibility.Visible;
         if (TopEditRightActions is not null)
             TopEditRightActions.Visibility = isEdit ? Visibility.Visible : Visibility.Collapsed;
         if (TopScoreExportActions is not null)

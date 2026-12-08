@@ -81,7 +81,7 @@ internal static class TabEditorWindow
         metaPanel.Children.Add(MakeCaption("标题"));
         var titleBox = new TextBox
         {
-            Width = 110,
+            Width = 168,
             Text = working.Title,
             FontSize = 12.5,
             Padding = new Thickness(7, 4, 7, 4),
@@ -102,7 +102,7 @@ internal static class TabEditorWindow
         metaPanel.Children.Add(insertAfterBox);
 
         metaPanel.Children.Add(MakeCaption("拍号"));
-        var timeSigBox = new ComboBox { Width = 68, IsEditable = false, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
+        var timeSigBox = new ComboBox { Width = 72, IsEditable = false, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
         foreach (var ts in TimeSignatures) timeSigBox.Items.Add(ts);
         var initialTs = TabPainter.TryParseTimeSignature(working.TimeSignature, out var tTop, out var tBot) ? $"{tTop}/{tBot}" : "4/4";
         if (!TimeSignatures.Contains(initialTs, StringComparer.Ordinal))
@@ -112,7 +112,7 @@ internal static class TabEditorWindow
         metaPanel.Children.Add(timeSigBox);
 
         metaPanel.Children.Add(MakeCaption("每小节格数"));
-        var colsBox = new ComboBox { Width = 66, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
+        var colsBox = new ComboBox { Width = 68, Margin = new Thickness(0, 2, 10, 2), FontSize = 12 };
         foreach (var c in ColumnOptions) colsBox.Items.Add(c);
         colsBox.SelectedItem = ColumnOptions.Contains(working.ColumnsPerBar) ? working.ColumnsPerBar : 8;
         metaPanel.Children.Add(colsBox);
@@ -182,7 +182,7 @@ internal static class TabEditorWindow
         var playSpeedRatio = 1.0;
         var speedBox = new ComboBox
         {
-            Width = 58,
+            Width = 78,
             Margin = new Thickness(0, 2, 4, 2),
             FontSize = 11.5,
             ToolTip = "慢速练 Solo 倍速（50% / 70% / 85% / 100%）"
@@ -198,7 +198,7 @@ internal static class TabEditorWindow
         var activeTone = isLikelyElectricSolo ? GuitarToneKind.ElectricOverdrive : GuitarAudioService.DefaultTone;
         var toneBox = new ComboBox
         {
-            Width = 86,
+            Width = 112,
             Margin = new Thickness(0, 2, 4, 2),
             FontSize = 11.5,
             ToolTip = "试听音色：木吉他 / 古典吉他（尼龙弦）/ 电吉他清音 / 电吉他过载"
@@ -352,13 +352,51 @@ internal static class TabEditorWindow
         barToolbar.Children.Add(barColsBox);
         barToolbar.Children.Add(showRhythmCheck);
         barToolbar.Children.Add(new Border { Width = 1, Height = 18, Background = AppDialogs.SubtleBorderBrush, Margin = new Thickness(0, 2, 7, 2) });
-        barToolbar.Children.Add(pattern44Btn);
-        barToolbar.Children.Add(pattern34Btn);
-        barToolbar.Children.Add(strumPatternBtn);
-        barToolbar.Children.Add(importAsciiBtn);
-        barToolbar.Children.Add(importTabBtn);
-        barToolbar.Children.Add(exportTabBtn);
-        barToolbar.Children.Add(exportMidiBtn);
+
+        var templatesMenuBtn = MakeSmallBtn(owner, "模板 ▾");
+        templatesMenuBtn.ToolTip = "向当前小节快速填入常用 4/4、3/4 分解或扫弦节奏型模板";
+        templatesMenuBtn.Click += (_, _) =>
+        {
+            var menu = new ContextMenu();
+            var m44 = new MenuItem { Header = "4/4 分解模板 (53231323)" };
+            m44.Click += (_, _) => pattern44Btn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var m34 = new MenuItem { Header = "3/4 分解模板 (532123)" };
+            m34.Click += (_, _) => pattern34Btn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var mStrum = new MenuItem { Header = "4/4 扫弦模板 (↓ ↓↑ ↑↓↑)" };
+            mStrum.Click += (_, _) => strumPatternBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            menu.Items.Add(m44);
+            menu.Items.Add(m34);
+            menu.Items.Add(mStrum);
+            menu.PlacementTarget = templatesMenuBtn;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+
+        var ioMenuBtn = MakeSmallBtn(owner, "导入 / 导出 ▾");
+        ioMenuBtn.ToolTip = "导入 ASCII 文本谱、.xianputab.json 片段，或导出片段与标准 MIDI (.mid)";
+        ioMenuBtn.Click += (_, _) =>
+        {
+            var menu = new ContextMenu();
+            var mAscii = new MenuItem { Header = "导入 ASCII 文本谱..." };
+            mAscii.Click += (_, _) => importAsciiBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var mImp = new MenuItem { Header = "导入片段 (.xianputab.json)..." };
+            mImp.Click += (_, _) => importTabBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var mExp = new MenuItem { Header = "导出片段 (.xianputab.json)..." };
+            mExp.Click += (_, _) => exportTabBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var mMidi = new MenuItem { Header = "导出标准 MIDI (.mid)..." };
+            mMidi.Click += (_, _) => exportMidiBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            menu.Items.Add(mAscii);
+            menu.Items.Add(mImp);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(mExp);
+            menu.Items.Add(mMidi);
+            menu.PlacementTarget = ioMenuBtn;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        };
+
+        barToolbar.Children.Add(templatesMenuBtn);
+        barToolbar.Children.Add(ioMenuBtn);
 
         Grid.SetRow(barToolbar, 1);
         root.Children.Add(barToolbar);
@@ -900,8 +938,11 @@ internal static class TabEditorWindow
 
         if (!isNew)
         {
-            var deleteBtn = AppDialogs.CreateDangerButton(owner, "删除此六线谱", minWidth: 102);
-            deleteBtn.Margin = new Thickness(0, 0, 8, 0);
+            var deleteBtn = AppDialogs.CreateSecondaryButton(owner, "删除此六线谱", minWidth: 96);
+            deleteBtn.Foreground = AppDialogs.DangerHoverBrush;
+            deleteBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(254, 202, 202));
+            deleteBtn.Background = new SolidColorBrush(Color.FromRgb(254, 242, 242));
+            deleteBtn.Margin = new Thickness(0, 0, 14, 0);
             deleteBtn.Click += (_, _) =>
             {
                 StopTabPreview();
@@ -2102,7 +2143,7 @@ internal static class TabEditorWindow
         private const double ChordAreaHeight = 58;
         private const double StringSpacing = 20;
         private const double StaffHeight = StringSpacing * 5; // 100
-        private const double RowGap = 48;
+        private const double RowGap = 64;
         private const double BarWidth = 420;
         private const int BarsPerRow = 2;
 

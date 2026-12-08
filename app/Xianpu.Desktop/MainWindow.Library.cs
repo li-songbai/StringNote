@@ -1023,7 +1023,7 @@ public partial class MainWindow
     {
         if (ListFavoriteButton is null) return;
         var fav = _selectedSong?.Favorite == true;
-        ListFavoriteButton.Content = fav ? "★ 已收藏" : "☆ 收藏";
+        ListFavoriteButton.Content = fav ? "★ 收藏" : "☆ 收藏";
         if (fav)
         {
             ListFavoriteButton.Background = ChipFavActiveBg;

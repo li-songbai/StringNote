@@ -387,14 +387,14 @@ public static class ScoreShareCardService
                 py += 34;
             }
 
-            // Lyric or TAB preview lines
-            var previewLines = ExtractPreviewTextLines(song, maxLines: 2);
+            // Lyric or TAB preview lines (up to 5 lines to fill preview box gracefully)
+            var previewLines = ExtractPreviewTextLines(song, maxLines: 5);
             foreach (var pl in previewLines)
             {
-                if (py + 22 > previewRect.Bottom - 8) break;
+                if (py + 22 > previewRect.Bottom - 10) break;
                 var lft = MakeText(pl, 14, UiTypeface, bodyBrush, maxWidth: leftMaxW - 32, maxLines: 1);
                 dc.DrawText(lft, new Point(leftX + 16, py));
-                py += lft.Height + 6;
+                py += lft.Height + 7;
             }
 
             // Bottom hint

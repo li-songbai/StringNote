@@ -435,17 +435,17 @@ public static class SongHarmonyAnalyzer
         var chain = "-" + string.Join("-", degSeq) + "-";
 
         if (chain.Contains("-0-7-9-5-", StringComparison.Ordinal))
-            found.Add("🌟 1–5–6–4 流行黄金四和弦循环");
+            found.Add("1–5–6–4 流行黄金四和弦循环");
         if (chain.Contains("-5-7-4-9-", StringComparison.Ordinal))
-            found.Add("🍂 4–5–3–6 华语/日系王道抒情走向");
+            found.Add("4–5–3–6 华语/日系王道抒情走向");
         if (chain.Contains("-0-7-9-4-5-0-", StringComparison.Ordinal))
-            found.Add("🎻 1–5–6–3–4–1 卡农（Canon）经典级进");
+            found.Add("1–5–6–3–4–1 卡农（Canon）经典级进");
         if (chain.Contains("-9-5-0-7-", StringComparison.Ordinal))
-            found.Add("🔥 6–4–1–5 燃系副歌和声循环");
+            found.Add("6–4–1–5 燃系副歌和声循环");
         if (chain.Contains("-2-7-0-", StringComparison.Ordinal))
-            found.Add("🎷 2–5–1（ii–V–I）黄金功能终止式");
+            found.Add("2–5–1（ii–V–I）黄金功能终止式");
         if (chain.Contains("-9-7-5-4-", StringComparison.Ordinal))
-            found.Add("💃 6–5–4–3（i–bVII–bVI–V）安达卢西亚下行");
+            found.Add("6–5–4–3（i–bVII–bVI–V）安达卢西亚下行");
 
         // Check IV -> iv -> I minor plagal cadence
         for (var i = 0; i + 2 < degSeq.Count; i++)
@@ -455,7 +455,7 @@ public static class SongHarmonyAnalyzer
                 qualSeq[i + 1].StartsWith("m", StringComparison.Ordinal) &&
                 !qualSeq[i + 1].StartsWith("maj", StringComparison.Ordinal))
             {
-                found.Add("💧 IV → iv → I 同主音小调下属催泪终止");
+                found.Add("IV → iv → I 同主音小调下属催泪终止");
                 break;
             }
         }
