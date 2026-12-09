@@ -57,7 +57,7 @@ StringNote/
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
 │   ├── TunerDialog.cs           # 零依赖多调弦实时麦克风调音器弹窗（9 种调弦/半音阶、YIN 指针表盘、点击弦钮听基准音与单弦锁定）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
-│   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（极简浅色工作室：纯白 / 锌灰 / 炭黑 / 克制松林绿 #236B46）
+│   ├── AppDialogs.cs            # WPF-UI 共用弹窗外壳、设计令牌和由 AsyncRelayCommand 驱动的可取消进度窗口
 │   ├── AppIcons.cs              # 统一 1.5px 单色矢量 Path 图标库（替代系统卡通 Emoji，自动继承父控件前景色）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务
 │   ├── UpdateService.cs         # GitHub Releases 更新检查、NuGet.Versioning 版本比较、安装包校验及静默覆盖安装

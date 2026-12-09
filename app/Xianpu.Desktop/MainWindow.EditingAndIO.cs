@@ -34,14 +34,14 @@ public partial class MainWindow
         }
     }
 
-    private void SaveProject_Click(object sender, RoutedEventArgs e)
+    private async void SaveProject_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedSong is null) return;
+        if (_selectedSong is not { } song) return;
         CommitFields();
         var dialog = new SaveFileDialog
         {
             Filter = "可编辑弦谱文件 (*.xianpu.json)|*.xianpu.json|JSON 文件 (*.json)|*.json",
-            FileName = SafeFileName(_selectedSong.Title) + ".xianpu.json",
+            FileName = SafeFileName(song.Title) + ".xianpu.json",
             DefaultExt = ".json",
             AddExtension = false,
             Title = "导出可编辑曲谱文件"
@@ -52,7 +52,15 @@ public partial class MainWindow
             : dialog.FileName + ".xianpu.json";
         try
         {
-            LibraryStore.SaveSongProject(_selectedSong, targetPath);
+            var snapshot = LibraryStore.SerializeSongSnapshot(song);
+            var updatedAt = song.UpdatedAt;
+            await AppDialogs.RunWorkAsync(this, "正在导出可编辑曲谱", token =>
+                WriteExportFile(targetPath, token, stagingPath =>
+                {
+                    var exportSong = LibraryStore.DeserializeSongSnapshot(snapshot)!;
+                    exportSong.UpdatedAt = updatedAt;
+                    LibraryStore.SaveSongProject(exportSong, stagingPath);
+                }));
             SetStatus($"可编辑曲谱已导出：{Path.GetFileName(targetPath)}（发给好友可导入继续编辑）");
             AppDialogs.ShowInfo(
                 this,
@@ -60,6 +68,10 @@ public partial class MainWindow
                 $"可编辑曲谱已导出：\n{targetPath}\n\n将此文件发给使用同款软件的好友，对方点「导入谱子」或直接拖入窗口即可继续编辑。",
                 "打开所在文件夹",
                 () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{targetPath}\"") { UseShellExecute = true }));
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("已取消导出可编辑曲谱。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -508,14 +520,14 @@ public partial class MainWindow
         SetStatus($"已通过{sourceLabel}导入《{song.Title}》并保存到本地曲库！");
     }
 
-    private void ExportPng_Click(object sender, RoutedEventArgs e)
+    private async void ExportPng_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedSong is null) return;
+        if (_selectedSong is not { } song) return;
         CommitFields();
         var dialog = new SaveFileDialog
         {
             Filter = "PNG 图片 (*.png)|*.png",
-            FileName = SafeFileName(_selectedSong.Title) + ".png",
+            FileName = SafeFileName(song.Title) + ".png",
             DefaultExt = ".png",
             AddExtension = true,
             Title = "导出曲谱图片"
@@ -525,12 +537,22 @@ public partial class MainWindow
         try
         {
             var bitmap = ScoreSurface.RenderPng();
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var rawMs = new MemoryStream();
-            encoder.Save(rawMs);
-            var embeddedPng = Services.ScoreShareCodec.EmbedSongIntoPngBytes(rawMs.ToArray(), _selectedSong);
-            File.WriteAllBytes(dialog.FileName, embeddedPng);
+            bitmap.Freeze();
+            var snapshot = LibraryStore.SerializeSongSnapshot(song);
+            var targetPath = dialog.FileName;
+            await AppDialogs.RunWorkAsync(this, "正在导出曲谱图片", token =>
+                WriteExportFile(targetPath, token, stagingPath =>
+                {
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var raw = new MemoryStream();
+                    encoder.Save(raw);
+                    token.ThrowIfCancellationRequested();
+                    var exportSong = LibraryStore.DeserializeSongSnapshot(snapshot)!;
+                    var embeddedPng = Services.ScoreShareCodec.EmbedSongIntoPngBytes(raw.ToArray(), exportSong);
+                    token.ThrowIfCancellationRequested();
+                    File.WriteAllBytes(stagingPath, embeddedPng);
+                }));
             SetStatus($"PNG 图片已导出（{bitmap.PixelWidth} × {bitmap.PixelHeight}，已内嵌可还原曲谱数据）：{Path.GetFileName(dialog.FileName)}");
             AppDialogs.ShowInfo(
                 this,
@@ -539,9 +561,32 @@ public partial class MainWindow
                 "打开所在文件夹",
                 () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{dialog.FileName}\"") { UseShellExecute = true }));
         }
+        catch (OperationCanceledException)
+        {
+            SetStatus("已取消导出曲谱图片。");
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             AppDialogs.ShowError(this, "导出失败", ex.Message);
+        }
+    }
+
+    private static string WriteExportFile(string path, CancellationToken token, Action<string> write)
+    {
+        var stagingPath = Path.Combine(Path.GetDirectoryName(path)!, $".xianpu-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            write(stagingPath);
+            token.ThrowIfCancellationRequested();
+            File.Move(stagingPath, path, overwrite: true);
+            return path;
+        }
+        finally
+        {
+            try { File.Delete(stagingPath); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 

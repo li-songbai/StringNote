@@ -8,8 +8,6 @@ namespace Xianpu.Desktop;
 
 public partial class MainWindow
 {
-    private bool _guitarProImportActive;
-
     private async void ImportGuitarPro_Click(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFileDialog
@@ -23,17 +21,15 @@ public partial class MainWindow
 
     private async Task ImportGuitarProAsync(string path)
     {
-        if (_guitarProImportActive)
-            return;
-
-        _guitarProImportActive = true;
         try
         {
             SetStatus($"正在读取 Guitar Pro 曲谱「{Path.GetFileName(path)}」…");
-            var (score, tracks) = await Task.Run(() =>
+            var (score, tracks) = await AppDialogs.RunWorkAsync(this, "正在读取 Guitar Pro 曲谱", token =>
             {
-                var loaded = GuitarProImporter.Load(path);
-                return (loaded, GuitarProImporter.GetGuitarTracks(loaded));
+                var loaded = GuitarProImporter.Load(path, token);
+                var availableTracks = GuitarProImporter.GetGuitarTracks(loaded);
+                token.ThrowIfCancellationRequested();
+                return (loaded, availableTracks);
             });
             if (tracks.Count == 0)
             {
@@ -48,8 +44,8 @@ public partial class MainWindow
                 GuitarProImport imported;
                 try
                 {
-                    imported = await Task.Run(() => GuitarProImporter.ConvertTrack(score, track,
-                        Path.GetFileNameWithoutExtension(path)));
+                    imported = await AppDialogs.RunWorkAsync(this, "正在转换吉他轨", token =>
+                        GuitarProImporter.ConvertTrack(score, track, Path.GetFileNameWithoutExtension(path), token));
                 }
                 catch (InvalidDataException ex) when (tracks.Count > 1)
                 {
@@ -68,14 +64,14 @@ public partial class MainWindow
 
             SetStatus("已取消 Guitar Pro 导入。");
         }
+        catch (OperationCanceledException)
+        {
+            SetStatus("已取消 Guitar Pro 导入。");
+        }
         catch (Exception ex)
         {
             SetStatus("Guitar Pro 导入失败。");
             AppDialogs.ShowError(this, "Guitar Pro 导入失败", ex.Message);
-        }
-        finally
-        {
-            _guitarProImportActive = false;
         }
     }
 

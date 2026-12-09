@@ -212,10 +212,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         Loaded += (_, _) =>
         {
-            if (!string.IsNullOrWhiteSpace(App.StartupFilePath) && File.Exists(App.StartupFilePath))
-            {
-                LoadFromFilePath(App.StartupFilePath);
-            }
             UpdateMaximizeVisual();
             UpdateViewportScale();
             ScoreSurface.Focus();
@@ -235,7 +231,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 _startupLoadErrorMessage = null;
             }
 
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(CheckClipboardForShareToken));
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(App.StartupFilePath) && File.Exists(App.StartupFilePath))
+                    LoadFromFilePath(App.StartupFilePath);
+                CheckClipboardForShareToken();
+            }));
         };
         Activated += (_, _) =>
         {

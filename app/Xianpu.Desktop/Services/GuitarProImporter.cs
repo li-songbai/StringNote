@@ -27,7 +27,7 @@ internal static class GuitarProImporter
 
     public static bool SupportsPath(string path) => Extensions.Contains(Path.GetExtension(path));
 
-    public static Score Load(string path)
+    public static Score Load(string path, CancellationToken cancellationToken = default)
     {
         var extension = Path.GetExtension(path);
         using var file = File.OpenRead(path);
@@ -36,6 +36,7 @@ internal static class GuitarProImporter
 
         var data = new byte[(int)file.Length];
         file.ReadExactly(data);
+        cancellationToken.ThrowIfCancellationRequested();
         if (extension.Equals(".gp", StringComparison.OrdinalIgnoreCase))
             ValidateGpArchive(data);
         if (extension.Equals(".gpx", StringComparison.OrdinalIgnoreCase) &&
@@ -45,11 +46,13 @@ internal static class GuitarProImporter
 
         var settings = new Settings();
         var score = ScoreLoader.LoadScoreFromBytes(data, settings);
+        cancellationToken.ThrowIfCancellationRequested();
         if (extension.Length == 4 && extension[^1] is '3' or '4' or '5' && ContainsReplacementText(score))
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             settings.Importer.Gp3To5encoding = "gb18030";
             var chinese = ScoreLoader.LoadScoreFromBytes(data, settings);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!ContainsReplacementText(chinese) && HasCjkText(chinese))
             {
                 score = chinese;
@@ -58,6 +61,7 @@ internal static class GuitarProImporter
             {
                 settings.Importer.Gp3To5encoding = "windows-1252";
                 score = ScoreLoader.LoadScoreFromBytes(data, settings);
+                cancellationToken.ThrowIfCancellationRequested();
             }
         }
 
@@ -97,7 +101,8 @@ internal static class GuitarProImporter
 
     private static bool HasNotes(Voice voice) => voice.Beats.Any(beat => !beat.IsEmpty && beat.Notes.Count > 0);
 
-    public static GuitarProImport ConvertTrack(Score score, GuitarProTrack track, string fallbackTitle)
+    public static GuitarProImport ConvertTrack(Score score, GuitarProTrack track, string fallbackTitle,
+        CancellationToken cancellationToken = default)
     {
         var staff = track.Staff;
         if (staff.Bars.Count != score.MasterBars.Count || staff.Bars.Count == 0)
@@ -126,6 +131,7 @@ internal static class GuitarProImporter
         };
         for (var index = 0; index < staff.Bars.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var sourceMeter = score.MasterBars[index];
             var nominalTicks = sourceMeter.CalculateDuration(false);
             var actualTicks = sourceMeter.CalculateDuration(true);
@@ -141,6 +147,7 @@ internal static class GuitarProImporter
                 bar.TimeSignature = signature;
             section.Bars.Add(bar);
         }
+        cancellationToken.ThrowIfCancellationRequested();
         if (section.Bars.All(bar => bar.Notes.Count == 0))
             throw new InvalidDataException("该轨道没有可保留的 TAB 音符。");
 
