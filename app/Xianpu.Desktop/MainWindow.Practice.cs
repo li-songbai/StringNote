@@ -815,6 +815,40 @@ public partial class MainWindow
         return false;
     }
 
+    private bool HandlePracticeJumpToLoopStart()
+    {
+        if (_practiceDeck is { HasMedia: true } deck)
+        {
+            var hasLoopStart = _practiceLoopA.HasValue;
+            var targetSec = hasLoopStart
+                ? Math.Clamp(_practiceLoopA!.Value, 0.0, Math.Max(0.0, deck.DurationSeconds))
+                : (_practiceSyncEnabled ? Math.Clamp(_practiceSyncOffsetSec, 0.0, Math.Max(0.0, deck.DurationSeconds)) : 0.0);
+
+            deck.Seek(targetSec);
+            ResetPracticeBackingCursor();
+            if (_practiceSyncEnabled)
+                UpdatePracticeBackingSyncAtPosition(targetSec, triggerMetronome: false);
+            RefreshPracticeAudioReadout();
+
+            var speedDiv = Math.Clamp(_practiceSpeed, 0.5, 1.5);
+            var displayTime = FormatTimeShort(targetSec / speedDiv);
+            SetStatus(hasLoopStart
+                ? $"已跳回 A–B 循环起点（A {displayTime}，快捷键 R / Home）。"
+                : $"已跳回起点（{displayTime}，快捷键 R / Home）。");
+            return true;
+        }
+
+        if (_playingTabSection is { } sec)
+        {
+            StopMainScoreTabPreview();
+            ToggleMainScoreTabPreview(sec);
+            SetStatus($"已从头重播六线谱「{sec.Title}」（快捷键 R / Home）。");
+            return true;
+        }
+
+        return false;
+    }
+
     private void UpdatePracticeDockScrollVisual(bool active)
     {
         if (DockScrollIcon is not null)

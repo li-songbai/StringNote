@@ -145,6 +145,20 @@ public partial class MainWindow
             }
         }
 
+        if ((e.Key == Key.R || e.Key == Key.Home) &&
+            Keyboard.Modifiers == ModifierKeys.None &&
+            !isComboDropDownOpen &&
+            _vm.IsPracticeMode &&
+            !ChordPopover.IsOpen &&
+            Keyboard.FocusedElement is not TextBoxBase)
+        {
+            if (HandlePracticeJumpToLoopStart())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key == Key.Enter &&
             Keyboard.Modifiers == ModifierKeys.None &&
             !isComboDropDownOpen &&
