@@ -297,7 +297,7 @@ public sealed class GuitarAudioService : IDisposable
         for (var i = 0; i < fadeSamples; i++)
             mix[totalSamples - fadeSamples + i] *= 1.0 - (double)i / fadeSamples;
 
-        return EncodePcm16Wav(mix, normGain);
+        return Pcm16WaveWriter.Mono(SampleRate, mix, normGain);
     }
 
     public static int ParseCapoFret(string? capoText)
@@ -1135,7 +1135,7 @@ public sealed class GuitarAudioService : IDisposable
         for (var i = 0; i < fadeSamples; i++)
             mix[totalSamples - fadeSamples + i] *= 1.0 - (double)i / fadeSamples;
 
-        return EncodePcm16Wav(mix, normGain);
+        return Pcm16WaveWriter.Mono(SampleRate, mix, normGain);
     }
 
     /// <summary>
@@ -1359,7 +1359,7 @@ public sealed class GuitarAudioService : IDisposable
             }
         }
 
-        return EncodeStereoPcm16Wav(left, right);
+        return LimitAndEncodeDrillWav(left, right);
     }
 
     /// <summary>
@@ -1389,7 +1389,7 @@ public sealed class GuitarAudioService : IDisposable
             }
         }
 
-        return EncodeStereoPcm16Wav(left, right);
+        return LimitAndEncodeDrillWav(left, right);
     }
 
     private static void MixStudioWoodblockClickStereo(double[] left, double[] right, int startSample, double frequencyHz, double amplitude)
@@ -1413,46 +1413,26 @@ public sealed class GuitarAudioService : IDisposable
         }
     }
 
-    private static byte[] EncodeStereoPcm16Wav(double[] left, double[] right)
+    private static byte[] LimitAndEncodeDrillWav(double[] left, double[] right)
     {
-        var totalSamples = Math.Min(left.Length, right.Length);
-        var dataSize = totalSamples * 4;
-        using var ms = new MemoryStream(44 + dataSize);
-        using var writer = new BinaryWriter(ms);
-
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write((short)1);
-        writer.Write((short)2);
-        writer.Write(SampleRate);
-        writer.Write(SampleRate * 4);
-        writer.Write((short)4);
-        writer.Write((short)16);
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-
-        static double SoftLimit(double x)
+        static double SoftLimit(double sample)
         {
             const double knee = 0.92;
-            var abs = Math.Abs(x);
-            if (abs <= knee) return x;
-            var limited = knee + (1.0 - knee) * Math.Tanh((abs - knee) / (1.0 - knee));
-            return Math.CopySign(limited, x);
+            var magnitude = Math.Abs(sample);
+            if (magnitude <= knee) return sample;
+            var limited = knee + (1.0 - knee) * Math.Tanh((magnitude - knee) / (1.0 - knee));
+            return Math.CopySign(limited, sample);
         }
 
-        for (var i = 0; i < totalSamples; i++)
+        // Soften the combined peak when a loud guitar note and click coincide.
+        var frames = Math.Min(left.Length, right.Length);
+        for (var i = 0; i < frames; i++)
         {
-            // Continuous C1 soft limiter prevents digital clipping when loud guitar + click coincide
-            var l = SoftLimit(left[i]);
-            var r = SoftLimit(right[i]);
-            writer.Write((short)(Math.Clamp(l, -1.0, 1.0) * 32767.0));
-            writer.Write((short)(Math.Clamp(r, -1.0, 1.0) * 32767.0));
+            left[i] = SoftLimit(left[i]);
+            right[i] = SoftLimit(right[i]);
         }
 
-        return ms.ToArray();
+        return Pcm16WaveWriter.Stereo(SampleRate, left, right);
     }
 
     /// <summary>
@@ -1565,7 +1545,7 @@ public sealed class GuitarAudioService : IDisposable
         for (var i = 0; i < fadeSamples; i++)
             mix[totalSamples - fadeSamples + i] *= 1.0 - (double)i / fadeSamples;
 
-        return EncodePcm16Wav(mix, normGain);
+        return Pcm16WaveWriter.Mono(SampleRate, mix, normGain);
     }
 
     public void Stop()
@@ -1680,7 +1660,7 @@ public sealed class GuitarAudioService : IDisposable
             mix[totalSamples - fadeSamples + i] *= factor;
         }
 
-        return EncodePcm16Wav(mix, normGain);
+        return Pcm16WaveWriter.Mono(SampleRate, mix, normGain);
     }
 
     private static void RenderExpressiveLeadVoice(
@@ -1938,62 +1918,7 @@ public sealed class GuitarAudioService : IDisposable
             right[totalSamples - fadeSamples + i] *= factor;
         }
 
-        var dataSize = totalSamples * 4; // 2 channels * 16-bit
-        using var ms = new MemoryStream(44 + dataSize);
-        using var writer = new BinaryWriter(ms);
-
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write((short)1);               // PCM
-        writer.Write((short)2);               // Stereo
-        writer.Write(SampleRate);
-        writer.Write(SampleRate * 4);         // ByteRate = SampleRate * 2 * 2
-        writer.Write((short)4);               // BlockAlign = 4 bytes
-        writer.Write((short)16);              // BitsPerSample
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-
-        for (var i = 0; i < totalSamples; i++)
-        {
-            var lVal = Math.Clamp(left[i] * normGain, -1.0, 1.0);
-            var rVal = Math.Clamp(right[i] * normGain, -1.0, 1.0);
-            writer.Write((short)(lVal * 32767.0));
-            writer.Write((short)(rVal * 32767.0));
-        }
-
-        return ms.ToArray();
-    }
-
-    private static byte[] EncodePcm16Wav(double[] samples, double gain)
-    {
-        var dataSize = samples.Length * 2;
-        using var ms = new MemoryStream(44 + dataSize);
-        using var writer = new BinaryWriter(ms);
-
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write((short)1); // PCM
-        writer.Write((short)1); // Mono
-        writer.Write(SampleRate);
-        writer.Write(SampleRate * 2);
-        writer.Write((short)2);
-        writer.Write((short)16);
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-
-        for (var i = 0; i < samples.Length; i++)
-        {
-            var clamped = Math.Clamp(samples[i] * gain, -1.0, 1.0);
-            writer.Write((short)(clamped * 32767.0));
-        }
-
-        return ms.ToArray();
+        return Pcm16WaveWriter.Stereo(SampleRate, left, right, normGain);
     }
 
     public void Dispose()

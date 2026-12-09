@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Xianpu.Desktop.Services;
@@ -307,7 +306,7 @@ internal sealed class MetronomeService : IDisposable
             }
         }
 
-        return EncodeStereoWavFromMono(pcm);
+        return Pcm16WaveWriter.Stereo(SampleRate, pcm, pcm);
     }
 
     internal static byte[] BuildWoodblockWav(double frequencyHz, int totalDurationMs, double amplitude)
@@ -315,7 +314,7 @@ internal sealed class MetronomeService : IDisposable
         var totalSamples = Math.Max(1024, (int)Math.Round(SampleRate * (Math.Clamp(totalDurationMs, 60, 1000) / 1000.0)));
         var pcm = new double[totalSamples];
         MixWoodblockClick(pcm, 0, frequencyHz, amplitude);
-        return EncodeStereoWavFromMono(pcm);
+        return Pcm16WaveWriter.Stereo(SampleRate, pcm, pcm);
     }
 
     private static void MixWoodblockClick(double[] buffer, int startSample, double frequencyHz, double amplitude)
@@ -336,39 +335,6 @@ internal sealed class MetronomeService : IDisposable
             var val = (body * bodyEnv + mallet) * attack * amplitude;
             buffer[startSample + i] = Math.Clamp(buffer[startSample + i] + val, -1.0, 1.0);
         }
-    }
-
-    private static byte[] EncodeStereoWavFromMono(double[] monoSamples)
-    {
-        const short bitsPerSample = 16;
-        const short channels = 2;
-        var dataSize = monoSamples.Length * channels * (bitsPerSample / 8);
-
-        using var ms = new MemoryStream(44 + dataSize);
-        using var writer = new BinaryWriter(ms);
-
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write((short)1); // PCM
-        writer.Write(channels);
-        writer.Write(SampleRate);
-        writer.Write(SampleRate * channels * (bitsPerSample / 8));
-        writer.Write((short)(channels * (bitsPerSample / 8)));
-        writer.Write(bitsPerSample);
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-
-        for (var i = 0; i < monoSamples.Length; i++)
-        {
-            var sample = (short)(Math.Clamp(monoSamples[i], -1.0, 1.0) * short.MaxValue);
-            writer.Write(sample);
-            writer.Write(sample);
-        }
-
-        return ms.ToArray();
     }
 
     public void Dispose()

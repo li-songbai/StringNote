@@ -1852,10 +1852,12 @@ public sealed class CoreLogicTests
     {
         // MIDI 69 = A4 (440.0 Hz)
         var wav = GuitarAudioService.SynthesizeMixedNotes([(69, 0, 700)]);
-        // Decode 16-bit mono PCM from 44-byte WAV header
-        var samples = new float[(wav.Length - 44) / 2];
+        using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        var pcm = new byte[reader.Length];
+        reader.ReadExactly(pcm);
+        var samples = new float[reader.SampleCount];
         for (var i = 0; i < samples.Length; i++)
-            samples[i] = BitConverter.ToInt16(wav, 44 + i * 2) / 32768f;
+            samples[i] = BitConverter.ToInt16(pcm, i * reader.WaveFormat.BlockAlign) / 32768f;
 
         // Measure fundamental via Goertzel scan around 440 Hz on steady sustain (120ms..450ms at 44100 Hz)
         const int sr = 44100;
@@ -2235,10 +2237,11 @@ public sealed class CoreLogicTests
         Assert.NotEqual(acousticWav, overdriveWav);
 
         // Verify non-silent waveform energy
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(overdriveWav, out var pcm));
         var maxSample = 0;
-        for (var i = 44; i + 1 < overdriveWav.Length; i += 2)
+        for (var i = 0; i < pcm.Length; i += 2)
         {
-            var amp = Math.Abs((int)BitConverter.ToInt16(overdriveWav, i));
+            var amp = Math.Abs((int)BitConverter.ToInt16(pcm, i));
             if (amp > maxSample) maxSample = amp;
         }
         Assert.True(maxSample > 2000, $"Expected audible electric bend output, peak={maxSample}");
@@ -2882,19 +2885,18 @@ public sealed class CoreLogicTests
                 tone: tone);
 
             Assert.True(wav.Length > 44000, $"Expected stereo WAV payload for {tone}");
-            // Verify RIFF WAVE Stereo 16-bit 44.1 kHz header (channels at bytes 22..23 == 2)
-            Assert.Equal((byte)'R', wav[0]);
-            Assert.Equal((byte)'I', wav[1]);
-            Assert.Equal((byte)'F', wav[2]);
-            Assert.Equal((byte)'F', wav[3]);
-            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
-            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+            using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+            Assert.Equal(2, reader.WaveFormat.Channels);
+            Assert.Equal(44100, reader.WaveFormat.SampleRate);
+            Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+            var pcm = new byte[reader.Length];
+            reader.ReadExactly(pcm);
 
             // Ensure waveform is genuinely non-silent
             short maxAbs = 0;
-            for (var i = 44; i + 1 < wav.Length; i += 2)
+            for (var i = 0; i < pcm.Length; i += 2)
             {
-                var sample = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                var sample = Math.Abs((int)BitConverter.ToInt16(pcm, i));
                 if (sample > maxAbs) maxAbs = (short)Math.Min(short.MaxValue, sample);
             }
             Assert.True(maxAbs > 1500, $"Tone {tone} SoundFont render should not be silent (peak={maxAbs})");
@@ -2992,16 +2994,18 @@ public sealed class CoreLogicTests
 
             // 4 beats @ 96 BPM = 2.5s stereo 44.1kHz 16-bit -> > 400 KB
             Assert.True(wav.Length > 380_000, $"Expected full 4-beat stereo groove WAV for {preset.Id}, got {wav.Length} bytes");
-            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
-            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+            using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+            Assert.Equal(2, reader.WaveFormat.Channels);
+            Assert.Equal(44100, reader.WaveFormat.SampleRate);
+            var pcm = new byte[reader.Length];
+            reader.ReadExactly(pcm);
 
             // Verify second half of the bar (beats 3 & 4) still has strong musical energy (not silent after beat 1!)
-            var halfOffset = 44 + ((wav.Length - 44) / 2);
-            halfOffset -= halfOffset % 2;
+            var halfOffset = (int)(reader.SampleCount / 2) * reader.WaveFormat.BlockAlign;
             short latePeak = 0;
-            for (var i = halfOffset; i + 1 < wav.Length - 4000; i += 2)
+            for (var i = halfOffset; i + 1 < pcm.Length - 4000; i += 2)
             {
-                var s = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                var s = Math.Abs((int)BitConverter.ToInt16(pcm, i));
                 if (s > latePeak) latePeak = (short)Math.Min(short.MaxValue, s);
             }
             Assert.True(latePeak > 2000, $"Groove {preset.Id} should continue playing strongly in beats 3-4 (latePeak={latePeak})");
@@ -3854,6 +3858,32 @@ public sealed class CoreLogicTests
         };
         LyricLineEditHelper.MergeAdjacentLines(songEmptyTail, 0);
         Assert.Equal(["C", "G", "Am"], songEmptyTail.Lines[0].Chords.Select(c => c.Name).ToArray());
+    }
+
+    [Fact]
+    public void Pcm16WaveWriter_FinalizesStereoFormatAndPreservesSamplesAcrossBlocks()
+    {
+        var left = new double[1025];
+        var right = new double[1025];
+        left[0] = 3;
+        right[0] = -3;
+        left[^1] = -0.5;
+        right[^1] = 0.5;
+        var wav = Xianpu.Desktop.Services.Pcm16WaveWriter.Stereo(44100, left, right, 0.5);
+        using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        Assert.Equal(NAudio.Wave.WaveFormatEncoding.Pcm, reader.WaveFormat.Encoding);
+        Assert.Equal(2, reader.WaveFormat.Channels);
+        Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+        Assert.Equal(44100, reader.WaveFormat.SampleRate);
+        Assert.Equal(1025, reader.SampleCount);
+
+        var pcm = new byte[reader.Length];
+        reader.ReadExactly(pcm);
+        Assert.Equal(short.MaxValue, BitConverter.ToInt16(pcm, 0));
+        Assert.Equal(-short.MaxValue, BitConverter.ToInt16(pcm, 2));
+        Assert.All(pcm[4..^4], value => Assert.Equal(0, value));
+        Assert.Equal(-8191, BitConverter.ToInt16(pcm, pcm.Length - 4));
+        Assert.Equal(8191, BitConverter.ToInt16(pcm, pcm.Length - 2));
     }
 
     [Fact]
