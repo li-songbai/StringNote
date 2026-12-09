@@ -8,7 +8,7 @@ using Ui = Wpf.Ui.Controls;
 
 namespace Xianpu.Desktop;
 
-internal sealed record AiImportDialogResult(bool Accepted, bool AppendToCurrent, AiImportResult? Parsed);
+internal sealed record AiImportDialogResult(bool Accepted, bool AppendToCurrent, AiImportResult? Parsed, bool CompactVocalPhrases = false);
 
 internal static class AiImportDialog
 {
@@ -415,6 +415,14 @@ internal static class AiImportDialog
 
         // ─── Row 1: Status Bar + Footer Buttons ───────────────────────────────────────
         var bottomStack = new StackPanel();
+        var compactVocalPhrases = new Ui.ToggleSwitch
+        {
+            Content = "紧凑排版",
+            IsChecked = true,
+            Margin = new Thickness(0, 0, 0, 8),
+            ToolTip = "合并同段中排得下一行的歌词短句。关闭可保留 JSON 原分行。"
+        };
+        bottomStack.Children.Add(compactVocalPhrases);
         var statusText = new TextBlock
         {
             FontSize = 11.5,
@@ -500,6 +508,7 @@ internal static class AiImportDialog
 
             RefreshChipStyles();
 
+            compactVocalPhrases.Visibility = activeMode == AiImportMode.Vocal ? Visibility.Visible : Visibility.Collapsed;
             promptBox.Text = activeMode switch
             {
                 AiImportMode.Fingerstyle => AiScoreImporter.FingerstylePrompt,
@@ -667,7 +676,8 @@ internal static class AiImportDialog
 
         var ok = window.ShowDialog() == true;
         return ok && parsedResult is not null
-            ? new AiImportDialogResult(true, appendChosen, parsedResult)
+            ? new AiImportDialogResult(true, appendChosen, parsedResult,
+                activeMode == AiImportMode.Vocal && compactVocalPhrases.IsChecked == true)
             : new AiImportDialogResult(false, false, null);
     }
 }

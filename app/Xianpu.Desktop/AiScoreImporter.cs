@@ -52,7 +52,8 @@ internal sealed record AiImportResult(
     int TabBarCount,
     IReadOnlyList<string>? Warnings = null,
     int RefingeredCount = 0,
-    int CompactedLineCount = 0);
+    int CompactedLineCount = 0,
+    IReadOnlySet<LyricLine>? VocalPartStarts = null);
 
 internal static class AiScoreImporter
 {
@@ -158,6 +159,7 @@ internal static class AiScoreImporter
    - `都是你 [Em]` 表示和弦落在该句结尾延音拍（若和弦悬在两乐句空隙处，请放在前句句尾或后句 `[^和弦]`，不要错粘到无关汉字上）；
    - 和弦名请使用标准记法（如 `Em7`、`Cmaj7`、`G/B`、`D/F#`、`Bm7-5`、`Asus4`、`Dsus2`，升降号统一用 `#`/`b`）。
 2. 【多段叠行歌词对齐与紧凑中文排版】如遇主歌第1遍/第2遍上下对齐叠行，第一遍写 `main`，其余各遍按顺序写进 `alt` 数组。重要：软件会自动剥离 `main` 中的 `[和弦]` 标签后再按字对齐，因此 `alt` 只写干净纯歌词，严禁为了视觉对齐 `main` 里的 `[和弦]` 而在行首或字间塞入多余空格！（仅当第2遍开头少唱弱起词时，才按少唱字数留等量前置空格）。同时**严禁照抄原图印刷体逐字插空格**（例如必须写成 `大梦一场的董二千先生`，绝不要写成 `大 梦 一 场 的 董 二 千 先 生`）；英文单词间保留单个空格，中文仅在半句断气停顿处留 1 个空格。
+   - 按演唱顺序录入。同一完整乐句若仅被原图的空白、折行或栏宽拆开，可连成一条 `lines[]`，在自然换气处留一个空格。段落、间奏、反复边界和独立前奏保留原分行。若连接会让空拍和弦或叠行对齐变得含糊，保留两句供软件试排。独立六线谱的位置用最终输出的歌词行序号。
 3. 【曲头信息与前奏/间奏/尾奏六线谱】如实填写 `title`（歌名）、`artist`（歌手，无则留空 `""`）、`bpm`（整数速度，无则填 `0`）、`originalKey`（如 `1=B` -> `"B"`）、`selectedKey`（如 `G调指法` -> `"G"`）和 `capo`（如 `"4品"`，不夹留空 `""`）。
    - **独立器乐六线谱必录**：只要原图包含独立的前奏 / 间奏 / 尾奏旋律六线谱（即使上方未标和弦名），必须按上面 `tabs[]` 结构完整录入：`kind` 填 `"intro"`（`insertAfterLine: -1`）/ `"interlude"`（`insertAfterLine` 填其紧邻前一句歌词从 0 起算的全局行序号）/ `"outro"`（自动排在曲尾）；`time` 为拍号、`cols` 默认 `8`（`3/4` 或 `6/8` 用 `6`/`12`，含十六分/六连音/三十二分快句的小节可单小节覆写 `"cols": 16` / `24` / `32`，上限 `64`）；`bars[]` 中 `chords` 为 `[[col, "和弦"]]`（无则省略）、`notes` 中普通音符用 `[col, str, fret, tech?, link?]`（**`str`: `1`=最细1弦 ～ `6`=最粗6弦**；`tech` 如 `"b"`/`"b~"`/`"b0.5"`/`"br"`/`"~"`/`"nh"`/`"ah"`/`"ph"`/`"t"`/`"()"`/`"/"`/`"\\"`；`link` 为 `"h"`/`"p"`/`"s"`/`"tie"`；无 `tech` 有 `link` 时第 4 项填 `""`；前置倚音写进 `fret` 如 `"5s7"`，制音写 `"x"`）、`metas` 仅记录非默认拍位（`dur` `"1"`/`"2"`/`"4"`/`"8"`/`"16"`/`"32"`/`"64"`、`dot: true`、`rest: true`、`accent: true`、`pm: true`、`letRing: true`、`tuplet: 3`/`6`、`strum` `"down"`/`"up"`/`"mute"`/`"slap"`/`"arpeggio"`），反复小节可用 `repeatStart`/`repeatEnd`/`repeatCount`/`ending`。
    - **常规歌词伴奏格不录**：每句歌词正下方重复出现的常规分解/扫弦伴奏六线格（如 53231323）严禁抄进 `tabs`；若整首谱面没有独立前奏/间奏/尾奏六线谱，`"tabs": []` 留空即可。
@@ -610,10 +612,11 @@ internal static class AiScoreImporter
             IReadOnlyList<string>? warnings = null;
             var refingeredCount = 0;
             var compactedLineCount = 0;
+            IReadOnlySet<LyricLine>? vocalPartStarts = null;
 
             if (HasPropertyCI(root, "mode") || HasPropertyCI(root, "parts") || HasPropertyCI(root, "sections") || HasPropertyCI(root, "tabs"))
             {
-                (song, kindLabel, warnings, refingeredCount, compactedLineCount) = ParseCompactSong(root);
+                (song, kindLabel, warnings, refingeredCount, compactedLineCount, vocalPartStarts) = ParseCompactSong(root);
             }
             else if (HasPropertyCI(root, "lines") || HasPropertyCI(root, "tabSections"))
             {
@@ -666,7 +669,8 @@ internal static class AiScoreImporter
 
             var chordCount = song.Lines.Sum(l => l.Chords?.Count ?? 0);
             var barCount = song.TabSections.Sum(t => t.Bars?.Count ?? 0);
-            return new AiImportResult(song, kindLabel, song.Lines.Count, chordCount, song.TabSections.Count, barCount, warnings, refingeredCount, compactedLineCount);
+            return new AiImportResult(song, kindLabel, song.Lines.Count, chordCount, song.TabSections.Count, barCount,
+                warnings, refingeredCount, compactedLineCount, vocalPartStarts);
         }
     }
 
@@ -746,9 +750,11 @@ internal static class AiScoreImporter
         throw new InvalidDataException("未识别到有效的 JSON 内容，请确认已完整复制包含 { ... } 的 AI 回复。");
     }
 
-    private static (SongModel Song, string KindLabel, IReadOnlyList<string>? Warnings, int RefingeredCount, int CompactedLineCount) ParseCompactSong(JsonElement root)
+    private static (SongModel Song, string KindLabel, IReadOnlyList<string>? Warnings, int RefingeredCount,
+        int CompactedLineCount, IReadOnlySet<LyricLine>? VocalPartStarts) ParseCompactSong(JsonElement root)
     {
         var mode = (GetStringCI(root, "mode") ?? "").Trim();
+        var vocalPartStarts = mode.Equals("vocal", StringComparison.OrdinalIgnoreCase) ? new HashSet<LyricLine>() : null;
         var title = GetStringCI(root, "title") ?? "未命名歌曲";
         var artist = GetStringCI(root, "artist") ?? "";
         var bpm = ParseBpmField(root);
@@ -800,6 +806,7 @@ internal static class AiScoreImporter
                     {
                         parsedLine.PartTitle = partTitle.Trim();
                         parsedLine.RepeatCount = Math.Clamp(repeat, 1, 16);
+                        vocalPartStarts?.Add(parsedLine);
                         firstInPart = false;
                     }
                     song.Lines.Add(parsedLine);
@@ -871,7 +878,7 @@ internal static class AiScoreImporter
                         ? "指弹谱"
                     : "弹唱谱";
 
-        return (song, kindLabel, warnings, refingeredCount, compactedLineCount);
+        return (song, kindLabel, warnings, refingeredCount, compactedLineCount, vocalPartStarts);
     }
 
     private static int ParseBpmField(JsonElement root)

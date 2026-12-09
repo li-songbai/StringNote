@@ -869,6 +869,12 @@ public partial class MainWindow
         if (result is not { Accepted: true, Parsed: { } parsed })
             return;
 
+        var mergedPhrases = result.CompactVocalPhrases
+            ? global::Xianpu.Desktop.ScoreSurface.CompactImportedVocalPhrases(parsed, result.AppendToCurrent ? _selectedSong?.ColumnMode : null)
+            : 0;
+        if (mergedPhrases > 0)
+            parsed = parsed with { LineCount = parsed.Song.Lines.Count };
+
         if (_vm.IsTheoryMode)
         {
             _vm.IsTheoryMode = false;
@@ -876,8 +882,10 @@ public partial class MainWindow
         }
 
         var auditNotes = new List<string>();
+        if (mergedPhrases > 0)
+            auditNotes.Add($"已合并 {mergedPhrases} 处相邻短句");
         if (parsed.CompactedLineCount > 0)
-            auditNotes.Add($"已自动紧凑排版 {parsed.CompactedLineCount} 句歌词");
+            auditNotes.Add($"已清理 {parsed.CompactedLineCount} 句歌词的冗余空格");
         if (parsed.RefingeredCount > 0)
             auditNotes.Add($"已同音重排 {parsed.RefingeredCount} 处大跨把");
         if (parsed.Warnings is { Count: > 0 })

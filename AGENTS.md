@@ -24,6 +24,7 @@ StringNote/
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
 │   ├── ScoreSurface.cs          # 核心自绘谱面画布（流式合行/单行/双栏、原位歌词坐标映射、和弦拖拽、键盘走位、叠行歌词、六线谱嵌入与 PNG 导出；拆分 ScoreSurface.Printing.cs 处理 A4 分页打印）
+│   ├── ScoreSurface.VocalImport.cs # AI 弹唱谱按带指法图的谱面宽度试排合句，并检查 A4 分页
 │   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分与智能 CJK 冗余空格紧凑排版算法
 │   ├── ChordCatalog.cs          # 各调常用和弦、开放/横按指法库、候选把位集合与按调自定义和弦持久化
 │   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析、逆向点弦识和弦（IdentifyChordFromFrets）与全调弦人体工学把位推导引擎

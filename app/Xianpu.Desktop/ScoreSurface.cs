@@ -132,6 +132,8 @@ public sealed partial class ScoreSurface : FrameworkElement
     public bool HasSelectedChord => _selectedPlaced is not null;
     public ChordAnchor? Caret => _caret;
     public double PaperWidthCurrent { get; private set; } = FlowPaperWidth;
+    private double LyricColumnWidth =>
+        (PaperWidthCurrent - _pageMarginCurrent * 2 - (_columnCount - 1) * TwoColumnGap) / _columnCount;
     public Rect ChordGuideBounds => _chordGuideBounds;
     public int ChordGuideCount => _chordGuideItems.Count;
     public int? ActiveLineIndex => _caret?.LineIndex ?? SelectedLineIndex;
@@ -428,9 +430,7 @@ public sealed partial class ScoreSurface : FrameworkElement
 
         ComputeFirstDiagramPlacements(Song);
         var usableWidth = PaperWidthCurrent - _pageMarginCurrent * 2;
-        var columnWidth = _columnCount == 2
-            ? (usableWidth - TwoColumnGap) / 2
-            : usableWidth;
+        var columnWidth = LyricColumnWidth;
 
         var introTabs = showTabs
             ? Song.TabSections.Where(t => t.Kind == TabSectionKind.Intro || t.InsertAfterLineIndex < 0).ToList()
