@@ -1588,7 +1588,7 @@ public sealed class GuitarAudioService : IDisposable
     {
         if (_disposed || wav is null || wav.Length <= 44) return;
 
-        // Primary path: dedicated persistent 44.1 kHz stereo waveOut stream (zero PlaySound session-teardown drops)
+        // Keep a dedicated stereo output so note retriggers do not share the legacy PlaySound session.
         if (_waveOut.TryPlayWav(wav, loop: false, gain: gain, startOffsetMs: startOffsetMs))
             return;
 

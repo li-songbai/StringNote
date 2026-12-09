@@ -3857,6 +3857,28 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void WinWaveOutPlayer_StreamsAnIntroAndRepeatsLoopWithoutAddingFrames()
+    {
+        var source = new Xianpu.Desktop.Services.WinWaveOutPlayer.PcmPlaybackSource();
+        var intro = new byte[] { 1, 2, 3, 4 };
+        var loop = new byte[] { 5, 6, 7, 8, 9, 10, 11, 12 };
+        var buffer = new byte[24];
+
+        source.Reset(intro, loop);
+        Assert.Equal(24, source.Read(buffer));
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 5, 6, 7, 8, 9, 10, 11, 12, 5, 6, 7, 8 }, buffer);
+        Assert.Equal(4, source.Read(buffer.AsSpan(0, 4)));
+        Assert.Equal(loop[4..], buffer[..4]);
+
+        source.Reset(loop.AsMemory(4), null);
+        Array.Clear(buffer);
+        Assert.Equal(4, source.Read(buffer));
+        Assert.Equal(loop[4..], buffer[..4]);
+        Assert.All(buffer[4..], value => Assert.Equal(0, value));
+        Assert.Equal(0, source.Read(buffer));
+    }
+
+    [Fact]
     public async Task WinWaveOutPlayer_ExtractsStereoAndUpmixesMonoWav_AndHandlesConcurrentToneSwitches()
     {
         // 1. Mono count-in click WAV upmixes cleanly to stereo PCM-16 (L == R) with non-zero audio

@@ -38,7 +38,7 @@ internal sealed class MetronomeService : IDisposable
     private double _nextFallbackBeatMs;
     private bool _running;
     private bool _externalSync;
-    private bool _usingHardwareLoop;
+    private bool _usingOutputLoop;
     private bool _disposed;
 
     public event Action<int, int>? BeatTick;
@@ -72,7 +72,7 @@ internal sealed class MetronomeService : IDisposable
             if (_bpm == clamped) return;
             _bpm = clamped;
             if (_running && !_externalSync)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         }
     }
 
@@ -87,7 +87,7 @@ internal sealed class MetronomeService : IDisposable
             if (_currentBeat > _beatsPerBar)
                 _currentBeat = 0;
             if (_running && !_externalSync)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         }
     }
 
@@ -111,7 +111,7 @@ internal sealed class MetronomeService : IDisposable
         {
             _volumeRestartDebounceTimer.Stop();
             if (_running && !_externalSync && !_disposed)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         };
     }
 
@@ -142,14 +142,14 @@ internal sealed class MetronomeService : IDisposable
         _externalSync = externalSync;
         if (_externalSync)
         {
-            _usingHardwareLoop = false;
+            _usingOutputLoop = false;
             _timer.Stop();
             _clock.Stop();
             _waveOut.Stop();
             return;
         }
 
-        StartStandaloneHardwareLoop();
+        StartStandaloneOutputLoop();
     }
 
     public void SetExternalSyncMode(bool enabled)
@@ -160,14 +160,14 @@ internal sealed class MetronomeService : IDisposable
 
         if (_externalSync)
         {
-            _usingHardwareLoop = false;
+            _usingOutputLoop = false;
             _timer.Stop();
             _clock.Stop();
             _waveOut.Stop();
         }
         else
         {
-            StartStandaloneHardwareLoop();
+            StartStandaloneOutputLoop();
         }
     }
 
@@ -185,7 +185,7 @@ internal sealed class MetronomeService : IDisposable
     public void Stop()
     {
         _externalSync = false;
-        _usingHardwareLoop = false;
+        _usingOutputLoop = false;
         if (!_running) return;
         _running = false;
         _timer.Stop();
@@ -196,7 +196,7 @@ internal sealed class MetronomeService : IDisposable
         _waveOut.Stop();
     }
 
-    private void StartStandaloneHardwareLoop()
+    private void StartStandaloneOutputLoop()
     {
         _timer.Stop();
         _lastReportedTotalBeat = -1;
@@ -204,10 +204,10 @@ internal sealed class MetronomeService : IDisposable
 
         // Synthesize a continuous sample-accurate 1-bar stereo PCM loop so audio hardware never sleeps between slow beats (e.g., 30-45 BPM)
         var barLoopWav = BuildBarLoopWav(_bpm, _beatsPerBar, _volume);
-        _usingHardwareLoop = _waveOut.TryPlayWav(barLoopWav, loop: true);
+        _usingOutputLoop = _waveOut.TryPlayWav(barLoopWav, loop: true);
         _clock.Restart();
 
-        if (_usingHardwareLoop)
+        if (_usingOutputLoop)
         {
             _lastReportedTotalBeat = 0;
             _currentBeat = 1;
@@ -228,7 +228,7 @@ internal sealed class MetronomeService : IDisposable
     {
         if (!_running || _externalSync || _disposed) return;
 
-        if (_usingHardwareLoop)
+        if (_usingOutputLoop)
         {
             var elapsedMs = _waveOut.TryGetPlaybackPositionMs(out var audioMs)
                 ? audioMs
