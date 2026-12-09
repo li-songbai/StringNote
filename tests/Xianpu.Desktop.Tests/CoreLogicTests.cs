@@ -282,6 +282,11 @@ public sealed class CoreLogicTests
         Assert.True(UpdateService.CompareVersionStrings("v1.0.0-rc.1", "v1.0.0-beta.99") > 0);
         Assert.True(UpdateService.CompareVersionStrings("v1.0.1", "v1.0.0") > 0);
         Assert.Equal(0, UpdateService.CompareVersionStrings("v1.0.0", "1.0.0+build123"));
+        Assert.Equal(0, UpdateService.CompareVersionStrings(" V1.6.5.0 ", "v1.6.5"));
+        Assert.True(UpdateService.CompareVersionStrings("v1.6.5.12", "1.6.5.9") > 0);
+        Assert.True(UpdateService.CompareVersionStrings("1.6.5.1-rc.2", "1.6.5.1-rc.10") < 0);
+        Assert.Equal(0, UpdateService.CompareVersionStrings("v1.6.5-beta.10+old", "1.6.5-BETA.10+new"));
+        Assert.Equal(0, UpdateService.CompareVersionStrings("1.6", "1.6.0.0"));
     }
 
     [Fact]

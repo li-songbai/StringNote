@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Windows;
+using NuGet.Versioning;
 
 namespace Xianpu.Desktop;
 
@@ -104,20 +105,20 @@ public static class UpdateService
                 root = stableRelease.Value;
             }
 
-            var tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? "" : "";
-            var latestVersionText = tagName.Trim().TrimStart('v', 'V');
-            if (!TryParseVersion(latestVersionText, out var latestVersion))
+            var tagName = root.TryGetProperty("tag_name", out var tagProp) && tagProp.ValueKind == JsonValueKind.String
+                ? tagProp.GetString()
+                : null;
+            var latestVersionText = NormalizeTag(tagName);
+            if (!NuGetVersion.TryParse(latestVersionText, out var latestVersion))
                 return null;
 
-            var currentVersion = TryParseVersion(CurrentVersion, out var parsedCurrent)
-                ? parsedCurrent
-                : new Version(0, 1, 0, 0);
+            var currentVersion = ParseVersion(CurrentVersion) ?? new NuGetVersion(0, 1, 0);
 
             var releaseNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? "" : "";
             var htmlUrl = root.TryGetProperty("html_url", out var htmlProp) ? htmlProp.GetString() ?? ReleasesPageUrl : ReleasesPageUrl;
 
             var (assetName, downloadUrl) = SelectPreferredAsset(root);
-            var hasUpdate = CompareVersions(latestVersionText, CurrentVersion, latestVersion, currentVersion) > 0;
+            var hasUpdate = VersionComparer.VersionRelease.Compare(latestVersion, currentVersion) > 0;
 
             return new UpdateCheckResult(
                 HasUpdate: hasUpdate,
@@ -133,65 +134,13 @@ public static class UpdateService
         }
     }
 
-    internal static int CompareVersionStrings(string latestRaw, string currentRaw)
-    {
-        var latestNum = TryParseVersion(latestRaw, out var parsedLatest) ? parsedLatest : new Version(0, 0, 0, 0);
-        var currentNum = TryParseVersion(currentRaw, out var parsedCurrent) ? parsedCurrent : new Version(0, 0, 0, 0);
-        return CompareVersions(latestRaw, currentRaw, latestNum, currentNum);
-    }
+    internal static int CompareVersionStrings(string latestRaw, string currentRaw) =>
+        VersionComparer.VersionRelease.Compare(ParseVersion(latestRaw), ParseVersion(currentRaw));
 
-    private static int CompareVersions(string latestRaw, string currentRaw, Version latestNum, Version currentNum)
-    {
-        var numCmp = latestNum.CompareTo(currentNum);
-        if (numCmp != 0) return numCmp;
+    private static NuGetVersion? ParseVersion(string? raw) =>
+        NuGetVersion.TryParse(NormalizeTag(raw), out var version) ? version : null;
 
-        var latestPre = ExtractPreRelease(latestRaw);
-        var currentPre = ExtractPreRelease(currentRaw);
-        var hasLatestPre = latestPre.Length > 0;
-        var hasCurrentPre = currentPre.Length > 0;
-
-        if (!hasLatestPre && !hasCurrentPre) return 0;
-        if (hasLatestPre != hasCurrentPre) return hasCurrentPre ? 1 : -1;
-
-        var latestParts = latestPre.Split('.');
-        var currentParts = currentPre.Split('.');
-        var minLen = Math.Min(latestParts.Length, currentParts.Length);
-        for (var i = 0; i < minLen; i++)
-        {
-            var lp = latestParts[i];
-            var cp = currentParts[i];
-            var lIsNum = int.TryParse(lp, out var lNum);
-            var cIsNum = int.TryParse(cp, out var cNum);
-            if (lIsNum && cIsNum)
-            {
-                var cmp = lNum.CompareTo(cNum);
-                if (cmp != 0) return cmp;
-            }
-            else if (lIsNum != cIsNum)
-            {
-                // Per SemVer 2.0, numeric identifiers have lower precedence than non-numeric identifiers
-                return lIsNum ? -1 : 1;
-            }
-            else
-            {
-                var cmp = string.Compare(lp, cp, StringComparison.OrdinalIgnoreCase);
-                if (cmp != 0) return cmp;
-            }
-        }
-
-        return latestParts.Length.CompareTo(currentParts.Length);
-    }
-
-    private static string ExtractPreRelease(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "";
-        var cleaned = raw.Trim();
-        var plusIdx = cleaned.IndexOf('+');
-        if (plusIdx >= 0)
-            cleaned = cleaned[..plusIdx];
-        var dashIdx = cleaned.IndexOf('-');
-        return dashIdx >= 0 && dashIdx + 1 < cleaned.Length ? cleaned[(dashIdx + 1)..] : "";
-    }
+    private static string NormalizeTag(string? raw) => raw?.Trim().TrimStart('v', 'V') ?? "";
 
     public static async Task<string> DownloadAssetAsync(
         string downloadUrl,
@@ -322,27 +271,5 @@ public static class UpdateService
             return firstZip;
 
         return ("", "");
-    }
-
-    private static bool TryParseVersion(string? raw, out Version version)
-    {
-        version = new Version(0, 0, 0, 0);
-        if (string.IsNullOrWhiteSpace(raw))
-            return false;
-
-        var cleaned = raw.Trim().TrimStart('v', 'V');
-        var suffixIdx = cleaned.IndexOfAny(['-', '+']);
-        if (suffixIdx >= 0)
-            cleaned = cleaned[..suffixIdx];
-
-        if (!Version.TryParse(cleaned, out var parsed))
-            return false;
-
-        version = new Version(
-            Math.Max(0, parsed.Major),
-            Math.Max(0, parsed.Minor),
-            Math.Max(0, parsed.Build),
-            Math.Max(0, parsed.Revision));
-        return true;
     }
 }
