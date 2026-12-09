@@ -466,7 +466,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (ScoreSurface is null || ScoreScrollViewer is null || ScoreScrollViewer.ActualWidth <= 0) return;
         var paperWidth = ScoreSurface.PaperWidthCurrent > 0 ? ScoreSurface.PaperWidthCurrent : ScoreSurface.Width;
         var available = Math.Max(320, ScoreScrollViewer.ActualWidth - 48);
-        var fitScale = Math.Clamp(available / paperWidth, 0.50, 1.0);
+        var maxFitScale = _vm.IsPracticeMode ? 1.85 : 1.0;
+        var fitScale = Math.Clamp(available / paperWidth, 0.50, maxFitScale);
         var scale = _manualZoom ?? fitScale;
         var transform = Math.Abs(scale - 1.0) < 0.01 ? Transform.Identity : new ScaleTransform(scale, scale);
 
@@ -508,8 +509,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (ScoreSurface is null || ScoreScrollViewer is null) return;
         var paperWidth = ScoreSurface.PaperWidthCurrent > 0 ? ScoreSurface.PaperWidthCurrent : ScoreSurface.Width;
         var available = Math.Max(320, ScoreScrollViewer.ActualWidth - 48);
-        var current = _manualZoom ?? Math.Clamp(available / paperWidth, 0.50, 1.0);
-        _manualZoom = Math.Clamp(Math.Round((current + delta) * 20) / 20.0, 0.50, 1.60);
+        var maxFitScale = _vm.IsPracticeMode ? 1.85 : 1.0;
+        var current = _manualZoom ?? Math.Clamp(available / paperWidth, 0.50, maxFitScale);
+        _manualZoom = Math.Clamp(Math.Round((current + delta) * 20) / 20.0, 0.50, 2.00);
         UpdateViewportScale();
     }
 
