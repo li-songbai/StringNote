@@ -30,25 +30,26 @@ public partial class MainWindow
     private double _lastNonZeroAuditionVolume = 0.78;
     private double _lastNonZeroBackingVolume = 0.88;
     private double _lastNonZeroMetronomeVolume = 0.85;
-    private DispatcherTimer? _tabVolumeRefreshDebounceTimer;
     private DispatcherTimer? _volumeSaveDebounceTimer;
     private bool _practiceSyncEnabled = true;
     private double _practiceSyncOffsetSec;
     private TabSection? _practiceSyncTabSection;
     private IReadOnlyList<TabScheduledPlayhead> _practiceSyncTimeline = [];
+    private PracticeBarVisit[] _practiceBarVisits = [];
+    private TabBeatClock? _practiceBeatClock;
     private int _practiceSyncTotalMs;
     private int _practiceSyncBpm = 75;
     private int _practiceSyncBeatsPerBar = 4;
     private int _practiceSyncBeatDen = 4;
     private int _practiceSyncLastTimelineIdx = -1;
-    private int _practiceSyncLastMetronomeBeat = -1;
+    private long _practiceSyncLastMetronomeBeat = -1;
     private double _practiceSyncLastPosSec = -1;
     private bool _metronomeAutoStartedForBacking;
-    private byte[]? _backingDemoWav;
+    private float[]? _backingDemoSamples;
     private string _backingDemoCacheKey = "";
     private int _backingDemoRenderToken;
-    private bool _backingDemoAudioStarted;
-    private double _backingDemoTotalMs;
+    private int _practiceStartToken;
+    private bool _practiceMixEngaged;
 
     private void BpmBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -171,6 +172,10 @@ public partial class MainWindow
         var aiItem = new MenuItem { Header = "AI 识谱导入 / 电吉他编排..." };
         aiItem.Click += AiImport_Click;
         menu.Items.Add(aiItem);
+
+        var guitarProItem = new MenuItem { Header = "导入 Guitar Pro 曲谱..." };
+        guitarProItem.Click += ImportGuitarPro_Click;
+        menu.Items.Add(guitarProItem);
 
         var tokenItem = new MenuItem { Header = "粘贴弦笺口令 / 剪贴板二维码图导入..." };
         tokenItem.Click += ImportShareToken_Click;
@@ -351,7 +356,7 @@ public partial class MainWindow
         if (isPractice)
         {
             LoadPracticeBackingForCurrentSong();
-            SetStatus("已进入「上琴练曲」（F5 / Ctrl+1 切回写谱，Space 启停滚屏，底部可绑定本曲原曲/伴奏 A–B 循环）。");
+            SetStatus("已进入「上琴练曲」。绑定伴奏并对齐谱面后，点击或拖选 TAB 小节即可设置 A–B 循环。");
         }
         else if (mode == WorkspaceMode.DailyGym)
         {
@@ -479,7 +484,7 @@ public partial class MainWindow
         SyncTrayMenuState();
         InvalidateBackingDemoCache();
         if (_practiceDeck?.IsPlayingOrPending == true && _practiceSyncEnabled)
-            _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
+            _ = EnsureBackingDemoRenderedAsync();
         SetStatus($"已切换全应用试听音色：{GuitarAudioService.GetToneDisplayName(tone)}。");
     }
 
@@ -490,7 +495,7 @@ public partial class MainWindow
         SyncTrayMenuState();
         InvalidateBackingDemoCache();
         if (_practiceDeck?.IsPlayingOrPending == true && _practiceSyncEnabled)
-            _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
+            _ = EnsureBackingDemoRenderedAsync();
         if (ScoreToneBox is null) return;
         _syncingScoreTone = true;
         try
@@ -558,37 +563,37 @@ public partial class MainWindow
     private void AuditionVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_syncingVolumeUi || _initializing) return;
-        ApplyAudioVolumes(e.NewValue / 100.0, _backingVolume, _metronome.Volume, persist: true, refreshLiveTab: true);
+        ApplyAudioVolumes(e.NewValue / 100.0, _backingVolume, _metronome.Volume, persist: true);
     }
 
     private void BackingVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_syncingVolumeUi || _initializing) return;
-        ApplyAudioVolumes(_scoreAudio.Volume, e.NewValue / 100.0, _metronome.Volume, persist: true, refreshLiveTab: false);
+        ApplyAudioVolumes(_scoreAudio.Volume, e.NewValue / 100.0, _metronome.Volume, persist: true);
     }
 
     private void MetronomeVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_syncingVolumeUi || _initializing) return;
-        ApplyAudioVolumes(_scoreAudio.Volume, _backingVolume, e.NewValue / 100.0, persist: true, refreshLiveTab: false);
+        ApplyAudioVolumes(_scoreAudio.Volume, _backingVolume, e.NewValue / 100.0, persist: true);
     }
 
     private void ToggleAuditionMute_Click(object sender, RoutedEventArgs e)
     {
         var next = _scoreAudio.Volume > 0.005 ? 0.0 : Math.Clamp(_lastNonZeroAuditionVolume, 0.25, 1.0);
-        ApplyAudioVolumes(next, _backingVolume, _metronome.Volume, persist: true, refreshLiveTab: true);
+        ApplyAudioVolumes(next, _backingVolume, _metronome.Volume, persist: true);
     }
 
     private void ToggleBackingMute_Click(object sender, RoutedEventArgs e)
     {
         var next = _backingVolume > 0.005 ? 0.0 : Math.Clamp(_lastNonZeroBackingVolume, 0.25, 1.0);
-        ApplyAudioVolumes(_scoreAudio.Volume, next, _metronome.Volume, persist: true, refreshLiveTab: false);
+        ApplyAudioVolumes(_scoreAudio.Volume, next, _metronome.Volume, persist: true);
     }
 
     private void ToggleMetronomeMute_Click(object sender, RoutedEventArgs e)
     {
         var next = _metronome.Volume > 0.005 ? 0.0 : Math.Clamp(_lastNonZeroMetronomeVolume, 0.25, 1.0);
-        ApplyAudioVolumes(_scoreAudio.Volume, _backingVolume, next, persist: true, refreshLiveTab: false);
+        ApplyAudioVolumes(_scoreAudio.Volume, _backingVolume, next, persist: true);
     }
 
     private void MixerAutoMetronome_Changed(object sender, RoutedEventArgs e)
@@ -604,21 +609,20 @@ public partial class MainWindow
 
     private void ResetAudioVolumes_Click(object sender, RoutedEventArgs e)
     {
-        ApplyAudioVolumes(0.78, 0.88, 0.85, persist: true, refreshLiveTab: true);
+        ApplyAudioVolumes(0.78, 0.88, 0.85, persist: true);
         SetStatus("已恢复默认音量：吉他试听 78%，伴奏 88%，节拍器 85%。");
     }
 
     private void ApplyAudioVolumesFromSettings(double auditionVol, double backingVol, double metronomeVol)
     {
-        ApplyAudioVolumes(auditionVol, backingVol, metronomeVol, persist: false, refreshLiveTab: true);
+        ApplyAudioVolumes(auditionVol, backingVol, metronomeVol, persist: false);
     }
 
-    private void ApplyAudioVolumes(double auditionVol, double backingVol, double metronomeVol, bool persist, bool refreshLiveTab)
+    private void ApplyAudioVolumes(double auditionVol, double backingVol, double metronomeVol, bool persist)
     {
         var clampedAud = Math.Clamp(auditionVol, 0.0, 1.0);
         var clampedBack = Math.Clamp(backingVol, 0.0, 1.0);
         var clampedMet = Math.Clamp(metronomeVol, 0.0, 1.0);
-        var auditionChanged = Math.Abs(_scoreAudio.Volume - clampedAud) >= 0.001;
 
         if (clampedAud > 0.01)
             _lastNonZeroAuditionVolume = clampedAud;
@@ -636,22 +640,12 @@ public partial class MainWindow
         MetronomeService.DefaultVolume = clampedMet;
         _metronome.Volume = clampedMet;
         TheoryStudio?.SetAudioVolumes(clampedAud, clampedMet);
+        ApplyPracticeMix();
 
         SyncAudioVolumeControls(clampedAud, clampedBack, clampedMet);
         SyncTrayMenuState();
 
-        if (refreshLiveTab && auditionChanged && (_playingTabSection is not null || (_practiceDeck?.IsPlayingOrPending == true && _practiceSyncEnabled)))
-        {
-            _tabVolumeRefreshDebounceTimer ??= CreateOneShotTimer(70, () =>
-            {
-                if (_playingTabSection is not null)
-                    RefreshActiveTabPreviewVolume();
-                else if (_practiceDeck?.IsPlaying == true && _practiceSyncEnabled)
-                    SyncBackingDemoAudioAtPosition(_practiceDeck.PositionSeconds, forceRestart: true);
-            });
-            _tabVolumeRefreshDebounceTimer.Stop();
-            _tabVolumeRefreshDebounceTimer.Start();
-        }
+        if (_tabPreviewAudio is not null) _tabPreviewAudio.Volume = (float)clampedAud;
 
         if (persist)
         {
@@ -901,7 +895,7 @@ public partial class MainWindow
         {
             _vm.CommitBpmText();
             var bpm = _selectedSong is { Bpm: >= 30 and <= 240 } ? _selectedSong.Bpm : _trayPreferredBpm;
-            var isSyncedToTab = _playingTabSection is not null && _tabPreviewRendered is not null;
+            var isSyncedToTab = _playingTabSection is not null && _tabPreviewAudio is not null;
             var isSyncedToBacking = !isSyncedToTab && _practiceSyncEnabled && _practiceDeck?.IsPlaying == true;
             var beats = isSyncedToTab
                 ? _tabPreviewBeatsPerBar
@@ -920,18 +914,17 @@ public partial class MainWindow
                     : _vm.Practice.MetronomeMeterLabel;
             if (isSyncedToTab)
             {
-                var elapsedMs = _scoreAudio.TryGetPlaybackPositionMs(out var audioMs)
-                    ? audioMs
-                    : (_tabPreviewClock?.Elapsed.TotalMilliseconds ?? 0.0);
+                var elapsedMs = _tabPreviewAudio?.PositionMs ?? 0;
                 var beatMs = (60000.0 / Math.Max(24, _tabPreviewBpm)) * (4.0 / Math.Max(1, _tabPreviewBeatDen));
-                _tabPreviewLastMetronomeBeat = (int)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, beatMs));
+                _tabPreviewLastMetronomeBeat = _tabPreviewBeatClock?.At(elapsedMs + 8).Index
+                    ?? (long)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, beatMs));
             }
             else if (isSyncedToBacking && _practiceDeck is not null)
             {
                 var syncMs = (_practiceDeck.PositionSeconds - _practiceSyncOffsetSec) * 1000.0;
                 var beatMs = (60000.0 / Math.Max(24, _practiceSyncBpm)) * (4.0 / Math.Max(1, _practiceSyncBeatDen));
                 _practiceSyncLastMetronomeBeat = syncMs >= 0
-                    ? (int)Math.Floor((syncMs + 12.0) / Math.Max(50.0, beatMs))
+                    ? _practiceBeatClock?.At(syncMs).Index ?? (long)Math.Floor(syncMs / Math.Max(50.0, beatMs))
                     : -1;
             }
             _metronome.Start(effBpm, beats, externalSync: isSyncedToTab || isSyncedToBacking);
@@ -953,11 +946,20 @@ public partial class MainWindow
             SyncTrayMenuState();
             SetStatus("节拍器已停止。");
         }
+        ApplyPracticeMix();
     }
 
     private void MetronomeMeter_Click(object sender, RoutedEventArgs e)
     {
         var (label, beats) = _vm.Practice.CycleMeter();
+        if (_practiceMixEngaged)
+        {
+            RebuildPracticeBackingSyncTimeline();
+            _practiceSyncLastMetronomeBeat = -1;
+            ApplyPracticeMix();
+            beats = _practiceSyncBeatsPerBar;
+            label = $"{beats}/{_practiceSyncBeatDen}";
+        }
         _metronome.BeatsPerBar = beats;
         if (_metronome.IsRunning)
             UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: beats, bpm: _metronome.Bpm);
@@ -978,7 +980,7 @@ public partial class MainWindow
     private void EnsurePracticeDeckInitialized()
     {
         if (_practiceDeck is not null) return;
-        _practiceDeck = new WinAudioDeckBackend { Volume = _backingVolume };
+        _practiceDeck = new WinAudioDeckBackend { Volume = _backingVolume, MixPracticeOverlays = true };
         _practiceDeck.MediaReady += duration =>
         {
             Dispatcher.Invoke(() =>
@@ -992,23 +994,9 @@ public partial class MainWindow
         {
             Dispatcher.Invoke(() =>
             {
-                if (_practiceLoopA.HasValue && _practiceLoopB.HasValue && _practiceLoopB.Value > _practiceLoopA.Value + 0.4)
-                {
-                    _practiceSyncLastTimelineIdx = -1;
-                    _practiceSyncLastMetronomeBeat = -1;
-                    _practiceSyncLastPosSec = -1;
-                    _backingDemoAudioStarted = false;
-                    _practiceDeck.Seek(_practiceLoopA.Value);
-                    _practiceDeck.Play();
-                    if (_practiceSyncEnabled)
-                        SyncBackingDemoAudioAtPosition(_practiceLoopA.Value, forceRestart: true);
-                }
-                else
-                {
-                    _practiceDeckTimer?.Stop();
-                    ReleaseBackingMasterClockSync(clearPlayhead: true);
-                    RefreshPracticeAudioReadout();
-                }
+                _practiceDeckTimer?.Stop();
+                ReleaseBackingMasterClockSync(clearPlayhead: true);
+                RefreshPracticeAudioReadout();
             });
         };
         _practiceDeck.MediaError += err =>
@@ -1022,7 +1010,7 @@ public partial class MainWindow
             });
         };
 
-        // 20ms (50 FPS) render-priority timer locks TAB playhead & synced metronome tightly to backing audio timeline
+        // The UI polls the output position for the playhead and the visible beat indicator.
         _practiceDeckTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
         _practiceDeckTimer.Tick += (_, _) => OnPracticeDeckTick();
     }
@@ -1031,6 +1019,8 @@ public partial class MainWindow
     {
         _practiceSyncTabSection = null;
         _practiceSyncTimeline = [];
+        _practiceBarVisits = [];
+        _practiceBeatClock = null;
         _practiceSyncTotalMs = 0;
         // Audio-track-native timeline MUST use the backing track's 1.00x BaseBpm so speed ratios stay 100% phase-locked!
         _practiceSyncBpm = _practiceBaseBpm is >= 24 and <= 240
@@ -1045,12 +1035,16 @@ public partial class MainWindow
         var capo = GuitarAudioService.ParseCapoFret(_selectedSong.Capo);
         foreach (var sec in _selectedSong.TabSections)
         {
-            var steps = TabPainter.BuildPlaybackSteps(sec, MusicTheoryCatalog.Tunings[0], capo);
+            var barStartSteps = new List<int>();
+            var steps = TabPainter.BuildPlaybackSteps(sec, MusicTheoryCatalog.Tunings[0], capo, barStartSteps);
             if (steps.Count == 0) continue;
             var (timeline, totalMs, beatsPerBar, beatDen) = GuitarAudioService.BuildTabPlayheadTimeline(sec, steps, _practiceSyncBpm);
             if (timeline.Count == 0) continue;
             _practiceSyncTabSection = sec;
             _practiceSyncTimeline = timeline;
+            _practiceBarVisits = PracticeBarLoop.BuildVisits(barStartSteps, timeline, totalMs);
+            if (_practiceBarVisits.Length > 0)
+                _practiceBeatClock = new TabBeatClock(sec, _practiceBarVisits);
             _practiceSyncTotalMs = totalMs;
             _practiceSyncBeatsPerBar = beatsPerBar;
             _practiceSyncBeatDen = beatDen;
@@ -1065,7 +1059,8 @@ public partial class MainWindow
         _practiceSyncLastMetronomeBeat = -1;
         _practiceSyncLastPosSec = -1;
 
-        if (!_practiceSyncEnabled)
+        _practiceMixEngaged = _practiceSyncEnabled;
+        if (!_practiceMixEngaged)
             return;
 
         var effBpm = Math.Clamp((int)Math.Round(_practiceSyncBpm * _practiceSpeed), 30, 240);
@@ -1087,33 +1082,32 @@ public partial class MainWindow
             UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: _practiceSyncBeatsPerBar, bpm: effBpm);
             SyncTrayMenuState();
         }
+        ApplyPracticeMix();
     }
 
     private string BuildBackingDemoCacheKey()
     {
         if (_practiceSyncTabSection is null || _selectedSong is null)
             return "";
-        var effBpm = Math.Clamp(_practiceSyncBpm * _practiceSpeed, 24.0, 240.0);
-        return $"{_selectedSong.Id}|{_practiceSyncTabSection.Id}|{_selectedSong.Capo}|{effBpm:F2}|{_scoreAudio.Tone}|{_practiceSyncTimeline.Count}";
+        return $"{_selectedSong.Id}|{_practiceSyncTabSection.Id}|{_selectedSong.Capo}|{_practiceSyncBpm}|{_scoreAudio.Tone}|{_practiceSyncTimeline.Count}";
     }
 
     private void InvalidateBackingDemoCache()
     {
         _backingDemoRenderToken++;
-        _backingDemoWav = null;
+        _backingDemoSamples = null;
         _backingDemoCacheKey = "";
-        _backingDemoTotalMs = 0;
-        _backingDemoAudioStarted = false;
+        ApplyPracticeMix();
     }
 
     private async Task<bool> EnsureBackingDemoRenderedAsync()
     {
         RebuildPracticeBackingSyncTimeline();
-        if (_practiceSyncTabSection is not { } sec || _selectedSong is null)
+        if (_practiceSyncTabSection is not { } sec || _selectedSong is null || _practiceDeck?.PracticeMixFormat is not { } format)
             return false;
 
         var key = BuildBackingDemoCacheKey();
-        if (_backingDemoWav is { Length: > 44 } && string.Equals(_backingDemoCacheKey, key, StringComparison.Ordinal))
+        if (_backingDemoSamples is { Length: > 0 } && string.Equals(_backingDemoCacheKey, key, StringComparison.Ordinal))
             return true;
 
         var token = ++_backingDemoRenderToken;
@@ -1123,101 +1117,47 @@ public partial class MainWindow
         if (steps.Count == 0)
             return false;
 
-        var effBpm = Math.Clamp(_practiceSyncBpm * _practiceSpeed, 24.0, 240.0);
+        var bpm = _practiceSyncBpm;
         var tone = _scoreAudio.Tone;
-
-        TabRenderedPlayback rendered;
+        float[] samples;
         try
         {
-            rendered = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, effBpm, masterVolume: 1.0, tone));
+            samples = await Task.Run(() =>
+            {
+                var rendered = GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, bpm, masterVolume: 1.0, tone);
+                return rendered.WavBytes.Length > 44 ? PracticeAudioMixer.ReadClip(rendered.WavBytes, format) : [];
+            });
         }
-        catch
+        catch (Exception ex)
         {
+            LibraryStore.AppendCrashLog("RenderPracticeGuitar", ex);
             return false;
         }
 
-        if (token != _backingDemoRenderToken)
+        if (token != _backingDemoRenderToken || samples.Length == 0)
             return false;
 
-        if (rendered.WavBytes.Length <= 44)
-            return false;
-
-        _backingDemoWav = rendered.WavBytes;
+        _backingDemoSamples = samples;
         _backingDemoCacheKey = key;
-        _backingDemoTotalMs = rendered.TotalDurationMs;
+        ApplyPracticeMix();
         return true;
     }
 
-    private async Task EnsureBackingDemoRenderedAndSyncIfPlayingAsync()
+    private void ApplyPracticeMix()
     {
-        _scoreAudio.Stop();
-        _backingDemoAudioStarted = false;
-        var ok = await EnsureBackingDemoRenderedAsync();
-        if (ok && _practiceDeck?.IsPlaying == true && _practiceSyncEnabled)
-            SyncBackingDemoAudioAtPosition(_practiceDeck.PositionSeconds, forceRestart: true);
-    }
-
-    private void SyncBackingDemoAudioAtPosition(double posSec, bool forceRestart)
-    {
-        if (!_practiceSyncEnabled || _practiceDeck?.IsPlaying != true)
+        if (_practiceDeck is null)
             return;
-
-        if (_scoreAudio.Volume <= 0.005)
-        {
-            if (_backingDemoAudioStarted)
-            {
-                _scoreAudio.Stop();
-                _backingDemoAudioStarted = false;
-            }
-            return;
-        }
-
-        if (_backingDemoWav is not { Length: > 44 } wav)
-            return;
-
-        var syncAudioSec = posSec - _practiceSyncOffsetSec;
-        if (syncAudioSec < -0.015)
-        {
-            if (_backingDemoAudioStarted)
-            {
-                _scoreAudio.Stop();
-                _backingDemoAudioStarted = false;
-            }
-            return;
-        }
-
-        var speed = Math.Clamp(_practiceSpeed, 0.5, 1.5);
-        var expectedGuitarMs = Math.Max(0.0, syncAudioSec / speed * 1000.0);
-        if (_backingDemoTotalMs > 0 && expectedGuitarMs >= _backingDemoTotalMs - 30)
-        {
-            if (_backingDemoAudioStarted)
-            {
-                _scoreAudio.Stop();
-                _backingDemoAudioStarted = false;
-            }
-            return;
-        }
-
-        if (!forceRestart && _backingDemoAudioStarted)
-        {
-            // Both WSOLA backing track & simulated guitar run on 44.1 kHz waveOut hardware clocks;
-            // only resync if OS stall introduces >180ms drift (zero false chops!)
-            if (_scoreAudio.TryGetPlaybackPositionMs(out var guitarMs) && Math.Abs(guitarMs - expectedGuitarMs) <= 180.0)
-                return;
-        }
-
-        _scoreAudio.PlayPreRenderedWav(wav, gain: _scoreAudio.Volume, startOffsetMs: expectedGuitarMs);
-        _backingDemoAudioStarted = true;
+        var beatSeconds = 60.0 / Math.Max(24, _practiceSyncBpm) * (4.0 / Math.Max(1, _practiceSyncBeatDen));
+        _practiceDeck.SetPracticeOverlays(_practiceMixEngaged ? _backingDemoSamples : null,
+            _practiceSyncOffsetSec, beatSeconds, _practiceSyncBeatsPerBar, _practiceBeatClock);
+        _practiceDeck.SetPracticeVolumes(_scoreAudio.Volume,
+            _practiceMixEngaged && _metronome.IsRunning ? _metronome.Volume : 0);
     }
 
     private void ReleaseBackingMasterClockSync(bool clearPlayhead)
     {
-        if (_backingDemoAudioStarted || _playingTabSection is null)
-        {
-            _backingDemoAudioStarted = false;
-            if (_playingTabSection is null)
-                _scoreAudio.Stop();
-        }
+        _practiceMixEngaged = false;
+        ApplyPracticeMix();
 
         if (_metronomeAutoStartedForBacking)
         {
@@ -1267,23 +1207,20 @@ public partial class MainWindow
             }
         }
 
-        // 2. Drive speed-locked metronome clicks directly from backing audio timeline
-        if (triggerMetronome && _metronome.IsRunning && syncElapsedMs >= -10.0)
+        // The mixer plays the click. This updates the beat indicator from the audible position.
+        if (triggerMetronome && _metronome.IsRunning && syncElapsedMs >= 0)
         {
             var beatMs = (60000.0 / Math.Max(24, _practiceSyncBpm)) * (4.0 / Math.Max(1, _practiceSyncBeatDen));
-            var totalBeat = (int)Math.Floor((Math.Max(0.0, syncElapsedMs) + 12.0) / Math.Max(50.0, beatMs));
+            var beat = _practiceBeatClock?.At(syncElapsedMs);
+            var totalBeat = beat?.Index ?? (long)Math.Floor(syncElapsedMs / beatMs);
             if (totalBeat >= 0 && totalBeat != _practiceSyncLastMetronomeBeat)
             {
                 _practiceSyncLastMetronomeBeat = totalBeat;
-                var beatsPerBar = Math.Max(1, _practiceSyncBeatsPerBar);
+                var beatsPerBar = beat?.BeatsPerBar ?? Math.Max(1, _practiceSyncBeatsPerBar);
                 var effBpm = Math.Clamp((int)Math.Round(_practiceSyncBpm * _practiceSpeed), 30, 240);
-                _metronome.TriggerSyncedBeat((totalBeat % beatsPerBar) + 1, beatsPerBar, effBpm);
+                _metronome.TriggerSyncedBeat(beat?.Beat ?? (int)(totalBeat % beatsPerBar) + 1, beatsPerBar, effBpm, playClick: false);
             }
         }
-
-        // 3. Drive synced simulated guitar demo track (respects independent Guitar Audition volume; 0% mutes cleanly!)
-        if (triggerMetronome)
-            SyncBackingDemoAudioAtPosition(posSec, forceRestart: false);
     }
 
     private void LoadPracticeBackingForCurrentSong()
@@ -1324,7 +1261,8 @@ public partial class MainWindow
                     _practiceSyncOffsetSec = Math.Max(0.0, matched.SyncOffsetSec);
                     _practiceDeck!.Volume = _backingVolume;
                     _practiceDeck.Open(absPath, initialSpeed: _practiceSpeed, initialSeekSec: _practiceLoopA, autoPlay: false);
-                    if (_practiceSyncEnabled && Math.Abs(_practiceSpeed - 1.0) > 0.005)
+                    _practiceDeck.SetPracticeLoop(_practiceLoopA, _practiceLoopB);
+                    if (_practiceSyncEnabled && _practiceDeck.HasMedia)
                     {
                         var effBpm = Math.Clamp((int)Math.Round(_practiceBaseBpm * _practiceSpeed), 24, 240);
                         SetDisplayedSongBpmQuietly(effBpm);
@@ -1346,6 +1284,7 @@ public partial class MainWindow
 
     private void StopPracticeBackingAudio(bool closeMedia)
     {
+        _practiceStartToken++;
         _practiceDeckTimer?.Stop();
         if (_practiceDeck is not null)
         {
@@ -1360,6 +1299,8 @@ public partial class MainWindow
 
     private void DisposePracticeBackingAudio()
     {
+        _practiceStartToken++;
+        _backingDemoRenderToken++;
         _practiceDeckTimer?.Stop();
         _practiceDeckTimer = null;
         _practiceDeck?.Dispose();
@@ -1393,6 +1334,13 @@ public partial class MainWindow
     private void SyncPracticeBackingUi()
     {
         var hasTrack = _practiceTrack is not null && _practiceDeck?.HasMedia == true;
+        if (BackingVolumeRow is not null)
+            BackingVolumeRow.Visibility = hasTrack ? Visibility.Visible : Visibility.Collapsed;
+        var selectableSection = hasTrack && _practiceSyncEnabled ? _practiceSyncTabSection?.Id : null;
+        var selectedBars = selectableSection is not null && _practiceLoopA is double a && _practiceLoopB is double b
+            ? PracticeBarLoop.Restore(_practiceBarVisits, _practiceSyncOffsetSec, a, b)
+            : null;
+        ScoreSurface?.SetPracticeLoopSelection(selectableSection, selectedBars);
         if (PracticeBackingBar is not null)
             PracticeBackingBar.Visibility = hasTrack ? Visibility.Visible : Visibility.Collapsed;
         if (PracticeAudioBindText is not null)
@@ -1410,6 +1358,7 @@ public partial class MainWindow
             PracticeAudioSetBBtn.Content = _practiceLoopB.HasValue ? $"B {FormatTimeShort(_practiceLoopB.Value / speedDiv)}" : "设B";
         if (PracticeAudioClearABBtn is not null)
             PracticeAudioClearABBtn.Visibility = hasLoop ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePracticeLoopIndicator();
 
         if (PracticeAudioSyncBtn is not null)
         {
@@ -1427,6 +1376,28 @@ public partial class MainWindow
 
         RefreshPracticeAudioReadout();
     }
+
+    private void UpdatePracticeLoopIndicator()
+    {
+        if (PracticeLoopIndicator is null)
+            return;
+        if (_practiceDeck is not { HasMedia: true, DurationSeconds: > 0 } deck ||
+            _practiceLoopA is not double a || _practiceLoopB is not double b || b <= a)
+        {
+            PracticeLoopIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var start = Math.Clamp(a / deck.DurationSeconds, 0, 1);
+        var end = Math.Clamp(b / deck.DurationSeconds, start, 1);
+        var trackWidth = Math.Max(0, PracticeLoopTrack.ActualWidth);
+        Canvas.SetLeft(PracticeLoopIndicator, start * trackWidth);
+        PracticeLoopIndicator.Width = (end - start) * trackWidth;
+        PracticeLoopIndicator.Background = AppDialogs.AccentTintBorderBrush;
+        PracticeLoopIndicator.Visibility = Visibility.Visible;
+    }
+
+    private void PracticeLoopTrack_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePracticeLoopIndicator();
 
     private void RefreshPracticeAudioReadout()
     {
@@ -1461,24 +1432,7 @@ public partial class MainWindow
             return;
         }
 
-        _practiceDeck.PollTick();
         var posSec = _practiceDeck.PositionSeconds;
-        if (_practiceDeck.IsPlaying &&
-            _practiceLoopA.HasValue && _practiceLoopB.HasValue &&
-            _practiceLoopB.Value > _practiceLoopA.Value + 0.4)
-        {
-            if (posSec >= _practiceLoopB.Value)
-            {
-                _practiceSyncLastTimelineIdx = -1;
-                _practiceSyncLastMetronomeBeat = -1;
-                _practiceSyncLastPosSec = -1;
-                _backingDemoAudioStarted = false;
-                _practiceDeck.Seek(_practiceLoopA.Value);
-                posSec = _practiceLoopA.Value;
-                if (_practiceSyncEnabled)
-                    SyncBackingDemoAudioAtPosition(posSec, forceRestart: true);
-            }
-        }
 
         if (_practiceDeck.IsPlaying)
             UpdatePracticeBackingSyncAtPosition(posSec, triggerMetronome: true);
@@ -1486,7 +1440,7 @@ public partial class MainWindow
         RefreshPracticeAudioReadout();
     }
 
-    private void PracticeAudioBind_Click(object sender, RoutedEventArgs e)
+    private async void PracticeAudioBind_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;
         var dialog = new OpenFileDialog
@@ -1532,13 +1486,12 @@ public partial class MainWindow
             StopMainScoreTabPreview();
             InvalidateBackingDemoCache();
             _practiceDeck!.Volume = _backingVolume;
-            _practiceDeck.Open(absPath, initialSpeed: 1.0, initialSeekSec: 0, autoPlay: true);
-            EngageBackingMasterClockSync();
-            _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
-            _practiceDeckTimer?.Start();
+            _practiceDeck.Open(absPath);
             SyncPracticeBackingUi();
+            if (!await StartPracticeBackingAsync())
+                return;
             var dedupHint = deduplicated ? "（已复用去重托管音频）" : "（已安全托管至本地音频库）";
-            SetStatus($"已为《{_selectedSong.Title}》绑定跟练音频「{record.Title}」{dedupHint}，已自动开启伴奏与谱面联动。");
+            SetStatus($"已为《{_selectedSong?.Title}》绑定跟练音频「{record.Title}」{dedupHint}，并开始播放。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -1560,26 +1513,35 @@ public partial class MainWindow
 
         StopMainScoreTabPreview();
         if (_practiceLoopA.HasValue && _practiceLoopB.HasValue &&
-            _practiceLoopB.Value > _practiceLoopA.Value + 0.4 &&
+            _practiceLoopB.Value > _practiceLoopA.Value + 0.05 &&
             (_practiceDeck.PositionSeconds < _practiceLoopA.Value || _practiceDeck.PositionSeconds >= _practiceLoopB.Value))
         {
             _practiceDeck.Seek(_practiceLoopA.Value);
         }
 
-        // Ensure simulated guitar demo WAV is ready BEFORE starting backing audio so Beat 1 hits in unison
-        if (_practiceSyncEnabled && _scoreAudio.Volume > 0.005)
+        await StartPracticeBackingAsync();
+    }
+
+    private async Task<bool> StartPracticeBackingAsync()
+    {
+        if (_practiceDeck?.HasMedia != true)
+            return false;
+        var token = ++_practiceStartToken;
+        // Prepare the guitar clip before the first mixed buffer.
+        if (_practiceSyncEnabled)
             await EnsureBackingDemoRenderedAsync();
 
-        if (_practiceDeck is null || !_practiceDeck.HasMedia)
-            return;
+        if (token != _practiceStartToken || !_practiceDeck.HasMedia || _playingTabSection is not null)
+            return false;
 
         _practiceDeck.Volume = _backingVolume;
         EngageBackingMasterClockSync();
         _practiceDeck.Play();
-        if (_practiceSyncEnabled)
-            SyncBackingDemoAudioAtPosition(_practiceDeck.PositionSeconds, forceRestart: true);
+        if (!_practiceDeck.IsPlaying)
+            return false;
         _practiceDeckTimer?.Start();
-        RefreshPracticeAudioReadout();
+        SyncPracticeBackingUi();
+        return true;
     }
 
     private void PracticeAudioSyncToggle_Click(object sender, RoutedEventArgs e)
@@ -1590,7 +1552,7 @@ public partial class MainWindow
             if (_practiceDeck?.IsPlayingOrPending == true)
             {
                 EngageBackingMasterClockSync();
-                _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
+                _ = EnsureBackingDemoRenderedAsync();
             }
             else
             {
@@ -1660,9 +1622,8 @@ public partial class MainWindow
         if (_practiceDeck is not null && _practiceDeck.HasMedia && _practiceSyncEnabled)
         {
             UpdatePracticeBackingSyncAtPosition(_practiceDeck.PositionSeconds, triggerMetronome: false);
-            if (_practiceDeck.IsPlaying)
-                SyncBackingDemoAudioAtPosition(_practiceDeck.PositionSeconds, forceRestart: true);
         }
+        ApplyPracticeMix();
         SetStatus($"已将伴奏与六线谱第 1 小节对齐起点设为 {_practiceSyncOffsetSec:0.00}s（已自动保存）。");
     }
 
@@ -1738,17 +1699,8 @@ public partial class MainWindow
         if (updateDisplayedBpm && _practiceSyncEnabled && _practiceBaseBpm is >= 24 and <= 240)
             SetDisplayedSongBpmQuietly(effBpm);
 
-        InvalidateBackingDemoCache();
         PersistPracticeBackingState();
         SyncPracticeBackingUi();
-
-        if (_practiceSyncEnabled)
-        {
-            if (_practiceDeck.IsPlayingOrPending)
-                _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
-            else
-                _ = EnsureBackingDemoRenderedAsync();
-        }
         if (_practiceSyncEnabled && _metronome.IsRunning)
         {
             _metronome.Bpm = effBpm;
@@ -1769,12 +1721,12 @@ public partial class MainWindow
         var clamped = Math.Clamp(newBaseBpm, 24, 240);
         _practiceBaseBpm = clamped;
         _practiceSpeed = 1.0;
+        RebuildPracticeBackingSyncTimeline();
+        InvalidateBackingDemoCache();
         if (_practiceDeck is not null && _practiceDeck.HasMedia)
             _practiceDeck.SpeedRatio = 1.0;
         SetDisplayedSongBpmQuietly(clamped);
         SaveSelectedSongQuietly();
-        RebuildPracticeBackingSyncTimeline();
-        InvalidateBackingDemoCache();
         PersistPracticeBackingState();
         SyncPracticeBackingUi();
         if (_metronome.IsRunning)
@@ -1785,7 +1737,7 @@ public partial class MainWindow
             SyncTrayMenuState();
         }
         if (_practiceSyncEnabled && _practiceDeck?.IsPlayingOrPending == true)
-            _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
+            _ = EnsureBackingDemoRenderedAsync();
         SetStatus($"已将 {clamped} BPM 标定为本伴奏的 1.00x 原速基准，后续调节 BPM 与倍率将自动双向换算。");
     }
 
@@ -1795,12 +1747,13 @@ public partial class MainWindow
         _practiceLoopA = Math.Max(0, _practiceDeck.PositionSeconds);
         if (_practiceLoopB.HasValue && _practiceLoopB.Value <= _practiceLoopA.Value + 0.4)
             _practiceLoopB = null;
+        _practiceDeck.SetPracticeLoop(_practiceLoopA, _practiceLoopB);
         PersistPracticeBackingState();
         SyncPracticeBackingUi();
         SetStatus($"已设本曲跟练 A–B 循环起点 A = {FormatTimeShort(_practiceLoopA.Value)}。");
     }
 
-    private void PracticeAudioSetB_Click(object sender, RoutedEventArgs e)
+    private async void PracticeAudioSetB_Click(object sender, RoutedEventArgs e)
     {
         if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
         var pos = Math.Max(0.5, _practiceDeck.PositionSeconds);
@@ -1811,31 +1764,57 @@ public partial class MainWindow
         _practiceLoopB = pos;
         PersistPracticeBackingState();
         SyncPracticeBackingUi();
-        _practiceDeck.Seek(_practiceLoopA.Value);
-        _practiceSyncLastTimelineIdx = -1;
-        _practiceSyncLastMetronomeBeat = -1;
-        _practiceSyncLastPosSec = -1;
-        _backingDemoAudioStarted = false;
+        _practiceDeck.SetPracticeLoop(_practiceLoopA, _practiceLoopB, jumpToStart: true);
+        ResetPracticeBackingCursor();
         if (!_practiceDeck.IsPlayingOrPending)
         {
             StopMainScoreTabPreview();
-            EngageBackingMasterClockSync();
-            _practiceDeck.Play();
-            if (_practiceSyncEnabled)
-                _ = EnsureBackingDemoRenderedAndSyncIfPlayingAsync();
-            _practiceDeckTimer?.Start();
-        }
-        else if (_practiceSyncEnabled)
-        {
-            SyncBackingDemoAudioAtPosition(_practiceLoopA.Value, forceRestart: true);
+            if (!await StartPracticeBackingAsync())
+                return;
         }
         SetStatus($"已开启本曲跟练 A–B 循环：{FormatTimeShort(_practiceLoopA.Value)} → {FormatTimeShort(_practiceLoopB.Value)}。");
     }
 
-    private void PracticeAudioClearAB_Click(object sender, RoutedEventArgs e)
+    private void SetPracticeLoopFromBars(int first, int last)
+    {
+        if (!_practiceSyncEnabled || _practiceDeck is not { HasMedia: true } deck)
+            return;
+
+        var range = PracticeBarLoop.Find(_practiceBarVisits, first, last, _practiceSyncOffsetSec,
+            deck.PositionSeconds, deck.DurationSeconds);
+        if (range is not { } loop)
+        {
+            SetStatus("所选小节无法对应到一段完整伴奏。请检查对齐起点，或缩小反复段中的选区。");
+            return;
+        }
+
+        _practiceLoopA = loop.StartSeconds;
+        _practiceLoopB = loop.EndSeconds;
+        ResetPracticeBackingCursor();
+        deck.SetPracticeLoop(_practiceLoopA, _practiceLoopB, jumpToStart: true);
+        PersistPracticeBackingState();
+        SyncPracticeBackingUi();
+        UpdatePracticeBackingSyncAtPosition(deck.PositionSeconds, triggerMetronome: false);
+        var bars = first == last ? $"第 {first + 1} 小节" : $"第 {first + 1}–{last + 1} 小节";
+        var repeat = loop.PassCount > 1 ? $"（第 {loop.Pass} 遍）" : "";
+        var times = $"{FormatTimeShort(loop.StartSeconds / _practiceSpeed)}–{FormatTimeShort(loop.EndSeconds / _practiceSpeed)}";
+        SetStatus($"循环{bars}{repeat} · {times}");
+    }
+
+    private void ResetPracticeBackingCursor()
+    {
+        _practiceSyncLastTimelineIdx = -1;
+        _practiceSyncLastMetronomeBeat = -1;
+        _practiceSyncLastPosSec = -1;
+    }
+
+    private void PracticeAudioClearAB_Click(object sender, RoutedEventArgs e) => ClearPracticeLoop();
+
+    private void ClearPracticeLoop()
     {
         _practiceLoopA = null;
         _practiceLoopB = null;
+        _practiceDeck?.SetPracticeLoop(null, null);
         PersistPracticeBackingState();
         SyncPracticeBackingUi();
         SetStatus("已清除本曲跟练音频的 A–B 循环区间。");
@@ -1880,13 +1859,10 @@ public partial class MainWindow
             _practiceSyncLastTimelineIdx = -1;
             _practiceSyncLastMetronomeBeat = -1;
             _practiceSyncLastPosSec = -1;
-            _backingDemoAudioStarted = false;
             _practiceDeck.Seek(seekPos);
             if (_practiceSyncEnabled)
             {
                 UpdatePracticeBackingSyncAtPosition(seekPos, triggerMetronome: false);
-                if (_practiceDeck.IsPlaying)
-                    SyncBackingDemoAudioAtPosition(seekPos, forceRestart: true);
             }
             RefreshPracticeAudioReadout();
         }

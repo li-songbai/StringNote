@@ -1,8 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.Input;
 
 namespace Xianpu.Desktop;
 
@@ -109,24 +112,12 @@ internal static class AppDialogs
         cardLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cardLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Draggable native-chrome header (symmetrical 18px horizontal alignment with body & footer)
         var headerGrid = new Grid
         {
-            Margin = new Thickness(18, 14, 18, 12),
-            Background = Brushes.Transparent,
-            Cursor = Cursors.Arrow
+            Margin = new Thickness(12, 0, 8, 0)
         };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        headerGrid.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.LeftButton == MouseButtonState.Pressed && e.ClickCount == 1)
-            {
-                try { window.DragMove(); } catch { }
-            }
-        };
 
         var resolvedBadgeColor = badgeColor ?? AccentColor;
         var isDangerBadge = resolvedBadgeColor == DangerColor || resolvedBadgeColor == ErrorBadgeColor;
@@ -196,13 +187,18 @@ internal static class AppDialogs
         Grid.SetColumn(titleStack, 1);
         headerGrid.Children.Add(titleStack);
 
-        var closeBtn = CreateCloseButton(window);
-        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
-        Grid.SetColumn(closeBtn, 2);
-        headerGrid.Children.Add(closeBtn);
-
-        Grid.SetRow(headerGrid, 0);
-        cardLayout.Children.Add(headerGrid);
+        var titleBar = new Wpf.Ui.Controls.TitleBar
+        {
+            Header = headerGrid,
+            Height = string.IsNullOrWhiteSpace(subtitle) ? 48 : 56,
+            ShowMinimize = false,
+            ShowMaximize = false,
+            ShowHelp = false,
+            ShowClose = true,
+            ForceShutdown = false,
+            ButtonsForeground = MutedBrush
+        };
+        cardLayout.Children.Add(titleBar);
 
         var separator = new Border
         {
@@ -223,6 +219,78 @@ internal static class AppDialogs
         window.Content = card;
 
         return window;
+    }
+
+    internal static async Task<T> RunWorkAsync<T>(Window owner, string title, Func<CancellationToken, T> work)
+    {
+        var window = CreateCardWindow(owner, title, null, 420, null, false, out var body,
+            badgeIcon: Wpf.Ui.Controls.SymbolRegular.Document24);
+        var running = new DockPanel();
+        var progress = new Wpf.Ui.Controls.ProgressRing
+        {
+            Width = 24,
+            Height = 24,
+            IsIndeterminate = true,
+            Foreground = AccentBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0)
+        };
+        DockPanel.SetDock(progress, Dock.Left);
+        running.Children.Add(progress);
+        var cancel = CreateSecondaryButton(window, "取消");
+        DockPanel.SetDock(cancel, Dock.Right);
+        running.Children.Add(cancel);
+        var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = BodyBrush };
+        running.Children.Add(status);
+        body.Children.Add(running);
+
+        Task? execution = null;
+        var result = default(T);
+        var canClose = false;
+        var command = new AsyncRelayCommand(async token =>
+        {
+            try
+            {
+                result = await Task.Run(() => work(token), token);
+            }
+            finally
+            {
+                canClose = true;
+                if (window.IsVisible)
+                    window.Close();
+            }
+        });
+        cancel.Command = command.CreateCancelCommand();
+        window.InputBindings.Add(new KeyBinding(cancel.Command, Key.Escape, ModifierKeys.None));
+
+        var textStyle = new Style(typeof(TextBlock));
+        textStyle.Setters.Add(new Setter(TextBlock.TextProperty, "正在处理…"));
+        var canceling = new DataTrigger
+        {
+            Binding = new Binding(nameof(IAsyncRelayCommand.IsCancellationRequested)) { Source = command },
+            Value = true
+        };
+        canceling.Setters.Add(new Setter(TextBlock.TextProperty, "正在取消…"));
+        textStyle.Triggers.Add(canceling);
+        status.Style = textStyle;
+
+        _ = window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (window.IsVisible)
+                execution = command.ExecuteAsync(null);
+        }));
+        window.Closing += (_, e) =>
+        {
+            if (canClose || !command.IsRunning)
+                return;
+            e.Cancel = true;
+            command.Cancel();
+        };
+        window.ShowDialog();
+        if (execution is null)
+            throw new OperationCanceledException();
+        await execution;
+        return result!;
     }
 
     public static void ShowInfo(Window? owner, string title, string message, string? actionLabel = null, Action? actionCallback = null)
@@ -726,29 +794,6 @@ internal static class AppDialogs
         {
             window.Close();
         }
-    }
-
-    private static Button CreateCloseButton(Window window)
-    {
-        var hoverBg = Freeze(new SolidColorBrush(Color.FromRgb(244, 244, 245))); // #F4F4F5
-        var btn = new Button
-        {
-            Content = "✕",
-            Width = 26,
-            Height = 26,
-            Padding = new Thickness(0),
-            FontSize = 12,
-            Foreground = MutedBrush,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Cursor = Cursors.Hand,
-            ToolTip = "关闭",
-            Template = BuildRoundedButtonTemplate(hoverBg, cornerRadius: 6)
-        };
-        btn.Click += (_, _) => CloseWithResult(window, false);
-        return btn;
     }
 
     private static ControlTemplate BuildRoundedButtonTemplate(Brush hoverBackground, double cornerRadius = 6)

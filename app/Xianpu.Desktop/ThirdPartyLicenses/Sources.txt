@@ -1,0 +1,13 @@
+Guitar Pro import uses the unmodified packages below.
+
+AlphaTab 1.9.0 (MPL-2.0)
+https://github.com/CoderLine/alphaTab/tree/9f1aa10460df1b326123d28a2222f7b20d081e61
+
+AlphaSkia 3.5.147 (BSD-3-Clause)
+https://github.com/CoderLine/alphaSkia/tree/a944d1c029ee1a59ef7ba69f6aedaee2dd62ce2b
+
+Update checks use NuGet.Versioning 7.9.0 (Apache-2.0).
+https://github.com/NuGet/NuGet.Client/tree/977537e19c6be57fead1411e6cf05f936bf1baf4/src/NuGet.Core/NuGet.Versioning
+
+Velopack installation and updates use Velopack 1.2.161 (MIT).
+https://github.com/velopack/velopack/tree/92d6a1c91716729d449034df5c50307dcce39493

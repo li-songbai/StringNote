@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using Xianpu.Desktop.Services;
 
@@ -9,21 +7,10 @@ namespace Xianpu.Desktop;
 internal sealed class MetronomeService : IDisposable
 {
     private const int SampleRate = 44100;
-    private const uint SndSync = 0x0000;
-    private const uint SndAsync = 0x0001;
-    private const uint SndNoDefault = 0x0002;
-    private const uint SndMemory = 0x0004;
 
-    [DllImport("winmm.dll", SetLastError = false)]
-    private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
-
-    private readonly WinWaveOutPlayer _waveOut = new();
+    private readonly WinWaveOutPlayer _audioOutput = new();
     private byte[] _accentClickWav = [];
     private byte[] _normalClickWav = [];
-    private GCHandle _accentHandle;
-    private GCHandle _normalHandle;
-    private IntPtr _accentPtr;
-    private IntPtr _normalPtr;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _volumeRestartDebounceTimer;
     private readonly Stopwatch _clock = new();
@@ -38,7 +25,7 @@ internal sealed class MetronomeService : IDisposable
     private double _nextFallbackBeatMs;
     private bool _running;
     private bool _externalSync;
-    private bool _usingHardwareLoop;
+    private bool _usingOutputLoop;
     private bool _disposed;
 
     public event Action<int, int>? BeatTick;
@@ -72,7 +59,7 @@ internal sealed class MetronomeService : IDisposable
             if (_bpm == clamped) return;
             _bpm = clamped;
             if (_running && !_externalSync)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         }
     }
 
@@ -87,7 +74,7 @@ internal sealed class MetronomeService : IDisposable
             if (_currentBeat > _beatsPerBar)
                 _currentBeat = 0;
             if (_running && !_externalSync)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         }
     }
 
@@ -111,24 +98,15 @@ internal sealed class MetronomeService : IDisposable
         {
             _volumeRestartDebounceTimer.Stop();
             if (_running && !_externalSync && !_disposed)
-                StartStandaloneHardwareLoop();
+                StartStandaloneOutputLoop();
         };
     }
 
     private void RebuildSingleClickBuffers()
     {
-        _accentPtr = IntPtr.Zero;
-        _normalPtr = IntPtr.Zero;
-        if (_accentHandle.IsAllocated) _accentHandle.Free();
-        if (_normalHandle.IsAllocated) _normalHandle.Free();
-
         // 180ms full-tail woodblock clicks so Windows WASAPI / Bluetooth / USB DAC endpoints never swallow short bursts
         _accentClickWav = BuildWoodblockWav(frequencyHz: 1320.0, totalDurationMs: 180, amplitude: 0.92 * _volume);
         _normalClickWav = BuildWoodblockWav(frequencyHz: 920.0, totalDurationMs: 180, amplitude: 0.74 * _volume);
-        _accentHandle = GCHandle.Alloc(_accentClickWav, GCHandleType.Pinned);
-        _normalHandle = GCHandle.Alloc(_normalClickWav, GCHandleType.Pinned);
-        _accentPtr = _accentHandle.AddrOfPinnedObject();
-        _normalPtr = _normalHandle.AddrOfPinnedObject();
     }
 
     public void Start(int bpm, int beatsPerBar = 4, bool externalSync = false)
@@ -142,14 +120,14 @@ internal sealed class MetronomeService : IDisposable
         _externalSync = externalSync;
         if (_externalSync)
         {
-            _usingHardwareLoop = false;
+            _usingOutputLoop = false;
             _timer.Stop();
             _clock.Stop();
-            _waveOut.Stop();
+            _audioOutput.Stop();
             return;
         }
 
-        StartStandaloneHardwareLoop();
+        StartStandaloneOutputLoop();
     }
 
     public void SetExternalSyncMode(bool enabled)
@@ -160,31 +138,32 @@ internal sealed class MetronomeService : IDisposable
 
         if (_externalSync)
         {
-            _usingHardwareLoop = false;
+            _usingOutputLoop = false;
             _timer.Stop();
             _clock.Stop();
-            _waveOut.Stop();
+            _audioOutput.Stop();
         }
         else
         {
-            StartStandaloneHardwareLoop();
+            StartStandaloneOutputLoop();
         }
     }
 
-    public void TriggerSyncedBeat(int beatInBar, int beatsPerBar, int bpm)
+    public void TriggerSyncedBeat(int beatInBar, int beatsPerBar, int bpm, bool playClick = true)
     {
         if (_disposed || !_running) return;
         _bpm = Math.Clamp(bpm <= 0 ? _bpm : bpm, 30, 240);
         _beatsPerBar = beatsPerBar is 2 or 3 or 4 or 6 ? beatsPerBar : Math.Max(1, beatsPerBar);
         _currentBeat = Math.Clamp(beatInBar, 1, _beatsPerBar);
-        PlaySingleClickSound(_currentBeat == 1);
+        if (playClick)
+            PlaySingleClickSound(_currentBeat == 1);
         BeatTick?.Invoke(_currentBeat, _beatsPerBar);
     }
 
     public void Stop()
     {
         _externalSync = false;
-        _usingHardwareLoop = false;
+        _usingOutputLoop = false;
         if (!_running) return;
         _running = false;
         _timer.Stop();
@@ -192,10 +171,10 @@ internal sealed class MetronomeService : IDisposable
         _clock.Stop();
         _currentBeat = 0;
         _lastReportedTotalBeat = -1;
-        _waveOut.Stop();
+        _audioOutput.Stop();
     }
 
-    private void StartStandaloneHardwareLoop()
+    private void StartStandaloneOutputLoop()
     {
         _timer.Stop();
         _lastReportedTotalBeat = -1;
@@ -203,10 +182,10 @@ internal sealed class MetronomeService : IDisposable
 
         // Synthesize a continuous sample-accurate 1-bar stereo PCM loop so audio hardware never sleeps between slow beats (e.g., 30-45 BPM)
         var barLoopWav = BuildBarLoopWav(_bpm, _beatsPerBar, _volume);
-        _usingHardwareLoop = _waveOut.TryPlayWav(barLoopWav, loop: true);
+        _usingOutputLoop = _audioOutput.TryPlayWav(barLoopWav, loop: true);
         _clock.Restart();
 
-        if (_usingHardwareLoop)
+        if (_usingOutputLoop)
         {
             _lastReportedTotalBeat = 0;
             _currentBeat = 1;
@@ -215,7 +194,7 @@ internal sealed class MetronomeService : IDisposable
         }
         else
         {
-            // Fallback timer-driven click if waveOut is unavailable
+            // Keep beat events scheduled when neither output can open the loop.
             _nextFallbackBeatMs = 0;
             TriggerFallbackBeat();
             _nextFallbackBeatMs = BeatIntervalMs;
@@ -227,9 +206,9 @@ internal sealed class MetronomeService : IDisposable
     {
         if (!_running || _externalSync || _disposed) return;
 
-        if (_usingHardwareLoop)
+        if (_usingOutputLoop)
         {
-            var elapsedMs = _waveOut.TryGetPlaybackPositionMs(out var audioMs)
+            var elapsedMs = _audioOutput.TryGetPlaybackPositionMs(out var audioMs)
                 ? audioMs
                 : _clock.Elapsed.TotalMilliseconds;
             var totalBeat = (int)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, BeatIntervalMs));
@@ -266,21 +245,7 @@ internal sealed class MetronomeService : IDisposable
     {
         if (_volume <= 0.001) return;
         var wav = isAccent ? _accentClickWav : _normalClickWav;
-        if (_waveOut.TryPlayWav(wav, loop: false))
-            return;
-
-        var wavPtr = isAccent ? _accentPtr : _normalPtr;
-        if (wavPtr != IntPtr.Zero)
-        {
-            try
-            {
-                PlaySound(wavPtr, IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
-            }
-            catch
-            {
-                // Ignore audio device errors so practice mode never crashes
-            }
-        }
+        _audioOutput.TryPlayWav(wav);
     }
 
     internal static byte[] BuildBarLoopWav(int bpm, int beatsPerBar, double volume = 1.0)
@@ -306,7 +271,7 @@ internal sealed class MetronomeService : IDisposable
             }
         }
 
-        return EncodeStereoWavFromMono(pcm);
+        return Pcm16WaveWriter.Stereo(SampleRate, pcm, pcm);
     }
 
     internal static byte[] BuildWoodblockWav(double frequencyHz, int totalDurationMs, double amplitude)
@@ -314,7 +279,7 @@ internal sealed class MetronomeService : IDisposable
         var totalSamples = Math.Max(1024, (int)Math.Round(SampleRate * (Math.Clamp(totalDurationMs, 60, 1000) / 1000.0)));
         var pcm = new double[totalSamples];
         MixWoodblockClick(pcm, 0, frequencyHz, amplitude);
-        return EncodeStereoWavFromMono(pcm);
+        return Pcm16WaveWriter.Stereo(SampleRate, pcm, pcm);
     }
 
     private static void MixWoodblockClick(double[] buffer, int startSample, double frequencyHz, double amplitude)
@@ -337,49 +302,12 @@ internal sealed class MetronomeService : IDisposable
         }
     }
 
-    private static byte[] EncodeStereoWavFromMono(double[] monoSamples)
-    {
-        const short bitsPerSample = 16;
-        const short channels = 2;
-        var dataSize = monoSamples.Length * channels * (bitsPerSample / 8);
-
-        using var ms = new MemoryStream(44 + dataSize);
-        using var writer = new BinaryWriter(ms);
-
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write((short)1); // PCM
-        writer.Write(channels);
-        writer.Write(SampleRate);
-        writer.Write(SampleRate * channels * (bitsPerSample / 8));
-        writer.Write((short)(channels * (bitsPerSample / 8)));
-        writer.Write(bitsPerSample);
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-
-        for (var i = 0; i < monoSamples.Length; i++)
-        {
-            var sample = (short)(Math.Clamp(monoSamples[i], -1.0, 1.0) * short.MaxValue);
-            writer.Write(sample);
-            writer.Write(sample);
-        }
-
-        return ms.ToArray();
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         Stop();
         _timer.Tick -= OnTimerTick;
-        _waveOut.Dispose();
-        _accentPtr = IntPtr.Zero;
-        _normalPtr = IntPtr.Zero;
-        if (_accentHandle.IsAllocated) _accentHandle.Free();
-        if (_normalHandle.IsAllocated) _normalHandle.Free();
+        _audioOutput.Dispose();
     }
 }

@@ -7,10 +7,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <StartupObject>Xianpu.Desktop.AppEntryPoint</StartupObject>
     <ApplicationIcon>Assets\StringNote.ico</ApplicationIcon>
-    <Version>1.6.5</Version>
-    <AssemblyVersion>1.6.5.0</AssemblyVersion>
-    <FileVersion>1.6.5.0</FileVersion>
+    <Version>1.6.6</Version>
+    <AssemblyVersion>1.6.6.0</AssemblyVersion>
+    <FileVersion>1.6.6.0</FileVersion>
     <Product>弦笺</Product>
     <AssemblyTitle>弦笺 · StringNote</AssemblyTitle>
     <Company>StringNote</Company>
@@ -23,11 +24,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="AlphaTab" Version="1.9.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="MeltySynth" Version="2.4.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="NuGet.Versioning" Version="7.9.0" />
     <PackageReference Include="SoundTouch.Net" Version="2.3.2" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
   </ItemGroup>
@@ -35,6 +39,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\StringNote.ico" />
     <Resource Include="Assets\logo64.png" />
+    <None Update="ThirdPartyLicenses\*.txt" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="Assets\SoundFonts\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>

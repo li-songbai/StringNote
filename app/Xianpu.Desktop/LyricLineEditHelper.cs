@@ -196,9 +196,30 @@ internal static class LyricLineEditHelper
         if (!CanMergeAdjacentLines(song, firstLineIndex))
             return -1;
 
+        MergeLineContent(song.Lines[firstLineIndex], song.Lines[firstLineIndex + 1]);
+        RemoveMergedLine(song, firstLineIndex);
+        LibraryStore.NormalizeSong(song);
+        return firstLineIndex;
+    }
+
+    internal static bool TryMergeForImport(SongModel song, int firstLineIndex, Func<LyricLine, bool> fits)
+    {
+        if (!CanMergeAdjacentLines(song, firstLineIndex))
+            return false;
         var first = song.Lines[firstLineIndex];
         var second = song.Lines[firstLineIndex + 1];
+        var merged = first.Clone();
+        MergeLineContent(merged, second.Clone(), alignStackedSeam: true);
+        if (merged.Chords.Count != first.Chords.Count + second.Chords.Count || !fits(merged))
+            return false;
 
+        song.Lines[firstLineIndex] = merged;
+        RemoveMergedLine(song, firstLineIndex);
+        return true;
+    }
+
+    private static void MergeLineContent(LyricLine first, LyricLine second, bool alignStackedSeam = false)
+    {
         var rawLeft = first.Text ?? "";
         var rawRight = second.Text ?? "";
         var leftText = rawLeft.TrimEnd();
@@ -278,8 +299,13 @@ internal static class LyricLineEditHelper
             }
         }
 
-        var mergedText = leftText + sep + rightText;
-        var secondOffset = leftText.Length + sep.Length;
+        var leftPrimaryCells = first.HasStackedLyrics || second.HasStackedLyrics ? PartAnalyzer.MeasureHalfCells(leftText) : 0;
+        var leftTargetCells = alignStackedSeam && first.HasStackedLyrics
+            ? Math.Max(leftPrimaryCells, first.AltLyrics.Max(verse => PartAnalyzer.MeasureHalfCells(verse.TrimEnd())))
+            : leftPrimaryCells;
+        var mainPadding = new string(' ', leftTargetCells - leftPrimaryCells);
+        var mergedText = leftText + mainPadding + sep + rightText;
+        var secondOffset = leftText.Length + mainPadding.Length + sep.Length;
 
         var mergedChords = new List<ChordPlacement>(sortedFirstChords.Count + sortedSecondChords.Count);
         foreach (var chord in firstBodyChords)
@@ -325,7 +351,6 @@ internal static class LyricLineEditHelper
         var mergedAltLyrics = new List<string>(maxAltCount);
         if (maxAltCount > 0)
         {
-            var leftTargetHalfCells = PartAnalyzer.MeasureHalfCells(leftText);
             for (var v = 0; v < maxAltCount; v++)
             {
                 var a1 = v < first.AltLyrics.Count ? (first.AltLyrics[v] ?? "").TrimEnd() : "";
@@ -336,7 +361,7 @@ internal static class LyricLineEditHelper
                 }
                 else
                 {
-                    var padHalfCells = Math.Max(0, leftTargetHalfCells - PartAnalyzer.MeasureHalfCells(a1));
+                    var padHalfCells = Math.Max(0, leftTargetCells - PartAnalyzer.MeasureHalfCells(a1));
                     var padding = padHalfCells > 0 ? new string(' ', padHalfCells) : "";
                     mergedAltLyrics.Add(a1 + padding + sep + a2);
                 }
@@ -351,7 +376,10 @@ internal static class LyricLineEditHelper
             first.PartTitle = second.PartTitle;
             first.RepeatCount = second.RepeatCount;
         }
+    }
 
+    private static void RemoveMergedLine(SongModel song, int firstLineIndex)
+    {
         song.Lines.RemoveAt(firstLineIndex + 1);
 
         foreach (var tab in song.TabSections)
@@ -359,9 +387,6 @@ internal static class LyricLineEditHelper
             if (tab.Kind == TabSectionKind.Interlude && tab.InsertAfterLineIndex > firstLineIndex)
                 tab.InsertAfterLineIndex--;
         }
-
-        LibraryStore.NormalizeSong(song);
-        return firstLineIndex;
     }
 
     private static bool EndsWithFullwidthPausePunct(string text)

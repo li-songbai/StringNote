@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
 using MeltySynth;
+using NAudio.Dsp;
 
 namespace Xianpu.Desktop.Services;
 
@@ -16,7 +17,9 @@ public readonly record struct SoundFontNoteEvent(
     double SlideEndSemitones = 0.0,
     int SlideOutMs = 0,
     int VibratoDelayMs = 0,
-    int FastReleaseMs = 0);
+    int FastReleaseMs = 0,
+    TabBendPoint[]? BendCurve = null,
+    int BendDurationMs = 0);
 
 /// <summary>
 /// Studio real-guitar SoundFont (.sf2) synthesis &amp; tone-shaping engine powered by MeltySynth (MIT).
@@ -144,17 +147,20 @@ public static class SoundFontGuitarEngine
             : "内置物理建模合成器（未找到 .sf2 音源，已自动回退）";
     }
 
+    internal const int MaxRenderDurationMs = 600_000;
+
     public static bool TryRenderEventsStereo(
         IReadOnlyList<SoundFontNoteEvent> events,
         GuitarToneKind tone,
         int totalMs,
         out double[] leftOut,
-        out double[] rightOut)
+        out double[] rightOut,
+        System.Threading.CancellationToken cancellation = default)
     {
         leftOut = [];
         rightOut = [];
 
-        if (events.Count == 0)
+        if (events.Count == 0 || totalMs > MaxRenderDurationMs)
             return false;
 
         var resolved = ResolveSoundFont(tone);
@@ -162,8 +168,7 @@ public static class SoundFontGuitarEngine
             return false;
 
         var (sf, bank, patch, isCustomOverride) = resolved.Value;
-        var clampedMs = Math.Clamp(totalMs, 120, 300_000);
-        var totalSamples = MsToSamples(clampedMs);
+        var totalSamples = MsToSamples(Math.Max(totalMs, 120));
         if (totalSamples <= 32)
             return false;
 
@@ -242,7 +247,7 @@ public static class SoundFontGuitarEngine
             var endSample = Math.Clamp(MsToSamples((long)ev.OffsetMs + ev.DurationMs), startSample + 64, totalSamples - 1);
             var hasSlideIn = ev.SlideInMs > 0 && Math.Abs(ev.SlideStartSemitones) > 0.01;
             var hasSlideOut = ev.SlideOutMs > 0 && Math.Abs(ev.SlideEndSemitones) > 0.01;
-            var hasTechBend = HasPitchModulation(ev.LeadTechnique);
+            var hasTechBend = HasPitchModulation(ev.LeadTechnique) || ev.BendCurve is { Length: > 0 };
             var hasAnyMod = hasTechBend || hasSlideIn || hasSlideOut;
 
             var ch = AllocateVoiceChannel(startSample);
@@ -275,7 +280,9 @@ public static class SoundFontGuitarEngine
                     slideInSamples,
                     Math.Clamp(ev.SlideEndSemitones, -PitchBendRangeSemitones, PitchBendRangeSemitones),
                     slideOutSamples,
-                    vibDelaySamples));
+                    vibDelaySamples,
+                    ev.BendCurve,
+                    ev.BendDurationMs > 0 ? MsToSamples(ev.BendDurationMs) : lenSamples));
             }
 
             if (fastRelSamples > 0)
@@ -340,6 +347,7 @@ public static class SoundFontGuitarEngine
 
         while (pos < totalSamples)
         {
+            cancellation.ThrowIfCancellationRequested();
             // Fire all MIDI events up to current sample position (setting initial slide/pre-bend & full expression BEFORE NoteOn!)
             while (trigIdx < triggers.Count && triggers[trigIdx].SamplePos <= pos)
             {
@@ -460,7 +468,9 @@ public static class SoundFontGuitarEngine
         int SlideInSamples,
         double SlideEndSemitones,
         int SlideOutSamples,
-        int VibratoDelaySamples);
+        int VibratoDelaySamples,
+        TabBendPoint[]? BendCurve,
+        int BendDurationSamples);
 
     internal static double ComputeBendSemitonesForTest(TabNoteTechnique tech, double u, double t) => ComputeBendSemitones(tech, u, t);
 
@@ -490,7 +500,13 @@ public static class SoundFontGuitarEngine
 
         // 2. Expressive Bend / Vibrato (starts cleanly after onset slide & optional tie-delay)
         var techStart = Math.Max(mod.SlideInSamples, mod.VibratoDelaySamples);
-        if (HasPitchModulation(mod.Tech) && n >= techStart)
+        if (mod.BendCurve is { Length: > 0 } curve)
+        {
+            semis += InterpolateBend(curve, (double)n / Math.Max(1, mod.BendDurationSamples));
+            if (mod.Tech == TabNoteTechnique.BendFullVibrato)
+                semis += ComputeBendSemitones(TabNoteTechnique.Vibrato, (double)n / len, (double)n / SampleRate);
+        }
+        else if (HasPitchModulation(mod.Tech) && n >= techStart)
         {
             var remLen = Math.Max(64, len - techStart);
             var localN = n - techStart;
@@ -511,6 +527,22 @@ public static class SoundFontGuitarEngine
         }
 
         return Math.Clamp(semis, -PitchBendRangeSemitones, PitchBendRangeSemitones);
+    }
+
+    internal static double InterpolateBend(IReadOnlyList<TabBendPoint> curve, double position)
+    {
+        if (position <= curve[0].Position)
+            return curve[0].Semitones;
+        for (var i = 1; i < curve.Count; i++)
+        {
+            var next = curve[i];
+            if (position > next.Position)
+                continue;
+            var previous = curve[i - 1];
+            var fraction = (position - previous.Position) / (next.Position - previous.Position);
+            return previous.Semitones + (next.Semitones - previous.Semitones) * fraction;
+        }
+        return curve[^1].Semitones;
     }
 
     private static void ConfigureChannel(Synthesizer synth, int channel, int bank, int patch, GuitarToneKind tone, bool driveWithTubeAmp)
@@ -567,22 +599,13 @@ public static class SoundFontGuitarEngine
             {
                 if (!fullToneShaping) return;
                 // Martin Dreadnought profile: tight sub-cut, 118Hz rosewood body warmth, 340Hz mud cut, 4.2kHz bronze air
-                var hpfL = Biquad.HighPass(SampleRate, 68, 0.707);
-                var hpfR = hpfL;
-                var bodyL = Biquad.Peaking(SampleRate, 118, 1.1, +2.6);
-                var bodyR = bodyL;
-                var mudL = Biquad.Peaking(SampleRate, 340, 1.3, -1.8);
-                var mudR = mudL;
-                var airL = Biquad.HighShelf(SampleRate, 4200, 0.75, +2.3);
-                var airR = airL;
-
-                for (var i = 0; i < n; i++)
-                {
-                    var l = airL.Process(mudL.Process(bodyL.Process(hpfL.Process(left[i]))));
-                    var r = airR.Process(mudR.Process(bodyR.Process(hpfR.Process(right[i]))));
-                    left[i] = l;
-                    right[i] = r;
-                }
+                ApplyStereoEq(left, right, static () =>
+                [
+                    BiQuadFilter.HighPassFilter(SampleRate, 68, 0.707f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 118, 1.1f, 2.6f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 340, 1.3f, -1.8f),
+                    BiQuadFilter.HighShelf(SampleRate, 4200, ShelfSlopeFromQ(0.75, 2.3), 2.3f)
+                ]);
                 ApplyStereoRoomAmbience(left, right, wet: 0.14, delayMsL: 11.4, delayMsR: 16.9, feedback: 0.24, dampAlpha: 0.42);
                 ApplySoftOpticalLimiter(left, right, makeupGain: 1.06);
                 break;
@@ -592,20 +615,13 @@ public static class SoundFontGuitarEngine
             {
                 if (!fullToneShaping) return;
                 // Concert Cedar Classical: warm 145Hz resonance + subtle 2.6kHz nail articulation + concert hall tail
-                var hpfL = Biquad.HighPass(SampleRate, 64, 0.707);
-                var hpfR = hpfL;
-                var cedarL = Biquad.Peaking(SampleRate, 145, 1.1, +2.2);
-                var cedarR = cedarL;
-                var nailL = Biquad.Peaking(SampleRate, 2650, 1.2, +1.3);
-                var nailR = nailL;
-                var silkL = Biquad.LowPass(SampleRate, 9200, 0.707);
-                var silkR = silkL;
-
-                for (var i = 0; i < n; i++)
-                {
-                    left[i] = silkL.Process(nailL.Process(cedarL.Process(hpfL.Process(left[i]))));
-                    right[i] = silkR.Process(nailR.Process(cedarR.Process(hpfR.Process(right[i]))));
-                }
+                ApplyStereoEq(left, right, static () =>
+                [
+                    BiQuadFilter.HighPassFilter(SampleRate, 64, 0.707f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 145, 1.1f, 2.2f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 2650, 1.2f, 1.3f),
+                    BiQuadFilter.LowPassFilter(SampleRate, 9200, 0.707f)
+                ]);
                 ApplyStereoRoomAmbience(left, right, wet: 0.18, delayMsL: 15.2, delayMsR: 22.8, feedback: 0.32, dampAlpha: 0.35);
                 ApplySoftOpticalLimiter(left, right, makeupGain: 1.05);
                 break;
@@ -615,26 +631,15 @@ public static class SoundFontGuitarEngine
             {
                 if (!fullToneShaping) return;
                 // Fender Twin Reverb Clean: tight low shelf, iconic 480Hz Fender mid scoop, glassy 2.7k/5.2k single-coil chime, 12" Jensen cab LPF
-                var hpfL = Biquad.HighPass(SampleRate, 76, 0.707);
-                var hpfR = hpfL;
-                var bassL = Biquad.LowShelf(SampleRate, 115, 0.75, +1.5);
-                var bassR = bassL;
-                var scoopL = Biquad.Peaking(SampleRate, 480, 1.1, -2.6);
-                var scoopR = scoopL;
-                var chimeL = Biquad.Peaking(SampleRate, 2750, 1.25, +2.8);
-                var chimeR = chimeL;
-                var glassL = Biquad.HighShelf(SampleRate, 5200, 0.8, +1.5);
-                var glassR = glassL;
-                var cabL = Biquad.LowPass(SampleRate, 6900, 0.72);
-                var cabR = cabL;
-
-                for (var i = 0; i < n; i++)
-                {
-                    var l = cabL.Process(glassL.Process(chimeL.Process(scoopL.Process(bassL.Process(hpfL.Process(left[i]))))));
-                    var r = cabR.Process(glassR.Process(chimeR.Process(scoopR.Process(bassR.Process(hpfR.Process(right[i]))))));
-                    left[i] = l;
-                    right[i] = r;
-                }
+                ApplyStereoEq(left, right, static () =>
+                [
+                    BiQuadFilter.HighPassFilter(SampleRate, 76, 0.707f),
+                    BiQuadFilter.LowShelf(SampleRate, 115, ShelfSlopeFromQ(0.75, 1.5), 1.5f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 480, 1.1f, -2.6f),
+                    BiQuadFilter.PeakingEQ(SampleRate, 2750, 1.25f, 2.8f),
+                    BiQuadFilter.HighShelf(SampleRate, 5200, ShelfSlopeFromQ(0.8, 1.5), 1.5f),
+                    BiQuadFilter.LowPassFilter(SampleRate, 6900, 0.72f)
+                ]);
                 // Classic Fender Spring Reverb stereo tank
                 ApplyFenderSpringReverb(left, right, wet: 0.22);
                 ApplySoftOpticalLimiter(left, right, makeupGain: 1.12);
@@ -647,25 +652,19 @@ public static class SoundFontGuitarEngine
                 {
                     if (!fullToneShaping) return;
                     // User mounted their own Overdrive .sf2: apply gentle cabinet polish without double-distorting
-                    var cabL = Biquad.LowPass(SampleRate, 5200, 0.75);
-                    var cabR = cabL;
-                    for (var i = 0; i < n; i++)
-                    {
-                        left[i] = cabL.Process(left[i]);
-                        right[i] = cabR.Process(right[i]);
-                    }
+                    ApplyStereoEq(left, right, static () => [BiQuadFilter.LowPassFilter(SampleRate, 5200, 0.75f)]);
                     ApplySoftOpticalLimiter(left, right, makeupGain: 1.04);
                     return;
                 }
 
                 // Real Fender Clean -> Tube Screamer mid push -> 2-stage asymmetric tube overdrive -> 4x12 Celestion V30 Cab Sim
-                var preHpf = Biquad.HighPass(SampleRate, 118, 0.75);
-                var tsMid = Biquad.Peaking(SampleRate, 820, 1.15, +5.2);
-                var dcBlock = Biquad.HighPass(SampleRate, 32, 0.707);
-                var cabThump = Biquad.Peaking(SampleRate, 138, 1.35, +2.4);
-                var cabPresence = Biquad.Peaking(SampleRate, 2350, 1.3, +2.2);
-                var cabLpf1 = Biquad.LowPass(SampleRate, 4350, 0.78);
-                var cabLpf2 = Biquad.LowPass(SampleRate, 4700, 0.72);
+                var preHpf = BiQuadFilter.HighPassFilter(SampleRate, 118, 0.75f);
+                var tsMid = BiQuadFilter.PeakingEQ(SampleRate, 820, 1.15f, 5.2f);
+                var dcBlock = BiQuadFilter.HighPassFilter(SampleRate, 32, 0.707f);
+                var cabThump = BiQuadFilter.PeakingEQ(SampleRate, 138, 1.35f, 2.4f);
+                var cabPresence = BiQuadFilter.PeakingEQ(SampleRate, 2350, 1.3f, 2.2f);
+                var cabLpf1 = BiQuadFilter.LowPassFilter(SampleRate, 4350, 0.78f);
+                var cabLpf2 = BiQuadFilter.LowPassFilter(SampleRate, 4700, 0.72f);
 
                 const double driveGain = 5.4;
                 const double powerGain = 1.65;
@@ -675,7 +674,7 @@ public static class SoundFontGuitarEngine
                 for (var i = 0; i < n; i++)
                 {
                     var mono = 0.5 * (left[i] + right[i]);
-                    var pre = tsMid.Process(preHpf.Process(mono));
+                    var pre = tsMid.Transform(preHpf.Transform((float)mono));
 
                     // Stage 1: Asymmetric 12AX7 preamp tube saturation (rich even + odd harmonics)
                     var s1 = Math.Tanh(pre * driveGain + asymBias) - biasOffset;
@@ -683,7 +682,7 @@ public static class SoundFontGuitarEngine
                     var s2 = Math.Tanh(s1 * powerGain) * 0.72;
 
                     // 4x12 Celestion cabinet modeling (eliminates digital fizz, adds vocal guitar punch)
-                    var cab = cabLpf2.Process(cabLpf1.Process(cabPresence.Process(cabThump.Process(dcBlock.Process(s2)))));
+                    var cab = cabLpf2.Transform(cabLpf1.Transform(cabPresence.Transform(cabThump.Transform(dcBlock.Transform((float)s2)))));
                     left[i] = cab;
                     right[i] = cab;
                 }
@@ -693,6 +692,37 @@ public static class SoundFontGuitarEngine
                 break;
             }
         }
+    }
+
+    private static void ApplyStereoEq(double[] left, double[] right, Func<BiQuadFilter[]> createFilters)
+    {
+        // Every channel needs its own filter history. NAudio biquads are mutable reference types.
+        ApplyEq(left, createFilters());
+        ApplyEq(right, createFilters());
+    }
+
+    private static void ApplyEq(Span<double> samples, BiQuadFilter[] filters)
+    {
+        Span<float> buffer = stackalloc float[1024];
+        for (var offset = 0; offset < samples.Length;)
+        {
+            var count = Math.Min(buffer.Length, samples.Length - offset);
+            var block = buffer[..count];
+            for (var i = 0; i < count; i++)
+                block[i] = (float)samples[offset + i];
+            foreach (var filter in filters)
+                filter.Transform(block, block);
+            for (var i = 0; i < count; i++)
+                samples[offset + i] = block[i];
+            offset += count;
+        }
+    }
+
+    private static float ShelfSlopeFromQ(double q, double gainDb)
+    {
+        // Equate RBJ's Q and shelf-slope forms of alpha to keep the existing response.
+        var amplitude = Math.Pow(10, gainDb / 40);
+        return (float)(1 / (1 + (1 / (q * q) - 2) / (amplitude + 1 / amplitude)));
     }
 
     private static void ApplyStereoRoomAmbience(
@@ -744,7 +774,7 @@ public static class SoundFontGuitarEngine
         var b3 = new double[d3];
         int i1 = 0, i2 = 0, i3 = 0;
         double lp1 = 0, lp2 = 0, lp3 = 0;
-        var springBand = Biquad.Peaking(SampleRate, 1950, 1.0, +2.0);
+        var springBand = BiQuadFilter.PeakingEQ(SampleRate, 1950, 1f, 2f);
 
         for (var i = 0; i < n; i++)
         {
@@ -765,7 +795,7 @@ public static class SoundFontGuitarEngine
             i2 = (i2 + 1) % d2;
             i3 = (i3 + 1) % d3;
 
-            var sprL = springBand.Process((lp1 + lp3 * 0.7 - lp2 * 0.35) * 0.52);
+            var sprL = springBand.Transform((float)((lp1 + lp3 * 0.7 - lp2 * 0.35) * 0.52));
             var sprR = (lp2 + lp3 * 0.65 - lp1 * 0.35) * 0.52;
             left[i] += sprL * wet;
             right[i] += sprR * wet;
@@ -782,86 +812,6 @@ public static class SoundFontGuitarEngine
             // Transparent soft ceiling above 0.78 so strums stay punchy without harsh digital clipping
             left[i] = Math.Abs(l) > 0.78 ? Math.Sign(l) * (0.78 + 0.18 * Math.Tanh((Math.Abs(l) - 0.78) / 0.22)) : l;
             right[i] = Math.Abs(r) > 0.78 ? Math.Sign(r) * (0.78 + 0.18 * Math.Tanh((Math.Abs(r) - 0.78) / 0.22)) : r;
-        }
-    }
-
-    private struct Biquad
-    {
-        private readonly double _b0, _b1, _b2, _a1, _a2;
-        private double _z1, _z2;
-
-        private Biquad(double b0, double b1, double b2, double a0, double a1, double a2)
-        {
-            _b0 = b0 / a0;
-            _b1 = b1 / a0;
-            _b2 = b2 / a0;
-            _a1 = a1 / a0;
-            _a2 = a2 / a0;
-            _z1 = 0;
-            _z2 = 0;
-        }
-
-        public double Process(double x)
-        {
-            var y = _b0 * x + _z1;
-            _z1 = _b1 * x - _a1 * y + _z2;
-            _z2 = _b2 * x - _a2 * y;
-            return y;
-        }
-
-        public static Biquad HighPass(double sr, double freq, double q)
-        {
-            var w0 = 2.0 * Math.PI * freq / sr;
-            var cos = Math.Cos(w0);
-            var alpha = Math.Sin(w0) / (2.0 * q);
-            return new Biquad((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha);
-        }
-
-        public static Biquad LowPass(double sr, double freq, double q)
-        {
-            var w0 = 2.0 * Math.PI * freq / sr;
-            var cos = Math.Cos(w0);
-            var alpha = Math.Sin(w0) / (2.0 * q);
-            return new Biquad((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha);
-        }
-
-        public static Biquad Peaking(double sr, double freq, double q, double gainDb)
-        {
-            var a = Math.Pow(10.0, gainDb / 40.0);
-            var w0 = 2.0 * Math.PI * freq / sr;
-            var cos = Math.Cos(w0);
-            var alpha = Math.Sin(w0) / (2.0 * q);
-            return new Biquad(1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a);
-        }
-
-        public static Biquad LowShelf(double sr, double freq, double q, double gainDb)
-        {
-            var a = Math.Pow(10.0, gainDb / 40.0);
-            var w0 = 2.0 * Math.PI * freq / sr;
-            var cos = Math.Cos(w0);
-            var sqrtA2Alpha = 2.0 * Math.Sqrt(a) * (Math.Sin(w0) / (2.0 * q));
-            return new Biquad(
-                a * ((a + 1.0) - (a - 1.0) * cos + sqrtA2Alpha),
-                2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
-                a * ((a + 1.0) - (a - 1.0) * cos - sqrtA2Alpha),
-                (a + 1.0) + (a - 1.0) * cos + sqrtA2Alpha,
-                -2.0 * ((a - 1.0) + (a + 1.0) * cos),
-                (a + 1.0) + (a - 1.0) * cos - sqrtA2Alpha);
-        }
-
-        public static Biquad HighShelf(double sr, double freq, double q, double gainDb)
-        {
-            var a = Math.Pow(10.0, gainDb / 40.0);
-            var w0 = 2.0 * Math.PI * freq / sr;
-            var cos = Math.Cos(w0);
-            var sqrtA2Alpha = 2.0 * Math.Sqrt(a) * (Math.Sin(w0) / (2.0 * q));
-            return new Biquad(
-                a * ((a + 1.0) + (a - 1.0) * cos + sqrtA2Alpha),
-                -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
-                a * ((a + 1.0) + (a - 1.0) * cos - sqrtA2Alpha),
-                (a + 1.0) - (a - 1.0) * cos + sqrtA2Alpha,
-                2.0 * ((a - 1.0) - (a + 1.0) * cos),
-                (a + 1.0) - (a - 1.0) * cos - sqrtA2Alpha);
         }
     }
 

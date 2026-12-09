@@ -594,7 +594,10 @@
               <span class="catalog-count">双区 4 模板</span>
             </div>
             <ul class="catalog-list">
-              <li><strong>识谱导入区（3 模板，零 API Key）</strong>：弹唱谱（歌词+和弦+内嵌前奏/间奏 TAB）、指弹纯 TAB（多页拼接/打板/跳房子）、电吉他谱（识图转规范 Solo TAB）。</li>
+              <li><strong>识谱导入区（3 模板，零 API Key）</strong>：弹唱谱（歌词+和弦+内嵌前奏/间奏 TAB）、指弹纯 TAB（多页拼接/打板/跳房子）、电吉他谱（识图转规范 Solo TAB）。模板支持段落标记、逐小节拍号及推弦曲线。</li>
+              <li><strong>弹唱谱紧凑排版</strong>：AI 弹唱谱导入时按谱面宽度合并同段短句，保留和弦落字和叠行歌词，支持关闭后按原分行导入。</li>
+              <li><strong>Guitar Pro 单轨导入</strong>：打开 GP3–GP8 曲谱，选择六弦吉他轨，转成可编辑、可试听的 TAB。保留原谱调弦、弱起时长、逐小节拍号、六十四分音符、段落标记和推弦曲线。</li>
+              <li><strong>可取消的文件处理</strong>：Guitar Pro 读取和转换、曲谱 PNG 和 <code>.xianpu.json</code> 导出时，可通过进度窗口取消。</li>
               <li><strong>AI 编排区（两阶段乐手参考）</strong>：内置 6 位经典乐手风格预设 + 自定义乐手参考，可附带当前曲谱和弦或指板把位区间生成主旋律/间奏，并执行本地跨把大跳与调内音体检。</li>
               <li><strong>LRC / 纯文本 &amp; 全局剪贴板/拖拽</strong>：自动识码（UTF-8/GBK/GB18030）、提取歌名原唱与调号；主窗口支持 <code>Ctrl+V</code> 直接粘贴口令或名片卡，或拖入 <code>.lrc</code>/<code>.txt</code>/<code>.png</code>/<code>.xianpu.json</code>。</li>
             </ul>
@@ -667,7 +670,7 @@
             </div>
             <ul class="catalog-list">
               <li><strong>F5 练琴专注模式</strong>：一键收起编辑栏放大谱面，独立底部控制条零遮挡，配备多档自动滚屏（<code>Space</code> 启停）、联动 BPM 木鱼节拍器（<code>4/4</code>·<code>3/4</code>·<code>6/8</code>）与左键单击和弦即刻试听。</li>
-              <li><strong>本曲专属伴奏跟练条</strong>：为每首歌绑定原曲/伴奏音频，提供 <code>0.55x–1.00x</code> 变速、进度拖拽与按曲记忆的 A–B 副歌循环。</li>
+              <li><strong>本曲专属伴奏跟练条</strong>：为每首歌绑定原曲或伴奏音频，支持 <code>0.50x–1.50x</code> 变速和按曲记忆的 A–B 循环。对齐谱面后，点击或拖选 TAB 小节即可标出对应的伴奏循环区间。</li>
               <li><strong>零依赖实时麦克风调音器</strong>：本地 <code>winmm</code> 多设备录音 + YIN 基频检测（±1 音分），支持 9 种调弦与半音阶、A4 基准音切换、2D 指针表盘与单弦锁定试音。</li>
             </ul>
           </article>
@@ -808,16 +811,19 @@
             <div>
               <span class="download-badge">推荐 · 自动更新</span>
               <h3>Windows 安装程序（.exe）</h3>
-              <p>适合日常主力使用，一键完成安装、桌面快捷方式创建与文件关联。</p>
+              <p>适合日常使用，安装后可通过桌面快捷方式启动，也可在应用内检查更新。</p>
               <ul class="download-notes">
-                <li>每用户（Per-User）安装至 <code>%LocalAppData%\Programs\StringNote</code>，无需管理员权限与 UAC 弹窗</li>
-                <li>自动关联 <code>.xianpu.json</code> 曲谱文件，双击即可打开</li>
-                <li>内置 GitHub Releases 更新检测，支持应用内静默覆盖升级（旧版 <code>library.json</code> 自动无损迁移至 SQLite）</li>
+                <li>每用户安装，无需管理员权限。</li>
+                <li>已有弦笺可从应用内检查更新，沿用当前安装方式。</li>
+                <li>旧版 <code>library.json</code> 曲库会自动迁移至 SQLite。</li>
               </ul>
             </div>
             <div class="download-actions">
               <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.6.4/StringNote-Setup-1.6.4.exe" target="_blank" rel="noopener noreferrer">
                 下载安装程序（<span data-latest-version>v1.6.4</span>）
+              </a>
+              <a id="download-legacy-setup-btn" class="btn btn-ghost" target="_blank" rel="noopener noreferrer" hidden>
+                旧版安装用户覆盖升级
               </a>
             </div>
           </article>

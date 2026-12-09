@@ -123,6 +123,7 @@ public sealed partial class ScoreSurface : FrameworkElement
     public bool ContinuousPaintMode { get; set; }
     public bool LyricEditMode { get; set; }
     public bool PracticeMode { get; set; }
+    internal (double Top, double Bottom)? PreviewVisibleBand { get; set; }
     public (int LineIndex, int VerseIndex)? ActiveInlineLyricEdit { get; set; }
     public int? SelectedLineIndex { get; private set; }
     public bool IsExporting { get; set; }
@@ -131,6 +132,8 @@ public sealed partial class ScoreSurface : FrameworkElement
     public bool HasSelectedChord => _selectedPlaced is not null;
     public ChordAnchor? Caret => _caret;
     public double PaperWidthCurrent { get; private set; } = FlowPaperWidth;
+    private double LyricColumnWidth =>
+        (PaperWidthCurrent - _pageMarginCurrent * 2 - (_columnCount - 1) * TwoColumnGap) / _columnCount;
     public Rect ChordGuideBounds => _chordGuideBounds;
     public int ChordGuideCount => _chordGuideItems.Count;
     public int? ActiveLineIndex => _caret?.LineIndex ?? SelectedLineIndex;
@@ -339,6 +342,7 @@ public sealed partial class ScoreSurface : FrameworkElement
 
     public void SetSong(SongModel? song)
     {
+        SetPracticeLoopSelection(null, null);
         Song = song;
         SelectedShapeId = null;
         ActiveChordBrush = null;
@@ -426,9 +430,7 @@ public sealed partial class ScoreSurface : FrameworkElement
 
         ComputeFirstDiagramPlacements(Song);
         var usableWidth = PaperWidthCurrent - _pageMarginCurrent * 2;
-        var columnWidth = _columnCount == 2
-            ? (usableWidth - TwoColumnGap) / 2
-            : usableWidth;
+        var columnWidth = LyricColumnWidth;
 
         var introTabs = showTabs
             ? Song.TabSections.Where(t => t.Kind == TabSectionKind.Intro || t.InsertAfterLineIndex < 0).ToList()
@@ -1462,9 +1464,12 @@ public sealed partial class ScoreSurface : FrameworkElement
             dc.DrawLine(ColumnRulePen, new Point(dividerX, _twoColDividerTop), new Point(dividerX, _twoColDividerBottom));
         }
 
+        if (!IsExporting)
+            _practiceBarBounds.Clear();
         foreach (var tabLayout in _tabLayouts)
         {
             var isPlayingThisTab = !IsExporting && _playingTabSectionId == tabLayout.Section.Id;
+            var canSelectBars = !IsExporting && PracticeMode && _practiceLoopSectionId == tabLayout.Section.Id;
             if (!IsExporting && (_hoverTabSectionId == tabLayout.Section.Id || isPlayingThisTab))
             {
                 var highlightRect = new Rect(
@@ -1473,7 +1478,9 @@ public sealed partial class ScoreSurface : FrameworkElement
                     tabLayout.Bounds.Width + 16,
                     tabLayout.Bounds.Height + 2);
                 dc.DrawRoundedRectangle(HoverSlotFill, HoverSlotBorderPen, highlightRect, 6, 6);
-                var hintLabel = PracticeMode
+                var hintLabel = canSelectBars
+                    ? "点击或拖选小节设循环"
+                    : PracticeMode
                     ? (isPlayingThisTab ? "正在试听 · 右键停止" : "右键试听此段六线谱")
                     : (isPlayingThisTab ? "正在试听 · 右键停止 / 点击编辑" : "点击编辑 · 右键试听");
                 var editHint = Measure(hintLabel, 10.5, LyricTypeface);
@@ -1488,7 +1495,10 @@ public sealed partial class ScoreSurface : FrameworkElement
                 tabLayout.Bounds.Width,
                 Background,
                 _pixelsPerDip,
-                playhead: isPlayingThisTab ? _activeTabPlayhead : null);
+                playhead: isPlayingThisTab ? _activeTabPlayhead : null,
+                outBarBounds: canSelectBars ? _practiceBarBounds : null,
+                practiceSelection: canSelectBars ? DisplayedPracticeLoop : null,
+                visibleBand: IsExporting ? null : PreviewVisibleBand);
         }
 
         if (!IsExporting && LyricEditMode && _hoverLyricVerse is { } hoverVerse && ActiveInlineLyricEdit != hoverVerse)
@@ -1721,6 +1731,11 @@ public sealed partial class ScoreSurface : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         Focus();
         var point = e.GetPosition(this);
+        if (PracticeMode && BeginPracticeLoopDrag(point))
+        {
+            e.Handled = true;
+            return;
+        }
         if (!PracticeMode && e.ClickCount >= 2 && FindChord(point) is null && FindChordGuideItem(point) is null)
         {
             if (GetLyricTargetAt(point) is { } lyricTarget)
@@ -1805,6 +1820,12 @@ public sealed partial class ScoreSurface : FrameworkElement
     {
         base.OnMouseMove(e);
         var point = e.GetPosition(this);
+        if (_practiceDragOrigin.HasValue)
+        {
+            MovePracticeLoopDrag(point);
+            e.Handled = true;
+            return;
+        }
         if (_pressPoint is not { } origin || e.LeftButton != MouseButtonState.Pressed)
         {
             var chordHit = FindChord(point);
@@ -1817,7 +1838,9 @@ public sealed partial class ScoreSurface : FrameworkElement
             {
                 var overTabPractice = !overChord && guideHover is null ? FindTabSection(point) : null;
                 var nextTabPractice = overTabPractice?.Section.Id;
-                Cursor = overChord || guideHover is not null ? Cursors.Hand : Cursors.Arrow;
+                Cursor = FindPracticeBar(point).HasValue
+                    ? Cursors.Cross
+                    : overChord || guideHover is not null ? Cursors.Hand : Cursors.Arrow;
                 if (_hoverAnchor is not null || _hoverLyricVerse is not null || nextTabPractice != _hoverTabSectionId || nextGuideId != _hoverGuideShapeId)
                 {
                     _hoverAnchor = null;
@@ -1899,6 +1922,15 @@ public sealed partial class ScoreSurface : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_practiceDragOrigin.HasValue)
+        {
+            MovePracticeLoopDrag(e.GetPosition(this));
+            var (first, last) = DisplayedPracticeLoop!.Value;
+            CancelPracticeLoopDrag();
+            PracticeLoopRequested?.Invoke(first, last);
+            e.Handled = true;
+            return;
+        }
         if (_pressPoint is null) return;
         var point = e.GetPosition(this);
         ReleaseMouseCapture();
@@ -2382,6 +2414,10 @@ public sealed partial class ScoreSurface : FrameworkElement
         {
             if (key == Key.Escape)
             {
+                if (_practiceDragOrigin.HasValue)
+                    CancelPracticeLoopDrag();
+                else if (_practiceLoopSelection.HasValue)
+                    PracticeLoopClearRequested?.Invoke();
                 _selectedPlaced = null;
                 SelectionChanged?.Invoke();
                 EscapePressed?.Invoke();

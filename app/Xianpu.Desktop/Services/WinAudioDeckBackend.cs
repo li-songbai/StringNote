@@ -1,4 +1,7 @@
+using System.Runtime.InteropServices;
+using NAudio;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 using SoundTouch;
 
 namespace Xianpu.Desktop.Services;
@@ -94,31 +97,22 @@ public sealed class SoundTouchSampleProvider : ISampleProvider
     }
 }
 
-/// <summary>
-/// Industrial-grade Windows audio playback engine for the Real-Song Deck & Practice Backing Bar,
-/// powered by NAudio 3.x + SoundTouch.Net real-time streaming DSP.
-/// Features:
-/// - Instant streaming tempo control (0.50x–1.50x) with zero pre-render wait and studio-grade transient clarity.
-/// - Instant real-time pitch shifting (±12 semitones) without altering tempo.
-/// - Silky-smooth live volume adjustment without restarting the audio stream.
-/// - Exact native timeline + effective stretched duration/position readouts across any audio length.
-/// </summary>
+/// <summary>Streaming file playback and output-device position for the real-song deck and practice mode.</summary>
 internal sealed class WinAudioDeckBackend : IDisposable
 {
-    private readonly System.Windows.Threading.Dispatcher? _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
-    private readonly object _lock = new();
-
+    // Transport commands are issued by the owning view on its UI thread.
+    private readonly System.Windows.Threading.Dispatcher _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
     private AudioFileReader? _reader;
     private SoundTouchSampleProvider? _soundTouch;
+    private VolumeSampleProvider? _backingGain;
+    private ISampleProvider? _pipeline;
+    private PracticeAudioMixer? _practiceMixer;
     private IWavePlayer? _output;
-    private long _outputBytesPerSec;
     private double _anchorNativeSec;
     private long _anchorOutputBytes;
-
-    private string _currentPath = "";
-    private bool _mediaReady;
-    private bool _isPlaying;
-    private double _durationSec;
+    private bool _outputUsed;
+    private (double Start, double End)? _loopRange;
+    private PracticeLoop? _loop;
     private double _speedRatio = 1.0;
     private double _pitchSemitones;
     private double _volume = 0.92;
@@ -128,24 +122,23 @@ internal sealed class WinAudioDeckBackend : IDisposable
     public event Action? MediaEnded;
     public event Action<string>? MediaError;
 
-    public bool HasMedia => !string.IsNullOrEmpty(_currentPath);
-    public bool IsPlaying => _isPlaying;
-    public bool IsPlayingOrPending => _isPlaying;
-    public double DurationSeconds => _durationSec;
-    public double EffectiveDurationSeconds => _durationSec / Math.Clamp(_speedRatio, 0.5, 1.5);
-    public double EffectivePositionSeconds => PositionSeconds / Math.Clamp(_speedRatio, 0.5, 1.5);
+    public bool MixPracticeOverlays { get; init; }
+    public WaveFormat? PracticeMixFormat => _practiceMixer?.WaveFormat;
+    public bool HasMedia => _reader is not null;
+    public bool IsPlaying { get; private set; }
+    public bool IsPlayingOrPending => IsPlaying;
+    public double DurationSeconds { get; private set; }
+    public double EffectiveDurationSeconds => DurationSeconds / _speedRatio;
+    public double EffectivePositionSeconds => PositionSeconds / _speedRatio;
 
     public double Volume
     {
         get => _volume;
         set
         {
-            _volume = Math.Clamp(value, 0.0, 1.0);
-            lock (_lock)
-            {
-                if (_reader is not null)
-                    _reader.Volume = (float)_volume;
-            }
+            _volume = Math.Clamp(value, 0, 1);
+            if (_backingGain is not null)
+                _backingGain.Volume = (float)_volume;
         }
     }
 
@@ -155,18 +148,11 @@ internal sealed class WinAudioDeckBackend : IDisposable
         set
         {
             var next = Math.Clamp(value, 0.5, 1.5);
-            if (Math.Abs(_speedRatio - next) < 0.002) return;
-            lock (_lock)
-            {
-                if (_mediaReady)
-                {
-                    _anchorNativeSec = GetHardwareNativePositionLocked();
-                    _anchorOutputBytes = GetHardwarePlayedBytesLocked();
-                }
-                _speedRatio = next;
-                if (_soundTouch is not null)
-                    _soundTouch.Tempo = _speedRatio;
-            }
+            if (next == _speedRatio)
+                return;
+            var position = PositionSeconds;
+            _speedRatio = next;
+            Seek(position);
         }
     }
 
@@ -175,14 +161,11 @@ internal sealed class WinAudioDeckBackend : IDisposable
         get => _pitchSemitones;
         set
         {
-            var next = Math.Clamp(value, -12.0, 12.0);
-            if (Math.Abs(_pitchSemitones - next) < 0.01) return;
+            var next = Math.Clamp(value, -12, 12);
+            if (next == _pitchSemitones)
+                return;
             _pitchSemitones = next;
-            lock (_lock)
-            {
-                if (_soundTouch is not null)
-                    _soundTouch.PitchSemiTones = _pitchSemitones;
-            }
+            Seek(PositionSeconds);
         }
     }
 
@@ -190,227 +173,284 @@ internal sealed class WinAudioDeckBackend : IDisposable
     {
         get
         {
-            lock (_lock)
-            {
-                if (!_mediaReady || _reader is null) return 0;
-                return GetHardwareNativePositionLocked();
-            }
+            if (_output is null || _pipeline is null)
+                return 0;
+            var playedBytes = Math.Max(0, GetPlayedBytes() - _anchorOutputBytes);
+            var outputFormat = (_output as IWavePosition)?.OutputWaveFormat ?? _pipeline.WaveFormat;
+            var frames = playedBytes / outputFormat.BlockAlign;
+            var secondsPerFrame = _speedRatio / outputFormat.SampleRate;
+            var position = _loop?.GetSourcePosition(frames, _anchorNativeSec, secondsPerFrame)
+                ?? _anchorNativeSec + frames * secondsPerFrame;
+            return Math.Clamp(position, 0, DurationSeconds);
         }
     }
 
-    private long GetHardwarePlayedBytesLocked()
+    public void SetPracticeOverlays(float[]? guitar, double scoreStart, double beatSeconds, int beatsPerBar, TabBeatClock? beatClock) =>
+        _practiceMixer?.SetOverlays(guitar, scoreStart, beatSeconds, beatsPerBar, beatClock);
+
+    public void SetPracticeVolumes(double guitar, double metronome) =>
+        _practiceMixer?.SetVolumes(guitar, metronome);
+
+    public void SetPracticeLoop(double? startSeconds, double? endSeconds, bool jumpToStart = false)
     {
-        if (_output is IWavePosition wp)
-        {
-            try { return wp.GetPosition(); } catch { }
-        }
-        return _anchorOutputBytes;
+        if (_practiceMixer is null)
+            return;
+
+        var end = Math.Min(endSeconds ?? 0, DurationSeconds);
+        (double Start, double End)? range = startSeconds is double start && start >= 0 && end > start + 0.05
+            ? (start, end) : null;
+        if (_loopRange == range && !jumpToStart)
+            return;
+
+        var position = jumpToStart && range.HasValue ? range.Value.Start : PositionSeconds;
+        _loopRange = range;
+        Seek(position);
     }
 
-    private double GetHardwareNativePositionLocked()
+    private long GetPlayedBytes()
     {
-        if (_outputBytesPerSec > 0 && _output is IWavePosition)
-        {
-            var deltaBytes = Math.Max(0L, GetHardwarePlayedBytesLocked() - _anchorOutputBytes);
-            var playedOutSec = deltaBytes / (double)_outputBytesPerSec;
-            return Math.Clamp(_anchorNativeSec + playedOutSec * _speedRatio, 0.0, _durationSec);
-        }
-        return _reader is not null ? Math.Clamp(_reader.CurrentTime.TotalSeconds, 0.0, _durationSec) : 0.0;
+        try { return (_output as IWavePosition)?.GetPosition() ?? 0; }
+        catch (Exception ex) when (IsOutputFailure(ex)) { return _anchorOutputBytes; }
     }
+
+    private static bool IsOutputFailure(Exception exception) =>
+        exception is MmException or COMException or InvalidOperationException or NotSupportedException;
 
     public void Open(string filePath, double initialSpeed = 1.0, double? initialSeekSec = null, bool autoPlay = false)
     {
-        if (_disposed) return;
-        CloseCurrent();
-
-        _currentPath = System.IO.Path.GetFullPath(filePath);
+        if (_disposed)
+            return;
+        Close();
         _speedRatio = Math.Clamp(initialSpeed, 0.5, 1.5);
 
         try
         {
-            var reader = new AudioFileReader(_currentPath)
+            _reader = new AudioFileReader(filePath);
+            _soundTouch = new SoundTouchSampleProvider(_reader);
+            _backingGain = new VolumeSampleProvider(_soundTouch) { Volume = (float)_volume };
+            if (MixPracticeOverlays)
             {
-                Volume = (float)_volume
-            };
-
-            var soundTouch = new SoundTouchSampleProvider(reader)
-            {
-                Tempo = _speedRatio,
-                PitchSemiTones = _pitchSemitones
-            };
-
-            IWavePlayer output = new WaveOut { NumberOfBuffers = 3 };
-            output.PlaybackStopped += OnOutputPlaybackStopped;
-            output.Init(soundTouch);
-
-            lock (_lock)
-            {
-                _reader = reader;
-                _soundTouch = soundTouch;
-                _output = output;
-                _outputBytesPerSec = output is IWavePosition wp && wp.OutputWaveFormat?.AverageBytesPerSecond > 0
-                    ? wp.OutputWaveFormat.AverageBytesPerSecond
-                    : Math.Max(1L, reader.WaveFormat.AverageBytesPerSecond);
-                _durationSec = Math.Max(0.0, reader.TotalTime.TotalSeconds);
-                var startSec = (initialSeekSec.HasValue && initialSeekSec.Value > 0 && _durationSec > 0)
-                    ? Math.Clamp(initialSeekSec.Value, 0.0, _durationSec)
-                    : 0.0;
-                if (startSec > 0)
-                    reader.CurrentTime = TimeSpan.FromSeconds(startSec);
-                _anchorNativeSec = startSec;
-                _anchorOutputBytes = GetHardwarePlayedBytesLocked();
-                _mediaReady = true;
+                var format = _backingGain.WaveFormat;
+                var accent = PracticeAudioMixer.ReadClip(MetronomeService.BuildWoodblockWav(1320, 180, 0.92), format);
+                var click = PracticeAudioMixer.ReadClip(MetronomeService.BuildWoodblockWav(920, 180, 0.74), format);
+                _practiceMixer = new PracticeAudioMixer(_backingGain, accent, click);
             }
+            _pipeline = _practiceMixer is not null ? _practiceMixer : _backingGain;
 
+            OpenOutput();
+            DurationSeconds = _reader.TotalTime.TotalSeconds;
+            Reposition(Math.Clamp(initialSeekSec ?? 0, 0, DurationSeconds));
             if (autoPlay)
-                Play();
-
-            MediaReady?.Invoke(_durationSec);
+                StartOutput();
         }
         catch (Exception ex)
         {
-            var ext = System.IO.Path.GetExtension(_currentPath);
-            CloseCurrent();
-            MediaError?.Invoke($"无法解码该音频文件（{ext}，原因：{ex.Message}）。请确认文件是标准 MP3/WAV/M4A/FLAC，而非加密缓存文件。");
+            Close();
+            MediaError?.Invoke($"无法打开音频文件：{ex.Message}");
+            return;
         }
+        MediaReady?.Invoke(DurationSeconds);
     }
 
     public void Play()
     {
-        if (_disposed || !_mediaReady) return;
-        lock (_lock)
+        if (_output is null || IsPlaying)
+            return;
+        try
         {
-            if (_reader is null || _output is null) return;
-            if (_durationSec > 0.5 && GetHardwareNativePositionLocked() >= _durationSec - 0.35)
+            if (PositionSeconds >= DurationSeconds || (_outputUsed && _output.PlaybackState == PlaybackState.Stopped))
+                Reposition(0);
+            StartOutput();
+        }
+        catch (Exception ex)
+        {
+            FailOutput(ex);
+        }
+    }
+
+    private void StartOutput()
+    {
+        _output!.Play();
+        _outputUsed = true;
+        IsPlaying = true;
+    }
+
+    private void OpenOutput()
+    {
+        _anchorOutputBytes = 0;
+        _output = CreateAndInitOutput();
+        _output.PlaybackStopped += OnOutputPlaybackStopped;
+        _outputUsed = false;
+    }
+
+    private IWavePlayer CreateAndInitOutput()
+    {
+        IWavePlayer primary = new WaveOut { NumberOfBuffers = 3, BufferMilliseconds = MixPracticeOverlays ? 30 : 100 };
+        try
+        {
+            primary.Init(_pipeline!);
+            return primary;
+        }
+        catch (Exception ex) when (IsOutputFailure(ex))
+        {
+            try { primary.Dispose(); } catch { }
+            IWavePlayer fallback = new WasapiPlayerBuilder()
+                .WithSharedMode()
+                .WithEventSync()
+                .WithLatency(MixPracticeOverlays ? 30 : 60)
+                .Build();
+            try
             {
-                _reader.CurrentTime = TimeSpan.Zero;
-                _soundTouch?.Clear();
-                _anchorNativeSec = 0.0;
-                _anchorOutputBytes = GetHardwarePlayedBytesLocked();
+                fallback.Init(_pipeline!);
+                return fallback;
             }
-            else
+            catch
             {
-                _anchorNativeSec = GetHardwareNativePositionLocked();
-                _anchorOutputBytes = GetHardwarePlayedBytesLocked();
+                try { fallback.Dispose(); } catch { }
+                throw;
             }
-            _reader.Volume = (float)_volume;
-            if (_soundTouch is not null)
-            {
-                _soundTouch.Tempo = _speedRatio;
-                _soundTouch.PitchSemiTones = _pitchSemitones;
-            }
-            _output.Play();
-            _isPlaying = true;
+        }
+    }
+
+    private void CloseOutput()
+    {
+        var output = _output;
+        _output = null;
+        if (output is not null)
+        {
+            output.PlaybackStopped -= OnOutputPlaybackStopped;
+            output.Dispose();
         }
     }
 
     public void Pause()
     {
-        lock (_lock)
+        if (!IsPlaying)
+            return;
+        try
         {
-            if (!_isPlaying) return;
-            _anchorNativeSec = GetHardwareNativePositionLocked();
-            _anchorOutputBytes = GetHardwarePlayedBytesLocked();
-            _isPlaying = false;
-            try { _output?.Pause(); } catch { }
+            var position = PositionSeconds;
+            _output?.Pause();
+            IsPlaying = false;
+            if (_practiceMixer is not null)
+                Reposition(position);
+        }
+        catch (Exception ex)
+        {
+            FailOutput(ex);
         }
     }
 
     public void Seek(double seconds)
     {
-        lock (_lock)
+        if (_output is null)
+            return;
+        try
         {
-            if (!_mediaReady || _reader is null) return;
-            var clamped = _durationSec > 0 ? Math.Clamp(seconds, 0.0, _durationSec) : Math.Max(0.0, seconds);
-            _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
-            _soundTouch?.Clear();
-            _anchorNativeSec = clamped;
-            _anchorOutputBytes = GetHardwarePlayedBytesLocked();
+            Reposition(Math.Clamp(seconds, 0, DurationSeconds));
+        }
+        catch (Exception ex)
+        {
+            FailOutput(ex);
         }
     }
 
-    /// <summary>
-    /// Called periodically by the UI timer to detect track end cleanly.
-    /// </summary>
-    public void PollTick()
+    private void Reposition(double position)
     {
-        if (_disposed || !_mediaReady) return;
-        var ended = false;
-        lock (_lock)
+        var resume = IsPlaying;
+        if (_outputUsed)
         {
-            if (_isPlaying && _reader is not null && _durationSec > 0.1 &&
-                (GetHardwareNativePositionLocked() >= _durationSec - 0.05 || _output?.PlaybackState == PlaybackState.Stopped))
-            {
-                _isPlaying = false;
-                try { _output?.Pause(); } catch { }
-                ended = true;
-            }
+            // Discard queued samples and wait for the old writer before changing the source position.
+            CloseOutput();
+            OpenOutput();
         }
-        if (ended)
-            MediaEnded?.Invoke();
+
+        _loop = null;
+        if (_loopRange is { } range && _practiceMixer is not null)
+        {
+            if (position >= range.End)
+                position = range.Start;
+            var framesPerSourceSecond = _practiceMixer.WaveFormat.SampleRate / _speedRatio;
+            var firstEnd = Math.Max(1L, (long)Math.Round((range.End - position) * framesPerSourceSecond));
+            var cycle = Math.Max(1L, (long)Math.Round((range.End - range.Start) * framesPerSourceSecond));
+            _loop = new PracticeLoop(range.Start, firstEnd, cycle);
+        }
+
+        var reader = _reader!;
+        var soundTouch = _soundTouch!;
+        var speed = _speedRatio;
+        var pitch = _pitchSemitones;
+        void ResetBacking(double seconds)
+        {
+            reader.CurrentTime = TimeSpan.FromSeconds(seconds);
+            soundTouch.Clear();
+            soundTouch.Tempo = speed;
+            soundTouch.PitchSemiTones = pitch;
+        }
+
+        if (_practiceMixer is not null)
+            _practiceMixer.Reset(position, _speedRatio, _loop, ResetBacking);
+        else
+            ResetBacking(position);
+
+        _anchorNativeSec = position;
+        _anchorOutputBytes = GetPlayedBytes();
+        if (resume)
+            StartOutput();
     }
 
     private void OnOutputPlaybackStopped(object? sender, StoppedEventArgs e)
     {
-        if (_disposed) return;
-        var shouldRaiseEnd = false;
-        lock (_lock)
+        // A queued notification from Stop during a seek must not end the restarted stream.
+        _dispatcher.BeginInvoke(new Action(() =>
         {
-            if (_isPlaying && _reader is not null && _durationSec > 0.1 &&
-                _reader.CurrentTime.TotalSeconds >= _durationSec - 0.25)
-            {
-                _isPlaying = false;
-                shouldRaiseEnd = true;
-            }
-        }
-        if (shouldRaiseEnd)
-        {
-            if (_dispatcher is not null)
-                _dispatcher.BeginInvoke(new Action(() => MediaEnded?.Invoke()));
-            else
-                MediaEnded?.Invoke();
-        }
+            if (ReferenceEquals(sender, _output) && IsPlaying && _output?.PlaybackState == PlaybackState.Stopped)
+                CompletePlayback(e.Exception);
+        }));
     }
 
-    public void Close() => CloseCurrent();
-
-    private void CloseCurrent()
+    private void CompletePlayback(Exception? error)
     {
-        IWavePlayer? oldOutput;
-        AudioFileReader? oldReader;
-        lock (_lock)
+        if (error is not null)
         {
-            _isPlaying = false;
-            _mediaReady = false;
-            _durationSec = 0;
-            _currentPath = "";
-            oldOutput = _output;
-            oldReader = _reader;
-            _output = null;
-            _soundTouch = null;
-            _reader = null;
+            FailOutput(error);
+            return;
         }
+        IsPlaying = false;
+        _anchorNativeSec = DurationSeconds;
+        _anchorOutputBytes = GetPlayedBytes();
+        MediaEnded?.Invoke();
+    }
 
-        if (oldOutput is not null)
-        {
-            try
-            {
-                oldOutput.PlaybackStopped -= OnOutputPlaybackStopped;
-                oldOutput.Stop();
-                oldOutput.Dispose();
-            }
-            catch { }
-        }
-        if (oldReader is not null)
-        {
-            try { oldReader.Dispose(); } catch { }
-        }
+    private void FailOutput(Exception error)
+    {
+        Close();
+        MediaError?.Invoke($"音频输出失败：{error.Message}");
+    }
+
+    public void Close()
+    {
+        IsPlaying = false;
+        DurationSeconds = 0;
+        var reader = _reader;
+        try { CloseOutput(); } catch (Exception ex) when (IsOutputFailure(ex)) { }
+        _reader = null;
+        _outputUsed = false;
+        _loopRange = null;
+        _loop = null;
+        _soundTouch = null;
+        _backingGain = null;
+        _pipeline = null;
+        _practiceMixer = null;
+
+        reader?.Dispose();
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
         _disposed = true;
-        CloseCurrent();
+        Close();
     }
 }

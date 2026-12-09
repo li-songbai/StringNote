@@ -40,13 +40,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private readonly MetronomeService _metronome = new();
     private readonly GuitarAudioService _scoreAudio = new();
     private DispatcherTimer? _tabPreviewTimer;
-    private TabRenderedPlayback? _tabPreviewRendered;
-    private System.Diagnostics.Stopwatch? _tabPreviewClock;
+    private Services.TabPreviewAudio? _tabPreviewAudio;
+    private System.Threading.CancellationTokenSource? _tabPreviewCancellation;
+    private IReadOnlyList<TabScheduledPlayhead> _tabPreviewTimeline = [];
+    private int _tabPreviewDurationMs;
     private int _tabPreviewLastTimelineIdx = -1;
     private int _tabPreviewBpm = 92;
     private int _tabPreviewBeatsPerBar = 4;
     private int _tabPreviewBeatDen = 4;
-    private int _tabPreviewLastMetronomeBeat = -1;
+    private long _tabPreviewLastMetronomeBeat = -1;
+    private TabBeatClock? _tabPreviewBeatClock;
     private int _tabPreviewRenderToken;
     private TabSection? _playingTabSection;
     private bool _metronomeAutoStartedForTab;
@@ -153,7 +156,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             RefreshLibraryList();
         };
         _metronome.BeatTick += OnMetronomeBeatTick;
-        ApplyAudioVolumes(_store.AuditionVolume, _store.BackingVolume, _store.MetronomeVolume, persist: false, refreshLiveTab: false);
+        ApplyAudioVolumes(_store.AuditionVolume, _store.BackingVolume, _store.MetronomeVolume, persist: false);
 
         SourceInitialized += (_, _) =>
         {
@@ -187,6 +190,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ScoreSurface.TabSectionDeleteRequested += DeleteTabSection;
         ScoreSurface.TabSectionInsertRequested += InsertNewTabSection;
         ScoreSurface.TabSectionPreviewRequested += ToggleMainScoreTabPreview;
+        ScoreSurface.PracticeLoopRequested += SetPracticeLoopFromBars;
+        ScoreSurface.PracticeLoopClearRequested += ClearPracticeLoop;
         ScoreSurface.ChordAuditionRequested += AuditionChordShape;
         ScoreSurface.LineProgressionAuditionRequested += AuditionLineProgression;
         ScoreSurface.VoicingPickerRequested += OpenChordVoicingPicker;
@@ -207,10 +212,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         Loaded += (_, _) =>
         {
-            if (!string.IsNullOrWhiteSpace(App.StartupFilePath) && File.Exists(App.StartupFilePath))
-            {
-                LoadFromFilePath(App.StartupFilePath);
-            }
             UpdateMaximizeVisual();
             UpdateViewportScale();
             ScoreSurface.Focus();
@@ -230,7 +231,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 _startupLoadErrorMessage = null;
             }
 
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(CheckClipboardForShareToken));
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(App.StartupFilePath) && File.Exists(App.StartupFilePath))
+                    LoadFromFilePath(App.StartupFilePath);
+                CheckClipboardForShareToken();
+            }));
         };
         Activated += (_, _) =>
         {

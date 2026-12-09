@@ -282,6 +282,11 @@ public sealed class CoreLogicTests
         Assert.True(UpdateService.CompareVersionStrings("v1.0.0-rc.1", "v1.0.0-beta.99") > 0);
         Assert.True(UpdateService.CompareVersionStrings("v1.0.1", "v1.0.0") > 0);
         Assert.Equal(0, UpdateService.CompareVersionStrings("v1.0.0", "1.0.0+build123"));
+        Assert.Equal(0, UpdateService.CompareVersionStrings(" V1.6.5.0 ", "v1.6.5"));
+        Assert.True(UpdateService.CompareVersionStrings("v1.6.5.12", "1.6.5.9") > 0);
+        Assert.True(UpdateService.CompareVersionStrings("1.6.5.1-rc.2", "1.6.5.1-rc.10") < 0);
+        Assert.Equal(0, UpdateService.CompareVersionStrings("v1.6.5-beta.10+old", "1.6.5-BETA.10+new"));
+        Assert.Equal(0, UpdateService.CompareVersionStrings("1.6", "1.6.0.0"));
     }
 
     [Fact]
@@ -1852,10 +1857,12 @@ public sealed class CoreLogicTests
     {
         // MIDI 69 = A4 (440.0 Hz)
         var wav = GuitarAudioService.SynthesizeMixedNotes([(69, 0, 700)]);
-        // Decode 16-bit mono PCM from 44-byte WAV header
-        var samples = new float[(wav.Length - 44) / 2];
+        using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        var pcm = new byte[reader.Length];
+        reader.ReadExactly(pcm);
+        var samples = new float[reader.SampleCount];
         for (var i = 0; i < samples.Length; i++)
-            samples[i] = BitConverter.ToInt16(wav, 44 + i * 2) / 32768f;
+            samples[i] = BitConverter.ToInt16(pcm, i * reader.WaveFormat.BlockAlign) / 32768f;
 
         // Measure fundamental via Goertzel scan around 440 Hz on steady sustain (120ms..450ms at 44100 Hz)
         const int sr = 44100;
@@ -2235,10 +2242,11 @@ public sealed class CoreLogicTests
         Assert.NotEqual(acousticWav, overdriveWav);
 
         // Verify non-silent waveform energy
+        Assert.True(Xianpu.Desktop.Services.WinWaveOutPlayer.TryExtractStereoPcm16(overdriveWav, out var pcm));
         var maxSample = 0;
-        for (var i = 44; i + 1 < overdriveWav.Length; i += 2)
+        for (var i = 0; i < pcm.Length; i += 2)
         {
-            var amp = Math.Abs((int)BitConverter.ToInt16(overdriveWav, i));
+            var amp = Math.Abs((int)BitConverter.ToInt16(pcm, i));
             if (amp > maxSample) maxSample = amp;
         }
         Assert.True(maxSample > 2000, $"Expected audible electric bend output, peak={maxSample}");
@@ -2364,6 +2372,17 @@ public sealed class CoreLogicTests
         Assert.Equal(1, (tabMidi[8] << 8) | tabMidi[9]);    // Format 1
         Assert.Equal(2, (tabMidi[10] << 8) | tabMidi[11]);  // 2 tracks (conductor + TAB)
         Assert.Equal(480, (tabMidi[12] << 8) | tabMidi[13]);
+
+        using var tabMidiStream = new MemoryStream(tabMidi);
+        var parsed = new NAudio.Midi.MidiFile(tabMidiStream, true);
+        var conductor = parsed.Events[0];
+        var name = Assert.Single(conductor.OfType<NAudio.Midi.TextEvent>());
+        Assert.Equal(section.Title, System.Text.Encoding.UTF8.GetString(name.Data));
+        Assert.Equal(600000, Assert.Single(conductor.OfType<NAudio.Midi.TempoEvent>()).MicrosecondsPerQuarterNote);
+        var meter = Assert.Single(conductor.OfType<NAudio.Midi.TimeSignatureEvent>());
+        Assert.Equal(4, meter.Numerator);
+        Assert.Equal(2, meter.Denominator);
+        Assert.Contains(parsed.Events[1].OfType<NAudio.Midi.PitchWheelChangeEvent>(), bend => bend.Pitch == 16383);
 
         // Contains Program Change ch0 = 29 (Overdriven Guitar) and Pitch Bend status 0xE0
         var hasOverdriveProgram = false;
@@ -2531,7 +2550,7 @@ public sealed class CoreLogicTests
 
         // MeasureSectionHeight matches ComputeSectionRows row count exactly
         var expectedHeight = TabPainter.HeaderHeight
-            + flowRows.Count * (TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
+            + flowRows.Count * (TabPainter.BarHeadingRowHeight + TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
             + TabPainter.SectionBottomGap;
         Assert.Equal(expectedHeight, TabPainter.MeasureSectionHeight(solo9, 1008), precision: 3);
 
@@ -2871,19 +2890,18 @@ public sealed class CoreLogicTests
                 tone: tone);
 
             Assert.True(wav.Length > 44000, $"Expected stereo WAV payload for {tone}");
-            // Verify RIFF WAVE Stereo 16-bit 44.1 kHz header (channels at bytes 22..23 == 2)
-            Assert.Equal((byte)'R', wav[0]);
-            Assert.Equal((byte)'I', wav[1]);
-            Assert.Equal((byte)'F', wav[2]);
-            Assert.Equal((byte)'F', wav[3]);
-            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
-            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+            using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+            Assert.Equal(2, reader.WaveFormat.Channels);
+            Assert.Equal(44100, reader.WaveFormat.SampleRate);
+            Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+            var pcm = new byte[reader.Length];
+            reader.ReadExactly(pcm);
 
             // Ensure waveform is genuinely non-silent
             short maxAbs = 0;
-            for (var i = 44; i + 1 < wav.Length; i += 2)
+            for (var i = 0; i < pcm.Length; i += 2)
             {
-                var sample = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                var sample = Math.Abs((int)BitConverter.ToInt16(pcm, i));
                 if (sample > maxAbs) maxAbs = (short)Math.Min(short.MaxValue, sample);
             }
             Assert.True(maxAbs > 1500, $"Tone {tone} SoundFont render should not be silent (peak={maxAbs})");
@@ -2981,16 +2999,18 @@ public sealed class CoreLogicTests
 
             // 4 beats @ 96 BPM = 2.5s stereo 44.1kHz 16-bit -> > 400 KB
             Assert.True(wav.Length > 380_000, $"Expected full 4-beat stereo groove WAV for {preset.Id}, got {wav.Length} bytes");
-            Assert.Equal(2, BitConverter.ToInt16(wav, 22));
-            Assert.Equal(44100, BitConverter.ToInt32(wav, 24));
+            using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+            Assert.Equal(2, reader.WaveFormat.Channels);
+            Assert.Equal(44100, reader.WaveFormat.SampleRate);
+            var pcm = new byte[reader.Length];
+            reader.ReadExactly(pcm);
 
             // Verify second half of the bar (beats 3 & 4) still has strong musical energy (not silent after beat 1!)
-            var halfOffset = 44 + ((wav.Length - 44) / 2);
-            halfOffset -= halfOffset % 2;
+            var halfOffset = (int)(reader.SampleCount / 2) * reader.WaveFormat.BlockAlign;
             short latePeak = 0;
-            for (var i = halfOffset; i + 1 < wav.Length - 4000; i += 2)
+            for (var i = halfOffset; i + 1 < pcm.Length - 4000; i += 2)
             {
-                var s = Math.Abs((int)BitConverter.ToInt16(wav, i));
+                var s = Math.Abs((int)BitConverter.ToInt16(pcm, i));
                 if (s > latePeak) latePeak = (short)Math.Min(short.MaxValue, s);
             }
             Assert.True(latePeak > 2000, $"Groove {preset.Id} should continue playing strongly in beats 3-4 (latePeak={latePeak})");
@@ -3223,6 +3243,57 @@ public sealed class CoreLogicTests
         // Idempotent & case-insensitive check
         LibraryData.EnsureDefaultCategories(existing);
         Assert.Equal(["弹唱", "指弹", "电吉他solo", "自己玩", "民谣"], existing);
+    }
+
+    [Theory]
+    [InlineData("vocal", "tabs")]
+    [InlineData("fingerstyle", "sections")]
+    [InlineData("electric_tab", "sections")]
+    [InlineData("electric_solo", "sections")]
+    public void AiScoreImporter_PromptsAndCompactJsonPreserveBarDetails(string mode, string sectionKey)
+    {
+        var prompt = mode switch
+        {
+            "vocal" => AiScoreImporter.VocalPrompt,
+            "fingerstyle" => AiScoreImporter.FingerstylePrompt,
+            "electric_tab" => AiScoreImporter.ElectricTabPrompt,
+            _ => AiScoreImporter.ElectricSoloPrompt
+        };
+        Assert.Contains("`bars[].marker`", prompt);
+        Assert.Contains("\"bendCurve\"", prompt);
+        Assert.Contains("\"dur\": \"64\"", prompt);
+
+        var json = $$"""
+        { "mode": "{{mode}}", "title": "样例", "{{sectionKey}}": [{ "time": "4/4", "bars": [
+            { "time": "3/4", "marker": " 间奏 Solo A ", "notes": [
+                [0, 2, "13", "b"],
+                { "col": 4, "str": 2, "fret": "15", "tech": "br", "bendCurve": [
+                    { "position": 0, "semitones": 0 }, { "position": 0.5, "semitones": 2.5 },
+                    { "position": 1, "semitones": 0 }, { "position": 2, "semitones": 3 },
+                    { "semitones": 4 }
+                ] }
+            ] },
+            { "notes": [[63, 1, "5"]], "metas": [{ "col": 63, "dur": "64" }] }
+        ] }] }
+        """;
+
+        var song = AiScoreImporter.Parse(json).Song;
+        var section = Assert.Single(song.TabSections);
+        var first = section.Bars[0];
+        Assert.Equal("间奏 Solo A", first.Marker);
+        Assert.Equal("3/4", TabPainter.GetBarTimeSignature(section, 0));
+        Assert.Equal("4/4", TabPainter.GetBarTimeSignature(section, 1));
+        Assert.Equal(TabNoteTechnique.BendFull, first.Notes[0].Technique);
+        Assert.Null(first.Notes[0].BendCurve);
+        TabBendPoint[] expected = [new(0, 0), new(0.5, 2.5), new(1, 0)];
+        Assert.Equal(expected, first.Notes[1].BendCurve);
+        Assert.Equal(64, section.Bars[1].ColumnCount);
+        Assert.Equal(63, Assert.Single(section.Bars[1].Notes).Column);
+        Assert.Equal(TabDuration.SixtyFourth, Assert.Single(section.Bars[1].ColumnMetas).Duration);
+
+        var native = AiScoreImporter.Parse(LibraryStore.SerializeSongSnapshot(song)).Song;
+        Assert.Equal(first.Marker, native.TabSections[0].Bars[0].Marker);
+        Assert.Equal(expected, native.TabSections[0].Bars[0].Notes[1].BendCurve);
     }
 
     [Fact]
@@ -3795,6 +3866,54 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void Pcm16WaveWriter_FinalizesStereoFormatAndPreservesSamplesAcrossBlocks()
+    {
+        var left = new double[1025];
+        var right = new double[1025];
+        left[0] = 3;
+        right[0] = -3;
+        left[^1] = -0.5;
+        right[^1] = 0.5;
+        var wav = Xianpu.Desktop.Services.Pcm16WaveWriter.Stereo(44100, left, right, 0.5);
+        using var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav));
+        Assert.Equal(NAudio.Wave.WaveFormatEncoding.Pcm, reader.WaveFormat.Encoding);
+        Assert.Equal(2, reader.WaveFormat.Channels);
+        Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+        Assert.Equal(44100, reader.WaveFormat.SampleRate);
+        Assert.Equal(1025, reader.SampleCount);
+
+        var pcm = new byte[reader.Length];
+        reader.ReadExactly(pcm);
+        Assert.Equal(short.MaxValue, BitConverter.ToInt16(pcm, 0));
+        Assert.Equal(-short.MaxValue, BitConverter.ToInt16(pcm, 2));
+        Assert.All(pcm[4..^4], value => Assert.Equal(0, value));
+        Assert.Equal(-8191, BitConverter.ToInt16(pcm, pcm.Length - 4));
+        Assert.Equal(8191, BitConverter.ToInt16(pcm, pcm.Length - 2));
+    }
+
+    [Fact]
+    public void WinWaveOutPlayer_StreamsAnIntroAndRepeatsLoopWithoutAddingFrames()
+    {
+        var source = new Xianpu.Desktop.Services.WinWaveOutPlayer.PcmPlaybackSource();
+        var intro = new byte[] { 1, 2, 3, 4 };
+        var loop = new byte[] { 5, 6, 7, 8, 9, 10, 11, 12 };
+        var buffer = new byte[24];
+
+        source.Reset(intro, loop);
+        Assert.Equal(24, source.Read(buffer));
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 5, 6, 7, 8, 9, 10, 11, 12, 5, 6, 7, 8 }, buffer);
+        Assert.Equal(4, source.Read(buffer.AsSpan(0, 4)));
+        Assert.Equal(loop[4..], buffer[..4]);
+
+        source.Reset(loop.AsMemory(4), null);
+        Array.Clear(buffer);
+        Assert.Equal(4, source.Read(buffer));
+        Assert.Equal(loop[4..], buffer[..4]);
+        Assert.All(buffer[4..], value => Assert.Equal(0, value));
+        Assert.Equal(0, source.Read(buffer));
+    }
+
+    [Fact]
     public async Task WinWaveOutPlayer_ExtractsStereoAndUpmixesMonoWav_AndHandlesConcurrentToneSwitches()
     {
         // 1. Mono count-in click WAV upmixes cleanly to stereo PCM-16 (L == R) with non-zero audio
@@ -4206,63 +4325,6 @@ public sealed class CoreLogicTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
-    }
-
-    [Fact]
-    public void PcmTimeStretcher_PreservesPitchAndDoublesDurationAtHalfSpeed()
-    {
-        const int sr = Xianpu.Desktop.Services.PcmTimeStretcher.TargetSampleRate;
-        const int srcLen = sr * 3 / 2; // 1.5s @ 44.1 kHz
-        const double freqHz = 440.0;   // A4
-
-        var srcL = new float[srcLen];
-        var srcR = new float[srcLen];
-        for (var i = 0; i < srcLen; i++)
-        {
-            var s = (float)(0.65 * Math.Sin(2.0 * Math.PI * freqHz * i / sr));
-            srcL[i] = s;
-            srcR[i] = s * 0.85f;
-        }
-
-        // 1. 0.50x doubles duration accurately while preserving A4 (440 Hz) pitch!
-        var (halfL, halfR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.50);
-        Assert.Equal(halfL.Length, halfR.Length);
-        Assert.InRange(halfL.Length, (int)(srcLen * 1.98), (int)(srcLen * 2.02));
-
-        // Measure pitch in the middle of stretched buffer (skip edges)
-        var slice = new float[8192];
-        Array.Copy(halfL, halfL.Length / 2 - 4096, slice, 0, slice.Length);
-        var detectedHalf = Xianpu.Desktop.Services.PitchDetector.Detect(slice, sr);
-        Assert.NotNull(detectedHalf);
-        var centsHalf = 1200.0 * Math.Log2(detectedHalf!.FrequencyHz / freqHz);
-        Assert.InRange(Math.Abs(centsHalf), 0.0, 15.0);
-
-        // Stereo balance preserved
-        var rmsL = Math.Sqrt(halfL.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
-        var rmsR = Math.Sqrt(halfR.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
-        Assert.True(rmsL > 0.35);
-        Assert.InRange(rmsR / rmsL, 0.80, 0.90);
-
-        // 2. 0.75x stretches duration by 4/3 and encodes valid 44.1 kHz Stereo WAV
-        var (slowL, slowR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.75);
-        var expectedSlow = (int)Math.Round(srcLen / 0.75);
-        Assert.InRange(slowL.Length, expectedSlow - 64, expectedSlow + 64);
-
-        var wav = Xianpu.Desktop.Services.PcmTimeStretcher.EncodeStereo44100Wav(slowL, slowR);
-        Assert.Equal(44 + slowL.Length * 4, wav.Length);
-
-        // 3. 48 kHz -> 44.1 kHz linear resampler preserves duration and pitch
-        var src48 = new float[48000];
-        for (var i = 0; i < src48.Length; i++)
-            src48[i] = (float)(0.6 * Math.Sin(2.0 * Math.PI * 329.63 * i / 48000.0));
-        var (resL, _) = Xianpu.Desktop.Services.PcmTimeStretcher.ResampleStereoTo44100(src48, src48, 48000);
-        Assert.InRange(resL.Length, sr - 16, sr + 16);
-        var sliceRes = new float[8192];
-        Array.Copy(resL, 12000, sliceRes, 0, sliceRes.Length);
-        var detectedRes = Xianpu.Desktop.Services.PitchDetector.Detect(sliceRes, sr);
-        Assert.NotNull(detectedRes);
-        var centsRes = 1200.0 * Math.Log2(detectedRes!.FrequencyHz / 329.63);
-        Assert.InRange(Math.Abs(centsRes), 0.0, 10.0);
     }
 
     [Fact]

@@ -19,11 +19,12 @@
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）
 │   ├── ViewModels/              # MVVM 视图模型（CommunityToolkit.Mvvm）：MainViewModel、PracticeViewModel
-│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth 立体声实录吉他引擎：内置 Martin 6 弦钢弦 48kHz + FreePats CC0 Fender 电吉他 + 尼龙古典 + Martin/Fender 音箱箱体 DSP + 15 路旋律通道隔离与 ±12 半音 RPN 滑音/揉弦/CC11 快释止音 + 四音色独立自定义 .sf2 槽位）、WinWaveOutPlayer（零依赖 winmm waveOut 44.1kHz 立体声持久音频流、独立软件增益、硬件循环与 waveOutGetPosition 采样级时钟）、ScoreShareCodec（v2 列式二进制 + 自适应 GB18030/UTF-8 + Brotli + CRC32 压缩引擎、Unicode 变体选择符 2 行隐形口令、XIANPU://v2/v1 兼容编解码与 PNG tEXt 隐形曲谱数据嵌入/提取）、ScoreShareCardService（弦笺曲谱名片卡 1080×540 演出票根风高清绘制 + ZXing.Net 二维码编解码，支持微信免原图拖图与 Ctrl+V 贴图导入）、WinAudioDeckBackend（NAudio 3.x + SoundTouch.Net 零拷贝流式变速不变调/升降调伴奏引擎 + 声卡硬件 DAC 时钟同步）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（带通滤波 + 亚谐波防跳八度 YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
+│   ├── Services/                # 纯逻辑应用服务：SqliteLibraryRepository（WAL SQLite + FTS5 全文索引）、MediaAssetStore（assets/ 受控音频去重仓库 + 文件头魔数校验）、SoundFontGuitarEngine（MeltySynth 立体声实录吉他引擎：内置 Martin 6 弦钢弦 48kHz + FreePats CC0 Fender 电吉他 + 尼龙古典 + Martin/Fender 音箱箱体 DSP + 15 路旋律通道隔离与 ±12 半音 RPN 滑音/揉弦/CC11 快释止音 + 四音色独立自定义 .sf2 槽位）、WinWaveOutPlayer（NAudio WaveOut 主输出与 WASAPI 回退、独立软件增益、连续循环与设备播放时钟）、Pcm16WaveWriter（由 NAudio 封装试听、预备拍和节拍器的 PCM16 WAV）、ScoreShareCodec（v2 列式二进制 + 自适应 GB18030/UTF-8 + Brotli + CRC32 压缩引擎、Unicode 变体选择符 2 行隐形口令、XIANPU://v2/v1 兼容编解码与 PNG tEXt 隐形曲谱数据嵌入/提取）、ScoreShareCardService（弦笺曲谱名片卡 1080×540 演出票根风高清绘制 + ZXing.Net 二维码编解码，支持微信免原图拖图与 Ctrl+V 贴图导入）、WinAudioDeckBackend（NAudio 3.x + SoundTouch.Net 零拷贝流式变速不变调/升降调伴奏引擎 + 声卡硬件 DAC 时钟同步）、WinMediaFoundationDecoder（零依赖 Media Foundation PCM 解码）、PitchDetector（带通滤波 + 亚谐波防跳八度 YIN 高精度吉他基频检测）、WinMicCaptureService（winmm 实时多设备录音）、MidiExporter（零依赖 SMF Format 1 标准 MIDI 导出）、SongUndoManager、IDialogService / WpfDialogService
 │   ├── Models.cs                # 数据模型：LibraryData、SongModel、LyricLine、ChordPlacement、TabSection/TabBar/TabNote、MediaAssetRecord/AudioDeckTrackRecord 等
 │   ├── LibraryStore.cs          # 本地曲库持久化门面（默认 %LocalAppData%\Xianpu\stringnote.db，支持旧版 library.json 自动迁移、XIANPU_DATA_DIR 覆盖、.db/.json 整库备份与 .xianpu.json 单曲分享）
 │   ├── MainWindow.xaml(.cs)     # 主窗口生命周期、选歌协调与视口缩放（按职责拆分为 MainWindow.ChordPopover.cs / MainWindow.InlineLyric.cs / MainWindow.EditingAndIO.cs / MainWindow.Library.cs / MainWindow.UndoAndSettings.cs / MainWindow.Practice.cs / MainWindow.UpdatesAndChrome.cs）
 │   ├── ScoreSurface.cs          # 核心自绘谱面画布（流式合行/单行/双栏、原位歌词坐标映射、和弦拖拽、键盘走位、叠行歌词、六线谱嵌入与 PNG 导出；拆分 ScoreSurface.Printing.cs 处理 A4 分页打印）
+│   ├── ScoreSurface.VocalImport.cs # AI 弹唱谱按带指法图的谱面宽度试排合句，并检查 A4 分页
 │   ├── LyricLineEditHelper.cs   # 谱面原位改词与断句时的和弦字位跟随平移、叠行同步切分与智能 CJK 冗余空格紧凑排版算法
 │   ├── ChordCatalog.cs          # 各调常用和弦、开放/横按指法库、候选把位集合与按调自定义和弦持久化
 │   ├── ChordVoicingEngine.cs    # 零依赖乐理和弦解析、逆向点弦识和弦（IdentifyChordFromFrets）与全调弦人体工学把位推导引擎
@@ -45,6 +46,7 @@ StringNote/
 │   ├── ChordTranspose.cs        # 全谱半音升降调与按调名批量移调逻辑
 │   ├── CustomChordDialog.cs     # 按调号新增/编辑自定义左手和弦与指法图弹窗
 │   ├── LrcImporter.cs           # LRC / 纯文本歌词编码识别（UTF-8/GBK/GB18030）、元信息提取与过滤
+│   ├── Services/GuitarProImporter.cs # AlphaTab 解析 Guitar Pro，保留六弦轨调弦、弱起与变拍号并映射到可编辑 TAB
 │   ├── PartAnalyzer.cs          # 歌曲段落结构分析（前奏/主歌/副歌/桥段/尾奏等）与重复段识别
 │   ├── PartArrangeDialog.cs     # 段落编排与顺序调整弹窗
 │   ├── InsertPartDialog.cs      # 插入段落（含引用段/六线谱段）弹窗
@@ -56,10 +58,10 @@ StringNote/
 │   ├── SettingsDialog.cs        # 设置与曲库备份弹窗（自定义数据目录、自动历史快照、整库导出/恢复）
 │   ├── TunerDialog.cs           # 零依赖多调弦实时麦克风调音器弹窗（9 种调弦/半音阶、YIN 指针表盘、点击弦钮听基准音与单弦锁定）
 │   ├── MetronomeService.cs      # 零依赖内置节拍器（内存合成木鱼音效 + 防漂移节拍调度）
-│   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（极简浅色工作室：纯白 / 锌灰 / 炭黑 / 克制松林绿 #236B46）
+│   ├── AppDialogs.cs            # WPF-UI 共用弹窗外壳、设计令牌和由 AsyncRelayCommand 驱动的可取消进度窗口
 │   ├── AppIcons.cs              # 统一 1.5px 单色矢量 Path 图标库（替代系统卡通 Emoji，自动继承父控件前景色）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务
-│   ├── UpdateService.cs         # 基于 GitHub Releases API 的自动检查更新与静默覆盖安装
+│   ├── UpdateService.cs         # GitHub Releases 更新检查，按安装方式使用 Inno 覆盖升级或 Velopack 差量更新
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
 ├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests
@@ -67,8 +69,9 @@ StringNote/
 ├── .agent/skills/               # 项目级 Antigravity Skills：stringnote-wpf-ui（WPF-UI 视觉规范与反廉价感审查技能）
 ├── .github/workflows/
 │   ├── ci.yml                   # Push/PR 自动在 windows-latest 上验证 .NET 10 Release 构建与单元测试
-│   └── release.yml              # 推送 v* 标签或手动触发：Windows 构建 + 便携包 + Inno 安装包 + GitHub Release
+│   └── release.yml              # Windows 安装包、便携包和 GitHub Release 发布流程
 ├── Build.ps1                    # 本地 Windows 构建与打包脚本
+├── scripts/ReleasePackaging.ps1 # 本地与 CI 共用的安装包版本路由和 Velopack 打包入口
 ├── DESIGN.md                    # 视觉与 UI 设计系统规范（色板/字号/间距/WPF-UI 迁移规范与验收清单）
 ├── LICENSE                      # 非商业用途许可协议（个人免费使用，禁止商用）
 ├── 启动弦谱.cmd                 # 根目录快捷启动脚本
@@ -129,8 +132,8 @@ pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
    git tag v1.0.1
    git push origin main --tags
    ```
-   版本号含 `-`（如 `beta`）会自动标记为 GitHub Pre-release。注意：`UpdateService` 与官网 `docs/app.js` 均通过 `releases/latest` 获取更新，**只会推送正式版**，Pre-release 仅供手动下载测试。
-4. 安装包 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）不得变更，否则旧版本无法原地覆盖升级。
+   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。Velopack 预览版使用 `win-preview` 渠道，Velopack 正式版使用 `win` 渠道。旧更新器与官网展示正式版。
+4. `v1.6.6` 及更早版本使用 Inno。从 `v1.6.7` 起增加 Velopack 安装包，并保留以 `StringNote-Setup-` 开头的旧安装更新入口。Inno 的 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）用于原地覆盖旧安装。
 
 ---
 

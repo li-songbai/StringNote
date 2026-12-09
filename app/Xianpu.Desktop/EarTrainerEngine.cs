@@ -395,28 +395,10 @@ public static class EarTrainerEngine
             ? Math.Clamp(loopEndSec!.Value - reqStart, 2.5, 120.0)
             : 210.0; // Decode up to 3.5 minutes (full song body + ending cadence!) via fast decimation
 
-        var ext = Path.GetExtension(filePath).ToLowerInvariant();
-        if (ext == ".wav")
+        if (Services.AudioRangeDecoder.TryReadMono(filePath, reqStart, reqDur, maxSampleRate: 11025,
+                out var monoSamples, out var sampleRate, out _))
         {
-            if (TryReadWavMonoRange(filePath, reqStart, reqDur, out var samples, out var sampleRate, out _))
-            {
-                var wavRes = EstimateKeyFromSamples(samples, sampleRate, isSubLoopWindow: hasValidLoop);
-                return wavRes with { UsedLoopWindow = hasValidLoop };
-            }
-        }
-
-        // Primary native decoder on Windows: Media Foundation Source Reader with seeking & anti-aliased decimation
-        if (Services.WinMediaFoundationDecoder.TryDecodeMonoRange(
-                filePath,
-                startSeconds: reqStart,
-                maxDurationSeconds: reqDur,
-                targetMaxSampleRate: 11025,
-                out var mfSamples,
-                out var mfSr,
-                out _,
-                out _))
-        {
-            var mfRes = EstimateKeyFromSamples(mfSamples, mfSr, isSubLoopWindow: hasValidLoop);
+            var mfRes = EstimateKeyFromSamples(monoSamples, sampleRate, isSubLoopWindow: hasValidLoop);
             return mfRes with { UsedLoopWindow = hasValidLoop };
         }
 
@@ -1012,125 +994,10 @@ public static class EarTrainerEngine
         TryReadWavMonoRange(filePath, startSeconds: 0, maxDurationSeconds: 180.0, out monoSamples, out sampleRate, out error);
 
     public static bool TryReadWavMonoRange(
-        string filePath,
-        double startSeconds,
-        double maxDurationSeconds,
-        out float[] monoSamples,
-        out int sampleRate,
-        out string? error)
-    {
-        monoSamples = [];
-        sampleRate = 0;
-        error = null;
-
-        try
-        {
-            using var fs = File.OpenRead(filePath);
-            using var br = new BinaryReader(fs, Encoding.ASCII, leaveOpen: false);
-            if (fs.Length < 44)
-            {
-                error = "WAV 文件过小或格式不完整。";
-                return false;
-            }
-
-            var riff = new string(br.ReadChars(4));
-            _ = br.ReadInt32();
-            var wave = new string(br.ReadChars(4));
-            if (riff != "RIFF" || wave != "WAVE")
-            {
-                error = "不是有效的 RIFF/WAVE 音频文件。";
-                return false;
-            }
-
-            short audioFormat = 0;
-            short channels = 0;
-            short bitsPerSample = 0;
-            byte[]? dataBytes = null;
-
-            while (fs.Position + 8 <= fs.Length)
-            {
-                var chunkId = new string(br.ReadChars(4));
-                var chunkSize = br.ReadInt32();
-                if (chunkSize < 0) break;
-
-                if (chunkId == "fmt ")
-                {
-                    var fmtStart = fs.Position;
-                    audioFormat = br.ReadInt16();
-                    channels = br.ReadInt16();
-                    sampleRate = br.ReadInt32();
-                    _ = br.ReadInt32(); // byteRate
-                    _ = br.ReadInt16(); // blockAlign
-                    bitsPerSample = br.ReadInt16();
-                    fs.Position = fmtStart + chunkSize + (chunkSize % 2);
-                }
-                else if (chunkId == "data")
-                {
-                    var bytesPerFrame = Math.Max(1, channels * (bitsPerSample / 8));
-                    var skipFrames = sampleRate > 0 && startSeconds > 0 ? (long)Math.Round(sampleRate * startSeconds) : 0L;
-                    var skipBytes = Math.Min((long)chunkSize, skipFrames * bytesPerFrame);
-                    if (skipBytes > 0)
-                        fs.Position = Math.Min(fs.Length, fs.Position + skipBytes);
-
-                    var remainingChunk = Math.Max(0L, chunkSize - skipBytes);
-                    var clampedDur = Math.Clamp(maxDurationSeconds, 2.5, 240.0);
-                    var maxBytes = sampleRate > 0 ? (long)(sampleRate * bytesPerFrame * clampedDur) : 16_000_000L;
-                    var toRead = (int)Math.Min(Math.Min(remainingChunk, maxBytes), fs.Length - fs.Position);
-                    dataBytes = br.ReadBytes(toRead);
-                    break;
-                }
-                else
-                {
-                    fs.Position = Math.Min(fs.Length, fs.Position + chunkSize + (chunkSize % 2));
-                }
-            }
-
-            if (dataBytes is null || channels <= 0 || sampleRate <= 0 || bitsPerSample <= 0)
-            {
-                error = "WAV 文件缺少有效的 fmt/data 数据块。";
-                return false;
-            }
-
-            if (audioFormat != 1 && audioFormat != 3)
-            {
-                error = "仅支持未压缩的 PCM 或 IEEE Float 格式 WAV 文件。";
-                return false;
-            }
-
-            var bytesPerSample = bitsPerSample / 8;
-            var frameStride = channels * bytesPerSample;
-            var frameCount = dataBytes.Length / frameStride;
-            monoSamples = new float[frameCount];
-
-            for (var f = 0; f < frameCount; f++)
-            {
-                double sum = 0;
-                var baseIdx = f * frameStride;
-                for (var ch = 0; ch < channels; ch++)
-                {
-                    var idx = baseIdx + ch * bytesPerSample;
-                    double v = (audioFormat, bitsPerSample) switch
-                    {
-                        (1, 8) => (dataBytes[idx] - 128) / 128.0,
-                        (1, 16) => BitConverter.ToInt16(dataBytes, idx) / 32768.0,
-                        (1, 24) => ((dataBytes[idx] | (dataBytes[idx + 1] << 8) | ((sbyte)dataBytes[idx + 2] << 16)) / 8388608.0),
-                        (1, 32) => BitConverter.ToInt32(dataBytes, idx) / 2147483648.0,
-                        (3, 32) => BitConverter.ToSingle(dataBytes, idx),
-                        _ => 0.0
-                    };
-                    sum += v;
-                }
-                monoSamples[f] = (float)(sum / channels);
-            }
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = $"读取 WAV 失败：{ex.Message}";
-            return false;
-        }
-    }
+        string filePath, double startSeconds, double maxDurationSeconds,
+        out float[] monoSamples, out int sampleRate, out string? error) =>
+        Services.AudioRangeDecoder.TryReadMono(filePath, startSeconds, Math.Clamp(maxDurationSeconds, 2.5, 240.0),
+            int.MaxValue, out monoSamples, out sampleRate, out error);
 
     private static bool TryDecodeViaFfmpeg(
         string filePath,
@@ -1153,13 +1020,13 @@ public static class EarTrainerEngine
             };
             psi.ArgumentList.Add("-v");
             psi.ArgumentList.Add("error");
-            if (startSeconds >= 0.5)
+            if (startSeconds > 0)
             {
                 psi.ArgumentList.Add("-ss");
-                psi.ArgumentList.Add(startSeconds.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+                psi.ArgumentList.Add(startSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
             }
             psi.ArgumentList.Add("-t");
-            psi.ArgumentList.Add(Math.Clamp(durationSeconds, 3.0, 210.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(Math.Clamp(durationSeconds, 2.5, 210.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
             psi.ArgumentList.Add("-i");
             psi.ArgumentList.Add(filePath);
             psi.ArgumentList.Add("-ac");

@@ -874,6 +874,8 @@ public sealed class LibraryStore
                 }
                 : section.Title.Trim();
             section.TimeSignature = string.IsNullOrWhiteSpace(section.TimeSignature) ? "4/4" : section.TimeSignature.Trim();
+            if (!TabPainter.IsValidOpenStringMidi(section.OpenStringMidi))
+                section.OpenStringMidi = null;
             section.ColumnsPerBar = Math.Clamp(section.ColumnsPerBar <= 0 ? 8 : section.ColumnsPerBar, 4, TabSection.MaxColumnsPerBar);
             section.InsertAfterLineIndex = section.Kind switch
             {
@@ -885,6 +887,12 @@ public sealed class LibraryStore
             section.Bars ??= [];
             foreach (var bar in section.Bars)
             {
+                bar.Marker = string.IsNullOrWhiteSpace(bar.Marker) ? null : bar.Marker.Trim();
+                bar.TimeSignature = TabPainter.TryParseTimeSignature(bar.TimeSignature, out var numerator, out var denominator)
+                    ? $"{numerator}/{denominator}" : null;
+                var nominalTicks = TabBar.TicksPerQuarter * TabPainter.GetQuarterBeatsPerBar(bar.TimeSignature ?? section.TimeSignature);
+                if (bar.PickupTicks is <= 0 || bar.PickupTicks >= nominalTicks)
+                    bar.PickupTicks = null;
                 bar.ColumnCount = Math.Clamp(bar.ColumnCount <= 0 ? section.ColumnsPerBar : bar.ColumnCount, 1, TabSection.MaxColumnsPerBar);
                 bar.RepeatCount = Math.Clamp(bar.RepeatCount <= 1 ? 2 : bar.RepeatCount, 2, 16);
                 bar.AlternateEnding = Math.Clamp(bar.AlternateEnding, 0, 4);
@@ -897,6 +905,11 @@ public sealed class LibraryStore
                         var last = g.Last();
                         last.Fret = last.Fret.Trim();
                         last.GraceFret = (last.GraceFret ?? "").Trim();
+                        last.BendCurve = last.BendCurve?.Where(point =>
+                            point.Position is >= 0 and <= 1 && double.IsFinite(point.Semitones))
+                            .OrderBy(point => point.Position).Take(64).ToArray();
+                        if (last.BendCurve is { Length: 0 })
+                            last.BendCurve = null;
                         if (string.IsNullOrEmpty(last.GraceFret))
                             last.GraceLink = TabLinkKind.None;
                         return last;
