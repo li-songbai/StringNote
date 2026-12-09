@@ -761,7 +761,7 @@
                                             ToolTip="左键：循环切换倍速（1.00x–0.50x）并自动换算曲谱 BPM&#x0a;右键：±0.05x 微调、自选倍率或将当前 BPM 标定为伴奏 1.00x 原速&#x0a;提示：直接修改上方 BPM 也会自动无级换算伴奏倍率" />
                                     <Button x:Name="PracticeAudioSetABtn" Content="设A" Padding="6,2" FontSize="11" Margin="0,1,4,1"
                                             Background="#3F3F46" Foreground="#F4F4F5" BorderBrush="#52525B"
-                                            Click="PracticeAudioSetA_Click" ToolTip="将当前音频位置设为 A–B 循环起点 A" />
+                                            Click="PracticeAudioSetA_Click" ToolTip="将当前音频位置设为 A–B 循环起点 A（练曲时按 R 或 Home 键可随时一键跳回起点 A）" />
                                     <Button x:Name="PracticeAudioSetBBtn" Content="设B" Padding="6,2" FontSize="11" Margin="0,1,4,1"
                                             Background="#3F3F46" Foreground="#F4F4F5" BorderBrush="#52525B"
                                             Click="PracticeAudioSetB_Click" ToolTip="将当前音频位置设为 A–B 循环终点 B 并自动循环" />
