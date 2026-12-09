@@ -11,3 +11,6 @@ https://github.com/NuGet/NuGet.Client/tree/977537e19c6be57fead1411e6cf05f936bf1b
 
 Velopack installation and updates use Velopack 1.2.161 (MIT).
 https://github.com/velopack/velopack/tree/92d6a1c91716729d449034df5c50307dcce39493
+
+System tray uses WPF-UI.Tray 4.3.0 (MIT).
+https://github.com/lepoco/wpfui

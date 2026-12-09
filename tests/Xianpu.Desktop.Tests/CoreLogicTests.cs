@@ -4243,6 +4243,69 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void TrayService_RegistersUpdatesAndDisposesCleanlyOnStaThread()
+    {
+        Exception? threadEx = null;
+        bool registeredBeforeDispose = false;
+        bool registeredAfterDispose = true;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var callbacks = new TrayMenuCallbacks(
+                    OnShowRequested: () => { },
+                    OnOpenTunerRequested: () => { },
+                    OnToggleMetronomeRequested: () => { },
+                    OnSetMetronomeBpmRequested: _ => { },
+                    OnSwitchWorkspaceRequested: _ => { },
+                    OnSelectToneRequested: _ => { },
+                    OnToggleAutoMetronomeOnTabPreview: _ => { },
+                    OnToggleMinimizeToTrayOnClose: _ => { },
+                    OnToggleMuteAllRequested: () => { },
+                    OnOpenSettingsRequested: () => { },
+                    OnOpenDataDirRequested: () => { },
+                    OnCheckUpdateRequested: () => { },
+                    OnExitRequested: () => { });
+
+                var owner = new System.Windows.Window
+                {
+                    Width = 100,
+                    Height = 100,
+                    ShowInTaskbar = false,
+                    WindowStyle = System.Windows.WindowStyle.None,
+                    Opacity = 0
+                };
+                var initial = new TrayMenuState(false, 80, GuitarToneKind.Acoustic, false, false, false);
+                using (var tray = new TrayService(owner, callbacks, initial))
+                {
+                    // Constructed before SourceInitialized (just like MainWindow ctor) without throwing!
+                    Assert.False(tray.IsRegistered);
+                    owner.Show();
+                    registeredBeforeDispose = tray.IsRegistered;
+                    tray.UpdateState(new TrayMenuState(true, 96, GuitarToneKind.ElectricOverdrive, true, true, false));
+                    tray.UpdateState(new TrayMenuState(false, 80, GuitarToneKind.ClassicalNylon, false, false, true));
+                    tray.ShowMinimizedTipOnce();
+                    tray.Dispose();
+                    registeredAfterDispose = tray.IsRegistered;
+                }
+                owner.Close();
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(threadEx);
+        Assert.True(registeredBeforeDispose);
+        Assert.False(registeredAfterDispose);
+    }
+
+    [Fact]
     public void BackingSyncTimeline_AndSyncOffsetSecPersistence_WorkCleanly()
     {
         // 1. Lightweight playhead timeline matches exact BPM math without SoundFont synthesis

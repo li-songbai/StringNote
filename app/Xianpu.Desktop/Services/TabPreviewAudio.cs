@@ -1,4 +1,6 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using NAudio;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
@@ -6,26 +8,80 @@ namespace Xianpu.Desktop.Services;
 
 internal sealed class TabPreviewAudio : IDisposable
 {
-    private readonly WaveOut _output = new() { BufferMilliseconds = 30, NumberOfBuffers = 3 };
+    private readonly IWavePlayer _output;
     private readonly PreviewSamples _samples;
     private readonly CancellationTokenSource _stop = new();
+    private double _lastPositionMs;
     public Exception? Error { get; private set; }
     public bool IsPlaying => _output.PlaybackState == PlaybackState.Playing;
-    public double PositionMs => _output.GetPosition() * 1000.0 /
-        (_output.OutputWaveFormat ?? _samples.WaveFormat).AverageBytesPerSecond;
+    public double PositionMs
+    {
+        get
+        {
+            if (_output is not IWavePosition pos)
+                return _lastPositionMs;
+            try
+            {
+                var format = pos.OutputWaveFormat ?? _samples.WaveFormat;
+                _lastPositionMs = pos.GetPosition() * 1000.0 / Math.Max(1, format.AverageBytesPerSecond);
+            }
+            catch (Exception ex) when (IsOutputFailure(ex))
+            {
+                // Keep last known position if the audio device is transiently unavailable.
+            }
+            return _lastPositionMs;
+        }
+    }
     public float Volume { set => _samples.Volume = value; }
 
     public TabPreviewAudio(TabRenderedPlayback opening, Task<TabRenderedPlayback>? full, double volume)
     {
         _samples = new(opening, full, _stop.Token) { Volume = (float)volume };
-        _output.PlaybackStopped += (_, e) => Error = e.Exception;
-        try { _output.Init(_samples); }
+        try
+        {
+            _output = CreateAndInitOutput(_samples);
+            _output.PlaybackStopped += (_, e) => Error = e.Exception;
+        }
         catch
         {
-            Dispose();
+            _stop.Cancel();
+            _samples.Dispose();
+            _stop.Dispose();
             throw;
         }
     }
+
+    private static IWavePlayer CreateAndInitOutput(ISampleProvider samples)
+    {
+        IWavePlayer primary = new WaveOut { BufferMilliseconds = 30, NumberOfBuffers = 3 };
+        try
+        {
+            primary.Init(samples);
+            return primary;
+        }
+        catch (Exception ex) when (IsOutputFailure(ex))
+        {
+            try { primary.Dispose(); } catch { }
+            IWavePlayer fallback = new WasapiPlayerBuilder()
+                .WithSharedMode()
+                .WithEventSync()
+                .WithLatency(40)
+                .Build();
+            try
+            {
+                fallback.Init(samples);
+                return fallback;
+            }
+            catch
+            {
+                try { fallback.Dispose(); } catch { }
+                throw;
+            }
+        }
+    }
+
+    private static bool IsOutputFailure(Exception exception) =>
+        exception is MmException or COMException or InvalidOperationException or NotSupportedException;
 
     public void Play() => _output.Play();
 
@@ -33,7 +89,7 @@ internal sealed class TabPreviewAudio : IDisposable
     {
         _stop.Cancel();
         try { _output.Dispose(); }
-        catch (NAudio.MmException) { }
+        catch (Exception ex) when (IsOutputFailure(ex)) { }
         finally
         {
             _samples.Dispose();

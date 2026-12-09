@@ -9,7 +9,7 @@
 - **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
 - **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
 - **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（WPF + WinForms 托盘集成，引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`NAudio`、`SoundTouch.Net`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI`）
+- **目标平台**：`net10.0-windows`（纯 WPF，引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`NAudio`、`SoundTouch.Net`、`AlphaTab`、`NuGet.Versioning`、`Velopack`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI` / `WPF-UI.Tray`）
 
 ---
 
@@ -97,7 +97,7 @@ StringNote/
 ### 3.2 数据与兼容性
 - **本地数据路径**：默认 `%LocalAppData%\Xianpu\stringnote.db`（WAL 模式 + FTS5 索引），托管音频等二进制资源存放于 `assets/` 目录（按 SHA-256 去重）；检测到旧版 `library.json` 时自动无损迁移并归档至 `backups/`；测试或隔离环境可通过环境变量 `XIANPU_DATA_DIR` 指定目录。
 - **Schema 与 JSON 演进**：修改 `Models.cs` 或 SQLite 表结构时务必通过 `schema_meta` 保持向后兼容，并在 `LibraryStore.NormalizeSong` 中做好旧版 `.xianpu.json` / `library.json` 的兼容。
-- **WPF / WinForms 命名空间冲突**：`.csproj` 已移除 `System.Windows.Forms` 与 `System.Drawing` 的隐式 `Using`，如个别文件需要 WinForms API（如托盘），请显式限定命名空间。
+- **纯 WPF 依赖**：已完全移除 `UseWindowsForms` 与 `System.Drawing` 依赖，系统托盘统一由 `WPF-UI.Tray` 纯 WPF Fluent 控件驱动。
 
 ### 3.3 谱面与绘制原则
 - **所见即所得**：主谱面 `ScoreSurface` 与 `TabPainter` 渲染逻辑同时服务于屏幕显示与高清 PNG 导出；导出 PNG 时不得将选中框、光标或悬停高亮画入图片。

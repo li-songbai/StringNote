@@ -1502,24 +1502,32 @@ public partial class MainWindow
     private async void PracticeAudioPlayPause_Click(object sender, RoutedEventArgs e)
     {
         if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
-        if (_practiceDeck.IsPlayingOrPending)
+        try
         {
-            _practiceDeck.Pause();
-            _practiceDeckTimer?.Stop();
-            ReleaseBackingMasterClockSync(clearPlayhead: false);
-            RefreshPracticeAudioReadout();
-            return;
-        }
+            if (_practiceDeck.IsPlayingOrPending)
+            {
+                _practiceDeck.Pause();
+                _practiceDeckTimer?.Stop();
+                ReleaseBackingMasterClockSync(clearPlayhead: false);
+                RefreshPracticeAudioReadout();
+                return;
+            }
 
-        StopMainScoreTabPreview();
-        if (_practiceLoopA.HasValue && _practiceLoopB.HasValue &&
-            _practiceLoopB.Value > _practiceLoopA.Value + 0.05 &&
-            (_practiceDeck.PositionSeconds < _practiceLoopA.Value || _practiceDeck.PositionSeconds >= _practiceLoopB.Value))
+            StopMainScoreTabPreview();
+            if (_practiceLoopA.HasValue && _practiceLoopB.HasValue &&
+                _practiceLoopB.Value > _practiceLoopA.Value + 0.05 &&
+                (_practiceDeck.PositionSeconds < _practiceLoopA.Value || _practiceDeck.PositionSeconds >= _practiceLoopB.Value))
+            {
+                _practiceDeck.Seek(_practiceLoopA.Value);
+            }
+
+            await StartPracticeBackingAsync();
+        }
+        catch (Exception ex)
         {
-            _practiceDeck.Seek(_practiceLoopA.Value);
+            LibraryStore.AppendCrashLog("PracticeAudioPlayPause_Click", ex);
+            SetStatus($"伴奏播放控制异常：{ex.Message}");
         }
-
-        await StartPracticeBackingAsync();
     }
 
     private async Task<bool> StartPracticeBackingAsync()

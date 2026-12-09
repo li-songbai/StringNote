@@ -171,7 +171,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
         LoadInitialState();
 
-        _trayService = new TrayService(CreateTrayMenuCallbacks(), BuildCurrentTrayState());
+        _trayService = new TrayService(this, CreateTrayMenuCallbacks(), BuildCurrentTrayState());
 
         ScoreSurface.Changed += () =>
         {

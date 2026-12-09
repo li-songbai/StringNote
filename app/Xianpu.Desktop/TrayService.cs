@@ -1,5 +1,10 @@
-using Drawing = System.Drawing;
-using WinForms = System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Wpf.Ui.Controls;
+using Wpf.Ui.Tray;
+using MenuItem = System.Windows.Controls.MenuItem;
 
 namespace Xianpu.Desktop;
 
@@ -27,135 +32,172 @@ public sealed record TrayMenuCallbacks(
     Action OnExitRequested);
 
 /// <summary>
-/// Manages the Windows system tray icon, rich musician-first context menu, dynamic status tooltip, and balloon notifications.
+/// Pure-WPF Fluent system tray service powered by WPF-UI.Tray (zero WinForms / System.Drawing dependency).
+/// Manages the Windows tray icon, musician-first Fluent context menu, and dynamic status tooltip.
 /// </summary>
 public sealed class TrayService : IDisposable
 {
     private const string IconResourceName = "Xianpu.Desktop.Assets.StringNote.ico";
     private static readonly int[] QuickMetronomeBpms = [60, 70, 75, 80, 90, 100, 110, 120];
 
-    private readonly WinForms.NotifyIcon _notifyIcon;
-    private readonly WinForms.ContextMenuStrip _contextMenu;
-    private readonly Drawing.Icon _trayIcon;
-    private readonly bool _ownsIcon;
-
-    private readonly WinForms.ToolStripMenuItem _metronomeToggleItem;
-    private readonly Dictionary<int, WinForms.ToolStripMenuItem> _bpmItems = [];
-    private readonly Dictionary<GuitarToneKind, WinForms.ToolStripMenuItem> _toneItems = [];
-    private readonly WinForms.ToolStripMenuItem _autoMetroOnTabItem;
-    private readonly WinForms.ToolStripMenuItem _minimizeToTrayItem;
-    private readonly WinForms.ToolStripMenuItem _muteAllItem;
+    private readonly Window _owner;
+    private readonly AppNotifyIconService _notifyIcon;
+    private readonly MenuItem _metronomeToggleItem;
+    private readonly SymbolIcon _metronomeToggleIcon;
+    private readonly Dictionary<int, MenuItem> _bpmItems = [];
+    private readonly Dictionary<GuitarToneKind, MenuItem> _toneItems = [];
+    private readonly MenuItem _autoMetroOnTabItem;
+    private readonly MenuItem _minimizeToTrayItem;
+    private readonly MenuItem _muteAllItem;
+    private readonly SymbolIcon _muteAllIcon;
 
     private bool _minimizedTipShown;
     private bool _syncingMenu;
     private bool _disposed;
 
-    public TrayService(TrayMenuCallbacks callbacks, TrayMenuState initialState)
+    internal bool IsRegistered => _notifyIcon.IsRegistered;
+
+    public TrayService(Window owner, TrayMenuCallbacks callbacks, TrayMenuState initialState)
     {
+        ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(callbacks);
         ArgumentNullException.ThrowIfNull(initialState);
+        _owner = owner;
 
-        (_trayIcon, _ownsIcon) = LoadTrayIcon();
+        var menu = new ContextMenu();
 
-        _contextMenu = new WinForms.ContextMenuStrip
-        {
-            ShowImageMargin = true,
-            ShowCheckMargin = true
-        };
-
-        var openItem = new WinForms.ToolStripMenuItem("打开弦笺", null, (_, _) => callbacks.OnShowRequested())
-        {
-            Font = new Drawing.Font(_contextMenu.Font, Drawing.FontStyle.Bold)
-        };
-        _contextMenu.Items.Add(openItem);
-        _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
+        var openItem = CreateItem("打开弦笺", SymbolRegular.Window24, () => callbacks.OnShowRequested(), bold: true);
+        menu.Items.Add(openItem);
+        menu.Items.Add(new Separator());
 
         // Quick Musician Tools
-        _contextMenu.Items.Add("实时调音器", null, (_, _) => callbacks.OnOpenTunerRequested());
+        menu.Items.Add(CreateItem("实时调音器", SymbolRegular.Options24, () => callbacks.OnOpenTunerRequested()));
 
-        _metronomeToggleItem = new WinForms.ToolStripMenuItem("开启节拍器", null, (_, _) => callbacks.OnToggleMetronomeRequested());
-        _contextMenu.Items.Add(_metronomeToggleItem);
+        _metronomeToggleIcon = new SymbolIcon(SymbolRegular.MusicNote224) { FontSize = 14 };
+        _metronomeToggleItem = new MenuItem { Header = "开启节拍器", Icon = _metronomeToggleIcon };
+        _metronomeToggleItem.Click += (_, _) => callbacks.OnToggleMetronomeRequested();
+        menu.Items.Add(_metronomeToggleItem);
 
-        var bpmMenu = new WinForms.ToolStripMenuItem("节拍器速度");
+        var bpmMenu = CreateSubMenu("节拍器速度", SymbolRegular.TopSpeed24);
         foreach (var bpm in QuickMetronomeBpms)
         {
             var targetBpm = bpm;
-            var item = new WinForms.ToolStripMenuItem($"{targetBpm} BPM", null, (_, _) => callbacks.OnSetMetronomeBpmRequested(targetBpm));
+            var item = new MenuItem { Header = $"{targetBpm} BPM" };
+            item.Click += (_, _) => callbacks.OnSetMetronomeBpmRequested(targetBpm);
             _bpmItems[targetBpm] = item;
-            bpmMenu.DropDownItems.Add(item);
+            bpmMenu.Items.Add(item);
         }
-        _contextMenu.Items.Add(bpmMenu);
+        menu.Items.Add(bpmMenu);
 
-        var quickNavMenu = new WinForms.ToolStripMenuItem("快速进入");
-        quickNavMenu.DropDownItems.Add("上琴练曲", null, (_, _) => callbacks.OnSwitchWorkspaceRequested("practice"));
-        quickNavMenu.DropDownItems.Add("每日练功（指板 & 练耳）", null, (_, _) => callbacks.OnSwitchWorkspaceRequested("daily_gym"));
-        quickNavMenu.DropDownItems.Add("扒谱与指板", null, (_, _) => callbacks.OnSwitchWorkspaceRequested("transcribe"));
-        quickNavMenu.DropDownItems.Add("写谱编曲", null, (_, _) => callbacks.OnSwitchWorkspaceRequested("edit"));
-        _contextMenu.Items.Add(quickNavMenu);
+        var quickNavMenu = CreateSubMenu("快速进入", SymbolRegular.Navigation24);
+        quickNavMenu.Items.Add(CreateItem("上琴练曲", SymbolRegular.Play24, () => callbacks.OnSwitchWorkspaceRequested("practice")));
+        quickNavMenu.Items.Add(CreateItem("每日练功（指板 & 练耳）", SymbolRegular.Flash24, () => callbacks.OnSwitchWorkspaceRequested("daily_gym")));
+        quickNavMenu.Items.Add(CreateItem("扒谱与指板", SymbolRegular.CompassNorthwest24, () => callbacks.OnSwitchWorkspaceRequested("transcribe")));
+        quickNavMenu.Items.Add(CreateItem("写谱编曲", SymbolRegular.Edit24, () => callbacks.OnSwitchWorkspaceRequested("edit")));
+        menu.Items.Add(quickNavMenu);
 
-        var toneMenu = new WinForms.ToolStripMenuItem("默认吉他音色");
+        var toneMenu = CreateSubMenu("默认吉他音色", SymbolRegular.Speaker224);
         foreach (var (kind, label) in GuitarAudioService.AllTones)
         {
             var targetTone = kind;
-            var item = new WinForms.ToolStripMenuItem(label, null, (_, _) => callbacks.OnSelectToneRequested(targetTone));
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => callbacks.OnSelectToneRequested(targetTone);
             _toneItems[targetTone] = item;
-            toneMenu.DropDownItems.Add(item);
+            toneMenu.Items.Add(item);
         }
-        _contextMenu.Items.Add(toneMenu);
+        menu.Items.Add(toneMenu);
 
-        _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
+        menu.Items.Add(new Separator());
 
         // Quick Preferences
-        _autoMetroOnTabItem = new WinForms.ToolStripMenuItem("试听六线谱时自动开节拍器")
+        _autoMetroOnTabItem = new MenuItem
         {
-            CheckOnClick = true
+            Header = "试听六线谱时自动开节拍器",
+            IsCheckable = true
         };
-        _autoMetroOnTabItem.CheckedChanged += (_, _) =>
-        {
-            if (!_syncingMenu)
-                callbacks.OnToggleAutoMetronomeOnTabPreview(_autoMetroOnTabItem.Checked);
-        };
-        _contextMenu.Items.Add(_autoMetroOnTabItem);
-
-        _minimizeToTrayItem = new WinForms.ToolStripMenuItem("点关闭时隐藏到托盘")
-        {
-            CheckOnClick = true
-        };
-        _minimizeToTrayItem.CheckedChanged += (_, _) =>
+        _autoMetroOnTabItem.Click += (_, _) =>
         {
             if (!_syncingMenu)
-                callbacks.OnToggleMinimizeToTrayOnClose(_minimizeToTrayItem.Checked);
+                callbacks.OnToggleAutoMetronomeOnTabPreview(_autoMetroOnTabItem.IsChecked);
         };
-        _contextMenu.Items.Add(_minimizeToTrayItem);
+        menu.Items.Add(_autoMetroOnTabItem);
 
-        _muteAllItem = new WinForms.ToolStripMenuItem("静音全部音频", null, (_, _) => callbacks.OnToggleMuteAllRequested());
-        _contextMenu.Items.Add(_muteAllItem);
+        _minimizeToTrayItem = new MenuItem
+        {
+            Header = "点关闭时隐藏到托盘",
+            IsCheckable = true
+        };
+        _minimizeToTrayItem.Click += (_, _) =>
+        {
+            if (!_syncingMenu)
+                callbacks.OnToggleMinimizeToTrayOnClose(_minimizeToTrayItem.IsChecked);
+        };
+        menu.Items.Add(_minimizeToTrayItem);
 
-        _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
+        _muteAllIcon = new SymbolIcon(SymbolRegular.SpeakerMute24) { FontSize = 14 };
+        _muteAllItem = new MenuItem { Header = "静音全部音频", Icon = _muteAllIcon };
+        _muteAllItem.Click += (_, _) => callbacks.OnToggleMuteAllRequested();
+        menu.Items.Add(_muteAllItem);
+
+        menu.Items.Add(new Separator());
 
         // App & Data
-        _contextMenu.Items.Add("设置与曲库备份...", null, (_, _) => callbacks.OnOpenSettingsRequested());
-        _contextMenu.Items.Add("打开曲库数据目录", null, (_, _) => callbacks.OnOpenDataDirRequested());
-        _contextMenu.Items.Add("检查更新", null, (_, _) => callbacks.OnCheckUpdateRequested());
-        _contextMenu.Items.Add(new WinForms.ToolStripSeparator());
-        _contextMenu.Items.Add("退出弦笺", null, (_, _) => callbacks.OnExitRequested());
+        menu.Items.Add(CreateItem("设置与曲库备份...", SymbolRegular.Settings24, () => callbacks.OnOpenSettingsRequested()));
+        menu.Items.Add(CreateItem("打开曲库数据目录", SymbolRegular.FolderOpen24, () => callbacks.OnOpenDataDirRequested()));
+        menu.Items.Add(CreateItem("检查更新", SymbolRegular.ArrowSync24, () => callbacks.OnCheckUpdateRequested()));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(CreateItem("退出弦笺", SymbolRegular.DismissCircle24, () => callbacks.OnExitRequested()));
 
-        _notifyIcon = new WinForms.NotifyIcon
+        _notifyIcon = new AppNotifyIconService(callbacks.OnShowRequested)
         {
-            Icon = _trayIcon,
-            Text = BuildTooltipText(initialState),
-            ContextMenuStrip = _contextMenu,
-            Visible = true
+            TooltipText = BuildTooltipText(initialState),
+            ContextMenu = menu
         };
+        if (LoadTrayIconSource() is { } trayIcon)
+            _notifyIcon.Icon = trayIcon;
 
-        _notifyIcon.MouseClick += (_, e) =>
-        {
-            if (e.Button == WinForms.MouseButtons.Left)
-                callbacks.OnShowRequested();
-        };
+        _notifyIcon.SetParentWindow(_owner);
+        if (PresentationSource.FromVisual(_owner) is not null)
+            _notifyIcon.Register();
+        else
+            _owner.SourceInitialized += OnOwnerSourceInitialized;
 
         UpdateState(initialState);
     }
+
+    private void OnOwnerSourceInitialized(object? sender, EventArgs e)
+    {
+        _owner.SourceInitialized -= OnOwnerSourceInitialized;
+        if (_disposed || _notifyIcon.IsRegistered)
+            return;
+        _notifyIcon.SetParentWindow(_owner);
+        _notifyIcon.Register();
+    }
+
+    private sealed class AppNotifyIconService(Action onActivate) : NotifyIconService
+    {
+        protected override void OnLeftClick() => onActivate();
+        protected override void OnLeftDoubleClick() => onActivate();
+    }
+
+    private static MenuItem CreateItem(string header, SymbolRegular symbol, Action onClick, bool bold = false)
+    {
+        var item = new MenuItem
+        {
+            Header = header,
+            Icon = new SymbolIcon(symbol) { FontSize = 14 },
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal
+        };
+        item.Click += (_, _) => onClick();
+        return item;
+    }
+
+    private static MenuItem CreateSubMenu(string header, SymbolRegular symbol) =>
+        new()
+        {
+            Header = header,
+            Icon = new SymbolIcon(symbol) { FontSize = 14 }
+        };
 
     public void UpdateState(TrayMenuState state)
     {
@@ -164,23 +206,27 @@ public sealed class TrayService : IDisposable
         try
         {
             var effBpm = Math.Clamp(state.MetronomeBpm <= 0 ? 80 : state.MetronomeBpm, 30, 240);
-            _metronomeToggleItem.Text = state.MetronomeRunning
+            _metronomeToggleItem.Header = state.MetronomeRunning
                 ? $"停止节拍器 ({effBpm} BPM)"
                 : $"开启节拍器 ({effBpm} BPM)";
-            _metronomeToggleItem.Checked = state.MetronomeRunning;
+            _metronomeToggleItem.FontWeight = state.MetronomeRunning ? FontWeights.SemiBold : FontWeights.Normal;
+            _metronomeToggleIcon.Filled = state.MetronomeRunning;
+            _metronomeToggleIcon.Foreground = state.MetronomeRunning ? AppDialogs.AccentBrush : AppDialogs.BodyBrush;
 
             foreach (var (bpm, item) in _bpmItems)
-                item.Checked = bpm == effBpm;
+                item.IsChecked = bpm == effBpm;
 
             foreach (var (tone, item) in _toneItems)
-                item.Checked = tone == state.ActiveTone;
+                item.IsChecked = tone == state.ActiveTone;
 
-            _autoMetroOnTabItem.Checked = state.AutoMetronomeOnTabPreview;
-            _minimizeToTrayItem.Checked = state.MinimizeToTrayOnClose;
-            _muteAllItem.Checked = state.IsAudioMuted;
-            _muteAllItem.Text = state.IsAudioMuted ? "取消静音（已静音）" : "静音全部音频";
+            _autoMetroOnTabItem.IsChecked = state.AutoMetronomeOnTabPreview;
+            _minimizeToTrayItem.IsChecked = state.MinimizeToTrayOnClose;
+            _muteAllItem.Header = state.IsAudioMuted ? "取消静音（已静音）" : "静音全部音频";
+            _muteAllItem.FontWeight = state.IsAudioMuted ? FontWeights.SemiBold : FontWeights.Normal;
+            _muteAllIcon.Symbol = state.IsAudioMuted ? SymbolRegular.SpeakerMute24 : SymbolRegular.Speaker224;
+            _muteAllIcon.Foreground = state.IsAudioMuted ? AppDialogs.DangerBrush : AppDialogs.BodyBrush;
 
-            _notifyIcon.Text = BuildTooltipText(state);
+            _notifyIcon.TooltipText = BuildTooltipText(state);
         }
         finally
         {
@@ -207,11 +253,7 @@ public sealed class TrayService : IDisposable
             return;
 
         _minimizedTipShown = true;
-        _notifyIcon.ShowBalloonTip(
-            2600,
-            "弦笺 · StringNote",
-            "已最小化到系统托盘，右键图标可随时调音、开启节拍器或彻底退出。",
-            WinForms.ToolTipIcon.Info);
+        _notifyIcon.TooltipText = "弦笺 · 已最小化到托盘（右键可调音、开节拍器或退出）";
     }
 
     public void Dispose()
@@ -220,27 +262,46 @@ public sealed class TrayService : IDisposable
             return;
 
         _disposed = true;
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _contextMenu.Dispose();
-
-        if (_ownsIcon)
-            _trayIcon.Dispose();
+        _owner.SourceInitialized -= OnOwnerSourceInitialized;
+        try
+        {
+            if (_notifyIcon.IsRegistered)
+                _notifyIcon.Unregister();
+        }
+        catch
+        {
+            // Ignore tray cleanup failures on shutdown.
+        }
     }
 
-    private static (Drawing.Icon Icon, bool OwnsIcon) LoadTrayIcon()
+    private static ImageSource? LoadTrayIconSource()
     {
         try
         {
             using var stream = typeof(TrayService).Assembly.GetManifestResourceStream(IconResourceName);
             if (stream is not null)
-                return (new Drawing.Icon(stream), true);
+            {
+                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                if (frame.CanFreeze)
+                    frame.Freeze();
+                return frame;
+            }
         }
         catch
         {
-            // Fall back to system application icon if embedded resource fails to load.
+            // Fall back to WPF Resource logo if embedded ico fails to decode.
         }
 
-        return (Drawing.SystemIcons.Application, false);
+        try
+        {
+            var fallback = new BitmapImage(new Uri("pack://application:,,,/Assets/logo64.png", UriKind.Absolute));
+            if (fallback.CanFreeze)
+                fallback.Freeze();
+            return fallback;
+        }
+        catch
+        {
+            return null;
+        }
     }
 }
