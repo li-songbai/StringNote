@@ -257,6 +257,15 @@ public partial class MainWindow
         shareItem.Click += SaveProject_Click;
         menu.Items.Add(shareItem);
 
+        if (_selectedSong is { } currentSong &&
+            Services.PracticePackService.TryResolveBoundBacking(_store, currentSong.Id) is { } boundBacking)
+        {
+            var packSize = Services.PracticePackService.FormatSizeLabel(boundBacking.SizeBytes);
+            var packItem = new MenuItem { Header = $"导出伴奏练琴包 (.xianpu.zip · 约 {packSize})..." };
+            packItem.Click += (_, _) => _ = ExportPracticePackForSongAsync(currentSong);
+            menu.Items.Add(packItem);
+        }
+
         var midiItem = new MenuItem { Header = "导出标准 MIDI (.mid)..." };
         midiItem.Click += ExportMidi_Click;
         menu.Items.Add(midiItem);

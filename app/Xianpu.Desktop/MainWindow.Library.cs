@@ -574,6 +574,14 @@ public partial class MainWindow
         exportItem.Click += SaveProject_Click;
         menu.Items.Add(exportItem);
 
+        if (Services.PracticePackService.TryResolveBoundBacking(_store, targetSong.Id) is { } boundBacking)
+        {
+            var packSize = Services.PracticePackService.FormatSizeLabel(boundBacking.SizeBytes);
+            var packItem = CreateSongContextMenuItem($"导出伴奏练琴包 (.xianpu.zip · 约 {packSize})…", Wpf.Ui.Controls.SymbolRegular.Headphones24);
+            packItem.Click += (_, _) => _ = ExportPracticePackForSongAsync(targetSong);
+            menu.Items.Add(packItem);
+        }
+
         menu.Items.Add(new Separator());
 
         var deleteItem = CreateSongContextMenuItem("删除曲谱", Wpf.Ui.Controls.SymbolRegular.Delete24, iconBrush: AppDialogs.DangerBrush);
