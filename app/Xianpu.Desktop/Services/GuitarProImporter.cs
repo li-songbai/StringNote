@@ -88,16 +88,23 @@ internal static class GuitarProImporter
     private static bool HasCjkText(Score score) =>
         GetLabels(score).Any(label => label.Any(character => character is >= '\u4E00' and <= '\u9FFF'));
 
-    public static IReadOnlyList<GuitarProTrack> GetGuitarTracks(Score score) =>
-        score.Tracks
-            .Where(track => track.PlaybackInfo.Program is >= 24 and <= 31)
-            .SelectMany(track => track.Staves
+    public static IReadOnlyList<GuitarProTrack> GetGuitarTracks(Score score)
+    {
+        static IEnumerable<GuitarProTrack> ExtractSixStringTracks(IEnumerable<Track> tracks) =>
+            tracks.SelectMany(track => track.Staves
                 .Where(staff => !staff.IsPercussion && staff.Tuning.Count == 6 &&
                     staff.Tuning.All(note => note is >= 1 and <= 127 && note == Math.Truncate(note)) &&
                     staff.Bars.Any(bar => bar.Voices.Any(HasNotes)))
                 .Select(staff => new GuitarProTrack((int)track.Index + 1,
-                    string.IsNullOrWhiteSpace(track.Name) ? "吉他" : track.Name, staff)))
-            .ToArray();
+                    string.IsNullOrWhiteSpace(track.Name) ? "吉他" : track.Name, staff)));
+
+        var gmGuitars = ExtractSixStringTracks(score.Tracks.Where(track => track.PlaybackInfo.Program is >= 24 and <= 31)).ToArray();
+        if (gmGuitars.Length > 0)
+            return gmGuitars;
+
+        // Fallback: some user-authored tabs leave GM program at 0 (piano) or use plucked strings on a 6-string guitar staff.
+        return ExtractSixStringTracks(score.Tracks).ToArray();
+    }
 
     private static bool HasNotes(Voice voice) => voice.Beats.Any(beat => !beat.IsEmpty && beat.Notes.Count > 0);
 
@@ -156,7 +163,7 @@ internal static class GuitarProImporter
             Title = string.IsNullOrWhiteSpace(score.Title) ? fallbackTitle : score.Title.Trim(),
             Artist = score.Artist?.Trim() ?? "",
             Bpm = bpm,
-            Category = staff.Track.PlaybackInfo.Program is 24 or 25
+            Category = staff.Track.PlaybackInfo.Program is < 24 or 24 or 25
                 ? LibraryData.CategoryFingerstyle : LibraryData.CategoryElectricSolo,
             Capo = staff.Capo > 0 ? staff.Capo.ToString(CultureInfo.InvariantCulture) : "",
             TabSections = [section]
@@ -170,17 +177,29 @@ internal static class GuitarProImporter
     private static TabBar ConvertBar(Bar source, MasterBar master, double barTicks, int number, HashSet<string> warnings)
     {
         var activeVoices = source.Voices.Where(HasNotes).ToArray();
-        if (activeVoices.Length > 1)
-            throw new InvalidDataException($"第 {number} 小节包含同时演奏的多声部，当前无法完整保留。");
+        var isMultiVoice = activeVoices.Length > 1;
+        if (isMultiVoice)
+            warnings.Add("部分小节包含多声部，已自动合并为单声部六线谱。");
 
-        var voice = activeVoices.FirstOrDefault() ?? source.Voices.FirstOrDefault();
-        var beats = voice?.Beats.Where(beat => !beat.IsEmpty && beat.GraceType == GraceType.None).ToArray() ?? [];
-        if (voice?.Beats.Any(beat => beat.GraceType != GraceType.None) == true)
+        var voicesToRead = activeVoices.Length > 0
+            ? activeVoices
+            : (source.Voices.FirstOrDefault() is { } fallbackVoice ? [fallbackVoice] : Array.Empty<Voice>());
+
+        if (voicesToRead.Any(voice => voice.Beats.Any(beat => beat.GraceType != GraceType.None)))
             warnings.Add("部分倚音未保留。");
 
-        var columns = beats.Length == 0 ? 8 : Enumerable.Range(4, TabSection.MaxColumnsPerBar - 3)
-            .Where(count => beats.Select(beat => ToColumn(beat, count, barTicks)).Distinct().Count() == beats.Length)
-            .OrderBy(count => beats.Sum(beat => Math.Abs(beat.DisplayStart - ToColumn(beat, count, barTicks) * barTicks / count)))
+        var beatGroups = voicesToRead
+            .SelectMany((voice, voiceIdx) => voice.Beats
+                .Where(beat => !beat.IsEmpty && beat.GraceType == GraceType.None)
+                .Select(beat => (VoiceIndex: voiceIdx, Beat: beat)))
+            .GroupBy(item => (long)Math.Round(item.Beat.DisplayStart))
+            .OrderBy(group => group.Key)
+            .Select(group => group.OrderBy(item => item.VoiceIndex).Select(item => item.Beat).ToArray())
+            .ToArray();
+
+        var columns = beatGroups.Length == 0 ? 8 : Enumerable.Range(4, TabSection.MaxColumnsPerBar - 3)
+            .Where(count => beatGroups.Select(group => ToColumn(group[0], count, barTicks)).Distinct().Count() == beatGroups.Length)
+            .OrderBy(count => beatGroups.Sum(group => Math.Abs(group[0].DisplayStart - ToColumn(group[0], count, barTicks) * barTicks / count)))
             .FirstOrDefault();
         if (columns == 0)
             throw new InvalidDataException($"第 {number} 小节的节奏超过 {TabSection.MaxColumnsPerBar} 列网格可表示的密度。");
@@ -199,42 +218,50 @@ internal static class GuitarProImporter
             AlternateEnding = ending is 1 or 2 ? ending : 0
         };
 
-        foreach (var beat in beats)
+        foreach (var group in beatGroups)
         {
-            var column = ToColumn(beat, columns, barTicks);
-            if (Math.Abs(beat.DisplayStart - column * barTicks / columns) > 0.01)
+            var primaryBeat = group.FirstOrDefault(beat => beat.Notes.Count > 0) ?? group[0];
+            var column = ToColumn(primaryBeat, columns, barTicks);
+            if (Math.Abs(primaryBeat.DisplayStart - column * barTicks / columns) > 0.01)
                 warnings.Add("部分音符起点已就近对齐到小节网格。");
 
-            var duration = (int)beat.Duration;
+            var duration = (int)primaryBeat.Duration;
             var supportedDuration = Enum.IsDefined(typeof(TabDuration), duration);
-            var tuplet = (int)beat.TupletNumerator;
-            if (!supportedDuration || beat.Dots > 1 || tuplet is > 7 || tuplet > 1 &&
-                Math.Abs(beat.TupletDenominator / tuplet - TabPainter.GetTupletDurationScale(tuplet)) > 0.001)
+            var tuplet = (int)primaryBeat.TupletNumerator;
+            if (!supportedDuration || primaryBeat.Dots > 1 || tuplet is > 7 || tuplet > 1 &&
+                Math.Abs(primaryBeat.TupletDenominator / tuplet - TabPainter.GetTupletDurationScale(tuplet)) > 0.001)
                 warnings.Add("部分短时值、多附点或连音比例已简化。");
-            if (beat.IsTremolo || beat.Pop || beat.Notes.Any(note => note.IsTrillStart || note.IsStaccato))
+            if (group.Any(beat => beat.IsTremolo || beat.Pop || beat.Notes.Any(note => note.IsTrillStart || note.IsStaccato)))
                 warnings.Add("部分颤音拨弦、震音、勾弦拍击或断奏效果未保留。");
+
+            var allNotesAtColumn = group.SelectMany(beat => beat.Notes.Select(note => (Beat: beat, Note: note))).ToArray();
             bar.ColumnMetas.Add(new TabColumnMeta
             {
                 Column = column,
                 Duration = supportedDuration ? (TabDuration)duration : TabDuration.Auto,
-                Dotted = beat.Dots > 0,
+                Dotted = primaryBeat.Dots > 0,
                 TupletGroup = tuplet is >= 2 and <= 7 ? tuplet : 0,
-                IsRest = beat.Notes.Count == 0,
-                Strum = beat.Slap ? TabStrumKind.Slap : beat.BrushType switch
+                IsRest = allNotesAtColumn.Length == 0,
+                Strum = group.Any(beat => beat.Slap) ? TabStrumKind.Slap : primaryBeat.BrushType switch
                 {
                     BrushType.BrushUp => TabStrumKind.Up,
                     BrushType.BrushDown => TabStrumKind.Down,
                     BrushType.ArpeggioUp or BrushType.ArpeggioDown => TabStrumKind.Arpeggio,
                     _ => TabStrumKind.None
                 },
-                PalmMute = beat.IsPalmMute || (beat.Notes.Count > 0 && beat.Notes.All(note => note.IsPalmMute)),
-                LetRing = beat.IsLetRing,
-                Accent = beat.Notes.Any(note => note.Accentuated is AccentuationType.Normal or AccentuationType.Heavy)
+                PalmMute = group.Any(beat => beat.IsPalmMute) || (allNotesAtColumn.Length > 0 && allNotesAtColumn.All(item => item.Note.IsPalmMute)),
+                LetRing = group.Any(beat => beat.IsLetRing),
+                Accent = allNotesAtColumn.Any(item => item.Note.Accentuated is AccentuationType.Normal or AccentuationType.Heavy)
             });
-            foreach (var note in beat.Notes)
+
+            var usedStrings = new HashSet<int>();
+            foreach (var (beat, note) in allNotesAtColumn)
             {
                 if (note.String is < 1 or > 6 || (note.Fret is < 0 or > 36 && !note.IsDead))
                     throw new InvalidDataException($"第 {number} 小节含有无法表示的弦号或品位。");
+                var stringIndex = 6 - (int)note.String;
+                if (!usedStrings.Add(stringIndex))
+                    continue;
                 bar.Notes.Add(ConvertNote(note, column, beat.Tap, warnings));
             }
         }

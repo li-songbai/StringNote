@@ -234,4 +234,36 @@ public sealed class GuitarProImporterTests
         Assert.Equal(section.Bars[0].PickupTicks, shared.Bars[0].PickupTicks);
         Assert.Null(shared.Bars[1].PickupTicks);
     }
+
+    [Fact]
+    public void MultiVoiceFingerstyleBarMergesMelodyAndBassWithWarning()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 84 . \\voice :4 5.1 7.1 8.1 7.1 \\voice :2 0.6 3.5", null);
+        score.Tracks[0].PlaybackInfo.Program = 25;
+
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var imported = GuitarProImporter.ConvertTrack(score, track, "多声部指弹测试");
+        var bar = Assert.Single(Assert.Single(imported.Song.TabSections).Bars);
+
+        Assert.Contains(imported.Warnings, w => w.Contains("多声部"));
+        // Beat 1 (column 0) has both high-E 5th fret (StringIndex 0) and low-E open (StringIndex 5)
+        var col0Notes = bar.Notes.Where(n => n.Column == 0).ToArray();
+        Assert.Contains(col0Notes, n => n.StringIndex == 0 && n.Fret == "5");
+        Assert.Contains(col0Notes, n => n.StringIndex == 5 && n.Fret == "0");
+        // Beat 3 has both high-E 8th fret and A-string 3rd fret (StringIndex 4)
+        Assert.Contains(bar.Notes, n => n.StringIndex == 0 && n.Fret == "8");
+        Assert.Contains(bar.Notes, n => n.StringIndex == 4 && n.Fret == "3");
+    }
+
+    [Fact]
+    public void SixStringTrackWithNonGuitarProgramFallsBackWhenNoGmGuitarExists()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 90 . :4 0.6 2.5 2.4 1.3", null);
+        score.Tracks[0].PlaybackInfo.Program = 0; // Unassigned default GM piano program
+
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var imported = GuitarProImporter.ConvertTrack(score, track, "默认音色指弹");
+        Assert.Equal(LibraryData.CategoryFingerstyle, imported.Song.Category);
+        Assert.Equal(4, Assert.Single(Assert.Single(imported.Song.TabSections).Bars).Notes.Count);
+    }
 }

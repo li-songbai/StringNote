@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using NAudio;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using SoundTouch;
@@ -105,7 +107,7 @@ internal sealed class WinAudioDeckBackend : IDisposable
     private VolumeSampleProvider? _backingGain;
     private ISampleProvider? _pipeline;
     private PracticeAudioMixer? _practiceMixer;
-    private WaveOut? _output;
+    private IWavePlayer? _output;
     private double _anchorNativeSec;
     private long _anchorOutputBytes;
     private bool _outputUsed;
@@ -174,7 +176,7 @@ internal sealed class WinAudioDeckBackend : IDisposable
             if (_output is null || _pipeline is null)
                 return 0;
             var playedBytes = Math.Max(0, GetPlayedBytes() - _anchorOutputBytes);
-            var outputFormat = _output.OutputWaveFormat ?? _pipeline.WaveFormat;
+            var outputFormat = (_output as IWavePosition)?.OutputWaveFormat ?? _pipeline.WaveFormat;
             var frames = playedBytes / outputFormat.BlockAlign;
             var secondsPerFrame = _speedRatio / outputFormat.SampleRate;
             var position = _loop?.GetSourcePosition(frames, _anchorNativeSec, secondsPerFrame)
@@ -207,9 +209,12 @@ internal sealed class WinAudioDeckBackend : IDisposable
 
     private long GetPlayedBytes()
     {
-        try { return _output?.GetPosition() ?? 0; }
-        catch (NAudio.MmException) { return _anchorOutputBytes; }
+        try { return (_output as IWavePosition)?.GetPosition() ?? 0; }
+        catch (Exception ex) when (IsOutputFailure(ex)) { return _anchorOutputBytes; }
     }
+
+    private static bool IsOutputFailure(Exception exception) =>
+        exception is MmException or COMException or InvalidOperationException or NotSupportedException;
 
     public void Open(string filePath, double initialSpeed = 1.0, double? initialSeekSec = null, bool autoPlay = false)
     {
@@ -273,10 +278,38 @@ internal sealed class WinAudioDeckBackend : IDisposable
     private void OpenOutput()
     {
         _anchorOutputBytes = 0;
-        _output = new WaveOut { NumberOfBuffers = 3, BufferMilliseconds = MixPracticeOverlays ? 30 : 100 };
+        _output = CreateAndInitOutput();
         _output.PlaybackStopped += OnOutputPlaybackStopped;
-        _output.Init(_pipeline!);
         _outputUsed = false;
+    }
+
+    private IWavePlayer CreateAndInitOutput()
+    {
+        IWavePlayer primary = new WaveOut { NumberOfBuffers = 3, BufferMilliseconds = MixPracticeOverlays ? 30 : 100 };
+        try
+        {
+            primary.Init(_pipeline!);
+            return primary;
+        }
+        catch (Exception ex) when (IsOutputFailure(ex))
+        {
+            try { primary.Dispose(); } catch { }
+            IWavePlayer fallback = new WasapiPlayerBuilder()
+                .WithSharedMode()
+                .WithEventSync()
+                .WithLatency(MixPracticeOverlays ? 30 : 60)
+                .Build();
+            try
+            {
+                fallback.Init(_pipeline!);
+                return fallback;
+            }
+            catch
+            {
+                try { fallback.Dispose(); } catch { }
+                throw;
+            }
+        }
     }
 
     private void CloseOutput()
@@ -400,7 +433,7 @@ internal sealed class WinAudioDeckBackend : IDisposable
         IsPlaying = false;
         DurationSeconds = 0;
         var reader = _reader;
-        try { CloseOutput(); } catch (NAudio.MmException) { }
+        try { CloseOutput(); } catch (Exception ex) when (IsOutputFailure(ex)) { }
         _reader = null;
         _outputUsed = false;
         _loopRange = null;
