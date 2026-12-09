@@ -16,7 +16,9 @@ public readonly record struct SoundFontNoteEvent(
     double SlideEndSemitones = 0.0,
     int SlideOutMs = 0,
     int VibratoDelayMs = 0,
-    int FastReleaseMs = 0);
+    int FastReleaseMs = 0,
+    TabBendPoint[]? BendCurve = null,
+    int BendDurationMs = 0);
 
 /// <summary>
 /// Studio real-guitar SoundFont (.sf2) synthesis &amp; tone-shaping engine powered by MeltySynth (MIT).
@@ -144,17 +146,20 @@ public static class SoundFontGuitarEngine
             : "内置物理建模合成器（未找到 .sf2 音源，已自动回退）";
     }
 
+    internal const int MaxRenderDurationMs = 600_000;
+
     public static bool TryRenderEventsStereo(
         IReadOnlyList<SoundFontNoteEvent> events,
         GuitarToneKind tone,
         int totalMs,
         out double[] leftOut,
-        out double[] rightOut)
+        out double[] rightOut,
+        System.Threading.CancellationToken cancellation = default)
     {
         leftOut = [];
         rightOut = [];
 
-        if (events.Count == 0)
+        if (events.Count == 0 || totalMs > MaxRenderDurationMs)
             return false;
 
         var resolved = ResolveSoundFont(tone);
@@ -162,8 +167,7 @@ public static class SoundFontGuitarEngine
             return false;
 
         var (sf, bank, patch, isCustomOverride) = resolved.Value;
-        var clampedMs = Math.Clamp(totalMs, 120, 300_000);
-        var totalSamples = MsToSamples(clampedMs);
+        var totalSamples = MsToSamples(Math.Max(totalMs, 120));
         if (totalSamples <= 32)
             return false;
 
@@ -242,7 +246,7 @@ public static class SoundFontGuitarEngine
             var endSample = Math.Clamp(MsToSamples((long)ev.OffsetMs + ev.DurationMs), startSample + 64, totalSamples - 1);
             var hasSlideIn = ev.SlideInMs > 0 && Math.Abs(ev.SlideStartSemitones) > 0.01;
             var hasSlideOut = ev.SlideOutMs > 0 && Math.Abs(ev.SlideEndSemitones) > 0.01;
-            var hasTechBend = HasPitchModulation(ev.LeadTechnique);
+            var hasTechBend = HasPitchModulation(ev.LeadTechnique) || ev.BendCurve is { Length: > 0 };
             var hasAnyMod = hasTechBend || hasSlideIn || hasSlideOut;
 
             var ch = AllocateVoiceChannel(startSample);
@@ -275,7 +279,9 @@ public static class SoundFontGuitarEngine
                     slideInSamples,
                     Math.Clamp(ev.SlideEndSemitones, -PitchBendRangeSemitones, PitchBendRangeSemitones),
                     slideOutSamples,
-                    vibDelaySamples));
+                    vibDelaySamples,
+                    ev.BendCurve,
+                    ev.BendDurationMs > 0 ? MsToSamples(ev.BendDurationMs) : lenSamples));
             }
 
             if (fastRelSamples > 0)
@@ -340,6 +346,7 @@ public static class SoundFontGuitarEngine
 
         while (pos < totalSamples)
         {
+            cancellation.ThrowIfCancellationRequested();
             // Fire all MIDI events up to current sample position (setting initial slide/pre-bend & full expression BEFORE NoteOn!)
             while (trigIdx < triggers.Count && triggers[trigIdx].SamplePos <= pos)
             {
@@ -460,7 +467,9 @@ public static class SoundFontGuitarEngine
         int SlideInSamples,
         double SlideEndSemitones,
         int SlideOutSamples,
-        int VibratoDelaySamples);
+        int VibratoDelaySamples,
+        TabBendPoint[]? BendCurve,
+        int BendDurationSamples);
 
     internal static double ComputeBendSemitonesForTest(TabNoteTechnique tech, double u, double t) => ComputeBendSemitones(tech, u, t);
 
@@ -490,7 +499,13 @@ public static class SoundFontGuitarEngine
 
         // 2. Expressive Bend / Vibrato (starts cleanly after onset slide & optional tie-delay)
         var techStart = Math.Max(mod.SlideInSamples, mod.VibratoDelaySamples);
-        if (HasPitchModulation(mod.Tech) && n >= techStart)
+        if (mod.BendCurve is { Length: > 0 } curve)
+        {
+            semis += InterpolateBend(curve, (double)n / Math.Max(1, mod.BendDurationSamples));
+            if (mod.Tech == TabNoteTechnique.BendFullVibrato)
+                semis += ComputeBendSemitones(TabNoteTechnique.Vibrato, (double)n / len, (double)n / SampleRate);
+        }
+        else if (HasPitchModulation(mod.Tech) && n >= techStart)
         {
             var remLen = Math.Max(64, len - techStart);
             var localN = n - techStart;
@@ -511,6 +526,22 @@ public static class SoundFontGuitarEngine
         }
 
         return Math.Clamp(semis, -PitchBendRangeSemitones, PitchBendRangeSemitones);
+    }
+
+    internal static double InterpolateBend(IReadOnlyList<TabBendPoint> curve, double position)
+    {
+        if (position <= curve[0].Position)
+            return curve[0].Semitones;
+        for (var i = 1; i < curve.Count; i++)
+        {
+            var next = curve[i];
+            if (position > next.Position)
+                continue;
+            var previous = curve[i - 1];
+            var fraction = (position - previous.Position) / (next.Position - previous.Position);
+            return previous.Semitones + (next.Semitones - previous.Semitones) * fraction;
+        }
+        return curve[^1].Semitones;
     }
 
     private static void ConfigureChannel(Synthesizer synth, int channel, int bank, int patch, GuitarToneKind tone, bool driveWithTubeAmp)

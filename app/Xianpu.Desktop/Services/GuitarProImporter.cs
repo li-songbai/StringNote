@@ -1,0 +1,285 @@
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using AlphaTab;
+using AlphaTab.Importer;
+using AlphaTab.Model;
+
+namespace Xianpu.Desktop.Services;
+
+internal sealed record GuitarProTrack(int Number, string Name, Staff Staff)
+{
+    public override string ToString() => $"{Number} · {Name}（{Staff.Bars.Count} 小节）";
+}
+
+internal sealed record GuitarProImport(SongModel Song, IReadOnlyList<string> Warnings);
+
+internal static class GuitarProImporter
+{
+    private const int MaxFileBytes = 16 * 1024 * 1024;
+    private const int MaxBars = 2048;
+    private static readonly double[] StandardTuning = [64, 59, 55, 50, 45, 40];
+    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".gp3", ".gp4", ".gp5", ".gpx", ".gp" };
+
+    public const string FileFilter = "Guitar Pro 曲谱 (*.gp3;*.gp4;*.gp5;*.gpx;*.gp)|*.gp3;*.gp4;*.gp5;*.gpx;*.gp";
+
+    public static bool SupportsPath(string path) => Extensions.Contains(Path.GetExtension(path));
+
+    public static Score Load(string path)
+    {
+        var extension = Path.GetExtension(path);
+        using var file = File.OpenRead(path);
+        if (file.Length is <= 0 or > MaxFileBytes)
+            throw new InvalidDataException("Guitar Pro 文件为空或超过 16 MB。");
+
+        var data = new byte[(int)file.Length];
+        file.ReadExactly(data);
+        if (extension.Equals(".gp", StringComparison.OrdinalIgnoreCase))
+            ValidateGpArchive(data);
+        if (extension.Equals(".gpx", StringComparison.OrdinalIgnoreCase) &&
+            data.AsSpan().StartsWith("BCFZ"u8) &&
+            (data.Length < 8 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4, 4)) > MaxFileBytes))
+            throw new InvalidDataException("GPX 解压后的数据超过 16 MB。");
+
+        var settings = new Settings();
+        var score = ScoreLoader.LoadScoreFromBytes(data, settings);
+        if (extension.Length == 4 && extension[^1] is '3' or '4' or '5' && ContainsReplacementText(score))
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            settings.Importer.Gp3To5encoding = "gb18030";
+            var chinese = ScoreLoader.LoadScoreFromBytes(data, settings);
+            if (!ContainsReplacementText(chinese) && HasCjkText(chinese))
+            {
+                score = chinese;
+            }
+            else
+            {
+                settings.Importer.Gp3To5encoding = "windows-1252";
+                score = ScoreLoader.LoadScoreFromBytes(data, settings);
+            }
+        }
+
+        if (score.MasterBars.Count is <= 0 or > MaxBars)
+            throw new InvalidDataException("曲谱没有有效小节，或超过 2048 小节的导入上限。");
+        return score;
+    }
+
+    private static void ValidateGpArchive(byte[] data)
+    {
+        using var stream = new MemoryStream(data, writable: false);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+        if (archive.Entries.Count > 1024 || archive.Entries.Sum(entry => entry.Length) > MaxFileBytes)
+            throw new InvalidDataException("Guitar Pro 文件的解压数据超过导入上限。");
+        if (!archive.Entries.Any(entry => entry.FullName.EndsWith("score.gpif", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Guitar Pro 文件缺少 score.gpif。");
+    }
+
+    private static IEnumerable<string> GetLabels(Score score) =>
+        score.Tracks.Select(track => track.Name).Prepend(score.Title).Prepend(score.Artist);
+
+    private static bool ContainsReplacementText(Score score) => GetLabels(score).Any(label => label.Contains('\uFFFD'));
+
+    private static bool HasCjkText(Score score) =>
+        GetLabels(score).Any(label => label.Any(character => character is >= '\u4E00' and <= '\u9FFF'));
+
+    public static IReadOnlyList<GuitarProTrack> GetGuitarTracks(Score score) =>
+        score.Tracks
+            .Where(track => track.PlaybackInfo.Program is >= 24 and <= 31)
+            .SelectMany(track => track.Staves
+                .Where(staff => !staff.IsPercussion && staff.Tuning.SequenceEqual(StandardTuning) &&
+                    staff.Bars.Any(bar => bar.Voices.Any(HasNotes)))
+                .Select(staff => new GuitarProTrack((int)track.Index + 1,
+                    string.IsNullOrWhiteSpace(track.Name) ? "吉他" : track.Name, staff)))
+            .ToArray();
+
+    private static bool HasNotes(Voice voice) => voice.Beats.Any(beat => !beat.IsEmpty && beat.Notes.Count > 0);
+
+    public static GuitarProImport ConvertTrack(Score score, GuitarProTrack track, string fallbackTitle)
+    {
+        var staff = track.Staff;
+        if (staff.Bars.Count != score.MasterBars.Count || staff.Bars.Count == 0)
+            throw new InvalidDataException("该轨道的小节数与原谱不一致。");
+        var meter = score.MasterBars[0];
+        if (score.MasterBars.Any(bar => bar.IsAnacrusis))
+            throw new InvalidDataException("这份谱含有不完整的起拍小节，当前无法完整映射到弦笺。");
+        if (score.MasterBars.Any(bar => !TabPainter.TryParseTimeSignature(FormatMeter(bar), out _, out _)))
+            throw new InvalidDataException("这份谱含有弦笺当前无法表示的拍号。");
+        if (staff.Capo is < 0 or > 12)
+            throw new InvalidDataException("该轨道的变调夹超出弦笺支持的 0–12 品。");
+
+        var bpm = (int)Math.Round(score.Tempo);
+        var warnings = new HashSet<string>();
+        if (score.MasterBars.SelectMany(bar => bar.TempoAutomations).Any(automation => automation.Value != bpm))
+            warnings.Add("变速记号未保留，全谱按开头的 BPM 播放。");
+        if (score.MasterBars.Any(bar => bar.TripletFeel != TripletFeel.NoTripletFeel))
+            warnings.Add("摇摆律动记号未保留。");
+        if (bpm is < 24 or > 240)
+            warnings.Add("原速超出回放支持的 24–240 BPM，回放速度将被限制在该范围内。");
+
+        var section = new TabSection
+        {
+            Title = track.Name,
+            TimeSignature = FormatMeter(meter)
+        };
+        for (var index = 0; index < staff.Bars.Count; index++)
+        {
+            var sourceMeter = score.MasterBars[index];
+            var barTicks = 3840 * sourceMeter.TimeSignatureNumerator / sourceMeter.TimeSignatureDenominator;
+            var bar = ConvertBar(staff.Bars[index], sourceMeter, barTicks, index + 1, warnings);
+            var signature = FormatMeter(sourceMeter);
+            if (signature != section.TimeSignature)
+                bar.TimeSignature = signature;
+            section.Bars.Add(bar);
+        }
+        if (section.Bars.All(bar => bar.Notes.Count == 0))
+            throw new InvalidDataException("该轨道没有可保留的 TAB 音符。");
+
+        var song = new SongModel
+        {
+            Title = string.IsNullOrWhiteSpace(score.Title) ? fallbackTitle : score.Title.Trim(),
+            Artist = score.Artist?.Trim() ?? "",
+            Bpm = bpm,
+            Category = staff.Track.PlaybackInfo.Program is 24 or 25
+                ? LibraryData.CategoryFingerstyle : LibraryData.CategoryElectricSolo,
+            Capo = staff.Capo > 0 ? staff.Capo.ToString(CultureInfo.InvariantCulture) : "",
+            TabSections = [section]
+        };
+        return new(song, warnings.ToArray());
+    }
+
+    private static string FormatMeter(MasterBar bar) =>
+        FormattableString.Invariant($"{bar.TimeSignatureNumerator:0}/{bar.TimeSignatureDenominator:0}");
+
+    private static TabBar ConvertBar(Bar source, MasterBar master, double barTicks, int number, HashSet<string> warnings)
+    {
+        var activeVoices = source.Voices.Where(HasNotes).ToArray();
+        if (activeVoices.Length > 1)
+            throw new InvalidDataException($"第 {number} 小节包含同时演奏的多声部，当前无法完整保留。");
+
+        var voice = activeVoices.FirstOrDefault() ?? source.Voices.FirstOrDefault();
+        var beats = voice?.Beats.Where(beat => !beat.IsEmpty && beat.GraceType == GraceType.None).ToArray() ?? [];
+        if (voice?.Beats.Any(beat => beat.GraceType != GraceType.None) == true)
+            warnings.Add("部分倚音未保留。");
+
+        var columns = beats.Length == 0 ? 8 : Enumerable.Range(4, TabSection.MaxColumnsPerBar - 3)
+            .Where(count => beats.Select(beat => ToColumn(beat, count, barTicks)).Distinct().Count() == beats.Length)
+            .OrderBy(count => beats.Sum(beat => Math.Abs(beat.DisplayStart - ToColumn(beat, count, barTicks) * barTicks / count)))
+            .FirstOrDefault();
+        if (columns == 0)
+            throw new InvalidDataException($"第 {number} 小节的节奏超过 {TabSection.MaxColumnsPerBar} 列网格可表示的密度。");
+        var ending = (int)master.AlternateEndings;
+        if (ending is not (0 or 1 or 2))
+            warnings.Add("部分复杂反复房记号未保留。");
+        var bar = new TabBar
+        {
+            Marker = master.Section is { } section
+                ? (string.IsNullOrWhiteSpace(section.Text) ? section.Marker : section.Text)
+                : null,
+            ColumnCount = columns,
+            RepeatStart = master.IsRepeatStart,
+            RepeatEnd = master.RepeatCount > 1,
+            RepeatCount = Math.Clamp((int)master.RepeatCount, 2, 16),
+            AlternateEnding = ending is 1 or 2 ? ending : 0
+        };
+
+        foreach (var beat in beats)
+        {
+            var column = ToColumn(beat, columns, barTicks);
+            if (Math.Abs(beat.DisplayStart - column * barTicks / columns) > 0.01)
+                warnings.Add("部分音符起点已就近对齐到小节网格。");
+
+            var duration = (int)beat.Duration;
+            var supportedDuration = Enum.IsDefined(typeof(TabDuration), duration);
+            var tuplet = (int)beat.TupletNumerator;
+            if (!supportedDuration || beat.Dots > 1 || tuplet is > 7 || tuplet > 1 &&
+                Math.Abs(beat.TupletDenominator / tuplet - TabPainter.GetTupletDurationScale(tuplet)) > 0.001)
+                warnings.Add("部分短时值、多附点或连音比例已简化。");
+            if (beat.IsTremolo || beat.Pop || beat.Notes.Any(note => note.IsTrillStart || note.IsStaccato))
+                warnings.Add("部分颤音拨弦、震音、勾弦拍击或断奏效果未保留。");
+            bar.ColumnMetas.Add(new TabColumnMeta
+            {
+                Column = column,
+                Duration = supportedDuration ? (TabDuration)duration : TabDuration.Auto,
+                Dotted = beat.Dots > 0,
+                TupletGroup = tuplet is >= 2 and <= 7 ? tuplet : 0,
+                IsRest = beat.Notes.Count == 0,
+                Strum = beat.Slap ? TabStrumKind.Slap : beat.BrushType switch
+                {
+                    BrushType.BrushUp => TabStrumKind.Up,
+                    BrushType.BrushDown => TabStrumKind.Down,
+                    BrushType.ArpeggioUp or BrushType.ArpeggioDown => TabStrumKind.Arpeggio,
+                    _ => TabStrumKind.None
+                },
+                PalmMute = beat.IsPalmMute || (beat.Notes.Count > 0 && beat.Notes.All(note => note.IsPalmMute)),
+                LetRing = beat.IsLetRing,
+                Accent = beat.Notes.Any(note => note.Accentuated is AccentuationType.Normal or AccentuationType.Heavy)
+            });
+            foreach (var note in beat.Notes)
+            {
+                if (note.String is < 1 or > 6 || (note.Fret is < 0 or > 36 && !note.IsDead))
+                    throw new InvalidDataException($"第 {number} 小节含有无法表示的弦号或品位。");
+                bar.Notes.Add(ConvertNote(note, column, beat.Tap, warnings));
+            }
+        }
+        return bar;
+    }
+
+    private static int ToColumn(Beat beat, int columns, double barTicks) =>
+        Math.Clamp((int)Math.Round(beat.DisplayStart * columns / barTicks), 0, columns - 1);
+
+    private static TabNote ConvertNote(Note note, int column, bool tap, HashSet<string> warnings)
+    {
+        var link = note.TieDestination is not null ? TabLinkKind.Tie
+            : note.HammerPullDestination is { } hammer ? (hammer.Fret >= note.Fret ? TabLinkKind.HammerOn : TabLinkKind.PullOff)
+            : note.SlideTarget is not null ? TabLinkKind.Slide
+            : TabLinkKind.None;
+        var technique = note.Vibrato switch
+        {
+            VibratoType.Wide => TabNoteTechnique.WideVibrato,
+            VibratoType.Slight => TabNoteTechnique.Vibrato,
+            _ => TabNoteTechnique.None
+        };
+        if (note.BendPoints is { Count: > 0 } bends)
+        {
+            var peak = bends.Max(point => point.Value);
+            var release = bends[^1].Value < peak;
+            var preBend = bends[0].Value > 0;
+            if (bends.Any(point => Math.Abs(point.Value / 2.0) > 12))
+                warnings.Add("部分推弦跨度超出试听的 ±12 半音范围。");
+            technique = preBend ? (release ? TabNoteTechnique.PreBendRelease : TabNoteTechnique.PreBend)
+                : peak <= 2 ? (release ? TabNoteTechnique.BendHalfRelease : TabNoteTechnique.BendHalf)
+                : release ? TabNoteTechnique.BendRelease
+                : technique is TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato
+                    ? TabNoteTechnique.BendFullVibrato : TabNoteTechnique.BendFull;
+        }
+        else if (note.HarmonicType != HarmonicType.None)
+            technique = note.HarmonicType switch
+            {
+                HarmonicType.Natural => TabNoteTechnique.NaturalHarmonic,
+                HarmonicType.Pinch => TabNoteTechnique.PinchHarmonic,
+                _ => TabNoteTechnique.ArtificialHarmonic
+            };
+        else if (note.SlideInType != SlideInType.None)
+            technique = TabNoteTechnique.SlideIn;
+        else if (note.SlideOutType != SlideOutType.None && link == TabLinkKind.None)
+            technique = TabNoteTechnique.SlideOut;
+        else if (note.IsGhost && technique == TabNoteTechnique.None)
+            technique = TabNoteTechnique.GhostNote;
+        else if (tap && technique == TabNoteTechnique.None)
+            technique = TabNoteTechnique.Tap;
+
+        return new TabNote
+        {
+            Column = column,
+            StringIndex = 6 - (int)note.String,
+            Fret = note.IsDead ? "x" : note.Fret.ToString(CultureInfo.InvariantCulture),
+            LinkToNext = link,
+            Technique = technique,
+            BendCurve = note.BendPoints is { Count: > 0 } points
+                ? points.Select(point => new TabBendPoint(point.Offset / 60.0, point.Value / 2.0)).ToArray()
+                : null
+        };
+    }
+}

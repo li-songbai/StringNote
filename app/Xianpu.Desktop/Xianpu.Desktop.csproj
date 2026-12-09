@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="AlphaTab" Version="1.9.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="MeltySynth" Version="2.4.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
@@ -35,6 +36,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\StringNote.ico" />
     <Resource Include="Assets\logo64.png" />
+    <None Update="ThirdPartyLicenses\*.txt" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="Assets\SoundFonts\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>

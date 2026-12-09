@@ -741,11 +741,17 @@
                                             ToolTip="播放 / 暂停本曲原曲或伴奏音频" />
                                     <TextBlock x:Name="PracticeAudioTitleText" Text="未绑定音频" Foreground="#FAFAFA" FontSize="11" FontWeight="SemiBold"
                                                MaxWidth="136" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,1,8,1" />
-                                    <Slider x:Name="PracticeAudioSlider" Width="124" Minimum="0" Maximum="100" Value="0"
-                                            VerticalAlignment="Center" Margin="0,1,6,1"
-                                            PreviewMouseLeftButtonDown="PracticeAudioSlider_PreviewMouseDown"
-                                            PreviewMouseLeftButtonUp="PracticeAudioSlider_PreviewMouseUp"
-                                            ToolTip="拖动定位音频播放进度" />
+                                    <Grid Width="124" VerticalAlignment="Center" Margin="0,1,6,1">
+                                        <Slider x:Name="PracticeAudioSlider" Minimum="0" Maximum="100" Value="0"
+                                                Margin="0,0,0,3" PreviewMouseLeftButtonDown="PracticeAudioSlider_PreviewMouseDown"
+                                                PreviewMouseLeftButtonUp="PracticeAudioSlider_PreviewMouseUp"
+                                                ToolTip="拖动定位播放进度。点击或拖选已对齐的 TAB 小节可设置循环。" />
+                                        <Canvas x:Name="PracticeLoopTrack" Height="3" Margin="5,0" VerticalAlignment="Bottom"
+                                                IsHitTestVisible="False" SizeChanged="PracticeLoopTrack_SizeChanged">
+                                            <Border x:Name="PracticeLoopIndicator" Height="3" CornerRadius="1.5"
+                                                    Visibility="Collapsed" />
+                                        </Canvas>
+                                    </Grid>
                                     <TextBlock x:Name="PracticeAudioTimeText" Text="00:00 / 00:00" Foreground="#D4D4D8" FontFamily="Consolas" FontSize="10.5"
                                                VerticalAlignment="Center" MinWidth="78" Margin="0,1,8,1" />
                                     <Button x:Name="PracticeAudioSpeedBtn" Content="1.00x" Padding="7,2" FontSize="11" Margin="0,1,5,1"
@@ -875,7 +881,7 @@
                                 </Grid>
 
                                 <!-- Row 2: Backing Track Volume -->
-                                <Grid Margin="0,0,0,10">
+                                <Grid x:Name="BackingVolumeRow" Margin="0,0,0,10" Visibility="Collapsed">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="60" />

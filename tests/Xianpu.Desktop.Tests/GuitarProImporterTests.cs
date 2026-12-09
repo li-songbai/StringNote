@@ -1,0 +1,193 @@
+using System.IO;
+using AlphaTab.Exporter;
+using AlphaTab.Importer;
+using NAudio.Wave;
+using Xunit;
+using Xianpu.Desktop.Services;
+
+namespace Xianpu.Desktop.Tests;
+
+public sealed class GuitarProImporterTests
+{
+    [Fact]
+    public void SectionLabelsAndExactBendsSurviveImportAuditionAndSharing()
+    {
+        var score = ScoreLoader.LoadAlphaTex(". :4 0.6 2.6 3.6 1.1", null);
+        score.Tracks[0].PlaybackInfo.Program = 29;
+        score.MasterBars[0].Section = new AlphaTab.Model.Section { Text = " 间奏 Solo " };
+        var sourceNote = score.Tracks[0].Staves[0].Bars[0].Voices[0].Beats[0].Notes[0];
+        sourceNote.AddBendPoint(new AlphaTab.Model.BendPoint(0, 0));
+        sourceNote.AddBendPoint(new AlphaTab.Model.BendPoint(30, 5));
+        sourceNote.AddBendPoint(new AlphaTab.Model.BendPoint(60, 2));
+        TabBendPoint[] expected = [new(0, 0), new(0.5, 2.5), new(1, 1)];
+
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var song = GuitarProImporter.ConvertTrack(score, track, "测试曲").Song;
+        LibraryStore.NormalizeSong(song);
+        var section = Assert.Single(song.TabSections);
+        var bar = Assert.Single(section.Bars);
+        Assert.Equal("间奏 Solo", bar.Marker);
+        Assert.Equal(expected, bar.Notes[0].BendCurve);
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+        Assert.Equal(expected, Assert.Single(steps[0].DetailedNotes!).BendCurve);
+        Assert.Equal(1.25, SoundFontGuitarEngine.InterpolateBend(expected, 0.25));
+        Assert.Equal(1.75, SoundFontGuitarEngine.InterpolateBend(expected, 0.75));
+
+        section.Bars.Add(bar.Clone());
+        var envelope = ScoreShareCodec.EncodeSongPayloadV2(song);
+        Assert.True(ScoreShareCodec.TryDecodeSongPayloadV2(envelope, out var decoded, out var error), error);
+        Assert.Collection(Assert.Single(decoded!.TabSections).Bars, CheckBar, CheckBar);
+
+        void CheckBar(TabBar sharedBar)
+        {
+            Assert.Equal("间奏 Solo", sharedBar.Marker);
+            Assert.Equal(expected, sharedBar.Notes[0].BendCurve);
+        }
+    }
+
+    [Fact]
+    public void TabAuditionKeepsBendingAcrossATieWithoutAnotherAttack()
+    {
+        var section = new TabSection
+        {
+            Bars =
+            [
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    Notes =
+                    [
+                        new TabNote { Column = 0, StringIndex = 0, Fret = "5", LinkToNext = TabLinkKind.Tie },
+                        new TabNote { Column = 2, StringIndex = 0, Fret = "5", BendCurve = [new(0, 0), new(0.25, 2.5), new(1, 2.5)] }
+                    ],
+                    ColumnMetas =
+                    [
+                        new TabColumnMeta { Column = 0, Duration = TabDuration.Quarter },
+                        new TabColumnMeta { Column = 2, Duration = TabDuration.Quarter }
+                    ]
+                }
+            ]
+        };
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+        Assert.Single(steps[0].MidiNotes);
+        Assert.Empty(steps[1].MidiNotes);
+        Assert.Single(steps[1].TiedBends!);
+
+        var wav = GuitarAudioService.SynthesizeTabSectionPlayback(section, steps, 60,
+            tone: GuitarToneKind.ElectricClean).WavBytes;
+        using var reader = new WaveFileReader(new MemoryStream(wav));
+        var sampler = reader.ToSampleProvider();
+        var channels = sampler.WaveFormat.Channels;
+        var rate = sampler.WaveFormat.SampleRate;
+        var buffer = new float[(int)(rate * 1.65) * channels];
+        Assert.Equal(buffer.Length, sampler.Read(buffer));
+        var early = DetectAt(0.15);
+        var bent = DetectAt(1.33);
+        Assert.InRange(12 * Math.Log2(bent / early), 2.3, 2.7);
+
+        double DetectAt(double seconds)
+        {
+            var start = (int)(rate * seconds);
+            var samples = Enumerable.Range(start, 2048).Select(i => buffer[i * channels]).ToArray();
+            return Assert.IsType<PitchDetectionResult>(PitchDetector.Detect(samples, rate, minRmsThreshold: 0.0001f)).FrequencyHz;
+        }
+    }
+
+    [Fact]
+    public void SixtyFourthNotesRemainDistinctInImportAndPlayback()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 180 . :64 " + string.Join(" ", Enumerable.Repeat("0.6 1.6", 32)), null);
+        score.Tracks[0].PlaybackInfo.Program = 29;
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var imported = GuitarProImporter.ConvertTrack(score, track, "测试曲");
+        var section = Assert.Single(imported.Song.TabSections);
+        var bar = Assert.Single(section.Bars);
+        Assert.Equal(64, bar.ColumnCount);
+        Assert.Equal(Enumerable.Range(0, 64), bar.Notes.Select(note => note.Column));
+        Assert.All(bar.ColumnMetas, meta => Assert.Equal(TabDuration.SixtyFourth, meta.Duration));
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+        var (timeline, total, _, _) = GuitarAudioService.BuildTabPlayheadTimeline(section, steps, 180);
+        Assert.Equal(1333, total);
+        Assert.Equal(64, timeline.Select(step => step.OffsetMs).Distinct().Count());
+        var envelope = ScoreShareCodec.EncodeSongPayloadV2(imported.Song);
+        Assert.True(ScoreShareCodec.TryDecodeSongPayloadV2(envelope, out var decoded, out var error), error);
+        Assert.Equal(64, decoded!.TabSections[0].Bars[0].Notes.Count);
+    }
+
+    [Fact]
+    public void GuitarProArchiveRoundTripRetainsFretsAndPlaysPastBar64()
+    {
+        var source = ScoreLoader.LoadAlphaTex(
+            "\\title \"验证曲\" \\artist \"弦笺\" \\tempo 72 . " +
+            string.Join(" | ", Enumerable.Repeat(":4 0.6 2.6 3.6 1.1", 96)), null);
+        source.Tracks[0].PlaybackInfo.Program = 29;
+        var path = Path.Combine(Path.GetTempPath(), $"xianpu-gp-{Guid.NewGuid():N}.gp");
+        try
+        {
+            var buffer = new Gp7Exporter().Export(source, new AlphaTab.Settings());
+            var bytes = new byte[(int)buffer.Length];
+            for (var index = 0; index < bytes.Length; index++)
+                bytes[index] = (byte)buffer[index];
+            File.WriteAllBytes(path, bytes);
+            var score = GuitarProImporter.Load(path);
+            var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+            var result = GuitarProImporter.ConvertTrack(score, track, "后备标题");
+            var section = Assert.Single(result.Song.TabSections);
+
+            Assert.Equal("验证曲", result.Song.Title);
+            Assert.Equal("弦笺", result.Song.Artist);
+            Assert.Equal(72, result.Song.Bpm);
+            Assert.Equal(96, section.Bars.Count);
+            Assert.Equal(384, section.Bars.Sum(bar => bar.Notes.Count));
+            Assert.Equal((5, "0"), (section.Bars[0].Notes[0].StringIndex, section.Bars[0].Notes[0].Fret));
+            Assert.Equal((0, "1"), (section.Bars[95].Notes[3].StringIndex, section.Bars[95].Notes[3].Fret));
+            var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0]);
+            Assert.Equal(96, steps.Select(step => step.BarIndex).Distinct().Count());
+            Assert.Equal(95, steps[^1].BarIndex);
+            Assert.Empty(result.Warnings);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MixedMeterImportsAndIsPreservedByTimingMidiAndSharing()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 80 . :4 0.6 2.6 3.6 1.1 | \\ts 2 4 :4 0.6 2.6 | \\ts 4 4 :4 0.6 2.6 3.6 1.1", null);
+        score.Tracks[0].PlaybackInfo.Program = 25;
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var imported = GuitarProImporter.ConvertTrack(score, track, "测试曲");
+        var section = Assert.Single(imported.Song.TabSections);
+        Assert.Equal("4/4", section.TimeSignature);
+        Assert.Equal("2/4", section.Bars[1].TimeSignature);
+        Assert.Null(section.Bars[2].TimeSignature);
+        Assert.Equal("2/4", section.Clone().Bars[1].TimeSignature);
+
+        var startIndices = new List<int>();
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], barStartSteps: startIndices);
+        var (timeline, total, _, _) = GuitarAudioService.BuildTabPlayheadTimeline(section, steps, 80);
+        var visits = PracticeBarLoop.BuildVisits(startIndices, timeline, total);
+        Assert.Equal(new[] { 0, 3000, 4500 }, visits.Select(visit => visit.StartMs));
+        Assert.Equal(7500, total);
+        var clock = new TabBeatClock(section, visits);
+        Assert.Equal((2, 2), (clock.At(3750).Beat, clock.At(3750).BeatsPerBar));
+        Assert.Equal((1, 4), (clock.At(4500).Beat, clock.At(4500).BeatsPerBar));
+        var loop = PracticeBarLoop.Find(visits, 1, 1, 2, 0, 20);
+        Assert.Equal((5.0, 6.5), (loop!.Value.StartSeconds, loop.Value.EndSeconds));
+
+        var wav = GuitarAudioService.SynthesizeTabSectionPlayback(section, steps, 80);
+        Assert.Equal(total, wav.TotalDurationMs);
+        Assert.Equal(timeline.ToArray(), wav.PlayheadTimeline.ToArray());
+
+        using var stream = new MemoryStream(MidiExporter.ExportTabSection(section, 80));
+        var midi = new NAudio.Midi.MidiFile(stream, true);
+        Assert.Equal(new[] { (0L, 4), (1920L, 2), (2880L, 4) },
+            midi.Events[0].OfType<NAudio.Midi.TimeSignatureEvent>().Select(e => (e.AbsoluteTime, e.Numerator)));
+
+        var envelope = ScoreShareCodec.EncodeSongPayloadV2(imported.Song);
+        Assert.True(ScoreShareCodec.TryDecodeSongPayloadV2(envelope, out var decoded, out var error), error);
+        Assert.Equal("2/4", decoded!.TabSections[0].Bars[1].TimeSignature);
+    }
+}

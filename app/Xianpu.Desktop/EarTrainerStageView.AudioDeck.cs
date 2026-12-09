@@ -1293,7 +1293,6 @@ public sealed partial class EarTrainerStageView
     private void OnDeckTimerTick(object? sender, EventArgs e)
     {
         if (!_deckBackend.HasMedia) return;
-        _deckBackend.PollTick();
 
         if (!_deckBackend.IsPlaying) return;
         var pos = _deckBackend.PositionSeconds;

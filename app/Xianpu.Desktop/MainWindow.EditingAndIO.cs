@@ -1408,11 +1408,16 @@ public partial class MainWindow
     {
         _tabPreviewRenderToken++;
         _tabPreviewTimer?.Stop();
-        _tabPreviewClock?.Stop();
-        _tabPreviewClock = null;
-        _tabPreviewRendered = null;
+        _tabPreviewCancellation?.Cancel();
+        _tabPreviewCancellation?.Dispose();
+        _tabPreviewCancellation = null;
+        _tabPreviewAudio?.Dispose();
+        _tabPreviewAudio = null;
+        _tabPreviewTimeline = [];
+        _tabPreviewDurationMs = 0;
         _tabPreviewLastTimelineIdx = -1;
         _tabPreviewLastMetronomeBeat = -1;
+        _tabPreviewBeatClock = null;
         _playingTabSection = null;
         if (_metronomeAutoStartedForTab)
         {
@@ -1428,6 +1433,8 @@ public partial class MainWindow
             _metronome.SetExternalSyncMode(false);
         }
         _scoreAudio.Stop();
+        if (ScoreSurface is not null)
+            ScoreSurface.PreviewVisibleBand = null;
         ScoreSurface?.SetTabSectionPlayhead(null, null);
     }
 
@@ -1445,7 +1452,8 @@ public partial class MainWindow
         _vm.CommitBpmText();
         var capo = GuitarAudioService.ParseCapoFret(_selectedSong?.Capo);
         var sectionSnapshot = section.Clone();
-        var steps = TabPainter.BuildPlaybackSteps(sectionSnapshot, MusicTheoryCatalog.Tunings[0], capo);
+        var barStartSteps = new List<int>();
+        var steps = TabPainter.BuildPlaybackSteps(sectionSnapshot, MusicTheoryCatalog.Tunings[0], capo, barStartSteps);
         if (steps.Count == 0)
         {
             SetStatus($"六线谱「{section.Title}」暂无可播放音符。");
@@ -1457,37 +1465,61 @@ public partial class MainWindow
         var tone = _scoreAudio.Tone;
 
         _playingTabSection = section;
-        SetStatus($"正在渲染高清立体声六线谱「{section.Title}」（{bpm} BPM）...");
-
-        TabRenderedPlayback rendered;
+        SetStatus($"正在准备试听「{section.Title}」…");
+        _tabPreviewCancellation = new System.Threading.CancellationTokenSource();
+        var cancellation = _tabPreviewCancellation.Token;
         try
         {
-            // Render at unity gain (1.0) so live audition volume changes scale PCM in <2ms without re-synthesizing SoundFont
-            rendered = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(sectionSnapshot, steps, bpm, masterVolume: 1.0, tone));
+            var (timeline, total, _, _) = GuitarAudioService.BuildTabPlayheadTimeline(sectionSnapshot, steps, bpm);
+            if (total > Services.SoundFontGuitarEngine.MaxRenderDurationMs)
+                throw new InvalidDataException("此段六线谱超过十分钟的单次试听容量，请在六线谱编辑器中选定小节区间后再试听。");
+            var visits = PracticeBarLoop.BuildVisits(barStartSteps, timeline, total);
+            var prefixCount = steps.Count;
+            if (total > 12000)
+            {
+                // Longer pieces need more headroom for the background render to finish.
+                var bufferedMs = Math.Clamp(total * 0.07, 4000, 42000);
+                var boundary = barStartSteps.FindIndex(index => timeline[index].OffsetMs >= bufferedMs);
+                if (boundary >= 0)
+                    prefixCount = barStartSteps[boundary];
+            }
+
+            var openingSteps = prefixCount == steps.Count ? steps : steps.GetRange(0, prefixCount);
+            var opening = await Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(
+                sectionSnapshot, openingSteps, bpm, 1, tone, cancellation), cancellation);
+            if (token != _tabPreviewRenderToken || cancellation.IsCancellationRequested)
+                return;
+
+            Task<TabRenderedPlayback>? full = null;
+            if (prefixCount < steps.Count)
+            {
+                full = Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(
+                    sectionSnapshot, steps, bpm, 1, tone, cancellation), cancellation);
+                _ = full.ContinueWith(task => _ = task.Exception,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            }
+
+            _tabPreviewTimeline = timeline;
+            _tabPreviewDurationMs = total;
+            _tabPreviewBeatClock = visits.Length > 0 ? new TabBeatClock(sectionSnapshot, visits) : null;
+            _tabPreviewAudio = new Services.TabPreviewAudio(opening, full, _scoreAudio.Volume);
+            _tabPreviewAudio.Play();
         }
-        catch
+        catch (Exception ex)
         {
             if (token == _tabPreviewRenderToken)
+            {
                 StopMainScoreTabPreview();
+                SetStatus($"无法试听「{section.Title}」：{ex.Message}");
+            }
             return;
         }
 
-        if (token != _tabPreviewRenderToken || _playingTabSection?.Id != section.Id)
-            return;
-
-        if (rendered.WavBytes.Length <= 44 || rendered.PlayheadTimeline.Count == 0)
-        {
-            StopMainScoreTabPreview();
-            SetStatus($"六线谱「{section.Title}」暂无可播放音符。");
-            return;
-        }
-
-        _tabPreviewRendered = rendered;
         _tabPreviewLastTimelineIdx = -1;
         _tabPreviewBpm = bpm;
         _tabPreviewBeatsPerBar = _vm.Practice.CurrentBeatsPerBar;
         _tabPreviewBeatDen = 4;
-        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var tsTop, out var tsBot) &&
+        if (TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(section, steps[0].BarIndex), out var tsTop, out var tsBot) &&
             int.TryParse(tsTop, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTop) &&
             int.TryParse(tsBot, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedBot) &&
             parsedTop > 0 && parsedBot > 0)
@@ -1501,7 +1533,7 @@ public partial class MainWindow
         {
             _tabPreviewTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
             {
-                Interval = TimeSpan.FromMilliseconds(16)
+                Interval = TimeSpan.FromMilliseconds(33)
             };
             _tabPreviewTimer.Tick += (_, _) => UpdateMainScoreTabPreviewPlayhead();
         }
@@ -1520,8 +1552,6 @@ public partial class MainWindow
             UpdatePracticeDockMetronomeVisual(active: true, beat: 1, beatsPerBar: _tabPreviewBeatsPerBar, bpm: _tabPreviewBpm);
             SyncTrayMenuState();
         }
-        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes, gain: _scoreAudio.Volume);
-        _tabPreviewClock = System.Diagnostics.Stopwatch.StartNew();
         SetStatus($"正在试听六线谱「{section.Title}」（{bpm} BPM · 跟着绿色光标练节奏，右键可随时停止）...");
         UpdateMainScoreTabPreviewPlayhead();
         _tabPreviewTimer.Start();
@@ -1529,54 +1559,44 @@ public partial class MainWindow
 
     private void UpdateMainScoreTabPreviewPlayhead()
     {
-        if (_playingTabSection is not { } section || _tabPreviewRendered is not { } rendered || _tabPreviewClock is not { } clock)
+        if (_playingTabSection is not { } section || _tabPreviewAudio is not { } audio)
+            return;
+        if (!audio.IsPlaying)
         {
+            var error = audio.Error;
             StopMainScoreTabPreview();
+            SetStatus(error is null ? $"六线谱「{section.Title}」试听完毕。" : $"试听中断：{error.GetBaseException().Message}");
             return;
         }
 
-        var wallElapsedMs = clock.Elapsed.TotalMilliseconds;
-        var elapsedMs = _scoreAudio.TryGetPlaybackPositionMs(out var audioMs) ? audioMs : wallElapsedMs;
-        var timeline = rendered.PlayheadTimeline;
-        if (elapsedMs >= rendered.TotalDurationMs + 180 || wallElapsedMs >= rendered.TotalDurationMs + 1200)
-        {
-            var finishedTitle = section.Title;
-            StopMainScoreTabPreview();
-            if (!string.IsNullOrWhiteSpace(finishedTitle))
-                SetStatus($"六线谱「{finishedTitle}」试听完毕。");
-            return;
-        }
-
-        if (_metronome.IsRunning && elapsedMs < rendered.TotalDurationMs)
+        var elapsedMs = audio.PositionMs;
+        if (_metronome.IsRunning && elapsedMs < _tabPreviewDurationMs)
         {
             var beatMs = (60000.0 / Math.Max(24, _tabPreviewBpm)) * (4.0 / Math.Max(1, _tabPreviewBeatDen));
-            var totalBeat = (int)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, beatMs));
+            var beat = _tabPreviewBeatClock?.At(elapsedMs + 8);
+            var totalBeat = beat?.Index ?? (long)Math.Floor((elapsedMs + 8.0) / Math.Max(50.0, beatMs));
             if (totalBeat >= 0 && totalBeat != _tabPreviewLastMetronomeBeat)
             {
                 _tabPreviewLastMetronomeBeat = totalBeat;
-                var beatsPerBar = Math.Max(1, _tabPreviewBeatsPerBar);
-                _metronome.TriggerSyncedBeat((totalBeat % beatsPerBar) + 1, beatsPerBar, _tabPreviewBpm);
+                var beatsPerBar = beat?.BeatsPerBar ?? Math.Max(1, _tabPreviewBeatsPerBar);
+                _metronome.TriggerSyncedBeat(beat?.Beat ?? (int)(totalBeat % beatsPerBar) + 1, beatsPerBar, _tabPreviewBpm);
             }
         }
 
-        var playhead = TabPainter.EvaluatePlayheadAt(timeline, elapsedMs, ref _tabPreviewLastTimelineIdx);
+        var playhead = TabPainter.EvaluatePlayheadAt(_tabPreviewTimeline, elapsedMs, ref _tabPreviewLastTimelineIdx);
         if (playhead is not null)
+        {
+            if (ScoreScrollViewer is { IsVisible: true } viewport && ScoreSurface.IsVisible)
+            {
+                var top = viewport.TranslatePoint(new Point(0, 0), ScoreSurface).Y;
+                var bottom = viewport.TranslatePoint(new Point(0, viewport.ActualHeight), ScoreSurface).Y;
+                ScoreSurface.PreviewVisibleBand = (top - 400, bottom + 400);
+            }
             ScoreSurface.SetTabSectionPlayhead(section.Id, playhead);
+        }
     }
 
-    private void RefreshActiveTabPreviewVolume()
-    {
-        if (_playingTabSection is null || _tabPreviewRendered is not { } rendered || _tabPreviewClock is null)
-            return;
 
-        var currentMs = _scoreAudio.TryGetPlaybackPositionMs(out var audioMs)
-            ? audioMs
-            : _tabPreviewClock.Elapsed.TotalMilliseconds;
-        if (currentMs >= rendered.TotalDurationMs - 40)
-            return;
-
-        _scoreAudio.PlayPreRenderedWav(rendered.WavBytes, gain: _scoreAudio.Volume, startOffsetMs: Math.Max(0.0, currentMs));
-    }
 
     private void SongField_TextChanged(object sender, TextChangedEventArgs e)
     {

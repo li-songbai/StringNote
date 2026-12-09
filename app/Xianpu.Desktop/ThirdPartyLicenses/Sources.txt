@@ -1,0 +1,7 @@
+Guitar Pro import uses the unmodified packages below.
+
+AlphaTab 1.9.0 (MPL-2.0)
+https://github.com/CoderLine/alphaTab/tree/9f1aa10460df1b326123d28a2222f7b20d081e61
+
+AlphaSkia 3.5.147 (BSD-3-Clause)
+https://github.com/CoderLine/alphaSkia/tree/a944d1c029ee1a59ef7ba69f6aedaee2dd62ce2b

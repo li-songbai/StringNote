@@ -176,12 +176,11 @@ public sealed class EarTrainerEngineTests
     }
 
     [Fact]
-    public void WinMediaFoundationDecoder_DecodesAudioStreamOnWindows()
+    public void AudioRangeDecoder_DecodesAndResamplesWavWindow()
     {
         if (!OperatingSystem.IsWindows())
             return;
 
-        // Synthesize a G major progression WAV and decode via Media Foundation Source Reader
         var gMajEvents = new List<(int Midi, int OffsetMs, int DurationMs)>
         {
             (55, 0, 1000), (59, 0, 1000), (62, 0, 1000),
@@ -190,26 +189,19 @@ public sealed class EarTrainerEngineTests
             (55, 3000, 1200), (59, 3000, 1200), (62, 3000, 1200)
         };
         var wavBytes = GuitarAudioService.SynthesizeMixedNotes(gMajEvents, masterVolume: 0.85);
-        // Save with .wma/.audio-neutral extension or .wav to exercise WinMediaFoundationDecoder directly
-        var tempPath = Path.Combine(Path.GetTempPath(), $"xianpu_mf_test_{Guid.NewGuid():N}.wav");
+        var tempPath = Path.Combine(Path.GetTempPath(), $"xianpu_decode_test_{Guid.NewGuid():N}.wav");
         try
         {
             File.WriteAllBytes(tempPath, wavBytes);
-            var ok = Xianpu.Desktop.Services.WinMediaFoundationDecoder.TryDecodeMonoSamples(
-                tempPath,
-                maxSeconds: 10.0,
+            var ok = Xianpu.Desktop.Services.AudioRangeDecoder.TryReadMono(
+                tempPath, startSeconds: 0.25, durationSeconds: 3.5, maxSampleRate: 11025,
                 out var mono,
                 out var sr,
                 out var err);
 
-            // Windows Server CI runners without "Desktop Experience" lack MF audio source resolvers (0xC00D36B3 / 0xC00D36C4).
-            // Verify TryDecodeMonoSamples returns cleanly in <8s without throwing, and validate decoded PCM when MF codecs are present.
-            if (!ok && err is not null && (err.Contains("0xC00D", StringComparison.OrdinalIgnoreCase) || err.Contains("未检测到", StringComparison.Ordinal)))
-                return;
-
-            Assert.True(ok, err ?? "WinMediaFoundationDecoder failed");
-            Assert.True(sr >= 22050);
-            Assert.True(mono.Length > sr * 2);
+            Assert.True(ok, err);
+            Assert.Equal(11025, sr);
+            Assert.InRange(mono.Length, 38580, 38588);
 
             var keyRes = EarTrainerEngine.EstimateKeyFromSamples(mono, sr);
             Assert.True(keyRes.Success, keyRes.Message);

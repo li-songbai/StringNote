@@ -171,13 +171,14 @@ internal sealed class MetronomeService : IDisposable
         }
     }
 
-    public void TriggerSyncedBeat(int beatInBar, int beatsPerBar, int bpm)
+    public void TriggerSyncedBeat(int beatInBar, int beatsPerBar, int bpm, bool playClick = true)
     {
         if (_disposed || !_running) return;
         _bpm = Math.Clamp(bpm <= 0 ? _bpm : bpm, 30, 240);
         _beatsPerBar = beatsPerBar is 2 or 3 or 4 or 6 ? beatsPerBar : Math.Max(1, beatsPerBar);
         _currentBeat = Math.Clamp(beatInBar, 1, _beatsPerBar);
-        PlaySingleClickSound(_currentBeat == 1);
+        if (playClick)
+            PlaySingleClickSound(_currentBeat == 1);
         BeatTick?.Invoke(_currentBeat, _beatsPerBar);
     }
 

@@ -279,7 +279,8 @@ public enum TabDuration
     Quarter = 4,
     Eighth = 8,
     Sixteenth = 16,
-    ThirtySecond = 32
+    ThirtySecond = 32,
+    SixtyFourth = 64
 }
 
 public enum TabStrumKind
@@ -324,7 +325,7 @@ public enum TabNoteTechnique
 
 public sealed class TabSection
 {
-    public const int MaxColumnsPerBar = 48;
+    public const int MaxColumnsPerBar = 64;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public TabSectionKind Kind { get; set; } = TabSectionKind.Intro;
@@ -350,6 +351,10 @@ public sealed class TabSection
 
 public sealed class TabBar
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Marker { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TimeSignature { get; set; }
     public int ColumnCount { get; set; } = 8;
     public bool RepeatStart { get; set; }
     public bool RepeatEnd { get; set; }
@@ -361,6 +366,8 @@ public sealed class TabBar
 
     public TabBar Clone() => new()
     {
+        Marker = Marker,
+        TimeSignature = TimeSignature,
         ColumnCount = ColumnCount,
         RepeatStart = RepeatStart,
         RepeatEnd = RepeatEnd,
@@ -374,6 +381,7 @@ public sealed class TabBar
             LinkToNext = n.LinkToNext,
             GraceFret = n.GraceFret,
             GraceLink = n.GraceLink,
+            BendCurve = n.BendCurve?.ToArray(),
             Technique = n.Technique
         }).ToList(),
         ChordMarks = ChordMarks.Select(m => new TabChordMark { Column = m.Column, Text = m.Text }).ToList(),
@@ -381,8 +389,12 @@ public sealed class TabBar
     };
 }
 
+public readonly record struct TabBendPoint(double Position, double Semitones);
+
 public sealed class TabNote
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TabBendPoint[]? BendCurve { get; set; }
     public int Column { get; set; }
     public int StringIndex { get; set; } // 0 = 1弦(e) .. 5 = 6弦(E)
     public string Fret { get; set; } = "";

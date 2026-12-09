@@ -22,7 +22,8 @@ public readonly record struct TabPlaybackNote(
     int? SlideTargetMidi = null,
     bool IsLegatoArrival = false,
     bool IsSlideArrival = false,
-    bool IsTiedToNext = false);
+    bool IsTiedToNext = false,
+    TabBendPoint[]? BendCurve = null);
 
 public sealed record TabPlaybackStep(
     int BarIndex,
@@ -36,7 +37,10 @@ public sealed record TabPlaybackStep(
     TabNoteTechnique LeadTechnique = TabNoteTechnique.None,
     bool IsPalmMute = false,
     bool IsLetRing = false,
-    IReadOnlyList<TabPlaybackNote>? DetailedNotes = null);
+    IReadOnlyList<TabPlaybackNote>? DetailedNotes = null)
+{
+    internal List<(int StringIndex, TabBendPoint[] Curve)>? TiedBends { get; init; }
+}
 
 public static class TabPainter
 {
@@ -44,6 +48,7 @@ public static class TabPainter
     public const double TimeSigExtraWidth = 18;
     public const double HeaderHeight = 26;
     public const double ChordRowHeight = 46;
+    internal const double BarHeadingRowHeight = 16;
     public const double StringSpacing = 11.0;
     public const double StaffHeight = StringSpacing * 5; // 55.0
     public const double RhythmRowHeight = 26;
@@ -88,6 +93,7 @@ public static class TabPainter
     private static readonly Brush PlayheadHaloBrush = Freeze(new SolidColorBrush(Color.FromArgb(34, 35, 107, 70)));
     private static readonly Brush PlayheadAccentHaloBrush = Freeze(new SolidColorBrush(Color.FromArgb(42, 217, 102, 31)));
     private static readonly Brush LoopBarFill = Freeze(new SolidColorBrush(Color.FromArgb(20, 37, 99, 235)));
+    private static readonly Pen PracticeSelectionPen = FreezePen(new Pen(AppDialogs.AccentBrush, 1));
     private static readonly Pen LoopBarPen = FreezePen(new Pen(Freeze(new SolidColorBrush(Color.FromArgb(140, 37, 99, 235))), 1.2) { DashStyle = DashStyles.Dash });
     private static readonly Brush AccentOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(217, 102, 31)));
     private static readonly Pen AccentMarkPen = FreezePen(new Pen(AccentOrangeBrush, 1.55));
@@ -389,7 +395,7 @@ public static class TabPainter
 
         const int maxBarsPerRow = 4;
         var n = bars.Count;
-        var hasTimeSig = TryParseTimeSignature(section.TimeSignature, out _, out _);
+        var hasTimeSig = TryParseTimeSignature(GetBarTimeSignature(section, 0), out _, out _);
         var minWidths = new double[n];
         for (var i = 0; i < n; i++)
             minWidths[i] = EstimateBarMinWidth(bars[i], scale: 1.0);
@@ -567,7 +573,7 @@ public static class TabPainter
 
         var rows = ComputeSectionRows(availableWidth, section);
         var rowHeight = ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap;
-        return HeaderHeight + rows.Count * rowHeight + SectionBottomGap;
+        return HeaderHeight + rows.Count * (rowHeight + BarHeadingRowHeight) + SectionBottomGap;
     }
 
     public static void DrawSection(
@@ -579,7 +585,9 @@ public static class TabPainter
         Brush paperBackground,
         double pixelsPerDip,
         TabPlayheadState? playhead = null,
-        List<(int BarIndex, Rect Bounds)>? outBarBounds = null)
+        List<(int BarIndex, Rect Bounds)>? outBarBounds = null,
+        (int First, int Last)? practiceSelection = null,
+        (double Top, double Bottom)? visibleBand = null)
     {
         var bars = section.Bars;
         var rhythmHeight = section.ShowRhythmStems ? RhythmRowHeight : 8.0;
@@ -598,8 +606,9 @@ public static class TabPainter
         dc.DrawText(badgeText, new Point(badgeRect.Left + 8, badgeRect.Top + (badgeRect.Height - badgeText.Height) / 2));
 
         var metaParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(section.TimeSignature))
-            metaParts.Add(section.TimeSignature);
+        var initialMeter = GetBarTimeSignature(section, 0);
+        if (!string.IsNullOrWhiteSpace(initialMeter))
+            metaParts.Add(initialMeter);
         if (bars.Count > 0)
             metaParts.Add($"{bars.Count} 小节");
         var metaText = CreateText(string.Join(" · ", metaParts), 10.5, MetaTypeface, Quiet, pixelsPerDip);
@@ -613,11 +622,21 @@ public static class TabPainter
         }
 
         var rows = ComputeSectionRows(availableWidth, section, left);
-        var hasTimeSig = TryParseTimeSignature(section.TimeSignature, out var tsTop, out var tsBot);
+        var hasTimeSig = TryParseTimeSignature(initialMeter, out var tsTop, out var tsBot);
 
         for (var rowIdx = 0; rowIdx < rows.Count; rowIdx++)
         {
             var row = rows[rowIdx];
+            y += BarHeadingRowHeight;
+            var rowHeight = ChordRowHeight + StaffHeight + rhythmHeight;
+            if (visibleBand is { } band && (y + rowHeight < band.Top || y - BarHeadingRowHeight > band.Bottom))
+            {
+                if (outBarBounds is not null)
+                    foreach (var bar in row.Bars)
+                        outBarBounds.Add((bar.BarIndex, new Rect(bar.BarLeft, y, bar.BarWidth, rowHeight)));
+                y += rowHeight + RowBottomGap;
+                continue;
+            }
             var rowCount = row.Bars.Count;
             var rowPrefixWidth = row.PrefixWidth;
             var staffTop = y + ChordRowHeight;
@@ -651,10 +670,32 @@ public static class TabPainter
                 var colLayout = barSlot.ColumnLayout;
                 var nextBarLayout = i + 1 < rowCount ? row.Bars[i + 1].ColumnLayout : null;
 
+                var heading = string.Join("  ·  ", new[]
+                {
+                    i == 0 ? (barIndex + 1).ToString(CultureInfo.InvariantCulture) : null,
+                    bar.Marker,
+                    HasMeterChange(section, barIndex) ? GetBarTimeSignature(section, barIndex) : null
+                }.Where(text => !string.IsNullOrWhiteSpace(text)));
+                if (heading.Length > 0)
+                {
+                    var label = CreateText(heading, 10.5, MetaTypeface, bar.Marker is null ? Quiet : Green, pixelsPerDip);
+                    label.MaxTextWidth = Math.Max(1, barWidth - 4);
+                    label.MaxLineCount = 1;
+                    label.Trimming = TextTrimming.CharacterEllipsis;
+                    dc.DrawText(label, new Point(barLeft + 2, y - BarHeadingRowHeight));
+                }
+
                 outBarBounds?.Add((barIndex, new Rect(barLeft, y, barWidth, ChordRowHeight + StaffHeight + rhythmHeight)));
 
-                // Optional A-B loop bar highlight
-                if (playhead is not null && playhead.LoopStartBar >= 0 &&
+                if (practiceSelection is { } selection && barIndex >= selection.First && barIndex <= selection.Last)
+                {
+                    var selectionRect = new Rect(barLeft + 1, staffTop - 5, barWidth - 2, StaffHeight + 10);
+                    dc.PushOpacity(0.13);
+                    dc.DrawRoundedRectangle(AppDialogs.AccentBrush, null, selectionRect, 4, 4);
+                    dc.Pop();
+                    dc.DrawRoundedRectangle(null, PracticeSelectionPen, selectionRect, 4, 4);
+                }
+                else if (playhead is not null && playhead.LoopStartBar >= 0 &&
                     barIndex >= playhead.LoopStartBar && barIndex <= Math.Max(playhead.LoopStartBar, playhead.LoopEndBar))
                 {
                     var loopRect = new Rect(barLeft + 1, staffTop - 5, barWidth - 2, StaffHeight + 10);
@@ -739,7 +780,7 @@ public static class TabPainter
                     nextBar: nextBar,
                     prevBarSameRow: prevSameRow,
                     nextBarSameRow: nextSameRow,
-                    timeSignature: section.TimeSignature,
+                    timeSignature: GetBarTimeSignature(section, barIndex),
                     columnLayoutOverride: colLayout,
                     nextBarLayoutOverride: nextBarLayout);
 
@@ -907,7 +948,14 @@ public static class TabPainter
     private static Dictionary<int, TabColumnMeta> BuildMetaMap(TabBar bar) =>
         bar.ColumnMetas.GroupBy(m => m.Column).ToDictionary(g => g.Key, g => g.Last());
 
-    private static double GetQuarterBeatsPerBar(string? timeSignature)
+    internal static string GetBarTimeSignature(TabSection section, int barIndex) =>
+        barIndex >= 0 && barIndex < section.Bars.Count && section.Bars[barIndex].TimeSignature is { } timeSignature
+            ? timeSignature : section.TimeSignature;
+
+    internal static bool HasMeterChange(TabSection section, int barIndex) =>
+        barIndex > 0 && GetBarTimeSignature(section, barIndex) != GetBarTimeSignature(section, barIndex - 1);
+
+    internal static double GetQuarterBeatsPerBar(string? timeSignature)
     {
         if (TryParseTimeSignature(timeSignature, out var topS, out var botS) &&
             int.TryParse(topS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var num) &&
@@ -987,6 +1035,8 @@ public static class TabPainter
                 inferred = TabDuration.Half;
             else if (quarterBeats >= 0.85)
                 inferred = TabDuration.Quarter;
+            else if (quarterBeats <= 0.078 && colCount >= 48)
+                inferred = TabDuration.SixtyFourth;
             else if (quarterBeats <= 0.155 && colCount >= 28)
                 inferred = TabDuration.ThirtySecond;
             else if (quarterBeats <= 0.34 && colCount >= 12)
@@ -1461,7 +1511,7 @@ public static class TabPainter
                 {
                     dc.DrawLine(curStemPen, new Point(cx, halfStemTop), new Point(cx, stemBottom));
                 }
-                else if (dur is TabDuration.Quarter or TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
+                else if (dur is TabDuration.Quarter or TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)
                 {
                     dc.DrawLine(curStemPen, new Point(cx, stemTop), new Point(cx, stemBottom));
                 }
@@ -1472,7 +1522,7 @@ public static class TabPainter
 
             // Beam consecutive Eighth / Sixteenth / ThirtySecond non-rest columns within each beat group (or tuplet group)
             var orderedSub = durations
-                .Where(kv => metaByCol.GetValueOrDefault(kv.Key)?.IsRest != true && kv.Value is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
+                .Where(kv => metaByCol.GetValueOrDefault(kv.Key)?.IsRest != true && kv.Value is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)
                 .OrderBy(kv => kv.Key)
                 .ToList();
 
@@ -1514,10 +1564,12 @@ public static class TabPainter
                 {
                     var cx = layout.GetCenter(run[0].Col);
                     dc.DrawLine(subBeamPen, new Point(cx, stemBottom), new Point(cx + 5.2 * scale, stemBottom - 3.0 * scale));
-                    if (run[0].Dur is TabDuration.Sixteenth or TabDuration.ThirtySecond)
+                    if (run[0].Dur is TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)
                         dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 2.9 * scale), new Point(cx + 5.2 * scale, stemBottom - 5.9 * scale));
-                    if (run[0].Dur == TabDuration.ThirtySecond)
+                    if (run[0].Dur is TabDuration.ThirtySecond or TabDuration.SixtyFourth)
                         dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 5.8 * scale), new Point(cx + 5.2 * scale, stemBottom - 8.8 * scale));
+                    if (run[0].Dur == TabDuration.SixtyFourth)
+                        dc.DrawLine(subBeamPen, new Point(cx, stemBottom - 8.7 * scale), new Point(cx + 5.2 * scale, stemBottom - 11.7 * scale));
                 }
                 else
                 {
@@ -1525,8 +1577,9 @@ public static class TabPainter
                     var xEnd = layout.GetCenter(run[^1].Col);
                     dc.DrawLine(beamPen, new Point(xStart, stemBottom), new Point(xEnd, stemBottom));
 
-                    DrawSubBeamLevel(stemBottom - 3.2 * scale, d => d is TabDuration.Sixteenth or TabDuration.ThirtySecond);
-                    DrawSubBeamLevel(stemBottom - 6.4 * scale, d => d == TabDuration.ThirtySecond);
+                    DrawSubBeamLevel(stemBottom - 3.2 * scale, d => d is TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth);
+                    DrawSubBeamLevel(stemBottom - 6.4 * scale, d => d is TabDuration.ThirtySecond or TabDuration.SixtyFourth);
+                    DrawSubBeamLevel(stemBottom - 9.6 * scale, d => d == TabDuration.SixtyFourth);
                 }
                 run.Clear();
             }
@@ -1540,7 +1593,7 @@ public static class TabPainter
                     : (item.Key / beatCols);
                 // Break beam if beat group changes OR if a rest/quarter note intervened between columns
                 var hasInterveningBreak = durations.Keys.Any(k => k > prevCol && k < item.Key &&
-                    (metaByCol.GetValueOrDefault(k)?.IsRest == true || durations[k] is not (TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)));
+                    (metaByCol.GetValueOrDefault(k)?.IsRest == true || durations[k] is not (TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)));
                 if (run.Count > 0 && (groupKey != prevGroupKey || hasInterveningBreak))
                     FlushRun();
                 run.Add((item.Key, item.Value));
@@ -1778,27 +1831,32 @@ public static class TabPainter
             dc.DrawRectangle(paperBackground, null, new Rect(cx - w / 2 - 1.5 * scale, yString4 - h - 1.4 * scale, w + 3.0 * scale, h + 1.0 * scale));
             dc.DrawRectangle(Ink, null, new Rect(cx - w / 2, yString4 - h - 0.3 * scale, w, h));
         }
-        else if (dur is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond)
+        else if (dur is TabDuration.Eighth or TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)
         {
-            var maskH = (dur == TabDuration.ThirtySecond ? 2.5 : dur == TabDuration.Sixteenth ? 2.1 : 1.7) * stringSpacing;
+            var maskH = (dur == TabDuration.SixtyFourth ? 2.9 : dur == TabDuration.ThirtySecond ? 2.5 : dur == TabDuration.Sixteenth ? 2.1 : 1.7) * stringSpacing;
             dc.DrawRoundedRectangle(paperBackground, null, new Rect(cx - 5.4 * scale, midY - maskH / 2, 10.8 * scale, maskH), 2 * scale, 2 * scale);
 
-            var topY = midY - (dur == TabDuration.ThirtySecond ? 6.4 : 4.8) * scale;
-            var botY = midY + (dur == TabDuration.ThirtySecond ? 7.4 : dur == TabDuration.Sixteenth ? 6.2 : 5.0) * scale;
+            var topY = midY - (dur == TabDuration.SixtyFourth ? 8.0 : dur == TabDuration.ThirtySecond ? 6.4 : 4.8) * scale;
+            var botY = midY + (dur == TabDuration.SixtyFourth ? 9.0 : dur == TabDuration.ThirtySecond ? 7.4 : dur == TabDuration.Sixteenth ? 6.2 : 5.0) * scale;
             var slashPen = FreezePen(new Pen(Ink, 1.35 * scale));
             dc.DrawEllipse(Ink, null, new Point(cx - 2.2 * scale, topY + 1.0 * scale), 1.65 * scale, 1.55 * scale);
             dc.DrawLine(slashPen, new Point(cx - 1.8 * scale, topY + 1.4 * scale), new Point(cx + 2.8 * scale, topY - 0.3 * scale));
             dc.DrawLine(slashPen, new Point(cx + 2.8 * scale, topY - 0.3 * scale), new Point(cx - 1.0 * scale, botY));
 
-            if (dur is TabDuration.Sixteenth or TabDuration.ThirtySecond)
+            if (dur is TabDuration.Sixteenth or TabDuration.ThirtySecond or TabDuration.SixtyFourth)
             {
                 dc.DrawEllipse(Ink, null, new Point(cx - 2.8 * scale, topY + 4.4 * scale), 1.55 * scale, 1.45 * scale);
                 dc.DrawLine(slashPen, new Point(cx - 2.4 * scale, topY + 4.7 * scale), new Point(cx + 1.6 * scale, topY + 3.2 * scale));
             }
-            if (dur == TabDuration.ThirtySecond)
+            if (dur is TabDuration.ThirtySecond or TabDuration.SixtyFourth)
             {
                 dc.DrawEllipse(Ink, null, new Point(cx - 3.4 * scale, topY + 7.8 * scale), 1.45 * scale, 1.35 * scale);
                 dc.DrawLine(slashPen, new Point(cx - 3.0 * scale, topY + 8.1 * scale), new Point(cx + 0.6 * scale, topY + 6.7 * scale));
+            }
+            if (dur == TabDuration.SixtyFourth)
+            {
+                dc.DrawEllipse(Ink, null, new Point(cx - 4.0 * scale, topY + 11.2 * scale), 1.45 * scale, 1.35 * scale);
+                dc.DrawLine(slashPen, new Point(cx - 3.6 * scale, topY + 11.5 * scale), new Point(cx, topY + 10.1 * scale));
             }
         }
         else
@@ -1853,6 +1911,30 @@ public static class TabPainter
             var isPreBend = note.Technique is TabNoteTechnique.PreBend or TabNoteTechnique.PreBendRelease;
             var isRegularBend = note.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
                 TabNoteTechnique.BendRelease or TabNoteTechnique.BendHalfRelease or TabNoteTechnique.BendFullVibrato;
+            if (note.BendCurve is { Length: > 0 } curve)
+            {
+                var center = layout.GetCenter(note.Column);
+                var left = Math.Clamp(center - 1 * scale, barLeft + 2 * scale, barRight - 4 * scale);
+                var right = Math.Min(barRight - 2 * scale, left + Math.Clamp(layout.GetWidth(note.Column) * 0.85, 10 * scale, 25 * scale));
+                var baseline = staffTop - 8 * scale;
+                var peak = Math.Max(1, curve.Max(point => Math.Abs(point.Semitones)));
+                Point At(TabBendPoint point) => new(left + (right - left) * point.Position,
+                    baseline - 10 * scale * point.Semitones / peak);
+                for (var point = 1; point < curve.Length; point++)
+                    dc.DrawLine(linkPen, At(curve[point - 1]), At(curve[point]));
+                if (curve.Length == 1)
+                    dc.DrawLine(linkPen, new Point(left, At(curve[0]).Y), new Point(right, At(curve[0]).Y));
+                var amount = curve.MaxBy(point => Math.Abs(point.Semitones)).Semitones;
+                var label = amount switch { 2 => "Full", 1 => "½", _ => amount.ToString("0.#", CultureInfo.InvariantCulture) + " st" };
+                if (curve[0].Semitones > 0)
+                    label = "pb " + label;
+                var curveLabel = CreateText(label, 7 * scale, TabTitleTypeface, Green, pixelsPerDip);
+                dc.DrawText(curveLabel, new Point(Math.Clamp(left, barLeft, Math.Max(barLeft, barRight - curveLabel.Width)), baseline - 19 * scale));
+                if (note.Technique == TabNoteTechnique.BendFullVibrato && barRight - right > 8 * scale)
+                    DrawVibratoWave(dc, linkPen, right, Math.Min(barRight - 1, right + 12 * scale), At(curve[^1]).Y,
+                        step: 2.8 * scale, amp: 1.6 * scale);
+                continue;
+            }
             if (!isPreBend && !isRegularBend)
                 continue;
 
@@ -2103,14 +2185,13 @@ public static class TabPainter
     /// Builds playable step events from a TabSection (supporting repeat signs, Volta 1./2. endings, rests, chord marks, and fret notes)
     /// for live audio preview inside TabEditorWindow and ScoreSurface.
     /// </summary>
-    public static List<TabPlaybackStep> BuildPlaybackSteps(TabSection section, GuitarTuning tuning, int capo = 0)
+    public static List<TabPlaybackStep> BuildPlaybackSteps(TabSection section, GuitarTuning tuning, int capo = 0,
+        List<int>? barStartSteps = null)
     {
         var steps = new List<TabPlaybackStep>();
         if (section.Bars.Count == 0) return steps;
 
-        // Expand bar sequence honoring basic repeat signs & 1st/2nd Volta endings (capped safely at 64 bars)
-        var barOrder = ExpandBarPlaybackOrder(section.Bars, maxExpandedBars: 64);
-        var quarterBeatsPerBar = GetQuarterBeatsPerBar(section.TimeSignature);
+        var barOrder = ExpandBarPlaybackOrder(section.Bars);
         var isStandardZeroCapo = capo == 0 && string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
 
         // Track tied / legato / slide arrivals per-string across steps & carry active chord mark across barlines
@@ -2146,10 +2227,13 @@ public static class TabPainter
 
         for (var orderPos = 0; orderPos < barOrder.Count; orderPos++)
         {
+            barStartSteps?.Add(steps.Count);
             var barIdx = barOrder[orderPos];
             var bar = section.Bars[barIdx];
+            var timeSignature = GetBarTimeSignature(section, barIdx);
+            var quarterBeatsPerBar = GetQuarterBeatsPerBar(timeSignature);
             var colCount = Math.Max(1, bar.ColumnCount);
-            var durations = ResolveBarDurations(bar, section.TimeSignature);
+            var durations = ResolveBarDurations(bar, timeSignature);
             var metaByCol = BuildMetaMap(bar);
             var chordByCol = bar.ChordMarks.GroupBy(m => m.Column).ToDictionary(g => g.Key, g => g.Last().Text);
 
@@ -2192,6 +2276,7 @@ public static class TabPainter
                         TabDuration.Eighth => 0.5,
                         TabDuration.Sixteenth => 0.25,
                         TabDuration.ThirtySecond => 0.125,
+                        TabDuration.SixtyFourth => 0.0625,
                         _ => 0.5
                     };
                     if (meta.Dotted)
@@ -2284,6 +2369,7 @@ public static class TabPainter
 
                 var midis = new List<int>();
                 var detailedNotes = new List<TabPlaybackNote>();
+                List<(int StringIndex, TabBendPoint[] Curve)>? tiedBends = null;
                 var newlyTied = new HashSet<int>();
                 var newlyLegato = new HashSet<int>();
                 var newlySlide = new HashSet<int>();
@@ -2300,7 +2386,11 @@ public static class TabPainter
                         newlySlide.Add(n.StringIndex);
 
                     if (tiedStrings.Contains(n.StringIndex))
-                        continue; // Sustained via Tie!
+                    {
+                        if (n.BendCurve is { Length: > 0 } curve)
+                            (tiedBends ??= []).Add((n.StringIndex, curve));
+                        continue;
+                    }
 
                     if (TryParseFretNumber(n.Fret) is { } fretNum)
                     {
@@ -2335,7 +2425,8 @@ public static class TabPainter
                             SlideTargetMidi: slideTargetMidi,
                             IsLegatoArrival: legatoArrivalStrings.Contains(n.StringIndex),
                             IsSlideArrival: slideArrivalStrings.Contains(n.StringIndex),
-                            IsTiedToNext: n.LinkToNext == TabLinkKind.Tie));
+                            IsTiedToNext: n.LinkToNext == TabLinkKind.Tie,
+                            BendCurve: n.BendCurve));
                     }
                 }
 
@@ -2396,7 +2487,7 @@ public static class TabPainter
                     LeadTechnique: leadTech,
                     IsPalmMute: meta?.PalmMute == true,
                     IsLetRing: meta?.LetRing == true,
-                    DetailedNotes: detailedNotes));
+                    DetailedNotes: detailedNotes) { TiedBends = tiedBends });
 
                 if (trailingRestCols > 0.12)
                     steps.Add(new TabPlaybackStep(barIdx, col, [], false, false, true, false, trailingRestCols));
@@ -2426,14 +2517,16 @@ public static class TabPainter
         return steps;
     }
 
-    private static List<int> ExpandBarPlaybackOrder(List<TabBar> bars, int maxExpandedBars)
+    private static List<int> ExpandBarPlaybackOrder(List<TabBar> bars)
     {
         var order = new List<int>();
         var repeatStartIdx = 0;
         var currentPass = 1;
         var idx = 0;
 
-        while (idx < bars.Count && order.Count < maxExpandedBars)
+        // A state may only occur once. This stops malformed repeat cycles without truncating long scores.
+        var visited = new HashSet<(int Bar, int RepeatStart, int Pass)>();
+        while (idx < bars.Count && visited.Add((idx, repeatStartIdx, currentPass)))
         {
             var bar = bars[idx];
             if (bar.RepeatStart && currentPass == 1)
@@ -2450,7 +2543,7 @@ public static class TabPainter
 
             if (bar.RepeatEnd)
             {
-                var targetPasses = Math.Max(2, bar.RepeatCount);
+                var targetPasses = Math.Clamp(bar.RepeatCount, 2, 16);
                 if (currentPass < targetPasses)
                 {
                     currentPass++;

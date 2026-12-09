@@ -987,6 +987,13 @@ public partial class MainWindow
 
     private bool LoadFromFilePath(string filePath)
     {
+        if (Services.GuitarProImporter.SupportsPath(filePath))
+        {
+            _ = ImportGuitarProAsync(filePath);
+            // The import flow switches workspaces only after the user confirms the track.
+            return false;
+        }
+
         if (filePath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
             OpenProjectFile(filePath);
@@ -1022,14 +1029,14 @@ public partial class MainWindow
             AppDialogs.ShowInfo(
                 this,
                 "音频文件请在真歌定调台导入",
-                "检测到你拖入的是音频文件，主谱面仅支持导入 .xianpu.json 曲谱、弦笺名片卡/原图图片或 .lrc / .txt 歌词。\n\n如需听真歌定调与 A–B 副歌循环，请切到「扒谱与指板 → 真歌定调台」再拖入或点击导入歌曲。");
+                "检测到你拖入的是音频文件。主谱面支持弦笺曲谱、Guitar Pro、曲谱图片和歌词文件。\n\n如需听真歌定调与 A–B 副歌循环，请切到「扒谱与指板 → 真歌定调台」再拖入或点击导入歌曲。");
             return false;
         }
 
         AppDialogs.ShowError(
             this,
             "不支持的文件格式",
-            $"主谱面仅支持拖入 .xianpu.json 曲谱、弦笺名片卡/原图图片（PNG/JPG）或 .lrc / .txt 纯文本歌词文件（当前文件：{Path.GetFileName(filePath)}）。");
+            $"主谱面支持弦笺曲谱、Guitar Pro、曲谱图片和歌词文件。当前文件：{Path.GetFileName(filePath)}。");
         return false;
     }
 }

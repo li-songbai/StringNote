@@ -2365,6 +2365,17 @@ public sealed class CoreLogicTests
         Assert.Equal(2, (tabMidi[10] << 8) | tabMidi[11]);  // 2 tracks (conductor + TAB)
         Assert.Equal(480, (tabMidi[12] << 8) | tabMidi[13]);
 
+        using var tabMidiStream = new MemoryStream(tabMidi);
+        var parsed = new NAudio.Midi.MidiFile(tabMidiStream, true);
+        var conductor = parsed.Events[0];
+        var name = Assert.Single(conductor.OfType<NAudio.Midi.TextEvent>());
+        Assert.Equal(section.Title, System.Text.Encoding.UTF8.GetString(name.Data));
+        Assert.Equal(600000, Assert.Single(conductor.OfType<NAudio.Midi.TempoEvent>()).MicrosecondsPerQuarterNote);
+        var meter = Assert.Single(conductor.OfType<NAudio.Midi.TimeSignatureEvent>());
+        Assert.Equal(4, meter.Numerator);
+        Assert.Equal(2, meter.Denominator);
+        Assert.Contains(parsed.Events[1].OfType<NAudio.Midi.PitchWheelChangeEvent>(), bend => bend.Pitch == 16383);
+
         // Contains Program Change ch0 = 29 (Overdriven Guitar) and Pitch Bend status 0xE0
         var hasOverdriveProgram = false;
         var hasPitchBend = false;
@@ -2531,7 +2542,7 @@ public sealed class CoreLogicTests
 
         // MeasureSectionHeight matches ComputeSectionRows row count exactly
         var expectedHeight = TabPainter.HeaderHeight
-            + flowRows.Count * (TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
+            + flowRows.Count * (TabPainter.BarHeadingRowHeight + TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
             + TabPainter.SectionBottomGap;
         Assert.Equal(expectedHeight, TabPainter.MeasureSectionHeight(solo9, 1008), precision: 3);
 
@@ -3223,6 +3234,57 @@ public sealed class CoreLogicTests
         // Idempotent & case-insensitive check
         LibraryData.EnsureDefaultCategories(existing);
         Assert.Equal(["弹唱", "指弹", "电吉他solo", "自己玩", "民谣"], existing);
+    }
+
+    [Theory]
+    [InlineData("vocal", "tabs")]
+    [InlineData("fingerstyle", "sections")]
+    [InlineData("electric_tab", "sections")]
+    [InlineData("electric_solo", "sections")]
+    public void AiScoreImporter_PromptsAndCompactJsonPreserveBarDetails(string mode, string sectionKey)
+    {
+        var prompt = mode switch
+        {
+            "vocal" => AiScoreImporter.VocalPrompt,
+            "fingerstyle" => AiScoreImporter.FingerstylePrompt,
+            "electric_tab" => AiScoreImporter.ElectricTabPrompt,
+            _ => AiScoreImporter.ElectricSoloPrompt
+        };
+        Assert.Contains("`bars[].marker`", prompt);
+        Assert.Contains("\"bendCurve\"", prompt);
+        Assert.Contains("\"dur\": \"64\"", prompt);
+
+        var json = $$"""
+        { "mode": "{{mode}}", "title": "样例", "{{sectionKey}}": [{ "time": "4/4", "bars": [
+            { "time": "3/4", "marker": " 间奏 Solo A ", "notes": [
+                [0, 2, "13", "b"],
+                { "col": 4, "str": 2, "fret": "15", "tech": "br", "bendCurve": [
+                    { "position": 0, "semitones": 0 }, { "position": 0.5, "semitones": 2.5 },
+                    { "position": 1, "semitones": 0 }, { "position": 2, "semitones": 3 },
+                    { "semitones": 4 }
+                ] }
+            ] },
+            { "notes": [[63, 1, "5"]], "metas": [{ "col": 63, "dur": "64" }] }
+        ] }] }
+        """;
+
+        var song = AiScoreImporter.Parse(json).Song;
+        var section = Assert.Single(song.TabSections);
+        var first = section.Bars[0];
+        Assert.Equal("间奏 Solo A", first.Marker);
+        Assert.Equal("3/4", TabPainter.GetBarTimeSignature(section, 0));
+        Assert.Equal("4/4", TabPainter.GetBarTimeSignature(section, 1));
+        Assert.Equal(TabNoteTechnique.BendFull, first.Notes[0].Technique);
+        Assert.Null(first.Notes[0].BendCurve);
+        TabBendPoint[] expected = [new(0, 0), new(0.5, 2.5), new(1, 0)];
+        Assert.Equal(expected, first.Notes[1].BendCurve);
+        Assert.Equal(64, section.Bars[1].ColumnCount);
+        Assert.Equal(63, Assert.Single(section.Bars[1].Notes).Column);
+        Assert.Equal(TabDuration.SixtyFourth, Assert.Single(section.Bars[1].ColumnMetas).Duration);
+
+        var native = AiScoreImporter.Parse(LibraryStore.SerializeSongSnapshot(song)).Song;
+        Assert.Equal(first.Marker, native.TabSections[0].Bars[0].Marker);
+        Assert.Equal(expected, native.TabSections[0].Bars[0].Notes[1].BendCurve);
     }
 
     [Fact]
@@ -4206,63 +4268,6 @@ public sealed class CoreLogicTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
-    }
-
-    [Fact]
-    public void PcmTimeStretcher_PreservesPitchAndDoublesDurationAtHalfSpeed()
-    {
-        const int sr = Xianpu.Desktop.Services.PcmTimeStretcher.TargetSampleRate;
-        const int srcLen = sr * 3 / 2; // 1.5s @ 44.1 kHz
-        const double freqHz = 440.0;   // A4
-
-        var srcL = new float[srcLen];
-        var srcR = new float[srcLen];
-        for (var i = 0; i < srcLen; i++)
-        {
-            var s = (float)(0.65 * Math.Sin(2.0 * Math.PI * freqHz * i / sr));
-            srcL[i] = s;
-            srcR[i] = s * 0.85f;
-        }
-
-        // 1. 0.50x doubles duration accurately while preserving A4 (440 Hz) pitch!
-        var (halfL, halfR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.50);
-        Assert.Equal(halfL.Length, halfR.Length);
-        Assert.InRange(halfL.Length, (int)(srcLen * 1.98), (int)(srcLen * 2.02));
-
-        // Measure pitch in the middle of stretched buffer (skip edges)
-        var slice = new float[8192];
-        Array.Copy(halfL, halfL.Length / 2 - 4096, slice, 0, slice.Length);
-        var detectedHalf = Xianpu.Desktop.Services.PitchDetector.Detect(slice, sr);
-        Assert.NotNull(detectedHalf);
-        var centsHalf = 1200.0 * Math.Log2(detectedHalf!.FrequencyHz / freqHz);
-        Assert.InRange(Math.Abs(centsHalf), 0.0, 15.0);
-
-        // Stereo balance preserved
-        var rmsL = Math.Sqrt(halfL.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
-        var rmsR = Math.Sqrt(halfR.Skip(sr / 2).Take(sr).Select(x => (double)x * x).Average());
-        Assert.True(rmsL > 0.35);
-        Assert.InRange(rmsR / rmsL, 0.80, 0.90);
-
-        // 2. 0.75x stretches duration by 4/3 and encodes valid 44.1 kHz Stereo WAV
-        var (slowL, slowR) = Xianpu.Desktop.Services.PcmTimeStretcher.TimeStretchStereo(srcL, srcR, 0.75);
-        var expectedSlow = (int)Math.Round(srcLen / 0.75);
-        Assert.InRange(slowL.Length, expectedSlow - 64, expectedSlow + 64);
-
-        var wav = Xianpu.Desktop.Services.PcmTimeStretcher.EncodeStereo44100Wav(slowL, slowR);
-        Assert.Equal(44 + slowL.Length * 4, wav.Length);
-
-        // 3. 48 kHz -> 44.1 kHz linear resampler preserves duration and pitch
-        var src48 = new float[48000];
-        for (var i = 0; i < src48.Length; i++)
-            src48[i] = (float)(0.6 * Math.Sin(2.0 * Math.PI * 329.63 * i / 48000.0));
-        var (resL, _) = Xianpu.Desktop.Services.PcmTimeStretcher.ResampleStereoTo44100(src48, src48, 48000);
-        Assert.InRange(resL.Length, sr - 16, sr + 16);
-        var sliceRes = new float[8192];
-        Array.Copy(resL, 12000, sliceRes, 0, sliceRes.Length);
-        var detectedRes = Xianpu.Desktop.Services.PitchDetector.Detect(sliceRes, sr);
-        Assert.NotNull(detectedRes);
-        var centsRes = 1200.0 * Math.Log2(detectedRes!.FrequencyHz / 329.63);
-        Assert.InRange(Math.Abs(centsRes), 0.0, 10.0);
     }
 
     [Fact]

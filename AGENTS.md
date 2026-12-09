@@ -45,6 +45,7 @@ StringNote/
 │   ├── ChordTranspose.cs        # 全谱半音升降调与按调名批量移调逻辑
 │   ├── CustomChordDialog.cs     # 按调号新增/编辑自定义左手和弦与指法图弹窗
 │   ├── LrcImporter.cs           # LRC / 纯文本歌词编码识别（UTF-8/GBK/GB18030）、元信息提取与过滤
+│   ├── Services/GuitarProImporter.cs # AlphaTab 解析 Guitar Pro，选择标准调弦六弦轨并映射到可编辑 TAB
 │   ├── PartAnalyzer.cs          # 歌曲段落结构分析（前奏/主歌/副歌/桥段/尾奏等）与重复段识别
 │   ├── PartArrangeDialog.cs     # 段落编排与顺序调整弹窗
 │   ├── InsertPartDialog.cs      # 插入段落（含引用段/六线谱段）弹窗

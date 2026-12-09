@@ -514,6 +514,13 @@ public partial class MainWindow
 
     private void ToggleMetronomeFromTray()
     {
+        if (_practiceMixEngaged)
+        {
+            SetMetronomeToggleCheckedQuietly(!_metronome.IsRunning);
+            MetronomeToggle_Changed(this, new RoutedEventArgs());
+            return;
+        }
+
         if (_metronome.IsRunning)
         {
             _metronomeAutoStartedForTab = false;
@@ -541,6 +548,15 @@ public partial class MainWindow
     private void SetMetronomeBpmFromTray(int bpm)
     {
         var clamped = Math.Clamp(bpm, 30, 240);
+        if (_practiceMixEngaged && _practiceBaseBpm > 0)
+        {
+            var (speed, _) = ComputeCoupledBackingSpeed(_practiceBaseBpm, clamped);
+            ApplyPracticeBackingSpeed(speed, updateDisplayedBpm: true, showStatus: true);
+            if (!_metronome.IsRunning)
+                ToggleMetronomeFromTray();
+            return;
+        }
+
         _trayPreferredBpm = clamped;
         _metronomeAutoStartedForTab = false;
         var beats = _vm.Practice.CurrentBeatsPerBar;
@@ -564,13 +580,12 @@ public partial class MainWindow
                 Math.Clamp(_lastNonZeroAuditionVolume, 0.25, 1.0),
                 Math.Clamp(_lastNonZeroBackingVolume, 0.25, 1.0),
                 Math.Clamp(_lastNonZeroMetronomeVolume, 0.25, 1.0),
-                persist: true,
-                refreshLiveTab: true);
+                persist: true);
             SetStatus("已从系统托盘恢复三轨音频音量。");
         }
         else
         {
-            ApplyAudioVolumes(0.0, 0.0, 0.0, persist: true, refreshLiveTab: true);
+            ApplyAudioVolumes(0.0, 0.0, 0.0, persist: true);
             SetStatus("已从系统托盘一键静音全部音频。");
         }
     }

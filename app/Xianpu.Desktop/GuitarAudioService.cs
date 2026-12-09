@@ -383,6 +383,30 @@ public sealed class GuitarAudioService : IDisposable
         public int FastReleaseMs;
         public bool IsTiedToNext;
         public bool IsLeadSingleNote;
+        public TabBendPoint[]? BendCurve;
+        public int BendDurationMs;
+
+        public void ContinueBend(int offsetMs, int durationMs, TabBendPoint[] curve)
+        {
+            var elapsed = Math.Max(0, offsetMs - OffsetMs);
+            var total = elapsed + durationMs;
+            var previous = BendCurve ?? [new TabBendPoint(0, 0)];
+            var points = new List<TabBendPoint>(previous.Length + curve.Length + 2);
+            foreach (var point in previous)
+            {
+                var time = point.Position * BendDurationMs;
+                if (time < elapsed)
+                    points.Add(new(time / total, point.Semitones));
+            }
+            var boundary = (double)elapsed / total;
+            var pitchAtBoundary = SoundFontGuitarEngine.InterpolateBend(previous, (double)elapsed / Math.Max(1, BendDurationMs));
+            if (curve[0].Position > 0 || pitchAtBoundary != curve[0].Semitones)
+                points.Add(new(boundary, pitchAtBoundary));
+            foreach (var point in curve)
+                points.Add(new((elapsed + point.Position * durationMs) / total, point.Semitones));
+            BendCurve = points.ToArray();
+            BendDurationMs = total;
+        }
     }
 
     /// <summary>
@@ -399,7 +423,7 @@ public sealed class GuitarAudioService : IDisposable
 
         var beatsPerBar = 4;
         var beatDen = 4;
-        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
+        if (TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(section, steps[0].BarIndex), out var topS, out var botS) &&
             int.TryParse(topS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) &&
             int.TryParse(botS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var den) &&
             num > 0 && den > 0)
@@ -408,26 +432,36 @@ public sealed class GuitarAudioService : IDisposable
             beatDen = den;
         }
 
-        var quarterBeatsPerBar = beatsPerBar * (4.0 / beatDen);
-        var clampedBpm = Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
-        var msPerBar = (60000.0 / clampedBpm) * quarterBeatsPerBar;
+        var barLengths = GetTabBarLengthsMs(section, bpm);
 
         var timeline = new List<TabScheduledPlayhead>(steps.Count);
         var cursorMs = 0.0;
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
-            var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
-                ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
-                : Math.Max(1, section.ColumnsPerBar);
-            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 16000.0);
+            var stepMsD = GetTabStepMs(section, step, barLengths);
             var stepStartMs = (int)Math.Round(cursorMs);
-            var stepDurMs = Math.Max(28, (int)Math.Round(stepMsD));
+            var stepDurMs = Math.Max(1, (int)Math.Round(stepMsD));
             timeline.Add(new TabScheduledPlayhead(step.BarIndex, step.Column, stepStartMs, stepDurMs));
             cursorMs += stepMsD;
         }
 
         return (timeline, Math.Max(0, (int)Math.Round(cursorMs)), beatsPerBar, beatDen);
+    }
+
+    private static double[] GetTabBarLengthsMs(TabSection section, double bpm)
+    {
+        var quarterMs = 60000.0 / Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
+        return Enumerable.Range(0, section.Bars.Count + 1)
+            .Select(index => quarterMs * TabPainter.GetQuarterBeatsPerBar(TabPainter.GetBarTimeSignature(section, index)))
+            .ToArray();
+    }
+
+    private static double GetTabStepMs(TabSection section, TabPlaybackStep step, double[] barLengths)
+    {
+        var bar = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count ? step.BarIndex : section.Bars.Count;
+        var columns = Math.Max(1, bar < section.Bars.Count ? section.Bars[bar].ColumnCount : section.ColumnsPerBar);
+        return barLengths[bar] * step.StepColumns / columns;
     }
 
     /// <summary>
@@ -441,22 +475,13 @@ public sealed class GuitarAudioService : IDisposable
         IReadOnlyList<TabPlaybackStep> steps,
         double bpm,
         double masterVolume = 0.78,
-        GuitarToneKind tone = GuitarToneKind.Acoustic)
+        GuitarToneKind tone = GuitarToneKind.Acoustic,
+        System.Threading.CancellationToken cancellation = default)
     {
         if (section is null || steps is null || steps.Count == 0)
             return new TabRenderedPlayback([], [], 0);
 
-        var quarterBeatsPerBar = 4.0;
-        if (TabPainter.TryParseTimeSignature(section.TimeSignature, out var topS, out var botS) &&
-            int.TryParse(topS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) &&
-            int.TryParse(botS, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var den) &&
-            num > 0 && den > 0)
-        {
-            quarterBeatsPerBar = num * (4.0 / den);
-        }
-
-        var clampedBpm = Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
-        var msPerBar = (60000.0 / clampedBpm) * quarterBeatsPerBar;
+        var barLengths = GetTabBarLengthsMs(section, bpm);
         var isElectric = tone is GuitarToneKind.ElectricClean or GuitarToneKind.ElectricOverdrive;
 
         var timeline = new List<TabScheduledPlayhead>(steps.Count);
@@ -467,13 +492,11 @@ public sealed class GuitarAudioService : IDisposable
         var cursorMs = 0.0;
         for (var sIdx = 0; sIdx < steps.Count; sIdx++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var step = steps[sIdx];
-            var barCols = step.BarIndex >= 0 && step.BarIndex < section.Bars.Count
-                ? Math.Max(1, section.Bars[step.BarIndex].ColumnCount)
-                : Math.Max(1, section.ColumnsPerBar);
-            var stepMsD = Math.Clamp(msPerBar * (step.StepColumns / barCols), 28.0, 16000.0);
+            var stepMsD = GetTabStepMs(section, step, barLengths);
             var stepStartMs = (int)Math.Round(cursorMs);
-            var stepDurMs = Math.Max(28, (int)Math.Round(stepMsD));
+            var stepDurMs = Math.Max(1, (int)Math.Round(stepMsD));
 
             timeline.Add(new TabScheduledPlayhead(step.BarIndex, step.Column, stepStartMs, stepDurMs));
 
@@ -534,6 +557,10 @@ public sealed class GuitarAudioService : IDisposable
                     }
                 }
             }
+
+            if (step.TiedBends is { } tiedBends)
+                foreach (var (stringIndex, curve) in tiedBends)
+                    activeOnString[stringIndex]?.ContinueBend(stepStartMs, stepDurMs, curve);
 
             var staggerMs = step.IsStrum ? 14 : (notesToPlay.Count > 1 ? 4 : 0);
             var baseVel = step.IsAccent ? 114 : 100;
@@ -657,6 +684,8 @@ public sealed class GuitarAudioService : IDisposable
                     DurationMs = defaultDurMs,
                     Velocity = vel,
                     Technique = dn.Technique,
+                    BendCurve = dn.BendCurve,
+                    BendDurationMs = stepDurMs,
                     SlideStartSemitones = slideStartSemis,
                     SlideInMs = slideInMs,
                     SlideEndSemitones = slideEndSemis,
@@ -674,7 +703,10 @@ public sealed class GuitarAudioService : IDisposable
 
         var musicalEndMs = Math.Max(120, (int)Math.Round(cursorMs));
         var tailMs = isElectric ? 560 : 420;
-        var totalRenderMs = Math.Clamp(musicalEndMs + tailMs, 240, 300_000);
+        // A full stereo render keeps both sample arrays and the encoded WAV in memory.
+        if (musicalEndMs > SoundFontGuitarEngine.MaxRenderDurationMs)
+            throw new InvalidDataException("此段六线谱超过十分钟的单次试听容量，请在六线谱编辑器中选定小节区间后再试听。");
+        var totalRenderMs = Math.Clamp(musicalEndMs + tailMs, 240, SoundFontGuitarEngine.MaxRenderDurationMs);
 
         if (pending.Count > 0)
         {
@@ -695,10 +727,12 @@ public sealed class GuitarAudioService : IDisposable
                     SlideEndSemitones: p.SlideEndSemitones,
                     SlideOutMs: p.SlideOutMs,
                     VibratoDelayMs: p.VibratoDelayMs,
-                    FastReleaseMs: p.FastReleaseMs));
+                    FastReleaseMs: p.FastReleaseMs,
+                    BendCurve: p.BendCurve,
+                    BendDurationMs: p.BendDurationMs));
             }
 
-            if (sfEvents.Count > 0 && SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalRenderMs, out var sfL, out var sfR))
+            if (sfEvents.Count > 0 && SoundFontGuitarEngine.TryRenderEventsStereo(sfEvents, tone, totalRenderMs, out var sfL, out var sfR, cancellation))
             {
                 foreach (var slapMs in slapOffsetsMs)
                 {
@@ -713,6 +747,7 @@ public sealed class GuitarAudioService : IDisposable
             var mix = new double[totalSamples];
             foreach (var p in pending)
             {
+                cancellation.ThrowIfCancellationRequested();
                 if (p.OffsetMs >= totalRenderMs - 40) continue;
                 var freq = 440.0 * Math.Pow(2.0, (p.Midi - 69) / 12.0);
                 if (freq is < 55.0 or > 2200.0) continue;
@@ -720,12 +755,13 @@ public sealed class GuitarAudioService : IDisposable
                 var lenSamples = Math.Min(totalSamples - startSample, Math.Max(64, MsToSamples(p.DurationMs)));
                 if (lenSamples <= 32) continue;
                 var gain = 0.62 * (p.Velocity / 100.0);
-                if (p.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
+                if (p.BendCurve is { Length: > 0 } || p.Technique is TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or
                     TabNoteTechnique.BendRelease or TabNoteTechnique.BendHalfRelease or
                     TabNoteTechnique.BendFullVibrato or TabNoteTechnique.PreBend or
                     TabNoteTechnique.PreBendRelease or TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato)
                 {
-                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, gain, p.Technique, tone);
+                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, gain, p.Technique, tone,
+                        p.BendCurve, MsToSamples(p.BendDurationMs));
                 }
                 else
                 {
@@ -991,7 +1027,9 @@ public sealed class GuitarAudioService : IDisposable
                         SlideStartSemitones: slideStart,
                         SlideInMs: slideInMs,
                         SlideEndSemitones: slideEnd,
-                        SlideOutMs: slideOutMs));
+                        SlideOutMs: slideOutMs,
+                        BendCurve: dn.BendCurve,
+                        BendDurationMs: clampedMs));
                 }
             }
             else
@@ -1042,10 +1080,12 @@ public sealed class GuitarAudioService : IDisposable
                 if (lenSamples <= 16) continue;
 
                 // Apply expressive pitch bend / vibrato on lead voice (top note or single note)
-                var isLeadVoice = hasLeadPitchMod && i == step.MidiNotes.Count - 1;
-                if (isLeadVoice)
+                TabPlaybackNote? detailed = step.DetailedNotes is { } notes && i < notes.Count ? notes[i] : null;
+                var curve = detailed?.BendCurve;
+                if (curve is { Length: > 0 } || (hasLeadPitchMod && i == step.MidiNotes.Count - 1))
                 {
-                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, baseGain, step.LeadTechnique, tone);
+                    RenderExpressiveLeadVoice(mix, startSample, lenSamples, freq, baseGain,
+                        detailed?.Technique ?? step.LeadTechnique, tone, curve, MsToSamples(clampedMs));
                 }
                 else
                 {
@@ -1650,7 +1690,9 @@ public sealed class GuitarAudioService : IDisposable
         double baseFreq,
         double gain,
         TabNoteTechnique tech,
-        GuitarToneKind tone)
+        GuitarToneKind tone,
+        TabBendPoint[]? bendCurve = null,
+        int bendDurationSamples = 0)
     {
         var phase = 0.0;
         var decayRate = tone switch
@@ -1683,7 +1725,14 @@ public sealed class GuitarAudioService : IDisposable
                 _ => 0.0
             };
 
-            var instFreq = baseFreq * Math.Pow(2.0, semitoneOffset / 12.0);
+            if (bendCurve is { Length: > 0 })
+            {
+                var position = (double)n / Math.Max(1, bendDurationSamples);
+                semitoneOffset = SoundFontGuitarEngine.InterpolateBend(bendCurve, position);
+                if (tech == TabNoteTechnique.BendFullVibrato)
+                    semitoneOffset += Math.Sin(2.0 * Math.PI * 5.6 * t) * 0.30 * SmoothRamp(position, 0.32, 0.50);
+            }
+            var instFreq = baseFreq * Math.Pow(2.0, Math.Clamp(semitoneOffset, -12, 12) / 12.0);
             phase += 2.0 * Math.PI * instFreq / SampleRate;
 
             // Guitar string harmonic spectrum (rich odd/even harmonics with progressive high-harmonic decay)

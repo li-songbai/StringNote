@@ -18,7 +18,7 @@ internal static class TabEditorWindow
 {
     private static readonly string[] StringNames = ["1弦 (e)", "2弦 (B)", "3弦 (G)", "4弦 (D)", "5弦 (A)", "6弦 (E)"];
     private static readonly string[] TimeSignatures = ["4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"];
-    private static readonly int[] ColumnOptions = [4, 6, 8, 12, 16, 24, 32, 48];
+    private static readonly int[] ColumnOptions = [4, 6, 8, 12, 16, 24, 32, 48, 64];
     private static readonly int[] RepeatCountOptions = [2, 3, 4, 6];
 
     public static TabEditorResult Show(
@@ -282,7 +282,7 @@ internal static class TabEditorWindow
             Width = 68,
             Margin = new Thickness(0, 2, 6, 2),
             FontSize = 11.5,
-            ToolTip = "仅修改当前小节的网格列数（支持单小节 16 / 24 六连音 / 32 三十二分 / 48 混排，不影响其他小节）"
+            ToolTip = "仅修改当前小节的网格列数，最高 64 列"
         };
         foreach (var c in ColumnOptions)
             barColsBox.Items.Add(new ComboBoxItem { Content = $"{c}格", Tag = c });
@@ -351,6 +351,9 @@ internal static class TabEditorWindow
         barToolbar.Children.Add(voltaBox);
         barToolbar.Children.Add(barColsBox);
         barToolbar.Children.Add(showRhythmCheck);
+        var barMeterButton = MakeSmallBtn(owner, "小节拍号 ▾");
+        barMeterButton.ToolTip = "为当前小节设置拍号，或沿用段落拍号";
+        barToolbar.Children.Add(barMeterButton);
 
         var templatesMenuBtn = MakeSmallBtn(owner, "模板 ▾");
         templatesMenuBtn.Margin = new Thickness(10, 2, 4, 2);
@@ -476,6 +479,7 @@ internal static class TabEditorWindow
         durationBox.Items.Add(new ComboBoxItem { Content = "八分", Tag = TabDuration.Eighth });
         durationBox.Items.Add(new ComboBoxItem { Content = "十六分", Tag = TabDuration.Sixteenth });
         durationBox.Items.Add(new ComboBoxItem { Content = "三十二分", Tag = TabDuration.ThirtySecond });
+        durationBox.Items.Add(new ComboBoxItem { Content = "六十四分", Tag = TabDuration.SixtyFourth });
         exprWrap.Children.Add(durationBox);
 
         var dottedToggle = new ToggleButton
@@ -688,6 +692,7 @@ internal static class TabEditorWindow
         var playRenderToken = 0;
         var countInRemaining = 0;
         var countInTotal = 4;
+        var countInDenominator = 4;
         var isPlaying = false;
 
         void RefreshLoopButtonVisual()
@@ -765,6 +770,15 @@ internal static class TabEditorWindow
                 try
                 {
                     renderedPlayback = await task;
+                }
+                catch (InvalidDataException ex)
+                {
+                    if (token == playRenderToken)
+                    {
+                        StopTabPreview();
+                        AppDialogs.ShowInfo(window, "无法一次试听整段", ex.Message);
+                    }
+                    return;
                 }
                 catch
                 {
@@ -851,7 +865,7 @@ internal static class TabEditorWindow
                 countInRemaining--;
                 playTabBtn.Content = $"■ 预备拍 {beatNo}/{countInTotal}";
                 tabAudio.PlayCountInClick(isDownbeat: beatNo == 1);
-                playTimer.Interval = TimeSpan.FromMilliseconds(60000.0 / effectiveBpm);
+                playTimer.Interval = TimeSpan.FromMilliseconds(60000.0 / effectiveBpm * 4 / countInDenominator);
                 playTimer.Start();
                 return;
             }
@@ -917,11 +931,11 @@ internal static class TabEditorWindow
             pendingRenderTask = Task.Run(() => GuitarAudioService.SynthesizeTabSectionPlayback(snapshot, stepsCopy, effectiveBpm, vol, renderedTone));
 
             countInTotal = 4;
-            if (TabPainter.TryParseTimeSignature(working.TimeSignature, out var tsTopS, out _) &&
-                int.TryParse(tsTopS, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tsNum) &&
-                tsNum is >= 2 and <= 6)
+            countInDenominator = 4;
+            if (TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(working, playSteps[0].BarIndex), out var tsTopS, out var tsBotS))
             {
-                countInTotal = tsNum;
+                countInTotal = int.Parse(tsTopS, CultureInfo.InvariantCulture);
+                countInDenominator = int.Parse(tsBotS, CultureInfo.InvariantCulture);
             }
             countInRemaining = countInToggle.IsChecked == true ? countInTotal : 0;
 
@@ -1464,6 +1478,36 @@ internal static class TabEditorWindow
         copyBarBtn.Click += (_, _) => { CopyCurrentBar(); canvas.Focus(); };
         pasteBarBtn.Click += (_, _) => { PasteToCurrentBar(); canvas.Focus(); };
         dupBarBtn.Click += (_, _) => { DuplicateCurrentBar(); canvas.Focus(); };
+        barMeterButton.Click += (_, _) =>
+        {
+            var (index, _, _) = canvas.ActiveCell;
+            if (index < 0 || index >= working.Bars.Count)
+                return;
+            var bar = working.Bars[index];
+            var menu = new ContextMenu { PlacementTarget = barMeterButton, Placement = PlacementMode.Bottom };
+            foreach (var signature in new string?[] { null }.Concat(TimeSignatures).Append(bar.TimeSignature).Distinct())
+            {
+                var item = new MenuItem
+                {
+                    Header = signature ?? "沿用段落拍号",
+                    IsCheckable = true,
+                    IsChecked = bar.TimeSignature == signature
+                };
+                item.Click += (_, _) =>
+                {
+                    if (bar.TimeSignature != signature)
+                    {
+                        StopTabPreview();
+                        PushUndo();
+                        bar.TimeSignature = signature;
+                        canvas.InvalidateVisual();
+                    }
+                    canvas.Focus();
+                };
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        };
 
         void UpdateCurrentBarRepeat()
         {
@@ -1867,6 +1911,8 @@ internal static class TabEditorWindow
 
     private static void ApplyCopiedBarToTarget(TabBar source, TabBar target)
     {
+        target.TimeSignature = source.TimeSignature;
+        target.Marker = source.Marker;
         var srcCols = Math.Max(1, source.ColumnCount);
         var tgtCols = Math.Max(1, target.ColumnCount);
         int MapCol(int c) => srcCols == tgtCols
@@ -1887,7 +1933,8 @@ internal static class TabEditorWindow
                 LinkToNext = n.LinkToNext,
                 GraceFret = n.GraceFret,
                 GraceLink = n.GraceLink,
-                Technique = n.Technique
+                Technique = n.Technique,
+                BendCurve = n.BendCurve?.ToArray()
             })
             .GroupBy(n => (n.Column, n.StringIndex))
             .Select(g => g.Last())
@@ -2380,6 +2427,7 @@ internal static class TabEditorWindow
             if (note is null || note.Technique == technique) return;
             BeforeEdit?.Invoke();
             note.Technique = technique;
+            note.BendCurve = null;
             InvalidateVisual();
         }
 
@@ -2464,6 +2512,7 @@ internal static class TabEditorWindow
                     "g" => existing.Technique == TabNoteTechnique.GhostNote ? TabNoteTechnique.None : TabNoteTechnique.GhostNote,
                     _ => existing.Technique == TabNoteTechnique.SlideOut ? TabNoteTechnique.None : TabNoteTechnique.SlideOut
                 };
+                existing.BendCurve = null;
                 InvalidateVisual();
                 SelectionChanged?.Invoke();
                 return;
@@ -2583,7 +2632,7 @@ internal static class TabEditorWindow
 
             var bars = _section.Bars;
             var totalRows = (int)Math.Ceiling(Math.Max(1, bars.Count) / (double)BarsPerRow);
-            var hasTimeSig = TabPainter.TryParseTimeSignature(_section.TimeSignature, out var tsTop, out var tsBot);
+            var hasTimeSig = TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(_section, 0), out var tsTop, out var tsBot);
 
             for (var r = 0; r < totalRows; r++)
             {
@@ -2626,7 +2675,12 @@ internal static class TabEditorWindow
                     var colWidth = curBarWidth / colCount;
 
                     // Bar number
-                    var barTag = CreateText($"小节 {bIdx + 1}", 10, SmallFont, MutedBrush, _pixelsPerDip);
+                    var meter = TabPainter.HasMeterChange(_section, bIdx) ? $" · {TabPainter.GetBarTimeSignature(_section, bIdx)}" : "";
+                    var marker = string.IsNullOrWhiteSpace(bar.Marker) ? "" : $" · {bar.Marker}";
+                    var loopStartsHere = bIdx == _loopStartBar;
+                    var barTag = CreateText($"小节 {bIdx + 1}{meter}{marker}", 10, SmallFont, MutedBrush, _pixelsPerDip);
+                    barTag.MaxTextWidth = Math.Max(1, curBarWidth - (loopStartsHere ? 42 : 4));
+                    barTag.Trimming = TextTrimming.CharacterEllipsis;
                     dc.DrawText(barTag, new Point(barLeft + 2, rowTop - 14));
 
                     // A-B Loop bar highlight
@@ -2637,7 +2691,7 @@ internal static class TabEditorWindow
                         if (bIdx == _loopStartBar)
                         {
                             var loopTag = CreateText("LOOP", 9.5, LabelFont, LoopLabelBrush, _pixelsPerDip);
-                            dc.DrawText(loopTag, new Point(barLeft + 46, rowTop - 14));
+                            dc.DrawText(loopTag, new Point(barLeft + barTag.Width + 10, rowTop - 14));
                         }
                     }
 
@@ -2729,7 +2783,7 @@ internal static class TabEditorWindow
                         nextBar: nextBar,
                         prevBarSameRow: i > 0,
                         nextBarSameRow: i + 1 < countInRow,
-                        timeSignature: _section.TimeSignature,
+                        timeSignature: TabPainter.GetBarTimeSignature(_section, bIdx),
                         nextBarLayoutOverride: nextBarLayout);
 
                     if (!bar.RepeatEnd)
