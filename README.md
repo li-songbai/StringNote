@@ -82,7 +82,7 @@
 前往 [GitHub Releases](https://github.com/li-songbai/StringNote/releases) 下载最新版 `StringNote-Setup-<version>.exe`：
 - 采用每用户（Per-User）安装模式，默认安装到 `%LocalAppData%\Programs\StringNote`，**无需管理员 UAC 弹窗**。
 - 自动创建开始菜单与桌面快捷方式，并关联 `.xianpu.json` 文件双击打开。
-- 支持应用内检查更新，自动下载新版安装包并静默覆盖重启。
+- 支持应用内检查更新，下载完成后按发布源提供的文件大小和 SHA-256 摘要校验，再静默覆盖重启。
 
 > 从 `0.1.0-beta.x` 升级：在应用内「检查更新」即可直接升级到正式版，或下载新版安装包覆盖安装；曲库数据存放在 `%LocalAppData%\Xianpu`（或自定义目录），升级不受影响。
 

@@ -60,7 +60,7 @@ StringNote/
 │   ├── AppDialogs.cs            # 统一卡片式无边框弹窗工厂与设计令牌（极简浅色工作室：纯白 / 锌灰 / 炭黑 / 克制松林绿 #236B46）
 │   ├── AppIcons.cs              # 统一 1.5px 单色矢量 Path 图标库（替代系统卡通 Emoji，自动继承父控件前景色）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务
-│   ├── UpdateService.cs         # GitHub Releases 更新检查、NuGet.Versioning 版本比较与静默覆盖安装
+│   ├── UpdateService.cs         # GitHub Releases 更新检查、NuGet.Versioning 版本比较、安装包校验及静默覆盖安装
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
 ├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests

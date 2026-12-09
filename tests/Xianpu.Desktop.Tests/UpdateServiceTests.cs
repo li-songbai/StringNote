@@ -1,25 +1,34 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
 
 namespace Xianpu.Desktop.Tests;
 
-public sealed class UpdateServiceTests
+public sealed class UpdateServiceTests : IDisposable
 {
+    private const string Installer = "StringNote-Setup.exe";
+    private const string DownloadUrl = "https://example.com/StringNote-Setup.exe";
+    private readonly string _downloadDir = Path.Combine(Path.GetTempPath(), $"stringnote-update-test-{Guid.NewGuid():N}");
+
     [Fact]
     public async Task UpdateCheckSkipsPreviewAndDraftEntriesAndAcceptsARevision()
     {
         var current = Version.Parse(UpdateService.CurrentVersion.Split('-', '+')[0]);
         var revision = Math.Max(0, current.Revision) + 1;
         var stable = $"{current.Major}.{current.Minor}.{Math.Max(0, current.Build)}.{revision}";
-        const string installer = "StringNote-Setup.exe";
-        const string download = "https://example.com/StringNote-Setup.exe";
+        var digest = Sha256([1, 2, 3]);
         using var handler = new ReleaseFeedHandler(JsonSerializer.Serialize(new[]
         {
             new { tag_name = $"v{stable}-beta.10", prerelease = true, draft = false, assets = Array.Empty<object>() },
             new { tag_name = $"v{stable}", prerelease = false, draft = true, assets = Array.Empty<object>() },
-            new { tag_name = $"V{stable}", prerelease = false, draft = false, assets = new object[] { new { name = installer, browser_download_url = download } } }
+            new { tag_name = $"V{stable}", prerelease = false, draft = false, assets = new object[]
+            {
+                new { name = "StringNote-Portable.zip", browser_download_url = "https://example.com/portable.zip", size = 8, digest = Sha256([4]) },
+                new { name = Installer, browser_download_url = DownloadUrl, size = 3, digest }
+            } }
         }));
 
         var result = await UpdateService.CheckForUpdatesAsync(handler);
@@ -27,8 +36,10 @@ public sealed class UpdateServiceTests
         Assert.NotNull(result);
         Assert.True(result.HasUpdate);
         Assert.Equal(stable, result.LatestVersion);
-        Assert.Equal(installer, result.AssetName);
-        Assert.Equal(download, result.DownloadUrl);
+        Assert.Equal(Installer, result.AssetName);
+        Assert.Equal(DownloadUrl, result.DownloadUrl);
+        Assert.Equal(3, result.AssetSizeBytes);
+        Assert.Equal(digest, result.AssetDigest);
     }
 
     [Fact]
@@ -38,9 +49,98 @@ public sealed class UpdateServiceTests
         Assert.Null(await UpdateService.CheckForUpdatesAsync(handler));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DownloadPromotesACompleteFileWithOrWithoutReleaseMetadata(bool hasReleaseMetadata)
+    {
+        byte[] bytes = [1, 3, 5, 7];
+        using var client = new HttpClient(new AssetHandler(bytes));
+        var progress = new List<double>();
+        var result = await UpdateService.DownloadAssetAsync(client, _downloadDir, DownloadUrl, Installer,
+            hasReleaseMetadata ? bytes.Length : null, hasReleaseMetadata ? Sha256(bytes) : null, new InlineProgress(progress.Add));
+
+        Assert.Equal(Path.Combine(_downloadDir, Installer), result);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(result));
+        Assert.Equal(1d, Assert.Single(progress));
+        Assert.Equal(result, Assert.Single(Directory.GetFiles(_downloadDir)));
+    }
+
+    [Fact]
+    public async Task TruncatedDownloadLeavesAnExistingInstallerUntouched()
+    {
+        Directory.CreateDirectory(_downloadDir);
+        var target = Path.Combine(_downloadDir, Installer);
+        byte[] previousInstaller = [8, 1, 3];
+        await File.WriteAllBytesAsync(target, previousInstaller);
+        using var client = new HttpClient(new AssetHandler([1, 2], contentLength: 4));
+        var progress = new List<double>();
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => UpdateService.DownloadAssetAsync(client, _downloadDir,
+            DownloadUrl, Installer, expectedSizeBytes: 4, expectedDigest: null, progress: new InlineProgress(progress.Add)));
+
+        Assert.Equal(previousInstaller, await File.ReadAllBytesAsync(target));
+        Assert.Equal(target, Assert.Single(Directory.GetFiles(_downloadDir)));
+        Assert.DoesNotContain(1d, progress);
+    }
+
+    [Fact]
+    public async Task WrongDigestDoesNotPromoteASameLengthFile()
+    {
+        using var client = new HttpClient(new AssetHandler([1, 2, 3]));
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => UpdateService.DownloadAssetAsync(client, _downloadDir,
+            DownloadUrl, Installer, expectedSizeBytes: 3, expectedDigest: Sha256([1, 2, 4])));
+
+        Assert.Contains("SHA-256", ex.Message);
+        Assert.Empty(Directory.GetFiles(_downloadDir));
+    }
+
+    [Fact]
+    public async Task MalformedDigestIsRejectedBeforeDownloading()
+    {
+        using var client = new HttpClient(new AssetHandler([1, 2, 3]));
+        await Assert.ThrowsAsync<InvalidDataException>(() => UpdateService.DownloadAssetAsync(client, _downloadDir,
+            DownloadUrl, Installer, expectedSizeBytes: 3, expectedDigest: "sha256:abc"));
+        Assert.False(Directory.Exists(_downloadDir));
+    }
+
+    [Fact]
+    public async Task CancelDuringDownloadRemovesThePartialFile()
+    {
+        using var client = new HttpClient(new AssetHandler(new byte[100_000]));
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UpdateService.DownloadAssetAsync(client, _downloadDir,
+            DownloadUrl, Installer, expectedSizeBytes: 100_000, expectedDigest: null,
+            progress: new InlineProgress(_ => cancellation.Cancel()), ct: cancellation.Token));
+        Assert.Empty(Directory.GetFiles(_downloadDir));
+    }
+
+    private static string Sha256(byte[] bytes) => "sha256:" + Convert.ToHexString(SHA256.HashData(bytes));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_downloadDir))
+            Directory.Delete(_downloadDir, recursive: true);
+    }
+
     private sealed class ReleaseFeedHandler(string json) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+    }
+
+    private sealed class AssetHandler(byte[] bytes, long? contentLength = null) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = contentLength ?? bytes.Length;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
     }
 }

@@ -340,9 +340,10 @@ public partial class MainWindow
                         progressBar.Value = p;
                         progressStatus.Text = $"正在下载 {result.AssetName}... {p * 100:0}%";
                     });
-                    var filePath = await UpdateService.DownloadAssetAsync(result.DownloadUrl, result.AssetName, progress, cts.Token);
+                    var filePath = await UpdateService.DownloadAssetAsync(result.DownloadUrl, result.AssetName, progress, cts.Token,
+                        expectedSizeBytes: result.AssetSizeBytes, expectedDigest: result.AssetDigest);
                     if (dialogClosed) return;
-                    progressStatus.Text = "下载完成，正在启动安装程序...";
+                    progressStatus.Text = "下载校验完成，正在打开更新包...";
                     UpdateService.LaunchInstallerAndExit(filePath);
                     dialog.Close();
                 }
