@@ -79,6 +79,117 @@ public partial class MainWindow
         }
     }
 
+    private async Task ExportPracticePackForSongAsync(SongModel song)
+    {
+        if (ReferenceEquals(song, _selectedSong))
+            CommitFields();
+
+        var bound = Services.PracticePackService.TryResolveBoundBacking(_store, song.Id);
+        if (bound is null)
+        {
+            AppDialogs.ShowInfo(this, "当前曲谱尚未绑定伴奏", "请先在「上琴练曲」模式为该曲谱绑定本地伴奏音频，再导出伴奏练琴包。");
+            return;
+        }
+
+        var (track, audioPath, sizeBytes) = bound.Value;
+        if (sizeBytes > Services.PracticePackService.MaxArchiveBytes)
+        {
+            AppDialogs.ShowError(this, "伴奏文件过大", $"伴奏音频大小为 {Services.PracticePackService.FormatSizeLabel(sizeBytes)}，超过 64 MB 分享包上限，建议先转为 MP3 后再绑定导出。");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "弦笺伴奏练琴包 (*.xianpu.zip)|*.xianpu.zip",
+            FileName = SafeFileName(song.Title) + Services.PracticePackService.FileExtension,
+            DefaultExt = ".zip",
+            AddExtension = false,
+            Title = $"导出伴奏练琴包（含曲谱 + 伴奏 · 约 {Services.PracticePackService.FormatSizeLabel(sizeBytes)}）"
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        var targetPath = dialog.FileName.EndsWith(Services.PracticePackService.FileExtension, StringComparison.OrdinalIgnoreCase)
+            ? dialog.FileName
+            : dialog.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                ? dialog.FileName[..^4] + Services.PracticePackService.FileExtension
+                : dialog.FileName + Services.PracticePackService.FileExtension;
+
+        try
+        {
+            var snapshot = LibraryStore.SerializeSongSnapshot(song);
+            var updatedAt = song.UpdatedAt;
+            await AppDialogs.RunWorkAsync(this, "正在打包伴奏练琴包", token =>
+            {
+                var exportSong = LibraryStore.DeserializeSongSnapshot(snapshot)!;
+                exportSong.UpdatedAt = updatedAt;
+                Services.PracticePackService.ExportPack(exportSong, track, audioPath, targetPath, token);
+                return true;
+            });
+
+            var finalSize = new FileInfo(targetPath).Length;
+            var fileName = Path.GetFileName(targetPath);
+            SetStatus($"伴奏练琴包已导出：{fileName}（{Services.PracticePackService.FormatSizeLabel(finalSize)}，含曲谱、伴奏与同步对齐参数）。");
+            ShowToast("伴奏练琴包已导出", $"{fileName}（{Services.PracticePackService.FormatSizeLabel(finalSize)}）可直接发给琴友拖入弦笺开弹。");
+            AppDialogs.ShowInfo(
+                this,
+                "伴奏练琴包导出完成",
+                $"已打包曲谱《{song.Title}》、伴奏「{track.Title}」以及原速（{track.BaseBpm} BPM）与对齐起点（{track.SyncOffsetSec:0.0}s）：\n{targetPath}\n\n发给琴友后，对方直接拖入弦笺窗口即可原样还原曲谱与伴奏联动。",
+                "打开所在文件夹",
+                () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{targetPath}\"") { UseShellExecute = true }));
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("已取消导出伴奏练琴包。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            AppDialogs.ShowError(this, "导出伴奏练琴包失败", ex.Message);
+        }
+    }
+
+    private async Task ImportPracticePackAsync(string zipPath)
+    {
+        try
+        {
+            SetStatus($"正在导入伴奏练琴包「{Path.GetFileName(zipPath)}」…");
+            var result = await AppDialogs.RunWorkAsync(this, "正在导入伴奏练琴包", token =>
+                Services.PracticePackService.ImportPackIntoLibrary(_store, zipPath, token));
+
+            _library.Songs.Insert(0, result.Song);
+            if (!string.IsNullOrWhiteSpace(result.Song.Category) &&
+                !_library.Categories.Any(c => string.Equals(c, result.Song.Category, StringComparison.OrdinalIgnoreCase)))
+            {
+                _library.Categories.Add(result.Song.Category);
+            }
+
+            RefreshCategoryOptions();
+            RefreshLibraryList();
+            SelectSong(result.Song);
+
+            if (result.HasBackingAudio && result.BoundTrack is { } trk)
+            {
+                var dedupNote = result.AudioDeduplicated ? "（已复用本地去重音频）" : "";
+                SetStatus($"已导入《{result.Song.Title}》及绑定伴奏「{trk.Title}」（{trk.BaseBpm} BPM · 对齐 {trk.SyncOffsetSec:0.0}s）{dedupNote}，切到「上琴练曲」即可直接跟弹！");
+                ShowToast("已导入伴奏练琴包", $"《{result.Song.Title}》+ 伴奏已自动绑定（{trk.BaseBpm} BPM · 对齐 {trk.SyncOffsetSec:0.0}s）。");
+            }
+            else
+            {
+                SetStatus($"已从练琴包导入曲谱《{result.Song.Title}》（包内未包含伴奏音频）。");
+                ShowToast("已导入曲谱", $"已导入《{result.Song.Title}》。");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("已取消导入伴奏练琴包。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            SetStatus("伴奏练琴包导入失败。");
+            AppDialogs.ShowError(this, "导入伴奏练琴包失败", ex.Message);
+        }
+    }
+
     private void CopyShareToken_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedSong is null) return;

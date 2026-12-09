@@ -953,11 +953,12 @@ public partial class MainWindow
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "弦谱文件 / 曲谱图片 (*.xianpu.json;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.xianpu.json;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp|所有文件 (*.*)|*.*",
-            Title = "导入弦谱文件、曲谱名片卡或弦笺原图"
+            Filter = "弦谱 / 伴奏练琴包 / 曲谱图片 (*.xianpu.json;*.xianpu.zip;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.xianpu.json;*.xianpu.zip;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.webp|弦笺伴奏练琴包 (*.xianpu.zip)|*.xianpu.zip|可编辑弦谱 (*.xianpu.json;*.json)|*.xianpu.json;*.json|所有文件 (*.*)|*.*",
+            Title = "导入弦谱文件、伴奏练琴包或曲谱名片卡"
         };
         if (dialog.ShowDialog(this) != true) return;
-        if (SupportedScoreImageExtensions.Contains(Path.GetExtension(dialog.FileName)))
+        if (Services.PracticePackService.SupportsPath(dialog.FileName) ||
+            SupportedScoreImageExtensions.Contains(Path.GetExtension(dialog.FileName)))
             LoadFromFilePath(dialog.FileName);
         else
             OpenProjectFile(dialog.FileName);
@@ -995,6 +996,12 @@ public partial class MainWindow
 
     private bool LoadFromFilePath(string filePath)
     {
+        if (Services.PracticePackService.SupportsPath(filePath))
+        {
+            _ = ImportPracticePackAsync(filePath);
+            return false;
+        }
+
         if (Services.GuitarProImporter.SupportsPath(filePath))
         {
             _ = ImportGuitarProAsync(filePath);
