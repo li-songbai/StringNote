@@ -5,7 +5,8 @@ internal readonly record struct TabBeat(long Index, int Beat, int BeatsPerBar, d
 /// <summary>Reads metronome beats from the same expanded bar boundaries as the TAB playhead.</summary>
 internal sealed class TabBeatClock
 {
-    private readonly record struct Bar(double StartMs, double EndMs, int Beats, long FirstBeat);
+    private readonly record struct Bar(double StartMs, int Beats, int PickupBeatOffset, long FirstBeat,
+        double FirstBeatMs, double BeatLengthMs);
     private readonly Bar[] _bars;
 
     public TabBeatClock(TabSection section, IReadOnlyList<PracticeBarVisit> visits)
@@ -15,10 +16,15 @@ internal sealed class TabBeatClock
         for (var i = 0; i < visits.Count; i++)
         {
             var visit = visits[i];
-            TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(section, visit.BarIndex), out var top, out _);
+            TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(section, visit.BarIndex), out var top, out var bottom);
             var beats = int.Parse(top, System.Globalization.CultureInfo.InvariantCulture);
-            _bars[i] = new(visit.StartMs, visit.EndMs, beats, firstBeat);
-            firstBeat += beats;
+            var denominator = int.Parse(bottom, System.Globalization.CultureInfo.InvariantCulture);
+            var actualBeats = TabPainter.GetQuarterBeatsPerBar(section, visit.BarIndex) * denominator / 4;
+            var count = (int)Math.Ceiling(actualBeats);
+            var beatLength = (visit.EndMs - visit.StartMs) / actualBeats;
+            var firstBeatMs = visit.EndMs - (count - 1) * beatLength;
+            _bars[i] = new(visit.StartMs, beats, beats - count, firstBeat, firstBeatMs, beatLength);
+            firstBeat += count;
         }
     }
 
@@ -37,9 +43,12 @@ internal sealed class TabBeatClock
         }
 
         var bar = _bars[lo];
-        var length = (bar.EndMs - bar.StartMs) / bar.Beats;
-        var beatIndex = Math.Max(0L, (long)Math.Floor((positionMs - bar.StartMs) / length + 1e-9));
-        return new(bar.FirstBeat + beatIndex, (int)(beatIndex % bar.Beats) + 1, bar.Beats,
-            bar.StartMs + beatIndex * length, bar.StartMs + (beatIndex + 1) * length);
+        if (positionMs < bar.FirstBeatMs)
+            return new(bar.FirstBeat, bar.PickupBeatOffset + 1, bar.Beats, bar.StartMs, bar.FirstBeatMs);
+        var afterFirst = (long)Math.Floor((positionMs - bar.FirstBeatMs) / bar.BeatLengthMs + 1e-9);
+        var beatIndex = afterFirst + 1;
+        var start = bar.FirstBeatMs + afterFirst * bar.BeatLengthMs;
+        return new(bar.FirstBeat + beatIndex, (int)((bar.PickupBeatOffset + beatIndex) % bar.Beats) + 1,
+            bar.Beats, start, start + bar.BeatLengthMs);
     }
 }

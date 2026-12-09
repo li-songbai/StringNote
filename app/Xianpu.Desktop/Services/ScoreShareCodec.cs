@@ -34,6 +34,7 @@ public static class ScoreShareCodec
     private const byte Version2 = 0x02;
     private const byte VersionWithExtendedTab = 0x03;
     private const byte VersionWithTabExpression = 0x04;
+    private const byte VersionWithTabTimingAndTuning = 0x05;
     private const byte FlagGb18030 = 0x80;
 
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -401,7 +402,9 @@ public static class ScoreShareCodec
         ArgumentNullException.ThrowIfNull(song);
         var clean = CreateCleanSongSnapshot(song);
 
-        var utf8Raw = SerializeBinaryV2(clean, Encoding.UTF8);
+        var hasTabTimingAndTuning = clean.TabSections.Any(section =>
+            TabPainter.IsValidOpenStringMidi(section.OpenStringMidi) || section.Bars.Any(bar => bar.PickupTicks is > 0));
+        var utf8Raw = SerializeBinaryV2(clean, Encoding.UTF8, hasTabTimingAndTuning);
         var utf8Compressed = BrotliCompress(utf8Raw);
 
         var bestCompressed = utf8Compressed;
@@ -411,7 +414,7 @@ public static class ScoreShareCodec
         var gb = Gb18030Encoding.Value;
         if (gb is not null && HasNonAsciiText(clean))
         {
-            var gbRaw = SerializeBinaryV2(clean, gb);
+            var gbRaw = SerializeBinaryV2(clean, gb, hasTabTimingAndTuning);
             var gbCompressed = BrotliCompress(gbRaw);
             if (gbCompressed.Length < bestCompressed.Length)
             {
@@ -423,7 +426,8 @@ public static class ScoreShareCodec
         var envelope = new byte[3 + bestCompressed.Length + 4];
         envelope[0] = Magic0;
         envelope[1] = Magic1;
-        var version = clean.TabSections.Any(section => (section.Bars ?? []).Any(HasTabExpression))
+        var version = hasTabTimingAndTuning ? VersionWithTabTimingAndTuning
+            : clean.TabSections.Any(section => (section.Bars ?? []).Any(HasTabExpression))
             ? VersionWithTabExpression : clean.TabSections.Any(section => section.ColumnsPerBar > 48 ||
             (section.Bars ?? []).Any(bar => bar.TimeSignature is not null || bar.ColumnCount > 48 ||
                 (bar.ColumnMetas ?? []).Any(meta => meta.Duration == TabDuration.SixtyFourth)))
@@ -454,7 +458,7 @@ public static class ScoreShareCodec
         }
 
         var version = (byte)(envelope[2] & 0x7F);
-        if (version is not (Version2 or VersionWithExtendedTab or VersionWithTabExpression))
+        if (version is not (Version2 or VersionWithExtendedTab or VersionWithTabExpression or VersionWithTabTimingAndTuning))
         {
             error = $"不支持的弦笺口令版本（v{version}），请升级到最新版弦笺。";
             return false;
@@ -483,7 +487,7 @@ public static class ScoreShareCodec
 
         try
         {
-            var parsed = DeserializeBinaryV2(rawBytes, textEncoding, version == VersionWithTabExpression);
+            var parsed = DeserializeBinaryV2(rawBytes, textEncoding, version);
             FinalizeDecodedSong(parsed);
             song = parsed;
             return true;
@@ -505,7 +509,7 @@ public static class ScoreShareCodec
         return expected == actual;
     }
 
-    private static byte[] SerializeBinaryV2(SongModel song, Encoding textEnc)
+    private static byte[] SerializeBinaryV2(SongModel song, Encoding textEnc, bool hasTabTimingAndTuning)
     {
         using var ms = new MemoryStream(1024);
         using var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
@@ -716,6 +720,23 @@ public static class ScoreShareCodec
             }
         }
 
+        // Append timing separately so bar deduplication retains its existing format.
+        if (hasTabTimingAndTuning)
+        {
+            foreach (var section in song.TabSections)
+            {
+                var tuning = TabPainter.IsValidOpenStringMidi(section.OpenStringMidi) ? section.OpenStringMidi : null;
+                var hasPickup = section.Bars.Any(bar => bar.PickupTicks is > 0);
+                w.Write((byte)((tuning is null ? 0 : 1) | (hasPickup ? 2 : 0)));
+                if (tuning is not null)
+                    foreach (var note in tuning)
+                        w.Write((byte)note);
+                if (hasPickup)
+                    foreach (var bar in section.Bars)
+                        WriteVarUInt(w, (uint)Math.Max(0, bar.PickupTicks ?? 0));
+            }
+        }
+
         w.Flush();
         return ms.ToArray();
     }
@@ -901,7 +922,7 @@ public static class ScoreShareCodec
         return ms.ToArray();
     }
 
-    private static SongModel DeserializeBinaryV2(byte[] rawBytes, Encoding textEnc, bool supportsTabExpression)
+    private static SongModel DeserializeBinaryV2(byte[] rawBytes, Encoding textEnc, byte version)
     {
         using var ms = new MemoryStream(rawBytes, writable: false);
         using var r = new BinaryReader(ms, Encoding.UTF8, leaveOpen: true);
@@ -1247,7 +1268,7 @@ public static class ScoreShareCodec
                     bar.ColumnMetas = metas;
                 }
 
-                if (supportsTabExpression && (secFlags & 0x80) != 0)
+                if (version >= VersionWithTabExpression && (secFlags & 0x80) != 0)
                 {
                     var marker = ReadStr(r, textEnc);
                     bar.Marker = marker.Length > 0 ? marker : null;
@@ -1281,6 +1302,26 @@ public static class ScoreShareCodec
                 ShowRhythmStems = showStems,
                 Bars = bars
             });
+        }
+
+        if (version >= VersionWithTabTimingAndTuning)
+        {
+            foreach (var section in song.TabSections)
+            {
+                var flags = r.ReadByte();
+                if (flags > 3)
+                    throw new InvalidDataException("TAB timing and tuning flags are invalid.");
+                if ((flags & 1) != 0)
+                    section.OpenStringMidi = Enumerable.Range(0, 6).Select(_ => (int)r.ReadByte()).ToArray();
+                if ((flags & 2) != 0)
+                {
+                    foreach (var bar in section.Bars)
+                    {
+                        var ticks = ReadVarUInt(r);
+                        bar.PickupTicks = ticks is > 0 and <= int.MaxValue ? (int)ticks : null;
+                    }
+                }
+            }
         }
 
         return song;

@@ -611,6 +611,8 @@ public static class TabPainter
             metaParts.Add(initialMeter);
         if (bars.Count > 0)
             metaParts.Add($"{bars.Count} 小节");
+        if (section.OpenStringMidi is { } tuning)
+            metaParts.Add(string.Join(" ", tuning.Select(note => MusicTheoryCatalog.NoteName(note % 12))));
         var metaText = CreateText(string.Join(" · ", metaParts), 10.5, MetaTypeface, Quiet, pixelsPerDip);
         dc.DrawText(metaText, new Point(badgeRect.Right + 8, badgeRect.Top + (badgeRect.Height - metaText.Height) / 2));
 
@@ -673,6 +675,7 @@ public static class TabPainter
                 var heading = string.Join("  ·  ", new[]
                 {
                     i == 0 ? (barIndex + 1).ToString(CultureInfo.InvariantCulture) : null,
+                    bar.PickupTicks.HasValue ? "弱起" : null,
                     bar.Marker,
                     HasMeterChange(section, barIndex) ? GetBarTimeSignature(section, barIndex) : null
                 }.Where(text => !string.IsNullOrWhiteSpace(text)));
@@ -967,6 +970,30 @@ public static class TabPainter
         return 4.0;
     }
 
+    internal static double GetQuarterBeatsPerBar(TabBar bar, string? timeSignature)
+    {
+        var nominal = GetQuarterBeatsPerBar(timeSignature);
+        return bar.PickupTicks is int ticks && ticks > 0 && ticks < nominal * TabBar.TicksPerQuarter
+            ? (double)ticks / TabBar.TicksPerQuarter : nominal;
+    }
+
+    internal static double GetQuarterBeatsPerBar(TabSection section, int barIndex) =>
+        barIndex >= 0 && barIndex < section.Bars.Count
+            ? GetQuarterBeatsPerBar(section.Bars[barIndex], GetBarTimeSignature(section, barIndex))
+            : GetQuarterBeatsPerBar(section.TimeSignature);
+
+    internal static bool IsValidOpenStringMidi(int[]? notes) =>
+        notes is { Length: 6 } && notes.All(note => note is >= 1 and <= 127);
+
+    internal static GuitarTuning GetSectionTuning(TabSection section, GuitarTuning? fallback = null)
+    {
+        if (section.OpenStringMidi is not { } notes || !IsValidOpenStringMidi(notes))
+            return fallback ?? MusicTheoryCatalog.Tunings[0];
+        return MusicTheoryCatalog.Tunings.FirstOrDefault(tuning => tuning.OpenMidi.SequenceEqual(notes))
+            ?? new GuitarTuning("imported", string.Join(" ", notes.Select(note => MusicTheoryCatalog.NoteName(note % 12))),
+                "自定义", notes);
+    }
+
     public static void DrawTimeSignature(
         DrawingContext dc,
         string topNum,
@@ -1014,7 +1041,7 @@ public static class TabPainter
         }
 
         if (activeCols.Count == 0) return result;
-        var quarterBeatsPerBar = GetQuarterBeatsPerBar(timeSignature);
+        var quarterBeatsPerBar = GetQuarterBeatsPerBar(bar, timeSignature);
         var ordered = activeCols.ToList();
         for (var i = 0; i < ordered.Count; i++)
         {
@@ -2191,6 +2218,7 @@ public static class TabPainter
         var steps = new List<TabPlaybackStep>();
         if (section.Bars.Count == 0) return steps;
 
+        tuning = GetSectionTuning(section, tuning);
         var barOrder = ExpandBarPlaybackOrder(section.Bars);
         var isStandardZeroCapo = capo == 0 && string.Equals(tuning.Id, "standard", StringComparison.OrdinalIgnoreCase);
 
@@ -2231,7 +2259,7 @@ public static class TabPainter
             var barIdx = barOrder[orderPos];
             var bar = section.Bars[barIdx];
             var timeSignature = GetBarTimeSignature(section, barIdx);
-            var quarterBeatsPerBar = GetQuarterBeatsPerBar(timeSignature);
+            var quarterBeatsPerBar = GetQuarterBeatsPerBar(bar, timeSignature);
             var colCount = Math.Max(1, bar.ColumnCount);
             var durations = ResolveBarDurations(bar, timeSignature);
             var metaByCol = BuildMetaMap(bar);
@@ -2253,7 +2281,7 @@ public static class TabPainter
             }
 
             var activeCols = durations.Keys.OrderBy(k => k).ToList();
-            var colsPerQuarterBeat = colCount / Math.Max(0.25, quarterBeatsPerBar);
+            var colsPerQuarterBeat = colCount / quarterBeatsPerBar;
 
             // Precompute explicit musical quarter-beat durations per active event
             var explicitQuarterBeats = new double?[activeCols.Count];
@@ -2300,7 +2328,8 @@ public static class TabPainter
                 && sumExplicitQb >= quarterBeatsPerBar * 0.85
                 && sumExplicitQb <= quarterBeatsPerBar * 1.15;
             var explicitScale = useExplicitTimeline
-                ? (Math.Abs(sumExplicitQb - quarterBeatsPerBar) <= 0.03 ? 1.0 : quarterBeatsPerBar / sumExplicitQb)
+                && (bar.PickupTicks.HasValue || Math.Abs(sumExplicitQb - quarterBeatsPerBar) > 0.03)
+                ? quarterBeatsPerBar / sumExplicitQb
                 : 1.0;
 
             // Emit leading rest when bar begins with empty pickup columns (e.g., anacrusis or off-beat entry)

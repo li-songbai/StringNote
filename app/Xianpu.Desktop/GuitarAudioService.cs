@@ -439,7 +439,7 @@ public sealed class GuitarAudioService : IDisposable
     {
         var quarterMs = 60000.0 / Math.Clamp(bpm > 0 ? bpm : 92.0, 24.0, 240.0);
         return Enumerable.Range(0, section.Bars.Count + 1)
-            .Select(index => quarterMs * TabPainter.GetQuarterBeatsPerBar(TabPainter.GetBarTimeSignature(section, index)))
+            .Select(index => quarterMs * TabPainter.GetQuarterBeatsPerBar(section, index))
             .ToArray();
     }
 

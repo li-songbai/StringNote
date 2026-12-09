@@ -30,34 +30,43 @@ public partial class MainWindow
         try
         {
             SetStatus($"正在读取 Guitar Pro 曲谱「{Path.GetFileName(path)}」…");
-            var score = await Task.Run(() => GuitarProImporter.Load(path));
-            var tracks = GuitarProImporter.GetGuitarTracks(score);
+            var (score, tracks) = await Task.Run(() =>
+            {
+                var loaded = GuitarProImporter.Load(path);
+                return (loaded, GuitarProImporter.GetGuitarTracks(loaded));
+            });
             if (tracks.Count == 0)
             {
                 AppDialogs.ShowInfo(this, "没有可导入的吉他轨",
-                    "当前支持有音符的标准调弦六弦吉他轨。曲谱里的贝斯、鼓和其他乐器不会进入弦笺。");
+                    "请选择包含 TAB 音符的六弦吉他轨，支持原谱的空弦调弦。");
                 SetStatus("这份曲谱没有可导入的吉他轨。");
                 return;
             }
 
-            var track = PickGuitarProTrack(score.Title, tracks);
-            if (track is null)
+            while (PickGuitarProTrack(score.Title, tracks) is { } track)
             {
-                SetStatus("已取消 Guitar Pro 导入。");
+                GuitarProImport imported;
+                try
+                {
+                    imported = await Task.Run(() => GuitarProImporter.ConvertTrack(score, track,
+                        Path.GetFileNameWithoutExtension(path)));
+                }
+                catch (InvalidDataException ex) when (tracks.Count > 1)
+                {
+                    AppDialogs.ShowError(this, "此吉他轨无法导入", $"{ex.Message} 可以尝试选择另一条吉他轨。");
+                    continue;
+                }
+
+                if (imported.Warnings.Count > 0 && !AppDialogs.Confirm(this, "部分记谱需要简化",
+                    string.Join(Environment.NewLine, imported.Warnings), "继续导入"))
+                    break;
+
+                ImportDecodedSharedSong(imported.Song, "Guitar Pro");
+                SetStatus($"已导入《{imported.Song.Title}》的「{track.Name}」轨 · {track.Staff.Bars.Count} 小节。");
                 return;
             }
 
-            var imported = await Task.Run(() => GuitarProImporter.ConvertTrack(score, track,
-                Path.GetFileNameWithoutExtension(path)));
-            if (imported.Warnings.Count > 0 && !AppDialogs.Confirm(this, "部分记谱需要简化",
-                string.Join(Environment.NewLine, imported.Warnings), "继续导入"))
-            {
-                SetStatus("已取消 Guitar Pro 导入。");
-                return;
-            }
-
-            ImportDecodedSharedSong(imported.Song, "Guitar Pro");
-            SetStatus($"已导入《{imported.Song.Title}》的「{track.Name}」轨 · {track.Staff.Bars.Count} 小节。");
+            SetStatus("已取消 Guitar Pro 导入。");
         }
         catch (Exception ex)
         {

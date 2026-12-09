@@ -190,4 +190,48 @@ public sealed class GuitarProImporterTests
         Assert.True(ScoreShareCodec.TryDecodeSongPayloadV2(envelope, out var decoded, out var error), error);
         Assert.Equal("2/4", decoded!.TabSections[0].Bars[1].TimeSignature);
     }
+
+    [Fact]
+    public void PickupAndDropDKeepTheirTimingAndPitchesAcrossPlaybackAndSharing()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 80 \\tuning E4 B3 G3 D3 A2 D2 . \\ac :8 0.6 1.6 2.6 | :4 0.6 2.6 3.6 1.1", null);
+        score.Tracks[0].PlaybackInfo.Program = 29;
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var song = GuitarProImporter.ConvertTrack(score, track, "弱起测试").Song;
+        var section = Assert.Single(song.TabSections);
+        Assert.Equal("4/4", section.TimeSignature);
+        Assert.Equal(1440, section.Bars[0].PickupTicks);
+        Assert.Equal(new[] { 38, 45, 50, 55, 59, 64 }, section.OpenStringMidi);
+        Assert.Equal(new[] { "0", "1", "2" }, section.Bars[0].Notes.Select(note => note.Fret));
+
+        var startIndices = new List<int>();
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], barStartSteps: startIndices);
+        var (timeline, total, _, _) = GuitarAudioService.BuildTabPlayheadTimeline(section, steps, 80);
+        var visits = PracticeBarLoop.BuildVisits(startIndices, timeline, total);
+        Assert.Equal(new[] { 0, 1125 }, visits.Select(visit => visit.StartMs));
+        Assert.Equal(4125, total);
+        var clock = new TabBeatClock(section, visits);
+        Assert.Equal((3, 0.0, 375.0), (clock.At(0).Beat, clock.At(0).StartMs, clock.At(0).EndMs));
+        Assert.Equal(4, clock.At(375).Beat);
+        Assert.Equal(1, clock.At(1125).Beat);
+        var loop = PracticeBarLoop.Find(visits, 0, 0, 0, 0, 10);
+        Assert.Equal((0, 1.125), (loop!.Value.StartSeconds, loop.Value.EndSeconds));
+
+        using var stream = new MemoryStream(MidiExporter.ExportTabSection(section, 80));
+        var midi = new NAudio.Midi.MidiFile(stream, true);
+        var noteOns = midi.Events[1].OfType<NAudio.Midi.NoteOnEvent>().Where(note => note.Velocity > 0);
+        Assert.Equal(new[] { (0L, 38), (240L, 39), (480L, 40), (720L, 38) },
+            noteOns.Take(4).Select(note => (note.AbsoluteTime, note.NoteNumber)));
+
+        var json = System.Text.Json.JsonSerializer.Serialize(section.Clone());
+        var restored = System.Text.Json.JsonSerializer.Deserialize<TabSection>(json)!;
+        Assert.Equal(section.OpenStringMidi, restored.OpenStringMidi);
+        Assert.Equal(section.Bars[0].PickupTicks, restored.Bars[0].PickupTicks);
+        var envelope = ScoreShareCodec.EncodeSongPayloadV2(song);
+        Assert.True(ScoreShareCodec.TryDecodeSongPayloadV2(envelope, out var decoded, out var error), error);
+        var shared = Assert.Single(decoded!.TabSections);
+        Assert.Equal(section.OpenStringMidi, shared.OpenStringMidi);
+        Assert.Equal(section.Bars[0].PickupTicks, shared.Bars[0].PickupTicks);
+        Assert.Null(shared.Bars[1].PickupTicks);
+    }
 }

@@ -214,7 +214,7 @@ public static class MidiExporter
 
     private static double[] GetTicksPerBar(TabSection section) =>
         Enumerable.Range(0, section.Bars.Count + 1)
-            .Select(index => TicksPerQuarterNote * TabPainter.GetQuarterBeatsPerBar(TabPainter.GetBarTimeSignature(section, index)))
+            .Select(index => TicksPerQuarterNote * TabPainter.GetQuarterBeatsPerBar(section, index))
             .ToArray();
 
     private static long GetStepTicks(TabSection section, TabPlaybackStep step, double[] barTicks)

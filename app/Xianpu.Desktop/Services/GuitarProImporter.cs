@@ -10,7 +10,8 @@ namespace Xianpu.Desktop.Services;
 
 internal sealed record GuitarProTrack(int Number, string Name, Staff Staff)
 {
-    public override string ToString() => $"{Number} · {Name}（{Staff.Bars.Count} 小节）";
+    public override string ToString() =>
+        $"{Number} · {Name}（{string.Join(" ", Staff.Tuning.Reverse().Select(note => MusicTheoryCatalog.NoteName((int)note % 12)))} · {Staff.Bars.Count} 小节）";
 }
 
 internal sealed record GuitarProImport(SongModel Song, IReadOnlyList<string> Warnings);
@@ -19,7 +20,6 @@ internal static class GuitarProImporter
 {
     private const int MaxFileBytes = 16 * 1024 * 1024;
     private const int MaxBars = 2048;
-    private static readonly double[] StandardTuning = [64, 59, 55, 50, 45, 40];
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
         { ".gp3", ".gp4", ".gp5", ".gpx", ".gp" };
 
@@ -88,7 +88,8 @@ internal static class GuitarProImporter
         score.Tracks
             .Where(track => track.PlaybackInfo.Program is >= 24 and <= 31)
             .SelectMany(track => track.Staves
-                .Where(staff => !staff.IsPercussion && staff.Tuning.SequenceEqual(StandardTuning) &&
+                .Where(staff => !staff.IsPercussion && staff.Tuning.Count == 6 &&
+                    staff.Tuning.All(note => note is >= 1 and <= 127 && note == Math.Truncate(note)) &&
                     staff.Bars.Any(bar => bar.Voices.Any(HasNotes)))
                 .Select(staff => new GuitarProTrack((int)track.Index + 1,
                     string.IsNullOrWhiteSpace(track.Name) ? "吉他" : track.Name, staff)))
@@ -102,8 +103,6 @@ internal static class GuitarProImporter
         if (staff.Bars.Count != score.MasterBars.Count || staff.Bars.Count == 0)
             throw new InvalidDataException("该轨道的小节数与原谱不一致。");
         var meter = score.MasterBars[0];
-        if (score.MasterBars.Any(bar => bar.IsAnacrusis))
-            throw new InvalidDataException("这份谱含有不完整的起拍小节，当前无法完整映射到弦笺。");
         if (score.MasterBars.Any(bar => !TabPainter.TryParseTimeSignature(FormatMeter(bar), out _, out _)))
             throw new InvalidDataException("这份谱含有弦笺当前无法表示的拍号。");
         if (staff.Capo is < 0 or > 12)
@@ -118,16 +117,25 @@ internal static class GuitarProImporter
         if (bpm is < 24 or > 240)
             warnings.Add("原速超出回放支持的 24–240 BPM，回放速度将被限制在该范围内。");
 
+        var openStrings = staff.Tuning.Reverse().Select(note => (int)note).ToArray();
         var section = new TabSection
         {
             Title = track.Name,
-            TimeSignature = FormatMeter(meter)
+            TimeSignature = FormatMeter(meter),
+            OpenStringMidi = openStrings.SequenceEqual(MusicTheoryCatalog.Tunings[0].OpenMidi) ? null : openStrings
         };
         for (var index = 0; index < staff.Bars.Count; index++)
         {
             var sourceMeter = score.MasterBars[index];
-            var barTicks = 3840 * sourceMeter.TimeSignatureNumerator / sourceMeter.TimeSignatureDenominator;
+            var nominalTicks = sourceMeter.CalculateDuration(false);
+            var actualTicks = sourceMeter.CalculateDuration(true);
+            if (sourceMeter.IsAnacrusis && (actualTicks <= 0 || actualTicks > nominalTicks))
+                throw new InvalidDataException($"第 {index + 1} 小节的弱起时长无效。");
+            var pickupTicks = sourceMeter.IsAnacrusis && actualTicks < nominalTicks
+                ? (int?)Math.Max(1, Math.Round(actualTicks)) : null;
+            var barTicks = pickupTicks ?? nominalTicks;
             var bar = ConvertBar(staff.Bars[index], sourceMeter, barTicks, index + 1, warnings);
+            bar.PickupTicks = pickupTicks;
             var signature = FormatMeter(sourceMeter);
             if (signature != section.TimeSignature)
                 bar.TimeSignature = signature;

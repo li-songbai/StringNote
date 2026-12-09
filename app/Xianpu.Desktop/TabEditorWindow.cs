@@ -1025,6 +1025,7 @@ internal static class TabEditorWindow
         void RestoreWorkingFromSnapshot(TabSection snapshot)
         {
             working.TimeSignature = snapshot.TimeSignature;
+            working.OpenStringMidi = snapshot.OpenStringMidi?.ToArray();
             working.ColumnsPerBar = snapshot.ColumnsPerBar;
             working.ShowRhythmStems = snapshot.ShowRhythmStems;
             working.Bars.Clear();
@@ -1191,7 +1192,7 @@ internal static class TabEditorWindow
             var oldStr = note.StringIndex + 1;
             var oldFret = note.Fret;
             var preShiftSnap = working.Clone();
-            if (!TabPainter.TryShiftNoteSameMidiString(bar, note, deltaString, MusicTheoryCatalog.Tunings[0]))
+            if (!TabPainter.TryShiftNoteSameMidiString(bar, note, deltaString, TabPainter.GetSectionTuning(working)))
             {
                 helpText.Text = deltaString < 0
                     ? "无法再移向更高弦：品位超出 0–24 品范围或该弦同拍已有音符。"
@@ -1213,7 +1214,7 @@ internal static class TabEditorWindow
             SyncCellHeader();
             if (int.TryParse(note.Fret, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nf))
             {
-                var midi = MusicTheoryCatalog.Tunings[0].OpenMidi[5 - note.StringIndex] + Math.Clamp(capoFret, 0, 12) + nf;
+                var midi = TabPainter.GetSectionTuning(working).OpenMidi[5 - note.StringIndex] + Math.Clamp(capoFret, 0, 12) + nf;
                 tabAudio.PlayTabStep(new TabPlaybackStep(bIdx, cIdx, [midi], false, false, false, false, 1.0, note.Technique), 420, activeTone);
             }
             helpText.Text = $"已同音移把位：{oldStr}弦{oldFret}品 → {note.StringIndex + 1}弦{note.Fret}品（音高不变，Alt+↑/↓ 切换）。";
@@ -1710,6 +1711,7 @@ internal static class TabEditorWindow
                 var imported = LibraryStore.LoadTabSection(dialog.FileName);
                 PushUndo();
                 working.TimeSignature = imported.TimeSignature;
+                working.OpenStringMidi = imported.OpenStringMidi?.ToArray();
                 working.ColumnsPerBar = imported.ColumnsPerBar;
                 working.ShowRhythmStems = imported.ShowRhythmStems;
                 working.Bars.Clear();
@@ -1912,6 +1914,7 @@ internal static class TabEditorWindow
     private static void ApplyCopiedBarToTarget(TabBar source, TabBar target)
     {
         target.TimeSignature = source.TimeSignature;
+        target.PickupTicks = source.PickupTicks;
         target.Marker = source.Marker;
         var srcCols = Math.Max(1, source.ColumnCount);
         var tgtCols = Math.Max(1, target.ColumnCount);
@@ -2633,6 +2636,9 @@ internal static class TabEditorWindow
             var bars = _section.Bars;
             var totalRows = (int)Math.Ceiling(Math.Max(1, bars.Count) / (double)BarsPerRow);
             var hasTimeSig = TabPainter.TryParseTimeSignature(TabPainter.GetBarTimeSignature(_section, 0), out var tsTop, out var tsBot);
+            var stringLabels = _section.OpenStringMidi is { } tuning
+                ? tuning.Reverse().Select(note => MusicTheoryCatalog.NoteName(note % 12)).ToArray()
+                : ShortTunings;
 
             for (var r = 0; r < totalRows; r++)
             {
@@ -2650,7 +2656,7 @@ internal static class TabEditorWindow
                 for (var s = 0; s < 6; s++)
                 {
                     var sy = staffTop + s * StringSpacing;
-                    var label = CreateText(ShortTunings[s], 11.5, LabelFont, MutedBrush, _pixelsPerDip);
+                    var label = CreateText(stringLabels[s], 11.5, LabelFont, MutedBrush, _pixelsPerDip);
                     dc.DrawText(label, new Point(10, sy - label.Height / 2));
                     dc.DrawLine(LinePen, new Point(24, sy), new Point(rowEndX, sy));
                 }
@@ -2678,7 +2684,8 @@ internal static class TabEditorWindow
                     var meter = TabPainter.HasMeterChange(_section, bIdx) ? $" · {TabPainter.GetBarTimeSignature(_section, bIdx)}" : "";
                     var marker = string.IsNullOrWhiteSpace(bar.Marker) ? "" : $" · {bar.Marker}";
                     var loopStartsHere = bIdx == _loopStartBar;
-                    var barTag = CreateText($"小节 {bIdx + 1}{meter}{marker}", 10, SmallFont, MutedBrush, _pixelsPerDip);
+                    var pickup = bar.PickupTicks.HasValue ? " · 弱起" : "";
+                    var barTag = CreateText($"小节 {bIdx + 1}{meter}{pickup}{marker}", 10, SmallFont, MutedBrush, _pixelsPerDip);
                     barTag.MaxTextWidth = Math.Max(1, curBarWidth - (loopStartsHere ? 42 : 4));
                     barTag.Trimming = TextTrimming.CharacterEllipsis;
                     dc.DrawText(barTag, new Point(barLeft + 2, rowTop - 14));

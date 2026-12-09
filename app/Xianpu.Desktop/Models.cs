@@ -332,6 +332,8 @@ public sealed class TabSection
     public string Title { get; set; } = "前奏";
     public int InsertAfterLineIndex { get; set; } = -1; // -1 = 前奏(歌词前), >= 0 = 插在对应歌词行后
     public string TimeSignature { get; set; } = "4/4";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? OpenStringMidi { get; set; } // 6th string to 1st
     public int ColumnsPerBar { get; set; } = 8;
     public bool ShowRhythmStems { get; set; } = true;
     public List<TabBar> Bars { get; set; } = [];
@@ -343,6 +345,7 @@ public sealed class TabSection
         Title = Title,
         InsertAfterLineIndex = InsertAfterLineIndex,
         TimeSignature = TimeSignature,
+        OpenStringMidi = OpenStringMidi?.ToArray(),
         ColumnsPerBar = ColumnsPerBar,
         ShowRhythmStems = ShowRhythmStems,
         Bars = Bars.Select(b => b.Clone()).ToList()
@@ -351,10 +354,14 @@ public sealed class TabSection
 
 public sealed class TabBar
 {
+    internal const int TicksPerQuarter = 960;
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Marker { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TimeSignature { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PickupTicks { get; set; }
     public int ColumnCount { get; set; } = 8;
     public bool RepeatStart { get; set; }
     public bool RepeatEnd { get; set; }
@@ -368,6 +375,7 @@ public sealed class TabBar
     {
         Marker = Marker,
         TimeSignature = TimeSignature,
+        PickupTicks = PickupTicks,
         ColumnCount = ColumnCount,
         RepeatStart = RepeatStart,
         RepeatEnd = RepeatEnd,
