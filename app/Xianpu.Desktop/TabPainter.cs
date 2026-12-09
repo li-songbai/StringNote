@@ -48,11 +48,11 @@ public static class TabPainter
     public const double TimeSigExtraWidth = 18;
     public const double HeaderHeight = 26;
     public const double ChordRowHeight = 46;
-    internal const double BarHeadingRowHeight = 16;
+    internal const double BarHeadingRowHeight = 13;
     public const double StringSpacing = 11.0;
     public const double StaffHeight = StringSpacing * 5; // 55.0
     public const double RhythmRowHeight = 26;
-    public const double RowBottomGap = 18;
+    public const double RowBottomGap = 12;
     public const double SectionBottomGap = 12;
 
     private static readonly Typeface TabTitleTypeface = new(new FontFamily("Microsoft YaHei"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -297,6 +297,7 @@ public static class TabPainter
                 sameStringCols.Add((n.StringIndex, c));
         }
 
+        var consecutiveEmpty = 0;
         for (var c = 0; c < colCount; c++)
         {
             var colNotes = notesByCol[c];
@@ -305,11 +306,32 @@ public static class TabPainter
 
             if (colNotes.Count == 0)
             {
-                var half = (isRest ? 7.0 : 4.6) * scale;
-                leftNeeds[c] = half;
-                rightNeeds[c] = half;
+                if (isRest)
+                {
+                    consecutiveEmpty = 0;
+                    var restHalf = 6.2 * scale;
+                    leftNeeds[c] = restHalf;
+                    rightNeeds[c] = restHalf;
+                }
+                else
+                {
+                    // Guitar-Pro-style nonlinear sustain spacing: avoid blowing up dense 16/32/64-grid bars
+                    // with linear empty columns while keeping long notes visually readable.
+                    consecutiveEmpty++;
+                    var emptyHalf = colCount <= 8
+                        ? 4.2
+                        : consecutiveEmpty switch
+                        {
+                            1 => 3.2,
+                            2 => 2.1,
+                            _ => 1.35
+                        };
+                    leftNeeds[c] = emptyHalf * scale;
+                    rightNeeds[c] = emptyHalf * scale;
+                }
                 continue;
             }
+            consecutiveEmpty = 0;
 
             var maxDispLen = 1;
             var maxGraceLen = 0;
@@ -342,33 +364,33 @@ public static class TabPainter
                     hasAdjLinkToNext = true;
             }
 
-            var baseHalf = maxDispLen >= 3 ? 10.5 : (maxDispLen == 2 ? 9.0 : 6.5);
+            var baseHalf = maxDispLen >= 3 ? 9.5 : (maxDispLen == 2 ? 7.8 : 5.6);
             var left = baseHalf;
             var right = baseHalf;
 
             if (maxGraceLen > 0)
-                left += maxGraceLen >= 2 ? 18.0 : 14.0;
+                left += maxGraceLen >= 2 ? 15.0 : 12.0;
             else if (hasSlideIn)
-                left += 11.5;
+                left += 9.5;
 
             if (meta is not null && meta.Strum != TabStrumKind.None)
-                left += 6.5;
+                left += 5.5;
 
             if (hasSlideOut)
-                right += 11.5;
+                right += 9.5;
             if (hasWideBend)
-                right += 11.0;
+                right += 9.5;
             else if (hasBend)
-                right += 8.0;
+                right += 7.0;
             if (hasAdjLinkToNext)
-                right += 6.0;
+                right += 5.0;
 
             leftNeeds[c] = left * scale;
             rightNeeds[c] = right * scale;
         }
 
-        padLeft = (bar.RepeatStart ? 13.0 : 6.0) * scale;
-        padRight = (bar.RepeatEnd ? 13.0 : 6.0) * scale;
+        padLeft = (bar.RepeatStart ? 12.0 : 5.5) * scale;
+        padRight = (bar.RepeatEnd ? 12.0 : 5.5) * scale;
     }
 
     public static double EstimateBarMinWidth(TabBar bar, double scale = 1.0)
@@ -379,7 +401,7 @@ public static class TabPainter
         for (var c = 0; c < colCount; c++)
             raw += leftNeeds[c] + rightNeeds[c];
 
-        var floorWidth = (colCount <= 4 ? 110.0 : colCount <= 8 ? 155.0 : 180.0) * scale;
+        var floorWidth = (colCount <= 4 ? 96.0 : colCount <= 8 ? 132.0 : 156.0) * scale;
         var chordCount = bar.ChordMarks.Count(m => !string.IsNullOrWhiteSpace(m.Text));
         if (chordCount >= 2)
             floorWidth = Math.Max(floorWidth, chordCount * 48.0 * scale);
@@ -564,6 +586,37 @@ public static class TabPainter
         colWidth = Math.Max(6.0 * scale, (totalW - padLeft - padRight) / colCount);
     }
 
+    internal static double ComputeRowTopHeight(TabSection section, TabRowLayout row)
+    {
+        var hasChords = false;
+        var hasTopMarks = false;
+
+        foreach (var barLayout in row.Bars)
+        {
+            if (barLayout.BarIndex < 0 || barLayout.BarIndex >= section.Bars.Count)
+                continue;
+            var bar = section.Bars[barLayout.BarIndex];
+            if (bar.ChordMarks.Any(m => !string.IsNullOrWhiteSpace(m.Text)))
+            {
+                hasChords = true;
+                break;
+            }
+            if (bar.AlternateEnding > 0 ||
+                bar.ColumnMetas.Any(m => m.PalmMute || m.LetRing || m.Strum != TabStrumKind.None) ||
+                bar.Notes.Any(n => n.Technique is TabNoteTechnique.Vibrato or TabNoteTechnique.WideVibrato
+                    or TabNoteTechnique.BendFull or TabNoteTechnique.BendHalf or TabNoteTechnique.BendRelease
+                    or TabNoteTechnique.BendHalfRelease or TabNoteTechnique.BendFullVibrato
+                    or TabNoteTechnique.PreBend or TabNoteTechnique.PreBendRelease
+                    or TabNoteTechnique.Tap))
+            {
+                hasTopMarks = true;
+            }
+        }
+
+        if (hasChords) return ChordRowHeight;
+        return hasTopMarks ? 28.0 : 16.0;
+    }
+
     public static double MeasureSectionHeight(TabSection section, double availableWidth)
     {
         var rhythmHeight = section.ShowRhythmStems ? RhythmRowHeight : 8.0;
@@ -572,8 +625,13 @@ public static class TabPainter
             return HeaderHeight + ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap + SectionBottomGap;
 
         var rows = ComputeSectionRows(availableWidth, section);
-        var rowHeight = ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap;
-        return HeaderHeight + rows.Count * (rowHeight + BarHeadingRowHeight) + SectionBottomGap;
+        var total = HeaderHeight + SectionBottomGap;
+        foreach (var row in rows)
+        {
+            var topHeight = ComputeRowTopHeight(section, row);
+            total += BarHeadingRowHeight + topHeight + StaffHeight + rhythmHeight + RowBottomGap;
+        }
+        return total;
     }
 
     public static void DrawSection(
@@ -630,7 +688,8 @@ public static class TabPainter
         {
             var row = rows[rowIdx];
             y += BarHeadingRowHeight;
-            var rowHeight = ChordRowHeight + StaffHeight + rhythmHeight;
+            var rowTopHeight = ComputeRowTopHeight(section, row);
+            var rowHeight = rowTopHeight + StaffHeight + rhythmHeight;
             if (visibleBand is { } band && (y + rowHeight < band.Top || y - BarHeadingRowHeight > band.Bottom))
             {
                 if (outBarBounds is not null)
@@ -641,7 +700,7 @@ public static class TabPainter
             }
             var rowCount = row.Bars.Count;
             var rowPrefixWidth = row.PrefixWidth;
-            var staffTop = y + ChordRowHeight;
+            var staffTop = y + rowTopHeight;
             var staffBottom = staffTop + StaffHeight;
             var rowEndX = left + rowPrefixWidth + row.ContentWidth;
 
@@ -688,7 +747,7 @@ public static class TabPainter
                     dc.DrawText(label, new Point(barLeft + 2, y - BarHeadingRowHeight));
                 }
 
-                outBarBounds?.Add((barIndex, new Rect(barLeft, y, barWidth, ChordRowHeight + StaffHeight + rhythmHeight)));
+                outBarBounds?.Add((barIndex, new Rect(barLeft, y, barWidth, rowTopHeight + StaffHeight + rhythmHeight)));
 
                 if (practiceSelection is { } selection && barIndex >= selection.First && barIndex <= selection.Last)
                 {
@@ -826,7 +885,7 @@ public static class TabPainter
                 }
             }
 
-            y += ChordRowHeight + StaffHeight + rhythmHeight + RowBottomGap;
+            y += rowTopHeight + StaffHeight + rhythmHeight + RowBottomGap;
         }
     }
 

@@ -2548,15 +2548,19 @@ public sealed class CoreLogicTests
         var bar3Layout = flowRows[0].Bars[2].ColumnLayout;
         Assert.True(bar3Layout.GetCenter(5) - bar3Layout.GetCenter(4) >= 26.0);
 
-        // MeasureSectionHeight matches ComputeSectionRows row count exactly
+        // MeasureSectionHeight matches ComputeSectionRows + per-row dynamic top height exactly
         var expectedHeight = TabPainter.HeaderHeight
-            + flowRows.Count * (TabPainter.BarHeadingRowHeight + TabPainter.ChordRowHeight + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
+            + flowRows.Sum(r => TabPainter.BarHeadingRowHeight + TabPainter.ComputeRowTopHeight(solo9, r) + TabPainter.StaffHeight + TabPainter.RhythmRowHeight + TabPainter.RowBottomGap)
             + TabPainter.SectionBottomGap;
         Assert.Equal(expectedHeight, TabPainter.MeasureSectionHeight(solo9, 1008), precision: 3);
 
-        // Narrower SingleColumn width (~800px): sparse Row 1 keeps 3 bars, denser rows drop to 2 bars without creating a 1-bar orphan
-        var narrowRows = TabPainter.ComputeSectionRows(800, solo9);
-        Assert.Equal([3, 2, 2, 2], narrowRows.Select(r => r.Bars.Count).ToArray());
+        // SingleColumn width (~800px): compact nonlinear sustain spacing fits all 9 bars cleanly into 3+3+3!
+        var singleColRows = TabPainter.ComputeSectionRows(800, solo9);
+        Assert.Equal([3, 3, 3], singleColRows.Select(r => r.Bars.Count).ToArray());
+
+        // Narrower width (~640px): denser rows drop to 2 bars without creating a 1-bar orphan
+        var narrowRows = TabPainter.ComputeSectionRows(640, solo9);
+        Assert.DoesNotContain(1, narrowRows.Select(r => r.Bars.Count));
 
         // Narrow TwoColumn width (~460px): rows never overflow availableWidth
         var colRows = TabPainter.ComputeSectionRows(460, solo9);
