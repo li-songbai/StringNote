@@ -207,7 +207,7 @@ public partial class MainWindow
         partItem.Click += PartArrange_Click;
         menu.Items.Add(partItem);
 
-        var compactLyricsItem = new MenuItem { Header = "清理歌词冗余空格（紧凑排版）" };
+        var compactLyricsItem = new MenuItem { Header = "一键紧凑排版（去空格 + 智能合句）" };
         compactLyricsItem.Click += CompactSongLyrics_Click;
         menu.Items.Add(compactLyricsItem);
 

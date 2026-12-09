@@ -566,7 +566,7 @@ public partial class MainWindow
         lyricsItem.Click += EditAllLyrics_Click;
         menu.Items.Add(lyricsItem);
 
-        var compactItem = CreateSongContextMenuItem("清理歌词冗余空格（紧凑排版）", Wpf.Ui.Controls.SymbolRegular.Sparkle24);
+        var compactItem = CreateSongContextMenuItem("一键紧凑排版（去空格 + 智能合句）", Wpf.Ui.Controls.SymbolRegular.Sparkle24);
         compactItem.Click += CompactSongLyrics_Click;
         menu.Items.Add(compactItem);
 

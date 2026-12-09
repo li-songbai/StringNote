@@ -883,10 +883,11 @@ public partial class MainWindow
         if (_selectedSong is null) return;
         CommitFields();
 
-        var compactedCount = LyricLineEditHelper.CompactSpacedCjkLyrics(_selectedSong);
-        if (compactedCount == 0)
+        var compactedSpaces = LyricLineEditHelper.CompactSpacedCjkLyrics(_selectedSong);
+        var mergedPhrases = ScoreSurface.CompactExistingVocalSong(_selectedSong);
+        if (compactedSpaces == 0 && mergedPhrases == 0)
         {
-            SetStatus($"《{_selectedSong.Title}》的歌词已足够紧凑，未发现逐字冗余空格。");
+            SetStatus($"《{_selectedSong.Title}》的排版已足够紧凑，未发现可合并短句或冗余空格。");
             return;
         }
 
@@ -897,7 +898,12 @@ public partial class MainWindow
         RecordUndoSnapshotIfChanged();
         SaveLibraryQuietly();
         RefreshLibraryList();
-        SetStatus($"已紧凑清理 {compactedCount} 句歌词中的冗余空格，和弦字位已同步对齐（可按 Ctrl+Z 撤销）。");
+
+        var summaryParts = new List<string>(2);
+        if (compactedSpaces > 0) summaryParts.Add($"清理 {compactedSpaces} 句冗余空格");
+        if (mergedPhrases > 0) summaryParts.Add($"智能合并 {mergedPhrases} 处短句");
+        SetStatus($"已一键紧凑排版：{string.Join("、", summaryParts)}，和弦字位已同步对齐（可按 Ctrl+Z 撤销）。");
+        ShowToast("已完成一键紧凑排版", $"{string.Join("、", summaryParts)}（可按 Ctrl+Z 撤销）。");
     }
 
     private void PartArrange_Click(object sender, RoutedEventArgs e) => OpenPartArrangeDialog();
