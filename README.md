@@ -4,7 +4,7 @@
 
 🌐 **项目主页**：[https://li-songbai.github.io/StringNote/](https://li-songbai.github.io/StringNote/)  
 📖 **图文使用说明书**：[在线阅读（Markdown）](docs/USER_GUIDE.md) · [离线 PDF 版下载（含全套高清截图）](docs/USER_GUIDE.pdf)  
-📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.6.7）
+📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.6.8）
 
 ---
 
