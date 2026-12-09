@@ -1,11 +1,12 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.InteropServices;
 using NAudio;
 using NAudio.Wave;
 
 namespace Xianpu.Desktop.Services;
 
-/// <summary>Plays generated PCM through one lazily opened NAudio output per player.</summary>
+/// <summary>Plays generated PCM through WaveOut and falls back to WASAPI if the default output fails to open.</summary>
 internal sealed class WinWaveOutPlayer : IDisposable
 {
     private const int SampleRate = 44100;
@@ -15,12 +16,26 @@ internal sealed class WinWaveOutPlayer : IDisposable
     private const int StopTimeoutMs = 250;
 
     private readonly object _lock = new();
+    private readonly Func<IWavePlayer> _createPrimary;
+    private readonly Func<IWavePlayer> _createFallback;
     private PcmPlaybackSource _source = new();
-    private WaveOut? _output;
+    private IWavePlayer? _output;
     private Task<StoppedEventArgs>? _playbackEnded;
     private long? _startOutputBytes;
     private double _startOffsetMs;
     private bool _disposed;
+
+    public WinWaveOutPlayer() : this(
+        static () => new WaveOut { BufferMilliseconds = 20, NumberOfBuffers = 3 },
+        static () => new WasapiPlayerBuilder().WithSharedMode().WithEventSync().WithLatency(40).Build())
+    {
+    }
+
+    internal WinWaveOutPlayer(Func<IWavePlayer> createPrimary, Func<IWavePlayer> createFallback)
+    {
+        _createPrimary = createPrimary;
+        _createFallback = createFallback;
+    }
 
     public bool TryPlayWav(byte[] wav, bool loop = false, double gain = 1.0, double startOffsetMs = 0.0)
     {
@@ -61,44 +76,62 @@ internal sealed class WinWaveOutPlayer : IDisposable
                 return true;
 
             StopPlayback();
-            for (var attempt = 0; attempt < 2; attempt++)
-            {
-                try
-                {
-                    if (_output is null)
-                    {
-                        _output = CreateOutput();
-                        _output.Init(_source);
-                    }
+            if (_output is { } active && TryStart(active, clip, loop, startOffsetMs))
+                return true;
 
-                    var output = _output;
-                    _source.Reset(clip, loop);
-                    _startOffsetMs = startOffsetMs;
-                    _startOutputBytes = GetOutputPosition(output);
+            return TryOpenAndStart(_createPrimary, clip, loop, startOffsetMs) ||
+                TryOpenAndStart(_createFallback, clip, loop, startOffsetMs);
+        }
+    }
 
-                    var ended = new TaskCompletionSource<StoppedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _playbackEnded = ended.Task;
-                    output.PlaybackStopped += OnPlaybackStopped;
-                    output.Play();
-                    return true;
-
-                    void OnPlaybackStopped(object? sender, StoppedEventArgs args)
-                    {
-                        output.PlaybackStopped -= OnPlaybackStopped;
-                        ended.TrySetResult(args);
-                    }
-                }
-                catch (MmException)
-                {
-                    CloseOutput();
-                }
-            }
-
+    private bool TryOpenAndStart(Func<IWavePlayer> createOutput, ReadOnlyMemory<byte> clip, byte[]? loop, double startOffsetMs)
+    {
+        try
+        {
+            var output = CreateOutput(createOutput);
+            _output = output;
+            output.Init(_source);
+            return TryStart(output, clip, loop, startOffsetMs);
+        }
+        catch (Exception ex) when (IsOutputFailure(ex))
+        {
+            CloseOutput();
             return false;
         }
     }
 
-    private static WaveOut CreateOutput()
+    private bool TryStart(IWavePlayer output, ReadOnlyMemory<byte> clip, byte[]? loop, double startOffsetMs)
+    {
+        _source.Reset(clip, loop);
+        _startOffsetMs = startOffsetMs;
+        _startOutputBytes = GetOutputPosition(output);
+
+        var ended = new TaskCompletionSource<StoppedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _playbackEnded = ended.Task;
+        output.PlaybackStopped += OnPlaybackStopped;
+        try
+        {
+            output.Play();
+            return true;
+        }
+        catch (Exception ex) when (IsOutputFailure(ex))
+        {
+            output.PlaybackStopped -= OnPlaybackStopped;
+            CloseOutput();
+            return false;
+        }
+
+        void OnPlaybackStopped(object? sender, StoppedEventArgs args)
+        {
+            output.PlaybackStopped -= OnPlaybackStopped;
+            ended.TrySetResult(args);
+        }
+    }
+
+    private static bool IsOutputFailure(Exception exception) =>
+        exception is MmException or COMException or InvalidOperationException or NotSupportedException;
+
+    private static IWavePlayer CreateOutput(Func<IWavePlayer> createOutput)
     {
         // Stop waits for the audio worker to exit before the shared PCM source is reused.
         // Deliver that notification on the worker so the UI can safely stop or replace a clip.
@@ -106,7 +139,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
         try
         {
             SynchronizationContext.SetSynchronizationContext(null);
-            return new WaveOut { BufferMilliseconds = 20, NumberOfBuffers = 3 };
+            return createOutput();
         }
         finally
         {
@@ -119,25 +152,36 @@ internal sealed class WinWaveOutPlayer : IDisposable
         positionMs = 0.0;
         lock (_lock)
         {
-            if (_output is null || _startOutputBytes is not { } start || _playbackEnded is null ||
-                (_playbackEnded.IsCompletedSuccessfully && _playbackEnded.Result.Exception is not null))
+            if (_output is not { } output || _playbackEnded is not { } ended)
                 return false;
 
-            if (GetOutputPosition(_output) is not { } position)
+            var clipDurationMs = _source.ClipLength * 1000.0 / _source.WaveFormat.AverageBytesPerSecond;
+            if (ended.IsCompletedSuccessfully)
+            {
+                if (ended.Result.Exception is not null || _source.LoopLength > 0)
+                    return false;
+
+                // WASAPI resets its position at EOF. The finished clip still ends at its full duration.
+                positionMs = _startOffsetMs + clipDurationMs;
+                return true;
+            }
+
+            if (_startOutputBytes is not { } start || GetOutputPosition(output) is not { } position ||
+                output.PlaybackState == PlaybackState.Stopped)
                 return false;
 
-            var elapsedBytes = Math.Max(0L, position - start);
+            var elapsedMs = Math.Max(0L, position - start) * 1000.0 / output.OutputWaveFormat.AverageBytesPerSecond;
             if (_source.LoopLength == 0)
-                elapsedBytes = Math.Min(elapsedBytes, _source.ClipLength);
-            positionMs = _startOffsetMs + elapsedBytes * 1000.0 / _output.OutputWaveFormat.AverageBytesPerSecond;
+                elapsedMs = Math.Min(elapsedMs, clipDurationMs);
+            positionMs = _startOffsetMs + elapsedMs;
             return true;
         }
     }
 
-    private static long? GetOutputPosition(WaveOut output)
+    private static long? GetOutputPosition(IWavePlayer output)
     {
-        try { return output.GetPosition(); }
-        catch (Exception ex) when (ex is MmException or InvalidOperationException) { return null; }
+        try { return (output as IWavePosition)?.GetPosition(); }
+        catch (Exception ex) when (IsOutputFailure(ex)) { return null; }
     }
 
     public void Stop()
@@ -157,7 +201,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
             if (!_playbackEnded.Wait(StopTimeoutMs) || _playbackEnded.Result.Exception is not null)
                 CloseOutput();
         }
-        catch (MmException)
+        catch (Exception ex) when (IsOutputFailure(ex))
         {
             CloseOutput();
         }
@@ -189,7 +233,7 @@ internal sealed class WinWaveOutPlayer : IDisposable
         _playbackEnded = null;
         _source = new PcmPlaybackSource();
         try { output?.Dispose(); }
-        catch (MmException) { }
+        catch (Exception ex) when (IsOutputFailure(ex)) { }
     }
 
     internal sealed class PcmPlaybackSource : IWaveProvider

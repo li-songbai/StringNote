@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using Xianpu.Desktop.Services;
 
 namespace Xianpu.Desktop;
@@ -38,9 +37,7 @@ public sealed record DrillAudioTracks(
 }
 
 /// <summary>
-/// Zero-dependency guitar plucked-string synthesizer using Karplus-Strong physical modeling
-/// (supporting steel acoustic, classical nylon, electric clean, light overdrive lead, and expressive pitch bend/vibrato)
-/// played directly from pinned in-memory WAV buffers via winmm.dll PlaySound.
+/// Renders guitar notes and TAB to PCM WAV and plays them through a dedicated NAudio output.
 /// </summary>
 public sealed class GuitarAudioService : IDisposable
 {
@@ -59,22 +56,11 @@ public sealed class GuitarAudioService : IDisposable
         GuitarToneKind.ElectricOverdrive => "电吉他过载",
         _ => "木吉他"
     };
-    private const uint SndSync = 0x0000;
-    private const uint SndAsync = 0x0001;
-    private const uint SndNoDefault = 0x0002;
-    private const uint SndMemory = 0x0004;
     private const int SampleRate = 44100;
 
     private static int MsToSamples(long ms) => (int)Math.Round(SampleRate * (ms / 1000.0));
 
-    [DllImport("winmm.dll", SetLastError = false)]
-    private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
-
-    private static readonly object PlaySoundGlobalLock = new();
-    private readonly WinWaveOutPlayer _waveOut = new();
-    private readonly object _lock = new();
-    private byte[]? _currentWav;
-    private GCHandle _currentHandle;
+    private readonly WinWaveOutPlayer _audioOutput = new();
     private volatile bool _disposed;
 
     public static GuitarToneKind DefaultTone { get; set; } = GuitarToneKind.Acoustic;
@@ -361,11 +347,11 @@ public sealed class GuitarAudioService : IDisposable
     {
         if (_disposed || IsMuted || loopWav is null || loopWav.Length <= 44)
             return false;
-        return _waveOut.TryPlayIntroThenLoopWav(introWav, loopWav, startClockOffsetMs);
+        return _audioOutput.TryPlayIntroThenLoopWav(introWav, loopWav, startClockOffsetMs);
     }
 
     public bool TryGetPlaybackPositionMs(out double positionMs) =>
-        _waveOut.TryGetPlaybackPositionMs(out positionMs);
+        _audioOutput.TryGetPlaybackPositionMs(out positionMs);
 
     private sealed class PendingTabAudioNote
     {
@@ -1437,7 +1423,7 @@ public sealed class GuitarAudioService : IDisposable
 
     /// <summary>
     /// Plays a single real-time drill step mixing optional guitar pluck (with accent punch)
-    /// and optional woodblock metronome click into a single WAV buffer so winmm PlaySound never cuts off either layer.
+    /// and optional woodblock metronome click into one WAV buffer to keep both layers audible.
     /// </summary>
     public void PlayDrillStep(
         int? midiNote,
@@ -1548,57 +1534,13 @@ public sealed class GuitarAudioService : IDisposable
         return Pcm16WaveWriter.Mono(SampleRate, mix, normGain);
     }
 
-    public void Stop()
-    {
-        _waveOut.Stop();
-        lock (PlaySoundGlobalLock)
-        {
-            lock (_lock)
-            {
-                if (_currentHandle.IsAllocated)
-                {
-                    try { PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync); } catch { }
-                    ReleasePinned();
-                }
-            }
-        }
-    }
+    public void Stop() => _audioOutput.Stop();
 
     private void PlayWavBytes(byte[] wav, double gain = 1.0, double startOffsetMs = 0.0)
     {
         if (_disposed || wav is null || wav.Length <= 44) return;
 
-        // Keep a dedicated stereo output so note retriggers do not share the legacy PlaySound session.
-        if (_waveOut.TryPlayWav(wav, loop: false, gain: gain, startOffsetMs: startOffsetMs))
-            return;
-
-        // Fallback path if waveOut is unavailable on the host
-        lock (PlaySoundGlobalLock)
-        {
-            lock (_lock)
-            {
-                if (_disposed) return;
-                try
-                {
-                    PlaySound(IntPtr.Zero, IntPtr.Zero, SndSync);
-                    ReleasePinned();
-                    _currentWav = wav;
-                    _currentHandle = GCHandle.Alloc(_currentWav, GCHandleType.Pinned);
-                    PlaySound(_currentHandle.AddrOfPinnedObject(), IntPtr.Zero, SndMemory | SndAsync | SndNoDefault);
-                }
-                catch
-                {
-                    // Never crash UI on missing/busy audio devices
-                }
-            }
-        }
-    }
-
-    private void ReleasePinned()
-    {
-        if (_currentHandle.IsAllocated)
-            _currentHandle.Free();
-        _currentWav = null;
+        _audioOutput.TryPlayWav(wav, gain: gain, startOffsetMs: startOffsetMs);
     }
 
     public static byte[] SynthesizeMixedNotes(
@@ -1926,6 +1868,6 @@ public sealed class GuitarAudioService : IDisposable
         if (_disposed) return;
         _disposed = true;
         Stop();
-        _waveOut.Dispose();
+        _audioOutput.Dispose();
     }
 }
