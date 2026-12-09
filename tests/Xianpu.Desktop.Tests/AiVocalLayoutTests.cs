@@ -79,6 +79,45 @@ public sealed class AiVocalLayoutTests
         });
     }
 
+    [Fact]
+    public void CompactExistingVocalSong_MergesShortPhrasesAndRespectsPartAndTabBoundaries()
+    {
+        RunOnSta(() =>
+        {
+            var song = new SongModel
+            {
+                Title = "已有老曲测试",
+                ChordDisplayMode = "diagram",
+                Lines =
+                [
+                    new LyricLine { PartTitle = "主歌", Text = "清风吹过", Chords = [new ChordPlacement { Position = 0, Name = "C" }] },
+                    new LyricLine { Text = "灯火亮起", Chords = [new ChordPlacement { Position = 0, Name = "G" }] },
+                    new LyricLine { Text = "间奏后第一句", Chords = [new ChordPlacement { Position = 0, Name = "Am" }] },
+                    new LyricLine { PartTitle = "副歌", Text = "星光满天", Chords = [new ChordPlacement { Position = 0, Name = "F" }] },
+                    new LyricLine { Text = "风声温柔", Chords = [new ChordPlacement { Position = 0, Name = "G" }] }
+                ],
+                TabSections =
+                [
+                    new TabSection { Title = "间奏", Kind = TabSectionKind.Interlude, InsertAfterLineIndex = 1, Bars = [new TabBar()] }
+                ]
+            };
+
+            var merged = ScoreSurface.CompactExistingVocalSong(song);
+            Assert.Equal(2, merged);
+            // Line 0+1 merged (before TAB), Line 2 stayed separate (after TAB, before PartTitle="副歌"), Line 3+4 merged!
+            Assert.Equal(3, song.Lines.Count);
+            Assert.Equal("主歌", song.Lines[0].PartTitle);
+            Assert.Contains("清风吹过", song.Lines[0].Text);
+            Assert.Contains("灯火亮起", song.Lines[0].Text);
+            Assert.Equal("间奏后第一句", song.Lines[1].Text);
+            Assert.Equal("副歌", song.Lines[2].PartTitle);
+            Assert.Contains("星光满天", song.Lines[2].Text);
+            Assert.Contains("风声温柔", song.Lines[2].Text);
+            // TAB insertion index remapped cleanly from 1 -> 0
+            Assert.Equal(0, song.TabSections[0].InsertAfterLineIndex);
+        });
+    }
+
     private static void RunOnSta(Action action)
     {
         ExceptionDispatchInfo? error = null;

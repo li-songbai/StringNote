@@ -4,8 +4,17 @@ public sealed partial class ScoreSurface
 {
     internal static int CompactImportedVocalPhrases(AiImportResult import, int? targetColumnMode = null)
     {
-        var song = import.Song;
-        if (import.VocalPartStarts is not { } partStarts || song.Lines.Count < 2)
+        if (import.VocalPartStarts is not { } partStarts)
+            return 0;
+        return CompactVocalPhrasesCore(import.Song, partStarts, targetColumnMode);
+    }
+
+    internal static int CompactExistingVocalSong(SongModel song, int? targetColumnMode = null) =>
+        CompactVocalPhrasesCore(song, partStarts: null, targetColumnMode);
+
+    private static int CompactVocalPhrasesCore(SongModel song, IReadOnlySet<LyricLine>? partStarts, int? targetColumnMode)
+    {
+        if (song is null || song.Lines.Count < 2)
             return 0;
 
         var draft = new SongModel
@@ -20,8 +29,17 @@ public sealed partial class ScoreSurface
         var boundaries = new HashSet<LyricLine>();
         for (var index = 0; index < song.Lines.Count; index++)
         {
-            if (partStarts.Contains(song.Lines[index]))
+            if (partStarts is not null && partStarts.Contains(song.Lines[index]))
                 boundaries.Add(draft.Lines[index]);
+            if (draft.Lines[index].IsReferenceLine)
+                boundaries.Add(draft.Lines[index]);
+        }
+        // Never merge across a TAB section insertion point
+        foreach (var tab in draft.TabSections)
+        {
+            var nextAfterTab = tab.InsertAfterLineIndex + 1;
+            if (nextAfterTab >= 0 && nextAfterTab < draft.Lines.Count)
+                boundaries.Add(draft.Lines[nextAfterTab]);
         }
 
         var preview = new ScoreSurface { Song = draft };
@@ -32,7 +50,8 @@ public sealed partial class ScoreSurface
         {
             var first = draft.Lines[index];
             var next = draft.Lines[index + 1];
-            if (!boundaries.Contains(next) && next.RepeatCount <= 1 && string.IsNullOrWhiteSpace(next.PartTitle) &&
+            if (!first.IsReferenceLine && !next.IsReferenceLine &&
+                !boundaries.Contains(next) && next.RepeatCount <= 1 && string.IsNullOrWhiteSpace(next.PartTitle) &&
                 first.Text.Any(char.IsLetterOrDigit) && next.Text.Any(char.IsLetterOrDigit) &&
                 CanJoinStackedLyrics(first, next) && LyricLineEditHelper.TryMergeForImport(draft, index, preview.FitsVocalLine))
             {
