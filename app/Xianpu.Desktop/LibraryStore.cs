@@ -303,8 +303,10 @@ public sealed class LibraryStore
             return loaded;
         }
 
-        // Seamless one-time migration from legacy library.json -> stringnote.db (crash-safe atomic staging)
-        if (File.Exists(LegacyJsonLibraryPath))
+        // Seamless one-time migration from legacy library.json -> stringnote.db (crash-safe atomic staging).
+        // Never re-migrate an obsolete library.json if this data directory already migrated to SQLite in the past
+        // (e.g. if a newer stringnote.db was quarantined by an older app version).
+        if (File.Exists(LegacyJsonLibraryPath) && !HasPreviousSqliteMigrationOrBackup())
         {
             var legacy = LoadFromJsonFile(LegacyJsonLibraryPath, applyCustomChords: true);
             try
@@ -354,6 +356,21 @@ public sealed class LibraryStore
         return empty;
     }
 
+    private bool HasPreviousSqliteMigrationOrBackup()
+    {
+        try
+        {
+            if (!Directory.Exists(BackupsDirectory))
+                return false;
+            return Directory.EnumerateFiles(BackupsDirectory, "library-pre-sqlite-*.json").Any() ||
+                   Directory.EnumerateFiles(BackupsDirectory, "stringnote-*.db").Any();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static LibraryData LoadLibraryBackup(string filePath)
     {
         if (!File.Exists(filePath))
@@ -367,6 +384,21 @@ public sealed class LibraryStore
         }
 
         return LoadFromJsonFile(filePath, applyCustomChords: false);
+    }
+
+    /// <summary>
+    /// Restores full library data from a backup file (.db or legacy .json), taking a safety snapshot first
+    /// and also restoring <c>media_assets</c> + <c>audio_deck_tracks</c> when restoring from a SQLite backup.
+    /// </summary>
+    public (LibraryData Library, int RestoredBackingTrackCount) RestoreFromBackupFile(string backupFilePath, LibraryData preloadedBackup)
+    {
+        ArgumentNullException.ThrowIfNull(preloadedBackup);
+        CreateManualSnapshot("before-restore");
+        Save(preloadedBackup);
+        var restoredTracks = SqliteLibraryRepository.IsSqliteFile(backupFilePath)
+            ? SqliteLibraryRepository.RestoreAudioBindingsFromBackup(LibraryPath, backupFilePath)
+            : 0;
+        return (preloadedBackup, restoredTracks);
     }
 
     private static LibraryData LoadFromJsonFile(string filePath, bool applyCustomChords)

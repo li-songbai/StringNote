@@ -875,12 +875,12 @@ internal static class SettingsDialog
                     return;
                 }
 
-                store.CreateManualSnapshot("before-restore");
-                store.Save(backupLib);
-                applyLoadedLibrary(backupLib, $"已从备份恢复整库（共 {backupLib.Songs.Count} 首曲谱）。");
+                var (restoredLib, restoredTracks) = store.RestoreFromBackupFile(filePath, backupLib);
+                var trackSuffix = restoredTracks > 0 ? $"、{restoredTracks} 条伴奏绑定" : "";
+                applyLoadedLibrary(restoredLib, $"已从备份恢复整库（共 {restoredLib.Songs.Count} 首曲谱{trackSuffix}）。");
                 RefreshPathUi();
                 RefreshBackupsUi();
-                statusText.Text = $"已恢复整库（共 {backupLib.Songs.Count} 首），旧曲库已自动留存快照。";
+                statusText.Text = $"已恢复整库（共 {restoredLib.Songs.Count} 首{trackSuffix}），旧曲库已自动留存快照。";
             }
             catch (Exception ex)
             {

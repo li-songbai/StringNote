@@ -26,8 +26,40 @@ public static class SqliteLibraryRepository
     {
         WriteIndented = false,
         PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
+        Converters = { new LenientJsonStringEnumConverterFactory() }
     };
+
+    /// <summary>
+    /// Forward-compatible enum converter: reads both string names and integer values,
+    /// and gracefully falls back to <c>default(TEnum)</c> if a newer StringNote version introduced an unknown enum member.
+    /// </summary>
+    private sealed class LenientJsonStringEnumConverterFactory : JsonConverterFactory
+    {
+        public override bool CanConvert(Type typeToConvert) => typeToConvert.IsEnum;
+
+        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+            (JsonConverter)Activator.CreateInstance(typeof(LenientEnumConverter<>).MakeGenericType(typeToConvert))!;
+
+        private sealed class LenientEnumConverter<TEnum> : JsonConverter<TEnum> where TEnum : struct, Enum
+        {
+            public override TEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            {
+                if (reader.TokenType == JsonTokenType.String)
+                {
+                    var text = reader.GetString();
+                    if (!string.IsNullOrWhiteSpace(text) && Enum.TryParse<TEnum>(text, ignoreCase: true, out var parsed))
+                        return parsed;
+                    return default;
+                }
+                if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var num))
+                    return (TEnum)Enum.ToObject(typeof(TEnum), num);
+                return default;
+            }
+
+            public override void Write(Utf8JsonWriter writer, TEnum value, JsonSerializerOptions options) =>
+                writer.WriteStringValue(value.ToString());
+        }
+    }
 
     private sealed class SongContentPayload
     {
@@ -513,7 +545,8 @@ public static class SqliteLibraryRepository
         }
         catch (Exception ex) when (ex is SqliteException or IOException or JsonException or UnauthorizedAccessException)
         {
-            throw new InvalidDataException($"SQLite 曲谱库无法读取：{dbPath}", ex);
+            var hint = ex is JsonException ? "（该曲库可能由更新版本的弦笺保存，请先升级软件后再试）" : "";
+            throw new InvalidDataException($"SQLite 曲谱库无法读取：{dbPath}{hint}", ex);
         }
     }
 
@@ -828,6 +861,33 @@ public static class SqliteLibraryRepository
             try { if (File.Exists(tempDest)) File.Delete(tempDest); } catch { }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Restores <c>media_assets</c> and <c>audio_deck_tracks</c> from a SQLite backup file into <paramref name="targetDbPath"/>
+    /// so backing-track bindings, calibrated BaseBpm, SyncOffsetSec, and A-B loops survive full-library backup restores.
+    /// </summary>
+    public static int RestoreAudioBindingsFromBackup(string targetDbPath, string backupDbPath)
+    {
+        if (!File.Exists(backupDbPath) || !IsSqliteFile(backupDbPath))
+            return 0;
+
+        var backupAssets = ListAllMediaAssets(backupDbPath);
+        var backupTracks = ListAudioDeckTracks(backupDbPath);
+
+        if (backupAssets.Count == 0 && backupTracks.Count == 0)
+            return 0;
+
+        using var conn = OpenConnection(targetDbPath, readOnly: false);
+        EnsureSchema(conn);
+
+        foreach (var asset in backupAssets)
+            UpsertMediaAsset(targetDbPath, asset);
+
+        foreach (var track in backupTracks)
+            UpsertAudioDeckTrack(targetDbPath, track);
+
+        return backupTracks.Count;
     }
 
     // ─── Managed Media Assets & Real-Song Audio Deck Bookmarks ───────────────────
