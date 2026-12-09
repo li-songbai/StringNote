@@ -379,4 +379,78 @@ public sealed class SqliteStorageTests
             try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void SqliteBackupRestore_RestoresAudioBindings_ArchivesLegacyJson_AndToleratesFutureEnums()
+    {
+        var dir = CreateIsolatedDir();
+        var dstDir = CreateIsolatedDir();
+        try
+        {
+            // 1. Legacy library.json migrates once; deleting stringnote.db later must NOT re-migrate ancient library.json
+            var legacyJsonPath = Path.Combine(dir, "library.json");
+            var legacyJson = """{"Categories":["弹唱"],"Songs":[{"Id":"leg-1","Title":"旧版迁移曲"}]}""";
+            File.WriteAllText(legacyJsonPath, legacyJson);
+            var store = new LibraryStore(dir);
+            var migrated = store.Load();
+            Assert.Single(migrated.Songs);
+            Assert.True(store.MigratedFromLegacyJsonOnLastLoad);
+
+            // Simulate stringnote.db being quarantined while obsolete library.json still sits on disk
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(store.LibraryPath);
+            var afterQuarantine = store.Load();
+            Assert.False(store.MigratedFromLegacyJsonOnLastLoad);
+            Assert.Empty(afterQuarantine.Songs);
+            store.Save(migrated);
+
+            // 2. Create a backup DB containing a song + bound backing track
+            var song = new SongModel { Id = "solo-1", Title = "电吉他伴奏曲", Bpm = 75, Category = LibraryData.CategoryElectricSolo };
+            store.SaveSong(song);
+            var wavPath = Path.Combine(dir, "clip.wav");
+            File.WriteAllBytes(wavPath, MetronomeService.BuildWoodblockWav(880, 180, 0.5));
+            var (asset, _, _) = store.MediaAssets.ImportAudioFile(wavPath);
+            var track = new AudioDeckTrackRecord(
+                "trk-1", asset.Id, song.Id, "伴奏", 2.0, 20.0, 1.0, "F#", "F#", false, DateTime.Now,
+                asset.RelativePath, asset.SizeBytes, SyncOffsetSec: 0.75, BaseBpm: 75);
+            SqliteLibraryRepository.UpsertAudioDeckTrack(store.LibraryPath, track);
+
+            var backupPath = Path.Combine(dir, "full-backup.db");
+            SqliteLibraryRepository.CreateOnlineBackup(store.LibraryPath, backupPath);
+
+            // 3. Restoring that backup into a clean target store restores BOTH songs AND audio_deck_tracks
+            var dstStore = new LibraryStore(dstDir);
+            var preloaded = LibraryStore.LoadLibraryBackup(backupPath);
+            var (restoredLib, restoredTracks) = dstStore.RestoreFromBackupFile(backupPath, preloaded);
+            Assert.Equal(2, restoredLib.Songs.Count);
+            Assert.Equal(1, restoredTracks);
+            var loadedTracks = SqliteLibraryRepository.ListAudioDeckTracks(dstStore.LibraryPath);
+            var restoredTrack = Assert.Single(loadedTracks);
+            Assert.Equal(song.Id, restoredTrack.SongId);
+            Assert.Equal(75, restoredTrack.BaseBpm);
+            Assert.Equal(0.75, restoredTrack.SyncOffsetSec, precision: 2);
+
+            // 4. Unknown future enum strings in content_json deserialize leniently instead of quarantining DB
+            using (var conn = SqliteLibraryRepository.OpenConnection(dstStore.LibraryPath, readOnly: false))
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    UPDATE songs SET content_json = '{"Lines":[],"TabSections":[{"Title":"Solo","TimeSignature":"4/4","Bars":[{"ColumnCount":8,"ColumnMetas":[{"Column":0,"Duration":"FutureTwoFiftySixth","Dotted":true}],"Notes":[]}]}]}'
+                    WHERE id = 'solo-1';
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            var forwardCompat = dstStore.Load();
+            var solo = Assert.Single(forwardCompat.Songs, s => s.Id == "solo-1");
+            Assert.Equal(TabDuration.Auto, solo.TabSections[0].Bars[0].ColumnMetas[0].Duration);
+            Assert.True(solo.TabSections[0].Bars[0].ColumnMetas[0].Dotted);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+            try { if (Directory.Exists(dstDir)) Directory.Delete(dstDir, recursive: true); } catch { }
+        }
+    }
 }
