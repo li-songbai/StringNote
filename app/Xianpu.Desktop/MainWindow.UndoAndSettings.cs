@@ -127,7 +127,15 @@ public partial class MainWindow
                     return;
                 }
             }
-            else if ((_autoScrollEngaged || _vm.IsPracticeMode) &&
+            else if (_vm.IsPracticeMode && !ChordPopover.IsOpen)
+            {
+                if (HandlePracticeSpaceKey())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (_autoScrollEngaged &&
                 !ChordPopover.IsOpen &&
                 AutoScrollToggle is not null)
             {

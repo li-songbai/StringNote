@@ -364,8 +364,10 @@ public partial class MainWindow
 
         if (isPractice)
         {
+            _manualZoom = null; // Auto-fit width cleanly when entering Practice Mode
             LoadPracticeBackingForCurrentSong();
-            SetStatus("已进入「上琴练曲」。绑定伴奏并对齐谱面后，点击或拖选 TAB 小节即可设置 A–B 循环。");
+            UpdateViewportScale();
+            SetStatus("已进入「上琴练曲」（已自适应宽度）。按 Space 空格键可直接播放/暂停伴奏或六线谱，点选 TAB 小节可设 A–B 循环。");
         }
         else if (mode == WorkspaceMode.DailyGym)
         {
@@ -778,6 +780,41 @@ public partial class MainWindow
         }
     }
 
+    private bool HandlePracticeSpaceKey()
+    {
+        // 1. Bound backing track -> Space plays / pauses backing + synced guitar/cursor/metronome
+        if (_practiceDeck?.HasMedia == true)
+        {
+            PracticeAudioPlayPause_Click(this, new RoutedEventArgs());
+            return true;
+        }
+
+        // 2. Active TAB preview -> Space stops it
+        if (_playingTabSection is not null)
+        {
+            StopMainScoreTabPreview();
+            SetStatus("已停止六线谱试听。");
+            return true;
+        }
+
+        // 3. Single-screen TAB score with no backing track -> Space starts TAB preview
+        if (_selectedSong is { ShowTabSections: true, TabSections.Count: > 0 } song &&
+            (ScoreScrollViewer is null || ScoreScrollViewer.ScrollableHeight <= 1.0))
+        {
+            ToggleMainScoreTabPreview(song.TabSections[0]);
+            return true;
+        }
+
+        // 4. Multi-page vocal/chord sheet with no backing track -> Space toggles auto-scroll
+        if (AutoScrollToggle is not null)
+        {
+            AutoScrollToggle.IsChecked = !(AutoScrollToggle.IsChecked == true);
+            return true;
+        }
+
+        return false;
+    }
+
     private void UpdatePracticeDockScrollVisual(bool active)
     {
         if (DockScrollIcon is not null)
@@ -786,7 +823,12 @@ public partial class MainWindow
             DockScrollIcon.Filled = active;
         }
         if (DockScrollText is not null)
-            DockScrollText.Text = active ? "暂停滚屏 (Space)" : "滚屏 (Space)";
+        {
+            var spaceControlsPlayback = _practiceDeck?.HasMedia == true;
+            DockScrollText.Text = spaceControlsPlayback
+                ? (active ? "暂停滚屏" : "滚屏")
+                : (active ? "暂停滚屏 (Space)" : "滚屏 (Space)");
+        }
     }
 
     private void UpdatePracticeDockMetronomeVisual(bool active, int beat = 0, int beatsPerBar = 4, int bpm = 0)
@@ -1413,8 +1455,9 @@ public partial class MainWindow
         if (PracticeAudioPlayBtn is not null)
         {
             var playing = _practiceDeck?.IsPlayingOrPending == true;
-            PracticeAudioPlayBtn.Content = playing ? "⏸ 暂停" : "▶ 伴奏";
+            PracticeAudioPlayBtn.Content = playing ? "⏸ 暂停 (Space)" : "▶ 伴奏 (Space)";
         }
+        UpdatePracticeDockScrollVisual(AutoScrollToggle?.IsChecked == true);
 
         if (_practiceDeck is null || !_practiceDeck.HasMedia)
             return;
