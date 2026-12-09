@@ -7,6 +7,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using NuGet.Versioning;
+using Velopack;
+using Velopack.Sources;
 
 namespace Xianpu.Desktop;
 
@@ -20,6 +22,7 @@ public sealed record UpdateCheckResult(
 {
     public long? AssetSizeBytes { get; init; }
     public string? AssetDigest { get; init; }
+    internal UpdateInfo? VelopackUpdate { get; init; }
 }
 
 public static class UpdateService
@@ -68,6 +71,21 @@ public static class UpdateService
         HttpMessageHandler? handler = null,
         CancellationToken ct = default)
     {
+        if (handler is null && !HasCustomUpdateUrl)
+        {
+            var manager = CreateVelopackManager();
+            if (manager.IsInstalled && manager.AppId == "StringNote")
+            {
+                var update = await manager.CheckForUpdatesAsync().WaitAsync(TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+                var target = update?.TargetFullRelease;
+                return new UpdateCheckResult(target is not null, target?.Version.ToString() ?? CurrentVersion,
+                    target?.NotesMarkdown ?? "", "", target?.FileName ?? "", ReleasesPageUrl)
+                {
+                    VelopackUpdate = update
+                };
+            }
+        }
+
         using var client = handler is null
             ? new HttpClient()
             : new HttpClient(handler, disposeHandler: false);
@@ -143,6 +161,16 @@ public static class UpdateService
             fallbackResponse?.Dispose();
         }
     }
+
+    private static UpdateManager CreateVelopackManager() =>
+        new(new GithubSource($"https://github.com/{DefaultOwner}/{DefaultRepo}",
+            accessToken: null, prerelease: CurrentVersion.Contains('-')));
+
+    internal static Task DownloadVelopackUpdateAsync(UpdateInfo update, IProgress<double> progress, CancellationToken ct) =>
+        CreateVelopackManager().DownloadUpdatesAsync(update, percent => progress.Report(percent / 100.0), ct);
+
+    internal static void ScheduleVelopackUpdate(UpdateInfo update) =>
+        CreateVelopackManager().WaitExitThenApplyUpdates(update.TargetFullRelease, silent: true, restart: true);
 
     internal static int CompareVersionStrings(string latestRaw, string currentRaw) =>
         VersionComparer.VersionRelease.Compare(ParseVersion(latestRaw), ParseVersion(currentRaw));
@@ -323,7 +351,9 @@ public static class UpdateService
             candidates.Add(new ReleaseAsset(name, url, size, digest));
         }
 
-        return candidates.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+        return candidates.FirstOrDefault(a => a.Name.StartsWith("StringNote-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                                              a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            ?? candidates.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
                                               a.Name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
             ?? candidates.FirstOrDefault(a => a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             ?? candidates.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));

@@ -49,6 +49,25 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Null(await UpdateService.CheckForUpdatesAsync(handler));
     }
 
+    [Fact]
+    public async Task LegacyUpdatePrefersTheInnoInstallerInADualRelease()
+    {
+        using var handler = new ReleaseFeedHandler("""
+            {
+                "tag_name": "v1.6.7",
+                "assets": [
+                    {"name":"StringNote-Install-1.6.7.exe", "browser_download_url":"https://example.com/velosetup.exe"},
+                    {"name":"StringNote-Setup-1.6.7.exe", "browser_download_url":"https://example.com/inno.exe"}
+                ]
+            }
+            """);
+
+        var result = await UpdateService.CheckForUpdatesAsync(handler);
+
+        Assert.NotNull(result);
+        Assert.Equal("StringNote-Setup-1.6.7.exe", result.AssetName);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

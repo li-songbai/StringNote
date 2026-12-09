@@ -321,7 +321,7 @@ public partial class MainWindow
             installBtn.Margin = new Thickness(0, 0, 8, 0);
             installBtn.Click += async (_, _) =>
             {
-                if (string.IsNullOrWhiteSpace(result.DownloadUrl))
+                if (result.VelopackUpdate is null && string.IsNullOrWhiteSpace(result.DownloadUrl))
                 {
                     OpenExternalUrl(string.IsNullOrWhiteSpace(result.HtmlUrl) ? UpdateService.ReleasesPageUrl : result.HtmlUrl);
                     return;
@@ -340,6 +340,16 @@ public partial class MainWindow
                         progressBar.Value = p;
                         progressStatus.Text = $"正在下载 {result.AssetName}... {p * 100:0}%";
                     });
+                    if (result.VelopackUpdate is { } update)
+                    {
+                        await UpdateService.DownloadVelopackUpdateAsync(update, progress, cts.Token);
+                        if (dialogClosed) return;
+                        UpdateService.ScheduleVelopackUpdate(update);
+                        dialog.Close();
+                        ExitApplication();
+                        return;
+                    }
+
                     var filePath = await UpdateService.DownloadAssetAsync(result.DownloadUrl, result.AssetName, progress, cts.Token,
                         expectedSizeBytes: result.AssetSizeBytes, expectedDigest: result.AssetDigest);
                     if (dialogClosed) return;

@@ -810,16 +810,19 @@
             <div>
               <span class="download-badge">推荐 · 自动更新</span>
               <h3>Windows 安装程序（.exe）</h3>
-              <p>适合日常主力使用，一键完成安装、桌面快捷方式创建与文件关联。</p>
+              <p>适合日常使用，安装后可通过桌面快捷方式启动，也可在应用内检查更新。</p>
               <ul class="download-notes">
-                <li>每用户（Per-User）安装至 <code>%LocalAppData%\Programs\StringNote</code>，无需管理员权限与 UAC 弹窗</li>
-                <li>自动关联 <code>.xianpu.json</code> 曲谱文件，双击即可打开</li>
-                <li>内置 GitHub Releases 更新检测，校验下载包后支持静默覆盖升级。旧版 <code>library.json</code> 自动迁移至 SQLite。</li>
+                <li>每用户安装，无需管理员权限。</li>
+                <li>已有弦笺可从应用内检查更新，沿用当前安装方式。</li>
+                <li>旧版 <code>library.json</code> 曲库会自动迁移至 SQLite。</li>
               </ul>
             </div>
             <div class="download-actions">
               <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.6.4/StringNote-Setup-1.6.4.exe" target="_blank" rel="noopener noreferrer">
                 下载安装程序（<span data-latest-version>v1.6.4</span>）
+              </a>
+              <a id="download-legacy-setup-btn" class="btn btn-ghost" target="_blank" rel="noopener noreferrer" hidden>
+                旧版安装用户覆盖升级
               </a>
             </div>
           </article>

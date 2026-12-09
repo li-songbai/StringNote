@@ -9,7 +9,6 @@ on:
       version:
         description: 'Release version (e.g. 0.1.0-beta.1 or 1.0.0)'
         required: false
-        default: '1.0.0'
         type: string
 
 permissions:
@@ -31,17 +30,24 @@ jobs:
       - name: Determine version
         id: version
         shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
+          . ./scripts/ReleasePackaging.ps1
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+            $ver = $env:GITHUB_REF_NAME
           } else {
-            $ver = "${{ github.event.inputs.version }}" -replace '^v', ''
-            if ([string]::IsNullOrWhiteSpace($ver)) {
-              $ver = '1.0.0'
-            }
+            $ver = $env:REQUESTED_VERSION
           }
-          echo "version=$ver" >> $env:GITHUB_OUTPUT
-          echo "Resolved version: $ver"
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            [xml]$project = Get-Content app/Xianpu.Desktop/Xianpu.Desktop.csproj -Raw
+            $ver = $project.Project.PropertyGroup.Version
+          }
+          $plan = Get-StringNoteReleasePlan -Version $ver
+          "version=$($plan.Version)" >> $env:GITHUB_OUTPUT
+          "velopack=$($plan.UseVelopack.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "prerelease=$($plan.IsPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved version: $($plan.Version), Velopack: $($plan.UseVelopack)"
 
       - name: Run unit tests
         shell: pwsh
@@ -73,7 +79,7 @@ jobs:
           Copy-Item -LiteralPath "启动弦谱.cmd" -Destination (Join-Path $portableStage "Start-Xianpu.cmd") -Force
           Compress-Archive -Path "$portableStage\*" -DestinationPath "dist\StringNote-Portable-win-x64-$ver.zip" -Force
 
-      - name: Ensure Inno Setup 6 and build installer
+      - name: Build Inno installer for legacy clients
         shell: pwsh
         run: |
           $ver = "${{ steps.version.outputs.version }}"
@@ -114,14 +120,29 @@ jobs:
             echo "body_path=" >> $env:GITHUB_OUTPUT
           }
 
+      - name: Build Velopack installer and update assets
+        if: steps.version.outputs.velopack == 'true'
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_NOTES_PATH: ${{ steps.notes.outputs.body_path }}
+        run: |
+          . ./scripts/ReleasePackaging.ps1
+          $plan = Get-StringNoteReleasePlan -Version $env:RELEASE_VERSION
+          New-StringNoteVelopackArtifacts -Plan $plan -PublishPath (Join-Path $PWD 'publish-win-x64') -DistPath (Join-Path $PWD 'dist') -GitHubRepository $env:GITHUB_REPOSITORY -ReleaseNotesPath $env:RELEASE_NOTES_PATH
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 弦笺 v${{ steps.version.outputs.version }}
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
           files: |
             dist/StringNote-Setup-*.exe
+            dist/StringNote-Install-*.exe
             dist/StringNote-Portable-*.zip
+            dist/releases.*.json
+            dist/StringNote-*.nupkg

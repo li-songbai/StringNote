@@ -80,10 +80,10 @@
 ## 安装与更新
 
 ### 方式一：安装程序（推荐）
-前往 [GitHub Releases](https://github.com/li-songbai/StringNote/releases) 下载最新版 `StringNote-Setup-<version>.exe`：
-- 采用每用户（Per-User）安装模式，默认安装到 `%LocalAppData%\Programs\StringNote`，**无需管理员 UAC 弹窗**。
-- 自动创建开始菜单与桌面快捷方式，并关联 `.xianpu.json` 文件双击打开。
-- 支持应用内检查更新，下载完成后按发布源提供的文件大小和 SHA-256 摘要校验，再静默覆盖重启。
+前往 [GitHub Releases](https://github.com/li-songbai/StringNote/releases) 下载安装包。
+
+- **已有 Inno 安装**使用应用内「检查更新」，或下载 `StringNote-Setup-<version>.exe` 覆盖安装。它沿用 `%LocalAppData%\Programs\StringNote` 和原有的打开曲谱方式。
+- **首次安装**从 `v1.6.7` 起可以选 `StringNote-Install-<version>.exe`。这个安装包使用 Velopack，应用内更新支持差量下载。
 
 > 从 `0.1.0-beta.x` 升级：在应用内「检查更新」即可直接升级到正式版，或下载新版安装包覆盖安装；曲库数据存放在 `%LocalAppData%\Xianpu`（或自定义目录），升级不受影响。
 
@@ -129,7 +129,7 @@ pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
    git tag v1.0.1
    git push origin main --tags
    ```
-2. Actions 将在 `windows-latest` 上自动完成 .NET 10 `win-x64` 单文件发布、便携包压缩、Inno Setup 6 安装包编译，并自动创建 GitHub Release 与 Release Notes。
+2. Actions 将在 `windows-latest` 上自动构建 .NET 10 `win-x64` 单文件、便携包和 Inno 安装包，并创建 GitHub Release。从 `v1.6.7` 起额外发布 Velopack 安装包及更新资产。稳定版和预览版使用各自的更新渠道。
 3. 亦可在 GitHub 仓库的 **Actions → Release StringNote → Run workflow** 中手动触发。
 
 > 开发者与 AI 协作者请参阅 [AGENTS.md](AGENTS.md) 了解代码架构与开发约定。

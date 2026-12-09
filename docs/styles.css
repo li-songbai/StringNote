@@ -753,6 +753,10 @@ kbd {
   gap: 12px;
 }
 
+.download-actions [hidden] {
+  display: none;
+}
+
 .release-status {
   margin-top: 24px;
   font-size: 13.5px;

@@ -60,7 +60,7 @@ StringNote/
 │   ├── AppDialogs.cs            # WPF-UI 共用弹窗外壳、设计令牌和由 AsyncRelayCommand 驱动的可取消进度窗口
 │   ├── AppIcons.cs              # 统一 1.5px 单色矢量 Path 图标库（替代系统卡通 Emoji，自动继承父控件前景色）
 │   ├── TrayService.cs           # Windows 系统托盘图标与最小化驻留服务
-│   ├── UpdateService.cs         # GitHub Releases 更新检查、NuGet.Versioning 版本比较、安装包校验及静默覆盖安装
+│   ├── UpdateService.cs         # GitHub Releases 更新检查，按安装方式使用 Inno 覆盖升级或 Velopack 差量更新
 │   └── Assets/                  # StringNote.ico（多尺寸应用/托盘/安装包图标，EmbeddedResource）、logo64.png（顶栏品牌标识，WPF Resource）
 ├── installer/StringNote.iss     # Inno Setup 6 安装包脚本（Per-User 免 UAC 安装、.xianpu.json 关联）
 ├── tests/Xianpu.Desktop.Tests/  # xUnit 单元测试：CoreLogicTests（移调、LRC、段落分析、AI 导入、和弦引擎、TAB 回放与曲库备份）、ViewModelTests、EarTrainerEngineTests、SqliteStorageTests
@@ -68,8 +68,9 @@ StringNote/
 ├── .agent/skills/               # 项目级 Antigravity Skills：stringnote-wpf-ui（WPF-UI 视觉规范与反廉价感审查技能）
 ├── .github/workflows/
 │   ├── ci.yml                   # Push/PR 自动在 windows-latest 上验证 .NET 10 Release 构建与单元测试
-│   └── release.yml              # 推送 v* 标签或手动触发：Windows 构建 + 便携包 + Inno 安装包 + GitHub Release
+│   └── release.yml              # Windows 安装包、便携包和 GitHub Release 发布流程
 ├── Build.ps1                    # 本地 Windows 构建与打包脚本
+├── scripts/ReleasePackaging.ps1 # 本地与 CI 共用的安装包版本路由和 Velopack 打包入口
 ├── DESIGN.md                    # 视觉与 UI 设计系统规范（色板/字号/间距/WPF-UI 迁移规范与验收清单）
 ├── LICENSE                      # 非商业用途许可协议（个人免费使用，禁止商用）
 ├── 启动弦谱.cmd                 # 根目录快捷启动脚本
@@ -130,8 +131,8 @@ pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
    git tag v1.0.1
    git push origin main --tags
    ```
-   版本号含 `-`（如 `beta`）会自动标记为 GitHub Pre-release。注意：`UpdateService` 与官网 `docs/app.js` 均通过 `releases/latest` 获取更新，**只会推送正式版**，Pre-release 仅供手动下载测试。
-4. 安装包 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）不得变更，否则旧版本无法原地覆盖升级。
+   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。Velopack 预览版使用 `win-preview` 渠道，Velopack 正式版使用 `win` 渠道。旧更新器与官网展示正式版。
+4. `v1.6.6` 及更早版本使用 Inno。从 `v1.6.7` 起增加 Velopack 安装包，并保留以 `StringNote-Setup-` 开头的旧安装更新入口。Inno 的 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）用于原地覆盖旧安装。
 
 ---
 

@@ -7,6 +7,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $repoRoot 'scripts/ReleasePackaging.ps1')
 $projectPath = Join-Path $repoRoot 'app\Xianpu.Desktop\Xianpu.Desktop.csproj'
 $testProjectPath = Join-Path $repoRoot 'tests\Xianpu.Desktop.Tests\Xianpu.Desktop.Tests.csproj'
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -16,7 +17,9 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
         $Version = '1.0.0'
     }
 }
-$Version = $Version.Trim() -replace '^v', ''
+$plan = Get-StringNoteReleasePlan -Version $Version
+$Version = $plan.Version
+$SelfContained = $SelfContained -or $plan.UseVelopack
 Write-Host "弦笺 (StringNote) 构建版本：v$Version"
 $publishPath = if ($SelfContained) {
     Join-Path $repoRoot 'app\Xianpu.Desktop\bin\Release\net10.0-windows\win-x64\publish'
@@ -74,6 +77,11 @@ Remove-Item -Path $portableStage -Recurse -Force
 
 Write-Host "发布完成：$publishPath\Xianpu.Desktop.exe"
 Write-Host "便携压缩包：$zipPath"
+
+if ($plan.UseVelopack) {
+    New-StringNoteVelopackArtifacts -Plan $plan -PublishPath $publishPath -DistPath $distPath
+    Write-Host "Velopack 安装程序：$(Join-Path $distPath "StringNote-Install-$Version.exe")"
+}
 
 $isccPath = $null
 $innoDefault = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
