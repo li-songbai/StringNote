@@ -359,7 +359,7 @@ public static class TabPainter
                 if (n.Technique is TabNoteTechnique.BendFullVibrato or TabNoteTechnique.BendRelease or
                     TabNoteTechnique.BendHalfRelease or TabNoteTechnique.PreBendRelease)
                     hasWideBend = true;
-                if (n.LinkToNext is TabLinkKind.Slide or TabLinkKind.HammerOn or TabLinkKind.PullOff &&
+                if (n.LinkToNext is TabLinkKind.Tie or TabLinkKind.Slide or TabLinkKind.HammerOn or TabLinkKind.PullOff &&
                     c + 1 < colCount && sameStringCols.Contains((n.StringIndex, c + 1)))
                     hasAdjLinkToNext = true;
             }
@@ -807,8 +807,14 @@ public static class TabPainter
                 // Strum arrows, percussive slap, and arpeggio waves
                 DrawBarPreNotes(dc, bar, barLeft, barRight, staffTop, StringSpacing, scale: 1.0, columnLayoutOverride: colLayout);
 
+                var prevBar = barIndex > 0 ? bars[barIndex - 1] : null;
+                var nextBar = barIndex + 1 < bars.Count ? bars[barIndex + 1] : null;
+                var prevSameRow = i > 0;
+                var nextSameRow = i + 1 < rowCount;
+
                 // Fret numbers (and grace notes) on non-rest columns
                 var restCols = bar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+                var tiedTargetCells = ComputeTiedTargetCells(bar, prevBar);
                 foreach (var note in bar.Notes)
                 {
                     if (restCols.Contains(note.Column)) continue;
@@ -817,13 +823,9 @@ public static class TabPainter
 
                     var cx = colLayout.GetCenter(note.Column);
                     var sy = staffTop + note.StringIndex * StringSpacing;
-                    DrawNoteCell(dc, note, cx, sy, 10.2, FretTypeface, Ink, paperBackground, pixelsPerDip, scale: 1.0);
+                    var isTiedTarget = tiedTargetCells.Contains((note.Column, note.StringIndex));
+                    DrawNoteCell(dc, note, cx, sy, 10.2, FretTypeface, Ink, paperBackground, pixelsPerDip, scale: 1.0, isTiedTarget: isTiedTarget);
                 }
-
-                var prevBar = barIndex > 0 ? bars[barIndex - 1] : null;
-                var nextBar = barIndex + 1 < bars.Count ? bars[barIndex + 1] : null;
-                var prevSameRow = i > 0;
-                var nextSameRow = i + 1 < rowCount;
 
                 // On-staff rests, links (including cross-bar ties/slides), repeat/Volta brackets, accents, tuplets, and stems
                 DrawBarPostNotes(
@@ -1135,6 +1137,52 @@ public static class TabPainter
         return result;
     }
 
+    internal static HashSet<(int Col, int Str)> ComputeTiedTargetCells(TabBar bar, TabBar? prevBar)
+    {
+        var result = new HashSet<(int Col, int Str)>();
+        var colCount = Math.Max(1, bar.ColumnCount);
+        var restCols = bar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+
+        foreach (var note in bar.Notes)
+        {
+            if (restCols.Contains(note.Column) || note.LinkToNext != TabLinkKind.Tie ||
+                note.StringIndex is < 0 or > 5 || note.Column < 0 || note.Column >= colCount)
+                continue;
+
+            var nextNote = bar.Notes
+                .Where(n => !restCols.Contains(n.Column) && n.StringIndex == note.StringIndex &&
+                            n.Column > note.Column && n.Column < colCount && !string.IsNullOrWhiteSpace(n.Fret))
+                .OrderBy(n => n.Column)
+                .FirstOrDefault();
+
+            if (nextNote is not null)
+                result.Add((nextNote.Column, nextNote.StringIndex));
+        }
+
+        if (prevBar is not null)
+        {
+            var prevRestCols = prevBar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+            for (var str = 0; str < 6; str++)
+            {
+                var lastPrev = prevBar.Notes
+                    .Where(n => !prevRestCols.Contains(n.Column) && n.StringIndex == str && !string.IsNullOrWhiteSpace(n.Fret))
+                    .OrderByDescending(n => n.Column)
+                    .FirstOrDefault();
+                if (lastPrev is null || lastPrev.LinkToNext != TabLinkKind.Tie)
+                    continue;
+
+                var firstHere = bar.Notes
+                    .Where(n => !restCols.Contains(n.Column) && n.StringIndex == str && !string.IsNullOrWhiteSpace(n.Fret))
+                    .OrderBy(n => n.Column)
+                    .FirstOrDefault();
+                if (firstHere is not null)
+                    result.Add((firstHere.Column, str));
+            }
+        }
+
+        return result;
+    }
+
     public static void DrawNoteCell(
         DrawingContext dc,
         TabNote note,
@@ -1145,15 +1193,17 @@ public static class TabPainter
         Brush inkBrush,
         Brush paperBackground,
         double pixelsPerDip,
-        double scale = 1.0)
+        double scale = 1.0,
+        bool isTiedTarget = false)
     {
         var displayFret = note.Technique switch
         {
             TabNoteTechnique.GhostNote => $"({note.Fret})",
             TabNoteTechnique.NaturalHarmonic or TabNoteTechnique.ArtificialHarmonic or TabNoteTechnique.PinchHarmonic => $"<{note.Fret}>",
-            _ => note.Fret
+            _ => isTiedTarget ? $"({note.Fret})" : note.Fret
         };
-        var ft = CreateText(displayFret, fretFontSize, fretTypeface, inkBrush, pixelsPerDip);
+        var effectiveInk = isTiedTarget ? Quiet : inkBrush;
+        var ft = CreateText(displayFret, fretFontSize, fretTypeface, effectiveInk, pixelsPerDip);
         var mainLeft = cx - ft.Width / 2;
         var mainRight = mainLeft + ft.Width;
         var mainMask = new Rect(mainLeft - 2.5 * scale, sy - ft.Height / 2 + 0.5 * scale, ft.Width + 5.0 * scale, ft.Height - 1.0 * scale);
@@ -1795,11 +1845,12 @@ public static class TabPainter
         string? nextGraceFret = null)
     {
         var leftEdgeOffset = ((fret1?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale;
-        var rightEdgeOffset = ((fret2?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale + GetGraceLeftExtent(nextGraceFret, scale);
-        if (x2 - rightEdgeOffset <= x1 + leftEdgeOffset + 2.0 * scale) return;
+        var graceExtent = GetGraceLeftExtent(nextGraceFret, scale);
+        var rightEdgeOffset = ((fret2?.Trim().Length ?? 1) >= 2 ? 6.8 : 5.2) * scale + graceExtent;
 
         if (kind == TabLinkKind.Slide)
         {
+            if (x2 - rightEdgeOffset <= x1 + leftEdgeOffset + 2.0 * scale) return;
             var p1 = TryParseFretNumber(fret1);
             var p2 = TryParseFretNumber(fret2);
             var up = p1 is not null && p2 is not null ? p2.Value >= p1.Value : true;
@@ -1814,6 +1865,15 @@ public static class TabPainter
         {
             var startX = x1 + leftEdgeOffset * 0.88;
             var endX = x2 - rightEdgeOffset * 0.88;
+            // Arcs (Tie / HammerOn / PullOff) sit above the fret digits, so tighten anchors gracefully on dense adjacent columns instead of dropping the arc
+            if (endX - startX < 4.0 * scale && graceExtent <= 0.01 && x2 - x1 >= 6.0 * scale)
+            {
+                var inset = Math.Min(2.4 * scale, (x2 - x1) * 0.18);
+                startX = x1 + inset;
+                endX = x2 - inset;
+            }
+            if (endX - startX < 3.5 * scale) return;
+
             var span = Math.Max(8.0, endX - startX);
             var arcLift = Math.Min(6.8 * scale, Math.Max(4.2 * scale, span * 0.14));
             var startPt = new Point(startX, sy - 3.8 * scale);
