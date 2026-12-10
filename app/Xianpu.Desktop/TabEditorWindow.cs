@@ -2753,8 +2753,12 @@ internal static class TabEditorWindow
                     // Strum arrows, percussive slap, and arpeggio waves
                     TabPainter.DrawBarPreNotes(dc, bar, barLeft, barRight, staffTop, StringSpacing, scale: 1.45);
 
+                    var prevBar = bIdx > 0 ? bars[bIdx - 1] : null;
+                    var nextBar = bIdx + 1 < bars.Count ? bars[bIdx + 1] : null;
+
                     // Fret notes (and grace notes) on non-rest columns
                     var restCols = bar.ColumnMetas.Where(m => m.IsRest).Select(m => m.Column).ToHashSet();
+                    var tiedTargetCells = TabPainter.ComputeTiedTargetCells(bar, prevBar);
                     foreach (var note in bar.Notes)
                     {
                         if (restCols.Contains(note.Column))
@@ -2763,11 +2767,9 @@ internal static class TabEditorWindow
                             continue;
                         var cx = barLeft + (note.Column + 0.5) * colWidth;
                         var sy = staffTop + note.StringIndex * StringSpacing;
-                        TabPainter.DrawNoteCell(dc, note, cx, sy, 12.5, FretFont, InkBrush, Brushes.White, _pixelsPerDip, scale: 1.35);
+                        var isTiedTarget = tiedTargetCells.Contains((note.Column, note.StringIndex));
+                        TabPainter.DrawNoteCell(dc, note, cx, sy, 12.5, FretFont, InkBrush, Brushes.White, _pixelsPerDip, scale: 1.35, isTiedTarget: isTiedTarget);
                     }
-
-                    var prevBar = bIdx > 0 ? bars[bIdx - 1] : null;
-                    var nextBar = bIdx + 1 < bars.Count ? bars[bIdx + 1] : null;
 
                     var nextBarLayout = nextBar is not null && i + 1 < countInRow
                         ? TabPainter.TabBarColumnLayout.CreateUniform(barRight, barRight + GetBarWidth(nextBar), Math.Max(1, nextBar.ColumnCount))

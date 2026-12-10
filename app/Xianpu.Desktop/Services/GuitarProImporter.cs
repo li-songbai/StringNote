@@ -185,7 +185,53 @@ internal static class GuitarProImporter
             ? activeVoices
             : (source.Voices.FirstOrDefault() is { } fallbackVoice ? [fallbackVoice] : Array.Empty<Voice>());
 
-        if (voicesToRead.Any(voice => voice.Beats.Any(beat => beat.GraceType != GraceType.None)))
+        var attachedGraceByMainNote = new Dictionary<Note, Note>(ReferenceEqualityComparer.Instance);
+        var hasUnattachedGrace = false;
+        foreach (var voice in voicesToRead)
+        {
+            var pendingGraceByString = new Dictionary<int, Note>();
+            foreach (var beat in voice.Beats)
+            {
+                if (beat.IsEmpty)
+                    continue;
+                if (beat.GraceType != GraceType.None)
+                {
+                    foreach (var gNote in beat.Notes)
+                    {
+                        var str = (int)gNote.String;
+                        if (str is < 1 or > 6 || gNote.Fret is < 0 or > 36 || gNote.IsDead)
+                        {
+                            hasUnattachedGrace = true;
+                            continue;
+                        }
+                        if (pendingGraceByString.ContainsKey(str))
+                            hasUnattachedGrace = true;
+                        pendingGraceByString[str] = gNote;
+                    }
+                    continue;
+                }
+
+                if (pendingGraceByString.Count > 0)
+                {
+                    foreach (var mainNote in beat.Notes)
+                    {
+                        var str = (int)mainNote.String;
+                        if (pendingGraceByString.Remove(str, out var gNote))
+                            attachedGraceByMainNote[mainNote] = gNote;
+                    }
+                    if (pendingGraceByString.Count > 0)
+                    {
+                        hasUnattachedGrace = true;
+                        pendingGraceByString.Clear();
+                    }
+                }
+            }
+
+            if (pendingGraceByString.Count > 0)
+                hasUnattachedGrace = true;
+        }
+
+        if (hasUnattachedGrace)
             warnings.Add("部分倚音未保留。");
 
         var beatGroups = voicesToRead
@@ -262,7 +308,8 @@ internal static class GuitarProImporter
                 var stringIndex = 6 - (int)note.String;
                 if (!usedStrings.Add(stringIndex))
                     continue;
-                bar.Notes.Add(ConvertNote(note, column, beat.Tap, warnings));
+                attachedGraceByMainNote.TryGetValue(note, out var graceNote);
+                bar.Notes.Add(ConvertNote(note, column, beat.Tap, graceNote, warnings));
             }
         }
         return bar;
@@ -271,7 +318,20 @@ internal static class GuitarProImporter
     private static int ToColumn(Beat beat, int columns, double barTicks) =>
         Math.Clamp((int)Math.Round(beat.DisplayStart * columns / barTicks), 0, columns - 1);
 
-    private static TabNote ConvertNote(Note note, int column, bool tap, HashSet<string> warnings)
+    private static TabLinkKind ResolveGraceLink(Note graceNote, Note targetNote)
+    {
+        if (graceNote.SlideTarget is not null || graceNote.SlideOutType != SlideOutType.None)
+            return TabLinkKind.Slide;
+        if (graceNote.HammerPullDestination is { } hammer)
+            return hammer.Fret >= graceNote.Fret ? TabLinkKind.HammerOn : TabLinkKind.PullOff;
+        if (targetNote.IsHammerPullDestination)
+            return targetNote.Fret >= graceNote.Fret ? TabLinkKind.HammerOn : TabLinkKind.PullOff;
+        if (graceNote.TieDestination is not null)
+            return TabLinkKind.Tie;
+        return TabLinkKind.None;
+    }
+
+    private static TabNote ConvertNote(Note note, int column, bool tap, Note? graceNote, HashSet<string> warnings)
     {
         var link = note.TieDestination is not null ? TabLinkKind.Tie
             : note.HammerPullDestination is { } hammer ? (hammer.Fret >= note.Fret ? TabLinkKind.HammerOn : TabLinkKind.PullOff)
@@ -317,6 +377,8 @@ internal static class GuitarProImporter
             Column = column,
             StringIndex = 6 - (int)note.String,
             Fret = note.IsDead ? "x" : note.Fret.ToString(CultureInfo.InvariantCulture),
+            GraceFret = graceNote is not null ? graceNote.Fret.ToString(CultureInfo.InvariantCulture) : "",
+            GraceLink = graceNote is not null ? ResolveGraceLink(graceNote, note) : TabLinkKind.None,
             LinkToNext = link,
             Technique = technique,
             BendCurve = note.BendPoints is { Count: > 0 } points

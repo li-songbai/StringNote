@@ -266,4 +266,63 @@ public sealed class GuitarProImporterTests
         Assert.Equal(LibraryData.CategoryFingerstyle, imported.Song.Category);
         Assert.Equal(4, Assert.Single(Assert.Single(imported.Song.TabSections).Bars).Notes.Count);
     }
+
+    [Fact]
+    public void GraceNotesAttachToFollowingSameStringMainNotesWithoutWarning()
+    {
+        var score = ScoreLoader.LoadAlphaTex("\\tempo 64 . :4 5.4{gr h} 6.4 8.3{gr sl} 10.3 9.3{gr sl} 8.3 6.3", null);
+        score.Tracks[0].PlaybackInfo.Program = 29;
+
+        var track = Assert.Single(GuitarProImporter.GetGuitarTracks(score));
+        var imported = GuitarProImporter.ConvertTrack(score, track, "倚音测试");
+        var bar = Assert.Single(Assert.Single(imported.Song.TabSections).Bars);
+
+        Assert.DoesNotContain(imported.Warnings, w => w.Contains("倚音"));
+        Assert.Equal(4, bar.Notes.Count);
+        Assert.Equal(("6", "5", TabLinkKind.HammerOn), (bar.Notes[0].Fret, bar.Notes[0].GraceFret, bar.Notes[0].GraceLink));
+        Assert.Equal(("10", "8", TabLinkKind.Slide), (bar.Notes[1].Fret, bar.Notes[1].GraceFret, bar.Notes[1].GraceLink));
+        Assert.Equal(("8", "9", TabLinkKind.Slide), (bar.Notes[2].Fret, bar.Notes[2].GraceFret, bar.Notes[2].GraceLink));
+        Assert.Equal(("6", "", TabLinkKind.None), (bar.Notes[3].Fret, bar.Notes[3].GraceFret, bar.Notes[3].GraceLink));
+    }
+
+    [Fact]
+    public void ComputeTiedTargetCellsMarksChainedAndCrossBarTies()
+    {
+        var bar1 = new TabBar
+        {
+            ColumnCount = 16,
+            Notes =
+            [
+                new TabNote { Column = 6, StringIndex = 3, Fret = "5" },
+                new TabNote { Column = 7, StringIndex = 3, Fret = "5", LinkToNext = TabLinkKind.Tie },
+                new TabNote { Column = 8, StringIndex = 3, Fret = "5", LinkToNext = TabLinkKind.Tie },
+                new TabNote { Column = 12, StringIndex = 3, Fret = "5" },
+                new TabNote { Column = 15, StringIndex = 2, Fret = "8", LinkToNext = TabLinkKind.Tie }
+            ]
+        };
+        var bar2 = new TabBar
+        {
+            ColumnCount = 16,
+            Notes =
+            [
+                new TabNote { Column = 0, StringIndex = 2, Fret = "8" }
+            ]
+        };
+
+        var bar1Targets = TabPainter.ComputeTiedTargetCells(bar1, prevBar: null);
+        Assert.Contains((8, 3), bar1Targets);
+        Assert.Contains((12, 3), bar1Targets);
+        Assert.DoesNotContain((6, 3), bar1Targets);
+        Assert.DoesNotContain((7, 3), bar1Targets);
+
+        var bar2Targets = TabPainter.ComputeTiedTargetCells(bar2, prevBar: bar1);
+        Assert.Contains((0, 2), bar2Targets);
+
+        // Adjacent tie reserves extra column spacing so the tie arc is not clipped
+        var untied = bar1.Clone();
+        untied.Notes[1].LinkToNext = TabLinkKind.None;
+        var tiedLayout = TabPainter.TabBarColumnLayout.CreateAdaptive(bar1, 0, 220);
+        var untiedLayout = TabPainter.TabBarColumnLayout.CreateAdaptive(untied, 0, 220);
+        Assert.True(tiedLayout.GetCenter(8) - tiedLayout.GetCenter(7) > untiedLayout.GetCenter(8) - untiedLayout.GetCenter(7));
+    }
 }
