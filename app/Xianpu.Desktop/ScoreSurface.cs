@@ -193,6 +193,34 @@ public sealed partial class ScoreSurface : FrameworkElement
         InvalidateVisual();
     }
 
+    public bool TryGetTabPlayheadRowBand(
+        string sectionId,
+        int barIndex,
+        out int rowIndex,
+        out double rowTopInSurface,
+        out double rowHeightInSurface)
+    {
+        rowIndex = -1;
+        rowTopInSurface = 0;
+        rowHeightInSurface = 0;
+        if (string.IsNullOrWhiteSpace(sectionId))
+            return false;
+
+        foreach (var layout in _tabLayouts)
+        {
+            if (layout.Section.Id != sectionId)
+                continue;
+            if (TabPainter.TryGetBarRowVerticalBand(layout.Section, layout.Bounds.Width, barIndex,
+                    out rowIndex, out var relTop, out rowHeightInSurface))
+            {
+                rowTopInSurface = layout.Bounds.Top + relTop;
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
     public bool IsPointInteractive(Point point) =>
         FindChord(point) is not null ||
         FindChordGuideItem(point) is not null ||

@@ -634,6 +634,40 @@ public static class TabPainter
         return total;
     }
 
+    public static bool TryGetBarRowVerticalBand(
+        TabSection section,
+        double availableWidth,
+        int barIndex,
+        out int rowIndex,
+        out double rowTopOffset,
+        out double rowHeight)
+    {
+        rowIndex = -1;
+        rowTopOffset = 0;
+        rowHeight = 0;
+        if (barIndex < 0 || barIndex >= section.Bars.Count)
+            return false;
+
+        var rhythmHeight = section.ShowRhythmStems ? RhythmRowHeight : 8.0;
+        var rows = ComputeSectionRows(availableWidth, section);
+        var curY = HeaderHeight;
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            var topHeight = ComputeRowTopHeight(section, row);
+            var h = BarHeadingRowHeight + topHeight + StaffHeight + rhythmHeight + RowBottomGap;
+            if (row.Bars.Any(b => b.BarIndex == barIndex))
+            {
+                rowIndex = r;
+                rowTopOffset = curY;
+                rowHeight = h;
+                return true;
+            }
+            curY += h;
+        }
+        return false;
+    }
+
     public static void DrawSection(
         DrawingContext dc,
         TabSection section,

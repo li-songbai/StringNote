@@ -521,7 +521,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         {
             AdjustZoom(e.Delta > 0 ? 0.1 : -0.1);
             e.Handled = true;
+            return;
         }
+
+        NotifyUserManualScoreScroll();
     }
 
     private void ScoreScrollViewer_PreviewMouseDown(object sender, MouseButtonEventArgs e)
