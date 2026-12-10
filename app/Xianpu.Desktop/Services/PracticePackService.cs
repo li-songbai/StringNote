@@ -144,7 +144,7 @@ public static class PracticePackService
                 AudioEntry: audioEntryName,
                 OriginalFileName: safeAudioFileName,
                 BaseBpm: baseBpm,
-                SyncOffsetSec: Math.Max(0.0, Math.Round(track.SyncOffsetSec, 3)),
+                SyncOffsetSec: double.IsFinite(track.SyncOffsetSec) ? Math.Clamp(Math.Round(track.SyncOffsetSec, 3), -600.0, 36000.0) : 0.0,
                 LoopASec: track.LoopASec,
                 LoopBSec: track.LoopBSec,
                 DetectedKey: track.DetectedKey ?? "",
@@ -310,7 +310,7 @@ public static class PracticePackService
                     LastPlayedAt: DateTime.Now,
                     RelativePath: importedAsset.RelativePath,
                     SizeBytes: importedAsset.SizeBytes,
-                    SyncOffsetSec: Math.Max(0.0, backingMeta.SyncOffsetSec),
+                    SyncOffsetSec: double.IsFinite(backingMeta.SyncOffsetSec) ? Math.Clamp(Math.Round(backingMeta.SyncOffsetSec, 3), -600.0, 36000.0) : 0.0,
                     BaseBpm: safeBaseBpm);
 
                 SqliteLibraryRepository.UpsertAudioDeckTrack(store.LibraryPath, boundTrack);
