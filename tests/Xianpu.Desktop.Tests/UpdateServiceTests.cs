@@ -68,6 +68,37 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal("StringNote-Setup-1.6.7.exe", result.AssetName);
     }
 
+    [Fact]
+    public void InnoInstallationPrefersVelopackInstallerForSeamlessMigration()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+                "assets": [
+                    {"name":"StringNote-Setup-1.6.9.exe", "browser_download_url":"https://example.com/inno.exe"},
+                    {"name":"StringNote-Install-1.6.9.exe", "browser_download_url":"https://example.com/velopack.exe"}
+                ]
+            }
+            """);
+
+        var migrated = UpdateService.SelectPreferredAsset(doc.RootElement, preferVelopackMigration: true);
+        Assert.NotNull(migrated);
+        Assert.Equal("StringNote-Install-1.6.9.exe", migrated!.Name);
+        Assert.True(UpdateService.IsVelopackInstallerPath(@"C:\Temp\StringNote-Install-1.6.9.exe"));
+        Assert.False(UpdateService.IsVelopackInstallerPath(@"C:\Temp\StringNote-Setup-1.6.9.exe"));
+
+        var script = UpdateService.BuildInnoToVelopackMigrationScript(12345, @"C:\Temp\StringNote-Install-1.6.9.exe", @"D:\Programs\StringNote\unins000.exe");
+        Assert.Contains("12345", script);
+        Assert.Contains("--silent", script);
+        Assert.Contains("if not errorlevel 1", script);
+        Assert.Contains("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART", script);
+
+        Directory.CreateDirectory(_downloadDir);
+        Assert.Null(UpdateService.TryFindInnoUninstallerPath(_downloadDir));
+        var fakeUnins = Path.Combine(_downloadDir, "unins000.exe");
+        File.WriteAllBytes(fakeUnins, [1, 2, 3]);
+        Assert.Equal(fakeUnins, UpdateService.TryFindInnoUninstallerPath(_downloadDir));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

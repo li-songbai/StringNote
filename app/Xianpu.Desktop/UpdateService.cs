@@ -141,7 +141,8 @@ public static class UpdateService
             var releaseNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? "" : "";
             var htmlUrl = root.TryGetProperty("html_url", out var htmlProp) ? htmlProp.GetString() ?? ReleasesPageUrl : ReleasesPageUrl;
 
-            var asset = SelectPreferredAsset(root);
+            var preferVelopackMigration = TryFindInnoUninstallerPath() is not null;
+            var asset = SelectPreferredAsset(root, preferVelopackMigration);
             var hasUpdate = VersionComparer.VersionRelease.Compare(latestVersion, currentVersion) > 0;
 
             return new UpdateCheckResult(
@@ -305,11 +306,82 @@ public static class UpdateService
         }
     }
 
+    internal static string? TryFindInnoUninstallerPath(string? baseDirectory = null)
+    {
+        try
+        {
+            var dir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+            if (string.IsNullOrWhiteSpace(dir))
+                return null;
+            var candidate = Path.Combine(dir, "unins000.exe");
+            return File.Exists(candidate) ? candidate : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsVelopackInstallerPath(string? installerPath) =>
+        !string.IsNullOrWhiteSpace(installerPath) &&
+        Path.GetFileName(installerPath).StartsWith("StringNote-Install-", StringComparison.OrdinalIgnoreCase) &&
+        installerPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    internal static string BuildInnoToVelopackMigrationScript(int currentPid, string velopackInstallerPath, string innoUninstallerPath) =>
+        $"""
+        @echo off
+        setlocal
+        set "WAIT=0"
+        :wait_exit
+        tasklist /FI "PID eq {currentPid}" 2>nul | find /I "{currentPid}" >nul
+        if errorlevel 1 goto run_install
+        set /a WAIT+=1
+        if %WAIT% GEQ 30 goto run_install
+        ping -n 1 -w 500 127.0.0.1 >nul
+        goto wait_exit
+        :run_install
+        "{velopackInstallerPath}" --silent
+        if not errorlevel 1 (
+            if exist "{innoUninstallerPath}" (
+                "{innoUninstallerPath}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+            )
+        )
+        del "%~f0" >nul 2>&1
+        """;
+
     public static void LaunchInstallerAndExit(string installerPath)
     {
         var ext = Path.GetExtension(installerPath);
         if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
         {
+            if (IsVelopackInstallerPath(installerPath))
+            {
+                var oldUninstaller = TryFindInnoUninstallerPath();
+                if (!string.IsNullOrWhiteSpace(oldUninstaller))
+                {
+                    var scriptDir = Path.Combine(Path.GetTempPath(), "StringNote-Updates");
+                    Directory.CreateDirectory(scriptDir);
+                    var scriptPath = Path.Combine(scriptDir, $"migrate-{Guid.NewGuid():N}.cmd");
+                    var script = BuildInnoToVelopackMigrationScript(Environment.ProcessId, installerPath, oldUninstaller);
+                    File.WriteAllText(scriptPath, script, System.Text.Encoding.Default);
+                    Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{scriptPath}\"\"")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    Application.Current?.Shutdown();
+                    return;
+                }
+
+                Process.Start(new ProcessStartInfo(installerPath, "--silent")
+                {
+                    UseShellExecute = true
+                });
+                Application.Current?.Shutdown();
+                return;
+            }
+
             Process.Start(new ProcessStartInfo(installerPath, "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /LAUNCHAFTERUPDATE")
             {
                 UseShellExecute = true
@@ -327,9 +399,9 @@ public static class UpdateService
         }
     }
 
-    private sealed record ReleaseAsset(string Name, string Url, long? SizeBytes, string? Digest);
+    internal sealed record ReleaseAsset(string Name, string Url, long? SizeBytes, string? Digest);
 
-    private static ReleaseAsset? SelectPreferredAsset(JsonElement root)
+    internal static ReleaseAsset? SelectPreferredAsset(JsonElement root, bool preferVelopackMigration = false)
     {
         if (!root.TryGetProperty("assets", out var assetsProp) || assetsProp.ValueKind != JsonValueKind.Array)
             return null;
@@ -349,6 +421,15 @@ public static class UpdateService
                 ? (digestProp.ValueKind == JsonValueKind.String ? digestProp.GetString() : digestProp.GetRawText())
                 : null;
             candidates.Add(new ReleaseAsset(name, url, size, digest));
+        }
+
+        if (preferVelopackMigration)
+        {
+            var velopackInstaller = candidates.FirstOrDefault(a =>
+                a.Name.StartsWith("StringNote-Install-", StringComparison.OrdinalIgnoreCase) &&
+                a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+            if (velopackInstaller is not null)
+                return velopackInstaller;
         }
 
         return candidates.FirstOrDefault(a => a.Name.StartsWith("StringNote-Setup-", StringComparison.OrdinalIgnoreCase) &&
