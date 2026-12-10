@@ -45,6 +45,52 @@ public sealed class PracticeBarLoopTests
         Assert.Null(PracticeBarLoop.Find(visits, 1, 2, 0, 0, 20));
     }
 
+    [Fact]
+    public void PlayheadFollowScrollPositionsActiveRowInTopSightReadingZone()
+    {
+        var section = new TabSection
+        {
+            TimeSignature = "4/4",
+            Bars = Enumerable.Range(0, 12).Select(_ => new TabBar { ColumnCount = 8 }).ToList()
+        };
+
+        Assert.True(TabPainter.TryGetBarRowVerticalBand(section, 700, 0, out var row0, out var top0, out var h0));
+        Assert.True(TabPainter.TryGetBarRowVerticalBand(section, 700, 11, out var rowLast, out var topLast, out var hLast));
+        Assert.Equal(0, row0);
+        Assert.True(rowLast > row0);
+        Assert.True(topLast > top0);
+        Assert.True(h0 > 60 && hLast > 60);
+
+        // Row at Y=460 in an 800px viewport (row height 140px) scrolls to place it near ~128px from top (1st–2nd row)
+        var target = MainWindow.ComputeTabPlayheadFollowScrollTarget(
+            rowTopInViewer: 460,
+            rowHeightInViewer: 140,
+            currentOffset: 0,
+            viewportHeight: 800,
+            scrollableHeight: 1200,
+            recentlyManuallyScrolled: false);
+        Assert.NotNull(target);
+        Assert.InRange(target!.Value, 320, 350);
+
+        // Respect manual wheel peek while the active row is still fully visible
+        Assert.Null(MainWindow.ComputeTabPlayheadFollowScrollTarget(
+            rowTopInViewer: 460,
+            rowHeightInViewer: 140,
+            currentOffset: 0,
+            viewportHeight: 800,
+            scrollableHeight: 1200,
+            recentlyManuallyScrolled: true));
+
+        // Even after manual scroll, resume following once the active row moves below viewport
+        Assert.NotNull(MainWindow.ComputeTabPlayheadFollowScrollTarget(
+            rowTopInViewer: 740,
+            rowHeightInViewer: 140,
+            currentOffset: 0,
+            viewportHeight: 800,
+            scrollableHeight: 1200,
+            recentlyManuallyScrolled: true));
+    }
+
     private static PracticeBarVisit[] BuildVisits(TabSection section)
     {
         var barStarts = new List<int>();

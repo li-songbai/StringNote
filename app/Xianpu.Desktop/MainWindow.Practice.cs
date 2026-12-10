@@ -1259,7 +1259,135 @@ public partial class MainWindow
         }
 
         if (clearPlayhead && _playingTabSection is null)
+        {
             ScoreSurface?.SetTabSectionPlayhead(null, null);
+            ResetTabPlayheadAutoScroll();
+        }
+    }
+
+    private (string SectionId, int RowIndex)? _lastFollowedTabRow;
+    private long _lastManualScrollTickMs;
+    private DispatcherTimer? _playheadScrollTimer;
+    private double _playheadScrollStartOffset;
+    private double _playheadScrollTargetOffset;
+    private long _playheadScrollStartTickMs;
+    private const double PlayheadScrollDurationMs = 220.0;
+
+    internal static double? ComputeTabPlayheadFollowScrollTarget(
+        double rowTopInViewer,
+        double rowHeightInViewer,
+        double currentOffset,
+        double viewportHeight,
+        double scrollableHeight,
+        bool recentlyManuallyScrolled)
+    {
+        if (scrollableHeight <= 1.0 || viewportHeight <= 1.0 || rowHeightInViewer <= 0.0)
+            return null;
+
+        var rowBottomInViewer = rowTopInViewer + rowHeightInViewer;
+        if (recentlyManuallyScrolled && rowTopInViewer >= 0.0 && rowBottomInViewer <= viewportHeight)
+            return null;
+
+        // Place active row cleanly in the 1st–2nd row sight-reading zone (~16% from top, capped to ~1 row height)
+        var anchorY = Math.Clamp(viewportHeight * 0.16, 24.0, Math.Max(24.0, rowHeightInViewer * 0.95));
+        var rowAbsTop = currentOffset + rowTopInViewer;
+        var target = Math.Clamp(rowAbsTop - anchorY, 0.0, scrollableHeight);
+        if (Math.Abs(target - currentOffset) < 12.0)
+            return null;
+
+        return target;
+    }
+
+    private void FollowTabPlayheadInViewport(string sectionId, TabPlayheadState playhead, bool forceFollow = false)
+    {
+        if (ScoreScrollViewer is null || ScoreSurface is null || !ScoreScrollViewer.IsVisible || !ScoreSurface.IsVisible)
+            return;
+        if (playhead.ActiveBarIndex < 0)
+            return;
+        if (!ScoreSurface.TryGetTabPlayheadRowBand(sectionId, playhead.ActiveBarIndex, out var rowIndex, out var rowTopInSurface, out var rowHeightInSurface))
+            return;
+
+        if (!forceFollow && _lastFollowedTabRow == (sectionId, rowIndex))
+            return;
+
+        _lastFollowedTabRow = (sectionId, rowIndex);
+
+        try
+        {
+            var transform = ScoreSurface.TransformToAncestor(ScoreScrollViewer);
+            var rowTopInViewer = transform.Transform(new Point(0, rowTopInSurface)).Y;
+            var rowBottomInViewer = transform.Transform(new Point(0, rowTopInSurface + rowHeightInSurface)).Y;
+            var rowHeightInViewer = Math.Max(1.0, rowBottomInViewer - rowTopInViewer);
+            var recentlyManuallyScrolled = !forceFollow && (Environment.TickCount64 - _lastManualScrollTickMs) < 3000;
+
+            var target = ComputeTabPlayheadFollowScrollTarget(
+                rowTopInViewer,
+                rowHeightInViewer,
+                ScoreScrollViewer.VerticalOffset,
+                ScoreScrollViewer.ViewportHeight,
+                ScoreScrollViewer.ScrollableHeight,
+                recentlyManuallyScrolled);
+
+            if (target is { } targetOffset)
+                AnimateScoreScrollToVerticalOffset(targetOffset);
+        }
+        catch
+        {
+            // Ignore visual tree detach race during mode/song switches.
+        }
+    }
+
+    private void AnimateScoreScrollToVerticalOffset(double targetOffset)
+    {
+        if (ScoreScrollViewer is null)
+            return;
+
+        _playheadScrollStartOffset = ScoreScrollViewer.VerticalOffset;
+        _playheadScrollTargetOffset = Math.Clamp(targetOffset, 0.0, ScoreScrollViewer.ScrollableHeight);
+        if (Math.Abs(_playheadScrollTargetOffset - _playheadScrollStartOffset) < 2.0)
+        {
+            ScoreScrollViewer.ScrollToVerticalOffset(_playheadScrollTargetOffset);
+            return;
+        }
+
+        _playheadScrollStartTickMs = Environment.TickCount64;
+        if (_playheadScrollTimer is null)
+        {
+            _playheadScrollTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(16)
+            };
+            _playheadScrollTimer.Tick += (_, _) =>
+            {
+                if (ScoreScrollViewer is null)
+                {
+                    _playheadScrollTimer?.Stop();
+                    return;
+                }
+                var elapsed = Environment.TickCount64 - _playheadScrollStartTickMs;
+                var t = Math.Clamp(elapsed / PlayheadScrollDurationMs, 0.0, 1.0);
+                var ease = 1.0 - Math.Pow(1.0 - t, 3.0);
+                var next = _playheadScrollStartOffset + (_playheadScrollTargetOffset - _playheadScrollStartOffset) * ease;
+                ScoreScrollViewer.ScrollToVerticalOffset(next);
+                if (t >= 1.0)
+                    _playheadScrollTimer?.Stop();
+            };
+        }
+
+        if (!_playheadScrollTimer.IsEnabled)
+            _playheadScrollTimer.Start();
+    }
+
+    private void ResetTabPlayheadAutoScroll()
+    {
+        _lastFollowedTabRow = null;
+        _playheadScrollTimer?.Stop();
+    }
+
+    private void NotifyUserManualScoreScroll()
+    {
+        _lastManualScrollTickMs = Environment.TickCount64;
+        _playheadScrollTimer?.Stop();
     }
 
     private void UpdatePracticeBackingSyncAtPosition(double posSec, bool triggerMetronome)
@@ -1267,10 +1395,12 @@ public partial class MainWindow
         if (!_practiceSyncEnabled)
             return;
 
-        if (posSec < _practiceSyncLastPosSec - 0.05)
+        var jumpedBack = posSec < _practiceSyncLastPosSec - 0.05;
+        if (jumpedBack)
         {
             _practiceSyncLastTimelineIdx = -1;
             _practiceSyncLastMetronomeBeat = -1;
+            _lastFollowedTabRow = null;
         }
         _practiceSyncLastPosSec = posSec;
 
@@ -1284,11 +1414,15 @@ public partial class MainWindow
                 var clampedMs = Math.Max(0.0, syncElapsedMs);
                 var playhead = TabPainter.EvaluatePlayheadAt(_practiceSyncTimeline, clampedMs, ref _practiceSyncLastTimelineIdx);
                 if (playhead is not null)
+                {
                     ScoreSurface?.SetTabSectionPlayhead(sec.Id, playhead);
+                    FollowTabPlayheadInViewport(sec.Id, playhead, forceFollow: jumpedBack);
+                }
             }
             else if (_playingTabSection is null)
             {
                 ScoreSurface?.SetTabSectionPlayhead(null, null);
+                ResetTabPlayheadAutoScroll();
             }
         }
 

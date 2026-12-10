@@ -1598,6 +1598,7 @@ public partial class MainWindow
         if (ScoreSurface is not null)
             ScoreSurface.PreviewVisibleBand = null;
         ScoreSurface?.SetTabSectionPlayhead(null, null);
+        ResetTabPlayheadAutoScroll();
     }
 
     private async void ToggleMainScoreTabPreview(TabSection section)
@@ -1755,6 +1756,7 @@ public partial class MainWindow
                 ScoreSurface.PreviewVisibleBand = (top - 400, bottom + 400);
             }
             ScoreSurface.SetTabSectionPlayhead(section.Id, playhead);
+            FollowTabPlayheadInViewport(section.Id, playhead);
         }
     }
 
