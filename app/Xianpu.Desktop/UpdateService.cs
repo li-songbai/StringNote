@@ -330,14 +330,15 @@ public static class UpdateService
     internal static string BuildInnoToVelopackMigrationScript(int currentPid, string velopackInstallerPath, string innoUninstallerPath) =>
         $"""
         @echo off
+        chcp 65001 >nul
         setlocal
         set "WAIT=0"
         :wait_exit
         tasklist /FI "PID eq {currentPid}" 2>nul | find /I "{currentPid}" >nul
         if errorlevel 1 goto run_install
         set /a WAIT+=1
-        if %WAIT% GEQ 30 goto run_install
-        ping -n 1 -w 500 127.0.0.1 >nul
+        if %WAIT% GEQ 15 goto run_install
+        ping -n 2 127.0.0.1 >nul
         goto wait_exit
         :run_install
         "{velopackInstallerPath}" --silent
@@ -363,7 +364,7 @@ public static class UpdateService
                     Directory.CreateDirectory(scriptDir);
                     var scriptPath = Path.Combine(scriptDir, $"migrate-{Guid.NewGuid():N}.cmd");
                     var script = BuildInnoToVelopackMigrationScript(Environment.ProcessId, installerPath, oldUninstaller);
-                    File.WriteAllText(scriptPath, script, System.Text.Encoding.Default);
+                    File.WriteAllText(scriptPath, script, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                     Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{scriptPath}\"\"")
                     {
                         UseShellExecute = false,
