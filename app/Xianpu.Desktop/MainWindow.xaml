@@ -773,11 +773,12 @@
                                             Background="#236B46" Foreground="#FFFFFF" BorderBrush="#C5E0CF" FontWeight="SemiBold"
                                             Click="PracticeAudioSyncToggle_Click"
                                             ToolTip="开启后，播放伴奏将作为主时钟同步驱动六线谱绿色光标与节拍器，并自动跟随倍速、进度条与 A–B 循环" />
-                                    <Button x:Name="PracticeAudioOffsetBtn" Content="对齐 0.0s" Padding="6,2" FontSize="11" Margin="0,1,5,1"
+                                    <Button x:Name="PracticeAudioOffsetBtn" Content="对齐 0.00s" Padding="6,2" FontSize="11" Margin="0,1,5,1"
                                             Background="#3F3F46" Foreground="#E4E4E7" BorderBrush="#52525B"
                                             Click="PracticeAudioSetOffset_Click"
                                             MouseRightButtonUp="PracticeAudioOffset_RightClick"
-                                            ToolTip="左键：将当前播放时刻设为六线谱第 1 小节第 1 拍起点&#x0a;右键：±0.1s 微调、对齐到 A 点或重置为 0.0s" />
+                                            PreviewMouseWheel="PracticeAudioOffset_PreviewMouseWheel"
+                                            ToolTip="左键：将当前播放时刻设为第 1 小节起点&#x0a;滚轮：实时微调 ±0.02s（按住 Shift 滚轮 ±0.10s）&#x0a;右键：对齐谱面第 1 个音符、输入负偏移或微调" />
                                     <Button Content="×" Padding="6,2" FontSize="11" Margin="0,1,0,1"
                                             Background="Transparent" Foreground="#A1A1AA" BorderBrush="#52525B"
                                             Click="PracticeAudioUnbind_Click" ToolTip="解除当前曲谱与该伴奏音频的绑定" />

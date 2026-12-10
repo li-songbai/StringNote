@@ -38,6 +38,7 @@ public partial class MainWindow
     private PracticeBarVisit[] _practiceBarVisits = [];
     private TabBeatClock? _practiceBeatClock;
     private int _practiceSyncTotalMs;
+    private int? _practiceSyncFirstNoteMs;
     private int _practiceSyncBpm = 75;
     private int _practiceSyncBeatsPerBar = 4;
     private int _practiceSyncBeatDen = 4;
@@ -1107,6 +1108,7 @@ public partial class MainWindow
         _practiceBarVisits = [];
         _practiceBeatClock = null;
         _practiceSyncTotalMs = 0;
+        _practiceSyncFirstNoteMs = null;
         // Audio-track-native timeline MUST use the backing track's 1.00x BaseBpm so speed ratios stay 100% phase-locked!
         _practiceSyncBpm = _practiceBaseBpm is >= 24 and <= 240
             ? _practiceBaseBpm
@@ -1131,6 +1133,7 @@ public partial class MainWindow
             if (_practiceBarVisits.Length > 0)
                 _practiceBeatClock = new TabBeatClock(sec, _practiceBarVisits);
             _practiceSyncTotalMs = totalMs;
+            _practiceSyncFirstNoteMs = FindFirstSoundingNoteOffsetMs(steps, timeline);
             _practiceSyncBeatsPerBar = beatsPerBar;
             _practiceSyncBeatDen = beatDen;
             break;
@@ -1477,7 +1480,9 @@ public partial class MainWindow
                     _practiceBaseBpm = matched.BaseBpm is >= 24 and <= 240
                         ? matched.BaseBpm
                         : (_selectedSong.Bpm is >= 24 and <= 240 ? _selectedSong.Bpm : 80);
-                    _practiceSyncOffsetSec = Math.Max(0.0, matched.SyncOffsetSec);
+                    _practiceSyncOffsetSec = double.IsFinite(matched.SyncOffsetSec)
+                        ? Math.Clamp(Math.Round(matched.SyncOffsetSec, 2), -600.0, 36000.0)
+                        : 0.0;
                     _practiceDeck!.Volume = _backingVolume;
                     _practiceDeck.Open(absPath, initialSpeed: _practiceSpeed, initialSeekSec: _practiceLoopA, autoPlay: false);
                     _practiceDeck.SetPracticeLoop(_practiceLoopA, _practiceLoopB);
@@ -1590,7 +1595,7 @@ public partial class MainWindow
         if (PracticeAudioOffsetBtn is not null)
         {
             PracticeAudioOffsetBtn.Visibility = _practiceSyncEnabled ? Visibility.Visible : Visibility.Collapsed;
-            PracticeAudioOffsetBtn.Content = $"对齐 {_practiceSyncOffsetSec:0.0}s";
+            PracticeAudioOffsetBtn.Content = FormatPracticeSyncOffsetLabel(_practiceSyncOffsetSec);
         }
 
         RefreshPracticeAudioReadout();
@@ -1797,10 +1802,39 @@ public partial class MainWindow
         SyncPracticeBackingUi();
     }
 
+    internal static int? FindFirstSoundingNoteOffsetMs(
+        IReadOnlyList<TabPlaybackStep> steps,
+        IReadOnlyList<TabScheduledPlayhead> timeline)
+    {
+        var count = Math.Min(steps.Count, timeline.Count);
+        for (var i = 0; i < count; i++)
+        {
+            if (!steps[i].IsRest && (steps[i].MidiNotes.Count > 0 || steps[i].IsSlap))
+                return timeline[i].OffsetMs;
+        }
+        return null;
+    }
+
+    internal static string FormatPracticeSyncOffsetLabel(double offsetSec)
+    {
+        if (Math.Abs(offsetSec) < 0.005)
+            return "对齐 0.00s";
+        return offsetSec > 0 ? $"对齐 +{offsetSec:0.00}s" : $"对齐 {offsetSec:0.00}s";
+    }
+
     private void PracticeAudioSetOffset_Click(object sender, RoutedEventArgs e)
     {
         if (_practiceDeck is null || !_practiceDeck.HasMedia) return;
         ApplyPracticeSyncOffset(_practiceDeck.PositionSeconds);
+    }
+
+    private void PracticeAudioOffset_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!_practiceSyncEnabled) return;
+        e.Handled = true;
+        var step = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift ? 0.10 : 0.02;
+        var delta = e.Delta > 0 ? step : -step;
+        ApplyPracticeSyncOffset(_practiceSyncOffsetSec + delta);
     }
 
     private void PracticeAudioOffset_RightClick(object sender, MouseButtonEventArgs e)
@@ -1809,30 +1843,73 @@ public partial class MainWindow
         if (PracticeAudioOffsetBtn is null) return;
         var menu = new ContextMenu { PlacementTarget = PracticeAudioOffsetBtn, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
 
-        var setNow = new MenuItem { Header = $"将当前位置 ({(_practiceDeck?.PositionSeconds ?? 0):0.0}s) 设为第 1 小节起点" };
-        setNow.Click += (_, _) => ApplyPracticeSyncOffset(_practiceDeck?.PositionSeconds ?? 0);
+        var curPos = _practiceDeck?.PositionSeconds ?? 0.0;
+        if (_practiceSyncFirstNoteMs is { } firstNoteMs)
+        {
+            var autoOffset = Math.Round(curPos - firstNoteMs / 1000.0, 2);
+            var sign = autoOffset > 0 ? "+" : "";
+            var alignFirstNote = new MenuItem
+            {
+                Header = $"将当前位置 ({curPos:0.00}s) 对齐到谱面第 1 个音符（自动设为 {sign}{autoOffset:0.00}s）"
+            };
+            alignFirstNote.Click += (_, _) => ApplyPracticeSyncOffset(autoOffset);
+            menu.Items.Add(alignFirstNote);
+        }
+
+        var setNow = new MenuItem { Header = $"将当前位置 ({curPos:0.00}s) 设为第 1 小节起点" };
+        setNow.Click += (_, _) => ApplyPracticeSyncOffset(curPos);
         menu.Items.Add(setNow);
 
         if (_practiceLoopA.HasValue)
         {
-            var setA = new MenuItem { Header = $"对齐到 A 点 ({_practiceLoopA.Value:0.0}s)" };
+            var setA = new MenuItem { Header = $"对齐到 A 点 ({_practiceLoopA.Value:0.00}s)" };
             setA.Click += (_, _) => ApplyPracticeSyncOffset(_practiceLoopA.Value);
             menu.Items.Add(setA);
         }
 
+        var manualItem = new MenuItem { Header = "手动输入精确偏移秒数（支持负数，如 -1.86）..." };
+        manualItem.Click += (_, _) =>
+        {
+            var initial = _practiceSyncOffsetSec.ToString("0.00", CultureInfo.InvariantCulture);
+            var input = AppDialogs.PromptSingleLine(
+                this,
+                "设置伴奏与谱面对齐偏移",
+                "请输入偏移秒数（正数 = 伴奏前奏更长；负数 = 伴奏空拍比谱子短，直接跳过谱面开头多余休止符）：",
+                initial);
+            if (string.IsNullOrWhiteSpace(input)) return;
+            var cleaned = input.Trim().TrimEnd('s', 'S');
+            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed))
+            {
+                ApplyPracticeSyncOffset(parsed);
+            }
+            else
+            {
+                SetStatus("偏移秒数格式无效，请输入如 -1.86 或 0.34 的数字。");
+            }
+        };
+        menu.Items.Add(manualItem);
+
         menu.Items.Add(new Separator());
 
-        var minusItem = new MenuItem { Header = "光标提前 0.10 秒（起点 −0.1s）" };
-        minusItem.Click += (_, _) => ApplyPracticeSyncOffset(Math.Max(0.0, _practiceSyncOffsetSec - 0.1));
-        menu.Items.Add(minusItem);
+        var minusFine = new MenuItem { Header = "细调：光标提前 0.02 秒（−20ms）" };
+        minusFine.Click += (_, _) => ApplyPracticeSyncOffset(_practiceSyncOffsetSec - 0.02);
+        menu.Items.Add(minusFine);
 
-        var plusItem = new MenuItem { Header = "光标延后 0.10 秒（起点 +0.1s）" };
-        plusItem.Click += (_, _) => ApplyPracticeSyncOffset(_practiceSyncOffsetSec + 0.1);
-        menu.Items.Add(plusItem);
+        var plusFine = new MenuItem { Header = "细调：光标延后 0.02 秒（+20ms）" };
+        plusFine.Click += (_, _) => ApplyPracticeSyncOffset(_practiceSyncOffsetSec + 0.02);
+        menu.Items.Add(plusFine);
+
+        var minusCoarse = new MenuItem { Header = "粗调：光标提前 0.10 秒（−100ms）" };
+        minusCoarse.Click += (_, _) => ApplyPracticeSyncOffset(_practiceSyncOffsetSec - 0.10);
+        menu.Items.Add(minusCoarse);
+
+        var plusCoarse = new MenuItem { Header = "粗调：光标延后 0.10 秒（+100ms）" };
+        plusCoarse.Click += (_, _) => ApplyPracticeSyncOffset(_practiceSyncOffsetSec + 0.10);
+        menu.Items.Add(plusCoarse);
 
         menu.Items.Add(new Separator());
 
-        var resetItem = new MenuItem { Header = "重置起点为 0.0s（默认开头对齐）" };
+        var resetItem = new MenuItem { Header = "重置起点为 0.00s（默认开头对齐）" };
         resetItem.Click += (_, _) => ApplyPracticeSyncOffset(0.0);
         menu.Items.Add(resetItem);
 
@@ -1841,7 +1918,12 @@ public partial class MainWindow
 
     private void ApplyPracticeSyncOffset(double newOffsetSec)
     {
-        _practiceSyncOffsetSec = Math.Max(0.0, Math.Round(newOffsetSec, 2));
+        var minOffset = -Math.Max(60.0, _practiceSyncTotalMs / 1000.0);
+        var maxOffset = Math.Max(36000.0, _practiceDeck?.DurationSeconds ?? 0.0);
+        var rounded = Math.Round(Math.Clamp(newOffsetSec, minOffset, maxOffset), 2);
+        if (Math.Abs(rounded) < 0.005)
+            rounded = 0.0;
+        _practiceSyncOffsetSec = rounded;
         _practiceSyncLastTimelineIdx = -1;
         _practiceSyncLastMetronomeBeat = -1;
         _practiceSyncLastPosSec = -1;
@@ -1852,7 +1934,8 @@ public partial class MainWindow
             UpdatePracticeBackingSyncAtPosition(_practiceDeck.PositionSeconds, triggerMetronome: false);
         }
         ApplyPracticeMix();
-        SetStatus($"已将伴奏与六线谱第 1 小节对齐起点设为 {_practiceSyncOffsetSec:0.00}s（已自动保存）。");
+        var sign = _practiceSyncOffsetSec > 0 ? "+" : "";
+        SetStatus($"已将伴奏与六线谱对齐偏移设为 {sign}{_practiceSyncOffsetSec:0.00}s（已自动保存）。");
     }
 
     private void PracticeAudioSpeed_Click(object sender, RoutedEventArgs e)

@@ -91,6 +91,62 @@ public sealed class PracticeBarLoopTests
             recentlyManuallyScrolled: true));
     }
 
+    [Fact]
+    public void NegativeSyncOffsetClampsPartialFirstBarAndFindsFirstSoundingNote()
+    {
+        var section = new TabSection
+        {
+            TimeSignature = "4/4",
+            Bars =
+            [
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    ColumnMetas =
+                    [
+                        new TabColumnMeta { Column = 0, Duration = TabDuration.Half, IsRest = true },
+                        new TabColumnMeta { Column = 4, Duration = TabDuration.Quarter, IsRest = true },
+                        new TabColumnMeta { Column = 6, Duration = TabDuration.Quarter }
+                    ],
+                    Notes =
+                    [
+                        new TabNote { Column = 6, StringIndex = 3, Fret = "6" }
+                    ]
+                },
+                new TabBar
+                {
+                    ColumnCount = 8,
+                    Notes =
+                    [
+                        new TabNote { Column = 0, StringIndex = 2, Fret = "5" }
+                    ]
+                }
+            ]
+        };
+
+        var barStarts = new List<int>();
+        var steps = TabPainter.BuildPlaybackSteps(section, MusicTheoryCatalog.Tunings[0], 0, barStarts);
+        var (timeline, totalMs, _, _) = GuitarAudioService.BuildTabPlayheadTimeline(section, steps, 75);
+        var visits = PracticeBarLoop.BuildVisits(barStarts, timeline, totalMs);
+
+        // At 75 BPM (800ms/beat), 3 beats of rest -> first sounding note starts at 2400ms
+        Assert.Equal(2400, MainWindow.FindFirstSoundingNoteOffsetMs(steps, timeline));
+
+        // Negative offset -1.6s: bar 0 (0..3.2s) maps to [0.0..1.6s], bar 1 (3.2..6.4s) maps to [1.6..4.8s]
+        var bar0Loop = Assert.IsType<PracticeBarLoop>(PracticeBarLoop.Find(visits, 0, 0, -1.6, 0.5, 20));
+        Assert.Equal(0.0, bar0Loop.StartSeconds, 6);
+        Assert.Equal(1.6, bar0Loop.EndSeconds, 6);
+        Assert.Equal((0, 0), PracticeBarLoop.Restore(visits, -1.6, bar0Loop.StartSeconds, bar0Loop.EndSeconds));
+
+        var bar1Loop = Assert.IsType<PracticeBarLoop>(PracticeBarLoop.Find(visits, 1, 1, -1.6, 2.0, 20));
+        Assert.Equal(1.6, bar1Loop.StartSeconds, 6);
+        Assert.Equal(4.8, bar1Loop.EndSeconds, 6);
+
+        Assert.Equal("对齐 0.00s", MainWindow.FormatPracticeSyncOffsetLabel(0.0));
+        Assert.Equal("对齐 +0.34s", MainWindow.FormatPracticeSyncOffsetLabel(0.34));
+        Assert.Equal("对齐 -1.86s", MainWindow.FormatPracticeSyncOffsetLabel(-1.86));
+    }
+
     private static PracticeBarVisit[] BuildVisits(TabSection section)
     {
         var barStarts = new List<int>();

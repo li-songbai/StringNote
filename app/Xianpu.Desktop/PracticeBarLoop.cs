@@ -36,10 +36,11 @@ internal readonly record struct PracticeBarLoop(double StartSeconds, double EndS
             if (endIndex < 0)
                 continue;
 
-            var start = offset + visits[i].StartMs / 1000.0;
+            var rawStart = offset + visits[i].StartMs / 1000.0;
             var end = offset + visits[endIndex].EndMs / 1000.0;
-            if (start < 0 || end > duration + 0.002)
+            if (end <= 0.05 || end > duration + 0.002)
                 continue;
+            var start = Math.Max(0.0, rawStart);
             end = Math.Min(duration, end);
             if (end - start <= 0.05)
                 continue;
@@ -59,7 +60,8 @@ internal readonly record struct PracticeBarLoop(double StartSeconds, double EndS
         for (var i = 0; i < visits.Count; i++)
         {
             var first = visits[i].BarIndex;
-            if (Math.Abs(offset + visits[i].StartMs / 1000.0 - a) > 0.002)
+            var expectedA = Math.Max(0.0, offset + visits[i].StartMs / 1000.0);
+            if (Math.Abs(expectedA - a) > 0.002)
                 continue;
 
             for (var j = i; j < visits.Count; j++)
