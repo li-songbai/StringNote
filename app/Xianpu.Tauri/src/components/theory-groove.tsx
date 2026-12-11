@@ -2,17 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import {
   diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, resolveTemplate,
-  type ProgressionStep, type Shape,
+  type GrooveCategory, type ProgressionStep, type Shape,
 } from "@/theory-groove";
 import { midiFrequency } from "@/tunings";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 
 type Running = { audio: AudioContext; interval?: number };
-const categories = [...new Set(groovePresets.map((preset) => preset.category))];
+const categoryFilters: (GrooveCategory | "全部")[] = ["全部", "分解指弹", "扫弦律动", "R&B与切分"];
 
 export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
   root: number;
@@ -25,6 +24,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
   const [templateId, setTemplateId] = useState(progressionTemplates[0].id);
   const [steps, setSteps] = useState<ProgressionStep[]>(() => resolveTemplate(progressionTemplates[0], root));
   const [sevenths, setSevenths] = useState(false);
+  const [catFilter, setCatFilter] = useState<GrooveCategory | "全部">("全部");
   const [grooveId, setGrooveId] = useState(groovePresets[0].id);
   const preset = groovePresets.find((item) => item.id === grooveId) ?? groovePresets[0];
   const [bpm, setBpm] = useState(preset.bpm);
@@ -171,51 +171,142 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
     }
   }
 
-  return <section className="theory-drill" aria-label="和弦进行与伴奏律动">
-    <div className="theory-controls">
-      <label>经典进行 <NativeSelect value={templateId} disabled={running} onChange={(event) => setTemplateId(event.target.value)}>
-        {progressionTemplates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </NativeSelect></label>
-      <label>右手律动 <NativeSelect value={grooveId} disabled={running} onChange={(event) => {
-        const next = groovePresets.find((item) => item.id === event.target.value);
-        if (next) { setGrooveId(next.id); setBpm(next.bpm); }
-      }}>
-        {categories.map((category) => <optgroup key={category} label={category}>
-          {groovePresets.filter((item) => item.category === category).map((item) =>
-            <option key={item.id} value={item.id}>{item.name}</option>)}
-        </optgroup>)}
-      </NativeSelect></label>
-      <label>BPM<Input type="number" min={40} max={220} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
-        onChange={(event) => setBpm(event.target.valueAsNumber)} /></label>
-      <label><Input type="checkbox" checked={loop} disabled={running} onChange={(event) => setLoop(event.target.checked)} />循环</label>
-      <Button type="button" disabled={!running && (!validBpm || !steps.length)} onClick={() => running ? stop() : void start()}>
-        {running ? "停止律动" : "试听律动"}
-      </Button>
-      <Button type="button" variant="outline" disabled={!validBpm || !steps.length}
-        onClick={() => save(grooveScore(preset, steps, shapes, root, tuning, bpm))}>生成律动六线谱</Button>
-    </div>
-    <div className="theory-controls">
-      <Button type="button" variant="outline" aria-pressed={sevenths} onClick={() => setSevenths(!sevenths)}>
-        {sevenths ? "顺阶七和弦" : "顺阶三和弦"}
-      </Button>
-      {diatonic.map((item) => {
-        const chord = sevenths ? item.seventh : item.triad;
-        return <Button key={item.degree} type="button" variant="outline" disabled={running || steps.length >= 16}
-          onClick={() => setSteps((prev) => [...prev, { chord, roman: item.roman, beats: 4 }])}>
-          {item.roman} · {chord}
-        </Button>;
-      })}
-      <Button type="button" variant="ghost" disabled={running || !steps.length} onClick={() => setSteps([])}>清空</Button>
-    </div>
-    <div className="theory-controls">
-      {steps.map((step, index) => <Button key={`${step.chord}-${index}`} type="button"
-        variant={activeBar === index ? "default" : "outline"}
-        disabled={running}
-        title="点击移除该小节和弦"
-        onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}>
-        {index + 1}. {step.chord} ({step.roman}) ×
-      </Button>)}
-    </div>
-    <p>{preset.timeSignature} · {preset.formula} — {preset.tip}</p>
-  </section>;
+  const visibleGrooves = catFilter === "全部" ? groovePresets : groovePresets.filter((item) => item.category === catFilter);
+
+  return (
+    <section className="grid gap-3.5" aria-label="和弦进行与伴奏律动">
+      {/* Transport Row (14-theory-progression-groove.png) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" disabled={!running && (!validBpm || !steps.length)}
+          className="rounded-full bg-zinc-900 px-5 text-white hover:bg-zinc-800"
+          onClick={() => running ? stop() : void start()}>
+          {running ? "■ 停止播放" : "▶ 播放进行"}
+        </Button>
+        <Button type="button" size="sm" variant={loop ? "secondary" : "outline"}
+          className={`rounded-full px-3 text-xs ${loop ? "border-[#C5E0CF] bg-[#EEF6F1] text-[#236B46]" : ""}`}
+          disabled={running} onClick={() => setLoop((v) => !v)}>
+          ↻ 循环
+        </Button>
+        <div className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5">
+          <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 40}
+            onClick={() => setBpm((v) => Math.max(40, v - 4))}>-</Button>
+          <Input type="number" min={40} max={220} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
+            className="h-6 w-12 border-0 bg-transparent p-0 text-center text-xs font-semibold shadow-none"
+            onChange={(event) => setBpm(event.target.valueAsNumber)} />
+          <span className="text-[11px] text-zinc-400">BPM</span>
+          <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 220}
+            onClick={() => setBpm((v) => Math.min(220, v + 4))}>+</Button>
+        </div>
+        <Button type="button" size="sm" variant="outline" className="ml-auto rounded-full border-[#C5E0CF] bg-[#EEF6F1] px-3.5 text-xs font-semibold text-[#236B46]"
+          disabled={!validBpm || !steps.length}
+          onClick={() => save(grooveScore(preset, steps, shapes, root, tuning, bpm))}>
+          ↓ 生成律动六线谱写入曲库
+        </Button>
+      </div>
+
+      {/* Classic Templates Pill Strip */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-zinc-400">经典套路：</span>
+        {progressionTemplates.map((tpl) => {
+          const active = tpl.id === templateId;
+          return (
+            <button key={tpl.id} type="button" disabled={running} onClick={() => setTemplateId(tpl.id)}
+              className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition ${
+                active
+                  ? "border-[#236B46] bg-[#EEF6F1] font-semibold text-[#236B46]"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+              }`}>
+              {tpl.name.split(" (")[0]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Quick Diatonic Chord Add Strip */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-zinc-400">快拼本调和弦：</span>
+        <button type="button" onClick={() => setSevenths((v) => !v)}
+          className="cursor-pointer rounded-full border border-zinc-200 bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+          {sevenths ? "七和弦" : "三和弦"}
+        </button>
+        {diatonic.map((item) => {
+          const chord = sevenths ? item.seventh : item.triad;
+          return (
+            <button key={item.degree} type="button" disabled={running || steps.length >= 16}
+              onClick={() => setSteps((prev) => [...prev, { chord, roman: item.roman, beats: 4 }])}
+              className="cursor-pointer rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-xs text-zinc-700 hover:border-[#C5E0CF] hover:bg-[#EEF6F1]">
+              + {item.roman} {chord}
+            </button>
+          );
+        })}
+        <Button type="button" size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs text-zinc-400"
+          disabled={running || !steps.length} onClick={() => setSteps([])}>清空</Button>
+      </div>
+
+      {/* Visual Chord Measure Cards (14-theory-progression-groove.png) */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+        {steps.map((step, index) => {
+          const playing = activeBar === index;
+          return (
+            <div key={`${step.chord}-${index}`}
+              className={`relative flex flex-col justify-between rounded-xl border p-3 transition ${
+                playing
+                  ? "border-[#236B46] bg-[#EEF6F1] shadow-xs"
+                  : "border-zinc-200 bg-white hover:border-zinc-300"
+              }`}>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span className="font-mono font-semibold">{step.roman}</span>
+                <button type="button" disabled={running} title="移除该小节"
+                  onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
+                  className="cursor-pointer text-zinc-300 hover:text-zinc-600">×</button>
+              </div>
+              <div className={`my-1.5 text-lg font-bold ${playing ? "text-[#236B46]" : "text-zinc-900"}`}>{step.chord}</div>
+              <div className="flex items-center justify-between">
+                <span className="tracking-widest text-zinc-300">••••</span>
+                <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">{step.beats}拍</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* 16 Groove Pattern Workshop */}
+      <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-xs text-[#236B46]">右手伴奏律动工坊 · 16 套织体</strong>
+          <div className="flex flex-wrap gap-1">
+            {categoryFilters.map((cat) => (
+              <button key={cat} type="button" onClick={() => setCatFilter(cat)}
+                className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                  catFilter === cat
+                    ? "border-[#236B46] bg-[#EEF6F1] font-semibold text-[#236B46]"
+                    : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
+                }`}>
+                {cat === "全部" ? "全部 16 套" : cat}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {visibleGrooves.map((item) => {
+            const active = item.id === preset.id;
+            return (
+              <button key={item.id} type="button" disabled={running}
+                onClick={() => { setGrooveId(item.id); setBpm(item.bpm); }}
+                className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition ${
+                  active
+                    ? "border-[#236B46] bg-[#236B46] font-semibold text-white"
+                    : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                }`}>
+                {item.name}
+              </button>
+            );
+          })}
+        </div>
+        <p className="m-0 text-xs text-zinc-500">
+          <strong className="text-zinc-700">{preset.timeSignature} · {preset.formula}</strong> — {preset.tip}
+        </p>
+      </div>
+    </section>
+  );
 }

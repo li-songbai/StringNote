@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import { drillPresets, drillScore, generateDrill, type DrillStep } from "@/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, loadDrillLog, type DrillRecord } from "@/theory-drill-log";
 import { layoutScore, type Score } from "@/score";
@@ -124,47 +124,6 @@ export function TheoryDrill({ root, tuning, position, onStep, save, message }: {
     }
   }
 
-  const step = drill[current];
-  return <section className="theory-drill" aria-label="指板练功房">
-    <div className="theory-controls">
-      <label>练习曲目 <NativeSelect value={id} disabled={running} onChange={(event) => {
-        const next = drillPresets.find((entry) => entry.id === event.target.value);
-        if (next) { setId(next.id); setBpm(next.bpm); }
-      }}>
-        {groups.map((group) => <optgroup key={group} label={group}>
-          {drillPresets.filter((entry) => entry.group === group).map((entry) =>
-            <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-        </optgroup>)}
-      </NativeSelect></label>
-      <label>BPM<Input type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
-        onChange={(event) => setBpm(event.target.valueAsNumber)} /></label>
-      <label><Input type="checkbox" checked={loop} disabled={running} onChange={(event) => setLoop(event.target.checked)} />循环跟练</label>
-      <Button type="button" disabled={!running && (!validBpm || !drill.length)} onClick={() => running ? stop() : void start()}>
-        {running ? "停止跟练" : "开始跟练"}
-      </Button>
-      <Button type="button" variant="outline" disabled={!drill.length || !validBpm}
-        onClick={() => save(drillScore(preset, root, tuning, bpm, drill))}>存为六线谱</Button>
-      <Button type="button" variant="outline" disabled={running}
-        onClick={() => setWorkbookIds((prev) => prev.includes(preset.id) ? prev : [...prev, preset.id])}>
-        {workbookIds.includes(preset.id) ? "已加入练习册" : "加入练习册"}
-      </Button>
-      <Button type="button" variant="outline" disabled={exporting || !workbookIds.length}
-        onClick={() => void exportWorkbookPdf()}>
-        {exporting ? "生成中..." : `导出练习册 PDF (${workbookIds.length})`}
-      </Button>
-    </div>
-    <p>{preset.tip}</p>
-    <div className="theory-controls">
-      <span role="status">
-        今日打卡：{stats.todaySessions} 次 · {Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟 · 连续 {stats.streak} 天
-        {stats.bestBpm > 0 ? ` · 本课最高 ${stats.bestBpm} BPM (${stats.recentBpms.join(" → ")})` : ""}
-      </span>
-      {workbookIds.length > 0 && <Button type="button" variant="ghost" disabled={exporting}
-        onClick={() => setWorkbookIds([])}>清空练习册</Button>}
-    </div>
-    {running && <output>{!step ? "预备拍" : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " · "}${step.notes.map((note) => noteName(note.midi)).join(" / ")}`}</output>}
-  </section>;
-
   async function exportWorkbookPdf() {
     if (!workbookIds.length || exporting) return;
     setExporting(true);
@@ -186,4 +145,112 @@ export function TheoryDrill({ root, tuning, position, onStep, save, message }: {
       setExporting(false);
     }
   }
+
+  const step = drill[current];
+
+  return (
+    <div className="grid gap-3 md:grid-cols-[280px_minmax(0,1fr)]" aria-label="指板练功房">
+      {/* Left 39-Preset Directory (09-daily-gym-drill.png) */}
+      <Card className="flex max-h-[520px] flex-col overflow-hidden p-0">
+        <div className="border-b border-zinc-100 bg-[#EEF6F1]/70 px-3 py-2.5 text-xs">
+          <div className="font-semibold text-[#236B46]">⚡ 连续打卡 {stats.streak} 天 · 今日 {stats.todaySessions} 次</div>
+          <div className="mt-0.5 text-[11px] text-zinc-500">
+            累计 {Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟
+            {stats.bestBpm > 0 ? ` · 本课最高 ${stats.bestBpm} BPM` : ""}
+          </div>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
+          {groups.map((group) => (
+            <div key={group}>
+              <div className="px-2 pb-1 text-[11px] font-semibold text-zinc-400">{group}</div>
+              <div className="grid gap-0.5">
+                {drillPresets.filter((entry) => entry.group === group).map((entry) => {
+                  const active = entry.id === preset.id;
+                  const idx = drillPresets.indexOf(entry) + 1;
+                  return (
+                    <button key={entry.id} type="button" disabled={running}
+                      onClick={() => { setId(entry.id); setBpm(entry.bpm); }}
+                      className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                        active ? "bg-[#EEF6F1] font-semibold text-[#236B46]" : "text-zinc-700 hover:bg-zinc-50"
+                      }`}>
+                      <span className="inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-zinc-100 text-[10px] font-semibold text-zinc-500">
+                        {String(idx).padStart(2, "0")}
+                      </span>
+                      <span className="truncate">{entry.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Right Drill Stage */}
+      <Card className="flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-zinc-100 pb-3">
+          <div>
+            <h3 className="m-0 text-base font-bold text-zinc-900">{preset.title}</h3>
+            <p className="mt-1 text-xs text-zinc-500">{preset.tip}</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <Button type="button" size="sm" variant="outline" disabled={running}
+              onClick={() => setWorkbookIds((prev) => prev.includes(preset.id) ? prev : [...prev, preset.id])}>
+              {workbookIds.includes(preset.id) ? "✓ 已入练习册" : "+ 加入练习册"}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={exporting || !workbookIds.length}
+              onClick={() => void exportWorkbookPdf()}>
+              {exporting ? "生成中..." : `练习册 PDF (${workbookIds.length})`}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={!drill.length || !validBpm}
+              onClick={() => save(drillScore(preset, root, tuning, bpm, drill))}>插入曲库 TAB</Button>
+          </div>
+        </div>
+
+        {/* Transport & BPM Controls */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
+          <Button type="button" disabled={!running && (!validBpm || !drill.length)}
+            className="rounded-full bg-zinc-900 px-5 text-white hover:bg-zinc-800"
+            onClick={() => running ? stop() : void start()}>
+            {running ? "■ 停止跟练" : "▶ 开始跟练"}
+          </Button>
+          <div className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5">
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
+              onClick={() => setBpm((v) => Math.max(30, v - 5))}>-</Button>
+            <Input type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
+              className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
+              onChange={(event) => setBpm(event.target.valueAsNumber)} />
+            <span className="text-[11px] text-zinc-400">BPM</span>
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
+              onClick={() => setBpm((v) => Math.min(240, v + 5))}>+</Button>
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs text-zinc-600">
+            <Input type="checkbox" checked={loop} disabled={running} onChange={(event) => setLoop(event.target.checked)} />循环跟练
+          </label>
+          {workbookIds.length > 0 && (
+            <Button type="button" size="sm" variant="ghost" className="ml-auto text-xs text-zinc-400" disabled={exporting}
+              onClick={() => setWorkbookIds([])}>清空练习册</Button>
+          )}
+        </div>
+
+        {/* Live Progress HUD */}
+        <div className="rounded-xl border border-[#C5E0CF] bg-[#EEF6F1]/60 p-4 text-center">
+          {running ? (
+            <output className="text-sm font-semibold text-[#236B46]">
+              {!step
+                ? "预备拍 1 · 2 · 3 · 4 …"
+                : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " 调 · "}${step.notes.map((note) => noteName(note.midi)).join(" / ")}`}
+            </output>
+          ) : (
+            <div className="text-xs text-zinc-600">
+              当前生成 <strong>{Math.ceil(drill.length / (4 * preset.subdivision))}</strong> 小节 · 细分 <strong>1/{preset.subdivision * 4}</strong> · 建议速度 <strong>{preset.bpm} BPM</strong>
+              {stats.recentBpms.length > 0 && (
+                <div className="mt-1 text-[11px] text-[#236B46]">近期速度成长：{stats.recentBpms.join(" → ")} BPM</div>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
 }
