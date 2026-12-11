@@ -1,25 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { FolderOpen, Redo2, Star, Undo2 } from "lucide-react";
+import { FolderOpen, Maximize2, Minimize2, Redo2, Star, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { Backing } from "@/components/backing";
 import { AiImport } from "@/components/ai-import";
+import { HarmonyAssistant } from "@/components/harmony-assistant";
 import { Metronome } from "@/components/metronome";
 import { ScoreEditor } from "@/components/score-editor";
 import { ScorePlayhead } from "@/components/score-playhead";
 import { ScoreDetails } from "@/components/score-details";
+import { SharePanel } from "@/components/share-panel";
 import { TabEditor } from "@/components/tab-editor";
 import { Tuner } from "@/components/tuner";
 import { TheoryStudio } from "@/components/theory-studio";
+import type { CapoRecommendation } from "@/harmony";
+import { exportScoreMidi } from "@/midi-export";
+import { embedScoreInPng } from "@/share-code";
+import { decodeScoreFromImageBytes } from "@/share-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { GuitarProImport } from "@/guitar-pro";
 import { canvasPng, renderPdf } from "@/print";
-import { drawScore, layoutScore } from "@/score";
+import { drawScore, hitTestScore, layoutScore } from "@/score";
 import { useSession, type BackingInfo, type OpenScore, type ScoreState } from "@/session";
 
 type LibrarySummary = { id: string; title: string; artist: string; category: string; favorite: boolean };
@@ -61,9 +67,13 @@ export function App() {
   const [a4, setA4] = useState(false);
   const [page, setPage] = useState(0);
   const [guitarPro, setGuitarPro] = useState<GuitarProImport>();
-  const [aiImportOpen, setAiImportOpen] = useState(false);
-  const [tunerOpen, setTunerOpen] = useState(false);
-  const [theoryOpen, setTheoryOpen] = useState(false);
+  const [drawer, setDrawer] = useState<"none" | "ai" | "tuner" | "theory" | "harmony" | "share">("none");
+  const [sidebarTab, setSidebarTab] = useState<"library" | "score" | "tab" | "details">("library");
+  const [focusLine, setFocusLine] = useState<{ index: number; seq: number }>();
+  const [focusMode, setFocusMode] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const toggleDrawer = (target: "ai" | "tuner" | "theory" | "harmony" | "share") =>
+    setDrawer((prev) => prev === target ? "none" : target);
   const layout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score) : undefined, [score]);
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
@@ -135,9 +145,36 @@ export function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
-      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        setDrawer("none");
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
+      if (key === "f") {
+        event.preventDefault();
+        setFocusMode(false);
+        setSidebarTab("library");
+        requestAnimationFrame(() => document.getElementById("library-query")?.focus());
+        return;
+      }
+      if (key === "=" || key === "+") {
+        event.preventDefault();
+        setZoom((z) => Math.min(150, z + 10));
+        return;
+      }
+      if (key === "-") {
+        event.preventDefault();
+        setZoom((z) => Math.max(70, z - 10));
+        return;
+      }
+      if (key === "0") {
+        event.preventDefault();
+        setZoom(100);
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
       if (key !== "z" && key !== "y") return;
       event.preventDefault();
       history(key === "y" || event.shiftKey ? "redo" : "undo");
@@ -166,6 +203,14 @@ export function App() {
           setGuitarPro(imported);
           message("请选择要导入的 Guitar Pro 轨道。");
         }
+        return;
+      }
+      if (/\.(png|jpe?g|webp)$/i.test(file.name)) {
+        const bytes = new Uint8Array(await upload(file, 32));
+        const extracted = await decodeScoreFromImageBytes(bytes, file.type || "image/png");
+        open(await invoke<OpenScore>("import_score", new TextEncoder().encode(JSON.stringify(extracted))));
+        message(`已从图片还原曲谱《${extracted.Title || file.name}》，并存入曲库。`);
+        refreshLibrary();
         return;
       }
       const lyric = /\.(lrc|txt)$/i.test(file.name);
@@ -254,13 +299,14 @@ export function App() {
     });
   }
 
-  function exportFile(extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf") {
+  function exportFile(extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid") {
     void perform(async () => {
       if (!current || !layout || (extension === "png" && !layout.fitsPng)) return;
       const title = current.score.Title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
       const filters = { "xianpu.json": { name: "弦笺曲谱", extensions: ["json"] },
         "xianpu.zip": { name: "弦笺练琴包", extensions: ["zip"] },
-        png: { name: "PNG", extensions: ["png"] }, pdf: { name: "PDF", extensions: ["pdf"] } };
+        png: { name: "PNG", extensions: ["png"] }, pdf: { name: "PDF", extensions: ["pdf"] },
+        mid: { name: "标准 MIDI", extensions: ["mid"] } };
       const path = await save({ defaultPath: `${title || "弦笺曲谱"}.${extension}`, filters: [filters[extension]] });
       if (!path) return;
       let bytes: Uint8Array;
@@ -269,7 +315,10 @@ export function App() {
       } else if (extension === "png") {
         const output = document.createElement("canvas");
         drawScore(output, layout);
-        bytes = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
+        const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
+        bytes = await embedScoreInPng(rawPng, current.score);
+      } else if (extension === "mid") {
+        bytes = exportScoreMidi(current.score);
       } else if (extension === "xianpu.zip") {
         const archive = await invoke<ArrayBuffer>("export_practice_pack", { id: current.id, revision: current.revision });
         bytes = new Uint8Array(archive);
@@ -279,7 +328,7 @@ export function App() {
       }
       await writeFile(path, bytes);
       message({ "xianpu.json": "已导出曲谱。", "xianpu.zip": "已导出练琴包。",
-        png: "已导出 PNG。", pdf: "已导出 A4 PDF。" }[extension]);
+        png: "已导出高清 PNG（含隐形曲谱数据）。", pdf: "已导出 A4 PDF。", mid: "已导出标准 MIDI 文件。" }[extension]);
     });
   }
 
@@ -296,14 +345,18 @@ export function App() {
           message("已新建曲谱。");
         })}>新建曲谱</Button>
         <Button asChild><label className="picker"><FolderOpen aria-hidden="true" />导入曲谱
-          <Input id="file" type="file" aria-label="导入曲谱或歌词" accept=".json,.zip,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp" disabled={busy} onChange={importScore} />
+          <Input id="file" type="file" aria-label="导入曲谱、歌词或名片卡图片" accept=".json,.zip,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp,.png,.jpg,.jpeg,.webp" disabled={busy} onChange={importScore} />
         </label></Button>
-        <Button type="button" variant="outline" disabled={busy} aria-expanded={aiImportOpen}
-          onClick={() => setAiImportOpen(!aiImportOpen)}>AI 识谱与编排</Button>
-        <Button type="button" variant="outline" aria-expanded={tunerOpen}
-          onClick={() => setTunerOpen(!tunerOpen)}>调音器</Button>
-        <Button type="button" variant="outline" aria-expanded={theoryOpen}
-          onClick={() => setTheoryOpen(!theoryOpen)}>乐理指板</Button>
+        <Button type="button" variant="outline" disabled={busy} aria-expanded={drawer === "ai"}
+          onClick={() => toggleDrawer("ai")}>AI 识谱与编排</Button>
+        <Button type="button" variant="outline" disabled={busy} aria-expanded={drawer === "share"}
+          onClick={() => toggleDrawer("share")}>口令分享</Button>
+        {current && <Button type="button" variant="outline" disabled={busy} aria-expanded={drawer === "harmony"}
+          onClick={() => toggleDrawer("harmony")}>选调/和声</Button>}
+        <Button type="button" variant="outline" aria-expanded={drawer === "tuner"}
+          onClick={() => toggleDrawer("tuner")}>调音器</Button>
+        <Button type="button" variant="outline" aria-expanded={drawer === "theory"}
+          onClick={() => toggleDrawer("theory")}>乐理指板</Button>
         {current && <Button variant="outline" asChild><label className="picker">
           {current.backing ? "更换伴奏" : "添加伴奏"}
           <Input type="file" aria-label={current.backing ? "更换伴奏" : "添加伴奏"} accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
@@ -315,14 +368,53 @@ export function App() {
           title="Ctrl/⌘ + Y" aria-keyshortcuts="Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z"><Redo2 aria-hidden="true" />重做</Button>
         <Button id="save-score" variant="outline" disabled={busy || !current} onClick={() => exportFile("xianpu.json")}>导出曲谱</Button>
         <Button id="save-png" variant="outline" disabled={busy || !layout?.fitsPng} onClick={() => exportFile("png")}>导出 PNG</Button>
-        <Button id="toggle-a4" variant="outline" disabled={busy || !layout?.fitsPng} aria-pressed={paged}
-          onClick={() => setA4(!a4)}>{paged && layout?.fitsPng ? "连续预览" : "A4 预览"}</Button>
         <Button id="save-pdf" variant="outline" disabled={busy || !layout} onClick={() => exportFile("pdf")}>导出 PDF</Button>
+        <Button id="save-midi" variant="outline" disabled={busy || !current} onClick={() => exportFile("mid")}>导出 MIDI</Button>
+        <Button id="toggle-focus" type="button" variant={focusMode ? "default" : "outline"} aria-pressed={focusMode}
+          onClick={() => setFocusMode((v) => !v)} title="隐藏侧栏，进入专注练琴宽屏视图">
+          {focusMode ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+          {focusMode ? "退出专注" : "专注练琴"}
+        </Button>
       </header>
       <p id="status" role="status" className={status.error ? "error" : undefined}>{status.text}</p>
 
-      {tunerOpen && <Tuner onClose={() => setTunerOpen(false)} />}
-      {theoryOpen && <TheoryStudio close={() => setTheoryOpen(false)} message={message} saveDrill={(drill) => {
+      {drawer === "tuner" && <Tuner onClose={() => setDrawer("none")} />}
+      {drawer === "share" && <SharePanel score={current?.score} busy={busy} close={() => setDrawer("none")} message={message}
+        onImport={(incoming) => {
+          void perform(async () => {
+            const bytes = new TextEncoder().encode(JSON.stringify(incoming));
+            open(await invoke<OpenScore>("import_score", bytes));
+            refreshLibrary();
+            message(`已从分享口令导入《${incoming.Title || "未命名歌曲"}》。`);
+          });
+        }} />}
+      {drawer === "harmony" && current && <HarmonyAssistant score={current.score} busy={busy}
+        close={() => setDrawer("none")}
+        onApplyCapo={(rec: CapoRecommendation) => {
+          void perform(async () => {
+            const selected = useSession.getState().current;
+            if (!selected) return;
+            const transposed = await invoke<ScoreState>("transpose_score", {
+              id: selected.id, revision: selected.revision, edit: { kind: "byKey", targetKey: rec.playKey },
+            });
+            useSession.getState().acceptEdit(selected.id, transposed);
+            const detailed = await invoke<ScoreState>("edit_score_details", {
+              id: selected.id, revision: transposed.revision,
+              details: {
+                title: transposed.score.Title,
+                artist: transposed.score.Artist ?? "",
+                category: transposed.score.Category ?? "",
+                originalKey: transposed.score.OriginalKey ?? "",
+                capo: rec.capo,
+                bpm: transposed.score.Bpm ?? 72,
+              },
+            });
+            useSession.getState().acceptEdit(selected.id, detailed);
+            setLibraryVersion((version) => version + 1);
+            message(`已切换为 ${rec.playKey} 调指法 · 变调夹 ${rec.capo} 品（可撤销）。`);
+          });
+        }} />}
+      {drawer === "theory" && <TheoryStudio close={() => setDrawer("none")} message={message} saveDrill={(drill) => {
         void perform(async () => {
           const bytes = new TextEncoder().encode(JSON.stringify(drill));
           open(await invoke<OpenScore>("import_score", bytes));
@@ -330,7 +422,7 @@ export function App() {
           message("练习六线谱已存入曲库。");
         });
       }} />}
-      {aiImportOpen && <AiImport busy={busy} scoreId={current?.id} revision={current?.revision} close={() => setAiImportOpen(false)}
+      {drawer === "ai" && <AiImport busy={busy} scoreId={current?.id} revision={current?.revision} close={() => setDrawer("none")}
         message={message} importScore={(incoming, append, preserveIntro) => {
           if (append) {
             void mutate("append_ai_score", { incoming, preserveIntro }, "已追加谱面，可撤销。");
@@ -373,9 +465,21 @@ export function App() {
           message("已保存练琴设置。");
         })}
         exportPack={() => exportFile("xianpu.zip")} exportDisabled={busy} />}
-      <main>
-        <div className="sidebar">
-          <Card id="library" className="panel">
+      <main className={focusMode ? "focus-mode" : undefined}>
+        {!focusMode && <div className="sidebar">
+          <nav className="sidebar-tabs" aria-label="侧栏切换">
+            <Button type="button" size="sm" variant={sidebarTab === "library" ? "default" : "outline"}
+              onClick={() => setSidebarTab("library")}>曲库</Button>
+            {current && <>
+              <Button type="button" size="sm" variant={sidebarTab === "score" ? "default" : "outline"}
+                onClick={() => setSidebarTab("score")}>词/和弦</Button>
+              <Button type="button" size="sm" variant={sidebarTab === "tab" ? "default" : "outline"}
+                onClick={() => setSidebarTab("tab")}>六线谱</Button>
+              <Button type="button" size="sm" variant={sidebarTab === "details" ? "default" : "outline"}
+                onClick={() => setSidebarTab("details")}>信息</Button>
+            </>}
+          </nav>
+          {sidebarTab === "library" && <Card id="library" className="panel">
             <h2>曲库</h2>
             <label htmlFor="library-query">搜索曲库</label>
             <Input id="library-query" type="search" value={query} placeholder="歌名、歌词或和弦"
@@ -416,11 +520,12 @@ export function App() {
                   onChange={restoreLibraryBackup} />
               </label></Button>
             </div>
-          </Card>
-          {current && <>
+          </Card>}
+          {current && sidebarTab === "details" &&
             <ScoreDetails key={`details-${openedVersion}`} score={current.score} busy={busy}
-              saveDetails={(details) => void mutate("edit_score_details", { details }, "已保存曲谱信息。")} />
-            <ScoreEditor key={`score-${openedVersion}`} score={current.score} busy={busy}
+              saveDetails={(details) => void mutate("edit_score_details", { details }, "已保存曲谱信息。")} />}
+          {current && sidebarTab === "score" &&
+            <ScoreEditor key={`score-${openedVersion}`} score={current.score} busy={busy} focusLine={focusLine}
               editLyric={(lineIndex, text, alternate) => void mutate("edit_lyric", { lineIndex, text, alternate }, "已修改歌词。")}
               editStructure={(edit) => mutate("edit_lyric_structure", { edit }, {
                 insert: "已插入歌词行。", remove: "已删除歌词行。", setPartTitle: "已更新段落标题。",
@@ -431,7 +536,8 @@ export function App() {
               moveChord={(lineIndex, chordIndex, position, beforeChar) =>
                 void mutate("move_chord", { lineIndex, chordIndex, position, beforeChar }, "已移动和弦。")}
               transpose={(edit) => void mutate("transpose_score", { edit }, ({ score: edited }) =>
-                `已移调至 ${edited.SelectedKey}。`)} />
+                `已移调至 ${edited.SelectedKey}。`)} />}
+          {current && sidebarTab === "tab" &&
             <TabEditor key={`tab-${openedVersion}`} score={current.score} busy={busy}
               message={message}
               startPreview={(section, bpm, tone) => perform(async () => {
@@ -442,20 +548,46 @@ export function App() {
                 await invoke("stop_tab_preview");
                 return true as const;
               })}
-              editTab={(edit) => mutate("edit_tab", { edit }, "已保存六线谱。")} />
-          </>}
-        </div>
+              editTab={(edit) => mutate("edit_tab", { edit }, "已保存六线谱。")} />}
+        </div>}
         <section id="paper" hidden={!current} aria-label="谱面预览">
-          <nav id="a4-controls" aria-label="A4 分页" hidden={!paged}>
-            <Button id="a4-previous" type="button" variant="outline" disabled={pageIndex === 0}
-              onClick={() => setPage(pageIndex - 1)}>上一页</Button>
-            <output id="a4-page" aria-live="polite">{layout ? `${pageIndex + 1} / ${layout.pages.length}` : ""}</output>
-            <Button id="a4-next" type="button" variant="outline" disabled={!layout || pageIndex >= layout.pages.length - 1}
-              onClick={() => setPage(pageIndex + 1)}>下一页</Button>
-          </nav>
-          <div className="score-preview">
-            <canvas ref={canvas} id="score" role="img" />
-            {layout && <ScorePlayhead layout={layout} page={paged ? pageIndex : undefined} />}
+          <div className="paper-toolbar">
+            <Button id="toggle-a4" type="button" size="sm" variant="outline" disabled={busy || !layout?.fitsPng} aria-pressed={paged}
+              onClick={() => setA4(!a4)}>{paged && layout?.fitsPng ? "连续预览" : "A4 分页"}</Button>
+            {paged && <nav id="a4-controls" aria-label="A4 分页">
+              <Button id="a4-previous" type="button" size="sm" variant="outline" disabled={pageIndex === 0}
+                onClick={() => setPage(pageIndex - 1)}>上一页</Button>
+              <output id="a4-page" aria-live="polite">{layout ? `${pageIndex + 1} / ${layout.pages.length}` : ""}</output>
+              <Button id="a4-next" type="button" size="sm" variant="outline" disabled={!layout || pageIndex >= layout.pages.length - 1}
+                onClick={() => setPage(pageIndex + 1)}>下一页</Button>
+            </nav>}
+            <div className="paper-zoom">
+              <Button type="button" size="sm" variant="outline" disabled={zoom <= 70} title="Ctrl/⌘ + -"
+                onClick={() => setZoom((z) => Math.max(70, z - 10))}><ZoomOut aria-hidden="true" /></Button>
+              <Button type="button" size="sm" variant="ghost" title="Ctrl/⌘ + 0 重置 100%"
+                onClick={() => setZoom(100)}>{zoom}%</Button>
+              <Button type="button" size="sm" variant="outline" disabled={zoom >= 150} title="Ctrl/⌘ + +"
+                onClick={() => setZoom((z) => Math.min(150, z + 10))}><ZoomIn aria-hidden="true" /></Button>
+            </div>
+          </div>
+          <div className="score-viewport">
+            <div className="score-preview" style={{ width: `${zoom}%` }}>
+              <canvas ref={canvas} id="score" role="img" onClick={(event) => {
+                if (!layout) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.height <= 0) return;
+                const hit = hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined);
+                if (!hit) return;
+                setFocusMode(false);
+                if (hit.kind === "line") {
+                  setSidebarTab("score");
+                  setFocusLine((prev) => ({ index: hit.lineIndex, seq: (prev?.seq ?? 0) + 1 }));
+                } else {
+                  setSidebarTab("tab");
+                }
+              }} />
+              {layout && <ScorePlayhead layout={layout} page={paged ? pageIndex : undefined} />}
+            </div>
           </div>
         </section>
       </main>

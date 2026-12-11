@@ -49,7 +49,7 @@ pub struct ScoreDetails {
 }
 
 impl Score {
-    pub(super) fn capo_fret(&self) -> u8 {
+    pub(crate) fn capo_fret(&self) -> u8 {
         self.other
             .get("Capo")
             .and_then(Value::as_str)

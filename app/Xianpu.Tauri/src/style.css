@@ -63,20 +63,36 @@ body {
 .picker:focus-within { outline: 2px solid var(--brand); outline-offset: 3px; }
 .picker input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .picker:has(input:disabled) { opacity: .5; }
-#status { max-width: 1160px; margin: 12px auto; padding: 0 24px; color: var(--muted); }
+#status { max-width: 1440px; margin: 10px auto; padding: 0 24px; color: var(--muted); }
 #status.error { color: #B91C1C; }
-#backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio {
+#backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio, .harmony-panel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  max-width: 1112px;
+  max-width: 1392px;
   margin: 0 auto 12px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--paper);
 }
+.harmony-panel { display: grid; gap: 10px; }
+.harmony-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.harmony-card {
+  display: grid; gap: 6px; padding: 10px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--subtle);
+}
+.harmony-card > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; }
+.harmony-card > button { justify-self: start; }
+.harmony-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--border); color: var(--ink); }
+.harmony-badge[data-easy="true"] { background: var(--tint); color: var(--brand); font-weight: 600; }
+.harmony-chords { display: flex; flex-wrap: wrap; gap: 6px; }
+.harmony-pill {
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--subtle); font-size: 11.5px;
+}
+.harmony-pill[data-role="副属离调"], .harmony-pill[data-role="借用色彩"] { border-color: var(--brand); background: var(--tint); }
 #backing label, #backing .speed-field, #metronome label { display: flex; align-items: center; gap: 6px; }
 #backing input[type="number"], #metronome input[type="number"] { width: 7em; }
 #backing-position { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -133,15 +149,23 @@ body {
   font: inherit;
 }
 main {
-  max-width: 1160px;
+  max-width: 1440px;
   margin: auto;
   display: grid;
-  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 290px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   padding: 0 24px 24px;
 }
-.sidebar { display: grid; gap: 12px; }
+main.focus-mode { grid-template-columns: minmax(0, 1fr); }
+.sidebar { display: grid; gap: 10px; }
+.sidebar-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.paper-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 8px 12px; background: var(--subtle); border-bottom: 1px solid var(--border);
+}
+.paper-zoom { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.score-viewport { overflow-x: auto; }
 .panel, #paper { border: 1px solid var(--border); background: var(--paper); border-radius: 8px; }
 .panel { gap: 6px; min-width: 0; padding: 16px; box-shadow: none; }
 .panel h2 { font-size: 14px; font-weight: 650; }
@@ -180,13 +204,9 @@ main {
 .score-bar-hit:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .score-cursor { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--brand); }
 #a4-controls:not([hidden]) {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 8px;
-  background: var(--subtle);
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
 }
 #a4-page { min-width: 5em; text-align: center; font-variant-numeric: tabular-nums; }
 
@@ -194,5 +214,5 @@ main {
   main { display: flex; flex-direction: column; padding: 0 12px 16px; }
   .sidebar, #paper { width: 100%; }
   .app-header, #status { padding-inline: 12px; }
-  #backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio { margin-inline: 12px; }
+  #backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio, .harmony-panel { margin-inline: 12px; }
 }

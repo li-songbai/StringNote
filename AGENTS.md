@@ -31,6 +31,8 @@ Tauri 的 `src/score.ts` 基于同一组歌词和 TAB 绘制块生成连续谱�
 `app/Xianpu.Tauri/src/theory-groove.ts` 与 `src/components/theory-groove.tsx` 提供顺阶和弦进行编排与 16 套右手伴奏律动型试听及六线谱生成。
 `app/Xianpu.Tauri/src/ear-trainer.ts` 与 `src/components/ear-trainer.tsx` 提供五阶练耳训练、主音持续音 Drone、音级倾向解决回放与真歌音频 Chroma 定调检测。
 `app/Xianpu.Tauri/src/theory-lessons.ts`、`src/theory-lessons.json` 与 `src/components/theory-lessons.tsx` 提供四阶 28 节乐理课、术语卡、对比切换及指板联动随堂闯关。
+`app/Xianpu.Tauri/src/harmony.ts` 与 `src/components/harmony-assistant.tsx` 提供全曲和声功能透视（顺阶/副属离调/借用色彩）与零大横按最佳变调夹选调推荐。
+`app/Xianpu.Tauri/src/midi-export.ts` 提供零依赖标准 MIDI（SMF Format 1）多轨导出，`src/share-code.ts`、`src/share-card.ts`（`qrcode` + `jsqr`）与 `src/components/share-panel.tsx` 提供 2 行隐形口令、`XIANPU://gz/` 紧凑口令、PNG `tEXt` 隐形曲谱嵌入及 1080×540 二维码曲谱名片卡导出与贴图识别还原。
 `app/Xianpu.Tauri/` 使用 React、Tailwind CSS v4、shadcn/ui（`src/components/ui/`）、Zustand 和 Lucide。 `src/session.ts` 分别维护曲谱会话与播放进度，进度输出单独订阅时钟。可在该目录运行 `npm run tauri -- dev` 启动实验版。Rust 曲谱集成测试可单独运行 `cargo test -p stringnote-score`。
 `crates/audio/src/backing_stream.rs` 从曲库音频路径分块解码，后台使用 WSOLA 做不变调变速，通过有界队列将 PCM 交给 Rodio，并按输出帧数换算 A/B 循环内的原音频位置。
 `crates/library/` 提供 WAL SQLite 曲库、FTS5 中文子串搜索、按 SHA-256 去重的伴奏资源及旧版 SQLite 备份导入。实验版默认写入 Tauri 应用数据目录，可用 `XIANPU_TAURI_DATA_DIR` 指定隔离测试目录。

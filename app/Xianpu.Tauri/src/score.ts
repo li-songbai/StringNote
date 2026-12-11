@@ -43,6 +43,7 @@ type Block = {
   draw(context: CanvasRenderingContext2D, y: number): void;
   group?: symbol;
   keepWithNext?: boolean;
+  lineIndex?: number;
   tabSection?: number;
   boxes?: ReturnType<typeof layoutTabRows>[number]["boxes"];
 };
@@ -187,7 +188,7 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D): Block[]
   }
   before.forEach(addTab);
   for (const [lineIndex, line] of score.Lines.entries()) {
-    for (const block of lyricBlocks(line, context)) blocks.push(block);
+    for (const block of lyricBlocks(line, context)) blocks.push({ ...block, lineIndex });
     interludes.get(lineIndex)?.forEach(addTab);
   }
   after.forEach(addTab);
@@ -207,6 +208,27 @@ export function tabPreviewBoxes(layout: ScoreLayout, section: number, pageIndex?
       widthPercent: box.width * 100 / width, heightPercent: box.height * 100 / height,
     }));
   });
+}
+
+export function hitTestScore(
+  layout: ScoreLayout,
+  yRatio: number,
+  pageIndex?: number,
+): { kind: "line"; lineIndex: number } | { kind: "tab"; tabSection: number } | null {
+  const blocks = pageIndex === undefined ? layout.blocks : layout.pages[pageIndex];
+  const height = pageIndex === undefined ? layout.continuousHeight : a4Height;
+  const targetY = yRatio * height;
+  let y = margin;
+  for (const block of blocks) {
+    const bottom = y + block.height;
+    if (targetY >= y && targetY <= bottom) {
+      if (block.lineIndex !== undefined) return { kind: "line", lineIndex: block.lineIndex };
+      if (block.tabSection !== undefined) return { kind: "tab", tabSection: block.tabSection };
+      return null;
+    }
+    y = bottom;
+  }
+  return null;
 }
 
 export function layoutScore(canvas: HTMLCanvasElement, score: Score): ScoreLayout {

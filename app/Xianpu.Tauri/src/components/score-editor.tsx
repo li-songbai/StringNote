@@ -9,6 +9,7 @@ import type { Transpose } from "@/session";
 interface Props {
   score: Score;
   busy: boolean;
+  focusLine?: { index: number; seq: number };
   editLyric: (line: number, text: string, alternate: string) => void;
   editStructure: (edit: LyricStructureEdit) => Promise<Score | undefined>;
   moveChord: (line: number, chord: number, position: number, beforeChar: boolean) => void;
@@ -25,8 +26,13 @@ export type LyricStructureEdit =
   | { kind: "setPartTitle"; index: number; title: string }
   | { kind: "swapParts"; leftStart: number };
 
-export function ScoreEditor({ score, busy, editLyric, editStructure, moveChord, editChord, transpose }: Props) {
+export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, moveChord, editChord, transpose }: Props) {
   const [lineIndex, setLine] = useState(0);
+  useEffect(() => {
+    if (focusLine && focusLine.index >= 0 && focusLine.index < score.Lines.length) {
+      setLine(focusLine.index);
+    }
+  }, [focusLine, score.Lines.length]);
   const [chordIndex, setChord] = useState(0);
   const [lyric, setLyric] = useState("");
   const [alternate, setAlternate] = useState("");

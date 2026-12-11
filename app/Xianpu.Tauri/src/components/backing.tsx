@@ -211,6 +211,35 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     saveSettings(Number(bpm), Number(offset), loop ? [Number(start), Number(end)] : null);
   }
 
+  const toggleHotkey = useEffectEvent(() => {
+    if (!busy && !exportDisabled) togglePlayback();
+  });
+
+  const restartLoopHotkey = useEffectEvent(() => {
+    if (busy || exportDisabled || status === "stopped") return;
+    const target = activeLoop?.[0] ?? 0;
+    void change(async () => {
+      await invoke("seek_backing", { seconds: target });
+      if (mounted.current) usePlaybackClock.setState({ seconds: target });
+    });
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable]")) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        toggleHotkey();
+      } else if (event.key === "Home" || event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        restartLoopHotkey();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <section id="backing" aria-label="伴奏">
       <div className="speed-field">
@@ -263,9 +292,13 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
           onChange={(event) => setGuideVolume(event.currentTarget.valueAsNumber)} /></label>
       </>}
       <Button variant="outline" type="button" disabled={settingsDisabled} onClick={persistSettings}>保存练琴设置</Button>
-      <Button id="backing-play" type="button" disabled={busy || exportDisabled} onClick={togglePlayback}>
+      <Button id="backing-play" type="button" disabled={busy || exportDisabled} onClick={togglePlayback}
+        title="空格键 播放/暂停">
         {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playLabel}
       </Button>
+      <Button id="backing-restart" type="button" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
+        title="R / Home 键跳回循环起点"
+        onClick={() => restartLoopHotkey()}>回起点</Button>
       <Button id="backing-stop" type="button" variant="outline" disabled={busy || status === "stopped"}
         onClick={() => void change(async () => {
           await invoke("stop_backing");
