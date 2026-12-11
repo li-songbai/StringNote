@@ -65,7 +65,7 @@ body {
 .picker:has(input:disabled) { opacity: .5; }
 #status { max-width: 1160px; margin: 12px auto; padding: 0 24px; color: var(--muted); }
 #status.error { color: #B91C1C; }
-#backing {
+#backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -77,9 +77,61 @@ body {
   border-radius: 8px;
   background: var(--paper);
 }
-#backing label, #backing .speed-field { display: flex; align-items: center; gap: 6px; }
-#backing input[type="number"] { width: 7em; }
+#backing label, #backing .speed-field, #metronome label { display: flex; align-items: center; gap: 6px; }
+#backing input[type="number"], #metronome input[type="number"] { width: 7em; }
 #backing-position { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ai-import { display: grid; }
+.ai-arrangement-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+.ai-arrangement-fields label { display: grid; gap: 4px; }
+.ai-arrangement-fields .ai-arrangement-check { display: flex; align-items: center; gap: 6px; }
+.ai-arrangement-warnings { margin: 0; padding-inline-start: 20px; color: var(--danger); }
+.tuner-panel { display: grid; gap: 12px; }
+.tuner-panel label { display: inline-flex; align-items: center; gap: 6px; }
+.tuner-reading { display: grid; gap: 4px; justify-items: center; font-variant-numeric: tabular-nums; }
+.tuner-reading strong { font-size: 28px; }
+.tuner-scale {
+  position: relative; width: min(100%, 360px); height: 12px; margin-top: 6px;
+  background: linear-gradient(90deg, var(--border) 45%, var(--tint) 45% 55%, var(--border) 55%);
+  border-radius: 6px;
+}
+.tuner-needle {
+  position: absolute; top: -3px; bottom: -3px; width: 3px; transform: translateX(-50%);
+  background: var(--muted); border-radius: 2px;
+}
+.tuner-needle[data-tuned="true"] { background: var(--brand); }
+.tuner-scale-labels { display: flex; justify-content: space-between; width: min(100%, 360px); color: var(--muted); }
+.tuner-error { margin: 0; color: var(--danger); }
+.theory-studio { display: grid; }
+.theory-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.theory-controls label { display: flex; align-items: center; gap: 6px; }
+.theory-studio p { margin: 0; color: var(--muted); }
+.fretboard-scroll { overflow-x: auto; }
+.theory-fretboard { display: grid; grid-template-columns: 44px repeat(18, minmax(34px, 1fr)); min-width: 670px; }
+.theory-string { display: contents; }
+.theory-fret-number, .theory-string-name { text-align: center; color: var(--muted); }
+.theory-string-name { align-self: center; }
+.theory-cell {
+  display: grid; place-items: center; min-height: 34px; padding: 0;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat, var(--subtle);
+  border-inline-end: 1px solid var(--border); cursor: pointer;
+}
+.theory-cell[data-open] { border-inline-end: 2px solid var(--muted); }
+.theory-cell span { min-width: 23px; padding: 1px 3px; border-radius: 12px; background: var(--tint); color: var(--brand); }
+.theory-cell[data-tonic] span { color: var(--paper); background: var(--brand); }
+.theory-cell[data-practice] { background: var(--tint); outline: 2px solid var(--brand); outline-offset: -2px; }
+.theory-cell[data-practice] span { color: var(--paper); background: var(--brand); }
+.theory-drill { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.theory-cell[aria-pressed="true"], .theory-cell:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.ai-import-text {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  resize: vertical;
+  font: inherit;
+}
 main {
   max-width: 1160px;
   margin: auto;
@@ -121,6 +173,12 @@ main {
 #transpose summary { margin-top: 8px; cursor: pointer; }
 #transpose-by-key { margin-top: 8px; }
 #score { display: block; width: 100%; height: auto; }
+.score-preview { position: relative; }
+.score-playhead { position: absolute; inset: 0; pointer-events: none; }
+.score-bar-hit { position: absolute; padding: 0; border: 0; background: transparent; pointer-events: auto; cursor: pointer; }
+.score-bar-hit[data-loop] { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.score-bar-hit:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.score-cursor { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--brand); }
 #a4-controls:not([hidden]) {
   display: flex;
   align-items: center;
@@ -136,5 +194,5 @@ main {
   main { display: flex; flex-direction: column; padding: 0 12px 16px; }
   .sidebar, #paper { width: 100%; }
   .app-header, #status { padding-inline: 12px; }
-  #backing { margin-inline: 12px; }
+  #backing, #metronome, .guitar-pro-track, .ai-import, .tuner-panel, .theory-studio { margin-inline: 12px; }
 }

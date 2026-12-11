@@ -3408,6 +3408,7 @@ version = "0.1.0"
 dependencies = [
  "rodio",
  "rustysynth",
+ "stringnote-score",
  "wsola",
 ]
 

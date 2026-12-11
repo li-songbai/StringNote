@@ -35,7 +35,7 @@ fn activate(entry: Entry, backing: &BackingState) -> Result<ImportedScore, Strin
         revision: entry.revision,
         score: entry.pack.score,
         history: entry.history,
-        backing: backing.replace(entry.pack.audio, entry.pack.backing)?,
+        backing: backing.replace(entry.audio_path, entry.pack.backing)?,
     })
 }
 
@@ -99,6 +99,48 @@ fn import_score(
         }
     };
     store_import(pack, &library, &state)
+}
+
+#[tauri::command(async)]
+fn theory_chord_shapes(name: &str, tuning: [u8; 6]) -> Vec<[Option<u8>; 6]> {
+    stringnote_score::chord_fingerings(name, tuning)
+}
+
+#[tauri::command]
+fn theory_identify_chord(notes: Vec<u8>) -> Vec<String> {
+    stringnote_score::identify_chord(&notes)
+}
+
+#[tauri::command(async)]
+fn ai_arrangement_source(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+) -> Result<stringnote_score::ArrangementSource, String> {
+    let json = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .export_score(id, revision)
+        .map_err(|error| error.to_string())?;
+    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(score.arrangement_source())
+}
+
+#[tauri::command(async)]
+fn append_ai_score(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    incoming: Score,
+    preserve_intro: Option<bool>,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| {
+            score.append_score_content(incoming, preserve_intro.unwrap_or(false))
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -167,20 +209,12 @@ fn attach_backing(
     if audio.is_empty() || audio.len() > MAX_IMPORT_BYTES {
         return Err("请选择 64 MiB 以内的非空音频。".into());
     }
-    let track = stringnote_audio::Track::decode(Arc::from(audio))?;
+    stringnote_audio::Track::decode(Arc::from(audio))?;
     let mut library = library.lock().map_err(|error| error.to_string())?;
     let entry = library
         .attach_backing(id, revision, filename, audio.to_vec())
         .map_err(|error| error.to_string())?;
-    let info =
-        state.replace_with_track(entry.pack.audio, entry.pack.backing, Some(Arc::new(track)))?;
-    Ok(ImportedScore {
-        id: entry.id,
-        revision: entry.revision,
-        score: entry.pack.score,
-        history: entry.history,
-        backing: info,
-    })
+    activate(entry, &state)
 }
 
 #[tauri::command(async)]
@@ -288,12 +322,7 @@ fn start_tab_preview(
     bpm: i32,
     tone: Option<String>,
 ) -> Result<(), String> {
-    let tone = match tone.as_deref().unwrap_or("steel") {
-        "steel" => stringnote_audio::GuitarTone::Steel,
-        "nylon" => stringnote_audio::GuitarTone::Nylon,
-        "electric" => stringnote_audio::GuitarTone::Electric,
-        other => return Err(format!("不支持的吉他音色：{other}")),
-    };
+    let tone = backing::guitar_tone(tone.as_deref().unwrap_or("steel"))?;
     let json = library
         .lock()
         .map_err(|error| error.to_string())?
@@ -428,7 +457,7 @@ fn open_library_score(
     let entry = library
         .lock()
         .map_err(|error| error.to_string())?
-        .load(id)
+        .load_for_playback(id)
         .map_err(|error| error.to_string())?;
     activate(entry, &state)
 }
@@ -491,6 +520,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             import_score,
+            append_ai_score,
+            ai_arrangement_source,
+            theory_chord_shapes,
+            theory_identify_chord,
             create_score,
             edit_score_details,
             import_lyrics,
@@ -504,6 +537,9 @@ pub fn run() {
             start_tab_preview,
             backing::stop_tab_preview,
             backing::tab_preview_finished,
+            backing::start_metronome,
+            backing::stop_metronome,
+            backing::set_metronome_volume,
             transpose_score,
             move_score_history,
             export_score,

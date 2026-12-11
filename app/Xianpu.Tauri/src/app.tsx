@@ -5,13 +5,19 @@ import { FolderOpen, Redo2, Star, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { Backing } from "@/components/backing";
+import { AiImport } from "@/components/ai-import";
+import { Metronome } from "@/components/metronome";
 import { ScoreEditor } from "@/components/score-editor";
+import { ScorePlayhead } from "@/components/score-playhead";
 import { ScoreDetails } from "@/components/score-details";
 import { TabEditor } from "@/components/tab-editor";
+import { Tuner } from "@/components/tuner";
+import { TheoryStudio } from "@/components/theory-studio";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import type { GuitarProImport } from "@/guitar-pro";
 import { canvasPng, renderPdf } from "@/print";
 import { drawScore, layoutScore } from "@/score";
 import { useSession, type BackingInfo, type OpenScore, type ScoreState } from "@/session";
@@ -51,8 +57,13 @@ export function App() {
   const [rows, setRows] = useState<LibrarySummary[]>([]);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [openedVersion, setOpenedVersion] = useState(0);
+  const [metronomeVersion, setMetronomeVersion] = useState(0);
   const [a4, setA4] = useState(false);
   const [page, setPage] = useState(0);
+  const [guitarPro, setGuitarPro] = useState<GuitarProImport>();
+  const [aiImportOpen, setAiImportOpen] = useState(false);
+  const [tunerOpen, setTunerOpen] = useState(false);
+  const [theoryOpen, setTheoryOpen] = useState(false);
   const layout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score) : undefined, [score]);
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
@@ -145,6 +156,18 @@ export function App() {
     const file = takeFile(event);
     if (!file) return;
     void perform(async () => {
+      setGuitarPro(undefined);
+      if (/\.(gp[345]|gpx|gp)$/i.test(file.name)) {
+        const bytes = await upload(file, 16);
+        const { loadGuitarPro } = await import("@/guitar-pro");
+        const imported = loadGuitarPro(bytes, file.name);
+        if (imported.tracks.length === 1) await importGuitarProTrack(imported, 0);
+        else {
+          setGuitarPro(imported);
+          message("请选择要导入的 Guitar Pro 轨道。");
+        }
+        return;
+      }
       const lyric = /\.(lrc|txt)$/i.test(file.name);
       const bytes = await upload(file, lyric ? 2 : 64);
       if (lyric) {
@@ -155,6 +178,15 @@ export function App() {
       message(`已打开 ${file.name}，并存入曲库。`);
       refreshLibrary();
     });
+  }
+
+  async function importGuitarProTrack(imported: GuitarProImport, index: number) {
+    const { convertGuitarPro } = await import("@/guitar-pro");
+    const { bytes, warnings } = convertGuitarPro(imported, imported.tracks[index]);
+    open(await invoke<OpenScore>("import_score", bytes));
+    setGuitarPro(undefined);
+    refreshLibrary();
+    message([`已导入 ${imported.name}，并存入曲库。`, ...warnings].join(" "));
   }
 
   function attachBacking(event: ChangeEvent<HTMLInputElement>) {
@@ -264,8 +296,14 @@ export function App() {
           message("已新建曲谱。");
         })}>新建曲谱</Button>
         <Button asChild><label className="picker"><FolderOpen aria-hidden="true" />导入曲谱
-          <Input id="file" type="file" aria-label="导入曲谱或歌词" accept=".json,.zip,.lrc,.txt" disabled={busy} onChange={importScore} />
+          <Input id="file" type="file" aria-label="导入曲谱或歌词" accept=".json,.zip,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp" disabled={busy} onChange={importScore} />
         </label></Button>
+        <Button type="button" variant="outline" disabled={busy} aria-expanded={aiImportOpen}
+          onClick={() => setAiImportOpen(!aiImportOpen)}>AI 识谱与编排</Button>
+        <Button type="button" variant="outline" aria-expanded={tunerOpen}
+          onClick={() => setTunerOpen(!tunerOpen)}>调音器</Button>
+        <Button type="button" variant="outline" aria-expanded={theoryOpen}
+          onClick={() => setTheoryOpen(!theoryOpen)}>乐理指板</Button>
         {current && <Button variant="outline" asChild><label className="picker">
           {current.backing ? "更换伴奏" : "添加伴奏"}
           <Input type="file" aria-label={current.backing ? "更换伴奏" : "添加伴奏"} accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
@@ -282,7 +320,49 @@ export function App() {
         <Button id="save-pdf" variant="outline" disabled={busy || !layout} onClick={() => exportFile("pdf")}>导出 PDF</Button>
       </header>
       <p id="status" role="status" className={status.error ? "error" : undefined}>{status.text}</p>
+
+      {tunerOpen && <Tuner onClose={() => setTunerOpen(false)} />}
+      {theoryOpen && <TheoryStudio close={() => setTheoryOpen(false)} message={message} saveDrill={(drill) => {
+        void perform(async () => {
+          const bytes = new TextEncoder().encode(JSON.stringify(drill));
+          open(await invoke<OpenScore>("import_score", bytes));
+          refreshLibrary();
+          message("练习六线谱已存入曲库。");
+        });
+      }} />}
+      {aiImportOpen && <AiImport busy={busy} scoreId={current?.id} revision={current?.revision} close={() => setAiImportOpen(false)}
+        message={message} importScore={(incoming, append, preserveIntro) => {
+          if (append) {
+            void mutate("append_ai_score", { incoming, preserveIntro }, "已追加谱面，可撤销。");
+          } else {
+            void perform(async () => {
+              const bytes = new TextEncoder().encode(JSON.stringify(incoming));
+              open(await invoke<OpenScore>("import_score", bytes));
+              refreshLibrary();
+              message("已导入 AI 识谱结果，并存入曲库。");
+            });
+          }
+        }} />}
+      {guitarPro && <form className="guitar-pro-track" onSubmit={(event) => {
+        event.preventDefault();
+        const index = Number(new FormData(event.currentTarget).get("track"));
+        void perform(() => importGuitarProTrack(guitarPro, index));
+      }}>
+        <label>Guitar Pro 轨道 <NativeSelect name="track" disabled={busy}>
+          {guitarPro.tracks.map((staff, index) => <option key={index} value={index}>
+            {staff.track.index + 1} · {staff.track.name.trim() || "吉他"} · {staff.bars.length} 小节
+          </option>)}
+        </NativeSelect></label>
+        <Button type="submit" disabled={busy}>导入轨道</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => {
+          setGuitarPro(undefined);
+          message("已取消 Guitar Pro 导入。");
+        }}>取消</Button>
+      </form>}
+      <Metronome key={`${openedVersion}-${metronomeVersion}`} scoreBpm={score?.Bpm} message={message} />
       {current?.backing && <Backing key={openedVersion} info={current.backing} message={message}
+        scoreId={current.id} revision={current.revision} sections={current.score.TabSections}
+        onSyncedClick={() => setMetronomeVersion((version) => version + 1)}
         saveSettings={(bpm, syncOffset, loopRange) => void perform(async () => {
           const selected = useSession.getState().current;
           if (!selected) return;
@@ -373,7 +453,10 @@ export function App() {
             <Button id="a4-next" type="button" variant="outline" disabled={!layout || pageIndex >= layout.pages.length - 1}
               onClick={() => setPage(pageIndex + 1)}>下一页</Button>
           </nav>
-          <canvas ref={canvas} id="score" role="img" />
+          <div className="score-preview">
+            <canvas ref={canvas} id="score" role="img" />
+            {layout && <ScorePlayhead layout={layout} page={paged ? pageIndex : undefined} />}
+          </div>
         </section>
       </main>
     </>

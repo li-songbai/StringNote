@@ -41,6 +41,7 @@ pub struct Entry {
     pub revision: i64,
     pub pack: PracticePack,
     pub history: HistoryState,
+    pub audio_path: Option<PathBuf>,
 }
 
 const SCHEMA: &str = "
@@ -138,6 +139,7 @@ impl Library {
             revision: 0,
             pack,
             history: HistoryState::default(),
+            audio_path: hash.map(|hash| self.assets.join(hash)),
         })
     }
 
@@ -165,6 +167,7 @@ impl Library {
             id: id.into(),
             revision: revision + 1,
             history,
+            audio_path: Some(self.assets.join(&hash)),
             pack: PracticePack {
                 score,
                 backing: Some(metadata),
@@ -223,6 +226,12 @@ impl Library {
     }
 
     pub fn load(&self, id: &str) -> Result<Entry> {
+        let mut entry = self.load_for_playback(id)?;
+        entry.pack.audio = entry.audio_path.as_ref().map(fs::read).transpose()?;
+        Ok(entry)
+    }
+
+    pub fn load_for_playback(&self, id: &str) -> Result<Entry> {
         let (revision, json, hash, backing, history): (i64, String, Option<String>, Option<String>, HistoryState) =
             self.conn.query_row(
                 "SELECT revision, content_json, audio_sha256, backing_json,
@@ -232,12 +241,16 @@ impl Library {
                 [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
                     HistoryState { can_undo: row.get(4)?, can_redo: row.get(5)? })),
             )?;
-        let audio = hash
-            .map(|hash| -> Result<Vec<u8>> {
+        let audio_path = hash
+            .map(|hash| -> Result<PathBuf> {
                 if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                     return Err("伴奏文件索引无效。".into());
                 }
-                Ok(fs::read(self.assets.join(hash))?)
+                let path = self.assets.join(hash);
+                if !path.is_file() {
+                    return Err("伴奏文件缺失。".into());
+                }
+                Ok(path)
             })
             .transpose()?;
         let score = decode_json(json.as_bytes())?;
@@ -247,10 +260,11 @@ impl Library {
             id: id.into(),
             revision,
             history,
+            audio_path,
             pack: PracticePack {
                 score,
                 backing,
-                audio,
+                audio: None,
             },
         })
     }

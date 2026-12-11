@@ -40,7 +40,15 @@ export const useSession = create<{
   ),
 }));
 
-export const usePlaybackClock = create<{ seconds: number | null; duration: number }>(() => ({
+export type GuideVisit = { bar: number; start: number; end: number; columns: [number, number, number, number][] };
+export type GuideTimeline = { section: number; visits: GuideVisit[]; loop: [number, number] | null };
+export type GuideAction = { kind: "seek"; seconds: number } | { kind: "loop"; range: [number, number] };
+
+export const usePlaybackClock = create<{
+  seconds: number | null; duration: number; guide: GuideTimeline | null; guideAction: GuideAction | null;
+}>(() => ({
   seconds: null,
   duration: 0,
+  guide: null,
+  guideAction: null,
 }));

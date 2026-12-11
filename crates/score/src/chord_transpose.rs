@@ -67,7 +67,7 @@ impl Symbol {
         self
     }
 
-    fn shifted(&self, amount: i32, flats: bool) -> String {
+    pub(super) fn shifted(&self, amount: i32, flats: bool) -> String {
         let names = if flats { &FLATS } else { &SHARPS };
         let mut name = format!("{}{}", names[shift_pitch(self.root, amount)], self.quality);
         if let Some(bass) = self.bass {
@@ -75,6 +75,21 @@ impl Symbol {
             name.push_str(names[shift_pitch(bass, amount)]);
         }
         name
+    }
+}
+
+pub(super) fn concert_key(played: &str, original: &str, capo: u8) -> String {
+    if let Some(key) = read_key(played) {
+        let pitch = shift_pitch(key.pitch, i32::from(capo));
+        if capo == 0 {
+            key.name
+        } else if key.minor {
+            MINOR[pitch].into()
+        } else {
+            MAJOR[pitch].into()
+        }
+    } else {
+        read_key(original).map_or_else(String::new, |key| key.name)
     }
 }
 
@@ -157,7 +172,7 @@ fn read_key(raw: &str) -> Option<Key> {
     Some(Key { pitch, minor, name })
 }
 
-fn prefers_flats(key: &str) -> bool {
+pub(super) fn prefers_flats(key: &str) -> bool {
     read_key(key).is_some_and(|key| {
         key.name.as_bytes().get(1) == Some(&b'b') || FLAT_KEYS.contains(&key.name.as_str())
     })

@@ -1,4 +1,80 @@
-use stringnote_score::{Score, TabEdit, decode_json};
+use stringnote_score::{Score, TabEdit, TabPlaybackLink, TabPlaybackStep, TabStrike, decode_json};
+
+fn pitches(step: &TabPlaybackStep) -> Vec<u8> {
+    step.notes.iter().map(|note| note.pitch).collect()
+}
+
+#[test]
+fn arrangement_source_transposes_chords_and_appended_intro_keeps_its_capo() {
+    let mut score: Score = decode_json(br#"{"Title":"Test","SelectedKey":"G","OriginalKey":"B","Capo":"4",
+        "Lines":[{"Text":"word","PartTitle":"Chorus","Chords":[{"Name":"G/B","Position":2},{"Name":"C","Position":0}]}]}"#)
+        .unwrap();
+    let source = serde_json::to_value(score.arrangement_source()).unwrap();
+    assert_eq!(source["concertKey"], "B");
+    assert_eq!(source["chords"], serde_json::json!(["E", "B/D#"]));
+    let intro = decode_json(
+        br#"{"TabSections":[{"Kind":"Intro","CapoFretOverride":0,
+        "Bars":[{"Notes":[{"StringIndex":0,"Fret":"0"}]}]}]}"#,
+    )
+    .unwrap();
+    score.append_score_content(intro, true).unwrap();
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [64]);
+    assert_eq!(
+        serde_json::to_value(&score.tab_sections[0]).unwrap()["Kind"],
+        "Intro"
+    );
+}
+
+#[test]
+fn tab_preview_preserves_bends_and_percussion_and_resolves_arrow_only_strums() {
+    let score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+      {"ChordMarks":[{"Column":0,"Text":"C"}],"ColumnMetas":[{"Column":0,"Strum":"Down"},{"Column":2,"Strum":5},
+        {"Column":6,"Strum":"Mute","IsRest":true}],"Notes":[{"Column":4,"StringIndex":1,"Fret":"x"}]},
+      {"ColumnMetas":[{"Column":0,"Strum":"Up"}],"Notes":[
+        {"Column":4,"StringIndex":0,"Fret":"7","Technique":"BendFullVibrato",
+         "BendCurve":[{"Position":0,"Semitones":0},{"Position":0.5,"Semitones":1.5},{"Position":1,"Semitones":0}]}]}
+    ]}]}"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(pitches(&steps[0]), [48, 52, 55, 60, 64]);
+    assert_eq!(steps[1].strike, TabStrike::Slap);
+    assert_eq!(steps[2].strike, TabStrike::DeadString);
+    assert_eq!(steps[2].dead_strings, 1 << 1);
+    assert!(steps[3].is_rest);
+    assert_eq!(steps[3].strike, TabStrike::None);
+    assert_eq!(pitches(&steps[4]), [64, 60, 55, 52]);
+    let effect = steps[5].notes[0].pitch_effect.as_ref().unwrap();
+    assert_eq!(effect.curve, [(0.0, 0.0), (0.5, 1.5), (1.0, 0.0)]);
+    assert!(effect.vibrato.is_some());
+}
+
+#[test]
+fn tab_preview_preserves_legacy_strum_order_and_articulation() {
+    let score: Score = decode_json(br#"{
+      "TabSections":[{"Bars":[{
+        "ColumnMetas":[{"Column":0,"Strum":1,"Accent":true,"PalmMute":true},
+          {"Column":2,"Strum":"Up"},{"Column":4,"Strum":"Arpeggio"},{"Column":6,"Strum":1,"IsRest":true}],
+        "Notes":[{"Column":0,"StringIndex":0,"Fret":"0","LinkToNext":"Tie"},{"Column":0,"StringIndex":5,"Fret":"0","LinkToNext":3},
+          {"Column":2,"StringIndex":0,"Fret":"0"},{"Column":2,"StringIndex":5,"Fret":"2"},
+          {"Column":4,"StringIndex":0,"Fret":"0"},{"Column":4,"StringIndex":5,"Fret":"0"},
+          {"Column":6,"StringIndex":0,"Fret":"0"}]
+      }]}]
+    }"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(steps.len(), 4);
+    assert!(steps.iter().all(|step| step.quarter_beats == 1.0));
+    assert_eq!(pitches(&steps[0]), [40, 64]);
+    assert_eq!(steps[0].notes[0].string, 5);
+    assert_eq!(steps[0].notes[0].link_to_next, TabPlaybackLink::Slide);
+    assert_eq!(steps[0].notes[1].link_to_next, TabPlaybackLink::Tie);
+    assert_eq!(steps[0].strum_interval_ms, 11);
+    assert!(steps[0].accent && steps[0].palm_mute);
+    assert_eq!(pitches(&steps[1]), [64, 42]);
+    assert_eq!(steps[1].strum_interval_ms, 9);
+    assert!(!steps[1].accent && !steps[1].palm_mute);
+    assert_eq!(pitches(&steps[2]), [40, 64]);
+    assert_eq!(steps[2].strum_interval_ms, 26);
+    assert!(steps[3].notes.is_empty() && steps[3].is_rest);
+}
 
 #[test]
 fn tab_preview_follows_volta_pickup_tuning_and_rest() {
@@ -14,10 +90,10 @@ fn tab_preview_follows_volta_pickup_tuning_and_rest() {
         steps.iter().map(|step| step.bar).collect::<Vec<_>>(),
         [0, 1, 0, 2]
     );
-    assert_eq!(steps[0].pitches, [43]);
+    assert_eq!(pitches(&steps[0]), [43]);
     assert_eq!(steps[0].quarter_beats, 0.5);
     assert_eq!(steps[1].quarter_beats, 3.0);
-    assert!(steps[3].pitches.is_empty());
+    assert!(steps[3].notes.is_empty());
 }
 
 #[test]

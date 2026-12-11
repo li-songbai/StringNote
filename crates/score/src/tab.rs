@@ -3,8 +3,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod expression;
 mod playback;
-pub use playback::TabPlaybackStep;
+pub use expression::{TabPitchEffect, TabStrike};
+pub use playback::{TabPlaybackLink, TabPlaybackNote, TabPlaybackStep};
 
 const MAX_COLUMNS: i32 = 64;
 
@@ -36,6 +38,41 @@ impl Default for TabSection {
 }
 
 impl TabSection {
+    pub(super) fn place_appended(
+        &mut self,
+        line_offset: usize,
+        incoming_lines: usize,
+        preserve_intro: bool,
+    ) {
+        let kind = self.other.get("Kind");
+        if kind.and_then(Value::as_i64) == Some(2) || kind.and_then(Value::as_str) == Some("Outro")
+        {
+            return;
+        }
+        let interlude = kind.and_then(Value::as_i64) == Some(1)
+            || kind.and_then(Value::as_str) == Some("Interlude");
+        if interlude {
+            let index = self
+                .other
+                .get("InsertAfterLineIndex")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let anchor = if index < 0 {
+                line_offset as i64 - 1
+            } else {
+                (line_offset + (index as usize).min(incoming_lines)) as i64
+            };
+            self.other
+                .insert("InsertAfterLineIndex".into(), anchor.into());
+        } else if line_offset > 0 && !preserve_intro {
+            self.other.insert("Kind".into(), "Interlude".into());
+            self.other.insert(
+                "InsertAfterLineIndex".into(),
+                (line_offset as i64 - 1).into(),
+            );
+        }
+    }
+
     pub(super) fn remap_interlude(
         &mut self,
         old_len: usize,

@@ -11,6 +11,7 @@ export interface Line {
   AltLyrics: string[];
   Chords: Chord[];
   PartTitle?: string;
+  RepeatCount?: number;
   IsReferenceLine?: boolean;
 }
 
@@ -42,6 +43,8 @@ type Block = {
   draw(context: CanvasRenderingContext2D, y: number): void;
   group?: symbol;
   keepWithNext?: boolean;
+  tabSection?: number;
+  boxes?: ReturnType<typeof layoutTabRows>[number]["boxes"];
 };
 
 export interface ScoreLayout {
@@ -66,6 +69,21 @@ function wrap(text: string, context: CanvasRenderingContext2D) {
   }
   rows.push({ start, text: row });
   return rows;
+}
+
+export function fitsSingleLyricRow(context: CanvasRenderingContext2D, line: Line) {
+  const available = width - 2 * margin;
+  context.font = lyricFont;
+  if ([line.Text, ...line.AltLyrics].some((text) => context.measureText(text).width > available)) return false;
+  let occupied = -2;
+  return line.Chords.every((chord) => {
+    context.font = lyricFont;
+    const x = Math.max(0, context.measureText(line.Text.slice(0, chord.Position)).width - (chord.BeforeChar ? 8 : 0));
+    context.font = `bold 14px ${typeface}`;
+    if (x < occupied + 2) return false;
+    occupied = x + context.measureText(chord.Name).width;
+    return occupied <= available;
+  });
 }
 
 function textBlock(height: number, runs: TextRun[], group?: symbol): Block {
@@ -148,21 +166,22 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D): Block[]
   if (details) heading.push(
     { text: details, x: margin, y: 50, font: `14px ${typeface}`, color: "#71717A" });
   const blocks: Block[] = [{ ...textBlock(details ? 76 : 50, heading), keepWithNext: true }];
-  const sections = score.ShowTabSections === false ? [] : score.TabSections;
-  const addTab = (section: TabSection) => {
-    for (const row of layoutTabRows(section, margin, width - 2 * margin - 20)) blocks.push(row);
+  const sections = score.ShowTabSections === false ? [] : score.TabSections.map((section, index) => ({ section, index }));
+  const addTab = ({ section, index }: (typeof sections)[number]) => {
+    for (const row of layoutTabRows(section, margin, width - 2 * margin - 20)) blocks.push({ ...row, tabSection: index });
   };
   const before = [];
   const after = [];
-  const interludes = new Map<number, TabSection[]>();
-  for (const section of sections) {
+  const interludes = new Map<number, typeof sections>();
+  for (const item of sections) {
+    const { section } = item;
     const kind = tabKind(section);
     const position = section.InsertAfterLineIndex ?? 0;
-    if (kind === "outro" || (kind === "interlude" && position >= score.Lines.length)) after.push(section);
-    else if (kind === "intro" || position < 0) before.push(section);
+    if (kind === "outro" || (kind === "interlude" && position >= score.Lines.length)) after.push(item);
+    else if (kind === "intro" || position < 0) before.push(item);
     else {
       const attached = interludes.get(position) ?? [];
-      attached.push(section);
+      attached.push(item);
       interludes.set(position, attached);
     }
   }
@@ -173,6 +192,21 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D): Block[]
   }
   after.forEach(addTab);
   return blocks;
+}
+
+export function tabPreviewBoxes(layout: ScoreLayout, section: number, pageIndex?: number) {
+  const blocks = pageIndex === undefined ? layout.blocks : layout.pages[pageIndex];
+  const height = pageIndex === undefined ? layout.continuousHeight : a4Height;
+  let y = margin;
+  return blocks.flatMap((block) => {
+    const top = y;
+    y += block.height;
+    if (block.tabSection !== section || !block.boxes) return [];
+    return block.boxes.map((box) => ({
+      ...box, xPercent: box.left * 100 / width, yPercent: (top + box.top) * 100 / height,
+      widthPercent: box.width * 100 / width, heightPercent: box.height * 100 / height,
+    }));
+  });
 }
 
 export function layoutScore(canvas: HTMLCanvasElement, score: Score): ScoreLayout {

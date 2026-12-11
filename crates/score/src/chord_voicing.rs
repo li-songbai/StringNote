@@ -58,6 +58,23 @@ pub(super) fn default_shape(symbol: Symbol) -> &'static str {
         .map_or("", |shape| shape.id.as_str())
 }
 
+pub(super) fn default_frets(name: &str) -> Option<[Option<i32>; 6]> {
+    let symbol = Symbol::read(name)?.catalog_key();
+    catalog().get(&symbol)?.first().map(|shape| shape.frets)
+}
+
+pub(super) fn curated_frets(symbol: &Symbol) -> Vec<[Option<u8>; 6]> {
+    catalog()
+        .get(symbol)
+        .into_iter()
+        .flatten()
+        .map(|shape| {
+            shape
+                .frets
+                .map(|fret| fret.and_then(|fret| u8::try_from(fret).ok()))
+        })
+        .collect()
+}
 struct Slot {
     line: usize,
     chord: usize,

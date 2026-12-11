@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use std::io::{self, Read, Seek, SeekFrom};
 use zip::ZipArchive;
 
+mod arrangement;
 mod chord_edit;
 mod chord_transpose;
 mod chord_voicing;
@@ -10,11 +11,17 @@ mod lyric_edit;
 mod lyric_import;
 mod pack_export;
 mod tab;
+mod theory_chords;
+pub use arrangement::ArrangementSource;
 pub use chord_edit::ChordEdit;
 pub use chord_transpose::Transpose;
 pub use lyric_edit::LyricStructureEdit;
 pub use lyric_import::MAX_LYRIC_BYTES;
-pub use tab::{TabEdit, TabPlaybackStep, TabSection};
+pub use tab::{
+    TabEdit, TabPitchEffect, TabPlaybackLink, TabPlaybackNote, TabPlaybackStep, TabSection,
+    TabStrike,
+};
+pub use theory_chords::{chord_fingerings, identify_chord};
 
 const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PACK_ENTRIES: usize = 32;
@@ -42,6 +49,40 @@ pub struct ScoreDetails {
 }
 
 impl Score {
+    pub(super) fn capo_fret(&self) -> u8 {
+        self.other
+            .get("Capo")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|digits| digits.parse::<u8>().ok())
+            .unwrap_or(0)
+            .min(12)
+    }
+
+    pub fn append_score_content(
+        &mut self,
+        mut incoming: Self,
+        preserve_intro: bool,
+    ) -> Result<(), &'static str> {
+        if incoming.lines.is_empty() && incoming.tab_sections.is_empty() {
+            return Err("识谱结果没有可追加的内容。");
+        }
+        let line_count = self.lines.len();
+        let incoming_line_count = incoming.lines.len();
+        if !incoming.tab_sections.is_empty() {
+            self.other.insert("ShowTabSections".into(), true.into());
+        }
+        for section in &mut incoming.tab_sections {
+            section.place_appended(line_count, incoming_line_count, preserve_intro);
+        }
+        self.lines.append(&mut incoming.lines);
+        self.tab_sections.append(&mut incoming.tab_sections);
+        Ok(())
+    }
+
     pub fn set_favorite(&mut self, favorite: bool) {
         self.other.insert("Favorite".into(), favorite.into());
     }

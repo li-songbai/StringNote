@@ -5,6 +5,7 @@ export interface TabNote {
   StringIndex: number;
   Fret: string;
   GraceFret?: string;
+  GraceLink?: LegacyEnum;
   LinkToNext?: LegacyEnum;
   Technique?: LegacyEnum;
   BendCurve?: { Position: number; Semitones: number }[];
@@ -42,6 +43,7 @@ export interface TabSection {
   TimeSignature?: string;
   InsertAfterLineIndex?: number;
   OpenStringMidi?: number[] | null;
+  CapoFretOverride?: number;
   ShowRhythmStems?: boolean;
   ColumnsPerBar: number;
   Bars: TabBar[];
@@ -249,9 +251,20 @@ function drawFragment(
 
 export function layoutTabRows(section: TabSection, x: number, width: number) {
   const rows = tabRows(section, width);
-  return rows.map((row, index) => ({
-    height: rowHeight + (index === 0 ? 35 : 0),
-    draw(context: CanvasRenderingContext2D, y: number) {
+  return rows.map((row, index) => {
+    let left = x + 20;
+    const boxes = row.map((part) => {
+      const box = {
+        bar: part.index, left, width: part.width, first: part.first, end: part.end,
+        top: staffTop + (index === 0 ? 35 : 0), height: 5 * spacing,
+      };
+      left += part.width;
+      return box;
+    });
+    return {
+      height: rowHeight + (index === 0 ? 35 : 0),
+      boxes,
+      draw(context: CanvasRenderingContext2D, y: number) {
         const rowY = index === 0 ? y + 35 : y;
         if (index === 0) label(context, tabTitle(section), x, y + 25, ink, `bold 14px ${sans}`);
         const left = x + 20;
@@ -275,6 +288,7 @@ export function layoutTabRows(section: TabSection, x: number, width: number) {
         for (const { part, x, notes } of geometries) {
           drawFragment(context, section, part, x, rowY, notes, anchors);
         }
-    },
-  }));
+      },
+    };
+  });
 }
