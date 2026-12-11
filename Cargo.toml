@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/score", "crates/audio", "crates/library", "app/Xianpu.Tauri/src-tauri"]
+default-members = ["crates/score", "crates/audio", "crates/library"]
+resolver = "3"

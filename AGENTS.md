@@ -15,6 +15,18 @@
 
 ## 2. 目录与模块结构
 
+Rust 迁移实验使用根目录 Cargo 工作区。 `crates/score/` 提供旧曲谱和练琴包读取、LRC / TXT 歌词导入、UTF-16 和弦字位编辑及兼容 JSON 输出，可运行 `cargo test --workspace` 验证。
+`crates/score/src/pack_export.rs` 写入旧版练琴包使用的曲谱 JSON、伴奏设置和音频条目。
+`crates/score/src/tab.rs` 提供兼容旧曲谱的六线谱结构及基础品位编辑。Tauri 的 `src/tab.ts` 在谱面预览与 PNG 中共用六线谱绘制。
+`crates/score/src/tab/playback.rs` 将反复、时值和休止转换为六线谱试听事件，`crates/audio/` 生成试听音频并通过 Rodio 输出。
+`crates/audio/src/soundfont.rs` 使用 RustySynth 渲染旧版内置吉他采样。 `crates/library/src/backup.rs` 负责整库 ZIP 快照、校验和恢复。
+`crates/score/src/chord_transpose.rs` 提供半音及按调名移调。 `chord_voicing.rs` 读取从旧版 `ChordCatalog.All` 导入的内置指法清单，并根据相邻和弦择优。
+Tauri 的 `src/score.ts` 基于同一组歌词和 TAB 绘制块生成连续谱面或 A4 分页， `src-tauri/src/print_pdf.rs` 将页面图像封装为 A4 PDF。
+`app/Xianpu.Tauri/` 使用 React、Tailwind CSS v4、shadcn/ui（`src/components/ui/`）、Zustand 和 Lucide。 `src/session.ts` 分别维护曲谱会话与播放进度，进度输出单独订阅时钟。可在该目录运行 `npm run tauri -- dev` 启动实验版。Rust 曲谱集成测试可单独运行 `cargo test -p stringnote-score`。
+`crates/audio/` 使用 Rodio 解码和输出伴奏，使用 WSOLA 做不变调的速度调整，并按渲染后的采样时长换算 A/B 循环内的原音频位置。
+`crates/library/` 提供 WAL SQLite 曲库、FTS5 中文子串搜索、按 SHA-256 去重的伴奏资源及旧版 SQLite 备份导入。实验版默认写入 Tauri 应用数据目录，可用 `XIANPU_TAURI_DATA_DIR` 指定隔离测试目录。
+`crates/library/src/history.rs` 将曲谱编辑、压缩历史快照、版本校验和搜索索引更新置于同一事务。撤销与重做也递增曲谱版本，避免旧窗口覆盖最新曲谱。
+
 ```text
 StringNote/
 ├── app/Xianpu.Desktop/          # 核心 WPF 桌面应用（.NET 10）

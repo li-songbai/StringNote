@@ -1,0 +1,381 @@
+import { invoke } from "@tauri-apps/api/core";
+import { confirm, save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
+import { FolderOpen, Redo2, Star, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { Backing } from "@/components/backing";
+import { ScoreEditor } from "@/components/score-editor";
+import { ScoreDetails } from "@/components/score-details";
+import { TabEditor } from "@/components/tab-editor";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { canvasPng, renderPdf } from "@/print";
+import { drawScore, layoutScore } from "@/score";
+import { useSession, type BackingInfo, type OpenScore, type ScoreState } from "@/session";
+
+type LibrarySummary = { id: string; title: string; artist: string; category: string; favorite: boolean };
+
+function takeFile(event: ChangeEvent<HTMLInputElement>) {
+  const file = event.currentTarget.files?.item(0);
+  event.currentTarget.value = "";
+  return file;
+}
+
+async function upload(file: File, limit: number) {
+  if (file.size > limit * 1024 * 1024) throw new Error(`文件超过 ${limit} MiB。`);
+  return file.arrayBuffer();
+}
+
+function namedUpload(name: string, bytes: ArrayBuffer) {
+  const prefix = new TextEncoder().encode(name.replaceAll("\0", ""));
+  const payload = new Uint8Array(prefix.length + 1 + bytes.byteLength);
+  payload.set(prefix);
+  payload.set(new Uint8Array(bytes), prefix.length + 1);
+  return payload;
+}
+
+export function App() {
+  const current = useSession((state) => state.current);
+  const score = current?.score;
+  const [status, setStatus] = useState({ text: "请选择曲谱、练琴包或 LRC / TXT 歌词文件。", error: false });
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [query, setQuery] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [category, setCategory] = useState("");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [rows, setRows] = useState<LibrarySummary[]>([]);
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const [openedVersion, setOpenedVersion] = useState(0);
+  const [a4, setA4] = useState(false);
+  const [page, setPage] = useState(0);
+  const layout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score) : undefined, [score]);
+  const paged = !!layout && (a4 || !layout.fitsPng);
+  const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
+
+  const message = useCallback((text: string, error = false) => setStatus({ text, error }), []);
+  const refreshLibrary = () => setLibraryVersion((version) => version + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<string[]>("list_library_categories").then((items) => {
+      if (cancelled) return;
+      setCategories(items);
+      setCategory((selected) => items.includes(selected) ? selected : "");
+    }).catch((error) => {
+      if (!cancelled) message(String(error), true);
+    });
+    return () => { cancelled = true; };
+  }, [libraryVersion, message]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const results = await invoke<LibrarySummary[]>("search_library", { query, favoritesOnly, category: category || null });
+        if (!cancelled) setRows(results);
+      } catch (error) {
+        if (!cancelled) message(String(error), true);
+      }
+    }, query ? 150 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, favoritesOnly, category, libraryVersion, message]);
+
+  useLayoutEffect(() => {
+    if (!layout || !canvas.current) return;
+    drawScore(canvas.current, layout, paged ? pageIndex : undefined);
+  }, [layout, paged, pageIndex]);
+
+  const perform = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      return await action();
+    } catch (error) {
+      message(String(error), true);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [message]);
+
+  const mutate = useCallback((command: string, args: Record<string, unknown>, feedback: string | ((edited: ScoreState) => string)) => {
+    return perform(async () => {
+      const selected = useSession.getState().current;
+      if (!selected) return;
+      const edited = await invoke<ScoreState>(command, { id: selected.id, revision: selected.revision, ...args });
+      useSession.getState().acceptEdit(selected.id, edited);
+      message(typeof feedback === "string" ? feedback : feedback(edited));
+      setLibraryVersion((version) => version + 1);
+      return edited.score;
+    });
+  }, [message, perform]);
+
+  const history = useCallback((action: "undo" | "redo") => {
+    const state = useSession.getState().current?.history;
+    if (action === "undo" ? !state?.canUndo : !state?.canRedo) return;
+    void mutate("move_score_history", { action }, action === "undo" ? "已撤销谱面编辑。" : "已重做谱面编辑。");
+  }, [mutate]);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      event.preventDefault();
+      history(key === "y" || event.shiftKey ? "redo" : "undo");
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [history]);
+
+  function open(opened: OpenScore) {
+    setPage(0);
+    setOpenedVersion((version) => version + 1);
+    useSession.getState().open(opened);
+  }
+
+  function importScore(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    if (!file) return;
+    void perform(async () => {
+      const lyric = /\.(lrc|txt)$/i.test(file.name);
+      const bytes = await upload(file, lyric ? 2 : 64);
+      if (lyric) {
+        open(await invoke<OpenScore>("import_lyrics", namedUpload(file.name.slice(0, -4), bytes)));
+      } else {
+        open(await invoke<OpenScore>("import_score", bytes));
+      }
+      message(`已打开 ${file.name}，并存入曲库。`);
+      refreshLibrary();
+    });
+  }
+
+  function attachBacking(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    if (!file) return;
+    void perform(async () => {
+      const selected = useSession.getState().current;
+      if (!selected) return;
+      const bytes = await upload(file, 64);
+      const updated = await invoke<OpenScore>("attach_backing", namedUpload(file.name, bytes), {
+        headers: { "x-score-id": selected.id, "x-score-revision": String(selected.revision) },
+      });
+      useSession.getState().open(updated);
+      setOpenedVersion((version) => version + 1);
+      message("伴奏已保存到曲库。");
+    });
+  }
+
+  function importBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    if (!file) return;
+    void perform(async () => {
+      const result = await invoke<{ added: number; skipped: number; backing_tracks: number }>(
+        "import_legacy_library", await upload(file, 128),
+      );
+      const tracks = result.backing_tracks ? `。其中 ${result.backing_tracks} 条旧伴奏可通过练琴包导入` : "";
+      message(`已导入 ${result.added} 首，跳过 ${result.skipped} 首已导入曲谱${tracks}。`);
+      refreshLibrary();
+    });
+  }
+
+  function exportLibraryBackup() {
+    void perform(async () => {
+      const path = await save({
+        defaultPath: "stringnote-backup.zip",
+        filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
+      });
+      if (!path) return;
+      const archive = await invoke<ArrayBuffer>("export_library_backup");
+      await writeFile(path, new Uint8Array(archive));
+      message("已导出整库备份。");
+    });
+  }
+
+  function restoreLibraryBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    if (!file) return;
+    void perform(async () => {
+      if (!await confirm("恢复备份将替换当前曲库。是否继续？", { title: "恢复整库备份", kind: "warning" })) return;
+      const result = await invoke<{ songs: number; assets: number }>(
+        "restore_library_backup", await upload(file, 512),
+      );
+      useSession.getState().clear();
+      setOpenedVersion((version) => version + 1);
+      setPage(0);
+      message(`已恢复整库备份：${result.songs} 首曲谱、${result.assets} 份伴奏资源。`);
+      refreshLibrary();
+    });
+  }
+
+  function openLibraryScore(id: string) {
+    void perform(async () => {
+      open(await invoke<OpenScore>("open_library_score", { id }));
+      message("已打开曲库曲谱。");
+    });
+  }
+
+  function exportFile(extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf") {
+    void perform(async () => {
+      if (!current || !layout || (extension === "png" && !layout.fitsPng)) return;
+      const title = current.score.Title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
+      const filters = { "xianpu.json": { name: "弦笺曲谱", extensions: ["json"] },
+        "xianpu.zip": { name: "弦笺练琴包", extensions: ["zip"] },
+        png: { name: "PNG", extensions: ["png"] }, pdf: { name: "PDF", extensions: ["pdf"] } };
+      const path = await save({ defaultPath: `${title || "弦笺曲谱"}.${extension}`, filters: [filters[extension]] });
+      if (!path) return;
+      let bytes: Uint8Array;
+      if (extension === "pdf") {
+        bytes = await renderPdf(layout, (index) => message(`正在生成第 ${index} / ${layout.pages.length} 页…`));
+      } else if (extension === "png") {
+        const output = document.createElement("canvas");
+        drawScore(output, layout);
+        bytes = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
+      } else if (extension === "xianpu.zip") {
+        const archive = await invoke<ArrayBuffer>("export_practice_pack", { id: current.id, revision: current.revision });
+        bytes = new Uint8Array(archive);
+      } else {
+        const json = await invoke<string>("export_score", { id: current.id, revision: current.revision });
+        bytes = new TextEncoder().encode(json);
+      }
+      await writeFile(path, bytes);
+      message({ "xianpu.json": "已导出曲谱。", "xianpu.zip": "已导出练琴包。",
+        png: "已导出 PNG。", pdf: "已导出 A4 PDF。" }[extension]);
+    });
+  }
+
+  return (
+    <>
+      <header className="app-header">
+        <h1>弦笺</h1>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void perform(async () => {
+          open(await invoke<OpenScore>("create_score"));
+          setQuery("");
+          setFavoritesOnly(false);
+          setCategory("");
+          refreshLibrary();
+          message("已新建曲谱。");
+        })}>新建曲谱</Button>
+        <Button asChild><label className="picker"><FolderOpen aria-hidden="true" />导入曲谱
+          <Input id="file" type="file" aria-label="导入曲谱或歌词" accept=".json,.zip,.lrc,.txt" disabled={busy} onChange={importScore} />
+        </label></Button>
+        {current && <Button variant="outline" asChild><label className="picker">
+          {current.backing ? "更换伴奏" : "添加伴奏"}
+          <Input type="file" aria-label={current.backing ? "更换伴奏" : "添加伴奏"} accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
+            disabled={busy} onChange={attachBacking} />
+        </label></Button>}
+        <Button id="undo" variant="outline" disabled={busy || !current?.history.canUndo} onClick={() => history("undo")}
+          title="Ctrl/⌘ + Z" aria-keyshortcuts="Control+Z Meta+Z"><Undo2 aria-hidden="true" />撤销</Button>
+        <Button id="redo" variant="outline" disabled={busy || !current?.history.canRedo} onClick={() => history("redo")}
+          title="Ctrl/⌘ + Y" aria-keyshortcuts="Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z"><Redo2 aria-hidden="true" />重做</Button>
+        <Button id="save-score" variant="outline" disabled={busy || !current} onClick={() => exportFile("xianpu.json")}>导出曲谱</Button>
+        <Button id="save-png" variant="outline" disabled={busy || !layout?.fitsPng} onClick={() => exportFile("png")}>导出 PNG</Button>
+        <Button id="toggle-a4" variant="outline" disabled={busy || !layout?.fitsPng} aria-pressed={paged}
+          onClick={() => setA4(!a4)}>{paged && layout?.fitsPng ? "连续预览" : "A4 预览"}</Button>
+        <Button id="save-pdf" variant="outline" disabled={busy || !layout} onClick={() => exportFile("pdf")}>导出 PDF</Button>
+      </header>
+      <p id="status" role="status" className={status.error ? "error" : undefined}>{status.text}</p>
+      {current?.backing && <Backing key={openedVersion} info={current.backing} message={message}
+        saveSettings={(bpm, syncOffset, loopRange) => void perform(async () => {
+          const selected = useSession.getState().current;
+          if (!selected) return;
+          const [revision, backing] = await invoke<[number, BackingInfo]>("save_practice_settings", {
+            id: selected.id, revision: selected.revision, bpm, syncOffset, loopRange,
+          });
+          useSession.getState().open({ ...selected, revision, backing });
+          message("已保存练琴设置。");
+        })}
+        exportPack={() => exportFile("xianpu.zip")} exportDisabled={busy} />}
+      <main>
+        <div className="sidebar">
+          <Card id="library" className="panel">
+            <h2>曲库</h2>
+            <label htmlFor="library-query">搜索曲库</label>
+            <Input id="library-query" type="search" value={query} placeholder="歌名、歌词或和弦"
+              onChange={(event) => setQuery(event.target.value)} />
+            <label htmlFor="library-category">分类筛选</label>
+            <NativeSelect id="library-category" value={category} onChange={(event) => setCategory(event.target.value)}>
+              <option value="">所有分类</option>
+              {categories.map((item) => <option key={item} value={item}>{item}</option>)}
+            </NativeSelect>
+            <label className="check"><Input type="checkbox" checked={favoritesOnly}
+              onChange={(event) => setFavoritesOnly(event.target.checked)} />只看收藏</label>
+            {current && <Button type="button" variant="outline" aria-pressed={!!score?.Favorite}
+              disabled={busy} onClick={() => void mutate("set_score_favorite", { favorite: !score?.Favorite },
+                score?.Favorite ? "已取消收藏。" : "已收藏曲谱。")}>
+              <Star aria-hidden="true" fill={score?.Favorite ? "currentColor" : "none"} />收藏当前曲谱
+            </Button>}
+            <ul id="library-results" aria-label="曲库搜索结果">
+              {rows.length ? rows.map((row) => <li key={row.id}>
+                <Button variant="ghost" type="button" disabled={busy}
+                  aria-current={row.id === current?.id} onClick={() => openLibraryScore(row.id)}>
+                  <span className="inline-flex items-center gap-1">
+                    {row.favorite && <Star fill="currentColor" aria-label="已收藏" role="img" />}
+                    {row.title || "未命名歌曲"}
+                  </span>
+                  <small>{[row.artist, row.category].filter(Boolean).join(" · ")}</small>
+                </Button>
+              </li>) : <li>{query.trim() || favoritesOnly || category ? "没有匹配曲谱。" : "曲库暂无曲谱。"}</li>}
+            </ul>
+            <Button variant="outline" asChild><label className="picker backup-picker">导入旧版曲库备份
+              <Input id="legacy-backup" type="file" aria-label="导入旧版曲库备份" accept=".db" disabled={busy}
+                onChange={importBackup} />
+            </label></Button>
+            <div className="flex flex-wrap gap-2">
+              <Button id="export-library-backup" type="button" variant="outline" disabled={busy}
+                onClick={exportLibraryBackup}>导出整库备份</Button>
+              <Button variant="outline" asChild><label className="picker backup-picker">恢复整库备份
+                <Input id="restore-library-backup" type="file" aria-label="恢复整库备份" accept=".zip" disabled={busy}
+                  onChange={restoreLibraryBackup} />
+              </label></Button>
+            </div>
+          </Card>
+          {current && <>
+            <ScoreDetails key={`details-${openedVersion}`} score={current.score} busy={busy}
+              saveDetails={(details) => void mutate("edit_score_details", { details }, "已保存曲谱信息。")} />
+            <ScoreEditor key={`score-${openedVersion}`} score={current.score} busy={busy}
+              editLyric={(lineIndex, text, alternate) => void mutate("edit_lyric", { lineIndex, text, alternate }, "已修改歌词。")}
+              editStructure={(edit) => mutate("edit_lyric_structure", { edit }, {
+                insert: "已插入歌词行。", remove: "已删除歌词行。", setPartTitle: "已更新段落标题。",
+                swapParts: "已调整段落顺序。",
+              }[edit.kind])}
+              editChord={(lineIndex, edit) => void mutate("edit_chord", { lineIndex, edit },
+                edit.kind === "remove" ? "已删除和弦。" : "已保存和弦。")}
+              moveChord={(lineIndex, chordIndex, position, beforeChar) =>
+                void mutate("move_chord", { lineIndex, chordIndex, position, beforeChar }, "已移动和弦。")}
+              transpose={(edit) => void mutate("transpose_score", { edit }, ({ score: edited }) =>
+                `已移调至 ${edited.SelectedKey}。`)} />
+            <TabEditor key={`tab-${openedVersion}`} score={current.score} busy={busy}
+              message={message}
+              startPreview={(section, bpm, tone) => perform(async () => {
+                await invoke("start_tab_preview", { id: current.id, revision: current.revision, section, bpm, tone });
+                return true as const;
+              })}
+              stopPreview={() => perform(async () => {
+                await invoke("stop_tab_preview");
+                return true as const;
+              })}
+              editTab={(edit) => mutate("edit_tab", { edit }, "已保存六线谱。")} />
+          </>}
+        </div>
+        <section id="paper" hidden={!current} aria-label="谱面预览">
+          <nav id="a4-controls" aria-label="A4 分页" hidden={!paged}>
+            <Button id="a4-previous" type="button" variant="outline" disabled={pageIndex === 0}
+              onClick={() => setPage(pageIndex - 1)}>上一页</Button>
+            <output id="a4-page" aria-live="polite">{layout ? `${pageIndex + 1} / ${layout.pages.length}` : ""}</output>
+            <Button id="a4-next" type="button" variant="outline" disabled={!layout || pageIndex >= layout.pages.length - 1}
+              onClick={() => setPage(pageIndex + 1)}>下一页</Button>
+          </nav>
+          <canvas ref={canvas} id="score" role="img" />
+        </section>
+      </main>
+    </>
+  );
+}
