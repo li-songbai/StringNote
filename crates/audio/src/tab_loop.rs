@@ -46,7 +46,7 @@ impl TabLoopControl {
     }
 
     pub(super) fn request(&self, revision: u32) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if revision <= state.requested {
             return false;
         }
@@ -56,7 +56,7 @@ impl TabLoopControl {
     }
 
     pub(super) fn queue(&self, revision: u32, track: PreparedTrack) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if revision == state.requested && track.channels == self.channels && track.sample_rate == self.rate {
             state.pending = Some(Take { revision, samples: track.samples });
         }
@@ -64,7 +64,7 @@ impl TabLoopControl {
 
     pub(super) fn position(&self, seconds: f64) -> (f64, u32) {
         let frame = (seconds * f64::from(self.rate.get())).round() as u64;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let index = state.changes.partition_point(|change| change.start <= frame).saturating_sub(1);
         state.changes.drain(..index);
         let change = &state.changes[0];
@@ -88,7 +88,7 @@ impl Iterator for TabLoopSource {
     fn next(&mut self) -> Option<f32> {
         if self.offset == self.samples.len() {
             self.frames += (self.samples.len() / usize::from(self.channels.get())) as u64;
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(take) = state.pending.take() {
                 self.samples = take.samples;
                 state.changes.push(Change { start: self.frames, revision: take.revision,

@@ -3,7 +3,7 @@ import { audibleAudioTime, drillStartTimes } from "@/audio-output-clock";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { AudioLines, ChevronDown, Download, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Volume2 } from "lucide-react";
+import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
@@ -16,16 +16,20 @@ import { StudioSelect } from "@/components/studio-select";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Slider } from "@/components/ui/slider";
 import { Toggle } from "@/components/ui/toggle";
-import { defaultDrillPosition, drillPresets, drillScore, generateDrill, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
+import { defaultDrillPosition, drillPresets, drillScore, generateDrill, type DrillOptions, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
 import { drawScore, layoutScore, type Score } from "@/score";
 import { canvasPng, renderPdf } from "@/print";
 import { DrillGrowth } from "@/components/drill-growth";
+import { CircleOfFifthsDial } from "@/components/circle-of-fifths-dial";
+import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
-import { midiFrequency, noteName } from "@/tunings";
+import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
-import type { Message } from "@/session";
+import { loadGuitarSamples, playGuitarSample, playWoodblockClick } from "@/guitar-sample-bank";
+import type { GuitarTone, Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
   label: string; value: string; options: readonly (readonly [string, string])[];
@@ -69,8 +73,8 @@ function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
   return <canvas ref={ref} aria-hidden="true" style={{ width, height: row.height }} />;
 }
 
-export function TheoryDrill({ root, tuning, position, positionBounds, onStep, save, insert, message }: {
-  root: number; tuning: number[]; position: string; positionBounds?: DrillPositionBounds; onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
+export function TheoryDrill({ root, tuning, tone = "steel", position, positionBounds, onStep, save, insert, message }: {
+  root: number; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds; onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
   const [id, setId] = useState(drillPresets[0].id);
@@ -81,8 +85,18 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
   const plan = plans[planIndex];
   const catalogPreset = drillPresets.find((entry) => entry.id === id) ?? drillPresets[0];
   const [recipe, setRecipe] = useState<Partial<Pick<typeof catalogPreset, "position" | "subdivision" | "accent">>>({});
+  const [fixedStartFret, setFixedStartFret] = useState(5);
+  const [cofKeyCount, setCofKeyCount] = useState<5 | 12>(5);
+  const [cofBarsPerKey, setCofBarsPerKey] = useState<1 | 2 | 4>(2);
   const [recipeOpen, setRecipeOpen] = useState(false);
+  const [workbookOpen, setWorkbookOpen] = useState(false);
+  const [visitedCofKeys, setVisitedCofKeys] = useState<number[]>([]);
   const preset = useMemo(() => ({ ...catalogPreset, position: defaultDrillPosition, ...recipe }), [catalogPreset, recipe]);
+  const drillOptions = useMemo<DrillOptions>(
+    () => ({ fixedWindowStartFret: fixedStartFret, cofKeyCount, cofBarsPerKey }),
+    [fixedStartFret, cofKeyCount, cofBarsPerKey],
+  );
+  const isCofPreset = preset.pattern.startsWith("Circle");
   const [bpm, setBpm] = useState(catalogPreset.bpm);
   const [loop, setLoop] = useState(true);
   const [speedLadder, setSpeedLadder] = useState(false);
@@ -117,14 +131,26 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
   const legacyLock = useRef(false);
   const report = useRef(message);
   useEffect(() => { report.current = message; }, [message]);
-  const [workbookIds, setWorkbookIds] = useState<string[]>([drillPresets[0].id]);
+  const [workbookIds, setWorkbookIds] = useState<string[]>([
+    "u1_spider_1234", "u2_28_disp_beat", "u3_45_skip_4th_2", "u4_56_7th_alt_up", "u5_58_cof_pent",
+  ]);
   const [exporting, setExporting] = useState(false);
   const player = useRef<Running | null>(null);
-  const drill = useMemo(() => generateDrill(preset, root, tuning, position, positionBounds), [preset, root, tuning, position, positionBounds]);
+  const drill = useMemo(
+    () => generateDrill(preset, root, tuning, position, positionBounds, drillOptions),
+    [preset, root, tuning, position, positionBounds, drillOptions],
+  );
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
+  const bestBpms = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of legacy?.bests ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
+    for (const item of legacy?.speeds ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
+    for (const item of records) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
+    return map;
+  }, [records, legacy]);
   const validBpm = Number.isInteger(bpm) && bpm >= 30 && bpm <= 240;
 
-  useEffect(() => { setBarRange(null); barAnchor.current = undefined; }, [preset, root, tuning, position, positionBounds]);
+  useEffect(() => { setBarRange(null); barAnchor.current = undefined; setVisitedCofKeys([root]); }, [preset, root, tuning, position, positionBounds, drillOptions]);
 
   useEffect(() => {
     void initializeDrillProgress().catch((error) => report.current("无法读取练功历史：" + String(error), true));
@@ -210,7 +236,7 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
 
   async function start(activePreset = preset, activeBpm = bpm, shouldLoop = loop,
     segment: BarRange | null = barRange, includeCountIn = preRoll, ladder = speedLadder) {
-    const full = activePreset === preset ? drill : generateDrill(activePreset, root, tuning, position, positionBounds);
+    const full = activePreset === preset ? drill : generateDrill(activePreset, root, tuning, position, positionBounds, drillOptions);
     const perBar = 4 * activePreset.subdivision;
     const first = segment ? segment[0] * perBar : 0;
     const sequence = segment ? full.slice(first, (segment[1] + 1) * perBar) : full;
@@ -223,6 +249,10 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
       player.current = active;
       setRunning(true);
       await audio.resume();
+      if (player.current !== active) return;
+      const sampleMap = demo
+        ? await loadGuitarSamples(audio, sequence.flatMap((item) => item.notes.map((n) => n.midi)), tone)
+        : new Map<number, AudioBuffer>();
       if (player.current !== active) return;
       const stepDuration = (tempo: number) => 60 / tempo / activePreset.subdivision;
       const initialStep = stepDuration(activeBpm);
@@ -252,25 +282,8 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
         const index = Math.max(0, Math.floor((time - start + 1e-8) / dt));
         return { index, count: false, end: start + (index + 1) * dt, tempo, done: index >= sequence.length };
       }
-      function sound(midi: number, time: number, volume: number, length: number, slideTo?: number) {
-        if (volume <= 0) return;
-        const oscillator = audio.createOscillator();
-        const gain = audio.createGain();
-        oscillator.type = "triangle";
-        oscillator.frequency.setValueAtTime(midiFrequency(midi, 440), time);
-        if (slideTo !== undefined) {
-          oscillator.frequency.setValueAtTime(midiFrequency(midi, 440), time + length * 0.48);
-          oscillator.frequency.exponentialRampToValueAtTime(midiFrequency(slideTo, 440), time + length * 0.95);
-        }
-        gain.gain.setValueAtTime(0.001, time);
-        gain.gain.exponentialRampToValueAtTime(volume, time + 0.005);
-        gain.gain.exponentialRampToValueAtTime(0.001, time + length);
-        oscillator.connect(gain).connect(output);
-        oscillator.start(time);
-        oscillator.stop(time + length + 0.005);
-      }
       // Queue all four pickup clicks once. The metronome toggle only controls the exercise itself.
-      countBeats.forEach((time, index) => sound(index === 0 ? 88 : 81, time, 0.15 * levels.current.metro / 100, 0.045));
+      countBeats.forEach((time, index) => playWoodblockClick(audio, output, time, index === 0, 0.36 * levels.current.metro / 100));
       function queueUntil(now: number, horizon: number) {
         while (nextAt <= horizon) {
           const event = at(nextAt);
@@ -280,10 +293,16 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
           if (!event.count) {
             const step = sequence[index];
             const next = sequence[index + 1];
-            if (metro && step.beat) sound(index % perBar === 0 ? 88 : 81, time, 0.08 * levels.current.metro / 100, 0.045);
-            if (demo) for (const note of step.notes) {
-              const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
-              sound(note.midi, time, (step.accent ? 0.14 : 0.09) * levels.current.demo / 100, stepDuration(event.tempo) * 0.92, target);
+            if (metro && step.beat) {
+              playWoodblockClick(audio, output, time, index % perBar === 0, 0.28 * levels.current.metro / 100);
+            }
+            if (demo) {
+              const noteLen = stepDuration(event.tempo) * 0.94;
+              const noteVol = (step.accent ? 0.88 : 0.66) * levels.current.demo / 100 / Math.max(1, Math.sqrt(step.notes.length));
+              for (const note of step.notes) {
+                const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
+                playGuitarSample(audio, output, sampleMap.get(note.midi), note.midi, time, noteVol, noteLen, target);
+              }
             }
           }
           nextAt = event.end;
@@ -395,7 +414,7 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
     if (!workbookIds.length || exporting) return;
     setExporting(true);
     try {
-      const score = buildWorkbookScore(workbookIds, root, tuning, position, { [preset.id]: bpm });
+      const score = buildWorkbookScore(workbookIds, root, tuning, position, { [preset.id]: bpm }, drillOptions);
       const path = await saveDialog({
         title: "导出指板练功练习册 (A4 PDF)",
         defaultPath: `${score.Title}.pdf`,
@@ -469,6 +488,10 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
   }, [preset.id]);
 
   const step = drill[current];
+  useEffect(() => {
+    if (step?.key === undefined) return;
+    setVisitedCofKeys((prev) => (prev.includes(step.key!) ? prev : [...prev, step.key!]));
+  }, [step?.key]);
   const columns = 4 * preset.subdivision;
   const section = useMemo(() => drillScore(preset, root, tuning, preset.bpm, drill).TabSections[0],
     [preset, root, tuning, drill]);
@@ -481,17 +504,21 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
     <div className="daily-gym-stage" aria-label="指板练功房">
       <Card className="daily-gym-library flex flex-col overflow-hidden p-0">
         <div className="daily-gym-directory-heading"><strong>练习目录</strong><span>{drillPresets.length} 项</span></div>
-        <div className="border-b border-zinc-100 bg-[#EEF6F1]/70 px-3 py-2.5 text-xs">
-          <div className="font-semibold text-[#236B46]">⚡ 连续 {stats.streak} 天 · 今日练习 {stats.todaySessions} 次 · 打卡 {stats.todayStamps} 次</div>
-          <div className="mt-0.5 text-[11px] text-zinc-500">
-            累计 {Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟
-            {stats.bestBpm > 0 ? ` · 本课最高 ${stats.bestBpm} BPM` : ""}
+        <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">
+            <Flame className="size-3.5 text-primary" aria-hidden="true" />
+            <span>连续 {stats.streak} 天 · 今日 {stats.todaySessions} 次 · 打卡 {stats.todayStamps} 次</span>
           </div>
-          {(stats.legacyTodayMinutes > 0 || stats.legacyTodayDrills > 0) && <div className="mt-1 text-[11px] text-zinc-500">
+          <div className="mt-1 text-xs text-muted-foreground">
+            今日累计 <strong className="font-semibold text-foreground">{Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟</strong>
+            {stats.bestBpm > 0 ? <> · 本课最高 <strong className="font-semibold text-primary">{stats.bestBpm} BPM</strong></> : ""}
+          </div>
+          {(stats.legacyTodayMinutes > 0 || stats.legacyTodayDrills > 0) && <div className="mt-1 text-[11.5px] text-muted-foreground">
             今日旧版记录：{stats.legacyTodayMinutes} 分钟 · {stats.legacyTodayDrills} 项
           </div>}
-          <label className="picker mt-2 text-center">
-            {legacyImporting ? "正在读取旧版备份…" : "导入旧版练功历史"}
+          <label className="picker mt-2.5 inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--tint-border)] bg-card/85 px-2.5 text-xs font-medium text-accent-foreground transition hover:bg-card">
+            <Upload className="size-3.5" aria-hidden="true" />
+            <span>{legacyImporting ? "正在读取旧版备份…" : "导入旧版练功历史"}</span>
             <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={legacyImporting} aria-label="导入旧版练功历史" onChange={(event) => {
               const file = event.currentTarget.files?.item(0);
               event.currentTarget.value = "";
@@ -499,17 +526,18 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
             }} />
           </label>
         </div>
-        <div className="border-b border-zinc-100 p-2.5">
-          <div className="mb-1.5 text-xs font-semibold text-zinc-700">每日练琴日课</div>
-          <div className="daily-gym-plan-select flex items-center gap-1">
+        <div className="border-b border-border p-3">
+          <div className="mb-2 text-xs font-semibold text-foreground/85">每日练琴日课</div>
+          <div className="daily-gym-plan-select flex items-center gap-1.5">
             <StudioSelect label="每日练琴日课" value={planIndex} disabled={!!workout} className="daily-gym-plan-trigger"
               onChange={(value) => setPlanIndex(Number(value))} options={plans.map((item, index) => [index, item.title])} />
-            <Button type="button" size="sm" variant="outline" disabled={!!workout} onClick={() => launchStation(0)}>▶ 开练</Button>
+            <Button type="button" size="sm" variant="outline" className="h-[31px] rounded-lg px-2.5 text-xs font-semibold" disabled={!!workout} onClick={() => launchStation(0)}>▶ 开练</Button>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {plan.stations.map(([presetId, duration], index) => {
               const entry = drillPresets.find((item) => item.id === presetId);
               return <Button key={presetId} type="button" size="xs" variant={workout?.index === index ? "secondary" : "outline"}
+                className="h-6.5 rounded-md px-2 text-[11.5px]"
                 title={entry?.title} disabled={!!workout || !entry}
                 onClick={() => { if (!entry) return; stop(); setId(entry.id); setRecipe({}); setBpm(entry.bpm); }}>
                 {index + 1} · {duration % 60 === 0 ? `${duration / 60}m` : `${Math.floor(duration / 60)}m${duration % 60}s`}
@@ -517,11 +545,11 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
             })}
           </div>
         </div>
-        <div ref={directoryRef} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto p-2.5" aria-label="练习目录">
+        <div ref={directoryRef} className="min-h-0 min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-3" aria-label="练习目录">
           {groups.map((group) => (
             <div key={group}>
-              <div className="px-2 pb-1 text-[11px] font-semibold text-zinc-400">{group}</div>
-              <div className="grid gap-0.5">
+              <div className="px-2 pb-1.5 text-[11.5px] font-semibold tracking-wide text-muted-foreground">{group}</div>
+              <div className="grid gap-1">
                 {drillPresets.filter((entry) => entry.group === group).map((entry) => {
                   const active = entry.id === preset.id;
                   const idx = drillPresets.indexOf(entry) + 1;
@@ -529,10 +557,12 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
                     <button key={entry.id} type="button" disabled={running || !!workout}
                       ref={active ? activePresetRef : undefined} aria-current={active ? "true" : undefined} title={entry.title}
                       onClick={() => { setId(entry.id); setRecipe({}); setBpm(entry.bpm); }}
-                      className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
-                        active ? "bg-[#EEF6F1] font-semibold text-[#236B46]" : "text-zinc-700 hover:bg-zinc-50"
+                      className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                        active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
                       }`}>
-                      <span className="inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-zinc-100 text-[10px] font-semibold text-zinc-500">
+                      <span className={`inline-flex h-5.5 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums ${
+                        active ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
+                      }`}>
                         {String(idx).padStart(2, "0")}
                       </span>
                       <span className="min-w-0 flex-1 truncate">{entry.title}</span>
@@ -546,8 +576,8 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
       </Card>
 
       <Card className="daily-gym-session min-w-0">
-        {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C5E0CF] bg-[#EEF6F1] p-2.5 text-xs">
-          <span className="font-semibold text-[#236B46]">
+        {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2.5 text-xs">
+          <span className="font-semibold text-accent-foreground">
             {plan.title} · 第 {workout.index + 1}/{plan.stations.length} 站 · {workout.phase === "rest" ? `放松手腕 ${timeLeft} 秒` : `剩余 ${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, "0")}`}
           </span>
           <div className="flex gap-1">
@@ -559,8 +589,18 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
         </div>}
         <div className="daily-gym-session-heading">
           <div className="daily-gym-heading-copy">
-            <h3>{preset.title}</h3>
-            <p>{preset.tip}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3>{preset.title}</h3>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                建议 {preset.bpm} BPM
+              </span>
+              {stats.bestBpm > 0 && (
+                <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                  ★ 最高 {stats.bestBpm} BPM
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5">{preset.tip}</p>
           </div>
           <div className="daily-gym-heading-actions">
             <Button type="button" size="sm" variant="outline" disabled={!progressReady || !validBpm || !drill.length} onClick={stamp}>
@@ -573,12 +613,16 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
                 <DropdownMenuContent className="min-w-44" align="end" sideOffset={6} collisionPadding={8}>
 
             <DropdownMenuItem disabled={running}
+              onSelect={() => setWorkbookOpen(true)}>
+              指板练习册（A4 打印 / PDF / 长图）…
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={running}
               onSelect={() => setWorkbookIds((prev) => prev.includes(preset.id) ? prev : [...prev, preset.id])}>
               {workbookIds.includes(preset.id) ? "✓ 已入练习册" : "+ 加入练习册"}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={exporting || !workbookIds.length}
               onSelect={() => void exportWorkbookPdf()}>
-              {exporting ? "生成中..." : `练习册 PDF (${workbookIds.length})`}
+              {exporting ? "生成中..." : `快捷导出 PDF (${workbookIds.length} 课)`}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={exporting || running || !!workout || !drill.length || !validBpm}
               onSelect={() => void exportDrillPng()}>导出练习 PNG</DropdownMenuItem>
@@ -635,54 +679,87 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
                     <PopoverDescription>单独调节示范音和节拍器</PopoverDescription>
                   </PopoverHeader>
                   {(["demo", "metro"] as const).map((channel) => (
-                    <label key={channel} className="daily-gym-volume-row">
+                    <div key={channel} className="daily-gym-volume-row">
                       <span>{channel === "demo" ? "示范音" : "节拍器"}</span>
-                      <input type="range" min={0} max={100} value={levelsUI[channel]} onChange={(event) => {
-                        levels.current = { ...levels.current, [channel]: event.currentTarget.valueAsNumber };
-                        setLevelsUI(levels.current);
-                      }} />
+                      <Slider aria-label={channel === "demo" ? "示范音音量" : "节拍器音量"} min={0} max={100} value={[levelsUI[channel]]}
+                        onValueChange={([next]) => {
+                          if (typeof next !== "number") return;
+                          levels.current = { ...levels.current, [channel]: next };
+                          setLevelsUI(levels.current);
+                        }} />
                       <output>{levelsUI[channel]}%</output>
-                    </label>
+                    </div>
                   ))}
                 </PopoverContent>
               </Popover>
             </div>
-            <div className="daily-gym-control-group" role="group" aria-label="跟练方式">
-              <Toggle type="button" size="sm" className="daily-gym-control" pressed={preRoll} disabled={running}
-                title="开启后先数四拍，再进入第一个示范音" onPressedChange={setPreRoll}>
-                <TimerReset aria-hidden="true" />{preRoll ? "预备 4 拍" : "预备拍已关"}
-              </Toggle>
-              <Toggle type="button" size="sm" className="daily-gym-control" pressed={speedLadder}
-                title="每完整一轮增加 4 BPM，最高提到 160 BPM"
-                disabled={running || !!workout} onPressedChange={setSpeedLadder}>
-                <TrendingUp aria-hidden="true" />阶梯提速
-              </Toggle>
-              <label className="daily-gym-switch-label" title="循环跟练">
-                <Repeat2 aria-hidden="true" />
-                <span>循环</span>
-                <Switch type="button" size="sm" checked={loop} disabled={running} onCheckedChange={setLoop} aria-label="循环跟练" />
-              </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="daily-gym-control-group" role="group" aria-label="跟练方式">
+                <Toggle type="button" size="sm" className="daily-gym-control" pressed={preRoll} disabled={running}
+                  title="开启后先数四拍，再进入第一个示范音" onPressedChange={setPreRoll}>
+                  <TimerReset aria-hidden="true" />{preRoll ? "预备 4 拍" : "预备拍已关"}
+                </Toggle>
+                <Toggle type="button" size="sm" className="daily-gym-control" pressed={speedLadder}
+                  title="每完整一轮增加 4 BPM，最高提到 160 BPM"
+                  disabled={running || !!workout} onPressedChange={setSpeedLadder}>
+                  <TrendingUp aria-hidden="true" />阶梯提速
+                </Toggle>
+                <label className="daily-gym-switch-label" title="循环跟练">
+                  <Repeat2 aria-hidden="true" />
+                  <span>循环</span>
+                  <Switch type="button" size="sm" checked={loop} disabled={running} onCheckedChange={setLoop} aria-label="循环跟练" />
+                </label>
+              </div>
+              <Button type="button" size="sm" variant="outline" aria-expanded={recipeOpen} className="daily-gym-recipe-button"
+                onClick={() => setRecipeOpen(!recipeOpen)}>
+                <SlidersHorizontal aria-hidden="true" />配方 <ChevronDown aria-hidden="true" />
+              </Button>
             </div>
-            <Button type="button" size="sm" variant="outline" aria-expanded={recipeOpen} className="daily-gym-recipe-button"
-              onClick={() => setRecipeOpen(!recipeOpen)}>
-              <SlidersHorizontal aria-hidden="true" />配方 <ChevronDown aria-hidden="true" />
-            </Button>
           </div>
         </div>
 
         {recipeOpen && <div className="daily-gym-recipe" aria-label="练习配方">
           <DrillSelect label="把位" value={preset.position} disabled={running || !!workout}
             onChange={(position) => setRecipe({ ...recipe, position })}
-            options={[[defaultDrillPosition, "跟随指板把位"], ["FixedWindow5To8", "固定 5–8 品"], ["ThreeNotesPerString", "每弦三音"]]} />
+            options={[[defaultDrillPosition, "跟随指板把位"], ["FixedWindow5To8", "固定品窗"], ["ThreeNotesPerString", "每弦三音"]]} />
+          {preset.position === "FixedWindow5To8" && (
+            <DrillSelect label="起始品位" value={String(fixedStartFret)} disabled={running || !!workout}
+              onChange={(value) => setFixedStartFret(Number(value))}
+              options={Array.from({ length: 12 }, (_, idx) => [String(idx + 1), `${idx + 1}–${idx + 4} 品`] as const)} />
+          )}
           <DrillSelect label="细分" value={String(preset.subdivision)} disabled={running || !!workout}
             onChange={(value) => setRecipe({ ...recipe, subdivision: Number(value) })}
             options={[["2", "八分"], ["3", "三连音"], ["4", "十六分"]]} />
           <DrillSelect label="重音移位" value={preset.accent} disabled={running || !!workout}
             onChange={(accent) => setRecipe({ ...recipe, accent })}
             options={[["BeatDownbeat", "正拍"], ["OffbeatUpbeat", "反拍"], ["OffbeatSecond16th", "每拍第 2 音"], ["GroupOf3CrossBeat", "每三音"], ["Compound332", "3+3+2"]]} />
-          <Button type="button" size="sm" variant="ghost" className="daily-gym-recipe-reset" disabled={running || !!workout || !Object.keys(recipe).length}
-            onClick={() => setRecipe({})}><RotateCcw aria-hidden="true" />恢复默认</Button>
+          {isCofPreset && (
+            <>
+              <DrillSelect label="转调范围" value={String(cofKeyCount)} disabled={running || !!workout}
+                onChange={(value) => setCofKeyCount(Number(value) === 12 ? 12 : 5)}
+                options={[["5", "精简 5 调"], ["12", "完整 12 调"]]} />
+              <DrillSelect label="每调小节" value={String(cofBarsPerKey)} disabled={running || !!workout}
+                onChange={(value) => setCofBarsPerKey(value === "1" ? 1 : value === "4" ? 4 : 2)}
+                options={[["1", "1 小节"], ["2", "2 小节"], ["4", "4 小节"]]} />
+            </>
+          )}
+          <Button type="button" size="sm" variant="ghost" className="daily-gym-recipe-reset"
+            disabled={running || !!workout || (!Object.keys(recipe).length && fixedStartFret === 5 && cofKeyCount === 5 && cofBarsPerKey === 2)}
+            onClick={() => { setRecipe({}); setFixedStartFret(5); setCofKeyCount(5); setCofBarsPerKey(2); }}>
+            <RotateCcw aria-hidden="true" />恢复默认
+          </Button>
         </div>}
+
+        {isCofPreset && (
+          <CircleOfFifthsDial
+            currentPitch={step?.key ?? root}
+            nextPitch={step?.nextKey ?? ((root + (preset.pattern.startsWith("CircleOf5ths") ? 7 : 5)) % 12)}
+            visitedPitches={visitedCofKeys}
+            totalKeys={cofKeyCount}
+            direction={preset.pattern.startsWith("CircleOf5ths") ? "5ths" : "4ths"}
+            positionLabel={preset.position === "FixedWindow5To8" ? `${fixedStartFret}-${fixedStartFret + 3}品` : position || "窗框"}
+          />
+        )}
 
         <section className="daily-gym-tablature" aria-label="实时六线谱">
           <div className="daily-gym-score-heading">
@@ -693,7 +770,7 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
           </div>
           <div className="daily-gym-play-status" data-playing={running || undefined}>
           {running ? (
-            <output className="text-sm font-semibold text-[#236B46]">
+            <output className="text-sm font-semibold text-primary">
               {!step
                 ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : "准备跟练…")
                 : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " 调 · "}${step.notes.map((note) => noteName(note.midi)).join(" / ")}`}
@@ -734,7 +811,7 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
 
         <div className="daily-gym-below-score">
         <DrillGrowth history={stats.presetHistory} bestBpm={stats.bestBpm} masteredBpm={stats.masteredBpm} />
-        {(!progressReady || unsaved) && <div className="flex items-center gap-2 text-xs text-zinc-600">
+        {(!progressReady || unsaved) && <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>{unsaved ? "有练功记录尚未保存" : "练功记录未加载"}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => {
             void flushDrillProgress().catch((error) => message("无法保存练功历史：" + String(error), true));
@@ -742,6 +819,18 @@ export function TheoryDrill({ root, tuning, position, positionBounds, onStep, sa
         </div>}
         </div>
       </Card>
+      <DrillWorkbookDialog
+        open={workbookOpen}
+        onOpenChange={setWorkbookOpen}
+        root={root}
+        tuning={tuning}
+        position={position}
+        drillOptions={drillOptions}
+        bestBpms={bestBpms}
+        selectedIds={workbookIds}
+        onChangeSelectedIds={setWorkbookIds}
+        message={message}
+      />
     </div>
   );
 }

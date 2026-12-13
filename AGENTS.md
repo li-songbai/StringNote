@@ -118,7 +118,7 @@ StringNote/
 ## 3. 设计与代码约定
 
 ### 3.1 视觉与 UI 规范（详见 [`DESIGN.md`](DESIGN.md)）
-- **唯一视觉规范源**：所有界面布局、配色、字号、图标与 `WPF-UI` 迁移细则统一以根目录 [`DESIGN.md`](DESIGN.md) 为准，禁止在 C# / XAML 中临时发明未登记的散落 RGB 色值或新增系统彩色 Emoji。
+- **唯一视觉规范源**：WPF 界面规范以根目录 [`DESIGN.md`](DESIGN.md) 为准；Rust / Tauri / React 前端 UI 设计与工程规范以 [`docs/REACT-UI-DESIGN.md`](docs/REACT-UI-DESIGN.md) 和 [`docs/ENGINEERING-STANDARDS.md`](docs/ENGINEERING-STANDARDS.md) 为准，禁止临时发明未登记的散落 RGB 色值、原生未换皮控件或新增系统彩色 Emoji。
 - **核心色彩体系（Modern Light Acoustic Studio）**：
   - 品牌强调色（松林绿）：`#236B46`（Hover `#1B5437`，浅底 `#EEF6F1`，浅边 `#C5E0CF`）
   - 中性底色与纸面：画布 `#F4F4F5` / 次级 `#FAFAFA` / 纸面 `#FFFFFF` / 边界 `#E4E4E7`

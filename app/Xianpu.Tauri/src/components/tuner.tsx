@@ -1,6 +1,6 @@
 import { webAudioOutput } from "@/web-audio-output";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Mic, Volume2, X } from "lucide-react";
+import { Check, Mic, RotateCcw, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -40,16 +40,19 @@ export function Tuner({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState("");
+  const [tunedStrings, setTunedStrings] = useState<number[]>([]);
   const capture = useRef<Capture | null>(null);
   const reference = useRef<AudioContext | null>(null);
   const skipUntil = useRef(0);
-  const stability = useRef<{ reading: Reading | null; misses: number }>({ reading: null, misses: 0 });
+  const stability = useRef<{ reading: Reading | null; misses: number; tunedString: number | null; tunedFrames: number }>({
+    reading: null, misses: 0, tunedString: null, tunedFrames: 0,
+  });
   const strings = preset === "chromatic" ? undefined : guitarTunings[preset].midi;
   const calibration = Number(a4);
   const validCalibration = calibration >= 410 && calibration <= 470;
 
   function resetReading() {
-    stability.current = { reading: null, misses: 0 };
+    stability.current = { reading: null, misses: 0, tunedString: null, tunedFrames: 0 };
     setReading(null);
   }
 
@@ -156,7 +159,19 @@ export function Tuner({ onClose }: { onClose: () => void }) {
       frequency: smooth ? 0.62 * previous.frequency + 0.38 * pitch.frequency : pitch.frequency,
       cents: smooth ? 0.62 * previous.cents + 0.38 * target.cents : target.cents,
     };
-    stability.current = { reading: result, misses: 0 };
+    const inTune = Math.abs(result.cents) <= 5 && result.string !== null;
+    const sameString = inTune && stability.current.tunedString === result.string;
+    const nextFrames = inTune ? (sameString ? stability.current.tunedFrames + 1 : 1) : 0;
+    stability.current = {
+      reading: result,
+      misses: 0,
+      tunedString: inTune ? result.string : null,
+      tunedFrames: nextFrames,
+    };
+    if (inTune && result.string !== null && nextFrames >= 7) {
+      const idx = result.string;
+      setTunedStrings((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
+    }
     setReading(result);
   });
 
@@ -210,43 +225,44 @@ export function Tuner({ onClose }: { onClose: () => void }) {
     : tuned ? "音准已对准！" : cents < 0 ? "偏低，请拧紧弦钮" : "偏高，请拧松弦钮";
 
   return (
-    <section className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl" aria-label="吉他实时调音器">
+    <section className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="吉他实时调音器">
       {/* Header (15-tuner-dialog.png) */}
-      <div className="flex items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
+      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[#C5E0CF] bg-[#EEF6F1] text-[#236B46]">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
             <Mic className="size-4" />
           </div>
           <div>
-            <h2 className="m-0 text-sm font-bold text-zinc-900">吉他实时调音器</h2>
-            <p className="mt-0.5 text-xs text-zinc-500">纯本地零延迟 YIN 基频检测（支持 9 种内置调弦与十二平均律；点击下方琴弦卡片听基准音并锁定单弦）</p>
+            <h2 className="m-0 text-sm font-bold text-foreground">吉他实时调音器</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">纯本地零延迟 YIN 基频检测（支持 9 种内置调弦与十二平均律；点击下方琴弦卡片听基准音并锁定单弦）</p>
           </div>
         </div>
-        <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-zinc-400" onClick={onClose}>
+        <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={onClose}>
           <X className="size-4" />
         </Button>
       </div>
 
       {/* Body */}
-      <div className="space-y-4 overflow-y-auto bg-zinc-50/60 p-5">
+      <div className="space-y-4 overflow-y-auto bg-secondary/60 p-5">
         {/* Controls Row */}
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200/80 bg-white px-4 py-2.5 text-xs">
-          <label className="flex items-center gap-2 text-zinc-500">调弦
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
+          <label className="flex items-center gap-2 text-muted-foreground">调弦
             <NativeSelect value={preset} onChange={(event) => {
               setPreset(event.target.value as Preset);
               setLocked(null);
+              setTunedStrings([]);
               resetReading();
             }}>
               {Object.entries(guitarTunings).map(([id, tuning]) => <option key={id} value={id}>{tuning.label}</option>)}
               <option value="chromatic">半音阶</option>
             </NativeSelect>
           </label>
-          <label className="flex items-center gap-2 text-zinc-500">基准 A4
+          <label className="flex items-center gap-2 text-muted-foreground">基准 A4
             <Input className="h-8 w-20 text-xs" type="number" min={410} max={470} step={1} value={a4}
               onChange={(event) => { setA4(event.target.value); resetReading(); }} />
             <span>Hz</span>
           </label>
-          <label className="flex items-center gap-2 text-zinc-500">输入
+          <label className="flex items-center gap-2 text-muted-foreground">输入
             <NativeSelect value={deviceId} disabled={status !== "stopped"} onChange={(event) => setDeviceId(event.target.value)}>
               <option value="">系统默认麦克风 / 声卡</option>
               {devices.filter((device) => device.deviceId !== "default").map((device, index) =>
@@ -256,26 +272,26 @@ export function Tuner({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Semicircular SVG Arc Gauge */}
-        <div className="flex flex-col items-center rounded-2xl border border-zinc-200/80 bg-white px-6 py-5">
+        <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-6 py-5">
           <svg viewBox="0 0 260 140" className="w-full max-w-[300px]" aria-hidden="true">
-            <path d="M 32 124 A 98 98 0 0 1 228 124" fill="none" stroke="#E4E4E7" strokeWidth="10" strokeLinecap="round" />
-            <path d="M 116 27 A 98 98 0 0 1 144 27" fill="none" stroke="#236B46" strokeWidth="10" strokeLinecap="round" opacity="0.7" />
-            <text x="18" y="136" fontSize="11" fill="#71717A" fontWeight="600">-50</text>
-            <text x="126" y="16" fontSize="11" fill="#236B46" fontWeight="700">0</text>
-            <text x="228" y="136" fontSize="11" fill="#71717A" fontWeight="600">+50</text>
+            <path d="M 32 124 A 98 98 0 0 1 228 124" fill="none" stroke="var(--border)" strokeWidth="10" strokeLinecap="round" />
+            <path d="M 116 27 A 98 98 0 0 1 144 27" fill="none" stroke="var(--brand)" strokeWidth="10" strokeLinecap="round" opacity="0.75" />
+            <text x="18" y="136" fontSize="11" fill="var(--muted)" fontWeight="600">-50</text>
+            <text x="126" y="16" fontSize="11" fill="var(--brand)" fontWeight="700">0</text>
+            <text x="228" y="136" fontSize="11" fill="var(--muted)" fontWeight="600">+50</text>
             <g transform={`rotate(${reading ? angle : 0} 130 124)`}>
-              <line x1="130" y1="124" x2="130" y2="32" stroke={tuned ? "#236B46" : "#52525B"} strokeWidth="3" strokeLinecap="round" />
-              <circle cx="130" cy="124" r="6" fill={tuned ? "#236B46" : "#52525B"} />
+              <line x1="130" y1="124" x2="130" y2="32" stroke={tuned ? "var(--brand)" : "var(--muted)"} strokeWidth="3" strokeLinecap="round" />
+              <circle cx="130" cy="124" r="6" fill={tuned ? "var(--brand)" : "var(--muted)"} />
             </g>
           </svg>
-          <div className={`mt-1 text-3xl font-bold tabular-nums ${tuned ? "text-[#236B46]" : "text-zinc-900"}`}>
+          <div className={`mt-1 text-3xl font-bold tabular-nums ${tuned ? "text-primary" : "text-foreground"}`}>
             {reading ? noteName(reading.midi) : "— —"}
           </div>
-          <div className="mt-1 text-xs font-medium text-zinc-600">
+          <div className="mt-1 text-xs font-medium text-muted-foreground">
             {status === "listening" ? guidance : status === "starting" ? "正在启动麦克风..." : "点击左下角「开启麦克风」，或点击下方琴弦听基准音"}
           </div>
           {reading && (
-            <div className="mt-0.5 text-[11px] tabular-nums text-zinc-400">
+            <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
               {reading.frequency.toFixed(1)} Hz · {cents > 0 ? "+" : ""}{cents.toFixed(1)} 音分
             </div>
           )}
@@ -284,16 +300,27 @@ export function Tuner({ onClose }: { onClose: () => void }) {
         {/* 6-String Clickable Cards */}
         {strings && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500">点击卡片锁定单弦并听基准音：</span>
-              {locked !== null && (
-                <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-[#236B46]"
-                  onClick={() => { setLocked(null); resetReading(); }}>恢复自动识弦</Button>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">
+                点击卡片锁定单弦并听基准音（已调准 <strong className="text-primary">{tunedStrings.length}/{strings.length}</strong> 弦）：
+              </span>
+              <div className="flex items-center gap-1">
+                {tunedStrings.length > 0 && (
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground"
+                    onClick={() => setTunedStrings([])}>
+                    <RotateCcw className="size-3" />重置标记
+                  </Button>
+                )}
+                {locked !== null && (
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-primary"
+                    onClick={() => { setLocked(null); resetReading(); }}>恢复自动识弦</Button>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
               {strings.map((midi, index) => {
                 const isActive = reading?.string === index || locked === index;
+                const isDone = tunedStrings.includes(index);
                 return (
                   <button key={index} type="button"
                     onClick={() => {
@@ -301,13 +328,20 @@ export function Tuner({ onClose }: { onClose: () => void }) {
                       resetReading();
                       if (validCalibration) void playReference(midi);
                     }}
-                    className={`flex cursor-pointer flex-col items-center rounded-xl border py-2.5 transition ${
+                    className={`relative flex cursor-pointer flex-col items-center rounded-xl border py-2.5 transition ${
                       isActive
-                        ? "border-[#236B46] bg-[#EEF6F1] text-[#236B46] shadow-xs"
-                        : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300"
+                        ? "border-primary bg-accent text-accent-foreground shadow-xs"
+                        : isDone
+                          ? "border-primary/40 bg-accent/50 text-foreground"
+                          : "border-border bg-card text-foreground hover:border-primary/40"
                     }`}>
+                    {isDone && (
+                      <span className="absolute right-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground" title="已稳定调准">
+                        <Check className="size-2.5" />
+                      </span>
+                    )}
                     <span className="text-sm font-bold">{noteName(midi)}</span>
-                    <span className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] text-zinc-500">
+                    <span className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
                       {6 - index}弦 <Volume2 className="size-3" />
                     </span>
                   </button>
@@ -318,22 +352,22 @@ export function Tuner({ onClose }: { onClose: () => void }) {
         )}
 
         {error && (
-          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+          <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
             {error}
           </div>
         )}
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between border-t border-zinc-100 bg-white px-5 py-3">
+      <div className="flex items-center justify-between border-t border-border bg-card px-5 py-3">
         <Button type="button" size="sm" variant="outline"
-          className="rounded-lg border-[#C5E0CF] bg-[#EEF6F1] px-4 text-xs font-semibold text-[#236B46] hover:bg-[#E1EFE7]"
+          className="rounded-lg border-[var(--tint-border)] bg-accent px-4 text-xs font-semibold text-accent-foreground hover:brightness-95"
           disabled={status === "stopped" && !validCalibration}
           onClick={() => status === "stopped" ? void start() : stop()}>
           <Mic className="size-3.5" />
           {status === "starting" ? "取消启动" : status === "listening" ? "停止监听" : "开启麦克风"}
         </Button>
-        <Button type="button" size="sm" className="rounded-lg bg-zinc-900 px-5 text-white hover:bg-zinc-800" onClick={onClose}>
+        <Button type="button" size="sm" className="rounded-lg bg-foreground px-5 text-background hover:bg-foreground/90" onClick={onClose}>
           完成
         </Button>
       </div>

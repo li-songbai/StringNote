@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Slider } from "@/components/ui/slider";
 import { StudioSelect } from "@/components/studio-select";
 import { guitarTones, readPracticeVolume, savePracticeVolume, usePlaybackClock, usePracticeVolumes, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
@@ -22,8 +23,6 @@ function seekableTime(seconds: number, duration: number, loopRange: [number, num
   const max = Math.max(min, end - Math.min(0.001, (end - min) / 2));
   return Math.max(min, Math.min(seconds, max));
 }
-
-const sliderKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 
 function Progress({ canSeek, seek, loopRange, restrictLoop }: {
   canSeek: boolean;
@@ -42,8 +41,8 @@ function Progress({ canSeek, seek, loopRange, restrictLoop }: {
     pending.current = null;
     setTarget(null);
   }
-  function commit() {
-    const next = pending.current;
+  function commit(fallback?: number) {
+    const next = pending.current ?? fallback ?? null;
     reset();
     if (canSeek && next !== null) void seek(seekableTime(next, duration, seekLimits));
   }
@@ -54,22 +53,19 @@ function Progress({ canSeek, seek, loopRange, restrictLoop }: {
         {duration > 0 && loopRange && <span className="practice-backing-loop-span"
           style={{ left: `${100 * loopRange[0] / duration}%`, width: `${100 * (loopRange[1] - loopRange[0]) / duration}%` }} />}
       </div>
-      <input id="backing-seek" className="practice-backing-scrubber"
+      <Slider id="backing-seek"
+        className="practice-backing-scrubber [&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-transparent [&_[data-slot=slider-range]]:bg-emerald-400/75 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-emerald-200 [&_[data-slot=slider-thumb]]:bg-emerald-50"
         aria-label={seekLimits ? "在 A–B 循环内定位" : "伴奏播放位置"}
         aria-valuetext={formatTime(position) + " / " + formatTime(duration)}
         title={seekLimits ? "松开定位到循环内" : "松开定位；也可用方向键调整"}
-        type="range" step="any" min={0} max={duration || 1} value={position}
+        step={0.01} min={0} max={duration || 1} value={[position]}
         disabled={!canSeek || duration <= 0}
-        onChange={(event) => {
-          pending.current = seekableTime(event.currentTarget.valueAsNumber, duration, seekLimits);
+        onValueChange={([next]) => {
+          if (typeof next !== "number") return;
+          pending.current = seekableTime(next, duration, seekLimits);
           setTarget(pending.current);
         }}
-        onPointerDown={(event) => {
-          if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onLostPointerCapture={reset}
-        onPointerUp={commit} onPointerCancel={reset} onBlur={commit}
-        onKeyUp={(event) => { if (sliderKeys.has(event.key)) commit(); }}
+        onValueCommit={([next]) => commit(next)}
         onKeyDown={(event) => {
           if (event.key === "Escape" && pending.current !== null) {
             event.stopPropagation();
@@ -87,6 +83,8 @@ function initialMeter(sections: TabSection[]) {
   const meter = sections[0]?.Bars[0]?.TimeSignature || sections[0]?.TimeSignature;
   return meter === "6/8" ? 6 : meter === "3/4" ? 3 : meter === "2/4" ? 2 : 4;
 }
+
+const rememberedCueByScore = new Map<string, number>();
 
 type BackingFollow = {
   enabled: boolean;
@@ -142,23 +140,37 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   const [activeLoop, setActiveLoop] = useState<[number, number] | null>(null);
   const guideAction = usePlaybackClock((state) => state.guideAction);
   const mounted = useRef(false);
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const cuedPosition = useRef<number | null>(null);
+  const [hasCued, setHasCued] = useState(false);
   const storedLoop = loop && start.trim() && end.trim() && Number(start) >= 0
     && Number(end) - Number(start) >= 0.1 && Number(end) <= (duration ?? 0)
     ? [Number(start), Number(end)] as [number, number] : null;
   const settingsDisabled = busy || exportDisabled || status !== "stopped";
   const playing = status === "playing";
   const shownLoop = status === "stopped" ? storedLoop : activeLoop;
-  const playLabel = playing ? "暂停" : status === "paused" ? "继续播放" : "播放";
+  const playLabel = playing ? "暂停" : status === "paused" || hasCued ? "继续播放" : "播放";
 
   useEffect(() => {
     mounted.current = true;
-    usePlaybackClock.setState({ seconds: null, duration: 0, guide: null, guideAction: null });
+    const saved = rememberedCueByScore.get(scoreId) ?? null;
+    const initialCue = saved !== null && Number.isFinite(saved) && saved > 0 ? saved : null;
+    cuedPosition.current = initialCue;
+    setHasCued(initialCue !== null);
+    usePlaybackClock.setState({ seconds: initialCue, duration: 0, guide: null, guideAction: null });
     let cancelled = false;
     void invoke<number>("backing_duration").then((length) => {
       if (!cancelled) {
         setDuration(length);
-        usePlaybackClock.setState({ duration: length });
+        if (cuedPosition.current !== null && cuedPosition.current >= length) {
+          cuedPosition.current = null;
+          setHasCued(false);
+          rememberedCueByScore.delete(scoreId);
+          usePlaybackClock.setState({ duration: length, seconds: null });
+        } else {
+          usePlaybackClock.setState({ duration: length });
+        }
       }
     }).catch(() => {
       // Playback still reports decoding errors if the user attempts to play.
@@ -166,9 +178,17 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     return () => {
       cancelled = true;
       mounted.current = false;
+      const latest = usePlaybackClock.getState().seconds;
+      const pos = statusRef.current !== "stopped" ? (latest ?? cuedPosition.current) : cuedPosition.current;
+      if (pos !== null && Number.isFinite(pos) && pos > 0) {
+        rememberedCueByScore.set(scoreId, pos);
+      } else {
+        rememberedCueByScore.delete(scoreId);
+      }
+      void invoke("stop_backing").catch(() => undefined);
       usePlaybackClock.setState({ guide: null, guideAction: null });
     };
-  }, []);
+  }, [scoreId]);
 
   useEffect(() => {
     if (!playing || busy) return;
@@ -184,6 +204,9 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
         if (requestedRevision !== transportRevision.current) { timer = setTimeout(poll, 100); return; }
         usePlaybackClock.setState({ seconds: progress.position });
         if (progress.finished) {
+          cuedPosition.current = null;
+          setHasCued(false);
+          rememberedCueByScore.delete(scoreId);
           usePlaybackClock.setState({ guide: null });
           setStatus("stopped");
         }
@@ -234,7 +257,10 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     if (!canSync && (wantsGuide || wantsClick)) message("伴奏仍可播放；请设置有效 BPM 和对齐偏移以启用联动。", true);
     const started = await invoke<{ duration: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
       "start_backing", { speed: speedOverride, loopRange, volume: volume / 100, sync, paused });
-    if (!mounted.current) return;
+    if (!mounted.current) {
+      void invoke("stop_backing").catch(() => undefined);
+      return;
+    }
     setDuration(started.duration);
     setGuideFirstNote(started.guideFirstNote);
     setActiveLoop(loopRange);
@@ -295,7 +321,10 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
         const seconds = Math.max(0, guideAction.seconds);
         const [min, max] = (stopped ? storedLoop : activeLoop) ?? [0, duration];
         if (seconds < min || seconds >= max) throw new Error("该小节起点超出当前播放范围，可拖选或用 Shift + 点击重设循环。");
-        if (stopped) cuedPosition.current = seconds;
+        if (stopped) {
+          cuedPosition.current = seconds > 0 ? seconds : null;
+          setHasCued(seconds > 0);
+        }
         else await invoke("seek_backing", { seconds });
         if (mounted.current) usePlaybackClock.setState({ seconds });
       } else {
@@ -304,7 +333,8 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
         ];
         if (range[1] - range[0] < 0.1) throw new Error("所选小节与伴奏重叠不足 0.1 秒。");
         if (stopped) {
-          cuedPosition.current = range[0];
+          cuedPosition.current = range[0] > 0 ? range[0] : null;
+          setHasCued(range[0] > 0);
           usePlaybackClock.setState(({ guide }) => ({
             seconds: range[0], guide: guide ? { ...guide, loop: range } : null,
           }));
@@ -338,6 +368,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
         await invoke("pause_backing", { paused: false });
         if (mounted.current) {
           cuedPosition.current = null;
+          setHasCued(false);
           usePlaybackClock.setState({ seconds });
           setStatus("playing");
         }
@@ -350,6 +381,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
 
   function setIdleCue(seconds: number, range: [number, number] | null) {
     cuedPosition.current = seconds;
+    setHasCued(seconds > 0);
     usePlaybackClock.setState(({ guide }) => ({ seconds, guide: guide ? { ...guide, loop: range } : null }));
   }
 
@@ -561,7 +593,9 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     if (busy || exportDisabled) return;
     if (status === "stopped") {
       const seconds = storedLoop?.[0] ?? 0;
-      cuedPosition.current = seconds;
+      cuedPosition.current = seconds > 0 ? seconds : null;
+      setHasCued(seconds > 0);
+      if (seconds <= 0) rememberedCueByScore.delete(scoreId);
       usePlaybackClock.setState({ seconds });
       return;
     }
@@ -572,9 +606,21 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     });
   });
 
+  const loopHotkey = useEffectEvent((action: "A" | "B" | "clear") => {
+    if (busy || exportDisabled) return;
+    if (action === "clear") {
+      if (start !== "" || end !== "" || loop || shownLoop) clearLoop();
+      return;
+    }
+    if (!duration) return;
+    if (action === "B" && status === "stopped" && !start.trim()) return;
+    markLoopPoint(action);
+  });
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (document.querySelector("dialog[open], [role=dialog], [role=menu]")) return;
       if (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable]")) return;
       if (event.code === "Space") {
         event.preventDefault();
@@ -582,6 +628,15 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       } else if (event.key === "Home" || event.key.toLowerCase() === "r") {
         event.preventDefault();
         restartLoopHotkey();
+      } else if (event.key === "[") {
+        event.preventDefault();
+        loopHotkey("A");
+      } else if (event.key === "]") {
+        event.preventDefault();
+        loopHotkey("B");
+      } else if (event.key === "\\") {
+        event.preventDefault();
+        loopHotkey("clear");
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -618,6 +673,8 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       await invoke("stop_backing");
       if (!mounted.current) return;
       cuedPosition.current = null;
+      setHasCued(false);
+      rememberedCueByScore.delete(scoreId);
       setStatus("stopped");
       usePlaybackClock.setState({ seconds: storedLoop?.[0] ?? 0, guide: null, guideAction: null });
     });
@@ -647,12 +704,12 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     });
   }
 
-  const guideVolumeEntry = guideEnabled && <div className="flex items-center gap-2">
-    <label htmlFor="backing-guide-volume">合成吉他</label>
-    <Input id="backing-guide-volume" type="range" min={0} max={100} value={follow.guideVolume}
+  const guideVolumeEntry = guideEnabled && <div className="flex items-center gap-2 text-xs">
+    <span className="shrink-0">合成吉他</span>
+    <Slider id="backing-guide-volume" className="w-24 flex-1" aria-label="合成吉他音量" min={0} max={100} value={[follow.guideVolume]}
       disabled={settingsDisabled || !following} title={settingsDisabled ? "停止播放后可调节" : "0% 时只跟光标"}
-      onChange={(event) => updateFollow({ guideVolume: event.currentTarget.valueAsNumber })} />
-    <output>{following ? follow.guideVolume + "%" : "未联动"}</output>
+      onValueChange={([next]) => { if (typeof next === "number") updateFollow({ guideVolume: next }); }} />
+    <output className="w-10 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{following ? follow.guideVolume + "%" : "未联动"}</output>
   </div>;
 
   const meterButton = <Button type="button" className="practice-dock-button" aria-pressed={follow.click} variant="outline"
@@ -660,22 +717,22 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     title="只跟随伴奏播放，暂停和循环与伴奏同步">
     {follow.click ? `节拍器 · ${status === "playing" ? effectiveBpm + " BPM" : "跟拍"}` : "节拍器"}
   </Button>;
-  const meterVolumeEntry = <div className="flex items-center gap-2">
-    <label htmlFor="backing-meter-volume">节拍器</label>
-    <Input id="backing-meter-volume" type="range" min={0} max={100} value={follow.clickVolume} disabled={busy || exportDisabled}
-      onChange={(event) => setClick(follow.click, event.currentTarget.valueAsNumber)} />
-    <output>{follow.clickVolume}%</output>
+  const meterVolumeEntry = <div className="flex items-center gap-2 text-xs">
+    <span className="shrink-0">节拍器</span>
+    <Slider id="backing-meter-volume" className="w-24 flex-1" aria-label="节拍器音量" min={0} max={100} value={[follow.clickVolume]} disabled={busy || exportDisabled}
+      onValueChange={([next]) => { if (typeof next === "number") setClick(follow.click, next); }} />
+    <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{follow.clickVolume}%</output>
   </div>;
 
   const volumeEntry = <div ref={volumeRef} className="relative flex items-center">
     <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
       onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
-    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-48 gap-2 rounded-md border bg-background p-3 text-foreground shadow-lg">
-      <div className="flex items-center gap-2">
-      <label htmlFor="backing-volume">伴奏</label>
-      <Input id="backing-volume" type="range" min={0} max={100} value={volume} disabled={busy || exportDisabled}
-        onChange={(event) => adjustVolume(event.currentTarget.valueAsNumber)} />
-      <output>{volume}%</output></div>
+    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-52 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
+      <div className="flex items-center gap-2 text-xs">
+      <span className="shrink-0">伴奏</span>
+      <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
+        onValueChange={([next]) => { if (typeof next === "number") adjustVolume(next); }} />
+      <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output></div>
       {guideVolumeEntry}
       {meterVolumeEntry}
     </div>}
@@ -695,11 +752,11 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       </>, meterPortal)}
       {volumePortal ? createPortal(
         <>
-        <div className="flex items-center gap-2">
-          <label htmlFor="backing-volume">伴奏</label>
-          <Input id="backing-volume" type="range" min={0} max={100} value={volume} disabled={busy || exportDisabled}
-            onChange={(event) => adjustVolume(event.currentTarget.valueAsNumber)} />
-          <output>{volume}%</output>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="shrink-0">伴奏</span>
+          <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
+            onValueChange={([next]) => { if (typeof next === "number") adjustVolume(next); }} />
+          <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output>
         </div>
         {guideVolumeEntry}
         {meterVolumeEntry}
@@ -707,14 +764,16 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       <div className="practice-backing-main">
         <Button id="backing-play" size="xs" type="button" disabled={busy || exportDisabled}
           onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
-          {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{status === "stopped" ? "伴奏" : playLabel}
+          {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{status === "stopped" ? (hasCued ? "继续" : "伴奏") : playLabel}
         </Button>
         <span className="practice-backing-name" title={trackLabel}>{trackLabel}</span>
       <Progress canSeek={!busy && !exportDisabled}
         loopRange={shownLoop} restrictLoop={status !== "stopped"}
         seek={(seconds) => change(async () => {
-          if (status === "stopped") cuedPosition.current = seconds;
-          else await invoke("seek_backing", { seconds });
+          if (status === "stopped") {
+            cuedPosition.current = seconds > 0 ? seconds : null;
+            setHasCued(seconds > 0);
+          } else await invoke("seek_backing", { seconds });
           if (mounted.current) usePlaybackClock.setState({ seconds });
         })} />
       </div>
@@ -778,11 +837,11 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
         <ButtonGroup aria-label="设置 A–B 循环">
           <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration}
             aria-label={start ? `设置 A 点，当前 ${formatTime(Number(start))}` : "设置循环起点 A"}
-            title="将当前位置设为循环起点" onClick={() => markLoopPoint("A")}>{start ? `A ${formatTime(Number(start))}` : "设 A"}</Button>
+            title="将当前位置设为循环起点（快捷键 [）" onClick={() => markLoopPoint("A")}>{start ? `A ${formatTime(Number(start))}` : "设 A"}</Button>
           <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration || (status === "stopped" && !start.trim())}
             aria-label={end ? `设置 B 点，当前 ${formatTime(Number(end))}` : "设置循环终点 B"}
-            title={status === "stopped" ? "设置 B 点，等按播放后再循环" : "将当前位置设为 B 点并立即循环"} onClick={() => markLoopPoint("B")}>{end ? `B ${formatTime(Number(end))}` : "设 B"}</Button>
-          <Button size="icon-xs" variant="outline" type="button" aria-label="清除 A–B 循环" title="清除 A–B 循环"
+            title={status === "stopped" ? "设置 B 点，等按播放后再循环（快捷键 ]）" : "将当前位置设为 B 点并立即循环（快捷键 ]）"} onClick={() => markLoopPoint("B")}>{end ? `B ${formatTime(Number(end))}` : "设 B"}</Button>
+          <Button size="icon-xs" variant="outline" type="button" aria-label="清除 A–B 循环" title="清除 A–B 循环（快捷键 \）"
             disabled={busy || exportDisabled || !(start !== "" || end !== "" || loop || shownLoop)}
             onClick={clearLoop}><X aria-hidden="true" /></Button>
         </ButtonGroup>
@@ -827,8 +886,12 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
                 <option value={2}>2/4</option><option value={3}>3/4</option>
                 <option value={4}>4/4</option><option value={6}>6/8</option>
               </NativeSelect></label>
-              <label>跟拍音量<Input type="range" min={0} max={100} value={follow.clickVolume} disabled={busy || exportDisabled}
-                onChange={(event) => setClick(follow.click, event.currentTarget.valueAsNumber)} /></label>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0">跟拍音量</span>
+                <Slider className="w-28" aria-label="跟拍音量" min={0} max={100} value={[follow.clickVolume]} disabled={busy || exportDisabled}
+                  onValueChange={([next]) => { if (typeof next === "number") setClick(follow.click, next); }} />
+                <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{follow.clickVolume}%</span>
+              </div>
             </>}
             {guideSections.length > 0 && <label>联动六线谱
               <StudioSelect label="联动六线谱" value={guideEnabled ? follow.section : "off"} disabled={busy || exportDisabled}
@@ -845,8 +908,12 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
                   options={guitarTones.map(({value, label}) => [value, label])}
                   onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
               </label>
-              <label>合成吉他音量<Input type="range" min={0} max={100} value={follow.guideVolume} disabled={settingsDisabled}
-                onChange={(event) => updateFollow({ guideVolume: event.currentTarget.valueAsNumber })} />0% 只跟光标</label>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0">合成吉他音量</span>
+                <Slider className="w-28" aria-label="合成吉他音量" min={0} max={100} value={[follow.guideVolume]} disabled={settingsDisabled}
+                  onValueChange={([next]) => { if (typeof next === "number") updateFollow({ guideVolume: next }); }} />
+                <span className="text-[11px] text-muted-foreground">{follow.guideVolume}%（0% 只跟光标）</span>
+              </div>
             </>}
           </>}
           {options === "offset" && <div className="flex flex-wrap gap-1">
@@ -868,10 +935,10 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
           </div>
         </div>}
       </div>
-      <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={busy || status === "stopped"}
-        title="停止伴奏" aria-label="停止伴奏" onClick={stopPlayback}><X aria-hidden="true" /></Button>
+      <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={busy || (status === "stopped" && !hasCued)}
+        title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><X aria-hidden="true" /></Button>
       <Button id="backing-detach" type="button" size="icon-xs" variant="outline" disabled={busy || exportDisabled}
-        title="解除本曲的伴奏绑定" aria-label="解除本曲的伴奏绑定" onClick={onDetach}><Link2Off aria-hidden="true" /></Button>
+        title="解除本曲的伴奏绑定" aria-label="解除本曲的伴奏绑定" onClick={() => { rememberedCueByScore.delete(scoreId); onDetach(); }}><Link2Off aria-hidden="true" /></Button>
       </div>
     </section>
   );

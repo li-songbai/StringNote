@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Score } from "@/score";
 
 export type ScoreHeaderEdit =
@@ -8,6 +10,7 @@ export type ScoreHeaderEdit =
   | { kind: "bpm"; value: number };
 
 const notes = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"];
+const EMPTY_VALUE = "__empty__";
 
 export function KeyControl({ label, value, empty, busy, onChange }: {
   label: string;
@@ -16,16 +19,29 @@ export function KeyControl({ label, value, empty, busy, onChange }: {
   busy: boolean;
   onChange: (value: string) => void;
 }) {
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   const isLegacyValue = value && !notes.includes(value) && !notes.some((note) => value === `${note}m`);
-  return <label className="score-header-field">
+  return <div className="score-header-field">
     <span>{label}</span>
-    <select aria-label={label} value={value} disabled={busy} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{empty}</option>
-      {isLegacyValue && <option value={value}>{value}</option>}
-      <optgroup label="大调">{notes.map((note) => <option key={note} value={note}>{note}</option>)}</optgroup>
-      <optgroup label="小调">{notes.map((note) => <option key={note} value={`${note}m`}>{note}m</option>)}</optgroup>
-    </select>
-  </label>;
+    <Select value={value || EMPTY_VALUE} disabled={busy} onValueChange={(next) => onChange(next === EMPTY_VALUE ? "" : next)}>
+      <SelectTrigger ref={(node) => { if (node) setDialog(node.closest("dialog")); }}
+        size="sm" aria-label={label} className="score-header-select">
+        <SelectValue placeholder={empty} />
+      </SelectTrigger>
+      <SelectContent portalContainer={dialog} position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu max-h-72">
+        <SelectItem value={EMPTY_VALUE}>{empty}</SelectItem>
+        {isLegacyValue && <SelectItem value={value}>{value}</SelectItem>}
+        <SelectGroup>
+          <SelectLabel className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">大调</SelectLabel>
+          {notes.map((note) => <SelectItem key={note} value={note}>{note}</SelectItem>)}
+        </SelectGroup>
+        <SelectGroup>
+          <SelectLabel className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">小调</SelectLabel>
+          {notes.map((note) => <SelectItem key={`${note}m`} value={`${note}m`}>{note}m</SelectItem>)}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  </div>;
 }
 
 function HeaderText({ label, value, busy, required, save }: {
@@ -92,23 +108,27 @@ export function ScoreHeader({ score, busy, paged, save, saveText, openHarmony, o
         onChange={(value) => void save({ kind: "originalKey", value })} />
       <KeyControl label="选调" value={score.SelectedKey ?? ""} empty={score.OriginalKey || "未设"} busy={busy}
         onChange={(value) => void save({ kind: "selectedKey", value })} />
-      {score.Lines.some((line) => line.Chords.length) && <div className="flex items-center gap-0.5">
-        <Button type="button" size="xs" variant="ghost" title="全谱和弦降半音" aria-label="降半音"
+      {score.Lines.some((line) => line.Chords.length) && <div className="inline-flex items-center gap-0.5 rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-1 py-0.5">
+        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦降半音" aria-label="降半音"
           disabled={busy} onClick={() => transposeSemitone(-1)}>♭</Button>
-        <Button type="button" size="xs" variant="ghost" title="全谱和弦升半音" aria-label="升半音"
+        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦升半音" aria-label="升半音"
           disabled={busy} onClick={() => transposeSemitone(1)}>♯</Button>
-        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={openTranspose}>移调</Button>
+        <Button type="button" size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs font-medium text-[#18181B] hover:bg-[#EAECEF]" disabled={busy} onClick={openTranspose}>移调</Button>
       </div>}
       <Button type="button" className="score-header-harmony" size="xs" variant="outline" disabled={busy}
-        onClick={openHarmony}>选调 / 和声</Button>
-      <label className="score-header-field">
+        onClick={openHarmony}><Sparkles className="size-3.5" aria-hidden="true" />选调 / 和声</Button>
+      <div className="score-header-field">
         <span>变调夹</span>
-        <select aria-label="变调夹" value={capo} disabled={busy}
-          onChange={(event) => void save({ kind: "capo", fret: Number(event.target.value) })}>
-          <option value={0}>不夹</option>
-          {Array.from({ length: 12 }, (_, i) => <option value={i + 1} key={i}>{i + 1} 品</option>)}
-        </select>
-      </label>
+        <Select value={String(capo)} disabled={busy} onValueChange={(next) => void save({ kind: "capo", fret: Number(next) })}>
+          <SelectTrigger size="sm" aria-label="变调夹" className="score-header-select">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu max-h-72">
+            <SelectItem value="0">不夹</SelectItem>
+            {Array.from({ length: 12 }, (_, i) => <SelectItem value={String(i + 1)} key={i}>{i + 1} 品</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
       <label className="score-header-field">
         <span>BPM</span>
         <input aria-label="BPM" inputMode="numeric" placeholder="未设" value={bpm} readOnly={busy}

@@ -4,7 +4,7 @@ mod library_location;
 mod print_pdf;
 mod soundfont_slots;
 
-use backing::{BackingInfo, BackingState};
+use backing::{BackingInfo, BackingState, TabPreviewRequest};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Cursor,
@@ -419,25 +419,48 @@ fn bind_deck_track(
     activate(entry, &state)
 }
 
-#[tauri::command(async)]
-fn save_practice_settings(
-    state: State<'_, BackingState>,
-    library: State<'_, Mutex<Library>>,
-    id: &str,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavePracticeSettingsRequest {
+    id: String,
     revision: i64,
     bpm: i32,
     sync_offset: f64,
     loop_range: Option<(f64, f64)>,
     speed_ratio: Option<f64>,
+}
+
+#[tauri::command(async)]
+fn save_practice_settings(
+    state: State<'_, BackingState>,
+    library: State<'_, Mutex<Library>>,
+    request: SavePracticeSettingsRequest,
 ) -> Result<(i64, BackingInfo), String> {
     let mut library = library.lock().map_err(|error| error.to_string())?;
-    if let Some((_, end)) = loop_range {
+    if let Some((_, end)) = request.loop_range {
         state.validate_loop_end(end)?;
     }
     library
-        .save_practice_settings(id, revision, bpm, sync_offset, loop_range, speed_ratio)
+        .save_practice_settings(
+            &request.id,
+            request.revision,
+            request.bpm,
+            request.sync_offset,
+            request.loop_range,
+            request.speed_ratio,
+        )
         .map(|(revision, metadata)| (revision, metadata.into()))
         .map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveChordRequest {
+    line_index: usize,
+    chord_index: usize,
+    position: i32,
+    before_char: bool,
+    target_line_index: Option<usize>,
 }
 
 #[tauri::command(async)]
@@ -445,17 +468,19 @@ fn move_chord(
     library: State<'_, Mutex<Library>>,
     id: &str,
     revision: i64,
-    line_index: usize,
-    chord_index: usize,
-    position: i32,
-    before_char: bool,
-    target_line_index: Option<usize>,
+    request: MoveChordRequest,
 ) -> Result<ScoreState, String> {
     library
         .lock()
         .map_err(|error| error.to_string())?
         .edit(id, revision, |score| {
-            score.relocate_chord(line_index, chord_index, target_line_index.unwrap_or(line_index), position, before_char)
+            score.relocate_chord(
+                request.line_index,
+                request.chord_index,
+                request.target_line_index.unwrap_or(request.line_index),
+                request.position,
+                request.before_char,
+            )
         })
         .map_err(|error| error.to_string())
 }
@@ -578,11 +603,10 @@ fn preview_lyric_structure(
     Ok(score)
 }
 
-#[tauri::command(async)]
-fn start_tab_preview(
-    library: State<'_, Mutex<Library>>,
-    state: State<'_, BackingState>,
-    id: &str,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartTabPreviewRequest {
+    id: String,
     revision: i64,
     section: usize,
     bpm: f64,
@@ -592,28 +616,44 @@ fn start_tab_preview(
     from_editor: Option<bool>,
     editor_session: Option<String>,
     click_volume: Option<f32>,
+}
+
+#[tauri::command(async)]
+fn start_tab_preview(
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    request: StartTabPreviewRequest,
 ) -> Result<(), String> {
-    let tone = backing::guitar_tone(tone.as_deref().unwrap_or("steel"))?;
+    let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
     let json = library
         .lock()
         .map_err(|error| error.to_string())?
-        .export_score(id, revision)
+        .export_score(&request.id, request.revision)
         .map_err(|error| error.to_string())?;
     let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
-    let from_editor = from_editor.unwrap_or(false);
-    let steps = match (from_editor, loop_bars) {
-        (true, range) => score.tab_editor_preview(section, range)?,
-        (false, Some(range)) => score.tab_loop_preview(section, range)?,
-        (false, None) => score.tab_preview(section)?,
+    let from_editor = request.from_editor.unwrap_or(false);
+    let steps = match (from_editor, request.loop_bars) {
+        (true, range) => score.tab_editor_preview(request.section, range)?,
+        (false, Some(range)) => score.tab_loop_preview(request.section, range)?,
+        (false, None) => score.tab_preview(request.section)?,
     };
-    let meter = steps.first().filter(|_| count_in.unwrap_or(false))
-        .map(|step| score.tab_sections[section].playback_meter(step.bar));
-    let click = click_volume.filter(|gain| *gain > 0.0).map(|gain| {
-        let tab = &score.tab_sections[section];
+    let meter = steps.first().filter(|_| request.count_in.unwrap_or(false))
+        .map(|step| score.tab_sections[request.section].playback_meter(step.bar));
+    let click = request.click_volume.filter(|gain| *gain > 0.0).map(|gain| {
+        let tab = &score.tab_sections[request.section];
         let meters = (0..tab.bars.len()).map(|bar| tab.playback_meter(bar)).collect();
         (meters, gain)
     });
-    state.start_tab_preview(steps, bpm, tone, loop_bars.is_some(), meter, from_editor, editor_session, click)
+    state.start_tab_preview(TabPreviewRequest {
+        steps,
+        bpm: request.bpm,
+        tone,
+        looping: request.loop_bars.is_some(),
+        count_in: meter,
+        follow_columns: from_editor,
+        editor_session: request.editor_session,
+        click,
+    })
 }
 
 #[tauri::command(async)]
@@ -707,6 +747,23 @@ fn export_practice_pack(
         .into_archive()
         .map(tauri::ipc::Response::new)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn peek_library_scores(
+    library: State<'_, Mutex<Library>>,
+    limit: Option<usize>,
+) -> Result<Vec<Score>, String> {
+    let cap = limit.unwrap_or(16).min(32);
+    let lib = library.lock().map_err(|error| error.to_string())?;
+    let rows = lib.search("").map_err(|error| error.to_string())?;
+    let mut scores = Vec::with_capacity(rows.len().min(cap));
+    for row in rows.into_iter().take(cap) {
+        if let Ok(entry) = lib.load(&row.id) {
+            scores.push(entry.pack.score);
+        }
+    }
+    Ok(scores)
 }
 
 #[tauri::command(async)]
@@ -1016,6 +1073,9 @@ pub fn run() {
             theory_chord_shapes,
             score_chord_voicings,
             backing::audition_score_chord,
+            backing::audition_theory_notes,
+            backing::stop_theory_audition,
+            backing::render_soundfont_notes,
             soundfont_slots::studio_tone_status,
             soundfont_slots::set_studio_tone,
             soundfont_slots::soundfont_sources,
@@ -1053,6 +1113,7 @@ pub fn run() {
             backing::update_tab_editor_loop,
             platform::tray::desktop_tray_status,
             platform::set_practice_fullscreen,
+            platform::open_external_url,
             platform::tray::set_close_to_tray,
             backing::metronome_status,
             backing::release_score_metronome,
@@ -1070,6 +1131,7 @@ pub fn run() {
             change_library_category,
             set_score_favorite,
             open_library_score,
+            peek_library_scores,
             import_legacy_library,
             import_legacy_backing,
             read_legacy_theory_notes,
@@ -1087,6 +1149,7 @@ pub fn run() {
             library_location::library_location,
             library_location::schedule_library_directory,
             library_location::open_library_directory,
+            library_location::library_storage_stats,
             preview_media_cleanup,
             cleanup_unused_media,
             list_library_snapshots,

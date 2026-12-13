@@ -304,12 +304,12 @@ impl TabSection {
                         continue;
                     };
                     let strings = if interval == 9 { 4 } else { 6 };
-                    for string in 0..strings {
+                    for (string, slot) in note_grid[column].iter_mut().enumerate().take(strings) {
                         let low_to_high = 5 - string;
                         if let Some(fret) = frets[low_to_high] {
                             let pitch = i32::from(tuning[low_to_high]) + i32::from(capo) + fret;
                             if (0..=127).contains(&pitch) {
-                                note_grid[column][string] = Some(TabPlaybackNote {
+                                *slot = Some(TabPlaybackNote {
                                     string: string as u8,
                                     pitch: pitch as u8,
                                     link_to_next: TabPlaybackLink::None,

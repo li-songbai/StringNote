@@ -194,12 +194,14 @@ impl Iterator for BackingStream {
         };
         let value = mix.sample(
             sample,
-            frame,
-            (self.sample_position % channels) as usize,
-            channels as usize,
-            self.sample_rate().get(),
-            self.clock(),
-            self.config.speed,
+            crate::practice_mix::MixSampleContext {
+                frame,
+                channel: (self.sample_position % channels) as usize,
+                channels: channels as usize,
+                rate: self.sample_rate().get(),
+                clock: self.clock(),
+                speed: self.config.speed,
+            },
         );
         self.sample_position += 1;
         Some(value)

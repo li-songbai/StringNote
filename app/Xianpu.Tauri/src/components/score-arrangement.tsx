@@ -142,10 +142,10 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
         合并勾选段为叠行
       </Button>
     </div>
-    {copySource !== undefined && checkedStarts.length > 1 && <p className="text-sm text-zinc-500">
+    {copySource !== undefined && checkedStarts.length > 1 && <p className="text-sm text-muted-foreground">
       从「{partLabel(score, copySource, starts.indexOf(copySource))}」复制到其余 {checkedStarts.length - 1} 段，替换对应句已有和弦。
     </p>}
-    {canStack && <p className="text-sm text-zinc-500">
+    {canStack && <p className="text-sm text-muted-foreground">
       合并时按谱面顺序将 {checkedStarts.length} 个勾选段归入第一段，保留主段和弦。
     </p>}
     {splitIndex !== undefined && <form className="grid gap-2 rounded-md border p-2" onSubmit={async (event) => {
@@ -162,7 +162,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
       <Button className="justify-self-start" size="sm" type="submit" disabled={busy || !title.trim()}>在此拆分段落</Button>
     </form>}
     <ol className="grid gap-2" aria-label="段落顺序">
-    {starts.map((start, position) => <li key={start} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 p-2">
+    {starts.map((start, position) => <li key={start} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2">
       <div>
         <label className="inline-flex items-center gap-2">
           {!score.Lines[start].IsReferenceLine && <input type="checkbox" disabled={busy}
@@ -171,8 +171,8 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
               ? [...checkedStarts, start] : checkedStarts.filter((index) => index !== start) })} />}
           <strong>{partLabel(score, start, position)}</strong>
         </label>
-        <span className="ml-2 text-xs text-zinc-500">{(starts[position + 1] ?? score.Lines.length) - start} 句</span>
-        {!score.Lines[start].IsReferenceLine && <p className="text-xs text-zinc-500">{score.Lines[start].Text.trim().slice(0, 60)}</p>}
+        <span className="ml-2 text-xs text-muted-foreground">{(starts[position + 1] ?? score.Lines.length) - start} 句</span>
+        {!score.Lines[start].IsReferenceLine && <p className="text-xs text-muted-foreground">{score.Lines[start].Text.trim().slice(0, 60)}</p>}
       </div>
       <div className="flex flex-wrap gap-1">
         {!score.Lines[start].IsReferenceLine && <NativeSelect
@@ -244,7 +244,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
         </label>
         <Button type="submit" size="xs" disabled={busy}>确认折叠</Button>
         <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setFoldAt(undefined)}>取消</Button>
-        <p className="w-full text-xs text-zinc-500">本段将缩成一行反复提示。两段有不同编配或包含六线谱间奏时会保留原谱。</p>
+        <p className="w-full text-xs text-muted-foreground">本段将缩成一行反复提示。两段有不同编配或包含六线谱间奏时会保留原谱。</p>
       </form>}
     </li>)}
     </ol>
@@ -319,9 +319,9 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
       </NativeSelect>
     </label>
     <div className="overflow-hidden rounded-md border">
-      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 border-b bg-zinc-50 p-2 text-sm">
+      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 border-b border-border bg-secondary p-2 text-sm">
         <span>和弦字位</span>
-        <pre className="overflow-x-auto px-3 font-mono text-[#236B46]">{chordRuler(draft.text, line.Chords) || "尚未放置和弦"}</pre>
+        <pre className="overflow-x-auto px-3 font-mono text-primary">{chordRuler(draft.text, line.Chords) || "尚未放置和弦"}</pre>
       </div>
       <div ref={verses} className="grid gap-2 p-2">
         <label className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
@@ -373,7 +373,7 @@ function MergeStackedParts({ score, busy, edit, close }: Props & { close: () => 
     <label className="grid gap-1">并入叠行的段落
       <NativeSelect value={source} onChange={(event) => setSource(Number(event.target.value))}>{choices}</NativeSelect>
     </label>
-    <p className="text-xs text-zinc-500">来源歌词并入主段，来源段落从谱面移除。</p>
+    <p className="text-xs text-muted-foreground">来源歌词并入主段，来源段落从谱面移除。</p>
     {failed && <p role="alert" className="text-xs text-red-600">请确认两段句数和和弦字位兼容，且来源段落没有间奏或反复引用。</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="outline" onClick={close}>取消</Button>

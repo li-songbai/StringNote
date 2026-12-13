@@ -15,7 +15,10 @@ mod tone_shape;
 mod tab_expression;
 mod tab_loop;
 pub use backing_stream::Track;
-pub use soundfont::{CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, set_custom_soundfont};
+pub use soundfont::{
+    CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, render_guitar_note_samples,
+    set_custom_soundfont,
+};
 pub use tone_shape::{set_studio_tone, studio_tone};
 
 pub struct PreparedTrack {

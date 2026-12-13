@@ -27,7 +27,7 @@ export function AddPaletteChord({ keyName, initial, busy, close, save, feedback 
         setError(String(error instanceof Error ? error.message : error));
       }
     }}>
-      <p className="text-sm text-zinc-600">加入本曲的 {keyName} 调常用和弦。</p>
+      <p className="text-sm text-muted-foreground">加入本曲的 {keyName} 调常用和弦。</p>
       <label className="grid gap-1">
         <span>和弦名称</span>
         <Input autoFocus={!initial} readOnly={!!initial} required maxLength={32} placeholder="例如 Cadd9 或 G/B" disabled={busy}

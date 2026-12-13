@@ -1,4 +1,4 @@
-import { drillPresets, drillScore, generateDrill } from "./theory-drill";
+import { drillPresets, drillScore, generateDrill, type DrillOptions } from "./theory-drill";
 import { pitchNames } from "./theory";
 import type { Score } from "./score";
 import type { LegacyDrillLog } from "./legacy-drill-log";
@@ -105,6 +105,7 @@ export function buildWorkbookScore(
   tuning: number[],
   positionId = "",
   bpmOverrides: Record<string, number> = {},
+  options?: DrillOptions,
 ): Score {
   const chosen = presetIds
     .map((id) => drillPresets.find((preset) => preset.id === id))
@@ -112,7 +113,7 @@ export function buildWorkbookScore(
   const list = chosen.length ? chosen : [drillPresets[0]];
   const sections = list.flatMap((preset) => {
     const bpm = bpmOverrides[preset.id] ?? preset.bpm;
-    const steps = generateDrill(preset, root, tuning, positionId);
+    const steps = generateDrill(preset, root, tuning, positionId, undefined, options);
     const single = drillScore(preset, root, tuning, bpm, steps);
     return (single.TabSections ?? []).map((section) => ({
       ...section,

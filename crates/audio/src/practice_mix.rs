@@ -113,17 +113,18 @@ fn woodblock(rate: u32, frequency: f64, amplitude: f64) -> Vec<f32> {
         .collect()
 }
 
+pub(crate) struct MixSampleContext {
+    pub(crate) frame: u64,
+    pub(crate) channel: usize,
+    pub(crate) channels: usize,
+    pub(crate) rate: u32,
+    pub(crate) clock: PlaybackClock,
+    pub(crate) speed: f32,
+}
+
 impl BackingMix {
-    pub(crate) fn sample(
-        &self,
-        backing: f32,
-        frame: u64,
-        channel: usize,
-        channels: usize,
-        rate: u32,
-        clock: PlaybackClock,
-        speed: f32,
-    ) -> f32 {
+    pub(crate) fn sample(&self, backing: f32, ctx: MixSampleContext) -> f32 {
+        let MixSampleContext { frame, channel, channels, rate, clock, speed } = ctx;
         let output_frames = clock.output_duration * f64::from(rate);
         let source_to_frames = output_frames / (clock.end - clock.start);
         let first = (self.sync_offset - clock.start) * source_to_frames;

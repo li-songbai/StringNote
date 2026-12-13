@@ -163,7 +163,51 @@ pub fn schedule_library_directory(state: State<'_, LibraryLocation>, parent: Opt
     state.schedule(parent.map(PathBuf::from), to_default)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStats {
+    db_bytes: u64,
+    asset_files: u64,
+    asset_bytes: u64,
+    song_count: usize,
+}
+
 #[tauri::command(async)]
 pub fn open_library_directory(state: State<'_, LibraryLocation>) -> Result<(), String> {
     crate::platform::open_directory(&pretty(state.current_path()))
+}
+
+#[tauri::command(async)]
+pub fn library_storage_stats(
+    location: State<'_, LibraryLocation>,
+    library: State<'_, Mutex<Library>>,
+) -> Result<StorageStats, String> {
+    let root = location.current_path();
+    let db_bytes = ["stringnote.db", "stringnote.db-wal", "stringnote.db-shm"]
+        .iter()
+        .filter_map(|name| fs::metadata(root.join(name)).ok())
+        .map(|meta| meta.len())
+        .sum();
+    let mut asset_files = 0u64;
+    let mut asset_bytes = 0u64;
+    if let Ok(entries) = fs::read_dir(root.join("assets")) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() && meta.is_file() {
+                asset_files += 1;
+                asset_bytes += meta.len();
+            }
+        }
+    }
+    let song_count = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .search("")
+        .map(|rows| rows.len())
+        .unwrap_or(0);
+    Ok(StorageStats {
+        db_bytes,
+        asset_files,
+        asset_bytes,
+        song_count,
+    })
 }

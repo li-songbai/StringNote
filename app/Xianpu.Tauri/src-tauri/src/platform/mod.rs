@@ -46,3 +46,11 @@ pub(crate) fn open_directory(path: &str) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     { let _ = path; Err("此平台暂不支持打开曲库目录。".into()) }
 }
+
+#[tauri::command(async)]
+pub(crate) fn open_external_url(url: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    { windows::open_external_url(&url) }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = url; Err("此平台暂不支持直接打开外部链接。".into()) }
+}

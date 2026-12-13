@@ -32,6 +32,8 @@ jobs:
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Frontend dependencies, tests, and build
         working-directory: app/Xianpu.Tauri
@@ -39,6 +41,9 @@ jobs:
           npm ci
           npm test
           npm run build
+
+      - name: Run Rust Clippy check
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run Rust workspace tests
         run: cargo test --locked --workspace

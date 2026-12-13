@@ -8,19 +8,26 @@ import {
   diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate,
   type GrooveCategory, type ProgressionStep, type Shape,
 } from "@/theory-groove";
-import { midiFrequency } from "@/tunings";
+import { getJamTargetPitchClasses, type JamTargetPitchClasses } from "@/theory-coaches";
+import { GrooveCoaches, JamTargetPanel, type GrooveCoachTab } from "@/components/groove-coaches";
+import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
+import type { ScaleId } from "@/theory";
 import type { Score } from "@/score";
-import type { Message } from "@/session";
+import type { GuitarTone, Message } from "@/session";
 import type { TabSection } from "@/tab";
 
 type Running = { audio: AudioContext; interval?: number };
 const categoryFilters: (GrooveCategory | "全部")[] = ["全部", "分解指弹", "扫弦律动", "R&B与切分"];
 
-export function TheoryGroove({ root, minor, tuning, onShape, save, message, initialSteps, initialBpm, insert, canInsertInterlude, active = true, addedChord }: {
+export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "steel", onShape, onJamTarget, onInspectChord, save, message, initialSteps, initialBpm, insert, canInsertInterlude, active = true, addedChord, importedChords }: {
   root: number;
   minor: boolean;
+  scaleId?: ScaleId;
   tuning: number[];
+  tone?: GuitarTone;
   onShape: (shape: Shape | null) => void;
+  onJamTarget?: (target: JamTargetPitchClasses | null) => void;
+  onInspectChord?: (chord: string) => void;
   save: (score: Score) => void;
   message: Message;
   initialSteps?: ProgressionStep[];
@@ -29,6 +36,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
   canInsertInterlude?: boolean;
   active?: boolean;
   addedChord?: { id: number; step: ProgressionStep };
+  importedChords?: { id: number; steps: ProgressionStep[] };
 }) {
   const [templateId, setTemplateId] = useState(initialSteps ? "" : progressionTemplates[0].id);
   const [steps, setSteps] = useState<ProgressionStep[]>(() => initialSteps ?? resolveTemplate(progressionTemplates[0], root));
@@ -42,10 +50,85 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
   const [shapes, setShapes] = useState<Record<string, Shape>>({});
   const [running, setRunning] = useState(false);
   const [activeBar, setActiveBar] = useState(-1);
+  const [selectedBar, setSelectedBar] = useState(0);
+  const [coachTab, setCoachTab] = useState<GrooveCoachTab>("none");
+  const [jamMode, setJamMode] = useState(false);
   const player = useRef<Running | null>(null);
   const addedId = useRef(0);
+  const importedId = useRef(0);
   const diatonic = useMemo(() => diatonicChords(root, minor), [root, minor]);
   const validBpm = Number.isInteger(bpm) && bpm >= 40 && bpm <= 220;
+  const focusedBar = activeBar >= 0 ? activeBar : Math.min(selectedBar, Math.max(0, steps.length - 1));
+  const focusedChord = steps[focusedBar]?.chord ?? "";
+
+  useEffect(() => {
+    if (!importedChords || importedChords.id === importedId.current || !importedChords.steps.length) return;
+    importedId.current = importedChords.id;
+    setTemplateId("");
+    setSteps(importedChords.steps.slice(0, 8));
+    setSelectedBar(0);
+  }, [importedChords]);
+
+  useEffect(() => {
+    if (!onJamTarget) return;
+    if (!jamMode || !active || !focusedChord) {
+      onJamTarget(null);
+      return;
+    }
+    onJamTarget(getJamTargetPitchClasses(focusedChord, root, scaleId));
+  }, [jamMode, active, focusedChord, root, scaleId, onJamTarget]);
+
+  useEffect(() => () => { onJamTarget?.(null); }, [onJamTarget]);
+
+  function previewChordSequence(chords: string[]) {
+    void (async () => {
+      try {
+        const audio = new AudioContext();
+        await audio.resume();
+        const chordMidis: number[][] = [];
+        for (const name of chords) {
+          let shape = shapes[name];
+          if (!shape) {
+            try {
+              const found = await invoke<Shape[]>("theory_chord_shapes", { name, tuning });
+              shape = found[0];
+            } catch { /* fallback below */ }
+          }
+          chordMidis.push(
+            shape
+              ? shape.flatMap((fret, idx) => fret === null ? [] : [tuning[idx] + fret])
+              : [60, 64, 67],
+          );
+        }
+        const samples = await loadGuitarSamples(audio, chordMidis.flat(), tone);
+        const output = webAudioOutput(audio);
+        let offset = 0.04;
+        for (const midis of chordMidis) {
+          const vol = 0.78 / Math.max(1, Math.sqrt(midis.length));
+          midis.forEach((midi, idx) => {
+            playGuitarSample(audio, output, samples.get(midi), midi, audio.currentTime + offset + idx * 0.024, vol, 0.78);
+          });
+          offset += 0.8;
+        }
+        window.setTimeout(() => { void audio.close().catch(() => {}); }, Math.ceil((offset + 0.5) * 1000));
+      } catch (err) {
+        message(String(err), true);
+      }
+    })();
+  }
+
+  function playSinglePitchClass(pc: number) {
+    void (async () => {
+      try {
+        const audio = new AudioContext();
+        await audio.resume();
+        const midi = 60 + ((pc % 12) + 12) % 12;
+        const samples = await loadGuitarSamples(audio, [midi], tone);
+        playGuitarSample(audio, webAudioOutput(audio), samples.get(midi), midi, audio.currentTime + 0.02, 0.82, 0.72);
+        window.setTimeout(() => { void audio.close().catch(() => {}); }, 900);
+      } catch { /* ignore */ }
+    })();
+  }
 
   useEffect(() => {
     const template = progressionTemplates.find((item) => item.id === templateId);
@@ -115,6 +198,9 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
       if (player.current !== active) return;
 
       const events = groovePlaybackSteps(preset, steps, shapes, tuning, bpm);
+      const sampleMap = await loadGuitarSamples(audio, events.flatMap((item) => item.midi), tone);
+      if (player.current !== active) return;
+
       const stepSec = preset.timeSignature === "6/8"
         ? 60 / bpm / 2
         : (60 / bpm) * (preset.timeSignature === "3/4" ? 3 : 4) / preset.columnsPerBar;
@@ -127,20 +213,12 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
         byCol.set(key, list);
       }
 
+      const output = webAudioOutput(audio);
       const origin = audio.currentTime + 0.05;
       let scheduled = 0;
 
       const playNote = (midi: number, time: number, volume: number, length: number) => {
-        const osc = audio.createOscillator();
-        const gain = audio.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(midiFrequency(midi, 440), time);
-        gain.gain.setValueAtTime(0.001, time);
-        gain.gain.exponentialRampToValueAtTime(volume, time + 0.008);
-        gain.gain.exponentialRampToValueAtTime(0.001, time + Math.max(0.06, length));
-        osc.connect(gain).connect(webAudioOutput(audio));
-        osc.start(time);
-        osc.stop(time + Math.max(0.07, length + 0.01));
+        playGuitarSample(audio, output, sampleMap.get(midi), midi, time, volume, length);
       };
 
       const playSlap = (time: number, accent?: boolean) => {
@@ -176,7 +254,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
               if (item.percussive) {
                 playSlap(time, item.accent);
               } else {
-                const vol = (item.accent ? 0.13 : 0.09) / Math.max(1, Math.sqrt(item.midi.length));
+                const vol = (item.accent ? 0.84 : 0.62) / Math.max(1, Math.sqrt(item.midi.length));
                 item.midi.forEach((midi, idx) => playNote(midi, time + idx * item.stagger, vol, item.durationSec));
               }
             }
@@ -197,23 +275,23 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
     <section className="grid gap-3.5" aria-label="和弦进行与伴奏律动">
       <div className="studio-mini-transport" aria-label="律动试听控制">
         <Button type="button" disabled={!running && (!validBpm || !steps.length)}
-          className="rounded-full bg-zinc-900 px-5 text-white hover:bg-zinc-800"
+          className="rounded-full bg-foreground px-5 text-background hover:bg-foreground/90"
           onClick={() => running ? stop() : void start()}>
           {running ? "■ 停止播放" : "▶ 播放进行"}
         </Button>
         <Toggle type="button" size="sm" variant="outline" className="studio-loop-toggle"
           pressed={loop} disabled={running} onPressedChange={setLoop}>↻ 循环</Toggle>
-        <div className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5">
+        <div className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5">
           <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 40}
             onClick={() => setBpm((v) => Math.max(40, v - 4))}>-</Button>
           <Input type="number" min={40} max={220} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
             className="h-6 w-12 border-0 bg-transparent p-0 text-center text-xs font-semibold shadow-none"
             onChange={(event) => setBpm(event.target.valueAsNumber)} />
-          <span className="text-[11px] text-zinc-400">BPM</span>
+          <span className="text-[11px] text-muted-foreground">BPM</span>
           <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 220}
             onClick={() => setBpm((v) => Math.min(220, v + 4))}>+</Button>
         </div>
-        <Button type="button" size="sm" variant="outline" className="ml-auto rounded-full border-[#C5E0CF] bg-[#EEF6F1] px-3.5 text-xs font-semibold text-[#236B46]"
+        <Button type="button" size="sm" variant="outline" className="ml-auto rounded-full border-[var(--tint-border)] bg-accent px-3.5 text-xs font-semibold text-accent-foreground"
           disabled={!validBpm || !steps.length}
           onClick={() => save(grooveScore(preset, steps, shapes, root, tuning, bpm))}>
           ↓ 生成律动六线谱写入曲库
@@ -236,15 +314,15 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
 
       {/* Classic Templates Pill Strip */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-medium text-zinc-400">经典套路：</span>
+        <span className="text-[11px] font-medium text-muted-foreground">经典套路：</span>
         {progressionTemplates.map((tpl) => {
           const active = tpl.id === templateId;
           return (
             <button key={tpl.id} type="button" disabled={running} onClick={() => setTemplateId(tpl.id)}
               className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs transition ${
                 active
-                  ? "border-[#236B46] bg-[#EEF6F1] font-semibold text-[#236B46]"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                  ? "border-primary bg-accent font-semibold text-accent-foreground"
+                  : "border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground"
               }`}>
               {tpl.name.split(" (")[0]}
             </button>
@@ -254,9 +332,9 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
 
       {/* Quick Diatonic Chord Add Strip */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-medium text-zinc-400">快拼本调和弦：</span>
+        <span className="text-[11px] font-medium text-muted-foreground">快拼本调和弦：</span>
         <button type="button" onClick={() => setSevenths((v) => !v)}
-          className="cursor-pointer rounded-full border border-zinc-200 bg-zinc-100 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-700">
+          className="cursor-pointer rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-foreground">
           {sevenths ? "七和弦" : "三和弦"}
         </button>
         {diatonic.map((item) => {
@@ -264,53 +342,115 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
           return (
             <button key={item.degree} type="button" disabled={running || steps.length >= 16}
               onClick={() => setSteps((prev) => [...prev, { chord, roman: item.roman, beats: 4 }])}
-              className="cursor-pointer rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-xs text-zinc-700 hover:border-[#C5E0CF] hover:bg-[#EEF6F1]">
+              className="cursor-pointer rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-foreground/85 hover:border-[var(--tint-border)] hover:bg-accent hover:text-accent-foreground">
               + {item.roman} {chord}
             </button>
           );
         })}
-        <Button type="button" size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs text-zinc-400"
+        <Button type="button" size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs text-muted-foreground"
           disabled={running || !steps.length} onClick={() => setSteps([])}>清空</Button>
+      </div>
+
+      {/* Coach Bar: Reharmonization / Voice Leading / Smooth-Rich / 4-Color Jam Targeting */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium text-muted-foreground">高阶教练：</span>
+        <Button type="button" size="xs" variant={coachTab === "reharm" ? "default" : "outline"}
+          disabled={running || !steps.length}
+          onClick={() => setCoachTab((t) => t === "reharm" ? "none" : "reharm")}>离调编配</Button>
+        <Button type="button" size="xs" variant={coachTab === "voicelead" ? "default" : "outline"}
+          disabled={running || !steps.length}
+          onClick={() => setCoachTab((t) => t === "voicelead" ? "none" : "voicelead")}>同把位连接</Button>
+        <Button type="button" size="xs" variant={coachTab === "upgrade" ? "default" : "outline"}
+          disabled={running || steps.length < 2}
+          onClick={() => setCoachTab((t) => t === "upgrade" ? "none" : "upgrade")}>更顺滑 / 更丰富</Button>
+        <Toggle type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs"
+          pressed={jamMode} disabled={!steps.length} onPressedChange={setJamMode}>
+          ◎ 四色靶向音
+        </Toggle>
+        {onInspectChord && focusedChord && (
+          <Button type="button" size="xs" variant="ghost" className="ml-auto text-primary"
+            title={`在和弦解剖台查看 ${focusedChord} 的全指板把位、三弦组与壳和弦`}
+            onClick={() => onInspectChord(focusedChord)}>
+            解剖 {focusedChord} 指法 →
+          </Button>
+        )}
       </div>
 
       {/* Visual Chord Measure Cards (14-theory-progression-groove.png) */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
         {steps.map((step, index) => {
           const playing = activeBar === index;
+          const selected = selectedBar === index;
           return (
             <div key={`${step.chord}-${index}`}
-              className={`relative flex flex-col justify-between rounded-xl border p-3 transition ${
+              onClick={() => {
+                setSelectedBar(index);
+                const shape = progressionVoicing(step, shapes, tuning);
+                if (shape) onShape(shape);
+              }}
+              className={`relative flex cursor-pointer flex-col justify-between rounded-xl border p-3 transition ${
                 playing
-                  ? "border-[#236B46] bg-[#EEF6F1] shadow-xs"
-                  : "border-zinc-200 bg-white hover:border-zinc-300"
+                  ? "border-primary bg-accent shadow-xs"
+                  : selected && (coachTab !== "none" || jamMode)
+                    ? "border-primary/60 bg-accent/40"
+                    : "border-border bg-card hover:border-primary/40"
               }`}>
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span className="font-mono font-semibold">{step.roman}</span>
                 <button type="button" disabled={running} title="移除该小节"
-                  onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
-                  className="cursor-pointer text-zinc-300 hover:text-zinc-600">×</button>
+                  onClick={(e) => { e.stopPropagation(); setSteps((prev) => prev.filter((_, i) => i !== index)); }}
+                  className="cursor-pointer text-muted-foreground/60 hover:text-foreground">×</button>
               </div>
-              <div className={`my-1.5 text-lg font-bold ${playing ? "text-[#236B46]" : "text-zinc-900"}`}>{step.chord}{step.voicing && progressionVoicing(step, {}, tuning) && <span className="ml-1 align-middle text-[10px] font-medium text-[#236B46]">已选把位</span>}</div>
+              <div className={`my-1.5 text-lg font-bold ${playing ? "text-accent-foreground" : "text-foreground"}`}>{step.chord}{step.voicing && progressionVoicing(step, {}, tuning) && <span className="ml-1 align-middle text-[10px] font-medium text-primary">已选把位</span>}</div>
               <div className="flex items-center justify-between">
-                <span className="tracking-widest text-zinc-300">••••</span>
-                <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">{step.beats}拍</span>
+                <span className="tracking-widest text-muted-foreground/50">••••</span>
+                <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">{step.beats}拍</span>
               </div>
             </div>
           );
         })}
       </div>
 
+      {coachTab !== "none" && (
+        <GrooveCoaches
+          tab={coachTab}
+          steps={steps}
+          selectedBar={selectedBar}
+          onSelectBar={setSelectedBar}
+          root={root}
+          minor={minor}
+          tuning={tuning}
+          onApplySteps={(next, label) => {
+            setTemplateId("");
+            setSteps(next);
+            message(label);
+          }}
+          onPreviewShape={onShape}
+          onPlayChords={previewChordSequence}
+          onClose={() => setCoachTab("none")}
+        />
+      )}
+
+      {jamMode && focusedChord && (
+        <JamTargetPanel
+          activeChord={focusedChord}
+          root={root}
+          scaleId={scaleId}
+          onPlayPitchClass={playSinglePitchClass}
+        />
+      )}
+
       {/* 16 Groove Pattern Workshop */}
-      <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
+      <div className="space-y-2.5 rounded-xl border border-border bg-secondary/70 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <strong className="text-xs text-[#236B46]">右手伴奏律动工坊 · 16 套织体</strong>
+          <strong className="text-xs text-primary">右手伴奏律动工坊 · 16 套织体</strong>
           <div className="flex flex-wrap gap-1">
             {categoryFilters.map((cat) => (
               <button key={cat} type="button" onClick={() => setCatFilter(cat)}
                 className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] transition ${
                   catFilter === cat
-                    ? "border-[#236B46] bg-[#EEF6F1] font-semibold text-[#236B46]"
-                    : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
+                    ? "border-primary bg-accent font-semibold text-accent-foreground"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground"
                 }`}>
                 {cat === "全部" ? "全部 16 套" : cat}
               </button>
@@ -325,16 +465,16 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message, init
                 onClick={() => { setGrooveId(item.id); setBpm(item.bpm); }}
                 className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition ${
                   active
-                    ? "border-[#236B46] bg-[#236B46] font-semibold text-white"
-                    : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                    ? "border-primary bg-primary font-semibold text-primary-foreground"
+                    : "border-border bg-card text-foreground/85 hover:bg-secondary"
                 }`}>
                 {item.name}
               </button>
             );
           })}
         </div>
-        <p className="m-0 text-xs text-zinc-500">
-          <strong className="text-zinc-700">{preset.timeSignature} · {preset.formula}</strong> — {preset.tip}
+        <p className="m-0 text-xs text-muted-foreground">
+          <strong className="text-foreground">{preset.timeSignature} · {preset.formula}</strong> — {preset.tip}
         </p>
       </div>
     </section>

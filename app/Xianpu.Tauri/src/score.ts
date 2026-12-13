@@ -243,33 +243,93 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     return marker.x < Math.max(margin, marker.anchor) - 0.5 ||
       (!!previous && marker.x < previous.x + previous.width + 5);
   }));
-  const longestVerseCells = Math.max(...[line.Text, ...line.AltLyrics].map((verse) =>
-    Array.from(verse).reduce((sum, glyph) => sum + halfCells(glyph), 0)));
-  const stackedCandidate = line.AltLyrics.length && longestVerseCells * stackedHalfCell + verseGutter <= available
-    ? spacedLyricBands(line, context, markers, available, true) : [];
-  const cellStarts: number[] = [];
-  if (stackedCandidate.length === 1) {
-    for (const slot of stackedCandidate[0].slots) {
-      if (!slot.text) {
-        cellStarts.push(slot.x);
-        break;
-      }
-      const units = halfCells(slot.text);
-      for (let cell = 0; cell < units; cell++) cellStarts.push(slot.x + cell * slot.width / units);
-    }
-    while (cellStarts.length <= longestVerseCells) cellStarts.push(cellStarts.at(-1)! + stackedHalfCell);
-  }
-  const alignedStack = cellStarts.length > 0 && cellStarts.at(-1)! <= margin + available;
-  const rows = alignedStack ? stackedCandidate
-    : firstShapes.size || needsReflow ? spacedLyricBands(line, context, markers, available) : naturalRows;
+  const isStacked = !line.IsReferenceLine && line.AltLyrics.length > 0;
+  const rows = isStacked
+    ? spacedLyricBands(line, context, markers, available, true)
+    : firstShapes.size || needsReflow
+      ? spacedLyricBands(line, context, markers, available)
+      : naturalRows;
 
-  const blocks = rows.map<Block>((row, index) => {
+  // For stacked lines (including wrapped multi-band lines), compute each band's half-cell X map
+  // and slice every AltLyric by half-cell range so Verse 1 and Verse 2+ align vertically per band.
+  type BandCellMap = { startCell: number; endCell: number; cellStarts: number[] };
+  type AltBandSlice = { startPos: number; startLocalCell: number; glyphs: string[]; overflow: string };
+  const bandMaps: BandCellMap[] = [];
+  const altSlicesByBand: AltBandSlice[][] = rows.map(() => []);
+
+  if (isStacked) {
+    let runningCell = 0;
+    const rightLimit = margin + available;
+    for (let b = 0; b < rows.length; b++) {
+      const band = rows[b];
+      const cellStarts: number[] = [];
+      let endX = margin + verseGutter;
+      for (const slot of band.slots) {
+        if (!slot.text) {
+          if (!cellStarts.length) cellStarts.push(slot.x);
+          break;
+        }
+        const units = halfCells(slot.text);
+        for (let c = 0; c < units; c++) cellStarts.push(slot.x + (c * slot.width) / units);
+        endX = slot.x + slot.width;
+      }
+      if (!cellStarts.length) cellStarts.push(margin + verseGutter);
+      cellStarts.push(endX);
+      const bandPrimaryCells = cellStarts.length - 1;
+      const startCell = runningCell;
+      const endCell = runningCell + Math.max(1, bandPrimaryCells);
+      runningCell = endCell;
+      // Extend the last band's cell grid to the right edge so slightly longer alt lyrics still align.
+      if (b === rows.length - 1) {
+        while (cellStarts.at(-1)! + stackedHalfCell <= rightLimit + 0.5) {
+          cellStarts.push(cellStarts.at(-1)! + stackedHalfCell);
+        }
+      }
+      bandMaps.push({ startCell, endCell, cellStarts });
+    }
+
+    for (const lyric of line.AltLyrics) {
+      const perBand: AltBandSlice[] = rows.map(() => ({ startPos: -1, startLocalCell: 0, glyphs: [], overflow: "" }));
+      let cellPos = 0;
+      let bandIdx = 0;
+      let utf16Pos = 0;
+      for (const glyph of lyric) {
+        const units = halfCells(glyph);
+        while (bandIdx < rows.length - 1 && cellPos >= bandMaps[bandIdx].endCell) {
+          bandIdx++;
+        }
+        const slice = perBand[bandIdx];
+        const map = bandMaps[bandIdx];
+        const localCell = Math.max(0, cellPos - map.startCell);
+        if (slice.startPos < 0) {
+          slice.startPos = utf16Pos;
+          slice.startLocalCell = localCell;
+        }
+        if (localCell + units < map.cellStarts.length) {
+          slice.glyphs.push(glyph);
+        } else {
+          slice.overflow += glyph;
+        }
+        cellPos += units;
+        utf16Pos += glyph.length;
+      }
+      for (let b = 0; b < rows.length; b++) {
+        altSlicesByBand[b].push(perBand[b]);
+      }
+    }
+  }
+
+  const blocks: Block[] = [];
+  const altLineHeight = 30;
+  const headingFont = `bold 11px ${typeface}`;
+
+  rows.forEach((row, index) => {
+    const bandGroup = isStacked ? Symbol() : group;
     const runs: TextRun[] = [];
     const repeat = showRepeats && (line.RepeatCount ?? 1) > 1 ? `×${line.RepeatCount}` : "";
     const part = index === 0 ? line.PartTitle?.trim() || "" : "";
     const count = index === 0 ? repeat : "";
     const top = part || count ? 34 : 0;
-    const headingFont = `bold 11px ${typeface}`;
     context.font = headingFont;
     const partWidth = part ? Math.min(available, context.measureText(part).width + 16) : 0;
     const repeatX = margin + partWidth + (part ? 6 : 0);
@@ -299,14 +359,15 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     if (row.text !== undefined) add(row.text, lyricBaseline, lyricFont, "#18181B");
     else {
       context.font = lyricFont;
-      if (alignedStack) add("1", lyricBaseline - 2, headingFont, "#7E867A", margin + 7);
+      if (isStacked) add("1", lyricBaseline - 2, headingFont, "#236B46", margin + 7);
       for (const slot of row.slots) if (slot.text.trim()) {
-        const inset = alignedStack ? Math.max(0, (slot.width - context.measureText(slot.text).width) / 2) : 0;
+        const inset = isStacked ? Math.max(0, (slot.width - context.measureText(slot.text).width) / 2) : 0;
         add(slot.text, lyricBaseline, lyricFont, "#18181B", slot.x + inset);
       }
     }
-    const block = textBlock(lyricBaseline + (hasDiagram ? 13 : 0), runs, group);
-    return { ...block, lyricRow: { top: lyricTop, left: alignedStack ? margin + verseGutter : undefined, slots: row.slots, chords }, draw(ctx, y) {
+    const mainHeight = lyricBaseline + (isStacked ? 9 : hasDiagram ? 13 : 0);
+    const block = textBlock(mainHeight, runs, bandGroup);
+    blocks.push({ ...block, lyricRow: { top: lyricTop, left: isStacked ? margin + verseGutter : undefined, slots: row.slots, chords }, draw(ctx, y) {
       if (top) {
         if (partWidth) {
           ctx.fillStyle = "#EAF3ED";
@@ -319,6 +380,10 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
         const ruleX = repeatWidth ? repeatX + repeatWidth + 9 : margin + partWidth + 8;
         ctx.fillStyle = "#E4E8E0";
         ctx.fillRect(ruleX, y + 13, Math.max(0, margin + available - ruleX), 1);
+      }
+      if (isStacked) {
+        ctx.fillStyle = "#C7DFCE";
+        ctx.fillRect(margin + 2, y + lyricBaseline - 14, 1.5, mainHeight - (lyricBaseline - 14));
       }
       block.draw(ctx, y);
       for (const marker of row.placements) {
@@ -339,40 +404,94 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
           ctx.stroke();
         }
       }
-    } };
-  });
-  context.font = lyricFont;
-  for (const [verse, lyric] of line.AltLyrics.entries()) {
-    if (alignedStack) {
+    } });
+
+    if (isStacked) {
+      context.font = lyricFont;
+      const map = bandMaps[index];
+      const slices = altSlicesByBand[index];
       const railX = margin + 2;
-      const runs: TextRun[] = [{ text: String(verse + 2), x: margin + 7, y: 22, font: "11px " + typeface, color: "#7E867A" }];
-      let cell = 0;
-      for (const glyph of lyric) {
-        const units = halfCells(glyph);
-        const x = cellStarts[cell];
-        const span = cellStarts[cell + units] - x;
-        if (glyph.trim()) runs.push({ text: glyph, x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
-          y: 24, font: lyricFont, color: "#3F4740" });
-        cell += units;
+      const altEntries: { block: Block; drawContent: Block["draw"] }[] = [];
+      for (let verse = 0; verse < slices.length; verse++) {
+        const slice = slices[verse];
+        const hasVisibleGlyphs = slice.glyphs.some((g) => g.trim().length > 0);
+        const hasOverflow = slice.overflow.trim().length > 0;
+        // Skip empty trailing slices on continuation bands so short alt lyrics don't leave ghost rows,
+        // while keeping band 0 visible so users can always see and click to edit verse 2+.
+        if (index > 0 && !hasVisibleGlyphs && !hasOverflow) continue;
+
+        const altRuns: TextRun[] = [{ text: String(verse + 2), x: margin + 7, y: 20, font: "11px " + typeface, color: "#7E867A" }];
+        let localCell = slice.startLocalCell;
+        for (const glyph of slice.glyphs) {
+          const units = halfCells(glyph);
+          const x = map.cellStarts[localCell];
+          const span = map.cellStarts[localCell + units] - x;
+          if (glyph.trim()) {
+            altRuns.push({
+              text: glyph,
+              x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
+              y: 22,
+              font: lyricFont,
+              color: "#3F4740",
+            });
+          }
+          localCell += units;
+        }
+        const pos = slice.startPos >= 0 ? slice.startPos : index * 10000;
+        const altBlock = textBlock(altLineHeight, altRuns, bandGroup);
+        altEntries.push({
+          block: {
+            ...altBlock,
+            lyricRow: {
+              verse: verse + 1,
+              left: margin + verseGutter,
+              top: -32,
+              chords: [],
+              slots: [{ position: pos, x: margin + verseGutter, width: available - verseGutter }],
+            },
+          },
+          drawContent: altBlock.draw,
+        });
+
+        if (hasOverflow) {
+          const overflowOffset = pos + slice.glyphs.reduce((sum, g) => sum + g.length, 0);
+          for (const wrappedRow of wrap(slice.overflow, context, available - verseGutter)) {
+            const extraBlock = textBlock(
+              altLineHeight,
+              [{ text: wrappedRow.text, x: margin + verseGutter, y: 22, font: lyricFont, color: "#3F4740" }],
+              bandGroup,
+            );
+            altEntries.push({
+              block: {
+                ...extraBlock,
+                lyricRow: {
+                  verse: verse + 1,
+                  left: margin + verseGutter,
+                  top: -32,
+                  chords: [],
+                  slots: [{ position: overflowOffset + wrappedRow.start, x: margin + verseGutter, width: available - verseGutter }],
+                },
+              },
+              drawContent: extraBlock.draw,
+            });
+          }
+        }
       }
-      const block = textBlock(29, runs, group);
-      blocks.push({ ...block, lyricRow: { verse: verse + 1, left: margin + verseGutter, top: -32, chords: [],
-        slots: [{ position: 0, x: margin + verseGutter, width: available - verseGutter }] },
-      draw(ctx, top) {
-        ctx.fillStyle = "#C7DFCE";
-        ctx.fillRect(railX, top + 2, 1, 25);
-        block.draw(ctx, top);
-      } });
-      continue;
+      altEntries.forEach(({ block: altBlock, drawContent }, entryIdx) => {
+        const isFinal = entryIdx === altEntries.length - 1;
+        const railHeight = isFinal ? 25 : altLineHeight;
+        if (isFinal) altBlock.height += 14;
+        altBlock.draw = (ctx, y) => {
+          ctx.fillStyle = "#C7DFCE";
+          ctx.fillRect(railX, y, 1.5, railHeight);
+          drawContent(ctx, y);
+        };
+        blocks.push(altBlock);
+      });
     }
-    for (const row of wrap(lyric, context, available)) {
-      const block = textBlock(24, [{ text: row.text, x: margin, y: 24, font: lyricFont, color: "#3F3F46" }], group);
-      blocks.push({ ...block, lyricRow: { verse: verse + 1, top: -32, chords: [],
-        slots: [{ position: row.start, x: margin, width: available }] } });
-    }
-  }
+  });
   // Give the bottom line room for descenders when this stanza ends a page.
-  blocks[blocks.length - 1].height += 5;
+  blocks[blocks.length - 1].height += 6;
   return blocks;
 }
 

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { detectKeyFromPcm } from "@/ear-trainer";
 import { pitchNames } from "@/theory";
 import type { Message } from "@/session";
@@ -428,11 +429,14 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, fretPick
           <Button type="button" size="sm" variant="outline" disabled={!duration} onClick={() => seek(position + 5)}>+5 秒 »</Button>
         </ButtonGroup>
         <output className="real-song-clock">{clock(position)} / {clock(duration)}</output>
-        <label className="real-song-row">音量 <input aria-label="原曲音量" type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => {
-          const next = event.currentTarget.valueAsNumber;
-          setVolume(next);
-          try { localStorage.setItem("stringnote.real-song.volume", String(next)); } catch { /* use current session */ }
-        }} /></label>
+        <div className="real-song-row">
+          <span className="shrink-0 text-xs text-muted-foreground">音量</span>
+          <Slider className="w-24" aria-label="原曲音量" min={0} max={1} step={0.01} value={[volume]} onValueChange={([next]) => {
+            if (typeof next !== "number") return;
+            setVolume(next);
+            try { localStorage.setItem("stringnote.real-song.volume", String(next)); } catch { /* use current session */ }
+          }} />
+        </div>
       </div>
       <svg className="real-song-wave" aria-label="歌曲波形，可点击定位或框选循环" role="img"
         viewBox="0 0 360 96" preserveAspectRatio="none"
@@ -461,8 +465,8 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, fretPick
         <line className="real-song-playhead" x1={percent(position)} x2={percent(position)} y1="0" y2="96" />
       </svg>
       {waveError && <span className="real-song-muted">{waveError}</span>}
-      <input className="real-song-seek" aria-label="歌曲播放进度" type="range" min="0" max={duration || 1} step="0.01" value={position} disabled={!duration}
-        onChange={(event) => seek(event.currentTarget.valueAsNumber)} />
+      <Slider className="real-song-seek" aria-label="歌曲播放进度" min={0} max={duration || 1} step={0.01} value={[position]} disabled={!duration}
+        onValueChange={([next]) => { if (typeof next === "number") seek(next); }} />
       <div className="real-song-transport">
         <div className="real-song-row">
           <span className="real-song-muted">速度 · 保持音高</span>

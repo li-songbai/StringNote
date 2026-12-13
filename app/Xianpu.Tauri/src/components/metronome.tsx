@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Slider } from "@/components/ui/slider";
 import { savePracticeVolume, usePracticeVolumes, type Message } from "@/session";
 
 export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
@@ -74,9 +75,14 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
       <option value={6}>6/8</option>
     </NativeSelect></label>
     </>, meterPortal)}
-    {volumePortal && createPortal(<label>节拍器音量 <Input type="range" min={0} max={100} value={volume} onChange={(event) => {
-      const next = event.currentTarget.valueAsNumber;
-      savePracticeVolume("metronome", next);
-    }} /></label>, volumePortal)}
+    {volumePortal && createPortal(
+      <label className="flex items-center gap-2 text-xs">
+        <span className="shrink-0">节拍器音量</span>
+        <Slider className="w-24" min={0} max={100} value={[volume]}
+          onValueChange={([next]) => savePracticeVolume("metronome", next)} />
+        <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</span>
+      </label>,
+      volumePortal,
+    )}
   </>;
 }

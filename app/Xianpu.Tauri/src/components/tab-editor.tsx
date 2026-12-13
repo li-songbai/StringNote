@@ -841,6 +841,17 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               <DropdownMenu.Item className="library-menu-item" disabled={!canPreview} onSelect={() => void exportFragment(true)}>导出标准 MIDI…</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
+          <Button type="button" variant="outline"
+            disabled={busy || (!measure.Notes.length && !measure.ColumnMetas.length && !(measure.ChordMarks?.length))}
+            title="清空当前小节的所有品位、时值与和弦标记（可撤销）"
+            onClick={() => {
+              void editTab({
+                kind: "pasteBar",
+                section: selectedSection,
+                bar: selectedBar,
+                source: { ...measure, Notes: [], ColumnMetas: [], ChordMarks: [] },
+              });
+            }}>清空当前小节</Button>
         </div>
         <label htmlFor="tab-bar">小节</label>
         <NativeSelect id="tab-bar" value={selectedBar} disabled={busy}
@@ -928,7 +939,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               }
             }}>
           <div ref={staffPreview} tabIndex={0} role="group"
-            className="max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border bg-white focus-visible:outline-2 focus-visible:outline-[#236B46]"
+            className="max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-primary"
             aria-label={`整段六线谱，可点格输入品位；当前第 ${selectedBar + 1} 小节，第 ${selectedColumn + 1} 格，${stringIndex + 1} 弦`}>
             {staffRows.map((row, index) => {
               const box = index === activeStaffRow ? row.boxes.find((item) =>
@@ -953,22 +964,22 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                   }} />
                 {loopBars && row.boxes.filter((part) => part.bar >= loopBars[0] && part.bar <= loopBars[1]).map((part) => (
                   <span key={`${part.bar}-${part.first}`} aria-hidden="true"
-                    className="pointer-events-none absolute border-y border-[#236B46]/35 bg-[#236B46]/10"
+                    className="pointer-events-none absolute border-y border-primary/35 bg-primary/10"
                     style={{
                       left: `${part.left / staffWidth * 100}%`, width: `${part.width / staffWidth * 100}%`,
                       top: `${(part.top - 4) / row.height * 100}%`,
                       height: `${(part.height + 8) / row.height * 100}%`,
                     }}>
                     {part.bar === loopBars[0] && part.first === 0 &&
-                      <span className="absolute -bottom-4 left-1 text-[10px] font-semibold text-[#236B46]">A</span>}
+                      <span className="absolute -bottom-4 left-1 text-[10px] font-semibold text-primary">A</span>}
                     {loopBars[0] !== loopBars[1] && part.bar === loopBars[1] &&
                       part.end === tabColumns(track, track.Bars[part.bar]) &&
-                      <span className="absolute -bottom-4 right-1 text-[10px] font-semibold text-[#236B46]">B</span>}
+                      <span className="absolute -bottom-4 right-1 text-[10px] font-semibold text-primary">B</span>}
                   </span>
                 ))}
                 {box && <span aria-hidden="true" className={previewing
-                  ? "pointer-events-none absolute w-0.5 -translate-x-1/2 bg-[#236B46]"
-                  : "pointer-events-none absolute h-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-[#236B46]"}
+                  ? "pointer-events-none absolute w-0.5 -translate-x-1/2 bg-primary"
+                  : "pointer-events-none absolute h-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-primary"}
                   style={{
                     left: `${(box.left + tabColumnOffset(box, activeStaffColumn + .5)) / staffWidth * 100}%`,
                     width: previewing ? undefined : selectionWidth,
@@ -1158,7 +1169,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               disabled={busy} onClick={() => measure.Notes.length || measure.ColumnMetas.length
                 ? setPendingPattern({ measure, id }) : void applyBarPattern(id)}>{label}</Button>)}
           </div>
-          <p className="mt-2 text-xs text-zinc-500">扫弦模板可沿用前面的和弦标记，也可在本小节第一拍填写和弦后试听。</p>
+          <p className="mt-2 text-xs text-muted-foreground">扫弦模板可沿用前面的和弦标记，也可在本小节第一拍填写和弦后试听。</p>
           {patternToConfirm && <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <span>套用「{barPatterns.find(({ id }) => id === patternToConfirm)?.label}」会替换本小节的音符和节奏标记，可撤销。</span>
             <Button type="button" size="sm" disabled={busy} onClick={() => void applyBarPattern(patternToConfirm)}>替换本小节</Button>
@@ -1185,7 +1196,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                 }
               }}>{confirmTrim ? "确认裁掉超出格数的内容" : "应用格数"}</Button>
             </div>
-            {confirmTrim && <p className="text-sm text-zinc-500" role="status">
+            {confirmTrim && <p className="text-sm text-muted-foreground" role="status">
               {trimmedBars} 个小节超出新格数的音符、和弦和节奏标记会被移除，可撤销。
             </p>}
             <label htmlFor="tab-marker">小节标记</label>

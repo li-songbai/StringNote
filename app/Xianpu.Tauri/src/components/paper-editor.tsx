@@ -539,7 +539,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       <Button size="sm" type="button" variant="ghost" onClick={() => setLyric(undefined)}>取消</Button>
     </form>}
     {picker && score.Lines[picker.line] && createPortal(<form ref={pickerForm} data-paper-control aria-label="谱面和弦"
-      className="fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border bg-white p-3 shadow-lg"
+      className="fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg"
       style={{ left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
       onSubmit={(event) => {
         event.preventDefault();
@@ -569,7 +569,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="选择和弦把位">
           {shapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
             autoFocus={shape.id === selected.id} aria-pressed={shape.id === selected.id}
-            className="grid min-w-0 justify-items-center rounded-md border py-1 text-xs hover:bg-muted aria-pressed:border-[#236B46] aria-pressed:bg-[#EEF6F1] [&_svg]:max-w-full"
+            className="grid min-w-0 justify-items-center rounded-md border border-border py-1 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
             onClick={() => setShapeId(shape.id)}>
             <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(shapes, existing.ShapeId)?.id ? " · 当前" : ""}</span>
             <ChordDiagram name={existing.Name} shape={shape} />
@@ -582,7 +582,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
             onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
         </div>
-      </> : <p className="text-sm text-zinc-500">暂无可用指法</p> :
+      </> : <p className="text-sm text-muted-foreground">暂无可用指法</p> :
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={before}
           onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
       <div className="flex flex-wrap gap-2">
@@ -638,20 +638,20 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="候选把位">
           {dialogShapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
             autoFocus={shape.id === dialogShape.id} aria-pressed={shape.id === dialogShape.id}
-            className="grid min-w-0 justify-items-center rounded-md border p-2 text-sm hover:bg-muted aria-pressed:border-[#236B46] aria-pressed:bg-[#EEF6F1] [&_svg]:max-w-full"
+            className="grid min-w-0 justify-items-center rounded-md border border-border p-2 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
             onClick={() => {
               setVoicingDialog({ ...voicingDialog, selectedId: shape.id });
               audition(dialogChord, shape);
             }} onDoubleClick={() => void saveDialogVoicing(shape)}>
             <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(dialogShapes, dialogChord.ShapeId)?.id ? " · 当前" : ""}</span>
             <ChordDiagram name={dialogChord.Name} shape={shape} />
-            {neighborPositions.length > 0 && <span className="text-xs text-zinc-600">
+            {neighborPositions.length > 0 && <span className="text-xs text-muted-foreground">
               {neighborPositions.map(({ label, fret }) => `${label}移 ${Math.abs(handPosition(shape) - fret)} 品`).join(" · ")}
             </span>}
-            {nearest !== undefined && shiftedFrets(shape) === nearest && <span className="text-xs text-[#236B46]">衔接推荐</span>}
+            {nearest !== undefined && shiftedFrets(shape) === nearest && <span className="text-xs text-primary">衔接推荐</span>}
             {shape.frets.filter((fret) => (fret ?? 0) > 0).length <= 4 &&
               new Set(shape.fingers.filter(Boolean)).size === shape.fingers.filter(Boolean).length &&
-              <span className="text-xs text-[#236B46]">可不横按</span>}
+              <span className="text-xs text-primary">可不横按</span>}
           </button>)}
         </div>
         <label className="flex items-center gap-2 text-sm">

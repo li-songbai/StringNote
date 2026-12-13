@@ -368,6 +368,92 @@ pub(super) fn render_tab_preview(
     })
 }
 
+/// Renders a batch of individual guitar note samples (mono i16 PCM) using the selected SoundFont
+/// and cabinet/overdrive tone shaper. Binary layout:
+/// `[u32 sample_rate][u32 count]([u8 midi][u32 sample_len][i16 samples...])` (little-endian).
+pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<u8>, String> {
+    if midis.is_empty() || midis.len() > 64 {
+        return Err("采样音符数量需在 1–64 之间。".into());
+    }
+    let (bank, program, custom) = tone.bank()?;
+    let preset = bank
+        .get_presets()
+        .iter()
+        .filter(|preset| (0..128).contains(&preset.get_bank_number()))
+        .min_by_key(|preset| (preset.get_patch_number() != program, preset.get_bank_number()))
+        .ok_or("吉他 SoundFont 没有可用的预设。")?;
+    let frames = (SAMPLE_RATE as usize * 115) / 100; // 1.15s per note for drills, grooves & ear chords
+    let gate = (SAMPLE_RATE as usize * 95) / 100;
+    let studio = crate::tone_shape::studio_tone();
+    let mut unique = Vec::with_capacity(midis.len());
+    for &raw in midis {
+        let clamped = raw.clamp(24, 108);
+        if !unique.contains(&clamped) {
+            unique.push(clamped);
+        }
+    }
+    let mut out = Vec::with_capacity(8 + unique.len() * (5 + frames * 2));
+    out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    out.extend_from_slice(&(unique.len() as u32).to_le_bytes());
+    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    let mut left = [0.0_f32; 1024];
+    let mut right = [0.0_f32; 1024];
+    let mut stereo = Vec::with_capacity(frames * 2);
+
+    for midi in unique {
+        let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
+        synth.process_midi_message(0, 0xB0, 0, preset.get_bank_number());
+        synth.process_midi_message(0, 0xC0, preset.get_patch_number(), 0);
+        synth.note_on(0, i32::from(midi), 112);
+
+        stereo.clear();
+        let mut done = 0;
+        let mut released = false;
+        while done < frames {
+            if !released && done >= gate {
+                synth.note_off(0, i32::from(midi));
+                released = true;
+            }
+            let next_stop = if released { frames } else { gate };
+            let chunk = (next_stop - done).min(left.len());
+            synth.render(&mut left[..chunk], &mut right[..chunk]);
+            for i in 0..chunk {
+                stereo.push(left[i]);
+                stereo.push(right[i]);
+            }
+            done += chunk;
+        }
+
+        crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
+
+        let mut peak = 0.001_f32;
+        let mut mono = Vec::with_capacity(frames);
+        for pair in stereo.chunks_exact(2) {
+            let s = (pair[0] + pair[1]) * 0.5;
+            peak = peak.max(s.abs());
+            mono.push(s);
+        }
+        let scale = (0.90 / peak).min(3.5);
+        let fade = (SAMPLE_RATE as usize / 40).min(mono.len());
+        let tail_start = mono.len().saturating_sub(fade);
+
+        out.push(midi);
+        out.extend_from_slice(&(mono.len() as u32).to_le_bytes());
+        for (idx, sample) in mono.into_iter().enumerate() {
+            let env = if idx >= tail_start && fade > 0 {
+                (frames.saturating_sub(idx) as f32) / (fade as f32)
+            } else {
+                1.0
+            };
+            let clamped = (sample * scale * env).clamp(-1.0, 1.0);
+            let pcm16 = (clamped * 32767.0).round() as i16;
+            out.extend_from_slice(&pcm16.to_le_bytes());
+        }
+    }
+
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

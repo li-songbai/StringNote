@@ -1,0 +1,552 @@
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Archive, Copy, ExternalLink, FolderOpen, Guitar, HardDrive, History, Music2,
+  Play, RefreshCw, RotateCcw, Sparkles, Trash2, Upload, Volume2, VolumeX,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { StudioSelect } from "@/components/studio-select";
+import { clearGuitarSampleCache } from "@/guitar-sample-bank";
+import { guitarTones, practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
+import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
+import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
+
+type SettingsSection = "audio" | "storage" | "backup" | "about";
+
+type StorageStats = {
+  dbBytes: number;
+  assetFiles: number;
+  assetBytes: number;
+  songCount: number;
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export interface SettingsPanelProps {
+  busy: boolean;
+  current: OpenScore | null;
+  libraryLocation?: LibraryLocation;
+  snapshots: LibrarySnapshot[];
+  selectedSnapshot: string;
+  setSelectedSnapshot: (id: string) => void;
+  jumpToSnapshots?: boolean;
+  onJumpedToSnapshots?: () => void;
+  jumpToUpdate?: boolean;
+  onJumpedToUpdate?: () => void;
+  latestRelease?: ReleaseUpdateInfo | null;
+  onReleaseInfo?: (info: ReleaseUpdateInfo) => void;
+  autoTabClick: boolean;
+  setAutoTabClick: (enabled: boolean) => void;
+  studioTone?: boolean;
+  setStudioTone: (enabled: boolean) => void;
+  toneSources: ToneSource[];
+  desktopTray?: DesktopTrayState;
+  setDesktopTray: (next: DesktopTrayState) => void;
+  perform: <T>(task: () => Promise<T>) => Promise<T | undefined>;
+  message: Message;
+  scheduleLibraryDirectory: (action: "choose" | "default" | "cancel") => void;
+  cleanupUnusedAudio: () => void;
+  exportLibraryBackup: () => void;
+  triggerRestoreZip: () => void;
+  createManualSnapshot: () => void;
+  restoreSelectedSnapshot: () => void;
+  importLegacyBacking: (songId?: string) => void;
+  changeSoundFont: (tone: GuitarTone, reset?: boolean) => void;
+}
+
+export function SettingsPanel({
+  busy,
+  current,
+  libraryLocation,
+  snapshots,
+  selectedSnapshot,
+  setSelectedSnapshot,
+  jumpToSnapshots,
+  onJumpedToSnapshots,
+  jumpToUpdate,
+  onJumpedToUpdate,
+  latestRelease,
+  onReleaseInfo,
+  autoTabClick,
+  setAutoTabClick,
+  studioTone,
+  setStudioTone,
+  toneSources,
+  desktopTray,
+  setDesktopTray,
+  perform,
+  message,
+  scheduleLibraryDirectory,
+  cleanupUnusedAudio,
+  exportLibraryBackup,
+  triggerRestoreZip,
+  createManualSnapshot,
+  restoreSelectedSnapshot,
+  importLegacyBacking,
+  changeSoundFont,
+}: SettingsPanelProps) {
+  const [section, setSection] = useState<SettingsSection>(() =>
+    jumpToUpdate ? "about" : jumpToSnapshots ? "backup" : "audio",
+  );
+  const prevVolumes = useRef<Record<"audition" | "backing" | "metronome", number>>({ ...practiceVolumeDefaults });
+  const auditionVolume = usePracticeVolumes((value) => value.audition);
+  const backingVolume = usePracticeVolumes((value) => value.backing);
+  const metronomeVolume = usePracticeVolumes((value) => value.metronome);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(latestRelease ?? null);
+  const [updateError, setUpdateError] = useState("");
+
+  useEffect(() => {
+    if (latestRelease) setUpdateInfo(latestRelease);
+  }, [latestRelease]);
+
+  const refreshStorageStats = useCallback(() => {
+    void invoke<StorageStats>("library_storage_stats").then(setStorageStats).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refreshStorageStats();
+    void getVersion().then(setAppVersion).catch(() => undefined);
+  }, [refreshStorageStats]);
+
+  const runUpdateCheck = useCallback(async () => {
+    setCheckingUpdate(true);
+    setUpdateError("");
+    try {
+      const ver = await getVersion().catch(() => appVersion);
+      setAppVersion(ver);
+      const info = await checkGithubReleaseUpdate(ver);
+      setUpdateInfo(info);
+      onReleaseInfo?.(info);
+      message(info.hasUpdate ? `发现新版本 v${info.latestVersion}。` : `当前已是最新版本 (v${info.currentVersion})。`);
+    } catch (error) {
+      const text = `检查更新失败：${String(error)}`;
+      setUpdateError(text);
+      message(text, true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [appVersion, message, onReleaseInfo]);
+
+  useEffect(() => {
+    if (!jumpToUpdate) return;
+    setSection("about");
+    onJumpedToUpdate?.();
+    void runUpdateCheck();
+  }, [jumpToUpdate, onJumpedToUpdate, runUpdateCheck]);
+
+  useEffect(() => {
+    if (!jumpToSnapshots) return;
+    setSection("backup");
+    onJumpedToSnapshots?.();
+  }, [jumpToSnapshots, onJumpedToSnapshots]);
+
+  const openReleasePage = useCallback((url: string) => {
+    void invoke("open_external_url", { url }).catch(() => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+  }, []);
+
+  const navItems: { id: SettingsSection; label: string; icon: typeof Volume2; badge?: string; dot?: boolean }[] = [
+    { id: "audio", label: "声音与音色", icon: Volume2 },
+    { id: "storage", label: "曲库与存储", icon: HardDrive },
+    { id: "backup", label: "备份与迁移", icon: Archive, badge: snapshots.length ? String(snapshots.length) : undefined },
+    { id: "about", label: "关于与更新", icon: Sparkles, dot: Boolean(updateInfo?.hasUpdate) },
+  ];
+
+  return (
+    <div className="settings-shell">
+      <nav className="settings-sidebar" role="tablist" aria-label="设置分区">
+        {navItems.map(({ id, label, icon: Icon, badge, dot }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={section === id}
+            className="settings-nav-item"
+            onClick={() => setSection(id)}
+          >
+            <Icon aria-hidden="true" />
+            <span className="flex-1 truncate">{label}</span>
+            {badge && (
+              <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-muted-foreground">
+                {badge}
+              </span>
+            )}
+            {dot && <span className="size-2 rounded-full bg-primary" aria-label="有新版本" />}
+          </button>
+        ))}
+        <div className="mt-auto hidden px-3 pt-4 text-[11px] text-muted-foreground/80 sm:block">
+          <div className="font-semibold text-foreground/80">弦笺 StringNote</div>
+          <div className="mt-0.5 font-mono">v{appVersion}</div>
+        </div>
+      </nav>
+
+      <div className="settings-pane" role="tabpanel">
+        {section === "audio" && (
+          <>
+            <section className="settings-card">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3>独立混音台</h3>
+                  <p className="mt-0.5">分别平衡吉他试听、伴奏音轨与节拍器电平，即时生效。</p>
+                </div>
+                <Button type="button" size="xs" variant="ghost" className="text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    savePracticeVolume("audition", practiceVolumeDefaults.audition);
+                    savePracticeVolume("backing", practiceVolumeDefaults.backing);
+                    savePracticeVolume("metronome", practiceVolumeDefaults.metronome);
+                    message("已恢复默认音量配比。");
+                  }}>
+                  <RotateCcw className="size-3.5" />重置默认
+                </Button>
+              </div>
+              <div className="grid gap-3 pt-1" aria-label="独立音量">
+                {([
+                  ["audition", "吉他试听", auditionVolume],
+                  ["backing", "伴奏音频", backingVolume],
+                  ["metronome", "节拍器", metronomeVolume],
+                ] as const).map(([channel, label, volume]) => (
+                  <div key={channel} className="grid grid-cols-[28px_68px_minmax(0,1fr)_44px] items-center gap-2.5 text-[13px]">
+                    <Button type="button" size="xs" variant="ghost" className="h-7 w-7 rounded-lg p-0"
+                      aria-label={volume === 0 ? `取消${label}静音` : `静音${label}`}
+                      onClick={() => {
+                        if (volume > 0) {
+                          prevVolumes.current[channel] = volume;
+                          savePracticeVolume(channel, 0);
+                        } else {
+                          savePracticeVolume(channel, prevVolumes.current[channel] || practiceVolumeDefaults[channel]);
+                        }
+                      }}>
+                      {volume === 0 ? <VolumeX className="size-4 text-muted-foreground" /> : <Volume2 className="size-4 text-primary" />}
+                    </Button>
+                    <span className="font-medium text-foreground">{label}</span>
+                    <Slider aria-label={label} min={0} max={100} value={[volume]} aria-valuetext={`${volume}%`}
+                      onValueChange={([next]) => {
+                        if (typeof next === "number") {
+                          if (next > 0) prevVolumes.current[channel] = next;
+                          savePracticeVolume(channel, next);
+                        }
+                      }} />
+                    <span className="text-right font-mono text-xs font-semibold tabular-nums text-muted-foreground" aria-hidden="true">{volume}%</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="settings-card">
+              <div>
+                <h3>播放与窗口偏好</h3>
+                <p className="mt-0.5">控制试听联动、箱体声学润色与桌面托盘行为。</p>
+              </div>
+              <div className="divide-y divide-border/70 rounded-xl border border-border/80 bg-secondary/45 px-3.5">
+                <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="text-[13px] font-medium text-foreground">试听六线谱或播放伴奏时自动跟拍</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">同步混入节拍器木鱼提示，方便对准节奏练习。</div>
+                  </div>
+                  <Switch checked={autoTabClick} onCheckedChange={(checked) => {
+                    setAutoTabClick(checked);
+                    localStorage.setItem("stringnote.autoTabClick", checked ? "on" : "off");
+                  }} />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="text-[13px] font-medium text-foreground">音箱与箱体润色</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">为木吉他箱体共鸣与电吉他清音/过载启用 DSP 塑形。</div>
+                  </div>
+                  <Switch checked={studioTone ?? false} disabled={busy || studioTone === undefined}
+                    onCheckedChange={(enabled) => {
+                      void perform(async () => {
+                        setStudioTone(await invoke<boolean>("set_studio_tone", { enabled }));
+                        clearGuitarSampleCache();
+                        message("音箱与箱体润色设置已保存，下次试听生效。");
+                      });
+                    }} />
+                </label>
+                {desktopTray?.available && (
+                  <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                    <div>
+                      <div className="text-[13px] font-medium text-foreground">关闭窗口时隐藏到系统托盘</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">点击右上角关闭按钮后驻留托盘，可随时一键唤回。</div>
+                    </div>
+                    <Switch checked={desktopTray.closeToTray} disabled={busy} onCheckedChange={(enabled) => {
+                      void perform(async () => {
+                        setDesktopTray(await invoke<DesktopTrayState>("set_close_to_tray", { enabled }));
+                        message(enabled ? "关闭窗口时会隐藏到托盘，可从托盘退出。" : "关闭窗口时将退出弦笺。");
+                      });
+                    }} />
+                  </label>
+                )}
+              </div>
+            </section>
+
+            <section className="settings-card">
+              <div>
+                <h3>四路吉他 SoundFont 音色槽位</h3>
+                <p className="mt-0.5">全应用写谱、指板、练功房、律动与练耳统一共用以下四套音色，可自由替换自定义 `.sf2`。</p>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {guitarTones.map(({ value, label }, index) => {
+                  const state = toneSources[index];
+                  return (
+                    <div key={value} className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/80 bg-secondary/45 p-3">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+                            <Guitar className="size-3.5 text-primary" aria-hidden="true" />
+                            {label}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                            state?.source ? "bg-accent text-accent-foreground" : "bg-card text-muted-foreground"
+                          }`}>
+                            {state?.source ? "自定义" : "内置"}
+                          </span>
+                        </div>
+                        <div className="mt-1 truncate text-xs text-muted-foreground" title={state?.source ?? "内置音色"}>
+                          {state?.source ?? "内置原声采样"}
+                        </div>
+                        {state?.problem && (
+                          <div className="mt-1 text-[11.5px] text-destructive">上次载入失败，已回退内置：{state.problem}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
+                          onClick={() => void perform(async () => {
+                            await invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value });
+                          })}>
+                          <Play className="size-3" />试听
+                        </Button>
+                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
+                          onClick={() => changeSoundFont(value)}>替换 .sf2</Button>
+                        {(state?.source || state?.problem) && (
+                          <Button type="button" size="xs" variant="ghost" className="ml-auto h-7 px-2 text-xs text-muted-foreground" disabled={busy}
+                            onClick={() => changeSoundFont(value, true)}>恢复</Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        )}
+
+        {section === "storage" && (
+          <>
+            <section className="settings-card">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3>存储概览</h3>
+                  <p className="mt-0.5">本地 SQLite 曲库与托管伴奏音频体积统计。</p>
+                </div>
+                <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={refreshStorageStats}>
+                  <RefreshCw className="size-3.5" />刷新统计
+                </Button>
+              </div>
+              {storageStats ? (
+                <div className="grid grid-cols-3 gap-2.5" aria-label="存储统计">
+                  <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Music2 className="size-3.5 text-primary" />曲库歌曲
+                    </div>
+                    <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{storageStats.songCount} 首</div>
+                  </div>
+                  <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <HardDrive className="size-3.5 text-primary" />数据库体积
+                    </div>
+                    <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{formatBytes(storageStats.dbBytes)}</div>
+                  </div>
+                  <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Volume2 className="size-3.5 text-primary" />托管音频 ({storageStats.assetFiles})
+                    </div>
+                    <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{formatBytes(storageStats.assetBytes)}</div>
+                  </div>
+                </div>
+              ) : (
+                <p>正在统计本地曲库存储…</p>
+              )}
+            </section>
+
+            <section className="settings-card">
+              <div>
+                <h3>曲库存放位置</h3>
+                <p className="mt-0.5">更改目录后会安全复制并在下次启动时完成校验切换，不会破坏原目录数据。</p>
+              </div>
+              {libraryLocation?.nativeDirectoryControls && (
+                <div className="space-y-2.5">
+                  <div className="rounded-xl border border-border/80 bg-secondary/55 px-3 py-2.5 font-mono text-xs break-all text-foreground">
+                    {libraryLocation.current}
+                  </div>
+                  {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
+                  {libraryLocation.pendingParent && (
+                    <p className="break-all text-xs text-primary">下次启动时迁移至：{libraryLocation.pendingParent} 下的新文件夹</p>
+                  )}
+                  {libraryLocation.lockedByEnv && <p className="text-xs">当前使用隔离曲库目录（环境变量指定），不能从这里切换。</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={busy}
+                      onClick={() => void perform(() => invoke("open_library_directory"))}>
+                      <FolderOpen className="size-3.5" />打开目录
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}
+                      onClick={() => scheduleLibraryDirectory("choose")}>更改目录…</Button>
+                    <Button type="button" size="sm" variant="outline"
+                      disabled={busy || libraryLocation.lockedByEnv || libraryLocation.current === libraryLocation.defaultPath}
+                      onClick={() => scheduleLibraryDirectory("default")}>迁回默认位置</Button>
+                    {libraryLocation.pendingParent && (
+                      <Button type="button" size="sm" variant="ghost" disabled={busy}
+                        onClick={() => scheduleLibraryDirectory("cancel")}>取消待迁移</Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="settings-card">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3>冗余音频清理</h3>
+                  <p className="mt-0.5">仅扫描曲库托管目录中未被任何曲谱、真歌库或快照引用的孤立音频，不影响外部文件。</p>
+                </div>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={cleanupUnusedAudio}>
+                  <Trash2 className="size-3.5" />检查冗余音频…
+                </Button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {section === "backup" && (
+          <>
+            <section className="settings-card">
+              <div>
+                <h3>整库备份与恢复（ZIP）</h3>
+                <p className="mt-0.5">适合换机或长期留存，完整打包曲谱、伴奏、编辑历史、收集本、练功记录与真歌库。</p>
+              </div>
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+                恢复整库会替换当前曲谱与伴奏，正式导入前会弹出二次确认，且会自动保留一份恢复前快照。
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" disabled={busy} onClick={exportLibraryBackup}>
+                  <Archive className="size-3.5" />导出整库备份
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={triggerRestoreZip}>
+                  <Upload className="size-3.5" />从 ZIP 恢复…
+                </Button>
+              </div>
+            </section>
+
+            <section className="settings-card">
+              <div>
+                <h3>本机历史快照</h3>
+                <p className="mt-0.5">用于快速回到这台电脑之前的曲库状态（自动保留最近 5 份，不复制原音频文件）。</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StudioSelect label="历史快照" className="min-w-[230px] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}
+                  options={snapshots.length ? snapshots.map((item) => [item.id,
+                    `${new Date(item.createdAt).toLocaleString()} · ${item.kind === "auto" ? "自动" : item.kind === "manual" ? "手动" : "恢复前"}`])
+                    : [["none", "暂无快照"]]} onChange={setSelectedSnapshot} />
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={createManualSnapshot}>
+                  <History className="size-3.5" />立即创建
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy || !selectedSnapshot}
+                  onClick={restoreSelectedSnapshot}>恢复选中快照</Button>
+              </div>
+            </section>
+
+            <section className="settings-card">
+              <div>
+                <h3>旧版 .NET 弦笺数据补迁</h3>
+                <p className="mt-0.5">需选择旧版数据库备份与原曲库目录；补迁不会重复导入已有曲谱，也不会覆盖现有伴奏。</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={busy}
+                  onClick={() => importLegacyBacking()}>补迁旧版伴奏和真歌…</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy || !current || !!current.backing}
+                  onClick={() => { if (current) importLegacyBacking(current.id); }}>只补当前曲谱伴奏…</Button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {section === "about" && (
+          <>
+            <section className="settings-card">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="grid size-11 shrink-0 place-items-center rounded-2xl border border-[var(--tint-border)] bg-accent text-primary">
+                    <Guitar className="size-6" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base">弦笺 · StringNote</h3>
+                      <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 font-mono text-xs font-semibold text-accent-foreground">
+                        v{appVersion}
+                      </span>
+                    </div>
+                    <p className="mt-0.5">面向吉他弹唱与指弹的原生桌面制谱与练琴工作室（Rust + Tauri v2）</p>
+                  </div>
+                </div>
+                <Button type="button" size="sm" variant="outline" disabled={checkingUpdate} onClick={() => void runUpdateCheck()}>
+                  <Sparkles className="size-3.5 text-primary" />
+                  {checkingUpdate ? "正在检查…" : "检查新版本"}
+                </Button>
+              </div>
+            </section>
+
+            {updateError && (
+              <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive">
+                {updateError}
+              </div>
+            )}
+
+            {updateInfo && (
+              <section className={`settings-card ${updateInfo.hasUpdate ? "border-[var(--tint-border)] bg-accent/45" : ""}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3>
+                      {updateInfo.hasUpdate
+                        ? `发现新版本：${updateInfo.releaseName} (v${updateInfo.latestVersion})`
+                        : `当前已是最新版本 (v${updateInfo.currentVersion})`}
+                    </h3>
+                    {updateInfo.publishedAt && (
+                      <p className="mt-0.5">发布日期：{new Date(updateInfo.publishedAt).toLocaleDateString()}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" size="sm" onClick={() => openReleasePage(updateInfo.htmlUrl)}>
+                      <ExternalLink className="size-3.5" />
+                      {updateInfo.hasUpdate ? "前往 GitHub 下载" : "查看发布历史"}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => {
+                      void navigator.clipboard.writeText(updateInfo.htmlUrl).then(() => message("已复制发布页链接。"));
+                    }}>
+                      <Copy className="size-3.5" />复制链接
+                    </Button>
+                  </div>
+                </div>
+                {updateInfo.releaseNotes && (
+                  <div className="max-h-56 overflow-y-auto whitespace-pre-line rounded-xl border border-border/80 bg-card px-4 py-3 text-xs leading-relaxed text-foreground/85">
+                    {updateInfo.releaseNotes}
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

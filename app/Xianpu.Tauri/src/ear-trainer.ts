@@ -1,7 +1,17 @@
 import { pitchClass, pitchNames } from "./theory";
+import { chordDegreeName, parseKeyName } from "./harmony";
+import { noteLabel, parseChordPitches, preferFlatsForTonic } from "./theory-coaches";
+import type { Score } from "./score";
 
-export type EarStage = "key_find" | "degree" | "interval" | "chord_color" | "progression";
+export type EarStage = "key_find" | "degree" | "interval" | "chord_color" | "non_diatonic" | "progression";
 export type EarDifficulty = "beginner" | "intermediate" | "advanced";
+export type BassFilterMode = "full" | "bass_boost" | "bass_only";
+
+export type EarProgressionBar = {
+  roman: string;
+  chord: string;
+  midis: number[];
+};
 
 export type EarQuestion = {
   stage: EarStage;
@@ -16,7 +26,191 @@ export type EarQuestion = {
   resolution?: number[];
   /** Anchor tonic MIDI for reference playback. */
   tonicMidi: number;
+  /** Target pitch class (0-11) for degree stage fretboard click answering. */
+  targetPitchClass?: number;
+  /** Optional A/B diatonic vs non-diatonic comparison (for non_diatonic stage). */
+  abCompare?: { diatonic: number[][]; colored: number[][]; diatonicLabel: string; coloredLabel: string };
+  /** 4-bar chord breakdown for slot-by-slot transcription and export to groove. */
+  progressionBars?: EarProgressionBar[];
+  /** Optional real song title when extracted from user library. */
+  sourceTitle?: string;
 };
+
+export type LibraryBlindClip = {
+  title: string;
+  artist: string;
+  root: number;
+  minor: boolean;
+  bars: EarProgressionBar[];
+};
+
+export type EarStageStats = { right: number; total: number };
+export type EarStatsState = {
+  right: number;
+  total: number;
+  streak: number;
+  bestStreak: number;
+  byStage: Partial<Record<EarStage, EarStageStats>>;
+};
+
+const EAR_STATS_KEY = "stringnote.earStats.v1";
+
+export function loadEarStats(): EarStatsState {
+  try {
+    const raw = localStorage.getItem(EAR_STATS_KEY);
+    if (!raw) return { right: 0, total: 0, streak: 0, bestStreak: 0, byStage: {} };
+    const parsed = JSON.parse(raw) as Partial<EarStatsState>;
+    return {
+      right: Number(parsed.right) || 0,
+      total: Number(parsed.total) || 0,
+      streak: Number(parsed.streak) || 0,
+      bestStreak: Number(parsed.bestStreak) || 0,
+      byStage: parsed.byStage && typeof parsed.byStage === "object" ? parsed.byStage : {},
+    };
+  } catch {
+    return { right: 0, total: 0, streak: 0, bestStreak: 0, byStage: {} };
+  }
+}
+
+export function saveEarStats(state: EarStatsState): void {
+  try { localStorage.setItem(EAR_STATS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+}
+
+export function recordEarAnswer(prev: EarStatsState, stage: EarStage, correct: boolean): EarStatsState {
+  const streak = correct ? prev.streak + 1 : 0;
+  const stagePrev = prev.byStage[stage] ?? { right: 0, total: 0 };
+  return {
+    right: prev.right + (correct ? 1 : 0),
+    total: prev.total + 1,
+    streak,
+    bestStreak: Math.max(prev.bestStreak, streak),
+    byStage: {
+      ...prev.byStage,
+      [stage]: { right: stagePrev.right + (correct ? 1 : 0), total: stagePrev.total + 1 },
+    },
+  };
+}
+
+const nonDiatonicBank: {
+  id: string;
+  label: string;
+  tier: EarDifficulty;
+  diatonicLabel: string;
+  coloredLabel: string;
+  diatonic: [number, number[]][];
+  colored: [number, number[]][];
+}[] = [
+  {
+    id: "iv_borrow", label: "iv 同主音小四级（催泪借用）", tier: "beginner",
+    diatonicLabel: "I - IV - IV - I", coloredLabel: "I - IV - iv - I",
+    diatonic: [[0, [0, 4, 7]], [5, [0, 4, 7]], [5, [0, 4, 7]], [0, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [5, [0, 4, 7]], [5, [0, 3, 7]], [0, [0, 4, 7]]],
+  },
+  {
+    id: "v7_vi", label: "V7/vi 副属和弦（推向六级）", tier: "beginner",
+    diatonicLabel: "I - iii - vi - IV", coloredLabel: "I - V7/vi - vi - IV",
+    diatonic: [[0, [0, 4, 7]], [4, [0, 3, 7]], [9, [0, 3, 7]], [5, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [4, [0, 4, 7, 10]], [9, [0, 3, 7]], [5, [0, 4, 7]]],
+  },
+  {
+    id: "bvii_borrow", label: "♭VII 调式借用（摇滚/后门色彩）", tier: "beginner",
+    diatonicLabel: "I - V - IV - I", coloredLabel: "I - ♭VII - IV - I",
+    diatonic: [[0, [0, 4, 7]], [7, [0, 4, 7]], [5, [0, 4, 7]], [0, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [10, [0, 4, 7]], [5, [0, 4, 7]], [0, [0, 4, 7]]],
+  },
+  {
+    id: "v7_v", label: "V7/V 重属和弦（明亮推向属和弦）", tier: "intermediate",
+    diatonicLabel: "I - ii - V - I", coloredLabel: "I - V7/V - V - I",
+    diatonic: [[0, [0, 4, 7]], [2, [0, 3, 7]], [7, [0, 4, 7]], [0, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [2, [0, 4, 7, 10]], [7, [0, 4, 7]], [0, [0, 4, 7]]],
+  },
+  {
+    id: "v7_iv", label: "V7/IV 主属七（强推向下属 IV）", tier: "intermediate",
+    diatonicLabel: "I - I - IV - V", coloredLabel: "I - V7/IV - IV - V",
+    diatonic: [[0, [0, 4, 7]], [0, [0, 4, 7]], [5, [0, 4, 7]], [7, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [0, [0, 4, 7, 10]], [5, [0, 4, 7]], [7, [0, 4, 7]]],
+  },
+  {
+    id: "bvi_borrow", label: "♭VI 平行小调借用（史诗抬升）", tier: "advanced",
+    diatonicLabel: "I - vi - V - I", coloredLabel: "I - ♭VI - ♭VII - I",
+    diatonic: [[0, [0, 4, 7]], [9, [0, 3, 7]], [7, [0, 4, 7]], [0, [0, 4, 7]]],
+    colored: [[0, [0, 4, 7]], [8, [0, 4, 7]], [10, [0, 4, 7]], [0, [0, 4, 7]]],
+  },
+];
+
+export function extractLibraryBlindClips(scores: Score[]): LibraryBlindClip[] {
+  const clips: LibraryBlindClip[] = [];
+  for (const song of scores) {
+    if (!song?.Lines?.length) continue;
+    const keyText = song.SelectedKey?.trim() || song.OriginalKey?.trim() || "";
+    if (!keyText) continue;
+    const { root, minor } = parseKeyName(keyText);
+    const dedup: string[] = [];
+    for (const line of song.Lines) {
+      if (line.IsReferenceLine || !line.Chords?.length) continue;
+      const sorted = [...line.Chords].sort((a, b) => a.Position - b.Position);
+      for (const cp of sorted) {
+        const name = (cp.Name ?? "").trim();
+        if (!name) continue;
+        if (!dedup.length || dedup[dedup.length - 1].toLowerCase() !== name.toLowerCase()) {
+          dedup.push(name);
+        }
+      }
+    }
+    if (dedup.length < 4) continue;
+    let bestWindow: string[] | null = null;
+    let bestScore = -1;
+    const maxStart = Math.min(dedup.length - 4, 24);
+    for (let start = 0; start <= maxStart; start++) {
+      const win = dedup.slice(start, start + 4);
+      const distinct = new Set(win.map((c) => c.toLowerCase())).size;
+      if (distinct < 3) continue;
+      if (win.some((c) => !parseChordPitches(c))) continue;
+      const scoreVal = distinct * 10 + (start > 0 ? 2 : 0);
+      if (scoreVal > bestScore) {
+        bestScore = scoreVal;
+        bestWindow = win;
+      }
+    }
+    if (!bestWindow) continue;
+    const tonicMidi = 48 + pitchClass(root);
+    const bars: EarProgressionBar[] = bestWindow.map((sym) => {
+      const parsed = parseChordPitches(sym)!;
+      const rootSemi = pitchClass(parsed.rootPitch - root);
+      const ivs = parsed.allPitches.map((pc) => pitchClass(pc - parsed.rootPitch)).sort((a, b) => a - b);
+      return {
+        roman: chordDegreeName(sym, keyText),
+        chord: sym,
+        midis: ivs.map((iv) => tonicMidi + rootSemi + iv),
+      };
+    });
+    clips.push({
+      title: song.Title?.trim() || "未命名歌曲",
+      artist: song.Artist?.trim() || "",
+      root,
+      minor,
+      bars,
+    });
+  }
+  return clips;
+}
+
+export function buildLibraryClipQuestion(clip: LibraryBlindClip): EarQuestion {
+  const tonicMidi = 48 + pitchClass(clip.root);
+  const label = clip.bars.map((b) => b.roman).join(" - ");
+  return {
+    stage: "progression",
+    prompt: `曲库真歌盲扒：《${clip.title}》${clip.artist ? ` (${clip.artist})` : ""} · ${pitchNames[clip.root]} ${clip.minor ? "小调" : "大调"}`,
+    hint: "使用下方 4 小节逐格盲扒器还原真实和弦级数，答完可一键导入进行工坊！",
+    answerId: label,
+    answerLabel: `${label}（${clip.bars.map((b) => b.chord).join(" → ")}）`,
+    options: [],
+    sequence: clip.bars.map((b) => b.midis),
+    tonicMidi,
+    progressionBars: clip.bars,
+    sourceTitle: clip.title,
+  };
+}
 
 const chordIntervals: Record<string, { label: string; intervals: number[] }> = {
   maj: { label: "大三和弦 (Maj)", intervals: [0, 4, 7] },
@@ -125,7 +319,7 @@ export function buildEarQuestion(
     const anchor = chordMidi(tonicMidi, 0, minor ? [0, 3, 7] : [0, 4, 7]);
     return {
       stage,
-      prompt: `先听 ${pitchNames[root]} ${minor ? "小调" : "大调"}主和弦锚定，判断随后单音的音级：`,
+      prompt: `先听 ${pitchNames[root]} ${minor ? "小调" : "大调"}主和弦锚定，判断随后单音的音级（也可直接点击上方指板找音作答）：`,
       hint: "提示：答完后可点击「听倾向解决」，感受该音如何回落到主音 1。",
       answerId: labels[chosenIdx],
       answerLabel: `${labels[chosenIdx]} 级 (${pitchNames[pitchClass(targetMidi)]})`,
@@ -133,6 +327,7 @@ export function buildEarQuestion(
       sequence: [anchor, [targetMidi]],
       resolution: degreeResolutionMidis(targetMidi, root, minor),
       tonicMidi,
+      targetPitchClass: pitchClass(targetMidi),
     };
   }
 
@@ -171,19 +366,52 @@ export function buildEarQuestion(
     };
   }
 
+  if (stage === "non_diatonic") {
+    const pool = nonDiatonicBank.filter((item) => tierAllowed(item.tier, difficulty));
+    const target = pick(pool, rng);
+    const diatonicSeq = target.diatonic.map(([semi, ivs]) => chordMidi(tonicMidi, semi, ivs));
+    const coloredSeq = target.colored.map(([semi, ivs]) => chordMidi(tonicMidi, semi, ivs));
+    return {
+      stage: "non_diatonic",
+      prompt: `离调色彩雷达（${pitchNames[root]} 大调）：分辨段落中埋入的离调/借用和弦色彩：`,
+      hint: "提示：可反复点「A 顺阶原版」与「B 离调色彩」做 A/B 对比，捕捉张力突变的第 2 或第 3 小节。",
+      answerId: target.id,
+      answerLabel: `${target.label}（${target.coloredLabel}）`,
+      options: pool.map((item) => ({ id: item.id, label: item.label })),
+      sequence: coloredSeq,
+      tonicMidi,
+      abCompare: {
+        diatonic: diatonicSeq,
+        colored: coloredSeq,
+        diatonicLabel: target.diatonicLabel,
+        coloredLabel: target.coloredLabel,
+      },
+    };
+  }
+
   // progression
   const pool = progressionBank.filter((item) => tierAllowed(item.tier, difficulty));
   const target = pick(pool, rng);
   const sequence = target.chords.map(([semi, ivs]) => chordMidi(tonicMidi, semi, ivs));
+  const pf = preferFlatsForTonic(root);
+  const romans = target.label.split(" (")[0].split(" - ").map((s) => s.trim());
+  const progressionBars: EarProgressionBar[] = target.chords.map(([semi, ivs], idx) => {
+    const chordRoot = noteLabel(pitchClass(root + semi), pf);
+    const suffix = ivs.includes(3) ? (ivs.includes(10) ? "m7" : "m")
+      : ivs.includes(11) ? "maj7"
+      : ivs.includes(10) ? "7" : "";
+    return { roman: romans[idx] ?? `Bar${idx + 1}`, chord: chordRoot + suffix, midis: sequence[idx] };
+  });
   return {
     stage: "progression",
     prompt: `在 ${pitchNames[root]} 调下盲听四和弦进行，识别级数走向：`,
-    hint: "提示：重点盯住每小节最低音（根音）的上下级进与跳进。",
+    hint: "提示：可开启「贝斯滤镜」紧盯低音根音，或切换「4 格逐格盲扒」亲手还原四小节。",
     answerId: target.id,
     answerLabel: target.label,
     options: pool.map((item) => ({ id: item.id, label: item.label })),
     sequence,
     tonicMidi,
+    progressionBars,
   };
 }
 

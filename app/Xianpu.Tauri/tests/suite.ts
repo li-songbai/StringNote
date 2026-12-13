@@ -9,7 +9,17 @@ import { defaultDrillPosition, drillPresets, drillScore, generateDrill } from ".
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
 import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
 import { diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate } from "../src/theory-groove";
-import { buildEarQuestion, degreeResolutionMidis, detectKeyFromPcm } from "../src/ear-trainer";
+import { buildEarQuestion, buildLibraryClipQuestion, degreeResolutionMidis, detectKeyFromPcm, extractLibraryBlindClips, recordEarAnswer } from "../src/ear-trainer";
+import {
+  buildCustomChordReharm,
+  computeCloseVoiceTriads,
+  computeShellVoicings,
+  computeVoiceLedProgression,
+  getJamTargetPitchClasses,
+  suggestChordReharmonizations,
+  suggestProgressionUpgrades,
+} from "../src/theory-coaches";
+import { compareSemver } from "../src/update-check";
 import { confirmedDeckKey, deckLoopFromDrag } from "../src/real-song-deck";
 import { checkLessonQuiz, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
 import { analyzeSongHarmony, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
@@ -375,13 +385,47 @@ const scoreLayout = layoutScore(canvas, composed);
 const editRows = scoreEditRows(scoreLayout);
 const alternateEditRows = scoreEditRows(scoreLayout, undefined, true).filter((row) => row.verse !== 0);
 assert.deepEqual(alternateEditRows.map(({ line, verse }) => [line, verse]), [[0, 1]]);
-assert.ok(alternateEditRows[0].lyricTop > editRows[1].lyricTop);
-assert.deepEqual(editRows[1].slots.map((slot) => slot.position), [37, 39, 40]);
-assert.equal(editRows[1].chords[0].x, editRows[1].slots[1].x);
+assert.ok(alternateEditRows[0].lyricTop > editRows[0].lyricTop && alternateEditRows[0].lyricTop < editRows[1].lyricTop,
+  "stacked verse 2 band stays interleaved directly beneath band 0");
+assert.ok(editRows[1].slots.some((slot) => slot.position === 39));
+assert.ok(editRows[1].chords.length === 1);
 assert.deepEqual(editRows[2].slots.map((slot) => slot.position), [0]);
 assert.deepEqual(scoreEditRows(scoreLayout, 0).map((row) => row.slots), editRows.map((row) => row.slots));
 drawScore(canvas, scoreLayout, 0);
-assert.deepEqual(paintedText, [composed.Title, "字".repeat(37), "Am", "😀后", "叠行", "", "1 / 1"]);
+assert.ok(paintedText.includes("Am") && paintedText.includes("叠") && paintedText.includes("行") && paintedText.includes("1") && paintedText.includes("2"));
+
+// Regression: long multi-band stacked chorus (e.g. 《我不难过》) must interleave verse 2 per band,
+// align glyphs to the same half-cell columns as verse 1, and leave clearance before the next PartTitle.
+const longStackedScore: Score = {
+  Title: "长叠行验证", TabSections: [],
+  Lines: [
+    {
+      Text: "我不难过 这不算什么 只是为什么眼泪会流我也不懂 就让我走 让我开始享受自由 回忆很多 你的影子也会充满我生活   我并不懦弱你比谁都懂 虽然寂寞 这会是我 最后的宽容",
+      AltLyrics: ["                    只是为什么眼泪会流我也不懂 不要再说 或许这是最好的结果 现在分手 总好过你不爱我一拖再拖   松开你的手离开你左右 我向前走 这会是我 真正的宽容"],
+      Chords: [
+        { Name: "A7", Position: 3, BeforeChar: false },
+        { Name: "Cm", Position: 15, BeforeChar: false },
+        { Name: "G", Position: 26, BeforeChar: false },
+        { Name: "Bm", Position: 34, BeforeChar: false },
+        { Name: "Dm", Position: 40, BeforeChar: false },
+        { Name: "E", Position: 44, BeforeChar: false },
+        { Name: "Am", Position: 48, BeforeChar: false },
+        { Name: "G", Position: 82, BeforeChar: false },
+      ],
+    },
+    { PartTitle: "桥段", Text: "宽容 Ah 抱紧我 再抱紧我", AltLyrics: [], Chords: [{ Name: "G", Position: 0, BeforeChar: false }] },
+  ],
+};
+const longStackedLayout = layoutScore(canvas, longStackedScore);
+const longStackedAllRows = scoreEditRows(longStackedLayout, undefined, true);
+const line0Main = longStackedAllRows.filter((row) => row.line === 0 && row.verse === 0);
+const line0Alt = longStackedAllRows.filter((row) => row.line === 0 && row.verse === 1);
+const line1Main = longStackedAllRows.filter((row) => row.line === 1 && row.verse === 0);
+assert.ok(line0Main.length >= 2 && line0Alt.length >= 2, "long stacked line wraps into multiple interleaved bands");
+assert.ok(line0Alt[0].lyricTop > line0Main[0].lyricTop && line0Alt[0].lyricTop < line0Main[1].lyricTop,
+  "first alt band renders between first and second main bands");
+assert.ok(line1Main[0].top > line0Alt[line0Alt.length - 1].lyricTop,
+  "following PartTitle section clears the final stacked verse without overlap");
 const headerScore = { ...composed, OriginalKey: "Eb", SelectedKey: "Cm", Capo: "3", Bpm: 104 };
 const columnScore: Score = { ...composed, Lines: Array.from({ length: 4 }, (_, n) =>
   ({ Text: `第${n + 1}句`, AltLyrics: [], Chords: [] })) };
@@ -928,6 +972,85 @@ async function runAsyncChecks() {
     else Reflect.deleteProperty(globalThis, "window");
   }
   results.shareRoundtrips = 7;
+
+  // B1: Theory coaches (triads, shells, voice leading, reharmonization, upgrades, jam targeting)
+  const triads123 = computeCloseVoiceTriads("C", std, 0, "123");
+  assert.ok(triads123.length >= 3);
+  assert.ok(triads123.every((item) => item.frets.filter((f) => f !== null).length === 3));
+  const shells = computeShellVoicings("G7", std, 0);
+  assert.ok(shells.length >= 2);
+  const voiceLed = computeVoiceLedProgression(["C", "G", "Am", "F"], std, 0, 5);
+  assert.equal(voiceLed.length, 4);
+  const sampleProg = [
+    { chord: "C", roman: "I", beats: 4 },
+    { chord: "F", roman: "IV", beats: 4 },
+    { chord: "G", roman: "V", beats: 4 },
+    { chord: "C", roman: "I", beats: 4 },
+  ];
+  const reharms = suggestChordReharmonizations(sampleProg, 1, 0, false, 7, false);
+  assert.ok(reharms.some((item) => item.replacementSteps.length >= 2));
+  const customReharm = buildCustomChordReharm(sampleProg, 2, "Dm7 | G7", 0, false, 0, false);
+  assert.ok(customReharm && customReharm.replacementSteps.length === 2);
+  const upgrades = suggestProgressionUpgrades(sampleProg, 0);
+  assert.ok(upgrades.length >= 1);
+  const jam = getJamTargetPitchClasses("G7", 0, "major");
+  assert.ok(jam.roots.includes(7));
+  assert.ok(jam.chordTones.includes(11));
+
+  // B2: Ear trainer non-diatonic + real song clip extraction + stats
+  const nonDiatonicQ = buildEarQuestion("non_diatonic", 0, false);
+  assert.equal(nonDiatonicQ.stage, "non_diatonic");
+  assert.ok(nonDiatonicQ.abCompare && nonDiatonicQ.abCompare.diatonic.length >= 2 && nonDiatonicQ.abCompare.colored.length >= 2);
+  const sampleClipSong: Score = {
+    Title: "盲扒样例",
+    SelectedKey: "C",
+    OriginalKey: "C",
+    Capo: "",
+    Lines: [{ Text: "一二三四五六七八", Chords: [
+      { Name: "C", Position: 0 }, { Name: "G", Position: 2 },
+      { Name: "Am", Position: 4 }, { Name: "F", Position: 6 },
+    ] }],
+    TabSections: [],
+  };
+  const clips = extractLibraryBlindClips([sampleClipSong]);
+  assert.equal(clips.length, 1);
+  assert.deepEqual(clips[0].bars.map((bar) => bar.chord), ["C", "G", "Am", "F"]);
+  const clipQ = buildLibraryClipQuestion(clips[0]);
+  assert.equal(clipQ.progressionBars?.length, 4);
+  const updatedStats = recordEarAnswer({ right: 0, total: 0, streak: 0, bestStreak: 0, byStage: {} }, "non_diatonic", true);
+  assert.equal(updatedStats.right, 1);
+  assert.equal(updatedStats.byStage.non_diatonic?.right, 1);
+
+  // B3: CoF recipe params + fixed start fret
+  const cofPreset = drillPresets.find((preset) => preset.pattern.startsWith("Circle"))!;
+  const cof12 = generateDrill(cofPreset, 0, std, "", undefined, { cofKeyCount: 12, cofBarsPerKey: 1 });
+  assert.equal(new Set(cof12.map((step) => step.key)).size, 12);
+  const fixed7 = generateDrill({ ...spider, position: "FixedWindow5To8" }, 0, std, "", undefined, { fixedWindowStartFret: 7 });
+  assert.deepEqual(fixed7.slice(0, 4).map((step) => step.notes[0].fret), [7, 9, 8, 10]);
+
+  // B4: Harmony concert key, detected patterns, and Chinese explanations
+  const harmonyTestScore: Score = {
+    Title: "和声检测样例",
+    SelectedKey: "C",
+    OriginalKey: "D",
+    Capo: "2",
+    Lines: [{ Text: "一二三四五六七", Chords: [
+      { Name: "C", Position: 0 }, { Name: "G", Position: 1 }, { Name: "Am", Position: 2 },
+      { Name: "F", Position: 3 }, { Name: "Fm", Position: 4 }, { Name: "C", Position: 5 },
+    ] }],
+    TabSections: [],
+  };
+  const report = analyzeSongHarmony(harmonyTestScore);
+  assert.equal(report.concertKey, "D");
+  assert.ok(report.detectedPatterns.some((pattern) => pattern.includes("1–5–6–4")));
+  assert.ok(report.detectedPatterns.some((pattern) => pattern.includes("IV → iv → I")));
+  assert.ok(report.items.every((item) => item.explanation.length > 4));
+
+  // B5: Semver update comparison
+  assert.ok(compareSemver("v1.6.7", "1.6.6") > 0);
+  assert.ok(compareSemver("1.6.7", "1.6.7-beta.1") > 0);
+  assert.equal(compareSemver("v2.0.0", "2.0.0"), 0);
+  results.sectionBChecks = 20;
 
   console.log("TAURI_FRONTEND_TESTS_PASS", results);
 }

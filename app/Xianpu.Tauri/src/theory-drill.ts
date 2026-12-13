@@ -7,8 +7,13 @@ type Preset = Omit<(typeof catalog)[number], "scale"> & { scale: ScaleId };
 export const drillPresets = catalog as Preset[];
 export const defaultDrillPosition = "FollowCaged";
 export type DrillPositionBounds = readonly [number, number];
+export type DrillOptions = {
+  fixedWindowStartFret?: number;
+  cofKeyCount?: 5 | 12;
+  cofBarsPerKey?: 1 | 2 | 4;
+};
 export type DrillNote = { string: number; fret: number; midi: number };
-type Group = { notes: DrillNote[]; key?: number; slide?: boolean };
+type Group = { notes: DrillNote[]; key?: number; nextKey?: number; slide?: boolean };
 export type DrillStep = Group & { accent: boolean; beat: boolean };
 
 function spot(tuning: number[], string: number, fret: number): DrillNote {
@@ -33,13 +38,24 @@ function upDown<T>(items: T[]) {
 
 const single = (notes: DrillNote[]) => notes.map((note) => ({ notes: [note] }));
 
-function positionNotes(preset: Preset, root: number, tuning: number[], positionId: string) {
-  if (preset.position === "FixedWindow5To8") return ordered(windowNotes(root, preset.scale, tuning));
+function fixedBounds(options?: DrillOptions): DrillPositionBounds {
+  const low = Math.max(0, Math.min(12, Math.round(options?.fixedWindowStartFret ?? 5)));
+  return [low, Math.min(MAX_FRET, low + 3)];
+}
+
+function positionNotes(preset: Preset, root: number, tuning: number[], positionId: string, options?: DrillOptions) {
+  if (preset.position === "FixedWindow5To8") {
+    const [low, high] = fixedBounds(options);
+    return ordered(windowNotes(root, preset.scale, tuning, low, high));
+  }
   const positions = preset.position === "ThreeNotesPerString" || (preset.position === defaultDrillPosition && /^\d+$/.test(positionId))
     ? threeNotePositions(root, preset.scale, tuning)
     : cagedPositions(root, preset.scale, tuning);
   const position = positions.find((item) => item.id === positionId) ?? positions[0];
-  if (!position) return ordered(windowNotes(root, preset.scale, tuning));
+  if (!position) {
+    const [low, high] = fixedBounds(options);
+    return ordered(windowNotes(root, preset.scale, tuning, low, high));
+  }
   return ordered(position.frets.flatMap((row, string) => row.map((fret) => spot(tuning, string, fret))));
 }
 
@@ -113,18 +129,19 @@ function patterned(notes: DrillNote[], pattern: string) {
   return upDown(notes);
 }
 
-function drillWindow(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds): DrillPositionBounds {
-  if (preset.position !== defaultDrillPosition || !positionId) return [5, 8];
-  const frets = bounds ?? positionNotes(preset, root, tuning, positionId).map((note) => note.fret);
-  if (!frets.length) return [5, 8];
+function drillWindow(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions): DrillPositionBounds {
+  if (preset.position === "FixedWindow5To8") return fixedBounds(options);
+  if (preset.position !== defaultDrillPosition || !positionId) return fixedBounds(options);
+  const frets = bounds ?? positionNotes(preset, root, tuning, positionId, options).map((note) => note.fret);
+  if (!frets.length) return fixedBounds(options);
   return [Math.max(0, Math.min(MAX_FRET - 3, Math.min(...frets))),
     Math.min(MAX_FRET, Math.max(...frets))];
 }
 
-export function generateDrill(preset: Preset, root: number, tuning: number[], positionId = "", bounds?: DrillPositionBounds): DrillStep[] {
+export function generateDrill(preset: Preset, root: number, tuning: number[], positionId = "", bounds?: DrillPositionBounds, options?: DrillOptions): DrillStep[] {
   let groups: Group[];
   if (preset.pattern.startsWith("Spider")) {
-    const [start] = drillWindow(preset, root, tuning, positionId, bounds);
+    const [start] = drillWindow(preset, root, tuning, positionId, bounds, options);
     const frets = (preset.pattern.endsWith("1324") ? [0, 2, 1, 3] : [0, 1, 2, 3]).map((fret) => start + fret);
     const ascending = tuning.flatMap((_, string) => frets.map((fret) => spot(tuning, string, fret)));
     groups = single([...ascending, ...ascending.slice(0, -4).reverse()]);
@@ -134,16 +151,21 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
     groups = doubleStops(preset.pattern, root, preset.scale, tuning);
   } else if (preset.pattern.startsWith("Circle")) {
     const advance = preset.pattern.startsWith("CircleOf5ths") ? 7 : 5;
-    groups = Array.from({ length: 5 }, (_, index) => {
+    const keyCount = options?.cofKeyCount === 12 ? 12 : 5;
+    const barsPerKey = options?.cofBarsPerKey === 1 || options?.cofBarsPerKey === 4 ? options.cofBarsPerKey : 2;
+    const stepsPerKey = barsPerKey * 4 * preset.subdivision;
+    groups = Array.from({ length: keyCount }, (_, index) => {
       const key = pitchClass(root + index * advance);
-      const [low, high] = drillWindow(preset, root, tuning, positionId, bounds);
+      const nextKey = pitchClass(root + ((index + 1) % keyCount) * advance);
+      const [low, high] = drillWindow(preset, root, tuning, positionId, bounds, options);
       const notes = upDown(ordered(windowNotes(key, preset.scale, tuning, low, Math.max(low + 3, high))));
-      return Array.from({ length: 8 * preset.subdivision }, (_, step) => ({
-        notes: [notes[step % notes.length]], key,
+      if (!notes.length) return [];
+      return Array.from({ length: stepsPerKey }, (_, step) => ({
+        notes: [notes[step % notes.length]], key, nextKey,
       }));
     }).flat();
   } else {
-    const notes = positionNotes(preset, root, tuning, positionId);
+    const notes = positionNotes(preset, root, tuning, positionId, options);
     const sequence = patterned(notes, preset.pattern);
     groups = single(sequence.length ? sequence : notes);
   }

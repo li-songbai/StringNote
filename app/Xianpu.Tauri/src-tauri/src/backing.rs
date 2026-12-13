@@ -47,6 +47,80 @@ pub fn audition_score_chord(
 }
 
 #[tauri::command(async)]
+pub fn audition_theory_notes(
+    state: State<'_, BackingState>,
+    midis: Vec<u8>,
+    interval_ms: u32,
+    tone: Option<&str>,
+) -> Result<(), String> {
+    if midis.is_empty() || midis.len() > 64 {
+        return Err("试听音符数量需在 1–64 之间。".into());
+    }
+    let guitar = guitar_tone(tone.unwrap_or("steel"))?;
+    let make_note = |idx: usize, pitch: u8| stringnote_score::TabPlaybackNote {
+        string: (idx % 6) as u8,
+        pitch: pitch.clamp(24, 108),
+        link_to_next: stringnote_score::TabPlaybackLink::None,
+        pitch_effect: None,
+        grace: None,
+    };
+    let steps = if interval_ms <= 60 {
+        vec![stringnote_score::TabPlaybackStep {
+            bar: 0,
+            visit: 0,
+            columns: (0.0, 1.0),
+            quarter_beats: 2.4,
+            notes: midis.into_iter().enumerate().map(|(i, p)| make_note(i, p)).collect(),
+            strum_interval_ms: interval_ms.min(60) as u8,
+            accent: false,
+            palm_mute: false,
+            let_ring: true,
+            is_rest: false,
+            strike: stringnote_score::TabStrike::None,
+            dead_strings: 0,
+        }]
+    } else {
+        let step_beats = (f64::from(interval_ms) / 500.0).clamp(0.14, 2.0);
+        let total = midis.len();
+        midis
+            .into_iter()
+            .enumerate()
+            .map(|(i, pitch)| stringnote_score::TabPlaybackStep {
+                bar: 0,
+                visit: i,
+                columns: (i as f64, (i + 1) as f64),
+                quarter_beats: if i + 1 == total { step_beats.max(1.2) } else { step_beats },
+                notes: vec![make_note(i, pitch)],
+                strum_interval_ms: 0,
+                accent: false,
+                palm_mute: false,
+                let_ring: true,
+                is_rest: false,
+                strike: stringnote_score::TabStrike::None,
+                dead_strings: 0,
+            })
+            .collect()
+    };
+    state.audition_chords(steps, 120, guitar)
+}
+
+#[tauri::command]
+pub fn stop_theory_audition(state: State<'_, BackingState>) -> Result<(), String> {
+    *state.2.lock().map_err(|error| error.to_string())? = None;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn render_soundfont_notes(
+    midis: Vec<u8>,
+    tone: Option<&str>,
+) -> Result<tauri::ipc::Response, String> {
+    let guitar = guitar_tone(tone.unwrap_or("steel"))?;
+    let bytes = stringnote_audio::render_guitar_note_samples(&midis, guitar)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command(async)]
 pub fn audition_score_progression(
     state: State<'_, BackingState>,
     frets: Vec<[Option<u8>; 6]>,
@@ -90,7 +164,7 @@ impl Default for MeterPreferences {
 }
 
 #[derive(Copy, Clone, Serialize)]
-pub struct MetronomeStatus { bpm: i32, beats: u8, volume: f32, playing: bool, tray_preset: bool }
+pub struct MetronomeStatus { pub(crate) bpm: i32, beats: u8, volume: f32, pub(crate) playing: bool, tray_preset: bool }
 
 impl Backing {
     fn metro_status(&self) -> MetronomeStatus {
@@ -164,18 +238,31 @@ impl BackingState {
         *current = Some(playback);
         Ok(())
     }
+}
 
-    pub fn start_tab_preview(
-        &self,
-        steps: Vec<stringnote_score::TabPlaybackStep>,
-        bpm: f64,
-        tone: GuitarTone,
-        looping: bool,
-        count_in: Option<(u8, u8)>,
-        follow_columns: bool,
-        editor_session: Option<String>,
-        click: Option<(Vec<(u8, u8)>, f32)>,
-    ) -> Result<(), String> {
+pub struct TabPreviewRequest {
+    pub steps: Vec<stringnote_score::TabPlaybackStep>,
+    pub bpm: f64,
+    pub tone: GuitarTone,
+    pub looping: bool,
+    pub count_in: Option<(u8, u8)>,
+    pub follow_columns: bool,
+    pub editor_session: Option<String>,
+    pub click: Option<(Vec<(u8, u8)>, f32)>,
+}
+
+impl BackingState {
+    pub fn start_tab_preview(&self, request: TabPreviewRequest) -> Result<(), String> {
+        let TabPreviewRequest {
+            steps,
+            bpm,
+            tone,
+            looping,
+            count_in,
+            follow_columns,
+            editor_session,
+            click,
+        } = request;
         let mut elapsed = 0.0;
         let timeline = steps.iter().map(|step| {
             let start = elapsed;

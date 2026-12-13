@@ -1,0 +1,484 @@
+import { invoke } from "@tauri-apps/api/core";
+import { confirm, open as selectPath, save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
+import { useEffect, useState } from "react";
+import type { ChangeEvent, Dispatch, DragEvent, MutableRefObject, SetStateAction } from "react";
+import { planWrittenLyricsCompaction } from "@/ai-lyrics";
+import type { LibraryAction } from "@/components/library-row-menu";
+import { clearGuitarSampleCache } from "@/guitar-sample-bank";
+import { maintainDrillProgress } from "@/drill-progress-store";
+import { maintainNotebook } from "@/notebook-store";
+import { maintainRealSongDeck } from "@/real-song-deck";
+import type { Score } from "@/score";
+import { guitarTones, useSession, type GuitarTone, type Message, type OpenScore, type ScoreState } from "@/session";
+import { encodeStealthMessage } from "@/share-code";
+import {
+  librarySongDrag,
+  takeFile,
+  upload,
+  type LibraryCategoryCount,
+  type LibraryEditModal,
+  type LibraryLocation,
+  type LibrarySnapshot,
+  type LibrarySummary,
+  type OverlayDrawer,
+  type StudioMode,
+  type ToneSource,
+} from "@/api/studio-types";
+
+export interface UseLibraryAdminOptions {
+  mode: StudioMode;
+  busy: boolean;
+  drawer: OverlayDrawer;
+  libraryVersion: number;
+  query: string;
+  favoritesOnly: boolean;
+  category: string;
+  autoOpenedRef: MutableRefObject<boolean>;
+  setQuery: Dispatch<SetStateAction<string>>;
+  setFavoritesOnly: Dispatch<SetStateAction<boolean>>;
+  setCategory: Dispatch<SetStateAction<string>>;
+  setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
+  setOpenedVersion: Dispatch<SetStateAction<number>>;
+  setPage: Dispatch<SetStateAction<number>>;
+  setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>;
+  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  mutate: (
+    command: string,
+    args: Record<string, unknown>,
+    feedback: string | ((edited: ScoreState) => string),
+  ) => Promise<Score | undefined>;
+  open: (opened: OpenScore) => void;
+  refreshLibrary: () => void;
+  exportFile: (extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid", selected?: OpenScore | null) => void;
+  message: Message;
+}
+
+export function useLibraryAdmin({
+  mode,
+  busy,
+  drawer,
+  libraryVersion,
+  query,
+  favoritesOnly,
+  category,
+  autoOpenedRef,
+  setQuery,
+  setFavoritesOnly,
+  setCategory,
+  setDrawer,
+  setOpenedVersion,
+  setPage,
+  setRecentSongs,
+  perform,
+  mutate,
+  open,
+  refreshLibrary,
+  exportFile,
+  message,
+}: UseLibraryAdminOptions) {
+  const [libraryLocation, setLibraryLocation] = useState<LibraryLocation>();
+  const [studioTone, setStudioTone] = useState<boolean>();
+  const [toneSources, setToneSources] = useState<ToneSource[]>([]);
+  const [snapshotVersion, setSnapshotVersion] = useState(0);
+  const [snapshots, setSnapshots] = useState<LibrarySnapshot[]>([]);
+  const [selectedSnapshot, setSelectedSnapshot] = useState("");
+  const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
+  const [rows, setRows] = useState<LibrarySummary[]>([]);
+  const [newCategory, setNewCategory] = useState<string>();
+  const [libraryEdit, setLibraryEdit] = useState<LibraryEditModal>();
+  const [libraryDelete, setLibraryDelete] = useState<OpenScore>();
+
+  const categories = categoryCounts.map((item) => item.label);
+  const libraryCount = categoryCounts.reduce((sum, item) => sum + item.songs, 0);
+  const favoriteCount = categoryCounts.reduce((sum, item) => sum + item.favorites, 0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<LibraryLocation>("library_location").then((location) => {
+      if (!cancelled) {
+        setLibraryLocation(location);
+        if (location.warning) message(location.warning, true);
+      }
+    }).catch((error) => { if (!cancelled) message(String(error), true); });
+    return () => { cancelled = true; };
+  }, [message]);
+
+  useEffect(() => {
+    if (drawer !== "settings") return;
+    let cancelled = false;
+    void invoke<boolean>("studio_tone_status").then((value) => { if (!cancelled) setStudioTone(value); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [drawer]);
+
+  useEffect(() => {
+    if (drawer !== "settings") return;
+    let cancelled = false;
+    void invoke<ToneSource[]>("soundfont_sources").then((sources) => {
+      if (!cancelled) setToneSources(sources);
+    }).catch((error) => { if (!cancelled) message(String(error), true); });
+    return () => { cancelled = true; };
+  }, [drawer, message]);
+
+  useEffect(() => {
+    if (!libraryVersion) return;
+    const timer = setTimeout(() => {
+      void invoke("create_library_snapshot", { manual: false }).then(() => setSnapshotVersion((version) => version + 1))
+        .catch((error) => message("曲库已保存，自动快照未能创建：" + String(error), true));
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [libraryVersion, message]);
+
+  useEffect(() => {
+    if (drawer !== "settings") return;
+    let cancelled = false;
+    void invoke<LibrarySnapshot[]>("list_library_snapshots").then((items) => {
+      if (!cancelled) {
+        setSnapshots(items);
+        setSelectedSnapshot((id) => items.some((item) => item.id === id) ? id : items[0]?.id ?? "");
+      }
+    }).catch((error) => { if (!cancelled) message(String(error), true); });
+    return () => { cancelled = true; };
+  }, [drawer, snapshotVersion, message]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<LibraryCategoryCount[]>("list_library_categories").then((items) => {
+      if (cancelled) return;
+      setCategoryCounts(items);
+      setCategory((selected) => items.some((item) => item.label === selected) ? selected : "");
+    }).catch((error) => {
+      if (!cancelled) message(String(error), true);
+    });
+    return () => { cancelled = true; };
+  }, [libraryVersion, message, setCategory]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const results = await invoke<LibrarySummary[]>("search_library", { query, favoritesOnly, category: category || null });
+        if (!cancelled) setRows(results);
+      } catch (error) {
+        if (!cancelled) message(String(error), true);
+      }
+    }, query ? 150 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, favoritesOnly, category, libraryVersion, message]);
+
+  function createBlankScore() {
+    void perform(async () => {
+      const targetCategory = categories.includes(category) && category !== "未分类" ? category : "弹唱";
+      open(await invoke<OpenScore>("create_score", { category: targetCategory }));
+      setQuery("");
+      setFavoritesOnly(false);
+      setCategory(targetCategory);
+      refreshLibrary();
+      message(`已在「${targetCategory}」新建曲谱。`);
+    });
+  }
+
+  function scheduleLibraryDirectory(action: "choose" | "default" | "cancel") {
+    void perform(async () => {
+      let parent: string | null = null;
+      if (action === "choose") {
+        const picked = await selectPath({ title: "选择新曲库的上级目录（会创建独立子文件夹）", directory: true, multiple: false });
+        if (typeof picked !== "string") return;
+        parent = picked;
+      }
+      if (action !== "cancel") {
+        const destination = parent ?? libraryLocation?.defaultPath ?? "默认应用目录";
+        if (!await confirm(
+          `下次启动时，把当前曲库复制到「${destination}」下新建的独立文件夹。校验通过才切换，原目录和目标已有文件都不动。继续？`,
+          { title: "安排曲库目录迁移", kind: "warning" },
+        )) return;
+      }
+      const result = await invoke<LibraryLocation>("schedule_library_directory", {
+        parent, toDefault: action === "default",
+      });
+      setLibraryLocation(result);
+      message(action === "cancel" ? "已取消待迁移安排。" : "已安排迁移。重启弦笺时才会复制和切换。");
+    });
+  }
+
+  function changeSoundFont(tone: GuitarTone, reset = false) {
+    void perform(async () => {
+      const index = guitarTones.findIndex((entry) => entry.value === tone);
+      if (index < 0) return;
+      const path = reset ? null : await selectPath({
+        title: `选择「${guitarTones[index].label}」的 SoundFont`,
+        filters: [{ name: "SoundFont 2", extensions: ["sf2"] }], multiple: false,
+      });
+      if (!reset && typeof path !== "string") return;
+      await invoke(reset ? "reset_soundfont" : "import_soundfont", reset ? { tone } : { tone, path });
+      clearGuitarSampleCache();
+      setToneSources(await invoke<ToneSource[]>("soundfont_sources"));
+      message(reset ? "已恢复该音色的默认值。" : "自定义音色已保存，下次试听生效。");
+    });
+  }
+
+  function cleanupUnusedAudio() {
+    void perform(async () => {
+      const plan = await invoke<{ files: number; bytes: number; token: string }>("preview_media_cleanup");
+      if (!plan.files) { message("没有可清理的冗余音频。"); return; }
+      const size = (plan.bytes / 1024 / 1024).toFixed(2);
+      if (!await confirm(
+        `永久清理 ${plan.files} 份未被曲谱、真歌库或历史快照引用的托管音频（约 ${size} MiB）？不会删除外部原文件。`,
+        { title: "清理冗余音频", kind: "warning" },
+      )) return;
+      const result = await invoke<{ files: number; bytes: number; failed: number }>("cleanup_unused_media", { token: plan.token });
+      message(`已清理 ${result.files} 份音频，释放 ${(result.bytes / 1024 / 1024).toFixed(2)} MiB${result.failed ? `；另有 ${result.failed} 份未清理` : ""}。`, result.failed > 0);
+    });
+  }
+
+  function createManualSnapshot() {
+    void perform(async () => {
+      await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
+        () => invoke("create_library_snapshot", { manual: true }),
+      )));
+      setSnapshotVersion((version) => version + 1);
+      message("已创建手动历史快照。");
+    });
+  }
+
+  function restoreSelectedSnapshot() {
+    if (!selectedSnapshot) return;
+    const id = selectedSnapshot;
+    void perform(async () => {
+      if (!await confirm(
+        "恢复会把曲谱和伴奏关联还原到选中时间。当前曲库会先留一份安全快照；真歌库、收集本和练功记录会合并。是否继续？",
+        { title: "恢复历史快照", kind: "warning" },
+      )) return;
+      await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
+        () => invoke("restore_library_snapshot", { id }), true,
+      ), true), true);
+      autoOpenedRef.current = false;
+      useSession.getState().clear();
+      setOpenedVersion((version) => version + 1);
+      setPage(0);
+      setSnapshotVersion((version) => version + 1);
+      refreshLibrary();
+      message("已恢复历史快照，恢复前的曲库已另存为安全快照。");
+    });
+  }
+
+  function importLegacyBacking(songId: string | null = null) {
+    void perform(async () => {
+      const dbPath = await selectPath({
+        title: "选择旧版弦笺导出的数据库备份", multiple: false,
+        filters: [{ name: "旧版 SQLite 曲库备份", extensions: ["db", "sqlite", "sqlite3"] }],
+      });
+      if (typeof dbPath !== "string") return;
+      const sourceDirectory = await selectPath({
+        title: "选择旧版曲库根目录（含 assets/audio）", directory: true, multiple: false,
+      });
+      if (typeof sourceDirectory !== "string") return;
+      const migrate = () => invoke<{
+        boundIds: string[]; alreadyBound: number; unmatched: number; unavailable: number;
+        independentAdded: number; independentExisting: number;
+      }>("import_legacy_backing", { dbPath, sourceDirectory, songId });
+      const result = songId === null ? await maintainRealSongDeck(migrate, true) : await migrate();
+      refreshLibrary();
+      const selected = useSession.getState().current;
+      if (selected && result.boundIds.includes(selected.id)) {
+        const updated = await invoke<OpenScore>("open_library_score", { id: selected.id });
+        useSession.getState().open(updated);
+        setOpenedVersion((value) => value + 1);
+      }
+      if (songId !== null) {
+        message(result.boundIds.length ? "已补绑当前曲谱的旧伴奏。"
+          : result.alreadyBound ? "当前曲谱已有伴奏，未覆盖。"
+          : result.unavailable ? "找到了对应的旧记录，但原音频缺失或校验失败。"
+          : "这份旧库没有当前曲谱的伴奏记录。");
+        return;
+      }
+      const skipped = [
+        result.alreadyBound ? `已有绑定 ${result.alreadyBound} 条` : "",
+        result.unmatched ? `未匹配旧曲谱 ID ${result.unmatched} 条` : "",
+        result.unavailable ? `音频缺失、校验失败或无法播放 ${result.unavailable} 条` : "",
+        result.independentExisting ? `已有独立真歌 ${result.independentExisting} 首` : "",
+      ].filter(Boolean);
+      message(`已补绑 ${result.boundIds.length} 首曲谱的伴奏、补迁 ${result.independentAdded} 首独立真歌${skipped.length ? `；跳过：${skipped.join("，")}` : ""}。`);
+    });
+  }
+
+  function exportLibraryBackup() {
+    void perform(async () => {
+      const path = await save({
+        defaultPath: "stringnote-backup.zip",
+        filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
+      });
+      if (!path) return;
+      const archive = await maintainRealSongDeck(() =>
+        maintainDrillProgress(() => maintainNotebook(() => invoke<ArrayBuffer>("export_library_backup"))));
+      await writeFile(path, new Uint8Array(archive));
+      message("已导出整库备份，包含收集本、练功历史和真歌库。");
+    });
+  }
+
+  function restoreLibraryBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    if (!file) return;
+    void perform(async () => {
+      if (!await confirm(
+        "恢复备份会替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
+        { title: "恢复整库备份", kind: "warning" },
+      )) return;
+      const bytes = await upload(file, 512);
+      const result = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
+        () => invoke<{ songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number }>("restore_library_backup", bytes),
+        true,
+      ), true), true);
+      useSession.getState().clear();
+      setOpenedVersion((version) => version + 1);
+      setPage(0);
+      message(`已恢复整库备份：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
+      refreshLibrary();
+    });
+  }
+
+  function openLibraryScore(id: string) {
+    void perform(async () => {
+      open(await invoke<OpenScore>("open_library_score", { id }));
+      message("已打开曲库曲谱。");
+    });
+  }
+
+  function compactSongLyrics(target: OpenScore) {
+    const edit = planWrittenLyricsCompaction(target.score, document.createElement("canvas"));
+    void mutate("edit_lyric_structure", { edit }, edit.joins.length
+      ? `已清理歌词空格并合并 ${edit.joins.length} 处短句。` : "已清理歌词冗余空格。");
+  }
+
+  function allowLibraryDrop(event: DragEvent) {
+    if (busy || mode !== "compose" || !event.dataTransfer.types.includes(librarySongDrag)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }
+
+  async function changeLibraryCategory(source: string, next: string | null) {
+    const outcome = await perform(async () => {
+      const currentId = useSession.getState().current?.id ?? null;
+      try {
+        const result = await invoke<{ affected: number; current: ScoreState | null }>("change_library_category", {
+          source, renameTo: next, currentId,
+        });
+        if (currentId && result.current) useSession.getState().acceptEdit(currentId, result.current);
+        setCategory((selected) => selected.toLowerCase() === source.toLowerCase() ? next ?? "弹唱" : selected);
+        refreshLibrary();
+        message(next ? `分类已重命名为「${next}」，更新 ${result.affected} 首曲谱。`
+          : `已删除分类「${source}」，${result.affected} 首曲谱已移入「弹唱」。`);
+        return { saved: true };
+      } catch (reason) { return { saved: false, error: String(reason) }; }
+    });
+    if (outcome?.error) throw new Error(outcome.error);
+    return outcome?.saved ?? false;
+  }
+
+  function placeLibrarySong(event: DragEvent, destination: { category: string } | { favorite: true }) {
+    const id = event.dataTransfer.getData(librarySongDrag);
+    if (!id || busy || mode !== "compose") return;
+    event.preventDefault();
+    void perform(async () => {
+      const active = useSession.getState().current;
+      const target = active?.id === id ? active : await invoke<OpenScore>("open_library_score", { id });
+      if (target !== active) open(target);
+      const args = { id, revision: target.revision };
+      const edited = "favorite" in destination
+        ? await invoke<ScoreState>("set_score_favorite", { ...args, favorite: true })
+        : await invoke<ScoreState>("edit_score_details", { ...args, details: {
+          title: target.score.Title, artist: target.score.Artist ?? "",
+          category: destination.category === "未分类" ? "" : destination.category,
+        } });
+      useSession.getState().acceptEdit(id, edited);
+      refreshLibrary();
+      message("favorite" in destination ? "已收藏曲谱。" : `已移动到「${destination.category}」。`);
+    });
+  }
+
+  async function libraryAction(id: string, action: LibraryAction, deleteConfirmed = false) {
+    const active = useSession.getState().current;
+    const target = active?.id === id ? active : await perform(async () => {
+      const selected = await invoke<OpenScore>("open_library_score", { id });
+      open(selected);
+      return selected;
+    });
+    if (!target) return;
+    if (action === "rename" || action === "category" || action === "lyrics") {
+      setLibraryEdit({
+        kind: action,
+        text: action === "rename" ? target.score.Title
+          : action === "category" ? target.score.Category ?? "" : target.score.Lines.map((line) =>
+            line.PartTitle?.trim() ? `--- ${line.PartTitle.trim()} ---\n${line.Text}` : line.Text).join("\n"),
+      });
+    } else if (action === "favorite") {
+      await mutate("set_score_favorite", { favorite: !target.score.Favorite }, target.score.Favorite ? "已取消收藏。" : "已收藏曲谱。");
+    } else if (action === "compact") {
+      compactSongLyrics(target);
+    } else if (action === "json" || action === "pack") {
+      exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", target);
+    } else if (action === "shareCard") {
+      setDrawer("share");
+    } else if (action === "delete" && !deleteConfirmed) {
+      setLibraryDelete(target);
+    } else {
+      await perform(async () => {
+        const args = { id: target.id, revision: target.revision };
+        if (action === "duplicate") {
+          open(await invoke<OpenScore>("duplicate_library_score", args));
+          refreshLibrary();
+          message("已创建曲谱副本。");
+        } else if (action === "delete") {
+          await invoke("delete_library_score", args);
+          setRecentSongs((items) => items.filter((item) => item.id !== target.id));
+          setLibraryDelete(undefined);
+          useSession.getState().clear();
+          refreshLibrary();
+          const next = rows.find((row) => row.id !== target.id);
+          if (next) open(await invoke<OpenScore>("open_library_score", { id: next.id }));
+          message("已删除曲谱。");
+        } else if (action === "shareCode") {
+          await navigator.clipboard.writeText(await encodeStealthMessage(target.score));
+          message("已复制两行隐形口令。");
+        }
+      });
+    }
+  }
+
+  return {
+    libraryLocation,
+    studioTone,
+    setStudioTone,
+    toneSources,
+    setSnapshotVersion,
+    snapshots,
+    selectedSnapshot,
+    setSelectedSnapshot,
+    categoryCounts,
+    categories,
+    libraryCount,
+    favoriteCount,
+    rows,
+    newCategory,
+    setNewCategory,
+    libraryEdit,
+    setLibraryEdit,
+    libraryDelete,
+    setLibraryDelete,
+    createBlankScore,
+    scheduleLibraryDirectory,
+    changeSoundFont,
+    cleanupUnusedAudio,
+    createManualSnapshot,
+    restoreSelectedSnapshot,
+    importLegacyBacking,
+    exportLibraryBackup,
+    restoreLibraryBackup,
+    openLibraryScore,
+    compactSongLyrics,
+    allowLibraryDrop,
+    changeLibraryCategory,
+    placeLibrarySong,
+    libraryAction,
+  };
+}

@@ -36,16 +36,17 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let mute = MenuItem::with_id(app, "tray-mute", "静音全部音频", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "tray-settings", "设置与曲库备份…", true, None::<&str>)?;
     let directory = MenuItem::with_id(app, "tray-directory", "打开曲库数据目录", true, None::<&str>)?;
+    let check_update = MenuItem::with_id(app, "tray-update", "检查更新…", true, None::<&str>)?;
     let a = PredefinedMenuItem::separator(app)?;
     let b = PredefinedMenuItem::separator(app)?;
     let c = PredefinedMenuItem::separator(app)?;
     let d = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "tray-quit", "退出弦笺", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &a, &tuner, &tick, &bpm, &workspace, &tone, &b, &follow,
-        &close, &mute, &c, &settings, &directory, &d, &quit])?;
+        &close, &mute, &c, &settings, &directory, &check_update, &d, &quit])?;
     app.manage(TrayMenuClose(close));
     let mut builder = TrayIconBuilder::with_id("stringnote-desktop")
-        .menu(&menu).tooltip("弦笺").show_menu_on_left_click(false)
+        .menu(&menu).tooltip("弦笺 · StringNote").show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray-show" => reveal(app),
             "tray-tuner" => {
@@ -57,7 +58,17 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 tauri::async_runtime::spawn(async move {
                     let result = app.state::<crate::backing::BackingState>().toggle_tray_metronome();
                     match result {
-                        Ok(status) => { let _ = app.emit("stringnote-metronome-changed", status); }
+                        Ok(status) => {
+                            let tip = if status.playing {
+                                format!("弦笺 · 节拍器运行中 ({} BPM)", status.bpm)
+                            } else {
+                                "弦笺 · StringNote".into()
+                            };
+                            if let Some(tray) = app.tray_by_id("stringnote-desktop") {
+                                let _ = tray.set_tooltip(Some(&tip));
+                            }
+                            let _ = app.emit("stringnote-metronome-changed", status);
+                        }
                         Err(error) => { reveal(&app); let _ = app.emit("stringnote-tray-error", error); }
                     }
                 });
@@ -65,6 +76,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "tray-settings" => {
                 reveal(app);
                 let _ = app.emit("stringnote-tray-settings", ());
+            }
+            "tray-update" => {
+                reveal(app);
+                let _ = app.emit("stringnote-tray-check-update", ());
             }
             "tray-follow" => { let _ = app.emit("stringnote-tray-follow", ()); }
             "tray-close" => {
@@ -79,7 +94,10 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
             "tray-mute" => {
                 let muted = app.state::<crate::backing::BackingState>().toggle_tray_mute();
-                let _ = mute.set_text(if muted { "取消全局静音" } else { "静音全部音频" });
+                let _ = mute.set_text(if muted { "静音全部音频 ✓" } else { "静音全部音频" });
+                if let Some(tray) = app.tray_by_id("stringnote-desktop") {
+                    let _ = tray.set_tooltip(Some(if muted { "弦笺 · 全局静音中" } else { "弦笺 · StringNote" }));
+                }
                 let _ = app.emit("stringnote-tray-mute", muted);
             }
             "tray-directory" => {

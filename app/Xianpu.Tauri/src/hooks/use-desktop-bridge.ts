@@ -1,0 +1,376 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
+import { guitarTones, type GuitarTone, type Message, type OpenScore } from "@/session";
+import { decodeShareInput, looksLikeShareInput } from "@/share-code";
+import { setWebAudioMuted } from "@/web-audio-output";
+import {
+  functionKeyModes,
+  numberedModes,
+  upload,
+  type ComposeTab,
+  type DesktopTrayState,
+  type OverlayDrawer,
+  type StudioMode,
+} from "@/api/studio-types";
+
+export interface UseDesktopBridgeOptions {
+  mode: StudioMode;
+  busy: boolean;
+  busyRef: MutableRefObject<boolean>;
+  current: OpenScore | null;
+  drawer: OverlayDrawer;
+  menu: "none" | "import" | "export";
+  practiceMixerOpen: boolean;
+  previewedTab: { id: string; section: number } | null;
+  scoreScroll: RefObject<HTMLElement | null>;
+  autoOpenedRef: MutableRefObject<boolean>;
+  setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
+  setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
+  setComposeTab: Dispatch<SetStateAction<ComposeTab>>;
+  setPracticeMixerOpen: Dispatch<SetStateAction<boolean>>;
+  setLyricTool: Dispatch<SetStateAction<boolean>>;
+  setStamp: Dispatch<SetStateAction<boolean>>;
+  setCommandOpen: Dispatch<SetStateAction<boolean>>;
+  setSidebarOpen: Dispatch<SetStateAction<boolean>>;
+  setComposeTone: Dispatch<SetStateAction<GuitarTone>>;
+  setAutoTabClick: Dispatch<SetStateAction<boolean>>;
+  setPracticeScroll: Dispatch<SetStateAction<boolean>>;
+  switchMode: (next: StudioMode) => void;
+  adjustZoom: (step: number) => void;
+  resetZoom: () => void;
+  saveCurrentScore: () => void;
+  history: (action: "undo" | "redo") => Promise<unknown>;
+  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  open: (opened: OpenScore) => void;
+  refreshLibrary: () => void;
+  togglePaperTabPreview: (section: number) => Promise<void>;
+  onTrayCheckUpdate?: () => void;
+  onStepSong?: (delta: -1 | 1) => void;
+  onOpenShortcuts?: () => void;
+  message: Message;
+}
+
+export function useDesktopBridge({
+  mode,
+  busy,
+  busyRef,
+  current,
+  drawer,
+  menu,
+  practiceMixerOpen,
+  previewedTab,
+  scoreScroll,
+  autoOpenedRef,
+  setDrawer,
+  setMenu,
+  setComposeTab,
+  setPracticeMixerOpen,
+  setLyricTool,
+  setStamp,
+  setCommandOpen,
+  setSidebarOpen,
+  setComposeTone,
+  setAutoTabClick,
+  setPracticeScroll,
+  switchMode,
+  adjustZoom,
+  resetZoom,
+  saveCurrentScore,
+  history,
+  perform,
+  open,
+  refreshLibrary,
+  togglePaperTabPreview,
+  onTrayCheckUpdate,
+  onStepSong,
+  onOpenShortcuts,
+  message,
+}: UseDesktopBridgeOptions) {
+  const [desktopTray, setDesktopTray] = useState<DesktopTrayState>();
+  const [practiceFullscreen, setPracticeFullscreen] = useState(false);
+  const fullscreenSwitching = useRef(false);
+
+  const changePracticeFullscreen = useCallback((enabled: boolean) => {
+    if (!desktopTray?.practiceFullscreen || fullscreenSwitching.current) return;
+    fullscreenSwitching.current = true;
+    void invoke("set_practice_fullscreen", { enabled })
+      .then(() => {
+        fullscreenSwitching.current = false;
+        setPracticeFullscreen(enabled);
+      }, (error) => {
+        fullscreenSwitching.current = false;
+        message(String(error), true);
+      });
+  }, [desktopTray?.practiceFullscreen, message]);
+
+  useEffect(() => {
+    if (mode !== "practice" && practiceFullscreen) changePracticeFullscreen(false);
+  }, [mode, practiceFullscreen, changePracticeFullscreen]);
+
+  // System tray events
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribers: (() => void)[] = [];
+    function track(listenResult: Promise<() => void>) {
+      void listenResult.then((unsubscribe) => {
+        if (cancelled) unsubscribe();
+        else unsubscribers.push(unsubscribe);
+      }).catch(() => undefined);
+    }
+    track(listen("stringnote-tray-tuner", () => {
+      setMenu("none");
+      setDrawer("tuner");
+    }));
+    track(listen("stringnote-tray-settings", () => {
+      setMenu("none");
+      setDrawer("settings");
+    }));
+    track(listen("stringnote-tray-check-update", () => {
+      setMenu("none");
+      onTrayCheckUpdate?.();
+    }));
+    track(listen<string>("stringnote-tray-tone", ({ payload }) => {
+      const tone = guitarTones.find(({ value }) => value === payload)?.value;
+      if (tone) {
+        setComposeTone(tone);
+        localStorage.setItem("stringnote.composeTone", tone);
+      }
+    }));
+    track(listen("stringnote-tray-follow", () => {
+      const enabled = localStorage.getItem("stringnote.autoTabClick") !== "on";
+      localStorage.setItem("stringnote.autoTabClick", enabled ? "on" : "off");
+      setAutoTabClick(enabled);
+    }));
+    track(listen<DesktopTrayState>("stringnote-tray-status", ({ payload }) => setDesktopTray(payload)));
+    track(listen<boolean>("stringnote-tray-mute", ({ payload }) => setWebAudioMuted(payload)));
+    track(listen<string>("stringnote-tray-error", ({ payload }) => message(payload, true)));
+    void invoke<DesktopTrayState>("desktop_tray_status").then((status) => {
+      if (!cancelled) setDesktopTray(status);
+    }).catch(() => undefined);
+    return () => { cancelled = true; unsubscribers.forEach((unsubscribe) => unsubscribe()); };
+  }, [message, onTrayCheckUpdate, setAutoTabClick, setComposeTone, setDrawer, setMenu]);
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let active = true;
+    void listen<StudioMode>("stringnote-tray-workspace", ({ payload }) => {
+      if (!active || !["compose", "practice", "drill", "theory"].includes(payload)) return;
+      setDrawer("none");
+      switchMode(payload);
+    }).then((unlisten) => { if (active) dispose = unlisten; else unlisten(); }).catch(() => undefined);
+    return () => { active = false; dispose?.(); };
+  }, [setDrawer, switchMode]);
+
+  // Windows shell file-open queue
+  const [externalOpenVersion, setExternalOpenVersion] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void listen("stringnote-platform-open", () => setExternalOpenVersion((version) => version + 1)).then((unlisten) => {
+      if (cancelled) unlisten();
+      else {
+        dispose = unlisten;
+        setExternalOpenVersion((version) => version + 1);
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; dispose?.(); };
+  }, []);
+
+  const processExternalOpen = useEffectEvent(async () => {
+    if (busyRef.current) return;
+    const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
+    if (!ticket) return;
+    await perform(async () => {
+      if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: "从 Windows 打开曲谱" })) {
+        await invoke("dismiss_platform_open", { id: ticket.id });
+        return;
+      }
+      const imported = await invoke<OpenScore>("import_platform_open", { id: ticket.id });
+      autoOpenedRef.current = true;
+      open(imported);
+      refreshLibrary();
+      message(`已打开「${ticket.name}」并存入曲库。`);
+    });
+  });
+
+  useEffect(() => {
+    if (busy) return;
+    void processExternalOpen().catch((error) => message(String(error), true));
+  }, [busy, externalOpenVersion, message]);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) return;
+      const focus = event.target instanceof Element ? event.target : null;
+      if (event.key === "F11" && mode === "practice" && desktopTray?.practiceFullscreen
+        && !focus?.closest("dialog[open], [role=menu]")) {
+        event.preventDefault();
+        if (!event.repeat) changePracticeFullscreen(!practiceFullscreen);
+        return;
+      }
+      if (event.key === "Escape") {
+        if (focus?.closest("dialog[open], [role=menu]")) return;
+        if (mode === "practice" && practiceFullscreen && drawer === "none" && menu === "none" && !practiceMixerOpen
+          && !focus?.closest("input, textarea, select, [contenteditable], .practice-backing-pair")) {
+          event.preventDefault();
+          changePracticeFullscreen(false);
+          return;
+        }
+        setDrawer("none");
+        setMenu("none");
+        setComposeTab("none");
+        setPracticeMixerOpen(false);
+        setLyricTool(false);
+        setStamp(false);
+        return;
+      }
+      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && event.altKey && !event.shiftKey
+        && mode === "practice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        && !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
+        event.preventDefault();
+        if (!event.repeat && !busyRef.current) onStepSong?.(event.key === "ArrowLeft" ? -1 : 1);
+        return;
+      }
+      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
+        && event.key === "?"
+        && !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
+        event.preventDefault();
+        onOpenShortcuts?.();
+        return;
+      }
+      if (!event.defaultPrevented && !event.altKey && !event.shiftKey &&
+        !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
+        const modifier = event.ctrlKey || event.metaKey;
+        const next = modifier ? numberedModes[event.key] : functionKeyModes[event.key];
+        if (next) {
+          event.preventDefault();
+          if (!event.repeat && !busyRef.current) switchMode(!modifier && next === mode ? "compose" : next);
+          return;
+        }
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "s" && mode === "compose") {
+        event.preventDefault();
+        if (event.target instanceof HTMLInputElement && event.target.closest(".score-header")) {
+          event.target.blur();
+          return;
+        }
+        const lyricForm = event.target instanceof HTMLElement
+          ? event.target.closest<HTMLFormElement>("form.paper-lyric-form") : null;
+        if (lyricForm) {
+          lyricForm.requestSubmit();
+          return;
+        }
+        saveCurrentScore();
+        return;
+      }
+      if (key === "k") {
+        event.preventDefault();
+        setCommandOpen((openState) => !openState);
+        return;
+      }
+      if (key === "f") {
+        event.preventDefault();
+        setSidebarOpen(true);
+        requestAnimationFrame(() => document.getElementById("library-query")?.focus());
+        return;
+      }
+      if (key === "=" || key === "+") {
+        event.preventDefault();
+        adjustZoom(10);
+        return;
+      }
+      if (key === "-") {
+        event.preventDefault();
+        adjustZoom(-10);
+        return;
+      }
+      if (key === "0") {
+        event.preventDefault();
+        resetZoom();
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (key !== "z" && key !== "y") return;
+      event.preventDefault();
+      void history(key === "y" || event.shiftKey ? "redo" : "undo");
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [
+    adjustZoom, busyRef, changePracticeFullscreen, desktopTray?.practiceFullscreen, drawer, history,
+    menu, mode, onOpenShortcuts, onStepSong, practiceFullscreen, practiceMixerOpen, resetZoom, saveCurrentScore, setCommandOpen,
+    setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp,
+    switchMode,
+  ]);
+
+  // Practice mode Space key (auto-scroll / tab preview)
+  const practiceSpace = useEffectEvent((event: KeyboardEvent) => {
+    if (mode !== "practice" || !current || current.backing || event.defaultPrevented || event.repeat ||
+      event.code !== "Space" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.isComposing ||
+      document.querySelector("dialog[open]") ||
+      (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable], [role=menu]"))) return;
+    event.preventDefault();
+    if (busyRef.current) return;
+    if (previewedTab?.id === current.id) {
+      void togglePaperTabPreview(previewedTab.section);
+      return;
+    }
+    const paper = scoreScroll.current;
+    const firstTab = current.score.TabSections[0];
+    if (firstTab && current.score.ShowTabSections !== false && paper &&
+      paper.scrollHeight - paper.clientHeight <= 2) {
+      void togglePaperTabPreview(0);
+    } else {
+      setPracticeScroll((active) => !active);
+    }
+  });
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => practiceSpace(event);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Compose mode clipboard paste (share token / QR card image)
+  const handleClipboardPaste = useEffectEvent((event: ClipboardEvent) => {
+    if (mode !== "compose") return;
+    if (event.defaultPrevented || busyRef.current || document.querySelector("dialog[open]") ||
+      (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=menu]"))) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const text = clipboard.getData("text/plain");
+    const token = looksLikeShareInput(text);
+    const image = token ? null : Array.from(clipboard.items)
+      .find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+    if (!token && !image) return;
+    event.preventDefault();
+    void perform(async () => {
+      const score = image
+        ? await (await import("@/share-card")).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
+        : await decodeShareInput(text);
+      const bytes = new TextEncoder().encode(JSON.stringify(score));
+      open(await invoke<OpenScore>("import_score", bytes));
+      refreshLibrary();
+      message(`已从剪贴板导入《${score.Title || "未命名曲谱"}》。`);
+    });
+  });
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => handleClipboardPaste(event);
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  return {
+    desktopTray,
+    setDesktopTray,
+    practiceFullscreen,
+    changePracticeFullscreen,
+  };
+}

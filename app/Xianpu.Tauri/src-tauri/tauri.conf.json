@@ -13,12 +13,12 @@
     "windows": [{
       "label": "main",
       "title": "弦笺",
-      "width": 1040,
-      "height": 720,
+      "width": 1240,
+      "height": 760,
       "dragDropEnabled": false
     }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost https://api.github.com"
     }
   },
   "bundle": {
@@ -26,6 +26,18 @@
     "icon": [
       "../../Xianpu.Desktop/Assets/StringNote.ico",
       "../../Xianpu.Desktop/Assets/logo64.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["xianpu.json"],
+        "name": "弦笺曲谱文件",
+        "mimeType": "application/json"
+      },
+      {
+        "ext": ["xianpu.zip"],
+        "name": "弦笺伴奏练琴包",
+        "mimeType": "application/zip"
+      }
     ]
   }
 }

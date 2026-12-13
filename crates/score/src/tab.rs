@@ -969,10 +969,12 @@ impl TabSection {
                 if !slot.chords.is_empty() {
                     let marks = measure.other.entry("ChordMarks".to_owned()).or_insert(Value::Array(Vec::new()));
                     if !marks.is_array() { *marks = Value::Array(Vec::new()); }
-                    marks.as_array_mut().unwrap().extend(slot.chords.into_iter().map(|mut mark| {
-                        mark["Column"] = column.into();
-                        mark
-                    }));
+                    if let Some(array) = marks.as_array_mut() {
+                        array.extend(slot.chords.into_iter().map(|mut mark| {
+                            mark["Column"] = column.into();
+                            mark
+                        }));
+                    }
                 }
             }
         }
