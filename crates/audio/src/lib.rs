@@ -3,7 +3,7 @@ use std::{
     num::{NonZeroU16, NonZeroU32},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -11,9 +11,12 @@ use std::{
 mod backing_stream;
 mod practice_mix;
 mod soundfont;
+mod tone_shape;
 mod tab_expression;
+mod tab_loop;
 pub use backing_stream::Track;
-pub use soundfont::GuitarTone;
+pub use soundfont::{CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, set_custom_soundfont};
+pub use tone_shape::{set_studio_tone, studio_tone};
 
 pub struct PreparedTrack {
     channels: NonZeroU16,
@@ -54,11 +57,14 @@ impl PlaybackClock {
 pub struct Playback {
     player: Player,
     backing_gain: Option<Arc<AtomicU32>>,
+    backing_click_gain: Option<Arc<AtomicU32>>,
     clock: PlaybackClock,
+    count_in_seconds: f64,
+    tab_loop: Option<tab_loop::TabLoopControl>,
 }
 
 #[derive(Default)]
-pub struct AudioOutput(Mutex<Option<MixerDeviceSink>>);
+pub struct AudioOutput(Mutex<Option<MixerDeviceSink>>, Arc<AtomicBool>);
 
 pub struct Metronome(Player);
 
@@ -80,6 +86,16 @@ impl AudioOutput {
         Ok(Player::connect_new(output.as_ref().unwrap().mixer()))
     }
 
+    pub fn toggle_mute(&self) -> bool { !self.1.fetch_xor(true, Ordering::AcqRel) }
+
+    fn mute_gate<S: Source>(&self, source: S) -> impl Source<Item = f32> + use<S> {
+        let muted = Arc::clone(&self.1);
+        source.amplify(if muted.load(Ordering::Acquire) { 0.0 } else { 1.0 })
+            .periodic_access(Duration::from_millis(5), move |source| {
+                source.set_factor(if muted.load(Ordering::Acquire) { 0.0 } else { 1.0 });
+            })
+    }
+
     pub fn metronome(&self, bpm: i32, beats: u8, volume: f32) -> Result<Metronome, String> {
         if !(30..=240).contains(&bpm) || !matches!(beats, 2 | 3 | 4 | 6) {
             return Err("节拍器须使用 30–240 BPM 及 2、3、4 或 6 拍。".into());
@@ -94,16 +110,23 @@ impl AudioOutput {
             .collect();
         let player = self.player()?;
         player.set_volume(volume);
-        player.append(
+        player.append(self.mute_gate(
             SamplesBuffer::new(
                 NonZeroU16::new(1).unwrap(),
                 NonZeroU32::new(rate).unwrap(),
                 samples,
             )
             .repeat_infinite(),
-        );
+        ));
         Ok(Metronome(player))
     }
+}
+
+#[derive(Clone)]
+pub struct TabClick {
+    pub meters: Vec<(u8, u8)>,
+    pub guitar_gain: f32,
+    pub click_gain: f32,
 }
 
 pub struct BackingSync {
@@ -134,6 +157,7 @@ impl Playback {
             click: None,
             guide: None,
         };
+        let mut backing_click_gain = None;
         if let Some(sync) = sync {
             if !(24..=240).contains(&sync.bpm) || !(-600.0..=36000.0).contains(&sync.offset) {
                 return Err("同步需要有效的基准 BPM 和同步偏移。".into());
@@ -145,19 +169,16 @@ impl Playback {
                 if !matches!(beats, 2 | 3 | 4 | 6) {
                     return Err("跟拍节拍器只支持 2、3、4 或 6 拍。".into());
                 }
-                mix.click = Some(practice_mix::ClickTrack::new(
-                    source.sample_rate().get(),
-                    beats,
-                    gain,
-                ));
+                let level = Arc::new(AtomicU32::new(gain.to_bits()));
+                mix.click = Some((practice_mix::ClickTrack::new(source.sample_rate().get(), beats, 1.0), Arc::clone(&level)));
+                backing_click_gain = Some(level);
             }
             if let Some((steps, tone, gain)) = sync.guide {
                 validate_volume(gain)?;
                 let effective_bpm = f64::from(sync.bpm) * f64::from(speed);
-                mix.guide = Some((
-                    soundfont::render_tab_preview(steps, effective_bpm, tone)?,
-                    gain,
-                ));
+                if gain > 0.0 && steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
+                    mix.guide = Some((soundfont::render_tab_preview(steps, effective_bpm, tone)?, gain));
+                }
             }
         }
         source.set_mix(mix);
@@ -165,47 +186,159 @@ impl Playback {
         if paused {
             player.pause();
         }
-        player.append(source);
+        player.append(output.mute_gate(source));
         Ok(Self {
             player,
             backing_gain: Some(backing_gain),
+            backing_click_gain,
             clock,
+            count_in_seconds: 0.0,
+            tab_loop: None,
         })
     }
 
     pub fn preview_tab(
         output: &AudioOutput,
         steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
-        bpm: i32,
+        bpm: f64,
         tone: GuitarTone,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
     ) -> Result<Self, String> {
-        if !(24..=240).contains(&bpm) {
-            return Err("节拍须在 24–240 BPM。".into());
-        }
-        let prepared = soundfont::render_tab_preview(steps, f64::from(bpm), tone)?;
-        Self::start(output, prepared, 0.75)
+        Self::start_tab(output, steps, bpm, tone, looping, count_in, false)
     }
 
-    fn start(output: &AudioOutput, prepared: PreparedTrack, volume: f32) -> Result<Self, String> {
-        validate_volume(volume)?;
-        let player = output.player()?;
-        player.set_volume(volume);
-        let source = SamplesBuffer::new(prepared.channels, prepared.sample_rate, prepared.samples);
+    pub fn start_tab(
+        output: &AudioOutput,
+        steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
+        bpm: f64,
+        tone: GuitarTone,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        switchable: bool,
+    ) -> Result<Self, String> {
+        let prepared = Self::prepare_tab(steps, bpm, tone)?;
+        Self::start_prepared_tab(output, prepared, bpm, looping, count_in, switchable)
+    }
+
+    pub fn start_prepared_tab(
+        output: &AudioOutput,
+        prepared: PreparedTrack,
+        bpm: f64,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        switchable: bool,
+    ) -> Result<Self, String> {
+        let count_in = count_in
+            .filter(|&(beats, unit)| beats > 0 && unit > 0)
+            .map(|(beats, unit)| practice_mix::count_in_samples(prepared.sample_rate.get(), bpm, beats, unit));
+        Ok(Self::start(output, output.player()?, prepared, looping, count_in, switchable))
+    }
+
+    pub fn prepare_tab(
+        steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
+        bpm: f64,
+        tone: GuitarTone,
+    ) -> Result<PreparedTrack, String> {
+        if !(24.0..=240.0).contains(&bpm) {
+            return Err("节拍须在 24–240 BPM。".into());
+        }
+        soundfont::render_tab_preview(steps, bpm, tone)
+    }
+
+    pub fn prepare_tab_with_click(
+        steps: &[stringnote_score::TabPlaybackStep],
+        bpm: f64,
+        tone: GuitarTone,
+        click: Option<&TabClick>,
+    ) -> Result<PreparedTrack, String> {
+        let mut prepared = Self::prepare_tab(steps.iter().cloned(), bpm, tone)?;
+        if let Some(click) = click {
+            validate_volume(click.guitar_gain)?;
+            validate_volume(click.click_gain)?;
+            practice_mix::mix_tab_clicks(&mut prepared, steps, bpm, click);
+        }
+        Ok(prepared)
+    }
+
+    fn start(
+        output: &AudioOutput,
+        player: Player,
+        prepared: PreparedTrack,
+        looping: bool,
+        count_in: Option<Vec<f32>>,
+        switchable: bool,
+    ) -> Self {
+        player.set_volume(0.75);
+        let channels = prepared.channels;
+        let rate = prepared.sample_rate;
         let clock = PlaybackClock {
             start: prepared.start_seconds,
             end: prepared.end_seconds,
-            output_duration: source
-                .total_duration()
-                .expect("PCM has a finite duration")
-                .as_secs_f64(),
-            looping: false,
+            output_duration: (prepared.samples.len() / usize::from(channels.get())) as f64 / f64::from(rate.get()),
+            looping,
         };
-        player.append(source);
-        Ok(Self {
+        let (tab_loop, source): (_, Box<dyn Source<Item = f32> + Send>) = if looping && switchable {
+            let (control, source) = tab_loop::TabLoopControl::new(prepared);
+            (Some(control), Box::new(source))
+        } else {
+            let source = SamplesBuffer::new(channels, rate, prepared.samples);
+            if looping { (None, Box::new(source.repeat_infinite())) } else { (None, Box::new(source)) }
+        };
+        let count_in_seconds = if let Some(samples) = count_in {
+            let seconds = samples.len() as f64 / f64::from(rate.get());
+            let clicks = SamplesBuffer::new(
+                channels,
+                rate,
+                samples.into_iter().flat_map(|sample| {
+                    std::iter::repeat_n(sample, usize::from(channels.get()))
+                }).collect::<Vec<_>>(),
+            );
+            // One queued source keeps the player's clock continuous across the count-in.
+            player.append(output.mute_gate(rodio::source::from_iter([Box::new(clicks) as _, source])));
+            seconds
+        } else {
+            player.append(output.mute_gate(source));
+            0.0
+        };
+        Self {
             player,
             backing_gain: None,
+            backing_click_gain: None,
             clock,
+            count_in_seconds,
+            tab_loop,
+        }
+    }
+
+    pub fn tab_preview_position(&self) -> Option<f64> {
+        self.tab_preview_cursor().map(|(position, _)| position)
+    }
+
+    pub fn tab_preview_cursor(&self) -> Option<(f64, u32)> {
+        let elapsed = self.player.get_pos().as_secs_f64() - self.count_in_seconds;
+        (elapsed >= 0.0).then(|| match &self.tab_loop {
+            Some(control) => {
+                let (fraction, revision) = control.position(elapsed);
+                (self.clock.start + (self.clock.end - self.clock.start) * fraction, revision)
+            }
+            None => (self.clock.source_position(elapsed), 0),
         })
+    }
+
+    pub fn request_tab_loop(&self, revision: u32) -> bool {
+        self.tab_loop.as_ref().is_some_and(|control| control.request(revision))
+    }
+
+    pub fn queue_tab_loop(&self, revision: u32, track: PreparedTrack) {
+        if let Some(control) = &self.tab_loop {
+            control.queue(revision, track);
+        }
+    }
+
+    pub fn tab_count_in_progress(&self) -> Option<f64> {
+        let elapsed = self.player.get_pos().as_secs_f64();
+        (elapsed < self.count_in_seconds).then(|| elapsed / self.count_in_seconds)
     }
 
     pub fn position(&self) -> f64 {
@@ -228,6 +361,13 @@ impl Playback {
         } else {
             self.player.set_volume(volume);
         }
+        Ok(())
+    }
+
+    pub fn set_backing_click_gain(&self, volume: f32) -> Result<(), String> {
+        validate_volume(volume)?;
+        let gain = self.backing_click_gain.as_ref().ok_or("设定有效的伴奏 BPM 和对齐偏移后才能跟拍。")?;
+        gain.store(volume.to_bits(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -265,6 +405,46 @@ fn validate_volume(volume: f32) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn mute_gate_changes_active_audio_without_changing_its_length() {
+        let output = AudioOutput::default();
+        let source = SamplesBuffer::new(NonZeroU16::new(1).unwrap(), NonZeroU32::new(1000).unwrap(), vec![0.5; 20]);
+        let mut active = output.mute_gate(source);
+        assert_eq!(active.next(), Some(0.5));
+        assert!(output.toggle_mute());
+        assert_eq!(active.by_ref().nth(4), Some(0.0));
+        assert!(!output.toggle_mute());
+        assert_eq!(active.by_ref().nth(4), Some(0.5));
+        assert_eq!(active.count(), 9);
+    }
+
+    #[test]
+    fn tab_loop_clock_excludes_the_one_time_count_in() {
+        assert_tab_loop_clock(false);
+        assert_tab_loop_clock(true);
+    }
+
+    fn assert_tab_loop_clock(switchable: bool) {
+        let (player, mut output) = Player::new();
+        let prepared = PreparedTrack {
+            channels: NonZeroU16::new(2).unwrap(),
+            sample_rate: NonZeroU32::new(48_000).unwrap(),
+            samples: vec![-0.5; 4_800],
+            start_seconds: 0.0,
+            end_seconds: 0.05,
+        };
+        let playback = Playback::start(&AudioOutput::default(), player, prepared, true, Some(vec![0.5; 4_800]), switchable);
+        assert!(output.by_ref().take(4_800).all(|sample| sample > 0.0));
+        assert_eq!(playback.tab_preview_position(), None);
+        assert!(output.by_ref().take(4_800).all(|sample| sample > 0.0));
+        assert!(output.by_ref().take(2_400).all(|sample| sample < 0.0));
+        let first = playback.tab_preview_position().unwrap();
+        assert!(output.by_ref().take(4_800).all(|sample| sample < 0.0));
+        let second = playback.tab_preview_position().unwrap();
+        assert!((0.015..0.03).contains(&first));
+        assert!((first - second).abs() < 0.006);
+    }
+
     fn tone() -> Track {
         let rate = 16_000u32;
         let pcm: Vec<_> = (0..rate * 2)
@@ -288,6 +468,72 @@ mod tests {
         wav.extend((pcm.len() as u32).to_le_bytes());
         wav.extend(pcm);
         Track::decode(wav.into()).unwrap()
+    }
+
+    #[test]
+    fn backing_guide_produces_guitar_after_score_rest_and_alignment_offset() {
+        let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":1,"StringIndex":1,"Fret":"8"}],"ColumnMetas":[{"Column":0,"Duration":"Eighth","IsRest":true}]}]}]}"#).unwrap();
+        let steps = score.tab_editor_preview(0, None).unwrap();
+        let mut source = tone().prepare(1.0, None).unwrap();
+        let guide = soundfont::render_tab_preview(steps, 120.0, GuitarTone::Electric).unwrap();
+        let rate = source.sample_rate().get() as usize;
+        source.set_mix(practice_mix::BackingMix {
+            backing_gain: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            sync_offset: 0.3,
+            bpm: 120,
+            click: None,
+            guide: Some((guide, 0.7)),
+        });
+        let actual: Vec<f32> = source.take(rate).collect();
+        assert!(actual[..rate / 2].iter().all(|sample| sample.abs() < 0.0001));
+        assert!(actual[rate * 6 / 10..].iter().any(|sample| sample.abs() > 0.002),
+            "the linked synth should be present even when the backing file is muted");
+    }
+
+    #[test]
+    fn backing_guide_and_click_repeat_and_seek_at_the_same_phase() {
+        let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":1,"Fret":"8"}]}]}]}"#).unwrap();
+        let steps = score.tab_editor_preview(0, None).unwrap();
+        let track = tone();
+        for speed in [1.0, 0.75, 1.25] {
+            let gain = Arc::new(AtomicU32::new(0.7f32.to_bits()));
+            let make = |backing_gain: f32, click: bool, guitar: bool| {
+                let mut stream = track.prepare(speed, Some((0.25, 1.25))).unwrap();
+                let rate = stream.sample_rate().get();
+                stream.set_mix(practice_mix::BackingMix {
+                    backing_gain: Arc::new(AtomicU32::new(backing_gain.to_bits())),
+                    sync_offset: 0.5,
+                    bpm: 120,
+                    click: click.then(|| (practice_mix::ClickTrack::new(rate, 4, 1.0), Arc::clone(&gain))),
+                    guide: guitar.then(|| (soundfont::render_tab_preview(steps.clone(), 120.0 * f64::from(speed), GuitarTone::Electric).unwrap(), 0.7)),
+                });
+                stream
+            };
+            let stream = make(0.2, true, true);
+            let frames = (stream.clock().output_duration * f64::from(stream.sample_rate().get())).round() as usize;
+            let mixed: Vec<_> = stream.take(2 * frames).collect();
+            assert_eq!(mixed.len(), 2 * frames);
+            assert_eq!(&mixed[..frames], &mixed[frames..], "all lanes reset together at {speed}×");
+            let only_guitar = make(0.0, false, true).take(frames).collect::<Vec<_>>();
+            let only_click = make(0.0, true, false).take(frames).collect::<Vec<_>>();
+            let only_backing = make(0.2, false, false).take(frames).collect::<Vec<_>>();
+            let lead = frames / 4;
+            assert!(only_guitar[..lead.saturating_sub(2)].iter().all(|sample| sample.abs() < 0.0001));
+            assert!(only_click[..lead.saturating_sub(2)].iter().all(|sample| sample.abs() < 0.0001));
+            assert!(only_guitar[lead..lead + 500].iter().any(|sample| sample.abs() > 0.002));
+            assert!(only_click[lead..lead + 500].iter().any(|sample| sample.abs() > 0.002));
+            for at in 0..frames {
+                let sum = (only_backing[at] + only_click[at] + only_guitar[at]).clamp(-1.0, 1.0);
+                assert!((mixed[at] - sum).abs() < 0.0001);
+            }
+            // Muting the metronome changes only its contribution, without seeking
+            // or restarting the clock used by guitar and backing.
+            let mut muted = make(0.0, true, true);
+            muted.try_seek(Duration::from_secs_f64(muted.clock().output_duration * 0.25)).unwrap();
+            gain.store(0.0f32.to_bits(), Ordering::Relaxed);
+            let after_seek: Vec<_> = muted.take(450).collect();
+            assert_eq!(after_seek, only_guitar[lead..lead + 450]);
+        }
     }
 
     #[test]

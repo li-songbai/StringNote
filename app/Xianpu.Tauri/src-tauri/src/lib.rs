@@ -1,19 +1,22 @@
 mod backing;
+mod platform;
+mod library_location;
 mod print_pdf;
+mod soundfont_slots;
 
 use backing::{BackingInfo, BackingState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::Cursor,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use stringnote_library::{
-    BackupSummary, Entry, HistoryAction, HistoryState, LegacyImport, Library, ScoreState, Summary,
+    BackupSummary, DeckBackingSettings, Entry, HistoryAction, HistoryState, LegacyImport, Library, NotebookCard, ScoreState, Summary,
 };
 use stringnote_score::{
-    ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails, TabEdit,
-    Transpose, decode_json,
+    ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails,
+    ScoreHeaderEdit, TabEdit, Transpose, decode_json, decode_score_file,
 };
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager, State};
@@ -56,10 +59,14 @@ fn upload<'a>(request: &'a Request<'_>, limit: usize) -> Result<&'a [u8], String
 fn create_score(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
+    category: Option<String>,
 ) -> Result<ImportedScore, String> {
+    let mut score = Score::new_lyric_score();
+    let category = category.as_deref().map(str::trim).filter(|value| !value.is_empty() && *value != "未分类");
+    score.set_category(category.unwrap_or("弹唱"))?;
     store_import(
         PracticePack {
-            score: Score::new_lyric_score(),
+            score,
             audio: None,
             backing: None,
         },
@@ -83,32 +90,158 @@ fn edit_score_details(
 }
 
 #[tauri::command(async)]
+fn edit_score_header(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    edit: ScoreHeaderEdit,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| score.edit_header(edit))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn set_score_column_mode(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    mode: u8,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| score.set_column_mode(mode))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn duplicate_library_score(
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    id: &str,
+    revision: i64,
+) -> Result<ImportedScore, String> {
+    let entry = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .duplicate_score(id, revision)
+        .map_err(|error| error.to_string())?;
+    activate(entry, &state)
+}
+
+#[tauri::command(async)]
+fn delete_library_score(
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    id: &str,
+    revision: i64,
+) -> Result<(), String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .delete_score(id, revision)
+        .map_err(|error| error.to_string())?;
+    state.replace(None, None)?;
+    Ok(())
+}
+
+#[tauri::command(async)]
 fn import_score(
     request: Request<'_>,
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
+    store_import(decode_imported_score(bytes)?, &library, &state)
+}
+
+fn decode_imported_score(bytes: &[u8]) -> Result<PracticePack, String> {
     let pack = if bytes.starts_with(b"PK") {
         PracticePack::read(Cursor::new(bytes)).map_err(|error| error.to_string())?
     } else {
         PracticePack {
-            score: decode_json(bytes).map_err(|error| error.to_string())?,
+            score: decode_score_file(bytes).map_err(|error| error.to_string())?,
             audio: None,
             backing: None,
         }
     };
-    store_import(pack, &library, &state)
+    Ok(pack)
 }
 
 #[tauri::command(async)]
-fn theory_chord_shapes(name: &str, tuning: [u8; 6]) -> Vec<[Option<u8>; 6]> {
+fn import_platform_open(
+    inbox: State<'_, platform::file_open::OpenInbox>,
+    backing: State<'_, BackingState>,
+    library: State<'_, Mutex<Library>>,
+    id: u64,
+) -> Result<ImportedScore, String> {
+    use std::io::Read;
+    let path = inbox.take(id)?;
+    if !path.is_file() { return Err("找不到要打开的曲谱或练琴包。".into()); }
+    let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
+        return Err("请选择 64 MiB 以内的非空曲谱或练琴包。".into());
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
+        return Err("文件内容与曲谱或练琴包的后缀不一致。".into());
+    }
+    store_import(decode_imported_score(&bytes)?, &library, &backing)
+}
+
+#[tauri::command(async)]
+fn theory_chord_shapes(
+    name: &str,
+    tuning: [u8; 6],
+    shape_id: Option<&str>,
+) -> Vec<[Option<u8>; 6]> {
+    if tuning == [40, 45, 50, 55, 59, 64]
+        && let Some(shape) =
+            shape_id.and_then(|id| stringnote_score::saved_chord_fingering(name, id))
+    {
+        return vec![shape];
+    }
     stringnote_score::chord_fingerings(name, tuning)
 }
 
 #[tauri::command]
 fn theory_identify_chord(notes: Vec<u8>) -> Vec<String> {
     stringnote_score::identify_chord(&notes)
+}
+
+#[tauri::command(async)]
+fn score_chord_voicings(
+    names: Vec<String>,
+) -> std::collections::BTreeMap<String, Vec<stringnote_score::ChordVoicing>> {
+    names
+        .into_iter()
+        .map(|name| {
+            let choices = stringnote_score::score_chord_voicings(&name);
+            (name, choices)
+        })
+        .collect()
+}
+
+#[tauri::command(async)]
+fn set_score_chord_presentation(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    mode: &str,
+    overview: bool,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| {
+            score.set_chord_presentation(mode, overview)
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -218,6 +351,75 @@ fn attach_backing(
 }
 
 #[tauri::command(async)]
+fn detach_backing(
+    state: State<'_, BackingState>,
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+) -> Result<ImportedScore, String> {
+    let entry = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .detach_backing(id, revision)
+        .map_err(|error| error.to_string())?;
+    activate(entry, &state)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeckBridgeUpload {
+    filename: String,
+    target: Option<DeckBridgeTarget>,
+    loop_range: Option<(f64, f64)>,
+    speed: Option<f64>,
+    tonic: Option<u8>,
+    minor: bool,
+}
+
+#[derive(Deserialize)]
+struct DeckBridgeTarget {
+    id: String,
+    revision: i64,
+}
+
+#[tauri::command(async)]
+fn bind_deck_track(
+    request: Request<'_>,
+    state: State<'_, BackingState>,
+    library: State<'_, Mutex<Library>>,
+) -> Result<ImportedScore, String> {
+    const HEADER_LIMIT: usize = 4096;
+    let payload = upload(&request, MAX_IMPORT_BYTES + HEADER_LIMIT)?;
+    let separator = payload.iter().take(HEADER_LIMIT).position(|&byte| byte == 0)
+        .ok_or("真歌导入请求缺少曲目信息。")?;
+    let header: DeckBridgeUpload = serde_json::from_slice(&payload[..separator])
+        .map_err(|error| error.to_string())?;
+    let audio = &payload[separator + 1..];
+    if audio.is_empty() || audio.len() > MAX_IMPORT_BYTES {
+        return Err("请选择 64 MiB 以内的非空音频。".into());
+    }
+    let duration = stringnote_audio::Track::decode(Arc::from(audio))?.duration();
+    let loop_range = header.loop_range.map(|(a, b)| {
+        if !a.is_finite() || !b.is_finite() || a < 0.0 || b > duration + 0.1 || b.min(duration) - a < 0.1 {
+            Err("A–B 超出该伴奏时长，请在真歌页重设循环。")
+        } else {
+            Ok((a, b.min(duration)))
+        }
+    }).transpose()?;
+    let settings = DeckBackingSettings {
+        loop_range,
+        speed: header.speed,
+        tonic: header.tonic,
+        minor: header.minor,
+    };
+    let target = header.target.as_ref().map(|target| (target.id.as_str(), target.revision));
+    let entry = library.lock().map_err(|error| error.to_string())?
+        .bind_deck_track(target, &header.filename, audio.to_vec(), settings)
+        .map_err(|error| error.to_string())?;
+    activate(entry, &state)
+}
+
+#[tauri::command(async)]
 fn save_practice_settings(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
@@ -226,13 +428,14 @@ fn save_practice_settings(
     bpm: i32,
     sync_offset: f64,
     loop_range: Option<(f64, f64)>,
+    speed_ratio: Option<f64>,
 ) -> Result<(i64, BackingInfo), String> {
     let mut library = library.lock().map_err(|error| error.to_string())?;
     if let Some((_, end)) = loop_range {
         state.validate_loop_end(end)?;
     }
     library
-        .save_practice_settings(id, revision, bpm, sync_offset, loop_range)
+        .save_practice_settings(id, revision, bpm, sync_offset, loop_range, speed_ratio)
         .map(|(revision, metadata)| (revision, metadata.into()))
         .map_err(|error| error.to_string())
 }
@@ -246,16 +449,13 @@ fn move_chord(
     chord_index: usize,
     position: i32,
     before_char: bool,
+    target_line_index: Option<usize>,
 ) -> Result<ScoreState, String> {
     library
         .lock()
         .map_err(|error| error.to_string())?
         .edit(id, revision, |score| {
-            let line = score.lines.get_mut(line_index).ok_or("歌词行不存在。")?;
-            if !line.move_chord(chord_index, position, before_char) {
-                return Err("和弦或字位无效。");
-            }
-            Ok(())
+            score.relocate_chord(line_index, chord_index, target_line_index.unwrap_or(line_index), position, before_char)
         })
         .map_err(|error| error.to_string())
 }
@@ -272,6 +472,49 @@ fn edit_chord(
         .lock()
         .map_err(|error| error.to_string())?
         .edit(id, revision, |score| score.edit_chord(line_index, edit))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn remove_score_palette_chord(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    key: &str,
+    name: &str,
+) -> Result<ScoreState, String> {
+    library.lock().map_err(|error| error.to_string())?
+        .edit(id, revision, |score| score.remove_palette_chord(key, name))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn add_score_palette_chord(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    entry: stringnote_score::CustomPaletteChord,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| score.add_palette_chord(entry))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn optimize_score_voicings(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| {
+            score.optimize_chord_voicings();
+            Ok(())
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -299,6 +542,15 @@ fn edit_lyric(
 }
 
 #[tauri::command(async)]
+fn align_stacked_lyrics(primary: &str, alternate: &str) -> String {
+    alternate
+        .split('\n')
+        .map(|row| stringnote_score::align_alternate_lyric(primary, row))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tauri::command(async)]
 fn edit_lyric_structure(
     library: State<'_, Mutex<Library>>,
     id: &str,
@@ -313,14 +565,33 @@ fn edit_lyric_structure(
 }
 
 #[tauri::command(async)]
+fn preview_lyric_structure(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    edits: Vec<LyricStructureEdit>,
+) -> Result<Score, String> {
+    let json = library.lock().map_err(|error| error.to_string())?
+        .export_score(id, revision).map_err(|error| error.to_string())?;
+    let mut score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    score.edit_lyric_structure(LyricStructureEdit::Batch { edits })?;
+    Ok(score)
+}
+
+#[tauri::command(async)]
 fn start_tab_preview(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     id: &str,
     revision: i64,
     section: usize,
-    bpm: i32,
+    bpm: f64,
     tone: Option<String>,
+    loop_bars: Option<[usize; 2]>,
+    count_in: Option<bool>,
+    from_editor: Option<bool>,
+    editor_session: Option<String>,
+    click_volume: Option<f32>,
 ) -> Result<(), String> {
     let tone = backing::guitar_tone(tone.as_deref().unwrap_or("steel"))?;
     let json = library
@@ -329,7 +600,33 @@ fn start_tab_preview(
         .export_score(id, revision)
         .map_err(|error| error.to_string())?;
     let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
-    state.start_tab_preview(score.tab_preview(section)?, bpm, tone)
+    let from_editor = from_editor.unwrap_or(false);
+    let steps = match (from_editor, loop_bars) {
+        (true, range) => score.tab_editor_preview(section, range)?,
+        (false, Some(range)) => score.tab_loop_preview(section, range)?,
+        (false, None) => score.tab_preview(section)?,
+    };
+    let meter = steps.first().filter(|_| count_in.unwrap_or(false))
+        .map(|step| score.tab_sections[section].playback_meter(step.bar));
+    let click = click_volume.filter(|gain| *gain > 0.0).map(|gain| {
+        let tab = &score.tab_sections[section];
+        let meters = (0..tab.bars.len()).map(|bar| tab.playback_meter(bar)).collect();
+        (meters, gain)
+    });
+    state.start_tab_preview(steps, bpm, tone, loop_bars.is_some(), meter, from_editor, editor_session, click)
+}
+
+#[tauri::command(async)]
+fn tab_midi_steps(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    section: usize,
+) -> Result<Vec<stringnote_score::TabPlaybackStep>, String> {
+    let json = library.lock().map_err(|error| error.to_string())?
+        .export_score(id, revision).map_err(|error| error.to_string())?;
+    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    score.tab_preview(section).map_err(str::to_owned)
 }
 
 #[tauri::command(async)]
@@ -357,6 +654,23 @@ fn transpose_score(
         .lock()
         .map_err(|error| error.to_string())?
         .edit(id, revision, |score| score.transpose(edit))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn apply_capo_recommendation(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+    to_key: String,
+    capo: u8,
+) -> Result<ScoreState, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .edit(id, revision, |score| {
+            score.apply_capo_recommendation(to_key, capo)
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -426,11 +740,31 @@ fn set_score_favorite(
 }
 
 #[tauri::command(async)]
-fn list_library_categories(library: State<'_, Mutex<Library>>) -> Result<Vec<String>, String> {
+fn list_library_categories(library: State<'_, Mutex<Library>>) -> Result<Vec<stringnote_library::CategoryCount>, String> {
     library
         .lock()
         .map_err(|error| error.to_string())?
-        .categories()
+        .category_counts()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn create_library_category(library: State<'_, Mutex<Library>>, label: &str) -> Result<(), String> {
+    library.lock().map_err(|error| error.to_string())?
+        .create_category(label).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn change_library_category(
+    library: State<'_, Mutex<Library>>,
+    source: &str,
+    rename_to: Option<&str>,
+    current_id: Option<&str>,
+) -> Result<stringnote_library::CategoryChange, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .change_category(source, rename_to, current_id)
         .map_err(|error| error.to_string())
 }
 
@@ -463,16 +797,154 @@ fn open_library_score(
 }
 
 #[tauri::command(async)]
+fn read_legacy_drill_log(request: Request<'_>) -> Result<stringnote_library::LegacyDrillLog, String> {
+    let bytes = upload(&request, 128 * 1024 * 1024)?;
+    stringnote_library::read_legacy_drill_log(bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn read_legacy_theory_notes(request: Request<'_>) -> Result<Vec<serde_json::Value>, String> {
+    let bytes = upload(&request, 128 * 1024 * 1024)?;
+    stringnote_library::read_legacy_theory_notes(bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn import_legacy_backing(
+    library: State<'_, Mutex<Library>>,
+    db_path: String,
+    source_directory: String,
+    song_id: Option<String>,
+) -> Result<stringnote_library::LegacyBackingImport, String> {
+    use std::io::Read;
+    const MAX_DB_BYTES: u64 = 128 * 1024 * 1024;
+    let path = std::path::Path::new(&db_path);
+    if !path.is_absolute() || !std::path::Path::new(&source_directory).is_absolute() || !path.is_file() {
+        return Err("请选择旧版数据库备份与原曲库目录。".into());
+    }
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut snapshot = Vec::new();
+    file.take(MAX_DB_BYTES + 1).read_to_end(&mut snapshot).map_err(|error| error.to_string())?;
+    if snapshot.len() as u64 > MAX_DB_BYTES {
+        return Err("旧版数据库备份不能超过 128 MiB。".into());
+    }
+    library.lock().map_err(|error| error.to_string())?
+        .import_legacy_backing_scoped(&snapshot, std::path::Path::new(&source_directory), song_id.as_deref(), |bytes| {
+            stringnote_audio::Track::decode(Arc::from(bytes)).ok().map(|track| track.duration())
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
 fn import_legacy_library(
     library: State<'_, Mutex<Library>>,
     request: Request<'_>,
 ) -> Result<LegacyImport, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .import_legacy_snapshot(bytes)
-        .map_err(|error| error.to_string())
+    let mut library = library.lock().map_err(|error| error.to_string())?;
+    if bytes.starts_with(b"SQLite format 3\0") {
+        library.import_legacy_snapshot(bytes)
+    } else {
+        library.import_legacy_json(bytes)
+    }
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+struct DeckLibraryUpload {
+    filename: String,
+    #[serde(default)]
+    mime: String,
+    added: i64,
+    #[serde(default)]
+    settings: stringnote_library::RealSongSettings,
+}
+
+#[derive(Serialize)]
+struct DeckLibraryResult { id: String, added: bool }
+
+#[tauri::command(async)]
+fn add_real_song_track(request: Request<'_>, library: State<'_, Mutex<Library>>) -> Result<DeckLibraryResult, String> {
+    const HEADER_LIMIT: usize = 65_536;
+    let payload = upload(&request, stringnote_library::MAX_DECK_AUDIO_BYTES + HEADER_LIMIT)?;
+    let offset = payload.iter().take(HEADER_LIMIT).position(|&byte| byte == 0).ok_or("真歌请求缺少曲目信息。")?;
+    let header: DeckLibraryUpload = serde_json::from_slice(&payload[..offset]).map_err(|error| error.to_string())?;
+    let (id, added) = library.lock().map_err(|error| error.to_string())?
+        .add_real_song_track(&header.filename, &header.mime, header.added, header.settings, &payload[offset + 1..])
+        .map_err(|error| error.to_string())?;
+    Ok(DeckLibraryResult { id, added })
+}
+
+#[tauri::command(async)]
+fn list_real_song_tracks(library: State<'_, Mutex<Library>>) -> Result<Vec<stringnote_library::RealSongTrack>, String> {
+    library.lock().map_err(|error| error.to_string())?.real_song_tracks().map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn read_real_song_audio(id: &str, library: State<'_, Mutex<Library>>) -> Result<tauri::ipc::Response, String> {
+    let bytes = library.lock().map_err(|error| error.to_string())?.real_song_audio(id).map_err(|error| error.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command(async)]
+fn store_real_song_settings(id: &str, settings: stringnote_library::RealSongSettings, library: State<'_, Mutex<Library>>) -> Result<(), String> {
+    library.lock().map_err(|error| error.to_string())?.store_real_song_settings(id, settings).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn remove_real_song_track(id: &str, library: State<'_, Mutex<Library>>) -> Result<(), String> {
+    library.lock().map_err(|error| error.to_string())?.remove_real_song_track(id).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn load_drill_progress(library: State<'_, Mutex<Library>>) -> Result<stringnote_library::DrillProgress, String> {
+    library.lock().map_err(|error| error.to_string())?.drill_progress().map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn merge_drill_progress(library: State<'_, Mutex<Library>>, progress: stringnote_library::DrillProgress) -> Result<stringnote_library::DrillProgress, String> {
+    library.lock().map_err(|error| error.to_string())?.merge_drill_progress(progress).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn load_theory_notebook(library: State<'_, Mutex<Library>>) -> Result<Vec<NotebookCard>, String> {
+    library.lock().map_err(|error| error.to_string())?.theory_notebook().map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn save_theory_notebook(library: State<'_, Mutex<Library>>, cards: Vec<NotebookCard>) -> Result<(), String> {
+    library.lock().map_err(|error| error.to_string())?.save_theory_notebook(&cards).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn merge_theory_notebook(library: State<'_, Mutex<Library>>, cards: Vec<NotebookCard>) -> Result<Vec<NotebookCard>, String> {
+    library.lock().map_err(|error| error.to_string())?.merge_theory_notebook(cards).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn preview_media_cleanup(library: State<'_, Mutex<Library>>) -> Result<stringnote_library::MediaCleanupPreview, String> {
+    library.lock().map_err(|error| error.to_string())?.preview_media_cleanup().map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn cleanup_unused_media(library: State<'_, Mutex<Library>>, token: &str) -> Result<stringnote_library::MediaCleanupResult, String> {
+    library.lock().map_err(|error| error.to_string())?.cleanup_unused_media(token).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn list_library_snapshots(library: State<'_, Mutex<Library>>) -> Result<Vec<stringnote_library::LibrarySnapshot>, String> {
+    library.lock().map_err(|error| error.to_string())?.list_snapshots().map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> Result<stringnote_library::LibrarySnapshot, String> {
+    library.lock().map_err(|error| error.to_string())?.create_snapshot(manual).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn restore_library_snapshot(library: State<'_, Mutex<Library>>, state: State<'_, BackingState>, id: &str) -> Result<(), String> {
+    library.lock().map_err(|error| error.to_string())?.restore_snapshot(id).map_err(|error| error.to_string())?;
+    state.replace(None, None)?;
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -507,58 +979,144 @@ fn restore_library_backup(
 pub fn run() {
     tauri::Builder::default()
         .manage(BackingState::default())
+        .manage(platform::file_open::OpenInbox::default())
         .setup(|app| {
-            let directory = match std::env::var_os("XIANPU_TAURI_DATA_DIR") {
-                Some(path) => PathBuf::from(path),
-                None => app.path().app_data_dir()?,
-            };
-            let library = Library::open(&directory).map_err(std::io::Error::other)?;
+            let override_path = std::env::var_os("XIANPU_TAURI_DATA_DIR").map(PathBuf::from);
+            let config = app.path().app_config_dir()?;
+            if !platform::configure_file_open(app.handle(), override_path.as_deref().unwrap_or(&config))
+                .map_err(std::io::Error::other)?
+            {
+                app.handle().exit(0);
+                return Ok(());
+            }
+            let (library, location) = library_location::LibraryLocation::start(
+                app.path().app_data_dir()?, override_path,
+            ).map_err(std::io::Error::other)?;
+            app.manage(soundfont_slots::SoundFontSlots::load(location.current_path()));
+            app.manage(location);
             app.manage(Mutex::new(library));
+            app.manage(platform::tray::DesktopTray::load(app.path().app_config_dir()?));
+            if let Err(error) = platform::setup(app.handle()) {
+                eprintln!("系统托盘未启用：{error}");
+            }
             Ok(())
         })
+        .on_window_event(platform::on_window_event)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             import_score,
+            platform::file_open::pending_platform_open,
+            platform::file_open::dismiss_platform_open,
+            import_platform_open,
+            decode_share_v1,
+            decode_share_v2,
             append_ai_score,
             ai_arrangement_source,
             theory_chord_shapes,
+            score_chord_voicings,
+            backing::audition_score_chord,
+            soundfont_slots::studio_tone_status,
+            soundfont_slots::set_studio_tone,
+            soundfont_slots::soundfont_sources,
+            soundfont_slots::import_soundfont,
+            soundfont_slots::reset_soundfont,
+            backing::audition_score_progression,
+            backing::set_score_audition_volume,
+            set_score_chord_presentation,
             theory_identify_chord,
             create_score,
             edit_score_details,
+            edit_score_header,
+            set_score_column_mode,
+            duplicate_library_score,
+            delete_library_score,
             import_lyrics,
             attach_backing,
+            detach_backing,
+            bind_deck_track,
             save_practice_settings,
             move_chord,
             edit_chord,
+            add_score_palette_chord,
+            remove_score_palette_chord,
+            optimize_score_voicings,
             edit_lyric,
             edit_lyric_structure,
+            preview_lyric_structure,
+            align_stacked_lyrics,
             edit_tab,
             start_tab_preview,
+            tab_midi_steps,
             backing::stop_tab_preview,
-            backing::tab_preview_finished,
+            backing::tab_preview_status,
+            backing::update_tab_editor_loop,
+            platform::tray::desktop_tray_status,
+            platform::set_practice_fullscreen,
+            platform::tray::set_close_to_tray,
+            backing::metronome_status,
+            backing::release_score_metronome,
             backing::start_metronome,
             backing::stop_metronome,
             backing::set_metronome_volume,
             transpose_score,
+            apply_capo_recommendation,
             move_score_history,
             export_score,
             export_practice_pack,
             search_library,
             list_library_categories,
+            create_library_category,
+            change_library_category,
             set_score_favorite,
             open_library_score,
             import_legacy_library,
+            import_legacy_backing,
+            read_legacy_theory_notes,
+            read_legacy_drill_log,
+            add_real_song_track,
+            list_real_song_tracks,
+            read_real_song_audio,
+            store_real_song_settings,
+            remove_real_song_track,
+            load_drill_progress,
+            merge_drill_progress,
+            load_theory_notebook,
+            save_theory_notebook,
+            merge_theory_notebook,
+            library_location::library_location,
+            library_location::schedule_library_directory,
+            library_location::open_library_directory,
+            preview_media_cleanup,
+            cleanup_unused_media,
+            list_library_snapshots,
+            create_library_snapshot,
+            restore_library_snapshot,
             export_library_backup,
             restore_library_backup,
             print_pdf::render_pdf,
             backing::start_backing,
             backing::set_backing_volume,
+            backing::set_backing_click_gain,
             backing::pause_backing,
             backing::stop_backing,
             backing::seek_backing,
+            backing::backing_duration,
+            backing::preview_backing_guide,
             backing::backing_position
         ])
         .run(tauri::generate_context!())
         .expect("could not start StringNote");
+}
+
+#[tauri::command(async)]
+fn decode_share_v1(request: Request<'_>) -> Result<Score, String> {
+    let bytes = upload(&request, 256 * 1024)?;
+    stringnote_score::decode_legacy_share_v1(bytes).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn decode_share_v2(request: Request<'_>) -> Result<Score, String> {
+    let bytes = upload(&request, 256 * 1024)?;
+    stringnote_score::decode_legacy_share_v2(bytes).map_err(|error| error.to_string())
 }

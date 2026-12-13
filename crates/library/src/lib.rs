@@ -1,10 +1,25 @@
 mod backup;
+mod deck_bridge;
+mod directory_copy;
+mod drill_progress;
 mod history;
 mod legacy;
+mod legacy_backing;
+mod media_cleanup;
+mod notebook;
+mod real_song;
+mod snapshots;
 
 pub use backup::BackupSummary;
+pub use drill_progress::DrillProgress;
+pub use deck_bridge::DeckBackingSettings;
 pub use history::{HistoryAction, HistoryState, ScoreState};
-pub use legacy::LegacyImport;
+pub use legacy::{LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_theory_notes};
+pub use legacy_backing::LegacyBackingImport;
+pub use notebook::NotebookCard;
+pub use media_cleanup::{MediaCleanupPreview, MediaCleanupResult};
+pub use snapshots::LibrarySnapshot;
+pub use real_song::{MAX_DECK_AUDIO_BYTES, RealSongSettings, RealSongTrack};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -20,6 +35,10 @@ use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 const CATEGORY_LABEL: &str = "COALESCE(NULLIF(trim(category), ''), '未分类')";
+const PROTECTED_CATEGORIES: [&str; 6] = ["弹唱", "指弹", "电吉他solo", "未分类", "全部", "收藏"];
+const CATEGORY_MIGRATION: &str = "
+CREATE TABLE library_categories (label TEXT PRIMARY KEY COLLATE NOCASE);
+UPDATE schema_meta SET value = '3' WHERE key = 'version';";
 
 pub struct Library {
     directory: PathBuf,
@@ -29,11 +48,29 @@ pub struct Library {
 
 #[derive(Serialize)]
 pub struct Summary {
+    pub has_backing: bool,
+    pub backing_bytes: Option<i64>,
+    pub legacy_updated_at: Option<String>,
     pub id: String,
     pub title: String,
     pub artist: String,
     pub category: String,
     pub favorite: bool,
+    pub key: String,
+    pub capo: String,
+}
+
+#[derive(Serialize)]
+pub struct CategoryCount {
+    pub label: String,
+    pub songs: i64,
+    pub favorites: i64,
+}
+
+#[derive(Serialize)]
+pub struct CategoryChange {
+    pub affected: usize,
+    pub current: Option<ScoreState>,
 }
 
 pub struct Entry {
@@ -96,10 +133,17 @@ impl Library {
             "1".to_owned()
         };
         match version.as_str() {
-            "1" => tx.execute_batch(history::MIGRATION)?,
-            "2" => {}
+            "1" => {
+                tx.execute_batch(history::MIGRATION)?;
+                tx.execute_batch(CATEGORY_MIGRATION)?;
+            }
+            "2" => tx.execute_batch(CATEGORY_MIGRATION)?,
+            "3" => {}
             _ => return Err("不支持此版本的弦笺实验曲库。".into()),
         }
+        tx.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
+        tx.execute_batch(drill_progress::DRILL_SCHEMA)?;
+        tx.execute_batch(real_song::DECK_SCHEMA)?;
         tx.commit()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self {
@@ -143,6 +187,44 @@ impl Library {
         })
     }
 
+    pub fn duplicate_score(&mut self, source_id: &str, revision: i64) -> Result<Entry> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (json, hash, backing): (String, Option<String>, Option<String>) = tx.query_row(
+            "SELECT content_json, audio_sha256, backing_json FROM songs WHERE id = ?1 AND revision = ?2",
+            params![source_id, revision],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()?.ok_or("曲谱已更新，请重新打开后复制。")?;
+        let id = Uuid::new_v4().simple().to_string();
+        let mut score: Score = decode_json(json.as_bytes())?;
+        score.title = format!("{}（副本）", score.title);
+        score.set_id(&id);
+        insert_song(&tx, &id, &score, hash.as_deref(), backing.as_deref(), None)?;
+        tx.commit()?;
+        self.load_for_playback(&id)
+    }
+
+    pub fn delete_score(&mut self, id: &str, revision: i64) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (row_id, search_text): (i64, String) = tx
+            .query_row(
+                "DELETE FROM songs WHERE id = ?1 AND revision = ?2 RETURNING row_id, search_text",
+                params![id, revision],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or("曲谱已更新或删除，请刷新曲库。")?;
+        tx.execute(
+            "INSERT INTO songs_fts(songs_fts, rowid, search_text) VALUES ('delete', ?1, ?2)",
+            params![row_id, search_text],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn attach_backing(
         &mut self,
         id: &str,
@@ -176,6 +258,24 @@ impl Library {
         })
     }
 
+    pub fn detach_backing(&mut self, id: &str, revision: i64) -> Result<Entry> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        history::current_score(&tx, id, revision)?;
+        let changed = tx.execute(
+            "UPDATE songs SET audio_sha256 = NULL, backing_json = NULL, revision = revision + 1
+             WHERE id = ?1 AND revision = ?2 AND audio_sha256 IS NOT NULL",
+            params![id, revision],
+        )?;
+        if changed != 1 {
+            return Err("当前曲谱没有可解除的伴奏。".into());
+        }
+        // Keep the content-addressed asset: another score or real-song record may share it.
+        tx.commit()?;
+        self.load_for_playback(id)
+    }
+
     pub fn save_practice_settings(
         &mut self,
         id: &str,
@@ -183,7 +283,11 @@ impl Library {
         bpm: i32,
         offset: f64,
         range: Option<(f64, f64)>,
+        speed_ratio: Option<f64>,
     ) -> Result<(i64, BackingMetadata)> {
+        if speed_ratio.is_some_and(|speed| !(0.5..=1.5).contains(&speed)) {
+            return Err("伴奏倍率须在 0.50x 至 1.50x 之间。".into());
+        }
         if !(24..=240).contains(&bpm) {
             return Err("节拍须在 24–240 BPM。".into());
         }
@@ -208,6 +312,9 @@ impl Library {
         let json = json.ok_or("当前曲谱没有伴奏。")?;
         let mut backing: BackingMetadata = serde_json::from_str(&json)?;
         backing.base_bpm = bpm;
+        if let Some(speed) = speed_ratio {
+            backing.speed_ratio = Some((speed * 1000.0).round() / 1000.0);
+        }
         backing.sync_offset_sec = (offset * 1000.0).round() / 1000.0;
         backing.loop_a_sec = range.map(|(a, _)| a);
         backing.loop_b_sec = range.map(|(_, b)| b);
@@ -236,10 +343,11 @@ impl Library {
             self.conn.query_row(
                 "SELECT revision, content_json, audio_sha256, backing_json,
                     EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step - 1),
-                    EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step + 1)
+                    EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step + 1),
+                    history_step
                  FROM songs WHERE id = ?1",
                 [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
-                    HistoryState { can_undo: row.get(4)?, can_redo: row.get(5)? })),
+                    HistoryState { can_undo: row.get(4)?, can_redo: row.get(5)?, step: row.get(6)? })),
             )?;
         let audio_path = hash
             .map(|hash| -> Result<PathBuf> {
@@ -279,11 +387,115 @@ impl Library {
 
     pub fn categories(&self) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT DISTINCT {CATEGORY_LABEL} COLLATE NOCASE AS label FROM songs
+            "SELECT label FROM library_categories
+             UNION SELECT {CATEGORY_LABEL} COLLATE NOCASE AS label FROM songs
              ORDER BY label COLLATE NOCASE"
         ))?;
         let rows = statement.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn category_counts(&self) -> Result<Vec<CategoryCount>> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT label, sum(songs), sum(favorites) FROM (
+                SELECT label, 0 AS songs, 0 AS favorites FROM library_categories
+                UNION ALL
+                SELECT {CATEGORY_LABEL}, 1, COALESCE(json_extract(content_json, '$.Favorite') = 1, 0)
+                FROM songs
+             ) GROUP BY label COLLATE NOCASE ORDER BY label COLLATE NOCASE"
+        ))?;
+        let rows = statement.query_map([], |row| Ok(CategoryCount {
+            label: row.get(0)?, songs: row.get(1)?, favorites: row.get(2)?,
+        }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn create_category(&mut self, label: &str) -> Result<()> {
+        let label = label.trim();
+        if label.is_empty() || label.chars().any(char::is_control) {
+            return Err("请输入单行分类名称。".into());
+        }
+        if PROTECTED_CATEGORIES.iter().any(|entry| entry.eq_ignore_ascii_case(label)) {
+            return Err("该分类名称已保留。".into());
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let inserted = tx.execute(
+            "INSERT INTO library_categories(label)
+             SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM songs WHERE trim(category) = ?1 COLLATE NOCASE)
+             ON CONFLICT(label) DO NOTHING", [label],
+        )?;
+        if inserted == 0 { return Err("该分类名称已存在。".into()); }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn change_category(
+        &mut self,
+        source: &str,
+        rename_to: Option<&str>,
+        current_id: Option<&str>,
+    ) -> Result<CategoryChange> {
+        let protected = |name: &str| {
+            PROTECTED_CATEGORIES
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(name))
+        };
+        let source = source.trim();
+        if source.is_empty() || protected(source) {
+            return Err("默认分类不可重命名或删除。".into());
+        }
+        let destination = rename_to.map(str::trim).unwrap_or("弹唱");
+        if destination.is_empty() || destination.chars().any(char::is_control) {
+            return Err("请输入单行分类名称。".into());
+        }
+        if rename_to.is_some() && protected(destination) {
+            return Err("该分类名称已保留。".into());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if rename_to.is_some() && !destination.eq_ignore_ascii_case(source) {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM songs WHERE trim(category) = ?1 COLLATE NOCASE
+                              UNION ALL SELECT 1 FROM library_categories WHERE label = ?1)",
+                [destination],
+                |row| row.get(0),
+            )?;
+            if exists {
+                return Err("该分类名称已存在。".into());
+            }
+        }
+        let affected = {
+            let mut query = tx.prepare(
+                "SELECT id, revision FROM songs WHERE trim(category) = ?1 COLLATE NOCASE",
+            )?;
+            query
+                .query_map([source], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let removed = tx.execute("DELETE FROM library_categories WHERE label = ?1", [source])?;
+        if affected.is_empty() && removed == 0 {
+            return Err("该分类已不存在，请刷新曲库。".into());
+        }
+        if rename_to.is_some() {
+            tx.execute("INSERT INTO library_categories(label) VALUES (?1)", [destination])?;
+        }
+        let mut current = None;
+        for (id, revision) in &affected {
+            let state = Self::edit_in_transaction(&tx, id, *revision, |score| {
+                score.set_category(destination)
+            })?;
+            if current_id == Some(id.as_str()) {
+                current = Some(state);
+            }
+        }
+        tx.commit()?;
+        Ok(CategoryChange {
+            affected: affected.len(),
+            current,
+        })
     }
 
     pub fn search_filtered(
@@ -303,7 +515,14 @@ impl Library {
         };
         let mut statement = self.conn.prepare(&format!(
             "SELECT id, title, artist, {CATEGORY_LABEL},
-                    COALESCE(json_extract(content_json, '$.Favorite') = 1, 0) AS favorite
+                    COALESCE(json_extract(content_json, '$.Favorite') = 1, 0) AS favorite,
+                    COALESCE(NULLIF(json_extract(content_json, '$.SelectedKey'), ''), json_extract(content_json, '$.OriginalKey'), ''),
+                    COALESCE(CAST(json_extract(content_json, '$.Capo') AS TEXT), ''),
+                    audio_sha256 IS NOT NULL AND backing_json IS NOT NULL,
+                    CASE WHEN backing_json IS NOT NULL THEN
+                        (SELECT size FROM media_assets WHERE sha256 = songs.audio_sha256) END,
+                    CASE WHEN json_type(content_json, '$.UpdatedAt') = 'text'
+                        THEN json_extract(content_json, '$.UpdatedAt') END
              FROM songs WHERE {predicate} AND (?2 = 0 OR favorite = 1)
                  AND (?3 IS NULL OR {CATEGORY_LABEL} = ?3 COLLATE NOCASE)
              ORDER BY row_id DESC LIMIT 200"
@@ -315,6 +534,11 @@ impl Library {
                 artist: row.get(2)?,
                 category: row.get(3)?,
                 favorite: row.get(4)?,
+                key: row.get(5)?,
+                capo: row.get(6)?,
+                has_backing: row.get(7)?,
+                backing_bytes: row.get(8)?,
+                legacy_updated_at: row.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -355,6 +579,10 @@ fn store_audio(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<Stri
     if bytes.len() < 12 || !(standard_container || mpeg_sync) {
         return Err("伴奏文件头与受支持的音频格式不符。".into());
     }
+    store_asset_bytes(tx, assets, bytes)
+}
+
+fn store_asset_bytes(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<String> {
     let hash = hex_digest(bytes);
     let path = assets.join(&hash);
     if !path.is_file() {

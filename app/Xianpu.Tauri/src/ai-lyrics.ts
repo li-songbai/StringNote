@@ -73,7 +73,8 @@ export function compactAiLyrics(rawMain: string, main: string, alternatives: str
   return { Text: plain.text, AltLyrics: alt, Chords: [...anchors.values()] };
 }
 
-export function fitAiVocalPhrases(score: Score, boundaries: Set<Line>, canvas: HTMLCanvasElement) {
+export function fitAiVocalPhrases(score: Score, boundaries: Set<Line>, canvas: HTMLCanvasElement,
+  acceptJoins?: (joins: { index: number; separator: string }[]) => void) {
   const context = canvas.getContext("2d");
   if (!context || score.Lines.length < 2) return 0;
   const base = layoutScore(canvas, score);
@@ -85,7 +86,7 @@ export function fitAiVocalPhrases(score: Score, boundaries: Set<Line>, canvas: H
       if (next) starts.add(next);
     }
   }
-  let joined = 0;
+  const joins: { index: number; separator: string }[] = [];
   for (let index = 0; index + 1 < draft.Lines.length;) {
     const [left, right] = [draft.Lines[index], draft.Lines[index + 1]];
     if (starts.has(right) || left.IsReferenceLine || right.IsReferenceLine || right.PartTitle?.trim()
@@ -114,12 +115,34 @@ export function fitAiVocalPhrases(score: Score, boundaries: Set<Line>, canvas: H
     for (const section of draft.TabSections) {
       if (section.InsertAfterLineIndex !== undefined && section.InsertAfterLineIndex > index) section.InsertAfterLineIndex--;
     }
-    joined++;
+    joins.push({ index, separator });
   }
-  if (!joined) return 0;
+  if (!joins.length) return 0;
   const fitted = layoutScore(canvas, draft);
   if (fitted.continuousHeight > base.continuousHeight || fitted.pages.length > base.pages.length) return 0;
   score.Lines = draft.Lines;
   score.TabSections = draft.TabSections;
-  return joined;
+  acceptJoins?.(joins);
+  return joins.length;
+}
+
+export function planWrittenLyricsCompaction(score: Score, canvas: HTMLCanvasElement) {
+  const compacted = score.Lines.map((line) => {
+    if (line.IsReferenceLine) return line;
+    const main = compact(line.Text);
+    const seen = new Set<number>();
+    const Chords = line.Chords.flatMap((chord) => {
+      const Position = main.offsets[chord.Position] ?? main.text.length;
+      const key = Position * 2 + Number(chord.BeforeChar);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ ...chord, Position }];
+    });
+    return { ...line, Text: main.text, AltLyrics: line.AltLyrics.map((verse) => compact(verse).text), Chords };
+  });
+  const rows = compacted.map((line) => ({ text: line.Text, alternate: line.AltLyrics }));
+  const draft = { ...score, Lines: compacted };
+  let joins: { index: number; separator: string }[] = [];
+  fitAiVocalPhrases(draft, new Set(), canvas, (accepted) => { joins = accepted; });
+  return { kind: "compactLayout" as const, rows, joins };
 }

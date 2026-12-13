@@ -1,0 +1,169 @@
+use serde::{Deserialize, Serialize};
+use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use stringnote_library::Library;
+use tauri::State;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Route {
+    active: Option<PathBuf>,
+    previous: Option<PathBuf>,
+    pending_parent: Option<PathBuf>,
+}
+
+pub struct LibraryLocation {
+    default: PathBuf,
+    actual: PathBuf,
+    route: Mutex<Route>,
+    warning: Option<String>,
+    locked_by_env: bool,
+    _instance_guard: Option<fs::File>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationInfo {
+    current: String,
+    default_path: String,
+    native_directory_controls: bool,
+    pending_parent: Option<String>,
+    locked_by_env: bool,
+    warning: Option<String>,
+}
+
+fn pretty(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") { return format!(r"\\{unc}"); }
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+
+fn persist(directory: &Path, route: &Route) -> Result<(), String> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
+    let pending = directory.join(format!(".library-location-{stamp}.tmp"));
+    let payload = serde_json::to_vec(route).map_err(|error| error.to_string())?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|error| error.to_string())?;
+    let result = (|| {
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&pending, directory.join("library-location.json"))
+    })();
+    if let Err(error) = result { let _ = fs::remove_file(pending); return Err(error.to_string()); }
+    Ok(())
+}
+
+fn read_route(directory: &Path) -> Result<Route, String> {
+    let file = match fs::File::open(directory.join("library-location.json")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Route::default()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut data = Vec::new();
+    file.take(32_769).read_to_end(&mut data).map_err(|error| error.to_string())?;
+    if data.len() > 32_768 { return Err("曲库目录配置无效。".into()); }
+    let route: Route = serde_json::from_slice(&data).map_err(|_| "曲库目录配置已损坏，未创建空曲库。")?;
+    if [&route.active, &route.previous, &route.pending_parent].into_iter().flatten().any(|path| !path.is_absolute()) {
+        return Err("曲库目录配置包含无效路径。".into());
+    }
+    Ok(route)
+}
+
+impl LibraryLocation {
+    pub fn start(default: PathBuf, override_directory: Option<PathBuf>) -> Result<(Library, Self), String> {
+        if let Some(directory) = override_directory {
+            let library = Library::open(&directory).map_err(|error| error.to_string())?;
+            return Ok((library, Self {
+                default, actual: directory, route: Mutex::new(Route::default()),
+                warning: None, locked_by_env: true, _instance_guard: None,
+            }));
+        }
+        fs::create_dir_all(&default).map_err(|error| error.to_string())?;
+        let guard = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+            .open(default.join("library-location.lock")).map_err(|error| error.to_string())?;
+        guard.try_lock().map_err(|_| "已有弦笺窗口在使用此配置，请先退出再打开。")?;
+        let mut route = read_route(&default)?;
+        let mut warning = None;
+        let mut actual = route.active.clone().unwrap_or_else(|| default.clone());
+        if route.active.is_some() && !actual.join("stringnote.db").is_file() {
+            actual = route.previous.as_ref().filter(|path| path.join("stringnote.db").is_file()).cloned()
+                .or_else(|| default.join("stringnote.db").is_file().then(|| default.clone()))
+                .ok_or("当前曲库目录不可用，也没有可回退的旧库。未创建空曲库。")?;
+            warning = Some("新目录不可用，暂用原曲库副本；原目录配置未被修改。".into());
+        }
+        let mut library = Library::open(&actual).map_err(|error| error.to_string())?;
+
+        if warning.is_none() && let Some(parent) = route.pending_parent.clone() {
+            let outcome = (|| {
+                let target = library.copy_to_new_directory(&parent).map_err(|error| error.to_string())?;
+                let replacement = Library::open(&target).map_err(|error| error.to_string())?;
+                let next = Route { active: Some(target.clone()), previous: Some(actual.clone()), pending_parent: None };
+                persist(&default, &next)?;
+                Ok::<_, String>((target, replacement, next))
+            })();
+            match outcome {
+                Ok((target, replacement, next)) => { actual = target; library = replacement; route = next; }
+                Err(error) => {
+                    let mut next = route.clone();
+                    next.pending_parent = None;
+                    if persist(&default, &next).is_ok() { route = next; }
+                    warning = Some(format!("目录迁移未切换，继续使用原曲库：{error}"));
+                }
+            }
+        }
+
+        Ok((library, Self { default, actual, route: Mutex::new(route), warning, locked_by_env: false, _instance_guard: Some(guard) }))
+    }
+
+    pub fn current_path(&self) -> &Path { &self.actual }
+
+    fn info(&self, route: &Route) -> LocationInfo {
+        LocationInfo {
+            current: pretty(&self.actual), default_path: pretty(&self.default),
+            native_directory_controls: cfg!(target_os = "windows"),
+            pending_parent: route.pending_parent.as_deref().map(pretty),
+            locked_by_env: self.locked_by_env, warning: self.warning.clone(),
+        }
+    }
+
+    fn schedule(&self, parent: Option<PathBuf>, to_default: bool) -> Result<LocationInfo, String> {
+        if self.locked_by_env { return Err("当前目录由隔离环境指定，不能在这里变更。".into()); }
+        let parent = if to_default { Some(self.default.clone()) } else { parent };
+        let parent = parent.map(|path| {
+            if !path.is_absolute() { return Err("请选择有效的目标目录。".to_owned()); }
+            let candidate = path.canonicalize().map_err(|error| error.to_string())?;
+            let active = self.actual.canonicalize().map_err(|error| error.to_string())?;
+            if to_default && active.starts_with(&candidate) {
+                return Err("当前曲库已在默认目录内，无需迁回。".into());
+            }
+            if !candidate.is_dir() || candidate.starts_with(&active) {
+                return Err("请选择当前曲库之外的上级目录。".into());
+            }
+            Ok(candidate)
+        }).transpose()?;
+        let mut route = self.route.lock().map_err(|error| error.to_string())?;
+        let mut next = route.clone();
+        if self.warning.is_some() && parent.is_some() {
+            next.active = Some(self.actual.clone());
+        }
+        next.pending_parent = parent;
+        persist(&self.default, &next)?;
+        *route = next;
+        Ok(self.info(&route))
+    }
+}
+
+#[tauri::command]
+pub fn library_location(state: State<'_, LibraryLocation>) -> Result<LocationInfo, String> {
+    let route = state.route.lock().map_err(|error| error.to_string())?;
+    Ok(state.info(&route))
+}
+
+#[tauri::command(async)]
+pub fn schedule_library_directory(state: State<'_, LibraryLocation>, parent: Option<String>, to_default: bool) -> Result<LocationInfo, String> {
+    state.schedule(parent.map(PathBuf::from), to_default)
+}
+
+#[tauri::command(async)]
+pub fn open_library_directory(state: State<'_, LibraryLocation>) -> Result<(), String> {
+    crate::platform::open_directory(&pretty(state.current_path()))
+}

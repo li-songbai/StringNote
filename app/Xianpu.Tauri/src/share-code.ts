@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { Score } from "./score";
 
 export const SHARE_PREFIX = "XIANPU://gz/";
@@ -20,19 +21,13 @@ function fromBase64Url(text: string): Uint8Array {
 }
 
 async function gzipBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new CompressionStream("gzip");
-  const writer = stream.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  const stream = new Blob([new Uint8Array(input)]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 async function gunzipBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new DecompressionStream("gzip");
-  const writer = stream.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+  const stream = new Blob([new Uint8Array(input)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 function encodeStealthBytes(bytes: Uint8Array): string {
@@ -51,6 +46,18 @@ function decodeStealthBytes(text: string): Uint8Array | null {
     else if (cp >= 0xe0100 && cp <= 0xe01ef) bytes.push(16 + (cp - 0xe0100));
   }
   return bytes.length > 8 ? new Uint8Array(bytes) : null;
+}
+
+const legacyStealthHeader = encodeStealthBytes(Uint8Array.of(0x58, 0x50));
+function legacyStealthEnvelope(text: string) {
+  for (const match of text.matchAll(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]+/gu)) {
+    const header = match[0].indexOf(legacyStealthHeader);
+    if (header < 0 || [...match[0].slice(0, header)].length > 2) continue;
+    const payload = match[0].slice(header);
+    if (payload.length > 512 * 1024) throw new Error("旧版口令超过可导入的大小。");
+    const bytes = decodeStealthBytes(payload);
+    if (bytes && bytes.length >= 10) return bytes;
+  }
 }
 
 function crc32(bytes: Uint8Array): number {
@@ -83,7 +90,10 @@ export async function decodeShareInput(text: string): Promise<Score> {
   const trimmed = text.trim();
   if (!trimmed) throw new Error("请先粘贴弦笺分享口令或隐形分享消息。");
 
-  const stealth = decodeStealthBytes(trimmed);
+  const legacyStealth = trimmed.includes(legacyStealthHeader) ? legacyStealthEnvelope(trimmed) : undefined;
+  if (legacyStealth) return invoke<Score>("decode_share_v2", legacyStealth);
+
+  const stealth = trimmed.includes(stealthGzipHeader) ? decodeStealthBytes(trimmed) : null;
   if (stealth) {
     const json = new TextDecoder().decode(await gunzipBytes(stealth));
     return JSON.parse(json) as Score;
@@ -96,11 +106,20 @@ export async function decodeShareInput(text: string): Promise<Score> {
     return JSON.parse(json) as Score;
   }
 
-  if (trimmed.includes("XIANPU://v1/") || trimmed.includes("XIANPU://v2/")) {
-    throw new Error("检测到旧版 WPF Brotli 口令，请用 .xianpu.json 或 .xianpu.zip 导入，或在 Tauri 版重新生成口令。");
+  const legacy = trimmed.match(/XIANPU:\/\/v([12])\/([A-Za-z0-9_-]+)/);
+  if (legacy) {
+    if (legacy[2].length > Math.ceil(256 * 1024 * 4 / 3)) throw new Error("旧版口令超过可导入的大小。");
+    return invoke<Score>(legacy[1] === "2" ? "decode_share_v2" : "decode_share_v1", fromBase64Url(legacy[2]));
   }
 
   throw new Error("未识别到有效的弦笺分享口令。");
+}
+
+const stealthGzipHeader = encodeStealthBytes(Uint8Array.of(0x1f, 0x8b, 0x08));
+
+export function looksLikeShareInput(text: string): boolean {
+  return text.includes(stealthGzipHeader) || text.includes(legacyStealthHeader) || [SHARE_PREFIX, "XIANPU://v1/", "XIANPU://v2/"]
+    .some((prefix) => text.includes(prefix));
 }
 
 export async function embedScoreInPng(png: Uint8Array, score: Score): Promise<Uint8Array> {

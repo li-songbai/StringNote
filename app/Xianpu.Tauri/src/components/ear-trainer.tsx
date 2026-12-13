@@ -1,7 +1,8 @@
+import { webAudioOutput } from "@/web-audio-output";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { buildEarQuestion, detectKeyFromPcm, type AudioKeyResult, type EarDifficulty, type EarQuestion, type EarStage } from "@/ear-trainer";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { buildEarQuestion, type EarDifficulty, type EarQuestion, type EarStage } from "@/ear-trainer";
 import { midiFrequency } from "@/tunings";
 import type { Message } from "@/session";
 
@@ -19,20 +20,20 @@ const diffOptions: { id: EarDifficulty; label: string }[] = [
   { id: "advanced", label: "大师" },
 ];
 
-export function EarTrainer({ root, minor, message, onApplyKey }: {
-  root: number; minor: boolean; message: Message; onApplyKey?: (root: number, minor: boolean) => void;
+export function EarTrainer({ root, minor, message, warmupRequest = 0 }: {
+  warmupRequest?: number;
+  root: number; minor: boolean; message: Message;
 }) {
   const [stage, setStage] = useState<EarStage>("degree");
   const [difficulty, setDifficulty] = useState<EarDifficulty>("beginner");
   const [question, setQuestion] = useState<EarQuestion>(() => buildEarQuestion("degree", root, minor, "beginner"));
+  const [warmup, setWarmup] = useState<{ index: number; right: number; done: boolean } | null>(null);
+  const lastWarmupRequest = useRef(0);
   const [picked, setPicked] = useState<string | null>(null);
   const [stats, setStats] = useState({ right: 0, total: 0, streak: 0 });
   const [droneOn, setDroneOn] = useState(false);
-  const [detecting, setDetecting] = useState(false);
-  const [keyResult, setKeyResult] = useState<{ file: string; data: AudioKeyResult } | null>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const droneRef = useRef<{ osc: OscillatorNode; gain: GainNode } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const stopDrone = useCallback(() => {
     const active = droneRef.current;
@@ -72,7 +73,7 @@ export function EarTrainer({ root, minor, message, onApplyKey }: {
           gain.gain.setValueAtTime(0.001, t);
           gain.gain.exponentialRampToValueAtTime(vol, t + 0.015);
           gain.gain.exponentialRampToValueAtTime(0.001, t + stepSec * 0.92);
-          osc.connect(gain).connect(ctx.destination);
+          osc.connect(gain).connect(webAudioOutput(ctx));
           osc.start(t);
           osc.stop(t + stepSec * 0.95);
         });
@@ -91,7 +92,7 @@ export function EarTrainer({ root, minor, message, onApplyKey }: {
       osc.type = "sine";
       osc.frequency.setValueAtTime(midiFrequency(36 + root, 440), ctx.currentTime);
       gain.gain.setValueAtTime(0.055, ctx.currentTime);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(webAudioOutput(ctx));
       osc.start();
       droneRef.current = { osc, gain };
       setDroneOn(true);
@@ -112,10 +113,33 @@ export function EarTrainer({ root, minor, message, onApplyKey }: {
     setPicked(null);
   }, [stage, root, minor, difficulty]);
 
+  const warmupStages: EarStage[] = ["key_find", "degree", "interval", "chord_color", "progression", "degree", "interval", "progression"];
+
+  function startWarmup() {
+    setWarmup({ index: 0, right: 0, done: false });
+    nextQuestion("key_find", difficulty);
+  }
+  useEffect(() => {
+    if (warmupRequest <= 0 || lastWarmupRequest.current === warmupRequest) return;
+    lastWarmupRequest.current = warmupRequest;
+    setWarmup({ index: 0, right: 0, done: false });
+    nextQuestion("key_find", difficulty);
+  }, [difficulty, nextQuestion, warmupRequest]);
+
+  function advance() {
+    if (!warmup || warmup.done) { nextQuestion(); return; }
+    if (picked === null) return;
+    const index = warmup.index + 1;
+    if (index >= warmupStages.length) { setWarmup({ ...warmup, done: true }); return; }
+    setWarmup({ ...warmup, index });
+    nextQuestion(warmupStages[index], difficulty);
+  }
+
   function answer(optionId: string) {
     if (picked !== null) return;
     setPicked(optionId);
     const correct = optionId === question.answerId;
+    if (correct) setWarmup((previous) => previous && !previous.done ? { ...previous, right: previous.right + 1 } : previous);
     setStats((prev) => ({
       right: prev.right + (correct ? 1 : 0),
       total: prev.total + 1,
@@ -123,101 +147,42 @@ export function EarTrainer({ root, minor, message, onApplyKey }: {
     }));
   }
 
-  async function onAudioFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.item(0);
-    event.currentTarget.value = "";
-    if (!file || detecting) return;
-    if (file.size > 64 * 1024 * 1024) { message("音频文件超过 64 MiB。", true); return; }
-    setDetecting(true);
-    try {
-      const ctx = await ensureAudio();
-      const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
-      const left = buffer.getChannelData(0);
-      let mono: Float32Array;
-      if (buffer.numberOfChannels > 1) {
-        const right = buffer.getChannelData(1);
-        mono = new Float32Array(left.length);
-        for (let i = 0; i < left.length; i++) mono[i] = 0.5 * (left[i] + right[i]);
-      } else {
-        mono = left;
-      }
-      const data = detectKeyFromPcm(mono, buffer.sampleRate);
-      setKeyResult({ file: file.name, data });
-      message(`音频定调完成：推荐 ${data.candidates[0]?.label ?? "未知"}。`);
-    } catch (error) {
-      message(`音频定调失败：${String(error)}`, true);
-    } finally {
-      setDetecting(false);
-    }
-  }
-
   const accuracy = stats.total ? Math.round((stats.right / stats.total) * 100) : 0;
 
   return (
-    <section className="grid gap-3.5" aria-label="五阶练耳扒谱室">
+    <section className="grid gap-3.5" aria-label="五阶练耳训练">
       {/* Top Stage + Difficulty + Accuracy Strip (10-daily-gym-ear.png) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100 p-0.5">
-            {stageOptions.map((item) => (
-              <button key={item.id} type="button" onClick={() => setStage(item.id)}
-                className={`cursor-pointer rounded-lg px-3 py-1 text-xs transition ${
-                  stage === item.id ? "bg-white font-semibold text-[#236B46] shadow-xs" : "text-zinc-500 hover:text-zinc-800"
-                }`}>
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <div className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100 p-0.5">
-            {diffOptions.map((item) => (
-              <button key={item.id} type="button" onClick={() => setDifficulty(item.id)}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs transition ${
-                  difficulty === item.id ? "bg-white font-semibold text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-800"
-                }`}>
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <Button type="button" size="sm" variant="outline" className="h-8 rounded-xl text-xs"
-            disabled={detecting} onClick={() => fileInputRef.current?.click()}>
-            {detecting ? "分析调性中..." : "🎧 真歌音频定调"}
-          </Button>
-          <input ref={fileInputRef} type="file" accept="audio/*" hidden onChange={(event) => void onAudioFile(event)} />
+          <ToggleGroup type="single" size="sm" className="studio-segmented" aria-label="练耳阶段" value={stage}
+            onValueChange={(id) => { const next = stageOptions.find((item) => item.id === id); if (next) { setWarmup(null); setStage(next.id); } }}>
+            {stageOptions.map((item) => <ToggleGroupItem key={item.id} value={item.id}>{item.label}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <ToggleGroup type="single" size="sm" className="studio-segmented" aria-label="练耳难度" value={difficulty}
+            onValueChange={(id) => { const next = diffOptions.find((item) => item.id === id); if (next) { setWarmup(null); setDifficulty(next.id); } }}>
+            {diffOptions.map((item) => <ToggleGroupItem key={item.id} value={item.id}>{item.label}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <Button type="button" size="sm" variant="outline" onClick={startWarmup}>5 分钟练耳热身</Button>
         </div>
-
         <span className="rounded-full border border-[#C5E0CF] bg-[#EEF6F1] px-3 py-1 text-xs font-semibold text-[#236B46]">
           连对 {stats.streak} · 总正确率 {accuracy}% ({stats.right}/{stats.total})
         </span>
       </div>
-
-      {/* Real-song Key Result Banner */}
-      {keyResult && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C5E0CF] bg-[#EEF6F1]/70 px-4 py-2.5 text-xs">
-          <span role="status" className="text-zinc-800">
-            <strong>《{keyResult.file}》</strong>({keyResult.data.analyzedSeconds}s) 候选调性：
-            {keyResult.data.candidates.map((c) => `${c.label} (${c.confidence}%)`).join(" / ")}
-            {keyResult.data.ambiguousRelative ? " · 关系大小调接近，建议用主音 Drone 听感确认" : ""}
-          </span>
-          {onApplyKey && keyResult.data.candidates[0] && (
-            <Button type="button" size="sm" className="h-7 rounded-full px-3 text-xs"
-              onClick={() => onApplyKey(keyResult.data.candidates[0].root, keyResult.data.candidates[0].minor)}>
-              应用 {keyResult.data.candidates[0].label}
-            </Button>
-          )}
-        </div>
-      )}
-
       {/* Main Question Stage Card */}
       <div className="grid gap-3.5 rounded-xl border border-zinc-200 bg-zinc-50/50 p-4">
+        {warmup && <div role="status" className="text-xs font-semibold text-[#236B46]">
+          {warmup.done ? `热身完成 · 答对 ${warmup.right}/${warmupStages.length} 题` : `综合热身 · 第 ${warmup.index + 1}/${warmupStages.length} 题 · ${stageOptions.find((item) => item.id === warmupStages[warmup.index])?.label}`}
+          {warmup.done && <Button type="button" size="sm" variant="ghost" onClick={() => { setWarmup(null); nextQuestion(); }}>回到常规练耳</Button>}
+        </div>}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 className="m-0 text-sm font-bold text-zinc-900">{question.prompt}</h3>
             <p className="mt-1 text-xs text-zinc-500">{question.hint}</p>
           </div>
-          <Button type="button" size="sm" className="rounded-full px-4" onClick={() => nextQuestion()}>下一题 →</Button>
+          <Button type="button" size="sm" className="rounded-full px-4" disabled={!!warmup && (warmup.done || picked === null)} onClick={advance}>{warmup && warmup.index === warmupStages.length - 1 ? "完成热身" : "下一题 →"}</Button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="studio-mini-transport" aria-label="练耳试听">
           <Button type="button" size="sm" className="rounded-lg bg-[#236B46] px-4 text-white hover:bg-[#1B5437]"
             onClick={() => void playGroups(question.sequence, stage === "interval" ? 0.55 : 0.68)}>
             ▶ 播放题目

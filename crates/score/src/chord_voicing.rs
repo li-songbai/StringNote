@@ -1,5 +1,5 @@
 use crate::{LyricLine, chord_transpose::Symbol};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     sync::OnceLock,
@@ -7,6 +7,47 @@ use std::{
 
 static CATALOG: OnceLock<HashMap<Symbol, Vec<Shape>>> = OnceLock::new();
 const OPEN_MIDI: [i32; 6] = [40, 45, 50, 55, 59, 64];
+
+pub fn chord_audition_step(
+    frets: [Option<u8>; 6],
+    capo: &str,
+) -> Result<crate::TabPlaybackStep, &'static str> {
+    if frets.iter().flatten().any(|&fret| fret > 36) {
+        return Err("试听指法的品位无效。");
+    }
+    let capo = i32::from(crate::parse_capo(capo));
+    let notes: Vec<_> = frets
+        .into_iter()
+        .zip(OPEN_MIDI)
+        .enumerate()
+        .filter_map(|(string, (fret, open))| {
+            fret.map(|fret| crate::TabPlaybackNote {
+                string: (5 - string) as u8,
+                pitch: (open + i32::from(fret) + capo) as u8,
+                link_to_next: crate::TabPlaybackLink::None,
+                pitch_effect: None,
+                grace: None,
+            })
+        })
+        .collect();
+    if notes.is_empty() {
+        return Err("这个指法没有可试听的音。");
+    }
+    Ok(crate::TabPlaybackStep {
+        bar: 0,
+        visit: 0,
+        columns: (0.0, 1.0),
+        quarter_beats: 2.0,
+        notes,
+        strum_interval_ms: 18,
+        accent: false,
+        palm_mute: false,
+        let_ring: true,
+        is_rest: false,
+        strike: crate::TabStrike::None,
+        dead_strings: 0,
+    })
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -16,6 +57,8 @@ struct Shape {
     #[serde(rename = "Type")]
     kind: String,
     frets: [Option<i32>; 6],
+    #[serde(default)]
+    fingers: [u8; 6],
     base_fret: i32,
     barre: Option<Barre>,
 }
@@ -63,6 +106,123 @@ pub(super) fn default_frets(name: &str) -> Option<[Option<i32>; 6]> {
     catalog().get(&symbol)?.first().map(|shape| shape.frets)
 }
 
+pub fn saved_chord_fingering(name: &str, id: &str) -> Option<[Option<u8>; 6]> {
+    if id.starts_with("generated:") {
+        return score_chord_voicings(name).into_iter().find(|shape| shape.id == id).map(|shape| shape.frets);
+    }
+    let symbol = Symbol::read(name)?.catalog_key();
+    let shape = catalog()
+        .get(&symbol)?
+        .iter()
+        .find(|shape| shape.id == id)?;
+    Some(
+        shape
+            .frets
+            .map(|fret| fret.and_then(|fret| u8::try_from(fret).ok())),
+    )
+}
+
+#[derive(Serialize)]
+pub struct ChordVoicing {
+    pub id: String,
+    pub frets: [Option<u8>; 6],
+    pub fingers: [u8; 6],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<&'static str>,
+}
+
+pub fn score_chord_voicings(name: &str) -> Vec<ChordVoicing> {
+    let Some(symbol) = Symbol::read(name).map(Symbol::catalog_key) else {
+        return Vec::new();
+    };
+    let mut choices: Vec<_> = catalog()
+        .get(&symbol)
+        .into_iter()
+        .flatten()
+        .map(|shape| ChordVoicing {
+            id: shape.id.clone(),
+            frets: shape
+                .frets
+                .map(|fret| fret.and_then(|fret| u8::try_from(fret).ok())),
+            fingers: shape.fingers,
+            family: None,
+        })
+        .collect();
+    for (family, frets) in caged_shapes(&symbol) {
+        if let Some(choice) = choices.iter_mut().find(|choice| choice.frets == frets) {
+            choice.family = Some(family);
+        } else {
+            choices.push(generated_shape(frets, Some(family)));
+        }
+    }
+    if choices.len() < 6 {
+        for frets in crate::chord_fingerings(name, [40, 45, 50, 55, 59, 64]) {
+            if choices.iter().any(|choice| choice.frets == frets) {
+                continue;
+            }
+            choices.push(generated_shape(frets, None));
+            if choices.len() == 6 {
+                break;
+            }
+        }
+    }
+    choices
+}
+
+fn caged_shapes(symbol: &Symbol) -> impl Iterator<Item = (&'static str, [Option<u8>; 6])> {
+    // Open-position templates from the low E string to the high E string. -1 means muted.
+    const FORMS: [(&str, usize, [i8; 6], [i8; 6]); 5] = [
+        ("C", 0, [-1, 3, 2, 0, 1, 0], [-1, 3, 1, 0, 1, -1]),
+        ("A", 9, [-1, 0, 2, 2, 2, 0], [-1, 0, 2, 2, 1, 0]),
+        ("G", 7, [3, 2, 0, 0, 0, 3], [3, 1, 0, 0, 3, 3]),
+        ("E", 4, [0, 2, 2, 1, 0, 0], [0, 2, 2, 0, 0, 0]),
+        ("D", 2, [-1, -1, 0, 2, 3, 2], [-1, -1, 0, 2, 3, 1]),
+    ];
+    let quality = symbol.quality.as_str();
+    let enabled = symbol.bass.is_none() && matches!(quality, "" | "m");
+    let root = symbol.root;
+    let minor = quality == "m";
+    FORMS.into_iter().filter_map(move |(family, open_root, major, minor_form)| {
+        if !enabled {
+            return None;
+        }
+        let shift = ((root + 12 - open_root) % 12) as u8;
+        let template = if minor { minor_form } else { major };
+        Some((family, template.map(|fret| u8::try_from(fret).ok().map(|fret| fret + shift))))
+    })
+}
+
+fn generated_shape(frets: [Option<u8>; 6], family: Option<&'static str>) -> ChordVoicing {
+    let id = frets.map(|fret| fret.map_or("x".into(), |fret| fret.to_string())).join("-");
+    ChordVoicing { id: format!("generated:{id}"), frets, fingers: [0; 6], family }
+}
+
+#[cfg(test)]
+#[test]
+fn standard_triads_have_five_caged_families() {
+    let tuning = [40, 45, 50, 55, 59, 64];
+    for root in crate::chord_transpose::SHARPS {
+        for quality in ["", "m"] {
+            let name = format!("{root}{quality}");
+            let symbol = Symbol::read(&name).unwrap();
+            let choices = score_chord_voicings(&name);
+            assert!(choices.len() >= 6, "{name}");
+            let families: Vec<_> = choices.iter().filter(|shape| shape.family.is_some()).collect();
+            assert_eq!(families.len(), 5, "{name}");
+            for shape in families {
+                let pitches = shape.frets.iter().zip(tuning).fold(0_u16, |mask, (fret, open)| {
+                    fret.map_or(mask, |fret| mask | (1 << ((open + fret) % 12)))
+                });
+                let third = if quality == "m" { 3 } else { 4 };
+                let expected = [0, third, 7].into_iter().fold(0_u16, |mask, interval| {
+                    mask | (1 << ((symbol.root + interval) % 12))
+                });
+                assert_eq!(pitches, expected, "{name} {:?}", shape.family);
+            }
+        }
+    }
+}
+
 pub(super) fn curated_frets(symbol: &Symbol) -> Vec<[Option<u8>; 6]> {
     catalog()
         .get(symbol)
@@ -95,6 +255,9 @@ pub(super) fn assign_curated_voicings(lines: &mut [LyricLine]) {
             .sort_by_key(|&index| (line.chords[index].position, !line.chords[index].before_char));
         for index in chord_order {
             let chord = &mut line.chords[index];
+            if chord.shape_id.starts_with("custom:") {
+                continue;
+            }
             let Some(symbol) = Symbol::read(&chord.name).map(Symbol::catalog_key) else {
                 continue;
             };

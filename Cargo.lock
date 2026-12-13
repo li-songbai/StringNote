@@ -3431,10 +3431,13 @@ dependencies = [
 name = "stringnote-score"
 version = "0.1.0"
 dependencies = [
+ "brotli",
+ "crc32fast",
  "encoding_rs",
  "regex",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "uuid",
  "zip",
 ]
@@ -3447,6 +3450,7 @@ dependencies = [
  "pdf-writer",
  "png",
  "serde",
+ "serde_json",
  "stringnote-audio",
  "stringnote-library",
  "stringnote-score",

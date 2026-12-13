@@ -1,4 +1,4 @@
-use crate::{Library, Result, hex_digest};
+use crate::{Library, Result, drill_progress, hex_digest, notebook, real_song};
 use rusqlite::{
     Connection,
     backup::{Backup, StepResult},
@@ -23,12 +23,21 @@ struct BackupManifest {
     version: u32,
     songs: usize,
     assets: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notebook_cards: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drill_records: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    real_songs: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BackupSummary {
     pub songs: usize,
     pub assets: usize,
+    pub notebook_cards: usize,
+    pub drill_records: usize,
+    pub real_songs: usize,
 }
 
 impl Library {
@@ -55,11 +64,15 @@ impl Library {
         let db_bytes = fs::read(&snapshot_path)?;
         let _ = snapshot_path.close();
 
+        let notebook_cards = notebook::read_notebook(&self.conn)?.len();
         let manifest = serde_json::to_vec_pretty(&BackupManifest {
             format: BACKUP_FORMAT.to_owned(),
             version: BACKUP_VERSION,
             songs,
             assets: asset_hashes.len(),
+            notebook_cards: Some(notebook_cards),
+            drill_records: Some(drill_progress::read_drill_progress(&self.conn)?.len()),
+            real_songs: Some(real_song::list_tracks(&self.conn)?.len()),
         })?;
         let mut total = db_bytes.len() as u128 + manifest.len() as u128;
         if total > MAX_RESTORE_BYTES || asset_hashes.len() + 2 > MAX_ENTRIES {
@@ -148,12 +161,15 @@ impl Library {
                     |row| row.get(0),
                 )
                 .map_err(|_| "备份中的数据库缺少有效的弦笺版本标记。")?;
-            if version != "1" && version != "2" {
+            if !matches!(version.as_str(), "1" | "2" | "3") {
                 return Err("不支持此版本的弦笺实验曲库备份。".into());
             }
-            if version == "1" {
+            if version != "3" {
                 let tx = check.transaction()?;
-                tx.execute_batch(crate::history::MIGRATION)?;
+                if version == "1" {
+                    tx.execute_batch(crate::history::MIGRATION)?;
+                }
+                tx.execute_batch(crate::CATEGORY_MIGRATION)?;
                 tx.commit()?;
             }
             let integrity: String =
@@ -170,6 +186,7 @@ impl Library {
             check.prepare("SELECT content_json, revision, history_step, audio_sha256, backing_json FROM songs")?;
             check.prepare("SELECT snapshot FROM song_history")?;
             check.prepare("SELECT rowid FROM songs_fts")?;
+            check.prepare("SELECT label FROM library_categories")?;
             let songs: usize = check
                 .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get::<_, i64>(0))?
                 as usize;
@@ -182,6 +199,29 @@ impl Library {
         if (manifest.songs, manifest.assets) != (songs, expected_hashes.len()) {
             return Err("曲库备份内容与清单不一致。".into());
         }
+
+        // Older backups have no notebook table. Copy local cards into the staged
+        // database before restoring, so they are not erased by an old score backup.
+        check.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
+        let backup_cards = notebook::read_notebook(&check)?;
+        if manifest.notebook_cards.is_some_and(|count| count != backup_cards.len()) {
+            return Err("备份收集本的卡片数与清单不一致。".into());
+        }
+        let restored_cards = notebook::merge_notebooks(notebook::read_notebook(&self.conn)?, backup_cards);
+        notebook::write_notebook(&check, &restored_cards)?;
+        check.execute_batch(drill_progress::DRILL_SCHEMA)?;
+        let backup_drill = drill_progress::read_drill_progress(&check)?;
+        if manifest.drill_records.is_some_and(|count| count != backup_drill.len()) {
+            return Err("备份练功记录数量与清单不一致。".into());
+        }
+        let restored_drill = drill_progress::merge_drill_progress(drill_progress::read_drill_progress(&self.conn)?, backup_drill)?;
+        drill_progress::write_drill_progress(&check, &restored_drill)?;
+        check.execute_batch(real_song::DECK_SCHEMA)?;
+        let backup_songs = real_song::list_tracks(&check)?.len();
+        if manifest.real_songs.is_some_and(|count| count != backup_songs) {
+            return Err("备份真歌数量与清单不一致。".into());
+        }
+        let real_songs = self.merge_local_real_songs(&mut check, &expected_hashes)?;
 
         let mut extracted_assets: Vec<(String, Vec<u8>)> =
             Vec::with_capacity(expected_hashes.len());
@@ -220,6 +260,9 @@ impl Library {
         Ok(BackupSummary {
             songs,
             assets: extracted_assets.len(),
+            notebook_cards: restored_cards.len(),
+            drill_records: restored_drill.len(),
+            real_songs,
         })
     }
 }

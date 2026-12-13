@@ -1,3 +1,4 @@
+import { webAudioOutput } from "@/web-audio-output";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Mic, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -185,7 +186,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.exponentialRampToValueAtTime(0.16, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-      oscillator.connect(gain).connect(context.destination);
+      oscillator.connect(gain).connect(webAudioOutput(context));
       oscillator.onended = () => {
         if (reference.current === context) reference.current = null;
         if (context?.state !== "closed") void context?.close().catch(() => {});

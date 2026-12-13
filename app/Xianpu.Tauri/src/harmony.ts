@@ -79,9 +79,32 @@ export function transposeChordName(symbol: string, semitones: number, preferFlat
   return `${root}${parsed.quality}${bass}`;
 }
 
+/** The WPF writing palette is a transposed template in the relative-major key. */
+export function commonChordPalette(key: string): string[] {
+  const clean = key.trim();
+  const tonic = parseKeyName(clean);
+  const semitones = (tonic.root + (tonic.minor ? 3 : 0)) % 12;
+  const preferFlats = /^[A-G]b/i.test(clean) || clean.includes("♭") || /^(F|Dm|Gm|Cm|Fm|Bbm|Ebm|Abm)$/i.test(clean);
+  return ["C", "Dm", "Em", "F", "G", "Am", "G7", "Fmaj7", "Em7", "Dm7", "Am7", "Cadd9", "G/B", "Cmaj7"]
+    .map((chord) => transposeChordName(chord, semitones, preferFlats));
+}
+
 export function isBarreChord(symbol: string): boolean {
   const base = symbol.trim().split("/")[0].replace("♯", "#").replace("♭", "b");
   return !openFriendly.has(base);
+}
+
+export function chordDegreeName(name: string, key: string) {
+  const normalize = (text: string) => text.trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  const match = /^([A-Ga-g][#b]?)(.*)$/.exec(normalize(name));
+  if (!match) return name;
+  const { root, minor } = parseKeyName(key);
+  const majorRoot = root + (minor ? 3 : 0);
+  const flats = /b|♭/.test(key) || /^(F|Dm|Gm|Cm|Fm)$/i.test(key.trim());
+  const scale = flats ? ["1", "b2", "2", "b3", "3", "4", "b5", "5", "b6", "6", "b7", "7"]
+    : ["1", "#1", "2", "b3", "3", "4", "#4", "5", "#5", "6", "b7", "7"];
+  const degree = (note: string) => scale[pitchClass(noteOffsets[note[0].toUpperCase() + note.slice(1)] - majorRoot)];
+  return degree(match[1]) + match[2].replace(/\/([A-Ga-g][#b]?)$/, (_, bass: string) => "/" + degree(bass));
 }
 
 function classifyChord(symbol: string, keyRoot: number, keyMinor: boolean): { roman: string; role: ChordHarmonicItem["role"] } {
@@ -169,9 +192,10 @@ export function analyzeSongHarmony(score: Score): HarmonyAnalysis {
 
   const totalInstances = items.reduce((sum, item) => sum + item.count, 0) || 1;
   const recommendations: CapoRecommendation[] = [];
+  const currentCapo = Math.min(12, Number(score.Capo?.match(/\d+/)?.[0] ?? 0));
 
   for (let capo = 0; capo <= 7; capo++) {
-    const shift = -capo;
+    const shift = currentCapo - capo;
     const playRoot = pitchClass(keyInfo.root + shift);
     const playMajorRoot = keyInfo.minor ? pitchClass(playRoot + 3) : playRoot;
     const preferFlats = playMajorRoot === 5 || playMajorRoot === 10 || playMajorRoot === 3;

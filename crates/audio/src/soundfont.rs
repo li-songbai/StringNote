@@ -6,13 +6,42 @@ use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use std::{
     io::Cursor,
     num::{NonZeroU16, NonZeroU32},
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 use stringnote_score::{TabPitchEffect, TabPlaybackLink, TabPlaybackStep, TabStrike};
 
 const SAMPLE_RATE: u32 = 32_000;
 const BEND_RANGE: i32 = 12;
 type Bank = OnceLock<Result<Arc<SoundFont>, String>>;
+pub const MAX_CUSTOM_SOUNDFONT_BYTES: usize = 64 * 1024 * 1024;
+static OVERRIDES: RwLock<[Option<CustomSoundFont>; 4]> = RwLock::new([None, None, None, None]);
+
+#[derive(Clone)]
+pub struct CustomSoundFont(Arc<SoundFont>);
+
+impl CustomSoundFont {
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 12 || bytes.len() > MAX_CUSTOM_SOUNDFONT_BYTES
+            || bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"sfbk")
+        {
+            return Err("请选择 64 MiB 以内的有效 SoundFont 2 文件。".into());
+        }
+        let length = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let end = length.checked_add(8).filter(|end| (12..=bytes.len()).contains(end))
+            .ok_or("SoundFont 文件数据不完整。")?;
+        let soundfont = SoundFont::new(&mut Cursor::new(&bytes[..end]))
+            .map_err(|error| error.to_string())?;
+        if !soundfont.get_presets().iter().any(|preset| (0..128).contains(&preset.get_bank_number())) {
+            return Err("SoundFont 中没有可试听的乐器预设。".into());
+        }
+        Ok(Self(Arc::new(soundfont)))
+    }
+}
+
+pub fn set_custom_soundfont(tone: GuitarTone, font: Option<CustomSoundFont>) -> Result<(), String> {
+    OVERRIDES.write().map_err(|_| "音色槽暂不可用。")?[tone.slot()] = font;
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 struct StringVoice {
@@ -70,10 +99,15 @@ pub enum GuitarTone {
     Steel,
     Nylon,
     Electric,
+    Overdrive,
 }
 
 impl GuitarTone {
-    fn bank(self) -> Result<(&'static Arc<SoundFont>, i32), String> {
+    fn slot(self) -> usize {
+        match self { Self::Steel => 0, Self::Nylon => 1, Self::Electric => 2, Self::Overdrive => 3 }
+    }
+
+    fn bank(self) -> Result<(Arc<SoundFont>, i32, bool), String> {
         static STEEL: Bank = OnceLock::new();
         static NYLON: Bank = OnceLock::new();
         static ELECTRIC: Bank = OnceLock::new();
@@ -88,7 +122,7 @@ impl GuitarTone {
                 include_bytes!("../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_nylon.sf2"),
                 24,
             ),
-            Self::Electric => (
+            Self::Electric | Self::Overdrive => (
                 &ELECTRIC,
                 include_bytes!(
                     "../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_electric_clean.sf2"
@@ -96,13 +130,17 @@ impl GuitarTone {
                 27,
             ),
         };
+        if let Some(font) = &OVERRIDES.read().map_err(|_| "音色槽暂不可用。")?[self.slot()] {
+            let custom_program = if matches!(self, Self::Overdrive) { 29 } else { program };
+            return Ok((Arc::clone(&font.0), custom_program, true));
+        }
         let bank = cache.get_or_init(|| {
             SoundFont::new(&mut Cursor::new(bytes))
                 .map(Arc::new)
                 .map_err(|error| error.to_string())
         });
         bank.as_ref()
-            .map(|bank| (bank, program))
+            .map(|bank| (Arc::clone(bank), program, false))
             .map_err(Clone::clone)
     }
 }
@@ -115,7 +153,7 @@ pub(super) fn render_tab_preview(
     if !(12.0..=360.0).contains(&bpm) {
         return Err("六线谱试听速度超出范围。".into());
     }
-    let (bank, program) = tone.bank()?;
+    let (bank, program, custom) = tone.bank()?;
     let presets = bank.get_presets();
     let preset = presets
         .iter()
@@ -128,7 +166,7 @@ pub(super) fn render_tab_preview(
         })
         .ok_or("吉他 SoundFont 没有可用的预设。")?;
     let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
-    let mut synth = Synthesizer::new(bank, &settings).map_err(|error| error.to_string())?;
+    let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
     let mut voices: [Option<StringVoice>; 6] = [None; 6];
     for channel in 0..voices.len() as i32 {
         synth.process_midi_message(channel, 0xB0, 0, preset.get_bank_number());
@@ -235,7 +273,7 @@ pub(super) fn render_tab_preview(
                     initial_bend = active.bend;
                 }
                 Some(active)
-                    if matches!(
+                    if note.grace.is_none() && matches!(
                         active.link,
                         TabPlaybackLink::Slide
                             | TabPlaybackLink::HammerOn
@@ -253,10 +291,17 @@ pub(super) fn render_tab_preview(
                 }
                 _ => {
                     release(&mut synth, string, voice);
-                    initial_bend = note
-                        .pitch_effect
-                        .as_ref()
-                        .map_or(0.0, |effect| pitch_at(effect, 0.0, 0.0));
+                    if let Some((grace, link)) = note.grace {
+                        initial_bend = f64::from((i32::from(grace) - pitch).clamp(-BEND_RANGE, BEND_RANGE));
+                        let milliseconds = match link {
+                            TabPlaybackLink::HammerOn | TabPlaybackLink::PullOff => 18,
+                            TabPlaybackLink::Tie => 32,
+                            _ => 65,
+                        };
+                        transition = (sample_rate * milliseconds / 1000).min((gate - rendered) / 2).max(1);
+                    } else {
+                        initial_bend = note.pitch_effect.as_ref().map_or(0.0, |effect| pitch_at(effect, 0.0, 0.0));
+                    }
                     bend(&mut synth, string as i32, initial_bend);
                     synth.note_on(string as i32, pitch, velocity.max(1));
                 }
@@ -298,6 +343,8 @@ pub(super) fn render_tab_preview(
     if !has_notes || pcm.is_empty() {
         return Err("当前谱段没有可试听的音符。".into());
     }
+    crate::tone_shape::shape(&mut pcm, SAMPLE_RATE, tone, custom, crate::tone_shape::studio_tone());
+    // Keep tablature body strikes and mute cues dry; room/cabinet processing applies to guitar notes.
     for (frame, strike) in strikes {
         mix_strike(&mut pcm, frame, SAMPLE_RATE, strike);
     }
@@ -324,6 +371,14 @@ pub(super) fn render_tab_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_custom_banks_before_installing_them() {
+        let nylon = include_bytes!("../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_nylon.sf2");
+        assert!(CustomSoundFont::parse(nylon).is_ok());
+        assert!(CustomSoundFont::parse(&nylon[..12]).is_err());
+        assert!(CustomSoundFont::parse(b"RIFF\x04\x00\x00\x00WAVE").is_err());
+    }
     use stringnote_score::TabPlaybackNote;
 
     fn step(quarter_beats: f64, pitches: &[u8]) -> TabPlaybackStep {
@@ -340,6 +395,7 @@ mod tests {
                     pitch,
                     link_to_next: TabPlaybackLink::None,
                     pitch_effect: None,
+                    grace: None,
                 })
                 .collect(),
             strum_interval_ms: 0,
@@ -353,12 +409,42 @@ mod tests {
     }
 
     #[test]
+    fn renders_a_score_chord_with_and_without_capo_without_opening_audio_output() {
+        let frets = [None, Some(3), Some(2), Some(0), Some(1), Some(0)];
+        let render = |capo| {
+            let chord = stringnote_score::chord_audition_step(frets, capo).unwrap();
+            render_tab_preview([chord], 120.0, GuitarTone::Steel).unwrap()
+        };
+        let open = render("");
+        let capo = render("2");
+        assert!(open.samples.iter().any(|sample| sample.abs() > 0.01));
+        assert!(capo.samples.iter().any(|sample| sample.abs() > 0.01));
+        assert_eq!(open.samples.len(), capo.samples.len());
+        assert_ne!(open.samples, capo.samples);
+    }
+
+    #[test]
     fn tied_note_matches_an_unsplit_sustained_note() {
         let mut first = step(1.0, &[52]);
         first.notes[0].link_to_next = TabPlaybackLink::Tie;
         let tied = render_tab_preview([first, step(1.0, &[52])], 120.0, GuitarTone::Steel).unwrap();
         let sustained = render_tab_preview([step(2.0, &[52])], 120.0, GuitarTone::Steel).unwrap();
         assert_eq!(tied.samples, sustained.samples);
+    }
+
+    #[test]
+    fn grace_note_changes_attack_without_extending_the_beat() {
+        let plain = render_tab_preview([step(1.0, &[64])], 120.0, GuitarTone::Steel).unwrap();
+        let mut slide = step(1.0, &[64]);
+        slide.notes[0].grace = Some((60, TabPlaybackLink::Slide));
+        let mut hammer = step(1.0, &[64]);
+        hammer.notes[0].grace = Some((60, TabPlaybackLink::HammerOn));
+        let slide = render_tab_preview([slide], 120.0, GuitarTone::Steel).unwrap();
+        let hammer = render_tab_preview([hammer], 120.0, GuitarTone::Steel).unwrap();
+        assert_eq!(slide.samples.len(), plain.samples.len());
+        assert_eq!(hammer.samples.len(), plain.samples.len());
+        assert_ne!(slide.samples[..4096], plain.samples[..4096]);
+        assert_ne!(slide.samples[..4096], hammer.samples[..4096]);
     }
 
     #[test]
@@ -411,9 +497,24 @@ mod tests {
     }
 
     #[test]
+    fn slower_tab_preview_keeps_the_same_note_attack_and_extends_the_beat() {
+        let fast = render_tab_preview([step(1.0, &[64])], 90.0, GuitarTone::Steel).unwrap();
+        let slow = render_tab_preview([step(1.0, &[64])], 76.5, GuitarTone::Steel).unwrap();
+        let frames_per_minute = f64::from(SAMPLE_RATE) * 60.0;
+        assert_eq!(fast.samples.len(), (frames_per_minute / 90.0).round() as usize * 2);
+        assert_eq!(slow.samples.len(), (frames_per_minute / 76.5).round() as usize * 2);
+        assert_eq!(&fast.samples[..4096], &slow.samples[..4096]);
+    }
+
+    #[test]
     fn renders_all_bundled_guitar_tones_with_correct_timing() {
         let mut tracks = Vec::new();
-        for tone in [GuitarTone::Steel, GuitarTone::Nylon, GuitarTone::Electric] {
+        for tone in [
+            GuitarTone::Steel,
+            GuitarTone::Nylon,
+            GuitarTone::Electric,
+            GuitarTone::Overdrive,
+        ] {
             let steps = [step(0.5, &[]), step(0.5, &[64, 67])];
             let preview = render_tab_preview(steps, 120.0, tone).unwrap();
             let middle = SAMPLE_RATE as usize / 2;

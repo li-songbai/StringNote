@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub enum TabStrike {
     #[default]
     None,
@@ -9,34 +9,56 @@ pub enum TabStrike {
     Slap,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct TabPitchEffect {
     pub curve: Vec<(f64, f64)>,
     pub vibrato: Option<(f64, f64, f64)>,
+}
+
+fn technique_code(technique: &Value) -> Option<u64> {
+    const NAMES: [&str; 17] = [
+        "None", "BendFull", "BendHalf", "BendRelease", "NaturalHarmonic", "ArtificialHarmonic",
+        "Vibrato", "GhostNote", "SlideIn", "SlideOut", "BendHalfRelease", "Tap", "BendFullVibrato",
+        "PreBend", "PreBendRelease", "WideVibrato", "PinchHarmonic",
+    ];
+    technique.as_u64().or_else(|| {
+        let name = technique.as_str()?;
+        NAMES.iter().position(|&candidate| candidate == name).map(|index| index as u64)
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TabTechniqueShortcut {
+    Bend,
+    Vibrato,
+    Tap,
+    Harmonic,
+    GhostNote,
+    SlideOut,
+}
+
+impl TabTechniqueShortcut {
+    pub(super) fn next(self, technique: Option<&Value>) -> u64 {
+        let (cycle, fallback): (&[u64], u64) = match self {
+            Self::Bend => (&[0, 1, 12, 2, 3, 10, 13, 14], 0),
+            Self::Vibrato => (&[0, 6, 15], 0),
+            Self::Tap => (&[0, 11], 11),
+            Self::Harmonic => (&[0, 4, 5, 16], 4),
+            Self::GhostNote => (&[0, 7], 7),
+            Self::SlideOut => (&[0, 9], 9),
+        };
+        let current = technique.and_then(technique_code).unwrap_or_default();
+        cycle.iter().position(|&value| value == current)
+            .map_or(fallback, |index| cycle[(index + 1) % cycle.len()])
+    }
 }
 
 pub(super) fn pitch_effect(
     technique: Option<&Value>,
     curve: Option<&Value>,
 ) -> Option<TabPitchEffect> {
-    let code = technique.and_then(|value| {
-        value.as_u64().or_else(|| {
-            Some(match value.as_str()? {
-                "BendFull" => 1,
-                "BendHalf" => 2,
-                "BendRelease" => 3,
-                "Vibrato" => 6,
-                "SlideIn" => 8,
-                "SlideOut" => 9,
-                "BendHalfRelease" => 10,
-                "BendFullVibrato" => 12,
-                "PreBend" => 13,
-                "PreBendRelease" => 14,
-                "WideVibrato" => 15,
-                _ => return None,
-            })
-        })
-    });
+    let code = technique.and_then(technique_code);
     let preset: &[(f64, f64)] = match code {
         Some(1 | 12) => &[(0.0, 0.0), (0.08, 0.0), (0.38, 2.0)],
         Some(2) => &[(0.0, 0.0), (0.08, 0.0), (0.38, 1.0)],

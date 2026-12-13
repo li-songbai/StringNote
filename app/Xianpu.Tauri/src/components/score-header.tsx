@@ -1,0 +1,127 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { Score } from "@/score";
+
+export type ScoreHeaderEdit =
+  | { kind: "originalKey" | "selectedKey"; value: string }
+  | { kind: "capo"; fret: number }
+  | { kind: "bpm"; value: number };
+
+const notes = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"];
+
+export function KeyControl({ label, value, empty, busy, onChange }: {
+  label: string;
+  value: string;
+  empty: string;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  const isLegacyValue = value && !notes.includes(value) && !notes.some((note) => value === `${note}m`);
+  return <label className="score-header-field">
+    <span>{label}</span>
+    <select aria-label={label} value={value} disabled={busy} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{empty}</option>
+      {isLegacyValue && <option value={value}>{value}</option>}
+      <optgroup label="大调">{notes.map((note) => <option key={note} value={note}>{note}</option>)}</optgroup>
+      <optgroup label="小调">{notes.map((note) => <option key={note} value={`${note}m`}>{note}m</option>)}</optgroup>
+    </select>
+  </label>;
+}
+
+function HeaderText({ label, value, busy, required, save }: {
+  label: string;
+  value: string;
+  busy: boolean;
+  required?: boolean;
+  save: (value: string) => Promise<Score | undefined>;
+}) {
+  const [draft, setDraft] = useState(value);
+  const canceled = useRef(false);
+  useEffect(() => setDraft(value), [value]);
+  return <input aria-label={label} placeholder={label} title="Enter 保存，Esc 取消"
+    value={draft} readOnly={busy} onChange={(event) => setDraft(event.target.value)}
+    onBlur={async () => {
+      if (canceled.current) { canceled.current = false; return; }
+      const clean = draft.trim();
+      if (busy || (required && !clean)) { setDraft(value); return; }
+      setDraft(clean);
+      if (clean !== value && !await save(clean)) setDraft(value);
+    }}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+      event.preventDefault();
+      if (event.key === "Escape") { canceled.current = true; setDraft(value); }
+      event.currentTarget.blur();
+    }} />;
+}
+
+export function ScoreHeader({ score, busy, paged, save, saveText, openHarmony, openTranspose, transposeSemitone }: {
+  score: Score;
+  busy: boolean;
+  paged: boolean;
+  save: (edit: ScoreHeaderEdit) => Promise<Score | undefined>;
+  saveText: (field: "title" | "artist", value: string) => Promise<Score | undefined>;
+  openHarmony: () => void;
+  openTranspose: () => void;
+  transposeSemitone: (amount: number) => void;
+}) {
+  const storedBpm = score.Bpm ? String(score.Bpm) : "";
+  const [bpm, setBpm] = useState(storedBpm);
+  const cancel = useRef(false);
+  const capo = Math.min(12, Number(String(score.Capo ?? "").match(/\d+/)?.[0] ?? 0));
+  useEffect(() => setBpm(storedBpm), [storedBpm]);
+
+  async function commitBpm() {
+    if (cancel.current) { cancel.current = false; return; }
+    if (busy) { setBpm(storedBpm); return; }
+    const text = bpm.trim();
+    if (text && !/^[+-]?\d+$/.test(text)) { setBpm(storedBpm); return; }
+    const value = text ? Math.max(30, Math.min(240, Number(text))) : 0;
+    const normalized = value ? String(value) : "";
+    setBpm(normalized);
+    if (normalized !== storedBpm && !await save({ kind: "bpm", value })) setBpm(storedBpm);
+  }
+
+  return <header className={`score-header ${paged ? "score-header-paged" : ""}`} aria-label="曲谱页头">
+    {!paged && <h1><HeaderText label="曲名" value={score.Title} busy={busy} required save={(value) => saveText("title", value)} /></h1>}
+    <div className="score-header-fields">
+      <div className="score-header-field score-header-artist">
+        <span>原唱</span><HeaderText label="原唱" value={score.Artist ?? ""} busy={busy} save={(value) => saveText("artist", value)} />
+      </div>
+      <KeyControl label="原调" value={score.OriginalKey ?? ""} empty="未设" busy={busy}
+        onChange={(value) => void save({ kind: "originalKey", value })} />
+      <KeyControl label="选调" value={score.SelectedKey ?? ""} empty={score.OriginalKey || "未设"} busy={busy}
+        onChange={(value) => void save({ kind: "selectedKey", value })} />
+      {score.Lines.some((line) => line.Chords.length) && <div className="flex items-center gap-0.5">
+        <Button type="button" size="xs" variant="ghost" title="全谱和弦降半音" aria-label="降半音"
+          disabled={busy} onClick={() => transposeSemitone(-1)}>♭</Button>
+        <Button type="button" size="xs" variant="ghost" title="全谱和弦升半音" aria-label="升半音"
+          disabled={busy} onClick={() => transposeSemitone(1)}>♯</Button>
+        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={openTranspose}>移调</Button>
+      </div>}
+      <Button type="button" className="score-header-harmony" size="xs" variant="outline" disabled={busy}
+        onClick={openHarmony}>选调 / 和声</Button>
+      <label className="score-header-field">
+        <span>变调夹</span>
+        <select aria-label="变调夹" value={capo} disabled={busy}
+          onChange={(event) => void save({ kind: "capo", fret: Number(event.target.value) })}>
+          <option value={0}>不夹</option>
+          {Array.from({ length: 12 }, (_, i) => <option value={i + 1} key={i}>{i + 1} 品</option>)}
+        </select>
+      </label>
+      <label className="score-header-field">
+        <span>BPM</span>
+        <input aria-label="BPM" inputMode="numeric" placeholder="未设" value={bpm} readOnly={busy}
+          title="30–240，清空取消设置。Enter 保存，Esc 取消"
+          onChange={(event) => setBpm(event.target.value)}
+          onBlur={() => void commitBpm()}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+            event.preventDefault();
+            if (event.key === "Escape") { cancel.current = true; setBpm(storedBpm); }
+            event.currentTarget.blur();
+          }} />
+      </label>
+    </div>
+  </header>;
+}

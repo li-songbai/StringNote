@@ -1,4 +1,4 @@
-import { Settings, importer, model } from "@coderline/alphatab/core";
+import { Settings, importer, midi, model } from "@coderline/alphatab/core";
 import type { TabBar, TabSection } from "@/tab";
 
 const maxFileBytes = 16 * 1024 * 1024;
@@ -88,18 +88,33 @@ function convertBar(source: model.Bar, master: model.MasterBar, baseMeter: strin
   const voices = source.voices.filter(hasNotes);
   if (voices.length > 1) warnings.add("多声部已合并。");
   const byStart = new Map<number, model.Beat[]>();
+  const graceFor = new Map<model.Note, model.Note>();
   for (const voice of voices.length ? voices : source.voices.slice(0, 1)) {
+    const pending = new Map<number, model.Note>();
     for (const beat of voice.beats) {
       if (beat.isEmpty) continue;
       if (beat.graceType !== model.GraceType.None) {
-        warnings.add("倚音未保留。");
+        for (const note of beat.notes) {
+          if (note.string < 1 || note.string > 6 || note.fret < 0 || note.fret > 36 || note.isDead) {
+            warnings.add("部分倚音未保留。");
+            continue;
+          }
+          if (pending.has(note.string)) warnings.add("部分倚音未保留。");
+          pending.set(note.string, note);
+        }
         continue;
       }
+      for (const note of beat.notes) {
+        const grace = pending.get(note.string);
+        if (grace) { graceFor.set(note, grace); pending.delete(note.string); }
+      }
+      if (pending.size) { warnings.add("部分倚音未保留。"); pending.clear(); }
       const time = Math.round(beat.displayStart);
       const group = byStart.get(time);
       if (group) group.push(beat);
       else byStart.set(time, [beat]);
     }
+    if (pending.size) warnings.add("部分倚音未保留。");
   }
   const groups = [...byStart].sort(([left], [right]) => left - right);
   const toColumn = (time: number, columns: number) => Math.max(0, Math.min(columns - 1, Math.round(time * columns / ticks)));
@@ -116,14 +131,17 @@ function convertBar(source: model.Bar, master: model.MasterBar, baseMeter: strin
   }
   if (columns === 0) throw new Error(`第 ${source.index + 1} 小节的节奏超过 64 列网格可表示的密度。`);
   if (groups.length && bestError > 0.01) warnings.add("部分音符起点已就近对齐。");
-  if (![0, 1, 2].includes(master.alternateEndings)) warnings.add("部分复杂反复房未保留。");
+  const volta = master.alternateEndings;
+  const validVolta = Number.isInteger(volta) && volta >= 0 && volta <= 0xff;
+  if (!validVolta) warnings.add("发现超出八遍范围的反复房，无法保留。");
   const signature = meter(master);
   const bar: TabBar = {
     ColumnCount: columns, Marker: master.section?.text || master.section?.marker,
     TimeSignature: signature === baseMeter ? undefined : signature, PickupTicks: pickup,
     RepeatStart: master.isRepeatStart, RepeatEnd: master.repeatCount > 1,
     RepeatCount: Math.max(2, Math.min(16, master.repeatCount)),
-    AlternateEnding: [1, 2].includes(master.alternateEndings) ? master.alternateEndings : 0,
+    AlternateEnding: [1, 2].includes(volta) ? volta : 0,
+    AlternateEndingMask: validVolta && volta > 2 ? volta : undefined,
     Notes: [], ColumnMetas: [],
   };
   for (const [time, group] of groups) {
@@ -152,25 +170,70 @@ function convertBar(source: model.Bar, master: model.MasterBar, baseMeter: strin
       }
       if (strings.has(note.string)) continue;
       strings.add(note.string);
-      const link = note.tieDestination ? "Tie" : note.slideTarget ? "Slide" : note.hammerPullDestination
-        ? (note.hammerPullDestination.fret >= note.fret ? "HammerOn" : "PullOff") : undefined;
       const { VibratoType, HarmonicType, SlideInType, SlideOutType } = model;
-      const technique = note.harmonicType === HarmonicType.Natural ? "NaturalHarmonic"
-        : note.harmonicType === HarmonicType.Pinch ? "PinchHarmonic"
-        : note.harmonicType !== HarmonicType.None ? "ArtificialHarmonic"
-        : note.vibrato === VibratoType.Wide ? "WideVibrato"
-        : note.vibrato === VibratoType.Slight ? "Vibrato"
-        : note.slideInType !== SlideInType.None ? "SlideIn"
-        : note.slideOutType !== SlideOutType.None && !link ? "SlideOut"
-        : note.isGhost ? "GhostNote" : undefined;
+      const link = note.tieDestination ? "Tie" : note.hammerPullDestination
+        ? (note.hammerPullDestination.fret >= note.fret ? "HammerOn" : "PullOff") : note.slideTarget ? "Slide" : undefined;
+      const vibrato = note.vibrato === VibratoType.Wide ? "WideVibrato" : note.vibrato === VibratoType.Slight ? "Vibrato" : undefined;
+      const bends = note.bendPoints;
+      let technique = vibrato as string | undefined;
+      if (bends?.length) {
+        const peak = Math.max(...bends.map((point) => point.value));
+        const release = bends[bends.length - 1].value < peak;
+        const pre = bends[0].value > 0;
+        if (bends.some((point) => Math.abs(point.value / 2) > 12)) warnings.add("部分推弦超出试听的 ±12 半音范围。");
+        technique = pre ? (release ? "PreBendRelease" : "PreBend")
+          : peak <= 2 ? (release ? "BendHalfRelease" : "BendHalf")
+          : release ? "BendRelease" : vibrato ? "BendFullVibrato" : "BendFull";
+      } else if (note.harmonicType !== HarmonicType.None) {
+        technique = note.harmonicType === HarmonicType.Natural ? "NaturalHarmonic"
+          : note.harmonicType === HarmonicType.Pinch ? "PinchHarmonic" : "ArtificialHarmonic";
+      } else if (note.slideInType !== SlideInType.None) technique = "SlideIn";
+      else if (note.slideOutType !== SlideOutType.None && !link) technique = "SlideOut";
+      else if (!technique && note.isGhost) technique = "GhostNote";
+      else if (!technique && group.some((beat) => beat.tap && beat.notes.includes(note))) technique = "Tap";
+      const grace = graceFor.get(note);
+      const hammer = grace?.hammerPullDestination ?? (note.isHammerPullDestination ? note : undefined);
+      const graceLink = !grace ? undefined : grace.slideTarget || grace.slideOutType !== SlideOutType.None ? "Slide"
+        : hammer ? (hammer.fret >= grace.fret ? "HammerOn" : "PullOff")
+        : grace.tieDestination ? "Tie" : undefined;
       bar.Notes.push({
         Column: column, StringIndex: 6 - note.string, Fret: note.isDead ? "x" : String(note.fret),
+        GraceFret: grace ? String(grace.fret) : undefined, GraceLink: graceLink,
         LinkToNext: link, Technique: technique,
-        BendCurve: note.bendPoints?.map((point) => ({ Position: point.offset / 60, Semitones: point.value / 2 })),
+        BendCurve: bends?.map((point) => ({ Position: point.offset / 60, Semitones: point.value / 2 })),
       });
     }
   }
   return bar;
+}
+
+// Ask the source parser to resolve musical jumps and nested repeats instead of
+// guessing from the rendered bracket placement. Keep the notation unexpanded.
+function originalPlaybackRoute(score: model.Score): number[] | undefined {
+  let open = 0;
+  let advanced = false;
+  for (const bar of score.masterBars) {
+    if (bar.isRepeatStart) {
+      open++;
+      if (open > 1) advanced = true;
+    }
+    if (bar.repeatCount > 1) open = Math.max(0, open - 1);
+    if ((bar.directions?.size ?? 0) > 0 || bar.alternateEndings > 2 || bar.repeatGroup.closings.length > 1) advanced = true;
+  }
+  if (!advanced) return undefined;
+  const generator = new midi.MidiFileGenerator(score, null, new midi.AlphaSynthMidiFileHandler(new midi.MidiFile()));
+  const cache = generator.tickLookup;
+  const add = cache.addMasterBar.bind(cache);
+  cache.addMasterBar = (bar) => {
+    if (cache.masterBars.length >= 4096) throw new Error("Guitar Pro 展开后超过 4096 小节，请先在原谱分段。");
+    add(bar);
+  };
+  generator.generate();
+  const order = cache.masterBars.map(({ masterBar }) => masterBar.index);
+  if (!order.length || order.some((index) => !Number.isInteger(index) || index < 0 || index >= score.masterBars.length)) {
+    throw new Error("Guitar Pro 的反复或跳转顺序无效。");
+  }
+  return order;
 }
 
 export function convertGuitarPro(source: GuitarProImport, staff: model.Staff) {
@@ -183,10 +246,16 @@ export function convertGuitarPro(source: GuitarProImport, staff: model.Staff) {
     warnings.add("全谱按开头的 BPM 播放。");
   }
   const baseMeter = meter(score.masterBars[0]);
+  const route = originalPlaybackRoute(score);
   const section: TabSection = {
+    GpPlaybackOrder: route,
+    GpRouteBarCount: route ? staff.bars.length : undefined,
     Title: staff.track.name.trim() || "吉他", TimeSignature: baseMeter, ColumnsPerBar: 8,
     OpenStringMidi: [...staff.tuning].reverse(), ShowRhythmStems: true,
-    Bars: staff.bars.map((bar, index) => convertBar(bar, score.masterBars[index], baseMeter, warnings)),
+    Bars: staff.bars.map((bar, index) => ({
+      ...convertBar(bar, score.masterBars[index], baseMeter, warnings),
+      GpRouteOrdinal: route ? index : undefined,
+    })),
   };
   if (!section.Bars.some((bar) => bar.Notes.length)) throw new Error("该轨道没有可保留的 TAB 音符。");
   const scoreJson = {

@@ -38,6 +38,14 @@ const cagedBounds = [
   [8, 7, 7, 7, 8, 8], [10, 10, 10, 9, 10, 10], [12, 12, 12, 12, 13, 12],
 ];
 
+export function cagedPositionBands(positionId: string): [number, number][] | undefined {
+  const [letter, octave] = positionId.split(":");
+  const index = "CAGED".indexOf(letter);
+  if (letter.length !== 1 || index < 0 || !/^-?\d+$/.test(octave ?? "")) return undefined;
+  const shift = Number(octave);
+  return cagedBounds[index].map((start, string) => [start + shift, cagedBounds[index + 1][string] + shift]);
+}
+
 export function cagedPositions(root: number, id: ScaleId, tuning: number[]): Position[] {
   if ([5, 5, 5, 4, 5].some((interval, index) => tuning[index + 1] - tuning[index] !== interval)) return [];
   const tonic = root + (scales[id].minor ? 3 : 0);

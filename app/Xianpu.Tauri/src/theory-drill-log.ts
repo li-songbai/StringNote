@@ -1,6 +1,7 @@
 import { drillPresets, drillScore, generateDrill } from "./theory-drill";
 import { pitchNames } from "./theory";
 import type { Score } from "./score";
+import type { LegacyDrillLog } from "./legacy-drill-log";
 
 export type DrillRecord = {
   date: string;
@@ -8,9 +9,11 @@ export type DrillRecord = {
   title: string;
   bpm: number;
   seconds: number;
+  kind?: "session" | "stamp" | "legacy";
+  recordedAt?: string;
 };
 
-const STORAGE_KEY = "stringnote:drill-log:v1";
+export const drillStorageKey = "stringnote:drill-log:v1";
 
 export function localDateKey(now = new Date()): string {
   const year = now.getFullYear();
@@ -19,26 +22,29 @@ export function localDateKey(now = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-export function loadDrillLog(): DrillRecord[] {
+export function loadDrillLog(strict = false): DrillRecord[] {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const raw = globalThis.localStorage?.getItem(drillStorageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((item): item is DrillRecord =>
-      item && typeof item.date === "string" && typeof item.presetId === "string"
-      && typeof item.bpm === "number" && typeof item.seconds === "number");
-  } catch {
+      item && typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date) && typeof item.presetId === "string"
+      && typeof item.title === "string" && Number.isInteger(item.bpm) && item.bpm >= 30 && item.bpm <= 240
+      && Number.isInteger(item.seconds) && item.seconds >= 0
+      && (item.kind === undefined || item.kind === "session" || item.kind === "stamp"));
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }
 
-export function saveDrillLog(records: DrillRecord[]): void {
+export function saveDrillLog(records: DrillRecord[]): boolean {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(records.slice(-500)));
-  } catch {
-    // Ignore storage quota or restricted context failures.
-  }
+    if (!globalThis.localStorage) return false;
+    globalThis.localStorage.setItem(drillStorageKey, JSON.stringify(records.slice(-500)));
+    return true;
+  } catch { return false; }
 }
 
 export function appendDrillSession(
@@ -49,27 +55,48 @@ export function appendDrillSession(
   seconds: number,
   now = new Date(),
 ): DrillRecord[] {
-  if (seconds < 8) return records;
-  const next = [...records, { date: localDateKey(now), presetId, title, bpm, seconds: Math.round(seconds) }].slice(-500);
-  saveDrillLog(next);
-  return next;
+  if (!Number.isFinite(seconds) || seconds < 8 || !Number.isInteger(bpm) || bpm < 30 || bpm > 240) return records;
+  return [...records, { date: localDateKey(now), presetId, title, bpm, seconds: Math.round(seconds), kind: "session", recordedAt: now.toISOString() } satisfies DrillRecord].slice(-500);
 }
 
-export function drillStats(records: DrillRecord[], presetId: string, now = new Date()) {
+export function stampDrillSpeed(records: DrillRecord[], presetId: string, title: string, bpm: number, now = new Date()): DrillRecord[] {
+  if (!Number.isInteger(bpm) || bpm < 30 || bpm > 240) return records;
+  const date = localDateKey(now);
+  if (records.some((item) => item.date === date && item.presetId === presetId && item.bpm === bpm && item.kind === "stamp")) return records;
+  return [...records, { date, presetId, title, bpm, seconds: 0, kind: "stamp", recordedAt: now.toISOString() } satisfies DrillRecord].slice(-500);
+}
+
+export function drillStats(records: DrillRecord[], presetId: string, now = new Date(), legacy?: LegacyDrillLog) {
   const today = localDateKey(now);
-  const todayRecords = records.filter((item) => item.date === today);
+  const todayRecords = records.filter((item) => item.date === today && item.kind !== "stamp");
+  const todayStamps = records.filter((item) => item.date === today && item.kind === "stamp").length;
   const todaySeconds = todayRecords.reduce((sum, item) => sum + item.seconds, 0);
-  const dates = new Set(records.map((item) => item.date));
+  const legacyDay = legacy?.days.find((day) => day.date === today);
+  const dates = new Set([
+    ...records.map((item) => item.date), ...(legacy?.days.map((day) => day.date) ?? []),
+    ...(legacy?.speeds.map((item) => item.recordedAt.slice(0, 10)) ?? []),
+  ]);
   let streak = 0;
   const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   while (dates.has(localDateKey(cursor))) {
     streak++;
     cursor.setDate(cursor.getDate() - 1);
   }
-  const presetHistory = records.filter((item) => item.presetId === presetId);
-  const bestBpm = presetHistory.reduce((best, item) => Math.max(best, item.bpm), 0);
+  const older: DrillRecord[] = (legacy?.speeds ?? []).filter((item) => item.presetId === presetId).map((item) => ({
+    ...item, date: item.recordedAt.slice(0, 10), title: "", seconds: 0, kind: "legacy",
+  }));
+  const timeFor = (item: DrillRecord) => {
+    const time = item.recordedAt ? Date.parse(item.recordedAt) : Number.NaN;
+    return Number.isFinite(time) ? time : Number.MAX_SAFE_INTEGER;
+  };
+  const presetHistory = [...older, ...records.filter((item) => item.presetId === presetId)]
+    .sort((a, b) => a.date.localeCompare(b.date) || timeFor(a) - timeFor(b));
+  const previousBest = legacy?.bests.find((item) => item.presetId === presetId)?.bpm ?? 0;
+  const bestBpm = presetHistory.reduce((best, item) => Math.max(best, item.bpm), previousBest);
   const recentBpms = presetHistory.slice(-6).map((item) => item.bpm);
-  return { todaySessions: todayRecords.length, todaySeconds, streak, bestBpm, recentBpms };
+  const masteredBpm = presetHistory.reduce((best, item) => item.kind === "stamp" || item.kind === "legacy" ? Math.max(best, item.bpm) : best, previousBest);
+  return { todaySessions: todayRecords.length, todayStamps, todaySeconds, streak, bestBpm, recentBpms, masteredBpm, presetHistory,
+    legacyTodayMinutes: legacyDay?.minutes ?? 0, legacyTodayDrills: legacyDay?.completedDrills ?? 0 };
 }
 
 export function buildWorkbookScore(

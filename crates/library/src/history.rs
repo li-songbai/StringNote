@@ -20,6 +20,7 @@ const MAX_UNDO_STEPS: i64 = 50;
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryState {
+    pub step: i64,
     pub can_undo: bool,
     pub can_redo: bool,
 }
@@ -48,28 +49,38 @@ impl Library {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (step, original) = current_score(&tx, id, revision)?;
+        let state = Self::edit_in_transaction(&tx, id, revision, apply)?;
+        tx.commit()?;
+        Ok(state)
+    }
+
+    pub(super) fn edit_in_transaction(
+        tx: &Transaction<'_>,
+        id: &str,
+        revision: i64,
+        apply: impl FnOnce(&mut Score) -> std::result::Result<(), &'static str>,
+    ) -> Result<ScoreState> {
+        let (step, original) = current_score(tx, id, revision)?;
         let mut score: Score = decode_json(original.as_bytes())?;
         let before = serde_json::to_string(&score)?;
         apply(&mut score)?;
         let after = serde_json::to_string(&score)?;
         let (step, revision) = if before != after {
             let next = step + 1;
-            if step == 0 && !history_state(&tx, id, step)?.can_redo {
-                save_snapshot(&tx, id, step, &original)?;
+            if step == 0 && !history_state(tx, id, step)?.can_redo {
+                save_snapshot(tx, id, step, &original)?;
             }
             tx.execute(
                 "DELETE FROM song_history WHERE song_id = ?1 AND (step > ?2 OR step < ?3)",
                 params![id, step, next - MAX_UNDO_STEPS],
             )?;
-            save_snapshot(&tx, id, next, &after)?;
-            update_song(&tx, id, next, &score, &after)?;
+            save_snapshot(tx, id, next, &after)?;
+            update_song(tx, id, next, &score, &after)?;
             (next, revision + 1)
         } else {
             (step, revision)
         };
-        let history = history_state(&tx, id, step)?;
-        tx.commit()?;
+        let history = history_state(tx, id, step)?;
         Ok(ScoreState {
             revision,
             score,
@@ -130,6 +141,7 @@ pub(crate) fn history_state(conn: &Connection, id: &str, step: i64) -> Result<Hi
         params![id, step],
         |row| {
             Ok(HistoryState {
+                step,
                 can_undo: row.get(0)?,
                 can_redo: row.get(1)?,
             })

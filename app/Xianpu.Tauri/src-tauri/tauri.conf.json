@@ -14,10 +14,11 @@
       "label": "main",
       "title": "弦笺",
       "width": 1040,
-      "height": 720
+      "height": 720,
+      "dragDropEnabled": false
     }],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

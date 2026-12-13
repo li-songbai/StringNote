@@ -1,16 +1,20 @@
 import { useMemo } from "react";
 import { Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { analyzeSongHarmony, type CapoRecommendation } from "@/harmony";
+import { analyzeSongHarmony, transposeChordName, type CapoRecommendation } from "@/harmony";
 import type { Score } from "@/score";
 
-export function HarmonyAssistant({ score, busy, onApplyCapo, close }: {
+export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, close }: {
   score: Score;
   busy: boolean;
   onApplyCapo: (rec: CapoRecommendation) => void;
+  onAudition?: (chords: string[], capo: string) => void;
   close: () => void;
 }) {
   const analysis = useMemo(() => analyzeSongHarmony(score), [score]);
+  const firstLine = score.Lines.find((line) => !line.IsReferenceLine && line.Chords.some((chord) => chord.Name.trim()));
+  const firstChords = firstLine?.Chords.filter((chord) => chord.Name.trim()).slice(0, 64).map((chord) => chord.Name) ?? [];
+  const currentCapo = Math.min(12, Number(score.Capo?.match(/\d+/)?.[0] ?? 0));
 
   return (
     <section className="flex max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl" aria-label="选调与和声透视">
@@ -79,12 +83,18 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, close }: {
                         {rec.badge} · 开放和弦占比 <strong>{rec.openRatio}%</strong>
                       </div>
                     </div>
+                    <div className="flex flex-wrap gap-2">
+                    {onAudition && <Button type="button" size="sm" variant="outline" disabled={busy || !rec.sampleChords.length}
+                      onClick={() => onAudition(firstChords.length ? firstChords.map((name) =>
+                        transposeChordName(name, currentCapo - rec.capo, rec.playKey.includes("b"))) : rec.sampleChords,
+                      String(rec.capo))}>{firstChords.length ? "试听首句" : "试听和弦"}</Button>}
                     <Button type="button" size="sm"
                       variant={best ? "default" : "outline"}
                       className={best ? "rounded-full px-4" : "rounded-full border-[#C5E0CF] bg-[#EEF6F1] px-4 text-[#236B46] hover:bg-[#E1EFE7]"}
                       disabled={busy} onClick={() => onApplyCapo(rec)}>
                       应用此方案
                     </Button>
+                    </div>
                   </div>
                 );
               })}
@@ -112,6 +122,8 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, close }: {
                       <span className="text-[11px] text-zinc-400">
                         出现 {item.count} 次{item.barre ? " · 横按" : ""}
                       </span>
+                      {onAudition && <Button type="button" size="xs" variant="outline" disabled={busy}
+                        onClick={() => onAudition([item.chord], String(score.Capo ?? ""))}>试听</Button>}
                     </div>
                   );
                 })}

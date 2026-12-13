@@ -1,0 +1,57 @@
+import { PencilLine, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+
+export type DialogFeedback = { text: string; error: boolean };
+
+export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, feedback = editor?.feedback }: {
+  label: string;
+  close: () => void;
+  returnToScore?: boolean;
+  appearance?: "settings" | "danger";
+  description?: string;
+  children: ReactNode;
+  editor?: { busy: boolean; feedback?: DialogFeedback };
+  feedback?: DialogFeedback;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const captionIcon = appearance === "danger" ? TriangleAlert : appearance === "settings" ? SlidersHorizontal : returnToScore ? PencilLine : null;
+  const CaptionIcon = captionIcon;
+  const initialFeedback = useRef(feedback);
+  const error = feedback?.error && feedback !== initialFeedback.current ? feedback.text : undefined;
+  const dismiss = () => { if (!editor?.busy) close(); };
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => { dialog?.close(); };
+  }, []);
+  return <dialog ref={ref} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
+    aria-describedby={editor && description ? `${titleId}-description` : undefined} data-appearance={appearance}
+    className={editor ? `studio-dialog studio-editor-dialog${returnToScore ? " studio-score-dialog" : ""}` : "studio-dialog"}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
+    }}
+    onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+    {editor && <header className="studio-editor-dialog-header">
+      {CaptionIcon && <span className="studio-dialog-emblem"><CaptionIcon aria-hidden="true" /></span>}
+      <div className="studio-dialog-heading">
+        <h2 id={titleId}>{label.replace(/…$/, "")}</h2>
+        {description && <p id={`${titleId}-description`}>{description}</p>}
+      </div>
+      {returnToScore ? (
+        <Button type="button" size="sm" variant="outline" disabled={editor.busy} onClick={dismiss}>
+          <X aria-hidden="true" /> 返回谱面
+        </Button>
+      ) : (
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="关闭弹窗" disabled={editor.busy} onClick={dismiss}>
+          <X aria-hidden="true" />
+        </Button>
+      )}
+    </header>}
+    {error && <p className="studio-editor-error" role="alert">{error}</p>}
+    {children}
+  </dialog>;
+}

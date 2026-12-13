@@ -11,17 +11,21 @@ import type { Score } from "@/score";
 import type { Message } from "@/session";
 import { guitarTunings } from "@/tunings";
 
-export function AiImport({ busy, scoreId, revision, importScore, close, message }: {
+export function AiImport({ busy, scoreId, revision, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
   busy: boolean;
   scoreId?: string;
   revision?: number;
-  importScore: (score: Score, append: boolean, preserveIntro: boolean) => void;
+  importScore: (score: Score, append: boolean, preserveIntro: boolean, summary: string) => void;
   close: () => void;
   message: Message;
+  arrangeCurrentSong?: boolean;
+  initialArrangement?: Pick<ArrangementOptions, "key" | "tuning" | "minFret" | "maxFret">;
 }) {
-  const [mode, setMode] = useState<AiMode | "electric_solo">("vocal");
+  const [mode, setMode] = useState<AiMode | "electric_solo">(
+    arrangeCurrentSong || initialArrangement ? "electric_solo" : "vocal",
+  );
   const [raw, setRaw] = useState("");
-  const [includeScore, setIncludeScore] = useState(false);
+  const [includeScore, setIncludeScore] = useState(arrangeCurrentSong);
   const [sourceState, setSourceState] = useState<{ key: string; data?: ArrangementSource; error?: string }>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [refinger, setRefinger] = useState(true);
@@ -30,6 +34,7 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message 
   const [joined, setJoined] = useState(0);
   const [options, setOptions] = useState<ArrangementOptions>({
     song: "", reference: "", tuning: "standard", key: "", minFret: 5, maxFret: 14, direct: false,
+    ...initialArrangement,
   });
   const arranging = mode === "electric_solo";
   const sourceKey = arranging && includeScore && scoreId && revision !== undefined ? `${scoreId}:${revision}` : "";
@@ -59,16 +64,26 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message 
       if (arranging && !score.TabSections?.some((section) => section.Bars.some((bar) => bar.Notes.length))) {
         throw new Error("编排结果应包含六线谱音符。");
       }
-      setRefingered(arranging && refinger ? refingerArrangement(score, options.minFret, options.maxFret) : 0);
+      const refingeredCount = arranging && refinger ? refingerArrangement(score, options.minFret, options.maxFret) : 0;
+      const notes = arranging ? soloWarnings(score, options.reference) : [];
+      setRefingered(refingeredCount);
       setJoined(joinedCount);
-      setWarnings(arranging ? soloWarnings(score, options.reference) : []);
-      importScore(score, append, arranging);
+      setWarnings(notes);
+      const chords = score.Lines.reduce((count, line) => count + line.Chords.length, 0);
+      const bars = score.TabSections.reduce((count, section) => count + section.Bars.length, 0);
+      const summary = [
+        `${score.Lines.length} 句歌词、${chords} 个和弦、${bars} 个六线谱小节`,
+        joinedCount > 0 ? `已合并 ${joinedCount} 处相邻短句` : "",
+        refingeredCount > 0 ? `已同音换把 ${refingeredCount} 处` : "",
+        ...notes,
+      ].filter(Boolean).join("。");
+      importScore(score, append, arranging, summary);
     } catch (error) {
       message(error instanceof SyntaxError ? "JSON 格式有误，请检查识谱结果是否完整。" : String(error), true);
     }
   }
 
-  return <section className="ai-import" aria-label="AI 识谱与编排">
+  return <section className="ai-import" aria-label="AI 识谱与编排" aria-busy={busy}>
     <div className="flex flex-wrap items-center gap-2">
       <label>工作模式 <NativeSelect value={mode} disabled={busy} onChange={(event) => {
         setMode(event.target.value as typeof mode);

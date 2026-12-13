@@ -167,13 +167,17 @@ export async function renderShareCardPng(score: Score): Promise<Uint8Array> {
 }
 
 export async function decodeScoreFromImageBytes(bytes: Uint8Array, mime = "image/png"): Promise<Score> {
-  // Fast lossless path: embedded PNG tEXt chunk
-  const fromChunk = await extractScoreFromPng(bytes);
-  if (fromChunk) return fromChunk;
+  let metadataError: unknown;
+  try {
+    const fromChunk = await extractScoreFromPng(bytes);
+    if (fromChunk) return fromChunk;
+  } catch (error) {
+    metadataError = error;
+  }
 
   // Fallback path: scan QR code via jsQR (survives WeChat / QQ image compression)
   const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-  const bitmap = await createImageBitmap(blob);
+  const bitmap = await createImageBitmap(blob).catch((error: unknown) => { throw metadataError ?? error; });
   try {
     const canvas = document.createElement("canvas");
     canvas.width = bitmap.width;
@@ -199,5 +203,5 @@ export async function decodeScoreFromImageBytes(bytes: Uint8Array, mime = "image
     bitmap.close();
   }
 
-  throw new Error("未能从图片中识别到弦笺隐形曲谱或有效二维码。");
+  throw metadataError ?? new Error("未能从图片中识别到弦笺隐形曲谱或有效二维码。");
 }

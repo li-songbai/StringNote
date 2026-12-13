@@ -1,44 +1,55 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { webAudioOutput } from "@/web-audio-output";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
+import { Toggle } from "@/components/ui/toggle";
 import { Input } from "@/components/ui/input";
 import {
-  diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, resolveTemplate,
+  diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate,
   type GrooveCategory, type ProgressionStep, type Shape,
 } from "@/theory-groove";
 import { midiFrequency } from "@/tunings";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
+import type { TabSection } from "@/tab";
 
 type Running = { audio: AudioContext; interval?: number };
 const categoryFilters: (GrooveCategory | "全部")[] = ["全部", "分解指弹", "扫弦律动", "R&B与切分"];
 
-export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
+export function TheoryGroove({ root, minor, tuning, onShape, save, message, initialSteps, initialBpm, insert, canInsertInterlude, active = true, addedChord }: {
   root: number;
   minor: boolean;
   tuning: number[];
   onShape: (shape: Shape | null) => void;
   save: (score: Score) => void;
   message: Message;
+  initialSteps?: ProgressionStep[];
+  initialBpm?: number;
+  insert?: (section: TabSection, placement: "intro" | "interlude" | "outro") => Promise<void>;
+  canInsertInterlude?: boolean;
+  active?: boolean;
+  addedChord?: { id: number; step: ProgressionStep };
 }) {
-  const [templateId, setTemplateId] = useState(progressionTemplates[0].id);
-  const [steps, setSteps] = useState<ProgressionStep[]>(() => resolveTemplate(progressionTemplates[0], root));
+  const [templateId, setTemplateId] = useState(initialSteps ? "" : progressionTemplates[0].id);
+  const [steps, setSteps] = useState<ProgressionStep[]>(() => initialSteps ?? resolveTemplate(progressionTemplates[0], root));
   const [sevenths, setSevenths] = useState(false);
   const [catFilter, setCatFilter] = useState<GrooveCategory | "全部">("全部");
   const [grooveId, setGrooveId] = useState(groovePresets[0].id);
   const preset = groovePresets.find((item) => item.id === grooveId) ?? groovePresets[0];
-  const [bpm, setBpm] = useState(preset.bpm);
+  const [bpm, setBpm] = useState(initialBpm ?? preset.bpm);
+  const [inserting, setInserting] = useState(false);
   const [loop, setLoop] = useState(true);
   const [shapes, setShapes] = useState<Record<string, Shape>>({});
   const [running, setRunning] = useState(false);
   const [activeBar, setActiveBar] = useState(-1);
   const player = useRef<Running | null>(null);
+  const addedId = useRef(0);
   const diatonic = useMemo(() => diatonicChords(root, minor), [root, minor]);
   const validBpm = Number.isInteger(bpm) && bpm >= 40 && bpm <= 220;
 
   useEffect(() => {
-    const template = progressionTemplates.find((item) => item.id === templateId) ?? progressionTemplates[0];
-    setSteps(resolveTemplate(template, root));
+    const template = progressionTemplates.find((item) => item.id === templateId);
+    if (template) setSteps(resolveTemplate(template, root));
   }, [root, templateId]);
 
   useEffect(() => {
@@ -82,6 +93,15 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
     onShape(null);
   }, [onShape]);
 
+  const suspend = useEffectEvent(stop);
+  useEffect(() => { if (!active && player.current) suspend(); }, [active]);
+  useEffect(() => {
+    if (!addedChord || addedChord.id <= addedId.current) return;
+    addedId.current = addedChord.id;
+    setTemplateId("");
+    setSteps((previous) => [...previous, addedChord.step]);
+  }, [addedChord]);
+
   async function start() {
     if (!validBpm || !steps.length) return;
     stop();
@@ -118,7 +138,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
         gain.gain.setValueAtTime(0.001, time);
         gain.gain.exponentialRampToValueAtTime(volume, time + 0.008);
         gain.gain.exponentialRampToValueAtTime(0.001, time + Math.max(0.06, length));
-        osc.connect(gain).connect(audio.destination);
+        osc.connect(gain).connect(webAudioOutput(audio));
         osc.start(time);
         osc.stop(time + Math.max(0.07, length + 0.01));
       };
@@ -134,7 +154,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
         filter.frequency.value = 1100;
         const gain = audio.createGain();
         gain.gain.value = accent ? 0.18 : 0.11;
-        source.connect(filter).connect(gain).connect(audio.destination);
+        source.connect(filter).connect(gain).connect(webAudioOutput(audio));
         source.start(time);
       };
 
@@ -144,8 +164,8 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
         if (elapsed >= 0) {
           const bar = Math.floor((elapsed % totalCols) / preset.columnsPerBar);
           setActiveBar(bar);
-          const chord = steps[bar]?.chord;
-          onShape(chord ? shapes[chord] ?? null : null);
+          const step = steps[bar];
+          onShape(step ? progressionVoicing(step, shapes, tuning) ?? null : null);
         }
         scheduled = Math.max(scheduled, elapsed + 1);
         while (origin + scheduled * stepSec <= audio.currentTime + 0.14 && (loop || scheduled < totalCols)) {
@@ -175,18 +195,14 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
 
   return (
     <section className="grid gap-3.5" aria-label="和弦进行与伴奏律动">
-      {/* Transport Row (14-theory-progression-groove.png) */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="studio-mini-transport" aria-label="律动试听控制">
         <Button type="button" disabled={!running && (!validBpm || !steps.length)}
           className="rounded-full bg-zinc-900 px-5 text-white hover:bg-zinc-800"
           onClick={() => running ? stop() : void start()}>
           {running ? "■ 停止播放" : "▶ 播放进行"}
         </Button>
-        <Button type="button" size="sm" variant={loop ? "secondary" : "outline"}
-          className={`rounded-full px-3 text-xs ${loop ? "border-[#C5E0CF] bg-[#EEF6F1] text-[#236B46]" : ""}`}
-          disabled={running} onClick={() => setLoop((v) => !v)}>
-          ↻ 循环
-        </Button>
+        <Toggle type="button" size="sm" variant="outline" className="studio-loop-toggle"
+          pressed={loop} disabled={running} onPressedChange={setLoop}>↻ 循环</Toggle>
         <div className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5">
           <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 40}
             onClick={() => setBpm((v) => Math.max(40, v - 4))}>-</Button>
@@ -203,6 +219,20 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
           ↓ 生成律动六线谱写入曲库
         </Button>
       </div>
+      {insert && <div className="flex flex-wrap gap-2">
+        {([["intro", "前奏"], ["interlude", "间奏"], ["outro", "尾奏"]] as const).map(([placement, label]) =>
+          <Button key={placement} type="button" size="sm" variant="outline"
+            disabled={inserting || !validBpm || !steps.length || steps.some((step) => !progressionVoicing(step, shapes, tuning))
+              || (placement === "interlude" && !canInsertInterlude)}
+            onClick={async () => {
+              setInserting(true);
+              try {
+                await insert(grooveScore(preset, steps, shapes, root, tuning, bpm).TabSections[0], placement);
+              } finally {
+                setInserting(false);
+              }
+            }}>插入{label}</Button>)}
+      </div>}
 
       {/* Classic Templates Pill Strip */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -260,7 +290,7 @@ export function TheoryGroove({ root, minor, tuning, onShape, save, message }: {
                   onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
                   className="cursor-pointer text-zinc-300 hover:text-zinc-600">×</button>
               </div>
-              <div className={`my-1.5 text-lg font-bold ${playing ? "text-[#236B46]" : "text-zinc-900"}`}>{step.chord}</div>
+              <div className={`my-1.5 text-lg font-bold ${playing ? "text-[#236B46]" : "text-zinc-900"}`}>{step.chord}{step.voicing && progressionVoicing(step, {}, tuning) && <span className="ml-1 align-middle text-[10px] font-medium text-[#236B46]">已选把位</span>}</div>
               <div className="flex items-center justify-between">
                 <span className="tracking-widest text-zinc-300">••••</span>
                 <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">{step.beats}拍</span>

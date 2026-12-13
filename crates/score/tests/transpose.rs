@@ -92,3 +92,17 @@ fn invalid_named_keys_leave_the_score_unchanged() {
     );
     assert_eq!(serde_json::to_value(&score).unwrap(), baseline);
 }
+#[test]
+fn capo_recommendation_updates_lyric_chords_and_capo_together() {
+    let mut score: Score = decode_json(
+        br#"{"SelectedKey":"C","Capo":"2",
+        "Lines":[{"Text":"word","Chords":[{"Name":"C","Position":0}]}]}"#,
+    )
+    .unwrap();
+    score.apply_capo_recommendation("D".into(), 0).unwrap();
+    assert_eq!(score.selected_key, "D");
+    assert_eq!(score.lines[0].chords[0].name, "D");
+    assert_eq!(serde_json::to_value(&score).unwrap()["Capo"], "");
+    assert!(score.apply_capo_recommendation("G".into(), 13).is_err());
+    assert_eq!(score.selected_key, "D");
+}

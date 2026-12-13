@@ -1,4 +1,5 @@
 import { pitchClass, pitchNames } from "./theory";
+import { chordDegreeName, parseKeyName } from "./harmony";
 import type { Score } from "./score";
 import type { TabBar, TabNote } from "./tab";
 
@@ -31,7 +32,30 @@ export type GroovePreset = {
   events: GrooveEvent[];
 };
 
-export type ProgressionStep = { chord: string; roman: string; beats: number };
+export type ProgressionStep = { chord: string; roman: string; beats: number; voicing?: { frets: Shape; tuning: number[] } };
+
+export function progressionVoicing(step: ProgressionStep, shapes: Record<string, Shape>, tuning: number[]): Shape | undefined {
+  const saved = step.voicing;
+  return saved?.tuning.length === tuning.length && saved.tuning.every((note, index) => note === tuning[index])
+    ? saved.frets : shapes[step.chord];
+}
+export function scoreGrooveProgression(score: Score) {
+  const key = score.SelectedKey?.trim() || score.OriginalKey?.trim() || "C";
+  const { root, minor } = parseKeyName(key);
+  const steps: ProgressionStep[] = [];
+  for (const line of score.Lines) {
+    if (line.IsReferenceLine) continue;
+    for (const chord of line.Chords) {
+      const name = chord.Name.trim();
+      if (!name || steps.at(-1)?.chord.toLowerCase() === name.toLowerCase()) continue;
+      steps.push({ chord: name, roman: chordDegreeName(name, key), beats: 4 });
+      if (steps.length === 8) break;
+    }
+    if (steps.length === 8) break;
+  }
+  const bpm = score.Bpm ?? 0;
+  return { root, minor, steps, bpm: bpm >= 45 && bpm <= 190 ? bpm : undefined };
+}
 export type DiatonicChord = { degree: number; roman: string; triad: string; seventh: string; pitch: number };
 
 const asciiNames = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
@@ -374,19 +398,19 @@ export function grooveScore(
   bpm: number,
 ): Score {
   const list = steps.length ? steps : resolveTemplate(progressionTemplates[0], root);
-  const resolve = (chord: string) => shapes[chord] ?? fallbackShape;
+  const resolve = (step: ProgressionStep) => progressionVoicing(step, shapes, tuning) ?? fallbackShape;
   const bars: TabBar[] = [];
   for (let index = 0; index < list.length;) {
     const current = list[index];
     if (current.beats <= 2 && preset.timeSignature === "4/4" && index + 1 < list.length && list[index + 1].beats <= 2) {
       const next = list[index + 1];
       bars.push(buildBar(preset, [
-        { start: 0, chord: current.chord, shape: resolve(current.chord) },
-        { start: Math.floor(preset.columnsPerBar / 2), chord: next.chord, shape: resolve(next.chord) },
+        { start: 0, chord: current.chord, shape: resolve(current) },
+        { start: Math.floor(preset.columnsPerBar / 2), chord: next.chord, shape: resolve(next) },
       ]));
       index += 2;
     } else {
-      bars.push(buildBar(preset, [{ start: 0, chord: current.chord, shape: resolve(current.chord) }]));
+      bars.push(buildBar(preset, [{ start: 0, chord: current.chord, shape: resolve(current) }]));
       index += 1;
     }
   }
@@ -428,14 +452,13 @@ export function groovePlaybackSteps(
   bpm: number,
 ): GroovePlaybackStep[] {
   const list = steps.length ? steps : [{ chord: "C", roman: "I", beats: 4 }];
-  const resolve = (chord: string) => shapes[chord] ?? fallbackShape;
   const stepSec = preset.timeSignature === "6/8"
     ? 60 / bpm / 2
     : (60 / bpm) * (preset.timeSignature === "3/4" ? 3 : 4) / preset.columnsPerBar;
   const output: GroovePlaybackStep[] = [];
 
   list.forEach((step, barIndex) => {
-    const shape = resolve(step.chord);
+    const shape = progressionVoicing(step, shapes, tuning) ?? fallbackShape;
     const sounding = soundingStrings(shape);
     for (const item of preset.events) {
       if (item.action === "Rest") continue;

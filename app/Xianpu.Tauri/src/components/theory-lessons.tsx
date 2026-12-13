@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { AudioLines, ArrowRight, Play } from "lucide-react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -23,10 +25,13 @@ const tierTabs: { id: LessonTier | "all"; label: string }[] = [
   { id: "master", label: "高级" },
 ];
 
-export function TheoryLessons({ tuning, lastClick, onSync }: {
+export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayChord, onOpenTuner }: {
   tuning: number[];
   lastClick?: { string: number; fret: number; seq: number };
   onSync: (sync: LessonSync) => void;
+  onPlayScale?: () => void;
+  onPlayChord?: () => void;
+  onOpenTuner?: () => void;
 }) {
   const [tier, setTier] = useState<LessonTier | "all">("all");
   const visible = tier === "all" ? theoryLessons : theoryLessons.filter((item) => item.tier === tier);
@@ -83,25 +88,20 @@ export function TheoryLessons({ tuning, lastClick, onSync }: {
   const done = completed.includes(lesson.id);
 
   return (
-    <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)_250px]" aria-label="四阶 28 节乐理课">
+    <div className="theory-lesson-layout grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)_250px]" aria-label="四阶 28 节乐理课">
       {/* Left Column: Tier Filter + 28 Lessons List (12-theory-caged-lessons.png) */}
       <Card className="flex max-h-[540px] flex-col overflow-hidden p-0">
         <div className="border-b border-zinc-100 p-2.5">
-          <div className="grid grid-cols-5 gap-1 rounded-lg bg-zinc-100 p-0.5">
-            {tierTabs.map((item) => (
-              <button key={item.id} type="button"
-                onClick={() => {
-                  setTier(item.id);
-                  const list = item.id === "all" ? theoryLessons : theoryLessons.filter((l) => l.tier === item.id);
-                  if (list[0]) setLessonId(list[0].id);
-                }}
-                className={`cursor-pointer rounded-md py-1 text-[11px] transition ${
-                  tier === item.id ? "bg-white font-semibold text-zinc-900 shadow-xs" : "text-zinc-500 hover:text-zinc-800"
-                }`}>
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <ToggleGroup type="single" size="sm" className="studio-segmented theory-lesson-tiers" aria-label="课程难度" value={tier}
+            onValueChange={(id) => {
+              const next = tierTabs.find((item) => item.id === id);
+              if (!next) return;
+              setTier(next.id);
+              const list = next.id === "all" ? theoryLessons : theoryLessons.filter((lesson) => lesson.tier === next.id);
+              if (list[0]) setLessonId(list[0].id);
+            }}>
+            {tierTabs.map((item) => <ToggleGroupItem key={item.id} value={item.id}>{item.label}</ToggleGroupItem>)}
+          </ToggleGroup>
           <div className="mt-2 flex items-center justify-between px-1 text-[11px] text-zinc-400">
             <span>已掌握 {completed.length} / {theoryLessons.length} 课</span>
             <span>当前 {visible.length} 课</span>
@@ -203,12 +203,19 @@ export function TheoryLessons({ tuning, lastClick, onSync }: {
         )}
 
         {/* Bottom Step Nav */}
-        <div className="mt-auto flex items-center justify-end gap-2 border-t border-zinc-100 pt-3">
+        <div className="theory-lesson-footer">
+          <div className="theory-lesson-audition" role="group" aria-label="随课试听">
+            {onPlayScale && <Button type="button" size="sm" variant="outline" onClick={onPlayScale}><Play aria-hidden="true" />动画弹音阶</Button>}
+            {onPlayChord && <Button type="button" size="sm" variant="outline" onClick={onPlayChord}><AudioLines aria-hidden="true" />听核心和弦</Button>}
+            {onOpenTuner && <Button type="button" size="sm" variant="ghost" onClick={onOpenTuner}>打开调音器<ArrowRight aria-hidden="true" /></Button>}
+          </div>
+          <div className="theory-lesson-pages">
           <Button type="button" size="sm" variant="outline" disabled={stepIndex <= 0}
             onClick={() => setStepIndex((i) => Math.max(0, i - 1))}>← 上一步</Button>
           <Button type="button" size="sm" className="rounded-full bg-zinc-900 px-4 text-white hover:bg-zinc-800"
             disabled={stepIndex >= lesson.steps.length - 1}
             onClick={() => setStepIndex((i) => Math.min(lesson.steps.length - 1, i + 1))}>下一步 →</Button>
+          </div>
         </div>
       </Card>
 

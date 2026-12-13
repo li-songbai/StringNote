@@ -7,16 +7,21 @@ mod arrangement;
 mod chord_edit;
 mod chord_transpose;
 mod chord_voicing;
+pub use chord_voicing::{
+    ChordVoicing, chord_audition_step, saved_chord_fingering, score_chord_voicings,
+};
 mod lyric_edit;
 mod lyric_import;
 mod pack_export;
+mod legacy_share;
 mod tab;
 mod theory_chords;
 pub use arrangement::ArrangementSource;
-pub use chord_edit::ChordEdit;
+pub use chord_edit::{ChordEdit, CustomPaletteChord};
 pub use chord_transpose::Transpose;
-pub use lyric_edit::LyricStructureEdit;
+pub use lyric_edit::{LyricStructureEdit, PartSource, align_alternate_lyric};
 pub use lyric_import::MAX_LYRIC_BYTES;
+pub use legacy_share::{decode_legacy_share_v1, decode_legacy_share_v2};
 pub use tab::{
     TabEdit, TabPitchEffect, TabPlaybackLink, TabPlaybackNote, TabPlaybackStep, TabSection,
     TabStrike,
@@ -26,7 +31,7 @@ pub use theory_chords::{chord_fingerings, identify_chord};
 const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PACK_ENTRIES: usize = 32;
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Score {
     pub title: String,
@@ -48,18 +53,104 @@ pub struct ScoreDetails {
     pub category: String,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ScoreHeaderEdit {
+    OriginalKey { value: String },
+    SelectedKey { value: String },
+    Capo { fret: u8 },
+    Bpm { value: u16 },
+}
+
 impl Score {
+    pub fn set_column_mode(&mut self, mode: u8) -> Result<(), &'static str> {
+        if mode > 2 {
+            return Err("排版模式无效。");
+        }
+        self.other.insert("ColumnMode".into(), mode.into());
+        Ok(())
+    }
+
+    pub fn edit_header(&mut self, edit: ScoreHeaderEdit) -> Result<(), &'static str> {
+        let normalize_key = |value: &str| {
+            if value.trim().is_empty() {
+                Ok(String::new())
+            } else {
+                chord_transpose::normalized_key(value).ok_or("调号无效。")
+            }
+        };
+        match edit {
+            ScoreHeaderEdit::OriginalKey { value } => self.original_key = normalize_key(&value)?,
+            ScoreHeaderEdit::SelectedKey { value } => self.selected_key = normalize_key(&value)?,
+            ScoreHeaderEdit::Capo { fret } => {
+                if fret > 12 {
+                    return Err("变调夹须在 0–12 品。");
+                }
+                let value = if fret == 0 {
+                    String::new()
+                } else {
+                    fret.to_string()
+                };
+                self.other.insert("Capo".into(), value.into());
+            }
+            ScoreHeaderEdit::Bpm { value } => {
+                if value != 0 && !(30..=240).contains(&value) {
+                    return Err("BPM 须在 30–240。");
+                }
+                self.other.insert("Bpm".into(), value.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_chord_presentation(
+        &mut self,
+        mode: &str,
+        overview: bool,
+    ) -> Result<(), &'static str> {
+        if !matches!(mode, "name" | "diagram" | "first-diagram" | "degree") {
+            return Err("和弦显示模式无效。");
+        }
+        self.other.insert("ChordDisplayMode".into(), mode.into());
+        self.other.insert("ShowChordGuide".into(), overview.into());
+        Ok(())
+    }
+
+    pub fn apply_capo_recommendation(
+        &mut self,
+        to_key: String,
+        capo: u8,
+    ) -> Result<(), &'static str> {
+        if capo > 12 {
+            return Err("变调夹须在 0–12 品。");
+        }
+        let from_key = if !self.selected_key.trim().is_empty() {
+            self.selected_key.clone()
+        } else if !self.original_key.trim().is_empty() {
+            self.original_key.clone()
+        } else {
+            "C".into()
+        };
+        self.transpose(Transpose::Keys { from_key, to_key })?;
+        self.other.insert(
+            "Capo".into(),
+            if capo == 0 {
+                String::new()
+            } else {
+                capo.to_string()
+            }
+            .into(),
+        );
+        Ok(())
+    }
+
     pub(crate) fn capo_fret(&self) -> u8 {
-        self.other
-            .get("Capo")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim_start_matches(|c: char| !c.is_ascii_digit())
-            .split(|c: char| !c.is_ascii_digit())
-            .next()
-            .and_then(|digits| digits.parse::<u8>().ok())
-            .unwrap_or(0)
-            .min(12)
+        parse_capo(
+            self.other
+                .get("Capo")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )
     }
 
     pub fn append_score_content(
@@ -132,12 +223,21 @@ impl Score {
             .unwrap_or("未分类")
     }
 
+    pub fn set_category(&mut self, category: &str) -> Result<(), &'static str> {
+        let category = category.trim();
+        if category.is_empty() || category.chars().any(char::is_control) {
+            return Err("请输入单行分类名称。");
+        }
+        self.other.insert("Category".into(), category.into());
+        Ok(())
+    }
+
     pub fn set_id(&mut self, id: &str) {
         self.other.insert("Id".into(), Value::String(id.into()));
     }
 }
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct LyricLine {
     pub text: String,
@@ -147,7 +247,7 @@ pub struct LyricLine {
     other: Map<String, Value>,
 }
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct ChordPlacement {
     pub name: String,
@@ -156,6 +256,15 @@ pub struct ChordPlacement {
     pub shape_id: String,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+fn parse_capo(capo: &str) -> u8 {
+    capo.trim_start_matches(|c: char| !c.is_ascii_digit())
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse::<u8>().ok())
+        .unwrap_or(0)
+        .min(12)
 }
 
 impl LyricLine {
@@ -193,6 +302,8 @@ pub struct BackingMetadata {
     pub sync_offset_sec: f64,
     pub loop_a_sec: Option<f64>,
     pub loop_b_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed_ratio: Option<f64>,
     pub detected_key: String,
     pub user_key: String,
     pub is_minor: bool,
@@ -274,6 +385,18 @@ impl PracticePack {
 pub fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     serde_json::from_slice(bytes).map_err(invalid)
+}
+
+pub fn decode_score_file(bytes: &[u8]) -> io::Result<Score> {
+    let document: Value = decode_json(bytes)?;
+    if document
+        .get("Songs")
+        .or_else(|| document.get("songs"))
+        .is_some()
+    {
+        return Err(invalid("这是旧版整库备份，请从「导入旧版曲库」打开。"));
+    }
+    serde_json::from_value(document).map_err(invalid)
 }
 
 fn normalized_entry(name: &str) -> String {

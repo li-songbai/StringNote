@@ -5,7 +5,7 @@ pub(crate) struct BackingMix {
     pub backing_gain: std::sync::Arc<AtomicU32>,
     pub sync_offset: f64,
     pub bpm: i32,
-    pub click: Option<ClickTrack>,
+    pub click: Option<(ClickTrack, std::sync::Arc<AtomicU32>)>,
     pub guide: Option<(PreparedTrack, f32)>,
 }
 
@@ -43,6 +43,63 @@ impl ClickTrack {
     }
 }
 
+pub(super) fn mix_tab_clicks(
+    track: &mut PreparedTrack,
+    steps: &[stringnote_score::TabPlaybackStep],
+    bpm: f64,
+    settings: &crate::TabClick,
+) {
+    let channels = usize::from(track.channels.get());
+    let rate = track.sample_rate.get();
+    let frames_per_quarter = f64::from(rate) * 60.0 / bpm;
+    let frames = track.samples.len() / channels;
+    for sample in &mut track.samples { *sample *= settings.guitar_gain; }
+    let mut begin_beat = 0.0;
+    for bar_steps in steps.chunk_by(|a, b| a.visit == b.visit) {
+        let first = bar_steps.first().unwrap();
+        let end_beat = begin_beat + bar_steps.iter().map(|step| step.quarter_beats).sum::<f64>();
+        let (beats, unit) = settings.meters.get(first.bar).copied()
+            .filter(|&(beats, unit)| beats > 0 && unit > 0).unwrap_or((4, 4));
+        let click = ClickTrack::new(rate, beats, settings.click_gain);
+        let start = (begin_beat * frames_per_quarter).round() as usize;
+        let end = ((end_beat * frames_per_quarter).round() as usize).min(frames);
+        let period = frames_per_quarter * 4.0 / f64::from(unit);
+        for frame in start..end {
+            let sound = click.sample(frame as u64, start as f64, period);
+            for sample in &mut track.samples[frame * channels..(frame + 1) * channels] {
+                *sample = (*sample + sound).clamp(-1.0, 1.0);
+            }
+        }
+        begin_beat = end_beat;
+    }
+}
+
+pub(super) fn count_in_samples(rate: u32, bpm: f64, beats: u8, unit: u8) -> Vec<f32> {
+    let period = f64::from(rate) * 240.0 / (bpm * f64::from(unit));
+    let frames = (period * f64::from(beats)).round() as u64;
+    let click = ClickTrack::new(rate, beats, 1.0);
+    (0..frames)
+        .map(|frame| click.sample(frame, 0.0, period))
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn count_in_fills_one_measure_at_the_requested_beat_unit() {
+    let rate = 48_000;
+    for (beats, unit, period) in [(4, 4, 24_000), (6, 8, 12_000)] {
+        let samples = count_in_samples(rate, 120.0, beats, unit);
+        assert_eq!(samples.len(), usize::from(beats) * period);
+        for beat in samples.chunks_exact(period) {
+            assert!(beat[1..100].iter().any(|sample| sample.abs() > 0.01));
+            assert!(beat[3_000..].iter().all(|sample| *sample == 0.0));
+        }
+    }
+    let bpm = 90.0 * 0.85;
+    let samples = count_in_samples(rate, bpm, 6, 8);
+    assert_eq!(samples.len(), (f64::from(rate) * 180.0 / bpm).round() as usize);
+}
+
 fn woodblock(rate: u32, frequency: f64, amplitude: f64) -> Vec<f32> {
     (0..rate * 48 / 1000)
         .map(|frame| {
@@ -74,7 +131,12 @@ impl BackingMix {
         let click = self
             .click
             .as_ref()
-            .map_or(0.0, |click| click.sample(frame, first, frames_per_beat));
+            .map_or(0.0, |(click, gain)| {
+                let gain = f32::from_bits(gain.load(Ordering::Relaxed));
+                if gain == 0.0 { return 0.0; }
+                let period = if click.beats == 6 { frames_per_beat / 2.0 } else { frames_per_beat };
+                click.sample(frame, first, period) * gain
+            });
         let guide = self.guide.as_ref().map_or(0.0, |(guide, volume)| {
             // The guitar is rendered at the effective tempo, so the same source-time mapping
             // works after a seek or when the A–B loop returns to its first output frame.

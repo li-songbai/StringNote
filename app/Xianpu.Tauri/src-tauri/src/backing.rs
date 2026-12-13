@@ -1,23 +1,130 @@
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
 };
-use stringnote_audio::{AudioOutput, BackingSync, GuitarTone, Metronome, Playback, Track};
+use stringnote_audio::{AudioOutput, BackingSync, GuitarTone, Metronome, Playback, TabClick, Track};
 use stringnote_library::Library;
-use stringnote_score::{BackingMetadata, Score, decode_json};
-use tauri::State;
+use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
+use tauri::{AppHandle, Emitter, State};
 
-#[derive(Default)]
-pub struct BackingState(Mutex<Backing>, AudioOutput);
+pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, AtomicU32);
+
+impl Default for BackingState {
+    fn default() -> Self {
+        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), AtomicU32::new(0.78_f32.to_bits()))
+    }
+}
+
+#[tauri::command]
+pub fn set_score_audition_volume(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
+    if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+        return Err("试听音量必须在 0 到 1 之间。".into());
+    }
+    state.3.store(volume.to_bits(), Ordering::Relaxed);
+    {
+        let chords = state.2.lock().map_err(|error| error.to_string())?;
+        if let Some(player) = chords.as_ref() {
+            player.set_volume(volume)?;
+        }
+    }
+    let backing = state.0.lock().map_err(|error| error.to_string())?;
+    if let Some(preview) = backing.tab_preview.as_ref().filter(|preview| preview.click.is_none()) {
+        preview.playback.set_volume(volume)?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn audition_score_chord(
+    state: State<'_, BackingState>,
+    frets: [Option<u8>; 6],
+    capo: Option<&str>,
+    tone: Option<&str>,
+) -> Result<(), String> {
+    let step = stringnote_score::chord_audition_step(frets, capo.unwrap_or_default())?;
+    state.audition_chords([step], 120, guitar_tone(tone.unwrap_or("steel"))?)
+}
+
+#[tauri::command(async)]
+pub fn audition_score_progression(
+    state: State<'_, BackingState>,
+    frets: Vec<[Option<u8>; 6]>,
+    capo: &str,
+    tone: &str,
+    bpm: i32,
+) -> Result<(), String> {
+    if frets.is_empty() || frets.len() > 64 {
+        return Err("请选择含 1–64 个可试听和弦的歌词行。".into());
+    }
+    let bpm = bpm.clamp(30, 240);
+    let seconds = (120.0 / f64::from(bpm)).clamp(0.65, 1.5);
+    let steps = frets
+        .into_iter()
+        .map(|shape| {
+            let mut step = stringnote_score::chord_audition_step(shape, capo)?;
+            step.quarter_beats = seconds * f64::from(bpm) / 60.0;
+            Ok(step)
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    state.audition_chords(steps, bpm, guitar_tone(tone)?)
+}
 
 #[derive(Default)]
 struct Backing {
     audio: Option<Arc<PathBuf>>,
     track: Option<Arc<Track>>,
     playback: Option<Playback>,
-    tab_preview: Option<Playback>,
+    tab_preview: Option<TabPreview>,
     metronome: Option<Metronome>,
+    metro_prefs: MeterPreferences,
+    metro_from_tray: bool,
+    metro_preset_by_tray: bool,
+}
+
+#[derive(Copy, Clone)]
+struct MeterPreferences { bpm: i32, beats: u8, volume: f32 }
+
+impl Default for MeterPreferences {
+    fn default() -> Self { Self { bpm: 80, beats: 4, volume: 0.85 } }
+}
+
+#[derive(Copy, Clone, Serialize)]
+pub struct MetronomeStatus { bpm: i32, beats: u8, volume: f32, playing: bool, tray_preset: bool }
+
+impl Backing {
+    fn metro_status(&self) -> MetronomeStatus {
+        let MeterPreferences { bpm, beats, volume } = self.metro_prefs;
+        MetronomeStatus { bpm, beats, volume, playing: self.metronome.is_some(), tray_preset: self.metro_preset_by_tray }
+    }
+
+    fn has_active_backing(&self) -> bool {
+        self.playback.as_ref().is_some_and(|playback| !playback.finished())
+    }
+}
+
+struct TabPreview {
+    playback: Playback,
+    timeline: Vec<TabCue>,
+    follow_columns: bool,
+    count_in_beats: Option<u8>,
+    editor_loop: Option<(String, Arc<Vec<TabPlaybackStep>>)>,
+    click: Option<Arc<TabClick>>,
+}
+
+struct TabCue {
+    start: f64,
+    end: f64,
+    bar: usize,
+    columns: (f64, f64),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TabPreviewStatus {
+    CountIn { beat: u8, total: u8 },
+    Playing { bar: usize, column: usize, revision: u32 },
+    Finished,
 }
 
 #[derive(Serialize)]
@@ -27,6 +134,8 @@ pub struct BackingInfo {
     sync_offset: f64,
     loop_a: Option<f64>,
     loop_b: Option<f64>,
+    speed_ratio: Option<f64>,
+    track_name: String,
 }
 
 impl From<BackingMetadata> for BackingInfo {
@@ -36,22 +145,55 @@ impl From<BackingMetadata> for BackingInfo {
             sync_offset: metadata.sync_offset_sec,
             loop_a: metadata.loop_a_sec,
             loop_b: metadata.loop_b_sec,
+            speed_ratio: metadata.speed_ratio.filter(|speed| (0.5..=1.5).contains(speed)),
+            track_name: metadata.original_file_name,
         }
     }
 }
 
 impl BackingState {
-    pub fn start_tab_preview(
+    fn audition_chords(
         &self,
-        steps: Vec<stringnote_score::TabPlaybackStep>,
+        steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
         bpm: i32,
         tone: GuitarTone,
     ) -> Result<(), String> {
-        let preview = Playback::preview_tab(&self.1, steps, bpm, tone)?;
-        self.0
-            .lock()
-            .map_err(|error| error.to_string())?
-            .tab_preview = Some(preview);
+        let mut current = self.2.lock().map_err(|error| error.to_string())?;
+        let playback = Playback::preview_tab(&self.1, steps, f64::from(bpm), tone, false, None)?;
+        playback.set_volume(f32::from_bits(self.3.load(Ordering::Relaxed)))?;
+        *current = Some(playback);
+        Ok(())
+    }
+
+    pub fn start_tab_preview(
+        &self,
+        steps: Vec<stringnote_score::TabPlaybackStep>,
+        bpm: f64,
+        tone: GuitarTone,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        follow_columns: bool,
+        editor_session: Option<String>,
+        click: Option<(Vec<(u8, u8)>, f32)>,
+    ) -> Result<(), String> {
+        let mut elapsed = 0.0;
+        let timeline = steps.iter().map(|step| {
+            let start = elapsed;
+            elapsed += step.quarter_beats * 60.0 / bpm;
+            TabCue { start, end: elapsed, bar: step.bar, columns: step.columns }
+        }).collect();
+        let editor_loop = editor_session.filter(|_| follow_columns && looping)
+            .map(|session| (session, Arc::new(steps.clone())));
+        let guitar_gain = f32::from_bits(self.3.load(Ordering::Relaxed));
+        let click = click.map(|(meters, click_gain)| Arc::new(TabClick { meters, guitar_gain, click_gain }));
+        let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
+        let playback = Playback::start_prepared_tab(&self.1, prepared, bpm, looping, count_in, editor_loop.is_some())?;
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        playback.set_volume(if click.is_some() { 1.0 } else { guitar_gain })?;
+        backing.tab_preview = Some(TabPreview { playback, timeline, follow_columns, click,
+            count_in_beats: count_in.map(|(beats, _)| beats).filter(|beats| *beats > 0),
+            editor_loop,
+        });
         Ok(())
     }
 
@@ -61,14 +203,28 @@ impl BackingState {
         metadata: Option<BackingMetadata>,
     ) -> Result<Option<BackingInfo>, String> {
         let info = audio.as_ref().and(metadata).map(BackingInfo::from);
-        *self.0.lock().map_err(|error| error.to_string())? = Backing {
-            audio: audio.map(Arc::new),
-            ..Backing::default()
-        };
+        {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            let metro_prefs = backing.metro_prefs;
+            let metro_from_tray = backing.metro_from_tray;
+            let metronome = if metro_from_tray { backing.metronome.take() } else { None };
+            *backing = Backing {
+                audio: audio.map(Arc::new), metro_prefs, metro_from_tray, metronome,
+                ..Backing::default()
+            };
+        }
+        *self.2.lock().map_err(|error| error.to_string())? = None;
         Ok(info)
     }
 
     pub fn validate_loop_end(&self, end: f64) -> Result<(), String> {
+        if end > self.track_duration()? {
+            return Err("B 点不能超过伴奏时长。".into());
+        }
+        Ok(())
+    }
+
+    fn track_duration(&self) -> Result<f64, String> {
         let (audio, cached) = {
             let backing = self.0.lock().map_err(|error| error.to_string())?;
             (
@@ -80,9 +236,7 @@ impl BackingState {
             Some(track) => track,
             None => Arc::new(Track::open(audio.as_path())?),
         };
-        if end > track.duration() {
-            return Err("B 点不能超过伴奏时长。".into());
-        }
+        let duration = track.duration();
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         if !backing
             .audio
@@ -92,34 +246,96 @@ impl BackingState {
             return Err("伴奏已更换。".into());
         }
         backing.track = Some(track);
-        Ok(())
+        Ok(duration)
+    }
+}
+
+#[tauri::command(async)]
+pub fn backing_duration(state: State<'_, BackingState>) -> Result<f64, String> {
+    state.track_duration()
+}
+
+impl BackingState {
+    #[cfg(target_os = "windows")]
+    pub fn set_tray_bpm(&self, bpm: i32) -> Result<MetronomeStatus, String> {
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        let MeterPreferences { beats, volume, .. } = backing.metro_prefs;
+        if backing.metronome.is_some() {
+            backing.metronome = Some(self.1.metronome(bpm, beats, volume)?);
+        }
+        backing.metro_prefs.bpm = bpm;
+        backing.metro_preset_by_tray = true;
+        Ok(backing.metro_status())
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn toggle_tray_mute(&self) -> bool { self.1.toggle_mute() }
+
+    pub fn toggle_tray_metronome(&self) -> Result<MetronomeStatus, String> {
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        if backing.metronome.take().is_some() {
+            backing.metro_from_tray = false;
+        } else {
+            if backing.has_active_backing() { return Err("伴奏播放或暂停时，只能从练琴页开启同步节拍器。".into()); }
+            let MeterPreferences { bpm, beats, volume } = backing.metro_prefs;
+            backing.metronome = Some(self.1.metronome(bpm, beats, volume)?);
+            backing.metro_from_tray = true;
+        }
+        Ok(backing.metro_status())
     }
 }
 
 #[tauri::command]
+pub fn metronome_status(state: State<'_, BackingState>) -> Result<MetronomeStatus, String> {
+    Ok(state.0.lock().map_err(|error| error.to_string())?.metro_status())
+}
+
+#[tauri::command]
 pub fn start_metronome(
+    app: AppHandle,
     state: State<'_, BackingState>,
     bpm: i32,
     beats: u8,
     volume: f32,
 ) -> Result<(), String> {
-    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
-    backing.metronome = Some(state.1.metronome(bpm, beats, volume)?);
+    let status = {
+        let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+        if backing.has_active_backing() { return Err("伴奏播放或暂停时，请在练琴页控制同步节拍器。".into()); }
+        backing.metronome = Some(state.1.metronome(bpm, beats, volume)?);
+        backing.metro_prefs = MeterPreferences { bpm, beats, volume };
+        backing.metro_preset_by_tray = false;
+        backing.metro_from_tray = false;
+        backing.metro_status()
+    };
+    let _ = app.emit("stringnote-metronome-changed", status);
     Ok(())
 }
 
 #[tauri::command]
-pub fn stop_metronome(state: State<'_, BackingState>) -> Result<(), String> {
-    state.0.lock().map_err(|error| error.to_string())?.metronome = None;
+pub fn stop_metronome(app: AppHandle, state: State<'_, BackingState>) -> Result<(), String> {
+    let status = {
+        let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+        backing.metronome = None;
+        backing.metro_from_tray = false;
+        backing.metro_status()
+    };
+    let _ = app.emit("stringnote-metronome-changed", status);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn release_score_metronome(state: State<'_, BackingState>) -> Result<(), String> {
+    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+    if !backing.metro_from_tray { backing.metronome = None; }
     Ok(())
 }
 
 #[tauri::command]
 pub fn set_metronome_volume(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
-    let backing = state.0.lock().map_err(|error| error.to_string())?;
-    if let Some(player) = &backing.metronome {
-        player.set_volume(volume)?;
-    }
+    if !(0.0..=1.0).contains(&volume) { return Err("节拍器音量必须在 0 到 1 之间。".into()); }
+    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+    if let Some(player) = &backing.metronome { player.set_volume(volume)?; }
+    backing.metro_prefs.volume = volume;
     Ok(())
 }
 
@@ -133,14 +349,58 @@ pub fn stop_tab_preview(state: State<'_, BackingState>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn tab_preview_finished(state: State<'_, BackingState>) -> Result<bool, String> {
-    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
-    let finished = backing.tab_preview.as_ref().is_none_or(Playback::finished);
-    if finished {
-        backing.tab_preview = None;
+#[tauri::command(async)]
+pub fn update_tab_editor_loop(
+    state: State<'_, BackingState>,
+    session: String,
+    revision: u32,
+    bpm: f64,
+    tone: String,
+) -> Result<(), String> {
+    let tone = guitar_tone(&tone)?;
+    let (steps, click) = {
+        let backing = state.0.lock().map_err(|error| error.to_string())?;
+        let Some(preview) = backing.tab_preview.as_ref() else { return Ok(()) };
+        let Some((current, steps)) = &preview.editor_loop else { return Ok(()) };
+        if *current != session || !preview.playback.request_tab_loop(revision) {
+            return Ok(());
+        }
+        (Arc::clone(steps), preview.click.clone())
+    };
+    let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
+    let backing = state.0.lock().map_err(|error| error.to_string())?;
+    if let Some(preview) = backing.tab_preview.as_ref()
+        && preview.editor_loop.as_ref().is_some_and(|(current, _)| *current == session)
+    {
+        preview.playback.queue_tab_loop(revision, prepared);
     }
-    Ok(finished)
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tab_preview_status(state: State<'_, BackingState>) -> Result<TabPreviewStatus, String> {
+    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+    let Some(preview) = backing.tab_preview.as_ref().filter(|preview| !preview.playback.finished()) else {
+        backing.tab_preview = None;
+        return Ok(TabPreviewStatus::Finished);
+    };
+    let Some((position, revision)) = preview.playback.tab_preview_cursor() else {
+        let total = preview.count_in_beats.unwrap_or(1);
+        let progress = preview.playback.tab_count_in_progress().unwrap_or(1.0);
+        let beat = ((progress * f64::from(total)).floor() as u8).saturating_add(1).min(total);
+        return Ok(TabPreviewStatus::CountIn { beat, total });
+    };
+    let index = preview.timeline.partition_point(|cue| cue.end <= position);
+    let cue = preview.timeline.get(index).or_else(|| preview.timeline.last())
+        .ok_or("六线谱试听时间线为空。")?;
+    let column = if preview.follow_columns && cue.end > cue.start {
+        let progress = ((position - cue.start) / (cue.end - cue.start)).clamp(0.0, 1.0);
+        (cue.columns.0 + (cue.columns.1 - cue.columns.0) * progress)
+            .floor().min(cue.columns.1.ceil() - 1.0).max(cue.columns.0.floor())
+    } else {
+        cue.columns.0.floor()
+    };
+    Ok(TabPreviewStatus::Playing { bar: cue.bar, column: column as usize, revision })
 }
 
 #[derive(Serialize)]
@@ -162,45 +422,49 @@ pub struct SyncRequest {
 #[serde(rename_all = "camelCase")]
 pub struct BackingStart {
     duration: f64,
-    guide_section: Option<usize>,
     guide_visits: Vec<GuideVisit>,
+    guide_first_note: Option<f64>,
 }
 
 #[derive(Serialize)]
 struct GuideVisit {
+    section: usize,
     bar: usize,
     start: f64,
     end: f64,
     columns: Vec<(f64, f64, f64, f64)>,
 }
 
-fn guide_visits(sync: &BackingSync) -> Vec<GuideVisit> {
-    let Some((steps, _, _)) = &sync.guide else {
-        return Vec::new();
-    };
+fn guide_timeline(
+    bpm: i32,
+    offset: f64,
+    sections: &[(usize, Vec<stringnote_score::TabPlaybackStep>)],
+) -> (Vec<GuideVisit>, Option<f64>) {
     let mut visits: Vec<GuideVisit> = Vec::new();
-    let seconds_per_beat = 60.0 / f64::from(sync.bpm);
-    let mut time = sync.offset;
-    let mut previous = None;
-    for step in steps {
-        let end = time + step.quarter_beats * seconds_per_beat;
-        let column = (time, end, step.columns.0, step.columns.1);
-        if previous == Some(step.visit) {
-            let visit = visits.last_mut().unwrap();
-            visit.end = end;
-            visit.columns.push(column);
-        } else {
-            visits.push(GuideVisit {
-                bar: step.bar,
-                start: time,
-                end,
-                columns: vec![column],
-            });
-            previous = Some(step.visit);
+    let seconds_per_beat = 60.0 / f64::from(bpm);
+    let mut elapsed = 0.0;
+    let mut first_note = None;
+    for (section, steps) in sections {
+        let mut previous = None;
+        for step in steps {
+            if !step.is_rest && (!step.notes.is_empty() || step.strike == stringnote_score::TabStrike::Slap) {
+                first_note.get_or_insert(elapsed);
+            }
+            let start = elapsed + offset;
+            elapsed += step.quarter_beats * seconds_per_beat;
+            let end = elapsed + offset;
+            let column = (start, end, step.columns.0, step.columns.1);
+            if previous == Some(step.visit) {
+                let visit = visits.last_mut().unwrap();
+                visit.end = end;
+                visit.columns.push(column);
+            } else {
+                visits.push(GuideVisit { section: *section, bar: step.bar, start, end, columns: vec![column] });
+                previous = Some(step.visit);
+            }
         }
-        time = end;
     }
-    visits
+    (visits, first_note)
 }
 
 #[derive(Deserialize)]
@@ -208,7 +472,7 @@ fn guide_visits(sync: &BackingSync) -> Vec<GuideVisit> {
 struct GuideRequest {
     score_id: String,
     revision: i64,
-    section: usize,
+    section: Option<usize>,
     tone: String,
     volume: f32,
 }
@@ -218,12 +482,49 @@ pub(super) fn guitar_tone(tone: &str) -> Result<GuitarTone, String> {
         "steel" => Ok(GuitarTone::Steel),
         "nylon" => Ok(GuitarTone::Nylon),
         "electric" => Ok(GuitarTone::Electric),
+        "overdrive" => Ok(GuitarTone::Overdrive),
         other => Err(format!("不支持的吉他音色：{other}")),
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackingGuidePreview {
+    guide_visits: Vec<GuideVisit>,
+    guide_first_note: Option<f64>,
+}
+
+#[tauri::command(async)]
+pub fn preview_backing_guide(
+    library: State<'_, Mutex<Library>>,
+    score_id: &str,
+    revision: i64,
+    section: Option<usize>,
+    bpm: i32,
+    offset: f64,
+) -> Result<BackingGuidePreview, String> {
+    let (_, guide_visits, guide_first_note) = SyncRequest {
+        bpm,
+        offset,
+        click: None,
+        guide: Some(GuideRequest {
+            score_id: score_id.into(),
+            revision,
+            section,
+            tone: "steel".into(),
+            volume: 0.0,
+        }),
+    }.prepare(&library)?;
+    Ok(BackingGuidePreview { guide_visits, guide_first_note })
+}
+
 impl SyncRequest {
-    fn prepare(self, library: &Mutex<Library>) -> Result<BackingSync, String> {
+    fn prepare(self, library: &Mutex<Library>) -> Result<(BackingSync, Vec<GuideVisit>, Option<f64>), String> {
+        if !(24..=240).contains(&self.bpm) || !(-600.0..=36_000.0).contains(&self.offset) {
+            return Err("同步需要有效的基准 BPM 和同步偏移。".into());
+        }
+        let mut visits = Vec::new();
+        let mut first_note = None;
         let guide = if let Some(guide) = self.guide {
             let tone = guitar_tone(&guide.tone)?;
             let json = library
@@ -232,16 +533,18 @@ impl SyncRequest {
                 .export_score(&guide.score_id, guide.revision)
                 .map_err(|error| error.to_string())?;
             let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
-            Some((score.tab_preview(guide.section)?, tone, guide.volume))
+            let sections = score.tab_practice_sections(guide.section)?;
+            (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
+            Some((sections.into_iter().flat_map(|(_, steps)| steps).collect(), tone, guide.volume))
         } else {
             None
         };
-        Ok(BackingSync {
+        Ok((BackingSync {
             bpm: self.bpm,
             offset: self.offset,
             click: self.click,
             guide,
-        })
+        }, visits, first_note))
     }
 }
 
@@ -266,13 +569,13 @@ pub fn start_backing(
         Some(track) => track,
         None => Arc::new(Track::open(audio.as_path())?),
     };
-    let guide_section = sync
-        .as_ref()
-        .and_then(|sync| sync.guide.as_ref().map(|guide| guide.section));
-    let sync = sync.map(|value| value.prepare(&library)).transpose()?;
-    let guide_visits = sync.as_ref().map_or_else(Vec::new, guide_visits);
-    let has_guide = sync.as_ref().is_some_and(|sync| sync.guide.is_some());
-    let has_click = sync.as_ref().is_some_and(|sync| sync.click.is_some());
+    let (sync, guide_visits, guide_first_note) = match sync {
+        Some(request) => {
+            let (sync, visits, first_note) = request.prepare(&library)?;
+            (Some(sync), visits, first_note)
+        }
+        None => (None, Vec::new(), None),
+    };
     let playback = Playback::start_backing(
         &state.1,
         &track,
@@ -280,7 +583,7 @@ pub fn start_backing(
         loop_range,
         volume.unwrap_or(1.0),
         sync,
-        paused.unwrap_or(false),
+        true,
     )?;
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     if !backing
@@ -290,30 +593,35 @@ pub fn start_backing(
     {
         return Err("伴奏已更换。".into());
     }
+    // Commit the new source while paused. Drop the old sources before unpausing it.
+    backing.metronome = None;
+    backing.metro_from_tray = false;
+    backing.tab_preview = None;
+    backing.playback = None;
+    if !paused.unwrap_or(false) { playback.set_paused(false); }
     backing.playback = Some(playback);
-    if has_guide {
-        backing.tab_preview = None;
-    }
-    if has_click {
-        backing.metronome = None;
-    }
     let duration = track.duration();
     backing.track = Some(track);
     Ok(BackingStart {
         duration,
-        guide_section,
         guide_visits,
+        guide_first_note,
     })
 }
 
 #[tauri::command]
-pub fn set_backing_volume(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
+pub fn set_backing_click_gain(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
     let backing = state.0.lock().map_err(|error| error.to_string())?;
-    backing
-        .playback
-        .as_ref()
-        .ok_or("伴奏尚未开始播放。")?
-        .set_volume(volume)
+    let playback = backing.playback.as_ref().ok_or("伴奏尚未开始播放。")?;
+    playback.set_backing_click_gain(volume)
+}
+
+#[tauri::command]
+pub fn set_backing_volume(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&volume) { return Err("伴奏音量必须在 0 到 1 之间。".into()); }
+    let backing = state.0.lock().map_err(|error| error.to_string())?;
+    if let Some(player) = &backing.playback { player.set_volume(volume)?; }
+    Ok(())
 }
 
 #[tauri::command]

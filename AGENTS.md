@@ -17,7 +17,10 @@
 
 Rust 迁移实验使用根目录 Cargo 工作区。 `crates/score/` 提供旧曲谱和练琴包读取、LRC / TXT 歌词导入、UTF-16 和弦字位编辑及兼容 JSON 输出，可运行 `cargo test --workspace` 验证。
 `crates/score/src/pack_export.rs` 写入旧版练琴包使用的曲谱 JSON、伴奏设置和音频条目。
+`crates/score/src/legacy_share.rs` 解码旧版 WPF 的 v1 和 v2 分享口令，包括带六线谱技巧、节奏与调弦的 v2 正文。
 `crates/score/src/tab.rs` 提供兼容旧曲谱的六线谱结构及基础品位编辑。Tauri 的 `src/tab.ts` 在谱面预览与 PNG 中共用六线谱绘制。
+`crates/score/src/tab/ascii.rs` 将六行 ASCII 文本谱解析为可编辑的六线谱小节。
+`app/Xianpu.Tauri/src/components/tab-workbench.tsx` 提供独立六线谱编辑窗口，复用曲库编辑事务和谱段试听。
 `crates/score/src/tab/playback.rs` 将反复、时值、休止、弦号和连音转换为共享的六线谱试听事件，`crates/audio/` 按弦分配 SoundFont 通道，生成试听音频并通过 Rodio 输出。
 `crates/audio/src/soundfont.rs` 使用 RustySynth 渲染旧版内置吉他采样。 `crates/library/src/backup.rs` 负责整库 ZIP 快照、校验和恢复。
 `crates/score/src/tab/expression.rs` 转换旧版推弦、揉弦和切音标记，`crates/audio/src/tab_expression.rs` 对推弦曲线插值并生成打板与制音弦瞬态。
@@ -34,6 +37,11 @@ Tauri 的 `src/score.ts` 基于同一组歌词和 TAB 绘制块生成连续谱�
 `app/Xianpu.Tauri/src/harmony.ts` 与 `src/components/harmony-assistant.tsx` 提供全曲和声功能透视（顺阶/副属离调/借用色彩）与零大横按最佳变调夹选调推荐。
 `app/Xianpu.Tauri/src/midi-export.ts` 提供零依赖标准 MIDI（SMF Format 1）多轨导出，`src/share-code.ts`、`src/share-card.ts`（`qrcode` + `jsqr`）与 `src/components/share-panel.tsx` 提供 2 行隐形口令、`XIANPU://gz/` 紧凑口令、PNG `tEXt` 隐形曲谱嵌入及 1080×540 二维码曲谱名片卡导出与贴图识别还原。
 `app/Xianpu.Tauri/` 使用 React、Tailwind CSS v4、shadcn/ui（`src/components/ui/`）、Zustand 和 Lucide。 `src/session.ts` 分别维护曲谱会话与播放进度，进度输出单独订阅时钟。可在该目录运行 `npm run tauri -- dev` 启动实验版。Rust 曲谱集成测试可单独运行 `cargo test -p stringnote-score`。
+`app/Xianpu.Tauri/src/components/paper-editor.tsx` 使用谱面共有布局中的字位和指法图坐标，提供连点、键盘走位、把位替换和原位断句。`src/chord-diagram.ts` 的指法绘制供谱面预览、PNG 和 A4 PDF 共用，曲库事务保存把位与断句历史。
+`app/Xianpu.Tauri/src/components/score-header.tsx` 在写谱页头编辑原调、选调、变调夹与 BPM，通过曲库历史事务保存。PNG 与 A4 PDF 使用包含曲名和谱头信息的打印布局。
+`app/Xianpu.Tauri/src/components/score-arrangement.tsx` 提供写谱编排菜单。`crates/score/src/lyric_edit.rs` 在插入或移动段落时重定位已有六线谱间奏，叠行改词沿用和弦字位映射。
+`app/Xianpu.Tauri/src/components/library-category-menu.tsx` 提供写谱曲库的自定义分类管理，曲库在单个事务中更新受影响曲谱及各曲历史。`lyric_edit.rs` 的自动分段用重复歌词和句长分析新增段落起点，保留原有标题和间奏。
+`app/Xianpu.Tauri/src/components/add-palette-chord.tsx` 在写谱工具栏添加当前曲谱按调保存的自定义和弦。`crates/score/src/chord_edit.rs` 校验词谱字位和自定义指法，并接入全曲把位优化。
 `crates/audio/src/backing_stream.rs` 从曲库音频路径分块解码，后台使用 WSOLA 做不变调变速，通过有界队列将 PCM 交给 Rodio，并按输出帧数换算 A/B 循环内的原音频位置。
 `crates/library/` 提供 WAL SQLite 曲库、FTS5 中文子串搜索、按 SHA-256 去重的伴奏资源及旧版 SQLite 备份导入。实验版默认写入 Tauri 应用数据目录，可用 `XIANPU_TAURI_DATA_DIR` 指定隔离测试目录。
 `crates/library/src/history.rs` 将曲谱编辑、压缩历史快照、版本校验和搜索索引更新置于同一事务。撤销与重做也递增曲谱版本，避免旧窗口覆盖最新曲谱。

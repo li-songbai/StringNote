@@ -1,19 +1,570 @@
 import assert from "node:assert/strict";
-import { cagedPositions, scales, threeNotePositions } from "../src/theory";
-import { drillPresets, drillScore, generateDrill } from "../src/theory-drill";
-import { appendDrillSession, buildWorkbookScore, drillStats } from "../src/theory-drill-log";
-import { diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, resolveTemplate } from "../src/theory-groove";
+import { exporter, importer, model } from "@coderline/alphatab/core";
+import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
+import { brotliCompressSync, crc32 } from "node:zlib";
+import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
+import { audibleAudioTime, drillStartTimes } from "../src/audio-output-clock";
+import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
+import { defaultDrillPosition, drillPresets, drillScore, generateDrill } from "../src/theory-drill";
+import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
+import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
+import { diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate } from "../src/theory-groove";
 import { buildEarQuestion, degreeResolutionMidis, detectKeyFromPcm } from "../src/ear-trainer";
+import { confirmedDeckKey, deckLoopFromDrag } from "../src/real-song-deck";
 import { checkLessonQuiz, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
-import { analyzeSongHarmony, isBarreChord, transposeChordName } from "../src/harmony";
+import { analyzeSongHarmony, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
 import QRCode from "qrcode";
-import { exportScoreMidi } from "../src/midi-export";
-import { decodeShareInput, embedScoreInPng, encodeShareToken, encodeStealthMessage, extractScoreFromPng } from "../src/share-code";
+import { exportScoreMidi, exportTabMidi } from "../src/midi-export";
+import { decodeShareInput, embedScoreInPng, encodeShareToken, encodeStealthMessage, extractScoreFromPng, looksLikeShareInput } from "../src/share-code";
 import { decodeQrFromRgba } from "../src/share-card";
-import type { Score } from "../src/score";
+import { drawScore, editableScoreLayout, hitTestScore, layoutScore, nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, scorePageForLine, scorePageForTabPosition, tabPreviewBoxes, type Score } from "../src/score";
+import { hitTabStaff, layoutTabRows, tabColumnOffset, tabRhythmGroups, tabRhythmMarks, type TabSection } from "../src/tab";
+import { planWrittenLyricsCompaction } from "../src/ai-lyrics";
+import { mergeCustomVoicings, parsePaletteFrets, selectedVoicing } from "../src/chord-diagram";
+
+// A reference result or an unconfirmed manual preview cannot supply a new score's key.
+assert.equal(confirmedDeckKey({}), undefined);
+assert.equal(confirmedDeckKey({ root: 0, minor: false }, { root: 9, minor: true }), undefined);
+assert.equal(confirmedDeckKey({ root: 12, minor: true }), undefined);
+assert.deepEqual(confirmedDeckKey({ root: 0, minor: false }), { root: 0, minor: false });
+assert.deepEqual(confirmedDeckKey({ root: 9, minor: true }), { root: 9, minor: true });
+assert.deepEqual(deckLoopFromDrag(7, 2, 10), { a: 2, b: 7 });
 
 const std = [40, 45, 50, 55, 59, 64];
+assert.deepEqual(cagedPositionBands("C:0")?.[0], [0, 3]);
+assert.deepEqual(cagedPositionBands("C:12")?.[0], [12, 15]);
+assert.equal(cagedPositionBands("ALL"), undefined);
+const spider = drillPresets.find((preset) => preset.id === "u1_spider_1324")!;
+const firstSpiderNotes = (id: string, window?: readonly [number, number]) =>
+  generateDrill({ ...spider, position: defaultDrillPosition }, 0, std, id, window).slice(0, 4).map((step) => step.notes[0].fret);
+assert.deepEqual(firstSpiderNotes(""), [5, 7, 6, 8]);
+assert.deepEqual(firstSpiderNotes("C:0", [0, 3]), [0, 2, 1, 3]);
+assert.deepEqual(firstSpiderNotes("E:0", [7, 10]), [7, 9, 8, 10]);
+assert.deepEqual(generateDrill(spider, 0, std, "E:0", [7, 10]).slice(0, 4).map((step) => step.notes[0].fret), [5, 7, 6, 8]);
 const results: Record<string, number> = {};
+const gpScore = importer.ScoreLoader.loadAlphaTex(String.raw`\title "Guitar Pro 导入回归"
+.
+:4 3.2 5.2 7.2 8.2 | 5.2 6.2 7.2 8.2`);
+const gpStaff = gpScore.tracks[0].staves[0];
+gpScore.masterBars[0].isRepeatStart = true;
+gpScore.masterBars[1].repeatCount = 2;
+const gpBinary = new exporter.Gp7Exporter().export(gpScore);
+const gpRoundtrip = loadGuitarPro(Uint8Array.from(gpBinary).buffer, "test.gp");
+const gpImported = JSON.parse(new TextDecoder().decode(convertGuitarPro(gpRoundtrip, gpRoundtrip.tracks[0]).bytes)) as Score;
+assert.equal(gpImported.Title, "Guitar Pro 导入回归");
+assert.equal(gpImported.TabSections[0].Bars.length, 2);
+assert.equal(gpImported.TabSections[0].Bars[0].RepeatStart, true);
+assert.equal(gpImported.TabSections[0].Bars[1].RepeatEnd, true);
+const gpBeats = gpStaff.bars[0].voices[0].beats;
+gpBeats[0].graceType = model.GraceType.BeforeBeat;
+gpBeats[1].tap = true;
+const gpGrace = JSON.parse(new TextDecoder().decode(convertGuitarPro({ score: gpScore, tracks: [gpStaff], name: "test.gp" }, gpStaff).bytes)) as Score;
+const grace = gpGrace.TabSections[0].Bars[0].Notes.find((note) => note.Fret === "5");
+assert.equal(grace?.GraceFret, "3");
+assert.equal(grace?.Technique, "Tap");
+gpScore.masterBars[1].alternateEndings = 3;
+const gpVolta = JSON.parse(new TextDecoder().decode(convertGuitarPro({ score: gpScore, tracks: [gpStaff], name: "test.gp" }, gpStaff).bytes)) as Score;
+assert.equal(gpVolta.TabSections[0].Bars[1].AlternateEndingMask, 3);
+const jumpScore = importer.ScoreLoader.loadAlphaTex(". :4 3.2 | 4.2 | 5.2 | 6.2");
+jumpScore.masterBars[1].addDirection(model.Direction.TargetFine);
+jumpScore.masterBars[3].addDirection(model.Direction.JumpDaCapoAlFine);
+const jumpStaff = jumpScore.tracks[0].staves[0];
+const jumpImported = JSON.parse(new TextDecoder().decode(convertGuitarPro({ score: jumpScore, tracks: [jumpStaff], name: "jump.gp" }, jumpStaff).bytes)) as Score;
+assert.deepEqual(jumpImported.TabSections[0].GpPlaybackOrder, [0, 1, 2, 3, 0, 1]);
+results.guitarProChecks = 8;
+assert.deepEqual(paperPopupPosition({ top: 350, bottom: 375, left: 310 }, { width: 360, height: 400 }, 280), {
+  above: true, x: 72, y: 55, maxHeight: 337,
+});
+assert.deepEqual(paperPopupPosition({ top: -8, bottom: 16, left: -4 }, { width: 360, height: 400 }, 280), {
+  above: false, x: 8, y: 21, maxHeight: 371,
+});
+const narrowPaper = { left: 100, right: 350, top: 0, bottom: 500 };
+const hiddenChord = { left: 72, right: 100, top: 220, bottom: 240 };
+assert.equal(visiblePaperAnchor(hiddenChord, narrowPaper), undefined);
+assert.equal(visiblePaperAnchor({ ...hiddenChord, left: 350, right: 370 }, narrowPaper), undefined);
+const partlyVisibleChord = visiblePaperAnchor({ ...hiddenChord, right: 107 }, narrowPaper);
+assert.deepEqual(partlyVisibleChord, { left: 100, right: 107, top: 220, bottom: 240 });
+assert.equal(visiblePaperAnchor(partlyVisibleChord!, { ...narrowPaper, top: 240 }), undefined);
+const directStart = drillStartTimes(2, 76, false);
+assert.equal(directStart.origin, directStart.firstNote, "direct start schedules the first note in the initial audio buffer");
+assert.ok(directStart.firstNote - 2 < 0.03);
+const countInStart = drillStartTimes(2, 76, true);
+assert.deepEqual(directStart.countBeats, []);
+assert.equal(countInStart.countBeats.length, 4);
+countInStart.countBeats.forEach((time, beat) => assert.ok(Math.abs(time - countInStart.origin - beat * 60 / 76) < 1e-8));
+assert.ok(Math.abs(countInStart.firstNote - countInStart.countBeats[3] - 60 / 76) < 1e-8);
+const audiblePosition = audibleAudioTime(1.25, 1010, { contextTime: 1.10, performanceTime: 1000 }, .02, .10);
+assert.ok(Math.abs(audiblePosition - 1.11) < 1e-8, "the cursor follows speaker time, not the clock that schedules audio");
+assert.ok(Math.abs(audibleAudioTime(1.25, 1010, { contextTime: 0, performanceTime: 0 }, .02, .10) - 1.13) < 1e-8);
+assert.ok(Math.abs(audibleAudioTime(1.25, 5000, { contextTime: .25, performanceTime: 1000 }, .02, .10) - 1.13) < 1e-8);
+assert.equal(audibleAudioTime(1.25, 1300, { contextTime: 1.24, performanceTime: 1000 }, .02, .10), 1.25);
+assert.equal(audibleAudioTime(.01, 1000, undefined, .02, .10), 0);
+const customFrets = parsePaletteFrets("x 3 2 0 3 3");
+assert.deepEqual(customFrets, [null, 3, 2, 0, 3, 3]);
+assert.throws(() => parsePaletteFrets("x x x x x 37"));
+const customPalette = [{ key: "C", name: "Cadd9", frets: customFrets }];
+assert.deepEqual(selectedVoicing(mergeCustomVoicings({}, ["Cadd9"], customPalette, "G").Cadd9, "custom:C:Cadd9")?.frets, customFrets);
+
+const denseTab: TabSection = { ColumnsPerBar: 32, Bars: Array.from({ length: 10 }, (_, bar) => ({
+  ColumnCount: 32,
+  Notes: Array.from({ length: bar % 2 ? 13 : 10 }, (_, note) => ({ Column: note * 2, StringIndex: note % 6, Fret: "12" })),
+  ColumnMetas: [],
+})) };
+const tabRows = layoutTabRows(denseTab, 44, 752);
+assert.ok(tabRows.length <= 4, "dense TAB should group multiple measures on each line");
+assert.deepEqual(tabRows.flatMap((row) => row.boxes.map((box) => box.bar)), Array.from({ length: 10 }, (_, bar) => bar));
+for (const row of tabRows) {
+  const last = row.boxes.at(-1)!;
+  assert.ok(Math.abs(last.left + last.width - 796) < .001);
+  for (const box of row.boxes) {
+    assert.ok(tabColumnOffset(box, 0.5) < tabColumnOffset(box, 1));
+    assert.ok(tabColumnOffset(box, 1) - tabColumnOffset(box, 0) > tabColumnOffset(box, 2) - tabColumnOffset(box, 1));
+  }
+}
+results.denseTabRows = tabRows.length;
+
+const wrappedDense: TabSection = { ColumnsPerBar: 64, TimeSignature: "4/4", Bars: [{
+  ColumnCount: 64, RepeatStart: true, RepeatEnd: true,
+  Notes: Array.from({ length: 64 }, (_, column) => ({
+    Column: column, StringIndex: 1, Fret: "12",
+    ...(column % 16 === 0 ? { GraceFret: "10" } : {}),
+    ...(column === 16 ? { LinkToNext: "Tie" } : {}),
+  })),
+  ColumnMetas: [],
+}] };
+const wrappedDenseRows = layoutTabRows(wrappedDense, 10, 356, true, 2);
+const wrappedDenseBoxes = wrappedDenseRows.flatMap((row) => row.boxes);
+assert.ok(wrappedDenseRows.length > 1 && wrappedDenseRows.every((row) => row.boxes.length === 1), "fragments do not look like different measures on the same row");
+assert.equal(wrappedDenseBoxes[0].end, 16, "prefer a beat boundary over a break after a tied note");
+assert.equal(wrappedDenseBoxes.at(-1)?.end, 64);
+for (const [i, row] of wrappedDenseRows.entries()) {
+  const box = row.boxes[0];
+  if (i) assert.equal(box.first, wrappedDenseBoxes[i - 1].end, "all columns survive wrapping");
+  const rect = { left: 21, top: 50, width: 457.5, height: row.height * 1.25 };
+  const displayX = (logical: number) => rect.left + logical * 1.25;
+  const displayY = rect.top + (box.top + box.height * .6) * 1.25;
+  for (const column of [box.first, box.end - 1]) {
+    const x = box.left + tabColumnOffset(box, column + .5);
+    assert.deepEqual(hitTabStaff(row.boxes, 366, row.height, rect, displayX(x), displayY), { bar: 0, column, string: 3 });
+  }
+  assert.equal(hitTabStaff(row.boxes, 366, row.height, rect, displayX(box.left + 1), displayY), null);
+  assert.equal(hitTabStaff(row.boxes, 366, row.height, rect, displayX(box.left + box.width - 1), displayY), null);
+}
+
+
+// Keep drag targets on the same UTF-16 boundaries used by the Rust editor,
+// including across wrapped lines, and keep editor affordances out of exports.
+const paintedText: string[] = [];
+let paintedNotes = 0;
+const canvasContext = {
+  measureText: (text: string) => ({ width: Array.from(text).length * 20 }),
+  fillText: (text: string) => paintedText.push(text),
+  fillRect() {},
+  scale() {},
+  save() {},
+  restore() {},
+  translate() {},
+  beginPath() {},
+  moveTo() {},
+  lineTo() {},
+  stroke() {},
+  arc() { paintedNotes++; },
+  fill() {},
+};
+const canvas = { getContext: () => canvasContext, setAttribute() {} } as unknown as HTMLCanvasElement;
+const endings: TabSection = {
+  ColumnsPerBar: 6, ShowRhythmStems: false,
+  Bars: [
+    { ColumnCount: 6, AlternateEnding: 1, Notes: [
+      { Column: 0, StringIndex: 0, Fret: "12", Technique: "NaturalHarmonic" },
+      { Column: 1, StringIndex: 0, Fret: "5", Technique: "GhostNote" },
+      { Column: 2, StringIndex: 0, Fret: "99" },
+    ], ColumnMetas: [
+      { Column: 2, Duration: "Half", IsRest: true },
+      { Column: 3, Duration: "Eighth", IsRest: false, TupletGroup: 3 },
+      { Column: 5, Duration: "Eighth", IsRest: false, TupletGroup: 3, Strum: "Down", Accent: true, PalmMute: true, LetRing: true },
+    ] },
+    { ColumnCount: 6, AlternateEnding: 1, RepeatEnd: true, Notes: [], ColumnMetas: [] },
+    { ColumnCount: 6, AlternateEnding: 2, Notes: [], ColumnMetas: [] },
+  ],
+};
+const tabText: string[] = [];
+const tabRects: [number, number][] = [];
+const tabLines: [number, number][] = [];
+const tabStrokes: string[] = [];
+const tabCurves: [number, number][] = [];
+const tabContext = {
+  ...canvasContext,
+  fillText: (value: string) => tabText.push(value),
+  fillRect: (_x: number, _y: number, w: number, h: number) => tabRects.push([w, h]),
+  lineTo: (x: number, y: number) => tabLines.push([x, y]),
+  quadraticCurveTo: (_controlX: number, _controlY: number, x: number, y: number) => tabCurves.push([x, y]),
+  arc() {}, rect() {}, clip() {},
+  stroke() { tabStrokes.push(String(this.strokeStyle)); },
+} as unknown as CanvasRenderingContext2D;
+const endingRows = layoutTabRows(endings, 0, 752);
+assert.equal(endingRows.length, 1);
+endingRows[0].draw(tabContext, 0);
+assert.equal(tabText.filter((text) => text === "1.").length, 1);
+assert.ok(tabText.includes("2."));
+assert.ok(tabText.includes("<12>") && tabText.includes("(5)") && !tabText.includes("99"));
+assert.ok(tabText.includes("P.M.") && !tabText.includes("let ring"), "palm mute takes precedence over let ring in the same column");
+assert.ok(tabStrokes.includes("#BA4B14"), "the accent is drawn above the staff even with hidden stems");
+assert.ok(tabStrokes.includes("#18181B"), "the strum is drawn on the staff");
+assert.deepEqual(tabRects.filter(([w, h]) => w === 6 && h === 3), [[6, 3]]);
+assert.equal(tabText.filter((text) => text === "3").length, 3); // measure number and two separated groups
+const closing = endingRows[0].boxes[1];
+assert.ok(tabLines.some(([x, y]) => Math.abs(x - (closing.left + closing.width - 1)) < .001 && y === 47));
+tabText.length = 0;
+const narrowEndings = layoutTabRows(endings, 0, 150);
+assert.ok(narrowEndings.length >= 3);
+const nextEndingRow = narrowEndings.find((row) => row.boxes[0].bar === 1)!;
+nextEndingRow.draw(tabContext, 0);
+assert.ok(tabText.includes("1."), "a continued ending should be numbered on the next row");
+
+const autoRhythm: TabSection = { TimeSignature: "6/8", ColumnsPerBar: 12, Bars: [
+  { ColumnCount: 12, Notes: Array.from({length: 6}, (_, i) => ({Column: i * 2, StringIndex: 0, Fret: "5"})),
+    ColumnMetas: [{Column: 8, IsRest: true}, {Column: 10, IsRest: false, Duration: "Sixteenth"}] },
+  { ColumnCount: 8, TimeSignature: "4/4", PickupTicks: 960, Notes: [{Column: 0, StringIndex: 2, Fret: "8"}, {Column: 4, StringIndex: 3, Fret: "8"}],
+    ColumnMetas: [] },
+  { ColumnCount: 8, TimeSignature: "4/4", Notes: [{Column: 0, StringIndex: 2, Fret: "8"}], ColumnMetas: [] },
+] };
+assert.deepEqual(tabRhythmMarks(autoRhythm, autoRhythm.Bars[0]).map(mark => [mark.duration, mark.IsRest]),
+  [[8, false], [8, false], [8, false], [8, false], [8, true], [16, false]]);
+assert.deepEqual(tabRhythmGroups(autoRhythm, autoRhythm.Bars[0]).map(mark => mark.group), ["b0","b0","b0","b1","b1","b1"]);
+assert.deepEqual(tabRhythmMarks(autoRhythm, autoRhythm.Bars[1]).map(mark => mark.duration), [8, 8]);
+assert.equal(tabRhythmMarks(autoRhythm, autoRhythm.Bars[2])[0].duration, 1);
+const [autoRow] = layoutTabRows(autoRhythm, 0, 752);
+assert.ok(tabColumnOffset(autoRow.boxes[1], 0) > tabColumnOffset(autoRow.boxes[2], 0), "only a changing meter reserves room inside the measure");
+tabText.length = 0;
+tabRects.length = 0;
+autoRow.draw(tabContext, 0);
+assert.ok(tabText.includes("6") && tabText.includes("8") && tabText.filter(value => value === "4").length === 2);
+assert.ok(tabRects.some(([w, h]) => w > 8 && h === 1.9), "notes without explicit timing draw beams");
+
+const tiedSection: TabSection = {
+  ColumnsPerBar: 8,
+  Bars: [
+    { ColumnCount: 8, Notes: [
+      { Column: 6, StringIndex: 1, Fret: "7", LinkToNext: "Tie" },
+      { Column: 7, StringIndex: 2, Fret: "9", LinkToNext: "Slide" },
+      { Column: 7, StringIndex: 4, Fret: "2", LinkToNext: "HammerOn" },
+    ], ColumnMetas: [] },
+    { ColumnCount: 8, Notes: [
+      { Column: 0, StringIndex: 1, Fret: "7" },
+      { Column: 1, StringIndex: 2, Fret: "5" },
+    ], ColumnMetas: [{ Column: 0, Duration: "Quarter", IsRest: false }] },
+  ],
+};
+tabCurves.length = 0;
+tabText.length = 0;
+const wrappedLinks = layoutTabRows(tiedSection, 0, 155);
+assert.equal(wrappedLinks.length, 2);
+wrappedLinks[0].draw(tabContext, 0);
+assert.equal(tabCurves.length, 1, "the outgoing tie is an arc, but the outgoing slide stays diagonal");
+assert.ok(tabCurves.every(([x]) => x === 154));
+assert.ok(tabText.includes("S›") && !tabText.includes("H›"));
+tabCurves.length = 0;
+tabLines.length = 0;
+wrappedLinks[1].draw(tabContext, 0);
+const target = wrappedLinks[1].boxes[0];
+assert.deepEqual(tabCurves.map(([x]) => x), [target.left + tabColumnOffset(target, .5) - 4.5]);
+assert.ok(tabText.includes("›S"), "the slide also has an incoming continuation in the ordinary score");
+assert.ok(!tabLines.some(([x, y]) => Math.abs(x - (target.left + tabColumnOffset(target, .5))) < .001 && y === target.top + target.height + 15),
+  "a pure tied continuation has no new rhythm stem");
+tabCurves.length = 0;
+tabText.length = 0;
+layoutTabRows(tiedSection, 0, 752)[0].draw(tabContext, 0);
+assert.equal(tabCurves.length, 1, "same-row ties use a single curve while slides use a diagonal line");
+assert.ok(tabText.includes("S") && !tabText.includes("连"));
+
+const brokenLinks: TabSection = { ColumnsPerBar: 8, Bars: [{
+  ColumnCount: 8, Notes: [
+    { Column: 0, StringIndex: 0, Fret: "3", LinkToNext: "Tie" },
+    { Column: 2, StringIndex: 0, Fret: "5" },
+    { Column: 0, StringIndex: 1, Fret: "2", LinkToNext: "HammerOn" },
+    { Column: 1, StringIndex: 1, Fret: "x" },
+    { Column: 2, StringIndex: 1, Fret: "4" },
+    { Column: 2, StringIndex: 2, Fret: "4", LinkToNext: "PullOff" },
+    { Column: 4, StringIndex: 2, Fret: "2" },
+    { Column: 4, StringIndex: 3, Fret: "4", LinkToNext: "HammerOn" },
+    { Column: 6, StringIndex: 3, Fret: "6" },
+  ], ColumnMetas: [{ Column: 3, IsRest: true }, { Column: 5, IsRest: false, Strum: "Mute" }],
+}] };
+tabCurves.length = 0;
+tabText.length = 0;
+const [brokenRow] = layoutTabRows(brokenLinks, 0, 380);
+brokenRow.draw(tabContext, 0);
+assert.equal(tabCurves.length, 0, "a different pitch, dead string, rest or muted stroke interrupts its link");
+assert.ok(!tabText.includes("P") && !tabText.includes("H"));
+const branchedEnds: TabSection = { ColumnsPerBar: 8, Bars: [
+  { ColumnCount: 8, AlternateEnding: 1, RepeatEnd: true, Notes: [{Column: 7, StringIndex: 3, Fret: "3", LinkToNext: "Tie"}], ColumnMetas: [] },
+  { ColumnCount: 8, AlternateEnding: 2, Notes: [{Column: 0, StringIndex: 3, Fret: "3"}], ColumnMetas: [] },
+] };
+layoutTabRows(branchedEnds, 0, 390)[0].draw(tabContext, 0);
+assert.equal(tabCurves.length, 0, "mutually exclusive alternate endings are not glued together");
+
+const continuation: TabSection = { ColumnsPerBar: 8, Bars: [
+  { ColumnCount: 8, Notes: [{ Column: 6, StringIndex: 0, Fret: "3", LinkToNext: "HammerOn" },
+    { Column: 7, StringIndex: 1, Fret: "5", LinkToNext: "PullOff" }], ColumnMetas: [] },
+  { ColumnCount: 8, Notes: [{ Column: 0, StringIndex: 0, Fret: "5" },
+    { Column: 1, StringIndex: 1, Fret: "3" }], ColumnMetas: [] },
+] };
+for (const editor of [false, true]) {
+  const rows = layoutTabRows(continuation, 0, 145, editor);
+  assert.equal(rows.length, 2);
+  tabText.length = 0;
+  rows[0].draw(tabContext, 0);
+  assert.ok(tabText.includes("H›") && tabText.includes("P›"));
+  tabText.length = 0;
+  rows[1].draw(tabContext, 0);
+  assert.ok(tabText.includes("›H") && tabText.includes("›P"));
+}
+
+const expressionTab: TabSection = { ColumnsPerBar: 12, Bars: [{
+  ColumnCount: 12, Notes: [
+    { Column: 1, StringIndex: 1, Fret: "12", GraceFret: "10", GraceLink: "HammerOn" },
+    { Column: 3, StringIndex: 2, Fret: "9", Technique: "BendHalfRelease" },
+    { Column: 5, StringIndex: 1, Fret: "10", BendCurve: [{ Position: 0, Semitones: 2 }, { Position: 1, Semitones: 0 }] },
+    { Column: 7, StringIndex: 1, Fret: "8", Technique: "WideVibrato" },
+  ], ColumnMetas: [{ Column: 10, Duration: "Half", IsRest: true }],
+}] };
+tabText.length = 0;
+tabLines.length = 0;
+tabCurves.length = 0;
+const [expressionRow] = layoutTabRows(expressionTab, 0, 752);
+assert.ok(expressionRow.height > autoRow.height && endingRows[0].height > autoRow.height, "both pitch and column expression reserve dedicated space");
+expressionRow.draw(tabContext, 0);
+assert.ok(tabText.includes("h") && tabText.includes("½") && tabText.includes("pb Full"));
+assert.ok(tabCurves.length === 1 && !tabText.includes("宽揉弦"));
+const expressionBox = expressionRow.boxes[0];
+const stackedBends: TabSection = { ColumnsPerBar: 16, Bars: [{ ColumnCount: 16, Notes: [
+  { Column: 4, StringIndex: 1, Fret: "11", Technique: "BendHalf" },
+  { Column: 4, StringIndex: 2, Fret: "13", Technique: "BendFull" },
+], ColumnMetas: [] }] };
+const [stackedRow] = layoutTabRows(stackedBends, 0, 390);
+const [singleBendRow] = layoutTabRows({ ...stackedBends, Bars: [{ ...stackedBends.Bars[0], Notes: stackedBends.Bars[0].Notes.slice(0, 1) }] }, 0, 390);
+const bendLabels: [string, number][] = [];
+stackedRow.draw({ ...tabContext, fillText: (text: string, _x: number, y: number) => bendLabels.push([text, y]) }, 0);
+assert.ok(stackedRow.height > singleBendRow.height);
+assert.equal(bendLabels.filter(([text]) => text.endsWith("弦")).length, 2);
+assert.notEqual(bendLabels.find(([text]) => text.startsWith("½"))?.[1], bendLabels.find(([text]) => text.startsWith("Full"))?.[1]);
+
+const waveY = expressionBox.top - 7;
+const wavePoints = tabLines.filter(([, y]) => Math.abs(Math.abs(y - waveY) - 2.4) < .001);
+assert.ok(wavePoints.length >= 2 && wavePoints.every(([x]) => x < expressionBox.left + tabColumnOffset(expressionBox, 10.5)));
+
+const compactedLyrics = planWrittenLyricsCompaction({
+  Title: "合句", TabSections: [], Lines: [
+    { Text: "夜  很 长", AltLyrics: [], Chords: [] },
+    { Text: "天亮", AltLyrics: [], Chords: [] },
+    { Text: "新段", PartTitle: "副歌", AltLyrics: [], Chords: [] },
+  ],
+}, canvas);
+assert.deepEqual(compactedLyrics.joins, [{ index: 0, separator: " " }]);
+assert.equal(compactedLyrics.rows[0].text, "夜 很 长");
+const wrappedText = "字".repeat(37) + "😀后";
+const composed: Score = {
+  Title: "写谱验证", TabSections: [],
+  Lines: [
+    { Text: wrappedText, AltLyrics: ["叠行"], Chords: [{ Name: "Am", Position: 39, BeforeChar: false }] },
+    { Text: "", AltLyrics: [], Chords: [] },
+  ],
+};
+const scoreLayout = layoutScore(canvas, composed);
+const editRows = scoreEditRows(scoreLayout);
+const alternateEditRows = scoreEditRows(scoreLayout, undefined, true).filter((row) => row.verse !== 0);
+assert.deepEqual(alternateEditRows.map(({ line, verse }) => [line, verse]), [[0, 1]]);
+assert.ok(alternateEditRows[0].lyricTop > editRows[1].lyricTop);
+assert.deepEqual(editRows[1].slots.map((slot) => slot.position), [37, 39, 40]);
+assert.equal(editRows[1].chords[0].x, editRows[1].slots[1].x);
+assert.deepEqual(editRows[2].slots.map((slot) => slot.position), [0]);
+assert.deepEqual(scoreEditRows(scoreLayout, 0).map((row) => row.slots), editRows.map((row) => row.slots));
+drawScore(canvas, scoreLayout, 0);
+assert.deepEqual(paintedText, [composed.Title, "字".repeat(37), "Am", "😀后", "叠行", "", "1 / 1"]);
+const headerScore = { ...composed, OriginalKey: "Eb", SelectedKey: "Cm", Capo: "3", Bpm: 104 };
+const columnScore: Score = { ...composed, Lines: Array.from({ length: 4 }, (_, n) =>
+  ({ Text: `第${n + 1}句`, AltLyrics: [], Chords: [] })) };
+for (const columnMode of [0, 1, 2]) {
+  const layout = layoutScore(canvas, columnScore, { mode: "name", overview: false, voicings: {}, columnMode });
+  const preview = editableScoreLayout(layout);
+  const rows = scoreEditRows(preview);
+  const printed = scoreEditRows(layout, 0);
+  assert.deepEqual(rows.map((row) => row.line), [0, 1, 2, 3]);
+  assert.deepEqual(rows.map((row) => row.slots), printed.map((row) => row.slots));
+  assert.equal(scorePageForLine(layout, 3), 0);
+  for (const row of rows) {
+    const slot = row.slots[0];
+    assert.deepEqual(hitTestScore(preview, (row.lyricTop + 1) / 100, undefined, (slot.x + slot.width / 2) / 100),
+      { kind: "line", lineIndex: row.line });
+  }
+  if (columnMode === 0) assert.equal(new Set(rows.map((row) => row.lyricTop)).size, 1);
+  if (columnMode === 1) assert.equal(new Set(rows.map((row) => row.lyricTop)).size, 4);
+  if (columnMode === 2) {
+    assert.equal(rows[0].lyricTop, rows[2].lyricTop);
+    assert.ok(rows[2].left > rows[0].left);
+  }
+  drawScore(canvas, layout);
+  drawScore(canvas, layout, 0);
+}
+const splitWithTab = layoutScore(canvas, {
+  ...columnScore,
+  TabSections: [{ ...denseTab, Kind: "Interlude", InsertAfterLineIndex: 1 }],
+}, { mode: "name", overview: false, voicings: {}, columnMode: 2 });
+const rowsAroundTab = scoreEditRows(splitWithTab);
+assert.ok(rowsAroundTab[2].lyricTop > rowsAroundTab[1].lyricTop);
+assert.deepEqual(rowsAroundTab.map((row) => row.line), [0, 1, 2, 3]);
+const pagedTab = layoutScore(canvas, {
+  ...composed,
+  TabSections: [{ ...denseTab, Bars: Array.from({ length: 72 }, () => denseTab.Bars[0]) }],
+});
+const occupiedTabPages = pagedTab.pages.map((_, page) => tabPreviewBoxes(pagedTab, 0, page))
+  .filter((boxes) => boxes.length > 0);
+assert.ok(occupiedTabPages.length > 1);
+for (const [page] of pagedTab.pages.entries()) {
+  for (const box of tabPreviewBoxes(pagedTab, 0, page)) {
+    assert.equal(scorePageForTabPosition(pagedTab, 0, box.bar, box.first), page);
+    assert.equal(scorePageForTabPosition(pagedTab, 0, box.bar, box.end - 1), page);
+  }
+}
+assert.equal(scorePageForTabPosition(pagedTab, 0, 72, 0), -1);
+const hiddenTab = layoutScore(canvas, { ...composed, TabSections: [denseTab], ShowTabSections: false });
+assert.deepEqual(tabPreviewBoxes(editableScoreLayout(hiddenTab), 0), []);
+assert.equal(scorePageForTabPosition(hiddenTab, 0, 0, 0), -1);
+const printHeader = layoutScore(canvas, headerScore);
+const editHeader = editableScoreLayout(printHeader);
+assert.equal(editHeader.pages, printHeader.pages);
+paintedText.length = 0;
+drawScore(canvas, editHeader);
+assert.ok(!paintedText.includes(composed.Title));
+paintedText.length = 0;
+drawScore(canvas, printHeader);
+assert.ok(paintedText.includes(composed.Title));
+assert.ok(paintedText.some((text) => text.includes("原调 Eb") && text.includes("1 = Cm") && text.includes("变调夹 3 品") && text.includes("BPM 104")));
+const foldedScore: Score = {
+  ...composed,
+  Lines: [
+    { Text: "一起唱", PartTitle: "副歌", AltLyrics: [], Chords: [] },
+    { Text: "→ 反复 [副歌]", IsReferenceLine: true, AltLyrics: [], Chords: [] },
+  ],
+};
+const foldedLayout = layoutScore(canvas, foldedScore);
+for (const page of [undefined, 0]) {
+  paintedText.length = 0;
+  drawScore(canvas, foldedLayout, page);
+  assert.ok(paintedText.includes("→ 反复 [副歌]"));
+}
+const repeated: Score = {
+  ...composed,
+  Lines: [
+    { Text: "夜  风", AltLyrics: [], Chords: [{ Name: "Am", Position: 0, BeforeChar: false, ShapeId: "open" }] },
+    { Text: "晴天", AltLyrics: [], Chords: [{ Name: "Am", Position: 1, BeforeChar: false, ShapeId: "open" }] },
+  ],
+};
+const open = { id: "open", frets: [null, 0, 2, 2, 1, 0], fingers: [0, 0, 2, 3, 1, 0] };
+const voicings = { Am: [{ id: "barre", frets: [5, 7, 7, 5, 5, 5], fingers: [1, 3, 4, 1, 1, 1] }, open] };
+const first = layoutScore(canvas, repeated, { voicings, mode: "first-diagram", overview: true });
+assert.equal(scoreOverviewTargets(first).length, 1);
+const firstRows = scoreEditRows(first);
+assert.deepEqual(firstRows.map((row) => row.chords.length), [2, 1]);
+assert.deepEqual(nextScoreSlot(firstRows, repeated, 0, 0, "Tab", false), { row: 0, slot: 3 });
+assert.deepEqual(nextScoreSlot(firstRows, repeated, 0, 3, "Tab", false), { row: 1, slot: 0 });
+assert.deepEqual(nextScoreSlot(firstRows, repeated, 1, 0, "Tab", true), { row: 0, slot: 3 });
+assert.deepEqual(nextScoreSlot(firstRows, repeated, 0, 1, "ArrowDown", false), { row: 1, slot: 1 });
+drawScore(canvas, first, 0);
+assert.equal(paintedNotes, 6, "export draws the selected fingering at the top and the first lyric occurrence");
+const all = layoutScore(canvas, repeated, { voicings, mode: "diagram", overview: false });
+assert.deepEqual(scoreEditRows(all).map((row) => row.chords.length), [2, 2]);
+const crowded = layoutScore(canvas, {
+  ...repeated,
+  Lines: [{
+    Text: "如果冷该怎么度过", AltLyrics: [],
+    Chords: ["A", "B", "E"].map((Name, Position) => ({ Name, Position, BeforeChar: false })),
+  }],
+}, { voicings: { A: [open], B: [open], E: [open] }, mode: "diagram", overview: false });
+for (const page of [undefined, 0]) {
+  const [row] = scoreEditRows(crowded, page);
+  const [firstDiagram, firstLabel, secondDiagram, secondLabel, thirdDiagram] = row.chords;
+  assert.equal(firstLabel.top, secondLabel.top, "crowded diagram captions stay on the same row");
+  assert.equal(firstDiagram.top, secondDiagram.top);
+  assert.equal(secondDiagram.top, thirdDiagram.top);
+  assert.ok(firstDiagram.x + firstDiagram.width < secondDiagram.x, "diagram hit boxes must not overlap");
+  assert.ok(secondDiagram.x + secondDiagram.width < thirdDiagram.x);
+  assert.ok(firstLabel.x >= firstDiagram.x && firstLabel.x < firstDiagram.x + firstDiagram.width);
+  assert.ok(secondDiagram.top > secondLabel.top && secondDiagram.top + secondDiagram.height < row.lyricTop);
+  assert.ok(row.slots[1].x - row.slots[0].x > row.slots[0].width, "glyph positions follow the expanded chord spacing");
+}
+assert.deepEqual(commonChordPalette("G"), ["G", "Am", "Bm", "C", "D", "Em",
+  "D7", "Cmaj7", "Bm7", "Am7", "Em7", "Gadd9", "D/F#", "Gmaj7"]);
+assert.deepEqual(commonChordPalette("Em"), commonChordPalette("G"));
+const mixed = layoutScore(canvas, { ...repeated, Lines: [{
+  Text: "有时想念也住在", AltLyrics: [],
+  Chords: [
+    { Name: "Am", Position: 0, BeforeChar: false },
+    { Name: "G+食指", Position: 1, BeforeChar: true },
+    { Name: "G7", Position: 2, BeforeChar: false },
+  ],
+}] }, { voicings: { Am: [open], G7: [open] }, mode: "diagram", overview: false });
+const [mixedRow] = scoreEditRows(mixed);
+assert.equal(mixedRow.chords[0].top, mixedRow.chords[3].top, "text-only chords do not add diagram tiers");
+assert.ok(mixedRow.chords[2].top > mixedRow.chords[1].top, "text-only custom markers sit closer to lyrics");
+const clusteredDegrees: Score = { ...repeated, SelectedKey: "E", Lines: [{
+  Text: "自由 wo 这是我的温柔", AltLyrics: [],
+  Chords: [
+    { Name: "C#m", Position: 0, BeforeChar: true },
+    { Name: "A", Position: 0, BeforeChar: false },
+    { Name: "B", Position: 1, BeforeChar: false },
+    { Name: "E", Position: 5, BeforeChar: false },
+  ],
+}] };
+const degreeLayout = layoutScore(canvas, clusteredDegrees, { voicings: {}, mode: "degree", overview: false });
+for (const page of [undefined, 0]) {
+  const [degreeRow] = scoreEditRows(degreeLayout, page);
+  assert.deepEqual(degreeRow.chords.map((item) => item.index), [0, 1, 2, 3]);
+  for (const [i, marker] of degreeRow.chords.entries()) {
+    if (i) {
+      const previous = degreeRow.chords[i - 1];
+      assert.ok(previous.x + previous.width < marker.x, "6m, 4, and 5 must not collide");
+      assert.equal(marker.top, previous.top, "degree markers remain on one horizontal band");
+    }
+  }
+  assert.equal(degreeRow.slots[0].position, 0);
+  assert.equal(degreeRow.slots[1].position, 1);
+}
+const longFinalName: Score = { ...repeated, Lines: [{
+  Text: "字".repeat(36) + "尾", AltLyrics: [],
+  Chords: [{ Name: "F#m7b5/C#", Position: 36, BeforeChar: false }],
+}] };
+const longFinalLayout = layoutScore(canvas, longFinalName, { voicings: {}, mode: "name", overview: false });
+for (const page of [undefined, 0]) {
+  const edgeRows = scoreEditRows(longFinalLayout, page);
+  assert.equal(edgeRows.length, 2, "a long final chord must not be clamped over earlier characters");
+  assert.equal(edgeRows[0].chords.length, 0);
+  assert.equal(edgeRows[1].slots[0].position, 36, "the anchored syllable wraps with its chord");
+  assert.equal(edgeRows[1].chords[0].index, 0);
+}
+const twoVoicings: Score = {
+  ...repeated,
+  Lines: [
+    { ...repeated.Lines[0], IsReferenceLine: true },
+    repeated.Lines[0],
+    ...Array.from({ length: 2 }, () => ({
+      ...repeated.Lines[1], Chords: [{ ...repeated.Lines[1].Chords[0], ShapeId: "barre" }],
+    })),
+  ],
+};
+const twoVoicingLayout = layoutScore(canvas, twoVoicings, { voicings, mode: "first-diagram", overview: true });
+assert.deepEqual(scoreEditRows(twoVoicingLayout).map((row) => row.chords.length), [1, 2, 2, 1]);
+assert.deepEqual(scoreOverviewTargets(twoVoicingLayout).map((target) => target.line), [1, 2]);
+const longScore = { ...repeated, Lines: Array.from({ length: 60 }, () => repeated.Lines[0]) };
+const longLayout = layoutScore(canvas, longScore);
+const lastOnFirstPage = scoreEditRows(longLayout, 0).at(-1)!;
+assert.deepEqual(nextScorePageSlot(longLayout, longScore, 0, lastOnFirstPage, 3, "Tab", false),
+  { page: 1, row: 0, slot: 0 });
+const firstOnNextPage = scoreEditRows(longLayout, 1)[0];
+assert.deepEqual(nextScorePageSlot(longLayout, longScore, 1, firstOnNextPage, 0, "Tab", true),
+  { page: 0, row: scoreEditRows(longLayout, 0).length - 1, slot: 3 });
+results.composeRows = editRows.length;
 
 // 1. Theory scales, CAGED, 3NPS
 assert.equal(Object.keys(scales).length, 20, "20 scales");
@@ -50,6 +601,27 @@ assert.equal(stats.todaySeconds, 120);
 assert.equal(stats.streak, 2);
 assert.equal(stats.bestBpm, 92);
 assert.deepEqual(stats.recentBpms, [80, 92]);
+const stamped = stampDrillSpeed(log, drillPresets[0].id, drillPresets[0].title, 104, day2);
+assert.equal(stampDrillSpeed(stamped, drillPresets[0].id, drillPresets[0].title, 104, day2), stamped);
+const stampedStats = drillStats(stamped, drillPresets[0].id, day2);
+assert.equal(stampedStats.todaySeconds, 120);
+assert.equal(stampedStats.todaySessions, 1);
+assert.equal(stampedStats.todayStamps, 1);
+assert.equal(stampedStats.masteredBpm, 104);
+assert.equal(stampDrillSpeed(stamped, drillPresets[0].id, drillPresets[0].title, 241, day2), stamped);
+const past = checkedLegacyDrillLog({
+  speeds: [{ presetId: drillPresets[0].id.toUpperCase(), recordedAt: "2026-12-10T10:00:00.0000000+08:00", bpm: 115 }],
+  bests: [{ presetId: drillPresets[0].id, bpm: 128 }],
+  days: [{ date: "2026-12-11", minutes: 15, completedDrills: 4 }, { date: "2026-02-31", minutes: 6, completedDrills: 2 }],
+});
+const pastMerged = mergeLegacyDrillLog(checkedLegacyDrillLog(null), past);
+assert.equal(pastMerged.changes, 3);
+assert.equal(mergeLegacyDrillLog(pastMerged.log, past).changes, 0);
+const oldWithNew = drillStats(stamped, drillPresets[0].id, day2, pastMerged.log);
+assert.equal(oldWithNew.bestBpm, 128);
+assert.equal(oldWithNew.legacyTodayMinutes, 15);
+assert.equal(oldWithNew.todaySeconds, 120);
+assert.equal(oldWithNew.presetHistory.find((record) => record.kind === "legacy")?.date, "2026-12-10");
 const workbook = buildWorkbookScore([drillPresets[0].id, drillPresets[1].id, drillPresets[2].id], 0, std);
 assert.equal(workbook.TabSections?.length, 3);
 results.workbookSections = workbook.TabSections!.length;
@@ -76,7 +648,17 @@ const splitScore = grooveScore(groovePresets[0], [
 ], {}, 0, std, 80);
 assert.equal(splitScore.TabSections![0].Bars.length, 1);
 assert.equal(splitScore.TabSections![0].Bars[0].ChordMarks!.length, 2);
-results.grooveChecks = grooveChecks;
+const openInversion = [null, 2, 0, 0, 3, 3];
+const highInversion = [7, 10, 9, 7, 8, 7];
+const addedInversions = [openInversion, highInversion].map((frets) =>
+  ({ chord: "G/B", roman: "5/7", beats: 4, voicing: { frets, tuning: std } }));
+const inversions = groovePlaybackSteps(groovePresets[0], addedInversions, {}, std, 76);
+assert.deepEqual(inversions.find((event) => event.barIndex === 0)?.shape, openInversion);
+assert.deepEqual(inversions.find((event) => event.barIndex === 1)?.shape, highInversion);
+assert.deepEqual(progressionVoicing(addedInversions[1], { "G/B": openInversion }, [38, ...std.slice(1)]), openInversion);
+const exportedInversions = grooveScore(groovePresets[0], addedInversions, {}, 0, std, 76).TabSections[0].Bars;
+assert.ok(exportedInversions[1].Notes.some((note) => +note.Fret >= 7), "export keeps the selected higher G/B voicing");
+results.grooveChecks = grooveChecks + 4;
 
 // 5. 5-stage ear trainer + Chroma audio key detection
 let earChecks = 0;
@@ -181,22 +763,93 @@ const midiSong: Score = {
   }],
 };
 const midiBytes = exportScoreMidi(midiSong);
+const tabMidi = Buffer.from(exportTabMidi("Solo", 76.5, "6/8", "nylon", [
+  { quarterBeats: 1, strumIntervalMs: 0, accent: true, palmMute: false, isRest: false,
+    notes: [{ string: 5, pitch: 38, linkToNext: "Tie", pitchEffect: { curve: [[0, 0], [.5, 1]] } }] },
+  { quarterBeats: 1, strumIntervalMs: 0, accent: false, palmMute: false, isRest: false,
+    notes: [{ string: 5, pitch: 38, linkToNext: "None", pitchEffect: null }] },
+]));
+assert.equal(tabMidi.readUInt16BE(10), 2);
+const tabTempo = tabMidi.indexOf(Buffer.from([0xff, 0x51, 3]));
+assert.ok(tabTempo >= 0);
+assert.equal(tabMidi.readUIntBE(tabTempo + 3, 3), Math.round(60_000_000 / 76.5));
+assert.ok(tabMidi.includes(Buffer.from([0xc5, 24])));
+assert.ok(tabMidi.includes(Buffer.from([0x95, 38, 112])));
+assert.equal(tabMidi.indexOf(Buffer.from([0x95, 38])), tabMidi.lastIndexOf(Buffer.from([0x95, 38])));
+assert.ok(tabMidi.includes(Buffer.from([0xe5, 0, 96])));
+const expressiveMidi = Buffer.from(exportTabMidi("Solo", 120, "4/4", "steel", [
+  { bar: 0, quarterBeats: 4, strumIntervalMs: 0, accent: false, palmMute: false, isRest: false,
+    strike: "Slap", notes: [{ string: 0, pitch: 68, grace: [66, "HammerOn"], linkToNext: "None", pitchEffect: null }] },
+  { bar: 1, quarterBeats: 3, strumIntervalMs: 0, accent: false, palmMute: false, isRest: false,
+    notes: [{ string: 1, pitch: 71, grace: [70, "Slide"], linkToNext: "None", pitchEffect: null }] },
+], [
+  { ColumnCount: 8, Notes: [], ColumnMetas: [] },
+  { ColumnCount: 8, TimeSignature: "6/8", Notes: [], ColumnMetas: [] },
+]));
+assert.ok(expressiveMidi.includes(Buffer.from([0x99, 39, 82])));
+assert.ok(expressiveMidi.includes(Buffer.from([0x90, 66, 72])));
+assert.ok(expressiveMidi.includes(Buffer.from([0xe1, 0, 32])));
+assert.ok(expressiveMidi.includes(Buffer.from([0x8f, 0x00, 0xff, 0x58, 4, 6, 3, 24, 8])));
 assert.equal(String.fromCharCode(...midiBytes.slice(0, 4)), "MThd");
 assert.equal(midiBytes[9], 1, "SMF Format 1");
 assert.equal(midiBytes[11], 3, "Conductor + Chords + 1 TAB track");
 results.midiBytes = midiBytes.length;
+const repeatMidi = Buffer.from(exportScoreMidi({
+  ...midiSong, Capo: "", Lines: [],
+  TabSections: [{
+    ...midiSong.TabSections[0],
+    Bars: [
+      { RepeatStart: true, PickupTicks: 480 },
+      { RepeatEnd: true, AlternateEnding: 1 },
+      { AlternateEnding: 2 },
+      { AlternateEnding: 2 },
+      {},
+    ].map((settings, index) => ({
+      ...settings, Notes: [{ Column: 0, StringIndex: 0, Fret: String(index) }], ColumnMetas: [],
+    })),
+  }],
+}));
+const noteOns: number[] = [];
+for (let index = 0; index < repeatMidi.length - 2; index++) {
+  if (repeatMidi[index] === 0x90 && repeatMidi[index + 2] === 88) noteOns.push(repeatMidi[index + 1]);
+}
+assert.deepEqual(noteOns, [64, 65, 64, 66, 67, 68], "整首 MIDI 的反复房顺序与试听一致");
+// The 240-tick pickup's first eighth-grid note lasts 30 ticks;
+// the next note then starts 210 ticks later, not at a full bar.
+assert.ok(repeatMidi.includes(Buffer.from([0x90, 64, 88, 30, 0x80, 64, 0, 0x81, 0x52, 0x90, 65, 88])));
+results.wholeScoreMidiRepeatChecks = 2;
+const expressiveSong = Buffer.from(exportScoreMidi({
+  ...midiSong,
+  TabSections: [{ ...midiSong.TabSections[0], Bars: [
+    midiSong.TabSections[0].Bars[0],
+    { ...midiSong.TabSections[0].Bars[0], TimeSignature: "6/8" },
+  ] }],
+}, [[
+  { bar: 0, quarterBeats: 4, strumIntervalMs: 0, accent: true, palmMute: false, isRest: false,
+    notes: [{ string: 0, pitch: 65, grace: [63, "HammerOn"], linkToNext: "Tie", pitchEffect: { curve: [[0, 0], [.5, 1]] } }] },
+  { bar: 1, quarterBeats: 3, strumIntervalMs: 0, accent: true, palmMute: false, isRest: false,
+    notes: [{ string: 0, pitch: 65, linkToNext: "None", pitchEffect: null }] },
+]]));
+assert.ok(expressiveSong.includes(Buffer.from([0x91, 63, 72])), "整首导出保留倚音");
+assert.ok(expressiveSong.includes(Buffer.from([0xe1, 0, 96])), "整首导出保留推弦");
+assert.equal(expressiveSong.indexOf(Buffer.from([0x91, 65, 112])), expressiveSong.lastIndexOf(Buffer.from([0x91, 65, 112])));
+assert.ok(expressiveSong.includes(Buffer.from([0x8f, 0x00, 0xff, 0x58, 4, 6, 3, 24, 8])), "整首导出保留变拍");
+results.wholeScoreMidiExpressionChecks = 4;
 
 // 9. Share token, stealth 2-line message, and PNG tEXt roundtrip
 async function runAsyncChecks() {
   const token = await encodeShareToken(midiSong);
   assert.ok(token.startsWith("XIANPU://gz/"));
   const decodedToken = await decodeShareInput(token);
+  assert.ok(looksLikeShareInput(token));
+  assert.ok(!looksLikeShareInput("普通歌词和表情 🎸  ❤️"));
   assert.equal(decodedToken.Title, midiSong.Title);
   assert.equal(decodedToken.TabSections.length, 1);
 
   const stealth = await encodeStealthMessage(midiSong);
   assert.ok(stealth.includes("《Bb Test》"));
   const decodedStealth = await decodeShareInput(stealth);
+  assert.ok(looksLikeShareInput(stealth));
   assert.equal(decodedStealth.Title, midiSong.Title);
 
   // Minimal valid PNG (8-byte sig + 12-byte IEND)
@@ -209,31 +862,72 @@ async function runAsyncChecks() {
   const extracted = await extractScoreFromPng(embedded);
   assert.ok(extracted);
   assert.equal(extracted!.Title, midiSong.Title);
+  const foldedPng = await embedScoreInPng(minimalPng, foldedScore);
+  assert.deepEqual((await extractScoreFromPng(foldedPng))?.Lines, foldedScore.Lines);
 
   // Real QR matrix -> RGBA -> jsQR -> decodeShareInput roundtrip
-  const qr = QRCode.create(token, { errorCorrectionLevel: "L" });
-  const mod = qr.modules.size;
-  const scale = 4;
-  const pad = 4;
-  const dim = (mod + pad * 2) * scale;
-  const rgba = new Uint8ClampedArray(dim * dim * 4).fill(255);
-  for (let y = 0; y < mod; y++) {
-    for (let x = 0; x < mod; x++) {
-      if (!qr.modules.get(x, y)) continue;
-      for (let dy = 0; dy < scale; dy++) {
-        for (let dx = 0; dx < scale; dx++) {
-          const px = ((y + pad) * scale + dy) * dim + ((x + pad) * scale + dx);
-          rgba[px * 4] = 24;
-          rgba[px * 4 + 1] = 24;
-          rgba[px * 4 + 2] = 27;
+  const readQr = (payload: string) => {
+    const qr = QRCode.create(payload, { errorCorrectionLevel: "L" });
+    const mod = qr.modules.size;
+    const scale = 4;
+    const pad = 4;
+    const dim = (mod + pad * 2) * scale;
+    const rgba = new Uint8ClampedArray(dim * dim * 4).fill(255);
+    for (let y = 0; y < mod; y++) {
+      for (let x = 0; x < mod; x++) {
+        if (!qr.modules.get(x, y)) continue;
+        for (let dy = 0; dy < scale; dy++) {
+          for (let dx = 0; dx < scale; dx++) {
+            const px = ((y + pad) * scale + dy) * dim + ((x + pad) * scale + dx);
+            rgba[px * 4] = 24;
+            rgba[px * 4 + 1] = 24;
+            rgba[px * 4 + 2] = 27;
+          }
         }
       }
     }
-  }
-  const decodedQr = await decodeQrFromRgba(rgba, dim, dim);
+    return decodeQrFromRgba(rgba, dim, dim);
+  };
+  const decodedQr = await readQr(token);
   assert.ok(decodedQr);
   assert.equal(decodedQr!.Title, midiSong.Title);
-  results.shareRoundtrips = 4;
+  const envelopeData = Buffer.concat([Buffer.from([0x58, 0x50, 5]),
+    brotliCompressSync(Buffer.from([0, 1, 65, 0, 1, 67, 0, 0, 0]))]);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(envelopeData));
+  const envelope = Buffer.concat([envelopeData, checksum]);
+  const v2 = `XIANPU://v2/${envelope.toString("base64url")}`;
+  const windowProperty = Object.getOwnPropertyDescriptor(globalThis, "window");
+  let routed = 0;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
+    invoke(command: string, bytes: Uint8Array) {
+      assert.equal(command, "decode_share_v2");
+      assert.deepEqual(Buffer.from(bytes), envelope);
+      routed++;
+      return Promise.resolve(midiSong);
+    },
+  } } });
+  try {
+    const selectors = Array.from(envelope, (byte) =>
+      String.fromCodePoint(byte < 16 ? 0xfe00 + byte : 0xe0100 + byte - 16)).join("");
+    const legacyStealth = `🎸\uFE0F${selectors}《旧版曲谱》`;
+    assert.ok(looksLikeShareInput(legacyStealth));
+    assert.equal((await decodeShareInput(legacyStealth)).Title, midiSong.Title);
+    assert.equal((await readQr(v2))?.Title, midiSong.Title);
+    const chunkData = Buffer.from(`StringNoteScore\0${v2}`);
+    const chunk = Buffer.alloc(12 + chunkData.length);
+    chunk.writeUInt32BE(chunkData.length);
+    chunk.write("tEXt", 4);
+    chunkData.copy(chunk, 8);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+    const legacyPng = Buffer.concat([minimalPng.slice(0, 8), chunk, minimalPng.slice(8)]);
+    assert.equal((await extractScoreFromPng(legacyPng))?.Title, midiSong.Title);
+    assert.equal(routed, 3);
+  } finally {
+    if (windowProperty) Object.defineProperty(globalThis, "window", windowProperty);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+  results.shareRoundtrips = 7;
 
   console.log("TAURI_FRONTEND_TESTS_PASS", results);
 }

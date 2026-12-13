@@ -18,13 +18,40 @@ interface Props {
 }
 
 export type ChordEdit =
+  | { kind: "clearAll" }
+  | { kind: "pasteLine"; sourceText: string; chords: Score["Lines"][number]["Chords"]; wholePart?: boolean }
   | { kind: "set"; name: string; position: number; beforeChar: boolean }
+  | { kind: "setVoicing"; chordIndex: number; shapeId: string; all: boolean }
+  | { kind: "replaceAll"; chordIndex: number; name: string }
   | { kind: "remove"; chordIndex: number };
 
 export type LyricStructureEdit =
+  | { kind: "batch"; edits: LyricStructureEdit[] }
+  | { kind: "autoSegment" }
   | { kind: "insert" | "remove"; index: number }
+  | { kind: "split"; index: number; text: string; position: number }
   | { kind: "setPartTitle"; index: number; title: string }
-  | { kind: "swapParts"; leftStart: number };
+  | { kind: "setPartRepeat"; index: number; count: number }
+  | { kind: "stackParts"; target: number; source: number }
+  | { kind: "stackSelectedParts"; starts: number[] }
+  | { kind: "expandStacked"; start?: number }
+  | { kind: "copyPartChords"; starts: number[] }
+  | { kind: "foldDuplicatePart"; source: number; duplicate: number }
+  | { kind: "replaceAllLyrics"; text: string }
+  | { kind: "updateStackedRows"; rows: { index: number; text: string; alternate: string[] }[] }
+  | { kind: "compactLayout"; rows: { text: string; alternate: string[] }[]; joins: { index: number; separator: string }[] }
+  | { kind: "swapParts"; leftStart: number }
+  | { kind: "insertPart"; index: number; source: PartSource };
+
+export type PartSource =
+  | { kind: "new"; title: string; lyrics: string }
+  | { kind: "copy"; start: number; title: string; includeChords: boolean }
+  | { kind: "reference"; start: number };
+
+export function scorePartStarts(score: Score) {
+  return score.Lines.flatMap((line, index) =>
+    index === 0 || line.PartTitle?.trim() || line.IsReferenceLine || score.Lines[index - 1].IsReferenceLine ? [index] : []);
+}
 
 export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, moveChord, editChord, transpose }: Props) {
   const [lineIndex, setLine] = useState(0);
@@ -77,11 +104,10 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
 
   if (!line) return (
     <Card id="editor" className="panel">
-      <h2>编辑谱面</h2>
       <Button type="button" disabled={busy} onClick={() => void insertLine()}>添加歌词行</Button>
     </Card>
   );
-  const partStarts = score.Lines.flatMap((item, index) => index === 0 || item.PartTitle?.trim() ? [index] : []);
+  const partStarts = scorePartStarts(score);
   const part = partStarts.reduce((selected, index, partIndex) => index <= selectedLine ? partIndex : selected, 0);
   const start = partStarts[part];
   const previous = partStarts[part - 1];
@@ -101,7 +127,6 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
 
   return (
     <Card id="editor" className="panel">
-      <h2>编辑谱面</h2>
       <label htmlFor="line">歌词行</label>
       <NativeSelect id="line" value={selectedLine} disabled={busy}
         onChange={(event) => { setLine(Number(event.target.value)); setChord(0); }}>
@@ -134,9 +159,9 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
         void editStructure({ kind: "setPartTitle", index: selectedLine, title: partTitle });
       }}>
         <label htmlFor="part-title">段落标题</label>
-        <Input id="part-title" value={partTitle} placeholder="例如 副歌" disabled={busy}
+        <Input id="part-title" value={partTitle} placeholder="例如 副歌" disabled={busy || line.IsReferenceLine}
           onChange={(event) => setPartTitle(event.target.value)} />
-        <Button type="submit" variant="outline" disabled={busy || partTitle.trim() === (line.PartTitle ?? "").trim()}>
+        <Button type="submit" variant="outline" disabled={busy || line.IsReferenceLine || partTitle.trim() === (line.PartTitle ?? "").trim()}>
           {partTitle.trim() ? "保存段落标题" : "清除段落标题"}
         </Button>
         <div className="tab-actions">

@@ -172,6 +172,10 @@ fn read_key(raw: &str) -> Option<Key> {
     Some(Key { pitch, minor, name })
 }
 
+pub(super) fn normalized_key(raw: &str) -> Option<String> {
+    read_key(raw).map(|key| key.name)
+}
+
 pub(super) fn prefers_flats(key: &str) -> bool {
     read_key(key).is_some_and(|key| {
         key.name.as_bytes().get(1) == Some(&b'b') || FLAT_KEYS.contains(&key.name.as_str())
