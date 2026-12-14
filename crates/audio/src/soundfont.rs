@@ -455,7 +455,7 @@ pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<
 
         let mut peak = 0.001_f32;
         let mut mono = Vec::with_capacity(frames);
-        for pair in stereo.chunks_exact(2) {
+        for pair in stereo.as_chunks::<2>().0 {
             let s = (pair[0] + pair[1]) * 0.5;
             peak = peak.max(s.abs());
             mono.push(s);

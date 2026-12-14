@@ -30,7 +30,9 @@ pub(super) fn mix_strike(pcm: &mut [f32], start: usize, rate: u32, strike: TabSt
     let mut random = (1741_u32).wrapping_add(start as u32);
     let mut low_pass = 0.0_f64;
     for (index, frame) in pcm[start * 2..]
-        .chunks_exact_mut(2)
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
         .take((rate * length_ms / 1000) as usize)
         .enumerate()
     {

@@ -10,7 +10,7 @@ pub(super) fn parse(text: &str, default_columns: i32) -> Result<Vec<TabBar>, &'s
         return Err("请粘贴六行一组、用 | 分隔小节的文本 TAB。");
     }
     let mut bars = Vec::new();
-    for staff in rows.chunks_exact(6) {
+    for staff in rows.as_chunks::<6>().0 {
         let rows: Vec<Vec<&str>> = staff
             .iter()
             .map(|line| {

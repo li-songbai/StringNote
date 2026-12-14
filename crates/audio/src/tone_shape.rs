@@ -32,7 +32,7 @@ fn reflection(samples: &mut [f32], rate: u32, left_ms: f32, right_ms: f32, wet: 
     let mut buffer = vec![[0.0f32;2]; taps[0].max(taps[1]) + 1];
     let len = buffer.len();
     let mut previous = [0.0;2];
-    for (i, frame) in samples.chunks_exact_mut(2).enumerate() {
+    for (i, frame) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let w = i%len;
         let old = [buffer[(w+len-taps[0])%len][1], buffer[(w+len-taps[1])%len][0]];
         for channel in 0..2 {
@@ -55,7 +55,7 @@ pub(super) fn shape(samples: &mut [f32], rate: u32, tone: GuitarTone, custom: bo
     };
     let stages: Vec<_> = filters.iter().map(|&(hz,q,g,k)| Biquad::new(rate,hz,q,g,k)).collect();
     let mut channels = [stages.clone(), stages];
-    for frame in samples.chunks_exact_mut(2) {
+    for frame in samples.as_chunks_mut::<2>().0 {
         for (sample, channel) in frame.iter_mut().zip(channels.iter_mut()) {
             let mut value = *sample;
             for (i, stage) in channel.iter_mut().enumerate() {
