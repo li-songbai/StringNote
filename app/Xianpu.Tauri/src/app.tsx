@@ -337,6 +337,12 @@ export function App() {
     diagramsPending,
     perform,
     open,
+    openGpPractice: (opened) => {
+      open(opened);
+      switchMode("compose");
+      setRevealTab(0);
+      setTabTarget(0);
+    },
     refreshLibrary,
     setMenu,
     setQuery,
@@ -739,7 +745,7 @@ export function App() {
                     </option>
                   ))}
                 </NativeSelect></label>
-                <Button type="submit" disabled={busy}>导入轨道</Button>
+                <Button type="submit" disabled={busy}>导入并练习</Button>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => {
                   scoreIo.setGuitarPro(undefined);
                   message("已取消 Guitar Pro 导入。");

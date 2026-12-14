@@ -60,7 +60,16 @@ impl Score {
         range: Option<[usize; 2]>,
     ) -> Result<Vec<TabPlaybackStep>, &'static str> {
         let mut steps = match range {
-            Some(range) => self.tab_loop_preview(index, range)?,
+            Some([start, end]) => {
+                let section = self.tab_sections.get(index).ok_or("六线谱段不存在。")?;
+                if start > end || end >= section.bars.len() {
+                    return Err("请选择有效的循环小节范围。");
+                }
+                // An explicit A–B range is a loop over written bars, not a slice of
+                // the performed repeat/jump route. Whole-score playback is unchanged.
+                let order: Vec<_> = (start..=end).collect();
+                section.preview_steps_for_order(self.tab_preview_capo(section), &order)?
+            }
             None => self.tab_preview(index)?,
         };
         // The next note must be in this visit or the immediately following played bar.
@@ -146,13 +155,13 @@ impl Score {
 
     pub fn tab_preview(&self, index: usize) -> Result<Vec<TabPlaybackStep>, &'static str> {
         let section = self.tab_sections.get(index).ok_or("六线谱段不存在。")?;
-        let capo = section
-            .other
-            .get("CapoFretOverride")
-            .and_then(Value::as_u64)
+        section.preview_steps(self.tab_preview_capo(section))
+    }
+
+    fn tab_preview_capo(&self, section: &TabSection) -> u8 {
+        section.other.get("CapoFretOverride").and_then(Value::as_u64)
             .filter(|&fret| fret <= 12)
-            .map_or_else(|| self.capo_fret(), |fret| fret as u8);
-        section.preview_steps(capo)
+            .map_or_else(|| self.capo_fret(), |fret| fret as u8)
     }
 }
 
@@ -182,6 +191,14 @@ impl TabSection {
     }
 
     fn preview_steps(&self, capo: u8) -> Result<Vec<TabPlaybackStep>, &'static str> {
+        let order = match self.original_imported_route() {
+            Some(route) => route,
+            None => playback_order(&self.bars)?,
+        };
+        self.preview_steps_for_order(capo, &order)
+    }
+
+    fn preview_steps_for_order(&self, capo: u8, order: &[usize]) -> Result<Vec<TabPlaybackStep>, &'static str> {
         let tuning = self.open_string_midi();
         let standard_intervals = tuning
             .iter()
@@ -201,10 +218,6 @@ impl TabSection {
             .collect();
         let mut steps = Vec::new();
         let mut shapes = HashMap::new();
-        let order = match self.original_imported_route() {
-            Some(route) => route,
-            None => playback_order(&self.bars)?,
-        };
         let mut last_note_by_string: [Option<(usize, usize)>; 6] = [None; 6];
         for (visit, &index) in order.iter().enumerate() {
             let jumps_after_bar = order.get(visit + 1).is_some_and(|&next| next != index + 1);

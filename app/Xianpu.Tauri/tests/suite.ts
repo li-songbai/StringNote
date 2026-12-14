@@ -2,7 +2,7 @@ import "./ear-trainer";
 import { chordAlternatives } from "../src/chord-diagram";
 import assert from "node:assert/strict";
 import { exporter, importer, model } from "@coderline/alphatab/core";
-import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
+import { convertGuitarPro, legacyGpEncoding, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32 } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
@@ -96,7 +96,13 @@ jumpScore.masterBars[3].addDirection(model.Direction.JumpDaCapoAlFine);
 const jumpStaff = jumpScore.tracks[0].staves[0];
 const jumpImported = JSON.parse(new TextDecoder().decode(convertGuitarPro({ score: jumpScore, tracks: [jumpStaff], name: "jump.gp" }, jumpStaff).bytes)) as Score;
 assert.deepEqual(jumpImported.TabSections[0].GpPlaybackOrder, [0, 1, 2, 3, 0, 1]);
-results.guitarProChecks = 8;
+assert.equal(legacyGpEncoding(["º£À«Ìì¿Õ", "Ö÷Òô¼ªËû"]), "gb18030");
+assert.equal(legacyGpEncoding(["°×èëÁÖ¶À×à", "Track 1"]), "gb18030");
+assert.equal(legacyGpEncoding(["François", "Mélodie", "café"]), undefined);
+assert.equal(legacyGpEncoding(["Sultans of Swing", "Lead"]), undefined);
+const encodedUtf8 = new TextDecoder("windows-1252").decode(new TextEncoder().encode("汉字"));
+assert.equal(legacyGpEncoding([encodedUtf8]), "utf-8");
+results.guitarProChecks = 13;
 assert.deepEqual(paperPopupPosition({ top: 350, bottom: 375, left: 310 }, { width: 360, height: 400 }, 280), {
   above: true, x: 72, y: 55, maxHeight: 337,
 });

@@ -33,6 +33,28 @@ function checkGpArchive(data: Uint8Array) {
   throw new Error(invalid);
 }
 
+// GP3–5 has no encoding marker. AlphaTab defaults to Windows-1252, which
+// often produces mojibake without any replacement character for Chinese files.
+export function legacyGpEncoding(labels: readonly string[]): "utf-8" | "gb18030" | undefined {
+  // TextDecoder Windows-1252 differs from the ISO-8859-1 byte mapping in 0x80–0x9f.
+  const latin = new TextDecoder("windows-1252");
+  const byteFor = new Map(Array.from({ length: 256 }, (_, byte) =>
+    [latin.decode(Uint8Array.of(byte)), byte] as const));
+  const nonAscii = labels.filter((label) => /[^\x00-\x7f]/.test(label));
+  if (!nonAscii.length) return;
+  const raw = nonAscii.map((label) => [...label].map((ch) => byteFor.get(ch)));
+  if (raw.some((label) => label.some((byte) => byte === undefined))) return;
+  const fields = raw.map((label) => Uint8Array.from(label as number[]));
+  for (const encoding of ["utf-8", "gb18030"] as const) {
+    try {
+      const decoder = new TextDecoder(encoding, { fatal: true });
+      const decoded = fields.map((field) => decoder.decode(field));
+      // A GB guess needs legible Chinese, not merely byte sequences the decoder accepts.
+      if (encoding === "utf-8" || decoded.some((label) => /\p{Script=Han}{2}/u.test(label))) return encoding;
+    } catch { /* Keep looking, or keep the original Windows-1252 text. */ }
+  }
+}
+
 export function loadGuitarPro(bytes: ArrayBuffer, name: string) {
   const data = new Uint8Array(bytes);
   if (!data.length || data.length > maxFileBytes) throw new Error("Guitar Pro 文件为空或超过 16 MiB。");
@@ -44,15 +66,14 @@ export function loadGuitarPro(bytes: ArrayBuffer, name: string) {
 
   const settings = new Settings();
   let score = importer.ScoreLoader.loadScoreFromBytes(data, settings);
-  const labels = (parsed: model.Score) => [parsed.title, parsed.artist, ...parsed.tracks.map((track) => track.name)].join(" ");
-  if (/\.gp[345]$/i.test(name) && labels(score).includes("\uFFFD")) {
-    settings.importer.gp3To5encoding = "gb18030";
-    const chinese = importer.ScoreLoader.loadScoreFromBytes(data, settings);
-    if (!labels(chinese).includes("\uFFFD") && /\p{Script=Han}/u.test(labels(chinese))) {
-      score = chinese;
-    } else {
-      settings.importer.gp3To5encoding = "windows-1252";
-      score = importer.ScoreLoader.loadScoreFromBytes(data, settings);
+  if (/\.gp[345]$/i.test(name)) {
+    const encoding = legacyGpEncoding([score.title, score.artist, ...score.tracks.map((track) => track.name)]);
+    if (encoding) {
+      settings.importer.gp3To5encoding = encoding;
+      const decoded = importer.ScoreLoader.loadScoreFromBytes(data, settings);
+      if (![decoded.title, decoded.artist, ...decoded.tracks.map((track) => track.name)].some((label) => label.includes("\uFFFD"))) {
+        score = decoded;
+      }
     }
   }
   if (!score.masterBars.length || score.masterBars.length > 2048) {

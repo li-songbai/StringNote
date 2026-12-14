@@ -18,6 +18,7 @@ export interface UseScoreIoOptions {
   diagramsPending: boolean;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   open: (opened: OpenScore) => void;
+  openGpPractice: (opened: OpenScore) => void;
   refreshLibrary: () => void;
   setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
   setQuery: Dispatch<SetStateAction<string>>;
@@ -33,6 +34,7 @@ export function useScoreIo({
   diagramsPending,
   perform,
   open,
+  openGpPractice,
   refreshLibrary,
   setMenu,
   setQuery,
@@ -66,10 +68,11 @@ export function useScoreIo({
   async function importGuitarProTrack(imported: GuitarProImport, index: number) {
     const { convertGuitarPro } = await import("@/guitar-pro");
     const { bytes, warnings } = convertGuitarPro(imported, imported.tracks[index]);
-    open(await invoke<OpenScore>("import_score", bytes));
+    const opened = await invoke<OpenScore>("import_score", bytes);
+    openGpPractice(opened);
     setGuitarPro(undefined);
     refreshLibrary();
-    message([`已导入 ${imported.name}，并存入曲库。`, ...warnings].join(" "));
+    message([`已导入 ${opened.score.Title || imported.name}。点击小节，再按住 Shift 点击另一小节即可选取循环。`, ...warnings].join(" "));
   }
 
   function importFile(file: File) {
