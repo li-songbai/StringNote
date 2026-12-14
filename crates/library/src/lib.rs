@@ -1,4 +1,5 @@
 mod backup;
+mod custom_chords;
 mod deck_bridge;
 mod directory_copy;
 mod drill_progress;
@@ -11,6 +12,7 @@ mod real_song;
 mod snapshots;
 
 pub use backup::BackupSummary;
+pub use custom_chords::LibraryCustomChord;
 pub use drill_progress::DrillProgress;
 pub use deck_bridge::DeckBackingSettings;
 pub use history::{HistoryAction, HistoryState, ScoreState};
@@ -142,6 +144,7 @@ impl Library {
             _ => return Err("不支持此版本的弦笺实验曲库。".into()),
         }
         tx.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
+        tx.execute_batch(custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         tx.execute_batch(drill_progress::DRILL_SCHEMA)?;
         tx.execute_batch(real_song::DECK_SCHEMA)?;
         tx.commit()?;

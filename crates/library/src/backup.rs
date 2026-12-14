@@ -209,6 +209,12 @@ impl Library {
         }
         let restored_cards = notebook::merge_notebooks(notebook::read_notebook(&self.conn)?, backup_cards);
         notebook::write_notebook(&check, &restored_cards)?;
+        check.execute_batch(crate::custom_chords::CUSTOM_CHORDS_SCHEMA)?;
+        let restored_chords = crate::custom_chords::merge_custom_chords(
+            crate::custom_chords::read_custom_chords(&self.conn)?,
+            crate::custom_chords::read_custom_chords(&check)?,
+        );
+        crate::custom_chords::write_custom_chords(&check, &restored_chords)?;
         check.execute_batch(drill_progress::DRILL_SCHEMA)?;
         let backup_drill = drill_progress::read_drill_progress(&check)?;
         if manifest.drill_records.is_some_and(|count| count != backup_drill.len()) {

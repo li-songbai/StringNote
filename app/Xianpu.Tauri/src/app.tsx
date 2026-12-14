@@ -17,7 +17,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Toaster } from "@/components/ui/sonner";
-import { mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
+import { combineCustomChords, mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
+import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { commonChordPalette, type CapoRecommendation } from "@/harmony";
 import { readRecentLibrary, rememberRecentSong, writeRecentLibrary } from "@/library-recent";
 import { editableScoreLayout, layoutScore, type Score } from "@/score";
@@ -124,28 +125,38 @@ export function App() {
   // Chord voicings & score layout
   const [voicings, setVoicings] = useState<Voicings>({});
   const [voicingRequestDone, setVoicingRequestDone] = useState("");
+  const [libraryCustomChords, setLibraryCustomChords] = useState<CustomPaletteChord[]>([]);
+  const [clipboardShare, setClipboardShare] = useState<{ score: Score; raw: string } | null>(null);
+  const seenClipboardShare = useRef("");
   const chordDisplay = score?.ChordDisplayMode ?? "first-diagram";
   const overview = score?.ShowChordGuide ?? true;
   const columnMode: 0 | 1 | 2 = score?.ColumnMode === 1 || score?.ColumnMode === 2 ? score.ColumnMode : 0;
   const activeColumnMode = mode === "compose" ? columnMode : undefined;
   const paletteLabel = score?.SelectedKey?.trim() || score?.OriginalKey?.trim() || "C";
   const customKey = paletteKeyName(paletteLabel);
+  const allCustomChords = useMemo(
+    () => combineCustomChords(libraryCustomChords, score?.CustomChordPalette),
+    [libraryCustomChords, score?.CustomChordPalette],
+  );
   const voicingRequest = useMemo(() => JSON.stringify([...new Set(score?.Lines.flatMap((line) =>
     line.Chords.map((chord) => chord.Name)))].sort()), [score]);
   const diagramsPending = (overview || chordDisplay === "diagram" || chordDisplay === "first-diagram")
     && voicingRequest !== "[]" && voicingRequestDone !== voicingRequest;
-  const composeVoicings = useMemo(() => score?.CustomChordPalette?.length
-    ? mergeCustomVoicings(voicings, JSON.parse(voicingRequest), score.CustomChordPalette, customKey)
-    : voicings, [voicings, voicingRequest, score?.CustomChordPalette, customKey]);
-  const activeVoicings = mode === "compose" ? composeVoicings : voicings;
+  const composeVoicings = useMemo(() => allCustomChords.length
+    ? mergeCustomVoicings(voicings, JSON.parse(voicingRequest), allCustomChords, customKey)
+    : voicings, [voicings, voicingRequest, allCustomChords, customKey]);
+  const activeVoicings = composeVoicings;
   const printLayout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score, {
     voicings: activeVoicings, mode: chordDisplay, overview, columnMode: activeColumnMode,
   }) : undefined, [score, activeVoicings, chordDisplay, overview, activeColumnMode]);
   const layout = useMemo(() => printLayout && mode === "compose" ? editableScoreLayout(printLayout) : printLayout,
     [printLayout, mode]);
   const palette = commonChordPalette(paletteLabel);
-  for (const entry of score?.CustomChordPalette ?? []) {
-    if (entry.key === customKey && !palette.some((name) => name.toLowerCase() === entry.name.toLowerCase())) palette.push(entry.name);
+  for (const entry of allCustomChords) {
+    if (entry.key.toLowerCase() === customKey.toLowerCase()
+      && !palette.some((name) => name.toLowerCase() === entry.name.toLowerCase())) {
+      palette.push(entry.name);
+    }
   }
 
   // Notifications & volume sync
@@ -160,6 +171,37 @@ export function App() {
   useEffect(() => { void invoke("set_score_audition_volume", { volume: auditionVolume / 100 }).catch((e) => message(String(e), true)); }, [auditionVolume, message]);
   useEffect(() => { void invoke("set_backing_volume", { volume: backingVolume / 100 }).catch((e) => message(String(e), true)); }, [backingVolume, message]);
   useEffect(() => { void invoke("set_metronome_volume", { volume: metronomeVolume / 100 }).catch((e) => message(String(e), true)); }, [metronomeVolume, message]);
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<CustomPaletteChord[]>("list_library_custom_chords")
+      .then((entries) => { if (!cancelled) setLibraryCustomChords(entries); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [libraryVersion]);
+
+  useEffect(() => {
+    let checking = false;
+    const checkClipboard = async () => {
+      if (checking || busyRef.current || drawer !== "none" || commandOpen || clipboardShare) return;
+      if (!navigator.clipboard?.readText) return;
+      checking = true;
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!text || text === seenClipboardShare.current || !looksLikeShareInput(text)) return;
+        seenClipboardShare.current = text;
+        const decoded = await decodeShareInput(text);
+        setClipboardShare({ score: decoded, raw: text });
+      } catch {
+        // Ignore clipboard permission errors or non-share clipboard text
+      } finally {
+        checking = false;
+      }
+    };
+    const onFocus = () => { void checkClipboard(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [drawer, commandOpen, clipboardShare]);
+
   useEffect(() => {
     const names: string[] = JSON.parse(voicingRequest);
     if (!names.length) return;
@@ -696,8 +738,24 @@ export function App() {
                       paletteLabel={paletteLabel}
                       customKey={customKey}
                       palette={palette}
+                      customChords={allCustomChords}
                       composeVoicings={composeVoicings}
                       setEditingPaletteChord={setEditingPaletteChord}
+                      onRemoveCustomChord={async (key, name) => {
+                        let ok = false;
+                        try {
+                          const updated = await invoke<CustomPaletteChord[]>("remove_library_custom_chord", { key, name });
+                          setLibraryCustomChords(updated);
+                          ok = true;
+                        } catch { /* ignore if not in library */ }
+                        if (current.score.CustomChordPalette?.some((e) => e.key.toLowerCase() === key.toLowerCase() && e.name.toLowerCase() === name.toLowerCase())) {
+                          const mutated = await mutate("remove_score_palette_chord", { key, name }, `已从 ${key} 调移除自定义和弦「${name}」。`);
+                          ok = ok || Boolean(mutated);
+                        } else if (ok) {
+                          message(`已从整库 ${key} 调移除自定义和弦「${name}」。`);
+                        }
+                        return ok;
+                      }}
                       setAddingChord={setAddingChord}
                       columnMode={columnMode}
                       chordDisplay={chordDisplay}
@@ -868,14 +926,63 @@ export function App() {
       )}
 
       {(addingChord || editingPaletteChord) && current && mode === "compose" && (
-        <AddPaletteChord key={openedVersion} keyName={customKey} initial={editingPaletteChord} busy={busy} feedback={status}
+        <AddPaletteChord key={openedVersion} keyName={customKey} initial={editingPaletteChord} tone={composeTone} busy={busy} feedback={status}
           close={() => { setAddingChord(false); setEditingPaletteChord(undefined); }}
           save={async (entry) => {
-            if (!await mutate("add_score_palette_chord", { entry }, `已添加常用和弦 ${entry.name}。`)) return false;
+            try {
+              const savedLibrary = await invoke<CustomPaletteChord[]>("save_library_custom_chord", { entry });
+              setLibraryCustomChords(savedLibrary);
+            } catch (err) {
+              message(`保存整库自定义和弦失败：${String(err)}`, true);
+              return false;
+            }
+            const scoreEntry = { key: entry.key, name: entry.name, frets: entry.frets };
+            if (!await mutate("add_score_palette_chord", { entry: scoreEntry }, `已保存 ${entry.name} 至整库与当前曲谱（${entry.key} 调）。`)) return false;
             setPickedChord(entry.name);
             setLyricTool(false);
             return true;
           }} />
+      )}
+
+      {clipboardShare && (
+        <StudioDialog
+          label="检测到剪贴板中的弦笺分享曲谱"
+          description="来自微信/QQ 或其他设备的分享口令，可直接导入本地曲库并打开编辑。"
+          close={() => setClipboardShare(null)}
+          editor={{ busy, feedback: status }}
+        >
+          <div className="grid gap-4 p-5">
+            <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3.5">
+              <div className="text-base font-bold text-foreground">
+                《{clipboardShare.score.Title?.trim() || "未命名曲谱"}》
+              </div>
+              <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                {clipboardShare.score.Artist?.trim() && <span>原唱：{clipboardShare.score.Artist.trim()}</span>}
+                {(clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey) && (
+                  <span>调号：{clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey}</span>
+                )}
+                {clipboardShare.score.Capo && <span>变调夹：{clipboardShare.score.Capo}</span>}
+                <span>
+                  {clipboardShare.score.Lines.length} 行歌词 · {clipboardShare.score.TabSections.length} 段六线谱
+                </span>
+              </div>
+            </div>
+            <div className="studio-dialog-actions">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setClipboardShare(null)}>忽略</Button>
+              <Button type="button" disabled={busy} onClick={() => {
+                const target = clipboardShare.score;
+                setClipboardShare(null);
+                void perform(async () => {
+                  const bytes = new TextEncoder().encode(JSON.stringify(target));
+                  open(await invoke<OpenScore>("import_score", bytes));
+                  switchMode("compose");
+                  refreshLibrary();
+                  message(`已从剪贴板导入曲谱《${target.Title?.trim() || "未命名曲谱"}》。`);
+                });
+              }}>立即导入曲库</Button>
+            </div>
+          </div>
+        </StudioDialog>
       )}
 
       {tabTarget !== null && current && (

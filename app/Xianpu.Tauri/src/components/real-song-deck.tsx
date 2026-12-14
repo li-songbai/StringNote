@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
+import { Volume2 } from "lucide-react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -7,8 +8,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { detectKeyFromPcm } from "@/ear-trainer";
+import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
+import { webAudioOutput } from "@/web-audio-output";
 import { pitchNames } from "@/theory";
-import type { Message } from "@/session";
+import type { GuitarTone, Message } from "@/session";
 import { addDeckTrack, confirmedDeckKey, deckLoopFromB, deckLoopFromDrag, deckRestoredEvent, isDeckLoop, readDeckFile, readDeckTracks, removeDeckTrack, saveDeckKey, waveformPath, writeDeckTrack } from "@/real-song-deck";
 import type { DeckBridge, DeckKeyChoice, DeckSettings, DeckTrack, HydratedDeckTrack } from "@/real-song-deck";
 import "./real-song-deck.css";
@@ -23,8 +26,9 @@ function clock(time: number) {
 }
 
 type FretPick = { pc: number };
-export function RealSongDeck({ message, minor, fretPick, previewKey, bridge }: {
+export function RealSongDeck({ message, minor, tone = "steel", fretPick, previewKey, bridge }: {
   bridge?: DeckBridge;
+  tone?: GuitarTone;
   message: Message; minor: boolean; fretPick?: FretPick; previewKey: (key?: DeckKeyChoice) => void;
 }) {
   const [tracks, setTracks] = useState<DeckTrack[]>([]);
@@ -201,7 +205,7 @@ export function RealSongDeck({ message, minor, fretPick, previewKey, bridge }: {
       {error && <p className="real-song-error" role="alert">{error}</p>}
       {playingTrack ? <DeckPlayer key={playingTrack.id} track={playingTrack} write={(patch) => update(playingTrack.id, patch)}
         persistKey={(key) => persistKey(playingTrack.id, key)} remove={() => void remove(playingTrack)}
-        message={message} minor={minor} fretPick={fretPick} previewKey={previewKey} bridge={bridge} />
+        message={message} minor={minor} tone={tone} fretPick={fretPick} previewKey={previewKey} bridge={bridge} />
         : active ? <div className="real-song-box real-song-row real-song-split">
           <span>{error ? "原曲暂不可用" : "读取原曲中…"}</span>
           {error && <Button type="button" size="sm" variant="outline" onClick={() => void remove(active)}>移除</Button>}
@@ -212,8 +216,9 @@ export function RealSongDeck({ message, minor, fretPick, previewKey, bridge }: {
   </section>;
 }
 
-function DeckPlayer({ track, write, persistKey, remove, message, minor, fretPick, previewKey, bridge }: {
+function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "steel", fretPick, previewKey, bridge }: {
   bridge?: DeckBridge;
+  tone?: GuitarTone;
   track: HydratedDeckTrack; write: (patch: DeckSettings) => Promise<boolean>; persistKey: (key: DeckKeyChoice) => Promise<boolean>; remove: () => void;
   message: Message; minor: boolean; fretPick?: FretPick; previewKey: (key?: DeckKeyChoice) => void;
 }) {
@@ -241,6 +246,24 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, fretPick
   const pickedMinor = selectedKey?.minor ?? track.minor ?? minor;
   const usableKey = savingKey ? undefined : confirmedDeckKey(track, draft);
   const keyName = (choice: DeckKeyChoice) => pitchNames[choice.root] + (choice.minor ? " 小调" : " 大调");
+  const auditionTonic = (keyRoot: number, isMinor: boolean) => {
+    void (async () => {
+      try {
+        const audio = new AudioContext();
+        await audio.resume();
+        const third = isMinor ? 3 : 4;
+        const base = 48 + ((keyRoot % 12) + 12) % 12;
+        const midis = [base, base + third, base + 7, base + 12];
+        const samples = await loadGuitarSamples(audio, midis, tone);
+        const output = webAudioOutput(audio);
+        const now = audio.currentTime + 0.02;
+        midis.forEach((midi, idx) => {
+          playGuitarSample(audio, output, samples.get(midi), midi, now + idx * 0.028, 0.42, 0.95);
+        });
+        window.setTimeout(() => { void audio.close().catch(() => {}); }, 1250);
+      } catch { /* ignore */ }
+    })();
+  };
 
   useEffect(() => {
     previewKey(selectedKey);
@@ -511,12 +534,81 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, fretPick
           <span className="real-song-muted">算法参考 · {track.analysis.analyzedSeconds} 秒</span>
           {track.analysis.candidates.map((candidate) => {
             const isChosen = selectedKey?.root === candidate.root && selectedKey.minor === candidate.minor;
-            return <Button key={candidate.label} type="button" size="sm" variant={isChosen ? "secondary" : "outline"}
-              aria-pressed={isChosen} disabled={savingKey}
-              onClick={() => setDraft({ root: candidate.root, minor: candidate.minor })}>{candidate.label} · {candidate.confidence}%</Button>;
+            return (
+              <ButtonGroup key={candidate.label}>
+                <Button type="button" size="sm" variant={isChosen ? "secondary" : "outline"}
+                  aria-pressed={isChosen} disabled={savingKey}
+                  onClick={() => setDraft({ root: candidate.root, minor: candidate.minor })}>
+                  {candidate.label} · {candidate.confidence}%
+                </Button>
+                <Button type="button" size="icon-sm" variant={isChosen ? "secondary" : "outline"}
+                  disabled={savingKey} title={`试听 ${candidate.label} 主和弦`} aria-label={`试听 ${candidate.label} 主和弦`}
+                  onClick={() => {
+                    setDraft({ root: candidate.root, minor: candidate.minor });
+                    auditionTonic(candidate.root, candidate.minor);
+                  }}>
+                  <Volume2 className="size-3.5" />
+                </Button>
+              </ButtonGroup>
+            );
           })}
         </div>
-        {track.analysis.ambiguousRelative && <span className="real-song-muted">关系大小调接近。切换候选后可在上方听主和弦，对照循环段再确认。</span>}
+        {track.analysis.chroma?.length === 12 && (() => {
+          const activeChoice = selectedKey ?? track.analysis.candidates[0];
+          const scaleIntervals = activeChoice?.minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+          const inScale = new Set(activeChoice ? scaleIntervals.map((iv) => (activeChoice.root + iv) % 12) : []);
+          return (
+            <div className="mt-1 rounded-xl border border-border/80 bg-secondary/50 px-3 py-2.5" aria-label="12 音 Chroma 能量分布">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>12 音 Chroma 频谱能量（点击音柱试听主和弦）</span>
+                <span className="inline-flex items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-orange-500" />主音</span>
+                  <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-primary" />调内音</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-12 items-end gap-1.5">
+                {track.analysis.chroma.map((energy, pc) => {
+                  const pct = Math.max(8, Math.round(energy * 100));
+                  const isTonic = activeChoice?.root === pc;
+                  const isDiatonic = inScale.has(pc);
+                  return (
+                    <button
+                      key={pc}
+                      type="button"
+                      disabled={savingKey}
+                      title={`${pitchNames[pc]} · 能量 ${Math.round(energy * 100)}%（点击试听并设为预览主音）`}
+                      onClick={() => {
+                        const nextMinor = activeChoice?.minor ?? pickedMinor;
+                        setDraft({ root: pc, minor: nextMinor });
+                        auditionTonic(pc, nextMinor);
+                      }}
+                      className="group flex cursor-pointer flex-col items-center gap-1 rounded-md px-0.5 py-0.5 transition hover:bg-card"
+                    >
+                      <div className="flex h-12 w-full items-end justify-center">
+                        <div
+                          className={`w-full max-w-[18px] rounded-t transition-all ${
+                            isTonic
+                              ? "bg-orange-500"
+                              : isDiatonic
+                                ? "bg-primary/85 group-hover:bg-primary"
+                                : "bg-border group-hover:bg-muted-foreground/50"
+                          }`}
+                          style={{ height: `${pct}%` }}
+                        />
+                      </div>
+                      <span className={`font-mono text-[10.5px] leading-none ${
+                        isTonic ? "font-bold text-orange-600 dark:text-orange-400" : isDiatonic ? "font-semibold text-foreground" : "text-muted-foreground"
+                      }`}>
+                        {pitchNames[pc]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+        {track.analysis.ambiguousRelative && <span className="real-song-muted">关系大小调接近。切换候选后可直接点喇叭听主和弦，对照循环段再确认。</span>}
       </> : track.legacyReference && <small className="real-song-muted">旧版算法参考：{track.legacyReference}（未确认）</small>}
     </div>
     {bridge && <div className="real-song-box real-song-row real-song-split" data-bridge>

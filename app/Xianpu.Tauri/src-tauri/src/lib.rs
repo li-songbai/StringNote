@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use stringnote_library::{
-    BackupSummary, DeckBackingSettings, Entry, HistoryAction, HistoryState, LegacyImport, Library, NotebookCard, ScoreState, Summary,
+    BackupSummary, DeckBackingSettings, Entry, HistoryAction, HistoryState, LegacyImport, Library, LibraryCustomChord, NotebookCard, ScoreState, Summary,
 };
 use stringnote_score::{
     ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails,
@@ -1146,6 +1146,9 @@ pub fn run() {
             load_theory_notebook,
             save_theory_notebook,
             merge_theory_notebook,
+            list_library_custom_chords,
+            save_library_custom_chord,
+            remove_library_custom_chord,
             library_location::library_location,
             library_location::schedule_library_directory,
             library_location::open_library_directory,
@@ -1170,6 +1173,42 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("could not start StringNote");
+}
+
+#[tauri::command(async)]
+fn list_library_custom_chords(
+    library: State<'_, Mutex<Library>>,
+) -> Result<Vec<LibraryCustomChord>, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .custom_chords()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn save_library_custom_chord(
+    library: State<'_, Mutex<Library>>,
+    entry: LibraryCustomChord,
+) -> Result<Vec<LibraryCustomChord>, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .upsert_custom_chord(entry)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn remove_library_custom_chord(
+    library: State<'_, Mutex<Library>>,
+    key: String,
+    name: String,
+) -> Result<Vec<LibraryCustomChord>, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .remove_custom_chord(&key, &name)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]

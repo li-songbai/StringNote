@@ -1,6 +1,7 @@
-use crate::{Library, Result, hex_digest, insert_song};
+use crate::{Library, LibraryCustomChord, Result, custom_chords, hex_digest, insert_song};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Write;
 use stringnote_score::{Score, decode_json};
 use tempfile::NamedTempFile;
@@ -216,6 +217,95 @@ pub fn read_legacy_theory_notes(snapshot: &[u8]) -> Result<Vec<serde_json::Value
     Ok(result)
 }
 
+fn parse_wpf_frets(values: &[i64]) -> Option<[Option<u8>; 6]> {
+    if values.len() != 6 { return None; }
+    let mut frets = [None; 6];
+    let mut any = false;
+    for (idx, &v) in values.iter().enumerate() {
+        if (0..=24).contains(&v) {
+            frets[idx] = Some(v as u8);
+            any = true;
+        }
+    }
+    any.then_some(frets)
+}
+
+fn parse_wpf_fingers(values: &[i64]) -> Option<[u8; 6]> {
+    if values.len() != 6 { return None; }
+    let mut fingers = [0u8; 6];
+    let mut any = false;
+    for (idx, &v) in values.iter().enumerate() {
+        if v > 0 {
+            fingers[idx] = v.min(4) as u8;
+            any = true;
+        }
+    }
+    any.then_some(fingers)
+}
+
+type LegacyChordShape = (Option<[Option<u8>; 6]>, Option<[u8; 6]>);
+
+fn extract_legacy_json_custom_chords(document: &serde_json::Value) -> Vec<LibraryCustomChord> {
+    let mut shapes: HashMap<String, LegacyChordShape> = HashMap::new();
+    if let Some(arr) = document.get("CustomChordShapes").or_else(|| document.get("customChordShapes")).and_then(serde_json::Value::as_array) {
+        for item in arr {
+            let Some(name) = item.get("Name").or_else(|| item.get("name")).and_then(serde_json::Value::as_str) else { continue };
+            let frets = item.get("Frets").or_else(|| item.get("frets")).and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect::<Vec<_>>())
+                .and_then(|v| parse_wpf_frets(&v));
+            let fingers = item.get("Fingers").or_else(|| item.get("fingers")).and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect::<Vec<_>>())
+                .and_then(|v| parse_wpf_fingers(&v));
+            shapes.insert(name.trim().to_ascii_lowercase(), (frets, fingers));
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(by_key) = document.get("CustomChordsByKey").or_else(|| document.get("customChordsByKey")).and_then(serde_json::Value::as_object) {
+        for (key, list) in by_key {
+            let Some(chords) = list.as_array() else { continue };
+            for chord in chords.iter().filter_map(serde_json::Value::as_str) {
+                let (frets, fingers) = shapes.get(&chord.trim().to_ascii_lowercase()).copied().unwrap_or((None, None));
+                out.push(LibraryCustomChord { key: key.clone(), name: chord.to_owned(), frets, fingers });
+            }
+        }
+    }
+    out
+}
+
+fn extract_legacy_db_custom_chords(legacy: &Connection) -> Result<Vec<LibraryCustomChord>> {
+    let table_exists = |name: &str| -> Result<bool> {
+        Ok(legacy.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type = 'table')",
+            [name], |row| row.get(0),
+        )?)
+    };
+    let mut shapes: HashMap<String, LegacyChordShape> = HashMap::new();
+    if table_exists("custom_chord_shapes")? {
+        let mut stmt = legacy.prepare("SELECT name, frets_json, fingers_json FROM custom_chord_shapes")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(0)?;
+            let frets_str: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+            let fingers_str: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+            let frets = serde_json::from_str::<Vec<i64>>(&frets_str).ok().and_then(|v| parse_wpf_frets(&v));
+            let fingers = serde_json::from_str::<Vec<i64>>(&fingers_str).ok().and_then(|v| parse_wpf_fingers(&v));
+            shapes.insert(name.trim().to_ascii_lowercase(), (frets, fingers));
+        }
+    }
+    let mut out = Vec::new();
+    if table_exists("custom_chords_by_key")? {
+        let mut stmt = legacy.prepare("SELECT key_name, chord_name FROM custom_chords_by_key ORDER BY key_name ASC, sort_order ASC")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let (frets, fingers) = shapes.get(&name.trim().to_ascii_lowercase()).copied().unwrap_or((None, None));
+            out.push(LibraryCustomChord { key, name, frets, fingers });
+        }
+    }
+    Ok(out)
+}
+
 impl Library {
     pub fn import_legacy_json(&mut self, bytes: &[u8]) -> Result<LegacyImport> {
         let document: serde_json::Value = decode_json(bytes)?;
@@ -253,6 +343,14 @@ impl Library {
             } else {
                 result.skipped += 1;
             }
+        }
+        let incoming_chords = extract_legacy_json_custom_chords(&document);
+        if !incoming_chords.is_empty() {
+            let merged = custom_chords::merge_custom_chords(
+                custom_chords::read_custom_chords(&tx)?,
+                incoming_chords,
+            );
+            custom_chords::write_custom_chords(&tx, &merged)?;
         }
         tx.commit()?;
         Ok(result)
@@ -308,6 +406,14 @@ impl Library {
             } else {
                 result.skipped += 1;
             }
+        }
+        let incoming_chords = extract_legacy_db_custom_chords(&legacy)?;
+        if !incoming_chords.is_empty() {
+            let merged = custom_chords::merge_custom_chords(
+                custom_chords::read_custom_chords(&tx)?,
+                incoming_chords,
+            );
+            custom_chords::write_custom_chords(&tx, &merged)?;
         }
         tx.commit()?;
         Ok(result)

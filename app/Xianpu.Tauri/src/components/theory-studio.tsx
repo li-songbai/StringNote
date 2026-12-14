@@ -885,7 +885,7 @@ export function TheoryStudio({
           selectPanel("groove");
           message(`已将 4 小节盲扒进行（${steps.map((s) => s.chord).join(" → ")}）导入「进行与律动」。`);
         }} />}
-      {panel === "deck" && <RealSongDeck message={message} minor={scales[scale].minor} fretPick={deckFretPick} previewKey={setDeckKey} bridge={deckBridge} />}
+      {panel === "deck" && <RealSongDeck message={message} minor={scales[scale].minor} tone={tone} fretPick={deckFretPick} previewKey={setDeckKey} bridge={deckBridge} />}
       {panel === "anatomy" && <ChordAnatomy root={root} degrees={scales[scale].intervals} tuning={tuning}
         reverse={layer === "identify"} onReverse={(reverse) => { setCustomAnatomyShape(null); setLayer(reverse ? "identify" : "chord"); }}
         chord={chord} onChord={(name) => { setCustomAnatomyShape(null); setChord(name); setLayer("chord"); }} picked={picked} onClear={() => setPicked(Array(6).fill(null))}

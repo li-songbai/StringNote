@@ -150,10 +150,16 @@ impl Library {
 
         // Keep independently managed collections, just as on full backup restore.
         check.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
+        check.execute_batch(crate::custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         check.execute_batch(drill_progress::DRILL_SCHEMA)?;
         check.execute_batch(real_song::DECK_SCHEMA)?;
         let cards = notebook::merge_notebooks(notebook::read_notebook(&self.conn)?, notebook::read_notebook(&check)?);
         notebook::write_notebook(&check, &cards)?;
+        let custom = crate::custom_chords::merge_custom_chords(
+            crate::custom_chords::read_custom_chords(&self.conn)?,
+            crate::custom_chords::read_custom_chords(&check)?,
+        );
+        crate::custom_chords::write_custom_chords(&check, &custom)?;
         let drills = drill_progress::merge_drill_progress(drill_progress::read_drill_progress(&self.conn)?, drill_progress::read_drill_progress(&check)?)?;
         drill_progress::write_drill_progress(&check, &drills)?;
         self.merge_local_real_songs(&mut check, &hashes)?;

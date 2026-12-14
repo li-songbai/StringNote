@@ -2,7 +2,32 @@ import type { ScorePaint } from "./score-paint";
 
 export type Voicing = { id: string; frets: (number | null)[]; fingers: number[]; family?: string };
 export type Voicings = Record<string, Voicing[]>;
-export type CustomPaletteChord = { key: string; name: string; frets: (number | null)[] | null };
+export type CustomPaletteChord = {
+  key: string;
+  name: string;
+  frets: (number | null)[] | null;
+  fingers?: number[] | null;
+};
+
+export function combineCustomChords(
+  libraryChords: CustomPaletteChord[],
+  scoreChords?: CustomPaletteChord[],
+): CustomPaletteChord[] {
+  const merged = new Map<string, CustomPaletteChord>();
+  for (const entry of libraryChords) {
+    merged.set(`${entry.key.toLowerCase()}::${entry.name.toLowerCase()}`, entry);
+  }
+  for (const entry of scoreChords ?? []) {
+    const id = `${entry.key.toLowerCase()}::${entry.name.toLowerCase()}`;
+    const existing = merged.get(id);
+    merged.set(id, {
+      ...entry,
+      frets: entry.frets ?? existing?.frets ?? null,
+      fingers: entry.fingers ?? existing?.fingers ?? null,
+    });
+  }
+  return [...merged.values()];
+}
 
 export function paletteKeyName(key: string) {
   const cleaned = key.trim().replaceAll("♯", "#").replaceAll("♭", "b").replace(/(?:大调|小调|调)$/, "");
@@ -14,7 +39,11 @@ export function mergeCustomVoicings(base: Voicings, names: string[], palette: Cu
   for (const name of names) {
     const matches = palette.filter((entry) => entry.frets && entry.name.toLowerCase() === name.toLowerCase());
     if (!matches.length) continue;
-    const shapes = matches.map((entry) => ({ id: `custom:${entry.key}:${entry.name}`, frets: entry.frets!, fingers: [] }));
+    const shapes = matches.map((entry) => ({
+      id: `custom:${entry.key}:${entry.name}`,
+      frets: entry.frets!,
+      fingers: entry.fingers?.length === 6 ? entry.fingers : [],
+    }));
     const active = matches.findIndex((entry) => entry.key === key);
     const bundled = Object.hasOwn(base, name) ? base[name] : [];
     result[name] = active < 0

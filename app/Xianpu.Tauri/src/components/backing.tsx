@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, Link2Off, Pause, Play, Repeat2, Volume2, X } from "lucide-react";
+import { ChevronDown, Link2Off, Pause, Play, Repeat2, Volume2, VolumeX, X } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -704,11 +704,53 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     });
   }
 
+  const prevChannelVol = useRef({ backing: 100, guide: 85, click: 80 });
+  const backingVolumeEntry = <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={busy || exportDisabled} aria-label={volume === 0 ? "取消伴奏静音" : "静音伴奏"}
+      onClick={() => {
+        if (volume > 0) {
+          prevChannelVol.current.backing = volume;
+          adjustVolume(0);
+        } else {
+          adjustVolume(prevChannelVol.current.backing || 100);
+        }
+      }}>
+      {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
+    <span className="shrink-0">伴奏</span>
+    <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.backing = next;
+          adjustVolume(next);
+        }
+      }} />
+    <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output>
+  </div>;
+
   const guideVolumeEntry = guideEnabled && <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={settingsDisabled || !following} aria-label={follow.guideVolume === 0 ? "取消合成吉他静音" : "静音合成吉他"}
+      onClick={() => {
+        if (follow.guideVolume > 0) {
+          prevChannelVol.current.guide = follow.guideVolume;
+          updateFollow({ guideVolume: 0 });
+        } else {
+          updateFollow({ guideVolume: prevChannelVol.current.guide || 85 });
+        }
+      }}>
+      {follow.guideVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
     <span className="shrink-0">合成吉他</span>
     <Slider id="backing-guide-volume" className="w-24 flex-1" aria-label="合成吉他音量" min={0} max={100} value={[follow.guideVolume]}
       disabled={settingsDisabled || !following} title={settingsDisabled ? "停止播放后可调节" : "0% 时只跟光标"}
-      onValueChange={([next]) => { if (typeof next === "number") updateFollow({ guideVolume: next }); }} />
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.guide = next;
+          updateFollow({ guideVolume: next });
+        }
+      }} />
     <output className="w-10 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{following ? follow.guideVolume + "%" : "未联动"}</output>
   </div>;
 
@@ -718,21 +760,34 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     {follow.click ? `节拍器 · ${status === "playing" ? effectiveBpm + " BPM" : "跟拍"}` : "节拍器"}
   </Button>;
   const meterVolumeEntry = <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={busy || exportDisabled} aria-label={follow.clickVolume === 0 ? "取消节拍器静音" : "静音节拍器"}
+      onClick={() => {
+        if (follow.clickVolume > 0) {
+          prevChannelVol.current.click = follow.clickVolume;
+          setClick(follow.click, 0);
+        } else {
+          setClick(follow.click, prevChannelVol.current.click || 80);
+        }
+      }}>
+      {follow.clickVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
     <span className="shrink-0">节拍器</span>
     <Slider id="backing-meter-volume" className="w-24 flex-1" aria-label="节拍器音量" min={0} max={100} value={[follow.clickVolume]} disabled={busy || exportDisabled}
-      onValueChange={([next]) => { if (typeof next === "number") setClick(follow.click, next); }} />
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.click = next;
+          setClick(follow.click, next);
+        }
+      }} />
     <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{follow.clickVolume}%</output>
   </div>;
 
   const volumeEntry = <div ref={volumeRef} className="relative flex items-center">
     <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
       onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
-    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-52 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
-      <div className="flex items-center gap-2 text-xs">
-      <span className="shrink-0">伴奏</span>
-      <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
-        onValueChange={([next]) => { if (typeof next === "number") adjustVolume(next); }} />
-      <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output></div>
+    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-56 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
+      {backingVolumeEntry}
       {guideVolumeEntry}
       {meterVolumeEntry}
     </div>}
@@ -752,12 +807,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       </>, meterPortal)}
       {volumePortal ? createPortal(
         <>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="shrink-0">伴奏</span>
-          <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
-            onValueChange={([next]) => { if (typeof next === "number") adjustVolume(next); }} />
-          <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output>
-        </div>
+        {backingVolumeEntry}
         {guideVolumeEntry}
         {meterVolumeEntry}
         </>, volumePortal) : volumePortal === undefined ? volumeEntry : null}

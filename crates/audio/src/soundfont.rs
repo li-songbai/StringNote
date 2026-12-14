@@ -10,8 +10,10 @@ use std::{
 };
 use stringnote_score::{TabPitchEffect, TabPlaybackLink, TabPlaybackStep, TabStrike};
 
-const SAMPLE_RATE: u32 = 32_000;
+const SAMPLE_RATE: u32 = 48_000;
 const BEND_RANGE: i32 = 12;
+/// 15 isolated MIDI melody channels (skipping GM percussion channel 9).
+const MELODY_CHANNELS: [i32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
 type Bank = OnceLock<Result<Arc<SoundFont>, String>>;
 pub const MAX_CUSTOM_SOUNDFONT_BYTES: usize = 64 * 1024 * 1024;
 static OVERRIDES: RwLock<[Option<CustomSoundFont>; 4]> = RwLock::new([None, None, None, None]);
@@ -45,6 +47,7 @@ pub fn set_custom_soundfont(tone: GuitarTone, font: Option<CustomSoundFont>) -> 
 
 #[derive(Clone, Copy)]
 struct StringVoice {
+    channel: i32,
     key: i32,
     pitch: i32,
     link: TabPlaybackLink,
@@ -87,10 +90,27 @@ fn bend(synth: &mut Synthesizer, channel: i32, semitones: f64) {
     synth.process_midi_message(channel, 0xE0, value & 127, value >> 7);
 }
 
-fn release(synth: &mut Synthesizer, channel: usize, voice: &mut Option<StringVoice>) {
+fn release(synth: &mut Synthesizer, voice: &mut Option<StringVoice>, fast_damp: bool) {
     if let Some(voice) = voice.take() {
-        synth.note_off(channel as i32, voice.key);
+        if fast_damp {
+            // CC11 expression drop for crisp palm-mute / rest / dead-string damping.
+            synth.process_midi_message(voice.channel, 0xB0, 11, 0);
+        }
+        synth.note_off(voice.channel, voice.key);
     }
+}
+
+fn allocate_channel(cursor: &mut usize, voices: &[Option<StringVoice>; 6]) -> i32 {
+    for _ in 0..MELODY_CHANNELS.len() {
+        let candidate = MELODY_CHANNELS[*cursor % MELODY_CHANNELS.len()];
+        *cursor = (*cursor + 1) % MELODY_CHANNELS.len();
+        if !voices.iter().any(|voice| voice.is_some_and(|v| v.channel == candidate)) {
+            return candidate;
+        }
+    }
+    let fallback = MELODY_CHANNELS[*cursor % MELODY_CHANNELS.len()];
+    *cursor = (*cursor + 1) % MELODY_CHANNELS.len();
+    fallback
 }
 
 #[derive(Clone, Copy, Default)]
@@ -168,9 +188,11 @@ pub(super) fn render_tab_preview(
     let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
     let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
     let mut voices: [Option<StringVoice>; 6] = [None; 6];
-    for channel in 0..voices.len() as i32 {
+    let mut channel_cursor = 0usize;
+    for channel in MELODY_CHANNELS {
         synth.process_midi_message(channel, 0xB0, 0, preset.get_bank_number());
         synth.process_midi_message(channel, 0xC0, preset.get_patch_number(), 0);
+        synth.process_midi_message(channel, 0xB0, 11, 127);
         for (controller, value) in [(101, 0), (100, 0), (6, BEND_RANGE), (38, 0)] {
             synth.process_midi_message(channel, 0xB0, controller, value);
         }
@@ -197,16 +219,17 @@ pub(super) fn render_tab_preview(
         }
         has_notes |= !step.notes.is_empty() || step.strike != TabStrike::None;
         for (string, voice) in voices.iter_mut().enumerate() {
-            if step.is_rest
+            let hard_stop = step.is_rest
                 || step.strike == TabStrike::Mute
-                || step.dead_strings & (1 << string) != 0
+                || step.dead_strings & (1 << string) != 0;
+            if hard_stop
                 || voice.is_some_and(|voice| !voice.let_ring && voice.link == TabPlaybackLink::None)
             {
-                release(&mut synth, string, voice);
+                release(&mut synth, voice, hard_stop);
             }
         }
         let mut render = |synth: &mut Synthesizer,
-                          motions: &mut [Option<PitchMotion>; 6],
+                          motions: &mut [Option<(i32, PitchMotion)>; 6],
                           mut frame: usize,
                           end: usize| {
             let block = if motions.iter().any(Option::is_some) {
@@ -215,13 +238,11 @@ pub(super) fn render_tab_preview(
                 left.len()
             };
             while frame < end {
-                for (string, motion) in motions.iter_mut().enumerate() {
-                    if let Some(motion) = motion {
-                        let pitch = motion.at(frame);
-                        if pitch != motion.last {
-                            bend(synth, string as i32, pitch);
-                            motion.last = pitch;
-                        }
+                for motion in motions.iter_mut().flatten() {
+                    let pitch = motion.1.at(frame);
+                    if pitch != motion.1.last {
+                        bend(synth, motion.0, pitch);
+                        motion.1.last = pitch;
                     }
                 }
                 let chunk = (end - frame).min(block);
@@ -252,7 +273,9 @@ pub(super) fn render_tab_preview(
         let mut muted_strings = [false; 6];
         for (index, note) in step.notes.into_iter().enumerate() {
             let string = usize::from(note.string);
-            let voice = voices.get_mut(string).ok_or("六线谱试听弦号无效。")?;
+            if string >= voices.len() {
+                return Err("六线谱试听弦号无效。".into());
+            }
             muted_strings[string] = damped;
             if index > 0 && interval > 0 {
                 render(&mut synth, &mut motions, rendered, rendered + interval);
@@ -265,10 +288,12 @@ pub(super) fn render_tab_preview(
             };
             let pitch = i32::from(note.pitch);
             let mut key = pitch;
+            let channel;
             let initial_bend;
             let mut transition = 0;
-            match *voice {
+            match voices[string] {
                 Some(active) if active.link == TabPlaybackLink::Tie && active.pitch == pitch => {
+                    channel = active.channel;
                     key = active.key;
                     initial_bend = active.bend;
                 }
@@ -280,6 +305,7 @@ pub(super) fn render_tab_preview(
                             | TabPlaybackLink::PullOff
                     ) && (pitch - active.key).abs() <= BEND_RANGE =>
                 {
+                    channel = active.channel;
                     key = active.key;
                     initial_bend = active.bend;
                     let ms = if active.link == TabPlaybackLink::Slide {
@@ -290,7 +316,8 @@ pub(super) fn render_tab_preview(
                     transition = (sample_rate * ms / 1000).min((gate - rendered) / 2).max(1);
                 }
                 _ => {
-                    release(&mut synth, string, voice);
+                    release(&mut synth, &mut voices[string], false);
+                    channel = allocate_channel(&mut channel_cursor, &voices);
                     if let Some((grace, link)) = note.grace {
                         initial_bend = f64::from((i32::from(grace) - pitch).clamp(-BEND_RANGE, BEND_RANGE));
                         let milliseconds = match link {
@@ -302,12 +329,13 @@ pub(super) fn render_tab_preview(
                     } else {
                         initial_bend = note.pitch_effect.as_ref().map_or(0.0, |effect| pitch_at(effect, 0.0, 0.0));
                     }
-                    bend(&mut synth, string as i32, initial_bend);
-                    synth.note_on(string as i32, pitch, velocity.max(1));
+                    synth.process_midi_message(channel, 0xB0, 11, 127);
+                    bend(&mut synth, channel, initial_bend);
+                    synth.note_on(channel, pitch, velocity.max(1));
                 }
             }
             if transition > 0 || note.pitch_effect.is_some() {
-                motions[string] = Some(PitchMotion {
+                motions[string] = Some((channel, PitchMotion {
                     effect: note.pitch_effect,
                     start: rendered,
                     duration: gate - rendered,
@@ -315,9 +343,10 @@ pub(super) fn render_tab_preview(
                     origin: initial_bend,
                     transition,
                     last: initial_bend,
-                });
+                }));
             }
-            *voice = Some(StringVoice {
+            voices[string] = Some(StringVoice {
+                channel,
                 key,
                 pitch,
                 link: note.link_to_next,
@@ -328,9 +357,9 @@ pub(super) fn render_tab_preview(
         render(&mut synth, &mut motions, rendered, gate);
         for (string, voice) in voices.iter_mut().enumerate() {
             if muted_strings[string] {
-                release(&mut synth, string, voice);
+                release(&mut synth, voice, true);
                 motions[string] = None;
-            } else if let Some(motion) = &motions[string]
+            } else if let Some((_, motion)) = &motions[string]
                 && let Some(voice) = voice
             {
                 voice.bend = motion.last;
@@ -553,8 +582,9 @@ mod tests {
                 .iter()
                 .any(|sample| sample.abs() > 0.01)
         );
+        let strike_tail = (SAMPLE_RATE as usize * 60 / 1000) * 2;
         assert!(
-            struck.samples[4096..]
+            struck.samples[strike_tail..]
                 .iter()
                 .all(|sample| sample.abs() < 1e-6)
         );

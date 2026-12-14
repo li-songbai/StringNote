@@ -1,4 +1,5 @@
 import { webAudioOutput } from "@/web-audio-output";
+import { loadGuitarSamples } from "@/guitar-sample-bank";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Check, Mic, RotateCcw, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -191,23 +192,44 @@ export function Tuner({ onClose }: { onClose: () => void }) {
       reference.current = context;
       await context.resume();
       if (reference.current !== context) return;
-      skipUntil.current = performance.now() + 850;
+      const samples = await loadGuitarSamples(context, [midi], "steel");
+      if (reference.current !== context) return;
+      skipUntil.current = performance.now() + 1250;
       resetReading();
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const now = context.currentTime;
-      oscillator.type = "triangle";
-      oscillator.frequency.value = midiFrequency(midi, calibration);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.16, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-      oscillator.connect(gain).connect(webAudioOutput(context));
-      oscillator.onended = () => {
-        if (reference.current === context) reference.current = null;
-        if (context?.state !== "closed") void context?.close().catch(() => {});
-      };
-      oscillator.start();
-      oscillator.stop(now + 0.65);
+      const now = context.currentTime + 0.01;
+      const buf = samples.get(midi);
+      if (buf) {
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        source.buffer = buf;
+        source.playbackRate.value = calibration / 440;
+        const duration = Math.min(1.12, buf.duration / Math.max(0.5, source.playbackRate.value));
+        gain.gain.setValueAtTime(0.85, now);
+        gain.gain.setValueAtTime(0.85, Math.max(now + 0.05, now + duration - 0.06));
+        gain.gain.linearRampToValueAtTime(0.0005, now + duration);
+        source.connect(gain).connect(webAudioOutput(context));
+        source.onended = () => {
+          if (reference.current === context) reference.current = null;
+          if (context?.state !== "closed") void context?.close().catch(() => {});
+        };
+        source.start(now);
+        source.stop(now + duration + 0.02);
+      } else {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = "triangle";
+        oscillator.frequency.value = midiFrequency(midi, calibration);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+        oscillator.connect(gain).connect(webAudioOutput(context));
+        oscillator.onended = () => {
+          if (reference.current === context) reference.current = null;
+          if (context?.state !== "closed") void context?.close().catch(() => {});
+        };
+        oscillator.start(now);
+        oscillator.stop(now + 0.65);
+      }
     } catch (reason) {
       if (context && reference.current !== context) return;
       reference.current = null;

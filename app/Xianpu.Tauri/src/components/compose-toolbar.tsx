@@ -31,8 +31,10 @@ export interface ComposeToolbarProps {
   paletteLabel: string;
   customKey: string;
   palette: string[];
+  customChords: CustomPaletteChord[];
   composeVoicings: Voicings;
   setEditingPaletteChord: Dispatch<SetStateAction<CustomPaletteChord | undefined>>;
+  onRemoveCustomChord: (key: string, name: string) => Promise<boolean>;
   setAddingChord: Dispatch<SetStateAction<boolean>>;
   columnMode: 0 | 1 | 2;
   chordDisplay: "name" | "diagram" | "first-diagram" | "degree";
@@ -79,8 +81,10 @@ export function ComposeToolbar({
   paletteLabel,
   customKey,
   palette,
+  customChords,
   composeVoicings,
   setEditingPaletteChord,
+  onRemoveCustomChord,
   setAddingChord,
   columnMode,
   chordDisplay,
@@ -180,7 +184,7 @@ export function ComposeToolbar({
         </div>
         <div className="compose-palette-chords">
           {palette.map((chord) => {
-            const custom = current.score.CustomChordPalette?.find((entry) => entry.key === customKey &&
+            const custom = customChords.find((entry) => entry.key.toLowerCase() === customKey.toLowerCase() &&
               entry.name.toLowerCase() === chord.toLowerCase());
             return (
               <ContextMenu.Root key={chord}>
@@ -188,7 +192,7 @@ export function ComposeToolbar({
                   <Button type="button" size="sm" variant={pickedChord === chord ? "default" : "outline"}
                     className={`rounded-lg px-2.5 text-[13px] font-semibold ${pickedChord === chord ? "" : "bg-secondary/75 hover:bg-accent"}`}
                     draggable={!busy} disabled={busy} aria-pressed={pickedChord === chord}
-                    title={`拖到歌词插入 ${chord}，或选中后点字填入`}
+                    title={`拖到歌词插入 ${chord}，或选中后点字填入（右键可自定义按法）`}
                     onDragStart={(event) => dragChord(event, { name: chord })}
                     onClick={() => {
                       setLyricTool(false);
@@ -198,11 +202,13 @@ export function ComposeToolbar({
                 <ContextMenu.Portal>
                   <ContextMenu.Content className="library-menu" collisionPadding={8}>
                     <ContextMenu.Item className="library-menu-item" onSelect={() => setEditingPaletteChord(custom ?? {
-                      name: chord, key: customKey, frets: selectedVoicing(composeVoicings[chord])?.frets ?? null,
+                      name: chord, key: customKey,
+                      frets: selectedVoicing(composeVoicings[chord])?.frets ?? null,
+                      fingers: selectedVoicing(composeVoicings[chord])?.fingers ?? null,
                     })}>自定义「{chord}」左手按法…</ContextMenu.Item>
                     {custom && (
                       <ContextMenu.Item className="library-menu-item" onSelect={async () => {
-                        if (await mutate("remove_score_palette_chord", { key: customKey, name: chord }, `已从 ${customKey} 调移除自定义和弦。`)) {
+                        if (await onRemoveCustomChord(customKey, chord)) {
                           setPickedChord((prev) => prev === chord ? "" : prev);
                         }
                       }}>从 {customKey} 调移除「{chord}」</ContextMenu.Item>
