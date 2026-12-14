@@ -689,7 +689,7 @@ export function App() {
         message={message}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden">
         {!(mode === "practice" && practiceFullscreen) && <WorkspaceNav openSettings={() => toggleDrawer("settings")} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} />}
         {sidebarOpen && !(mode === "practice" && practiceFullscreen) && (
           <LibrarySidebar
@@ -724,7 +724,7 @@ export function App() {
           />
         )}
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="studio-workspace-content flex min-h-0 min-w-0 flex-1 flex-col">
           <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "p-4"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
