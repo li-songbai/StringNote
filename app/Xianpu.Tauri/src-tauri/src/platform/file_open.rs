@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::{collections::VecDeque, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::VecDeque, path::PathBuf, sync::Mutex};
 use tauri::State;
 
 #[derive(Clone, Serialize)]
@@ -17,7 +17,8 @@ struct Pending {
 #[derive(Default)]
 pub struct OpenInbox(Mutex<(u64, VecDeque<Pending>)>);
 
-pub(super) fn acceptable(path: &Path) -> bool {
+#[cfg(target_os = "windows")]
+pub(super) fn acceptable(path: &std::path::Path) -> bool {
     path.is_absolute() && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
         let name = name.to_ascii_lowercase();
         [".xianpu", ".xianpupack", ".xianpu.json", ".xianpu.zip"].iter().any(|suffix| name.ends_with(suffix))

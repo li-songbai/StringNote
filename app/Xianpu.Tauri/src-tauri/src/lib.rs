@@ -44,17 +44,52 @@ fn activate(entry: Entry, backing: &BackingState) -> Result<ImportedScore, Strin
     })
 }
 
-fn upload<'a>(request: &'a Request<'_>, limit: usize) -> Result<&'a [u8], String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("请选择要导入的文件。".into());
+fn upload<'a>(request: &'a Request<'_>, limit: usize) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+    upload_body(request.body(), limit)
+}
+
+fn upload_body(body: &InvokeBody, limit: usize) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::borrow::Cow;
+    let limit_error = || format!("请选择 {} MiB 以内的非空文件。", limit / (1024 * 1024));
+    let bytes: Cow<'_, [u8]> = match body {
+        InvokeBody::Raw(bytes) => Cow::Borrowed(bytes),
+        // Android Wry uses postMessage, so typed arrays arrive as JSON, not Raw.
+        #[cfg(any(target_os = "android", test))]
+        InvokeBody::Json(value) => {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            if let Some(encoded) = value.get("binaryBase64").and_then(serde_json::Value::as_str) {
+                if encoded.is_empty() || encoded.len() > limit.div_ceil(3) * 4 { return Err(limit_error()); }
+                Cow::Owned(STANDARD.decode(encoded).map_err(|_| "导入数据传输有误，请重新选择或复制。".to_string())?)
+            } else if let Some(list) = value.as_array() {
+                if list.is_empty() || list.len() > limit { return Err(limit_error()); }
+                let bytes = list.iter().map(|value| value.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect::<Option<Vec<_>>>().ok_or("导入数据格式无效。")?;
+                Cow::Owned(bytes)
+            } else { return Err("没有收到要导入的数据，请重新选择或粘贴。".into()); }
+        }
+        #[cfg(not(any(target_os = "android", test)))]
+        InvokeBody::Json(_) => return Err("没有收到要导入的数据，请重新选择或粘贴。".into()),
     };
-    if bytes.is_empty() || bytes.len() > limit {
-        return Err(format!(
-            "请选择 {} MiB 以内的非空文件。",
-            limit / (1024 * 1024)
-        ));
-    }
+    if bytes.is_empty() || bytes.len() > limit { return Err(limit_error()); }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+    #[test]
+    fn accepts_android_ipc_and_preserves_exact_bytes() {
+        let expected = [88, 80, 130, 0, 255];
+        for body in [InvokeBody::Raw(expected.to_vec()), InvokeBody::Json(serde_json::json!(expected)),
+            InvokeBody::Json(serde_json::json!({"binaryBase64":"WFCCAP8="}))] {
+            assert_eq!(upload_body(&body, 5).unwrap().as_ref(), expected);
+            assert!(upload_body(&body, 4).is_err());
+        }
+        for value in [serde_json::json!([256]), serde_json::json!([-1]), serde_json::json!([1.5]),
+            serde_json::json!([]), serde_json::json!({"binaryBase64":"%%%%"}), serde_json::json!({})] {
+            assert!(upload_body(&InvokeBody::Json(value), 1024).is_err());
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -157,7 +192,7 @@ fn import_score(
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
-    store_import(decode_imported_score(bytes)?, &library, &state)
+    store_import(decode_imported_score(&bytes)?, &library, &state)
 }
 
 fn decode_imported_score(bytes: &[u8]) -> Result<PracticePack, String> {
@@ -626,6 +661,8 @@ fn start_tab_preview(
     state: State<'_, BackingState>,
     request: StartTabPreviewRequest,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let started_at = state.tab_preview_epoch();
     let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
     let json = library
         .lock()
@@ -655,7 +692,7 @@ fn start_tab_preview(
         follow_columns: from_editor,
         editor_session: request.editor_session,
         click,
-    })
+    }, #[cfg(target_os = "android")] started_at)
 }
 
 #[tauri::command(async)]
@@ -853,13 +890,13 @@ fn open_library_score(
 #[tauri::command(async)]
 fn read_legacy_drill_log(request: Request<'_>) -> Result<stringnote_library::LegacyDrillLog, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    stringnote_library::read_legacy_drill_log(bytes).map_err(|error| error.to_string())
+    stringnote_library::read_legacy_drill_log(&bytes).map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
 fn read_legacy_theory_notes(request: Request<'_>) -> Result<Vec<serde_json::Value>, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    stringnote_library::read_legacy_theory_notes(bytes).map_err(|error| error.to_string())
+    stringnote_library::read_legacy_theory_notes(&bytes).map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -896,9 +933,9 @@ fn import_legacy_library(
     let bytes = upload(&request, 128 * 1024 * 1024)?;
     let mut library = library.lock().map_err(|error| error.to_string())?;
     if bytes.starts_with(b"SQLite format 3\0") {
-        library.import_legacy_snapshot(bytes)
+        library.import_legacy_snapshot(&bytes)
     } else {
-        library.import_legacy_json(bytes)
+        library.import_legacy_json(&bytes)
     }
     .map_err(|error| error.to_string())
 }
@@ -1023,7 +1060,7 @@ fn restore_library_backup(
     let summary = library
         .lock()
         .map_err(|error| error.to_string())?
-        .restore_backup(bytes)
+        .restore_backup(&bytes)
         .map_err(|error| error.to_string())?;
     let _ = state.replace(None, None);
     Ok(summary)
@@ -1031,7 +1068,12 @@ fn restore_library_backup(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "windows")]
+    let builder = platform::desktop_plugins(builder);
+    #[cfg(target_os = "android")]
+    let builder = platform::android_plugins(builder);
+    builder
         .manage(BackingState::default())
         .manage(platform::file_open::OpenInbox::default())
         .setup(|app| {
@@ -1043,6 +1085,10 @@ pub fn run() {
                 app.handle().exit(0);
                 return Ok(());
             }
+            #[cfg(target_os = "android")]
+            let (library, location) = library_location::LibraryLocation::start_android(app.path().app_data_dir()?)
+                .map_err(std::io::Error::other)?;
+            #[cfg(not(target_os = "android"))]
             let (library, location) = library_location::LibraryLocation::start(
                 app.path().app_data_dir()?, override_path,
             ).map_err(std::io::Error::other)?;
@@ -1058,9 +1104,16 @@ pub fn run() {
         .on_window_event(platform::on_window_event)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            platform::platform_capabilities,
+            platform::android_pause_for_background,
+            platform::android_attach_bridge,
+            platform::android_incoming,
+            platform::android_import_incoming,
+            platform::android_share_pack,
+            platform::android_microphone,
+            platform::android_read_clipboard,
+            platform::android_audio_focus,
             import_score,
             platform::file_open::pending_platform_open,
             platform::file_open::dismiss_platform_open,
@@ -1079,6 +1132,7 @@ pub fn run() {
             soundfont_slots::set_studio_tone,
             soundfont_slots::soundfont_sources,
             soundfont_slots::import_soundfont,
+            soundfont_slots::import_soundfont_upload,
             soundfont_slots::reset_soundfont,
             backing::audition_score_progression,
             backing::set_score_audition_volume,
@@ -1244,11 +1298,11 @@ fn migrate_legacy_wpf_directory(
 #[tauri::command(async)]
 fn decode_share_v1(request: Request<'_>) -> Result<Score, String> {
     let bytes = upload(&request, 256 * 1024)?;
-    stringnote_score::decode_legacy_share_v1(bytes).map_err(|error| error.to_string())
+    stringnote_score::decode_legacy_share_v1(&bytes).map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
 fn decode_share_v2(request: Request<'_>) -> Result<Score, String> {
     let bytes = upload(&request, 256 * 1024)?;
-    stringnote_score::decode_legacy_share_v2(bytes).map_err(|error| error.to_string())
+    stringnote_score::decode_legacy_share_v2(&bytes).map_err(|error| error.to_string())
 }

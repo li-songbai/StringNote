@@ -1,7 +1,10 @@
+import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
+import { usePlatform } from "@/platform";
+import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -28,7 +31,7 @@ import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
 import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
-import { loadGuitarSamples, playGuitarSample, playWoodblockClick } from "@/guitar-sample-bank";
+import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
 import type { GuitarTone, Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
@@ -77,6 +80,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   root: number; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds; onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
+  const { androidPractice } = usePlatform();
+  const [touchRange, setTouchRange] = useState<"off" | "start" | number>("off");
   const [id, setId] = useState(drillPresets[0].id);
   const [planOpen, setPlanOpen] = useState(() => window.innerHeight > 800);
   const [planIndex, setPlanIndex] = useState(0);
@@ -122,6 +127,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const tabSheet = useRef<HTMLDivElement>(null);
   const [tabWidth, setTabWidth] = useState(0);
   const [running, setRunning] = useState(false);
+  const [preparingAudio, setPreparingAudio] = useState(false);
   const [current, setCurrent] = useState(-1);
   const [countBeat, setCountBeat] = useState(0);
   const records = useDrillProgress((state) => state.sessions);
@@ -141,6 +147,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     () => generateDrill(preset, root, tuning, position, positionBounds, drillOptions),
     [preset, root, tuning, position, positionBounds, drillOptions],
   );
+  useEffect(() => {
+    if (!demo) return;
+    // Skip transient selections when the user changes exercise, shape, or tone rapidly.
+    const preload = window.setTimeout(() => {
+      void warmGuitarSamples(drill.flatMap((step) => step.notes.map((note) => note.midi)), tone);
+    }, 75);
+    return () => window.clearTimeout(preload);
+  }, [demo, drill, tone]);
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
   const bestBpms = useMemo(() => {
     const map: Record<string, number> = {};
@@ -151,7 +165,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   }, [records, legacy]);
   const validBpm = Number.isInteger(bpm) && bpm >= 30 && bpm <= 240;
 
-  useEffect(() => { setBarRange(null); barAnchor.current = undefined; setVisitedCofKeys([root]); }, [preset, root, tuning, position, positionBounds, drillOptions]);
+  useEffect(() => { setBarRange(null); setTouchRange("off"); barAnchor.current = undefined; setVisitedCofKeys([root]); }, [preset, root, tuning, position, positionBounds, drillOptions]);
 
   useEffect(() => {
     void initializeDrillProgress().catch((error) => report.current("无法读取练功历史：" + String(error), true));
@@ -163,7 +177,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     if (!active) return;
     window.clearInterval(active.interval);
     const seconds = drillElapsedSeconds(active.audible, active.musicStart, active.musicEnd);
-    void active.audio.close().catch(() => {});
+    void active.audio.close().catch(() => {}).finally(() => releaseAndroidAudio("drill"));
     const [event] = appendDrillSession([], active.presetId, active.title, active.bpm, seconds);
     if (event) void recordDrillEvent(event).catch((error) => report.current("练功记录尚未保存，可重试：" + String(error), true));
   }
@@ -174,7 +188,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     legacyLock.current = true;
     setLegacyImporting(true);
     try {
-      const raw = await invoke<unknown>("read_legacy_drill_log", new Uint8Array(await file.arrayBuffer()));
+      const raw = await invokeBinary<unknown>("read_legacy_drill_log", new Uint8Array(await file.arrayBuffer()));
       const incoming = checkedLegacyDrillLog(raw);
       if (!incoming.speeds.length && !incoming.days.length && !incoming.bests.length) {
         message("这份备份里没有练功历史。");
@@ -197,13 +211,21 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   function stop() {
     finishPlayer();
+    setPreparingAudio(false);
     setRunning(false);
     setCurrent(-1);
     setCountBeat(0);
     onStep(null);
   }
 
+  const stopForAndroidBackground = useEffectEvent(() => {
+    stop();
+    setWorkout(null);
+  });
+  useEffect(() => subscribeAndroidBeforePause(() => stopForAndroidBackground()), []);
+
   useEffect(() => {
+    setPreparingAudio(false);
     setRunning(false);
     setWorkout(null);
     setCurrent(-1);
@@ -264,8 +286,10 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       active = { audio, channels, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
       player.current = active;
       setRunning(true);
+      setPreparingAudio(demo);
       await audio.resume();
-      if (player.current !== active) return;
+      await acquireAndroidAudio("drill");
+      if (player.current !== active) { releaseAndroidAudio("drill"); return; }
       const sampleMap = demo
         ? await loadGuitarSamples(audio, sequence.flatMap((item) => item.notes.map((n) => n.midi)), tone)
         : new Map<number, AudioBuffer>();
@@ -280,6 +304,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         // Cut any final ringing note before the rest, even if the UI timer wakes late.
         for (const channel of Object.values(channels)) channel.gain.setValueAtTime(0, musicEnd);
       }
+      setPreparingAudio(false);
       let nextAt = firstNote;
       let lastVisible = -2;
       let lastAudible = 0;
@@ -390,6 +415,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     setId(entry.id);
     setRecipe({});
     setBarRange(null);
+    setTouchRange("off");
     setBpm(entry.bpm);
     setTimeLeft(station[1]);
     setWorkout({ index, phase: "preparing" });
@@ -482,6 +508,15 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   function pickBar(bar: number, extend: boolean) {
     if (workout) return;
+    if (androidPractice && touchRange !== "off") {
+      if (touchRange === "start") setTouchRange(bar);
+      else {
+        barAnchor.current = touchRange;
+        setRange([Math.min(touchRange, bar), Math.max(touchRange, bar)]);
+        setTouchRange("off");
+      }
+      return;
+    }
     const anchor = barAnchor.current;
     if (extend && anchor !== undefined) {
       setRange([Math.min(anchor, bar), Math.max(anchor, bar)]);
@@ -494,6 +529,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   function togglePractice() {
     if (workout) return;
+    setTouchRange("off");
     if (player.current) stop();
     else if (validBpm && drill.length) void start();
   }
@@ -815,15 +851,21 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         <section className="daily-gym-tablature" aria-label="实时六线谱">
           <div className="daily-gym-score-heading">
             <div className="daily-gym-score-title"><ListMusic aria-hidden="true" /><strong>实时六线谱</strong><small>4/4</small></div>
-            <span className="daily-gym-score-range">{barRange ? `循环第 ${barRange[0] + 1}–${barRange[1] + 1} 小节` : "点小节循环 · Shift 扩选"}
-              {barRange && <Button type="button" size="xs" variant="ghost" disabled={!!workout} onClick={() => setRange(null)}>清除选段</Button>}
-            </span>
+            <div className="daily-gym-score-range flex-wrap">
+              <span role={androidPractice ? "status" : undefined}>{touchRange === "start" ? "点起始小节" : typeof touchRange === "number"
+                ? `已选第 ${touchRange + 1} 小节，再点结束小节` : barRange ? `循环第 ${barRange[0] + 1}–${barRange[1] + 1} 小节`
+                  : androidPractice ? "点小节循环" : "点小节循环 · Shift 扩选"}</span>
+              {androidPractice && <Button type="button" size="sm" variant="outline" aria-pressed={touchRange !== "off"}
+                disabled={!!workout || !drill.length} onClick={() => setTouchRange(touchRange === "off" ? "start" : "off")}>
+                {touchRange === "off" ? "选 A–B 小节" : "取消 A–B 选择"}</Button>}
+              {barRange && touchRange === "off" && <Button type="button" size="xs" variant="ghost" disabled={!!workout} onClick={() => setRange(null)}>清除选段</Button>}
+            </div>
           </div>
           <div className="daily-gym-play-status" data-playing={running || undefined}>
           {running ? (
             <output className="text-sm font-semibold text-primary">
               {!step
-                ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : "准备跟练…")
+                ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : preparingAudio ? "准备音色…" : "准备跟练…")
                 : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " 调 · "}${step.notes.map((note) => noteName(note.midi)).join(" / ")}`}
             </output>
           ) : (
@@ -840,7 +882,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
               {liveRows.map((row, rowIndex) => <div key={rowIndex} className="daily-gym-score-row" style={{ height: row.height }}>
                 <DrillTabCanvas row={row} width={tabWidth} />
                 {row.boxes.map((box) => {
-                  const picked = !!barRange && box.bar >= barRange[0] && box.bar <= barRange[1];
+                  const picked = touchRange === "start" ? false : typeof touchRange === "number" ? box.bar === touchRange
+                    : !!barRange && box.bar >= barRange[0] && box.bar <= barRange[1];
                   const playing = box.bar === playingBar && playingColumn >= box.first && playingColumn < box.end;
                   const playX = tabColumnOffset(box, playingColumn);
                   const playWidth = tabColumnOffset(box, playingColumn + 1) - playX;
@@ -848,7 +891,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                     <button type="button" className="daily-gym-select-measure" disabled={!!workout}
                       data-selectable={!workout || undefined} aria-pressed={picked}
                       style={{ left: box.left, width: box.width, top: Math.max(0, box.top - 19), height: box.height + 38 }}
-                      title={"第 " + (box.bar + 1) + " 小节 · 点击选段，Shift 扩选"}
+                      title={`第 ${box.bar + 1} 小节${androidPractice ? "" : " · 点击选段，Shift 扩选"}`}
                       onClick={(event) => {
                         pickBar(box.bar, event.shiftKey);
                         // After pointer selection, Space should run the selected passage.

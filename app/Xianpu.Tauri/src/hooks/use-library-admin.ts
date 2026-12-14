@@ -1,7 +1,10 @@
+import { invokeBinary } from "@/platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
-import { confirm, open as selectPath, save } from "@tauri-apps/plugin-dialog";
+import { confirm, open as selectPath } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as save } from "@/platform/file-dialog";
+import { isAndroidUi } from "@/platform/android";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, DragEvent, MutableRefObject, SetStateAction } from "react";
 import { planWrittenLyricsCompaction } from "@/ai-lyrics";
 import type { LibraryAction } from "@/components/library-row-menu";
@@ -14,6 +17,7 @@ import { guitarTones, useSession, type GuitarTone, type Message, type OpenScore,
 import { encodeStealthMessage } from "@/share-code";
 import {
   librarySongDrag,
+  namedUpload,
   takeFile,
   upload,
   type LibraryCategoryCount,
@@ -201,7 +205,31 @@ export function useLibraryAdmin({
     });
   }
 
+  const soundFontPicker = useRef<HTMLInputElement>(null);
+  const pendingSoundFont = useRef<GuitarTone | null>(null);
+
+  function acceptSoundFontUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = takeFile(event);
+    const tone = pendingSoundFont.current;
+    pendingSoundFont.current = null;
+    if (!tone || !file || busy) return;
+    void perform(async () => {
+      if (!/\.sf2$/i.test(file.name)) throw new Error("请选择 .sf2 音色文件，原音色未改动。");
+      const bytes = await upload(file, 64);
+      await invokeBinary("import_soundfont_upload", namedUpload(file.name, bytes), { headers: { "x-stringnote-tone": tone } });
+      clearGuitarSampleCache();
+      setToneSources(await invoke<ToneSource[]>("soundfont_sources"));
+      message("已保存手机导入的自定义音色。");
+    });
+  }
+
   function changeSoundFont(tone: GuitarTone, reset = false) {
+    if (!reset && isAndroidUi()) {
+      if (busy) return;
+      pendingSoundFont.current = tone;
+      soundFontPicker.current?.click();
+      return;
+    }
     void perform(async () => {
       const index = guitarTones.findIndex((entry) => entry.value === tone);
       if (index < 0) return;
@@ -326,7 +354,7 @@ export function useLibraryAdmin({
       )) return;
       const bytes = await upload(file, 512);
       const result = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
-        () => invoke<{ songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number }>("restore_library_backup", bytes),
+        () => invokeBinary<{ songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number }>("restore_library_backup", bytes),
         true,
       ), true), true);
       useSession.getState().clear();
@@ -339,9 +367,10 @@ export function useLibraryAdmin({
   }
 
   function openLibraryScore(id: string) {
-    void perform(async () => {
+    return perform(async () => {
       open(await invoke<OpenScore>("open_library_score", { id }));
       message("已打开曲库曲谱。");
+      return true;
     });
   }
 
@@ -469,6 +498,8 @@ export function useLibraryAdmin({
     createBlankScore,
     scheduleLibraryDirectory,
     changeSoundFont,
+    soundFontPicker,
+    acceptSoundFontUpload,
     cleanupUnusedAudio,
     createManualSnapshot,
     restoreSelectedSnapshot,

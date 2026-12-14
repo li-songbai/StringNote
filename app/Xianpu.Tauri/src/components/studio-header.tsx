@@ -1,8 +1,9 @@
 import logo from "../../../../assets/icons/logo64.png";
+import { usePlatform } from "@/platform";
 import { invoke } from "@tauri-apps/api/core";
 import { DropdownMenu } from "radix-ui";
 import {
-  PanelLeftClose, PanelLeftOpen, BookOpen, ChevronLeft, ChevronRight, Compass, Download, Flame, FolderOpen, Guitar, Maximize2, Minimize2, Moon,
+  PanelLeftClose, PanelLeftOpen, BookOpen, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, Maximize2, Minimize2, Moon,
   Music, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
 } from "lucide-react";
 import { useState } from "react";
@@ -20,6 +21,8 @@ import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
 export interface StudioHeaderProps {
   mode: StudioMode;
   practiceFullscreen: boolean;
+  hiddenForSettings?: boolean;
+  compactAndroid: boolean;
   sidebarOpen: boolean;
   setSidebarOpen: Dispatch<SetStateAction<boolean>>;
   libraryCount: number;
@@ -68,6 +71,8 @@ export interface StudioHeaderProps {
 export function StudioHeader({
   mode,
   practiceFullscreen,
+  hiddenForSettings,
+  compactAndroid,
   sidebarOpen,
   setSidebarOpen,
   libraryCount,
@@ -107,19 +112,62 @@ export function StudioHeader({
   onStepSong,
   message,
 }: StudioHeaderProps) {
+  const { androidPractice } = usePlatform();
   const score = current?.score;
+  const exportItems = current && (
+      <>
+        {mode === "compose" && (
+          <>
+            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+              onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCode"); }}>复制隐形分享口令</DropdownMenu.Item>
+            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+              onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCard"); }}>生成二维码名片卡</DropdownMenu.Item>
+            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+              onSelect={() => {
+                setMenu("none");
+                void perform(async () => {
+                  await navigator.clipboard.writeText(await encodeShareToken(current.score));
+                  message("已复制纯文本备用口令。");
+                });
+              }}>复制纯文本备用口令</DropdownMenu.Item>
+          </>
+        )}
+        <DropdownMenu.Item id="save-png" className="library-menu-item studio-file-menu-item"
+          disabled={!layout?.fitsPng || diagramsPending} onSelect={() => onExportFile("png")}>导出高清 PNG</DropdownMenu.Item>
+        <DropdownMenu.Item id="save-pdf" className="library-menu-item studio-file-menu-item"
+          disabled={!layout || diagramsPending} onSelect={() => onExportFile("pdf")}>导出 A4 PDF</DropdownMenu.Item>
+        {mode === "compose" && (
+          <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+            disabled={!printLayout || diagramsPending || busy} onSelect={() => {
+              if (!printLayout) return;
+              setMenu("none");
+              void perform(async () => printScore(printLayout));
+            }}>打印 A4 谱面（矢量）…</DropdownMenu.Item>
+        )}
+        <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"
+          onSelect={() => onExportFile("mid")}>导出标准 MIDI</DropdownMenu.Item>
+        <DropdownMenu.Item id="save-score" className="library-menu-item studio-file-menu-item"
+          onSelect={() => onExportFile("xianpu.json")}>导出 .xianpu.json</DropdownMenu.Item>
+        {current.backing && (
+          <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+            onSelect={() => onExportFile("xianpu.zip")}>{androidPractice ? "分享练琴包 (.zip)" : "导出练琴包 (.zip)"}</DropdownMenu.Item>
+        )}
+        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+          onSelect={() => toggleDrawer("share")}>口令 / 二维码名片卡</DropdownMenu.Item>
+      </>
+    );
 
   return (
-    <header className="studio-header" hidden={mode === "practice" && practiceFullscreen}>
+    <header className="studio-header" data-android-compact={compactAndroid || undefined} hidden={hiddenForSettings || (mode === "practice" && practiceFullscreen)}>
       <div className="studio-header-start">
-        <div className="studio-brand"><img src={logo} alt="" width="32" height="32" />弦笺</div>
+        {!compactAndroid && <div className="studio-brand"><img src={logo} alt="" width="32" height="32" />弦笺</div>}
         <Button type="button" size="sm" variant="outline"
           className="h-8 rounded-lg border-border bg-secondary/80 px-3.5 text-[12.5px] font-semibold text-foreground hover:bg-accent"
           aria-controls="studio-library" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((v) => !v)}>
           <BookOpen className="size-3.5 text-primary" />曲库 ({libraryCount})
         </Button>
         {mode === "practice" && score?.Title && (
-          <div className="flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
+          <div className="studio-song-switcher flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
             {onStepSong && (
               <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !canStepSong?.prev} title="上一首（Alt+←）" aria-label="上一首"
@@ -160,12 +208,12 @@ export function StudioHeader({
                   </DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
                     onSelect={() => toggleDrawer("share")}>
-                    <Share2 className="size-3.5 text-primary" />口令 / 二维码名片卡
+                    <Share2 className="size-3.5 text-primary" />{androidPractice ? "粘贴分享口令 / 扫名片" : "口令 / 二维码名片卡"}
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+                  {!compactAndroid && <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
                     onSelect={() => { setMenu("none"); onTriggerLegacyDb(); }}>
                     <Upload className="size-3.5 text-muted-foreground" />导入旧版曲库（.db / .json）
-                  </DropdownMenu.Item>
+                  </DropdownMenu.Item>}
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
                     disabled={busy} onSelect={() => { setMenu("none"); onCreateBlank(); }}>
                     <Plus className="size-3.5 text-primary" />新建空白曲谱
@@ -173,14 +221,14 @@ export function StudioHeader({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            <div className="inline-flex items-center rounded-lg border border-border/80 bg-secondary/50 p-0.5">
+            {!compactAndroid && <div className="inline-flex items-center rounded-lg border border-border/80 bg-secondary/50 p-0.5">
               <Button id="undo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canUndo}
                 onClick={() => onHistory("undo")} title="撤销 (Ctrl/⌘+Z)"><Undo2 className="size-3.5" /></Button>
               <Button id="redo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canRedo}
                 onClick={() => onHistory("redo")} title="重做 (Ctrl/⌘+Y)"><Redo2 className="size-3.5" /></Button>
-            </div>
+            </div>}
           </>
         )}
       </div>
@@ -226,6 +274,39 @@ export function StudioHeader({
               else setTransposeOpen(true);
             }} />
         )}
+        {compactAndroid ? (
+          <DropdownMenu.Root modal={false}>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" size="icon" variant="outline" aria-label="更多操作">
+                <Ellipsis className="size-5" />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="library-menu studio-file-menu android-action-menu" align="end" sideOffset={6} collisionPadding={8}>
+                {mode === "compose" && <>
+                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current} onSelect={onSaveCurrent}>保存曲谱</DropdownMenu.Item>
+                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canUndo} onSelect={() => onHistory("undo")}>撤销</DropdownMenu.Item>
+                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canRedo} onSelect={() => onHistory("redo")}>重做</DropdownMenu.Item>
+                </>}
+                {mode === "practice" && current && <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy} onSelect={() => toggleDrawer("harmony")}>选调 / 和声</DropdownMenu.Item>}
+                {(mode === "compose" || mode === "practice") && <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger className="library-menu-item studio-file-menu-item" disabled={busy || !current}>
+                    <Download className="size-4" />导出与分享<ChevronRight className="ml-auto size-4" />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.SubContent className="library-menu studio-file-menu android-action-menu" sideOffset={4} collisionPadding={8}>
+                      {exportItems}
+                    </DropdownMenu.SubContent>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Sub>}
+                <DropdownMenu.Separator className="library-menu-separator" />
+                <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={() => toggleDrawer("tuner")}><Guitar className="size-4" />调音器</DropdownMenu.Item>
+                <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={onOpenCommandPalette}><Search className="size-4" />快捷命令</DropdownMenu.Item>
+                <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={toggleTheme}>{isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}{isDark ? "切换浅色主题" : "切换深色主题"}</DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        ) : <>
         {current && mode === "compose" && (
           <Button type="button" size="sm" variant="ghost" className="h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
             disabled={busy} onClick={onSaveCurrent} title="保存到曲库（Ctrl+S）">保存</Button>
@@ -247,48 +328,7 @@ export function StudioHeader({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content className="library-menu studio-file-menu" align="end" sideOffset={5} collisionPadding={8}>
-                {current && (
-                  <>
-                    {mode === "compose" && (
-                      <>
-                        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                          onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCode"); }}>复制隐形分享口令</DropdownMenu.Item>
-                        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                          onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCard"); }}>生成二维码名片卡</DropdownMenu.Item>
-                        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                          onSelect={() => {
-                            setMenu("none");
-                            void perform(async () => {
-                              await navigator.clipboard.writeText(await encodeShareToken(current.score));
-                              message("已复制纯文本备用口令。");
-                            });
-                          }}>复制纯文本备用口令</DropdownMenu.Item>
-                      </>
-                    )}
-                    <DropdownMenu.Item id="save-png" className="library-menu-item studio-file-menu-item"
-                      disabled={!layout?.fitsPng || diagramsPending} onSelect={() => onExportFile("png")}>导出高清 PNG</DropdownMenu.Item>
-                    <DropdownMenu.Item id="save-pdf" className="library-menu-item studio-file-menu-item"
-                      disabled={!layout || diagramsPending} onSelect={() => onExportFile("pdf")}>导出 A4 PDF</DropdownMenu.Item>
-                    {mode === "compose" && (
-                      <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                        disabled={!printLayout || diagramsPending || busy} onSelect={() => {
-                          if (!printLayout) return;
-                          setMenu("none");
-                          void perform(async () => printScore(printLayout));
-                        }}>打印 A4 谱面（矢量）…</DropdownMenu.Item>
-                    )}
-                    <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"
-                      onSelect={() => onExportFile("mid")}>导出标准 MIDI</DropdownMenu.Item>
-                    <DropdownMenu.Item id="save-score" className="library-menu-item studio-file-menu-item"
-                      onSelect={() => onExportFile("xianpu.json")}>导出 .xianpu.json</DropdownMenu.Item>
-                    {current.backing && (
-                      <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                        onSelect={() => onExportFile("xianpu.zip")}>导出练琴包 (.zip)</DropdownMenu.Item>
-                    )}
-                    <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                      onSelect={() => toggleDrawer("share")}>口令 / 二维码名片卡</DropdownMenu.Item>
-                  </>
-                )}
+                {exportItems}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -315,6 +355,7 @@ export function StudioHeader({
           onClick={() => setSidebarOpen((v) => !v)} aria-pressed={!sidebarOpen} title={sidebarOpen ? "隐藏曲库，专注看谱" : "恢复曲库栏"}>
           {sidebarOpen ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
         </Button>
+        </>}
       </div>
     </header>
   );
@@ -327,35 +368,40 @@ const workspaces = {
   theory: { label: "扒谱与指板", short: "指板", icon: Compass },
 } satisfies Record<StudioMode, { label: string; short: string; icon: typeof Music }>;
 
-export function WorkspaceNav({ mode, switchMode, openSettings, update }: {
+export function WorkspaceNav({ mode, switchMode, openSettings, update, bottom = false, compactRail = false, settingsActive = false, inlineSettings = false }: {
   openSettings: () => void;
   update?: string;
+  bottom?: boolean;
+  compactRail?: boolean;
+  settingsActive?: boolean;
+  inlineSettings?: boolean;
   mode: StudioMode;
   switchMode: (next: StudioMode) => void;
 }) {
   const [compact, setCompact] = useState(() => localStorage.getItem("stringnote.compactNav") === "1");
+  const iconOnly = compact || compactRail;
   const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
   const action = compact ? "展开模式栏" : "收起模式栏";
   return (
-    <nav aria-label="工作区模式" className="studio-modes" data-compact={compact || undefined}>
-      <button className="mode-toggle" type="button" aria-label={action} aria-expanded={!compact} title={action}
+    <nav aria-label="工作区模式" className={bottom ? "android-bottom-nav" : "studio-modes"} data-compact={!bottom && iconOnly || undefined}>
+      {!bottom && !compactRail && <button className="mode-toggle" type="button" aria-label={action} aria-expanded={!compact} title={action}
         onClick={() => {
           localStorage.setItem("stringnote.compactNav", compact ? "0" : "1");
           setCompact(!compact);
-        }}><Toggle size={17} /></button>
+        }}><Toggle size={17} /></button>}
       {(Object.keys(workspaces) as StudioMode[]).map(id => {
         const { label, short, icon: Icon } = workspaces[id];
         return (
-          <button key={id} type="button" aria-pressed={mode === id} aria-label={label}
+          <button key={id} type="button" aria-pressed={!settingsActive && mode === id} aria-label={label}
             title={label} onClick={() => switchMode(id)}>
             <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
-            {!compact && <span>{short}</span>}
+            {(bottom || !iconOnly) && <span>{short}</span>}
           </button>
         );
       })}
-      <button id="open-settings" aria-label="设置" type="button" className="mt-auto" aria-haspopup="dialog"
+      <button id="open-settings" aria-label="设置" type="button" className={bottom ? undefined : "mt-auto"} aria-haspopup={inlineSettings ? undefined : "dialog"} aria-pressed={inlineSettings ? settingsActive : undefined}
         title={update ? "设置 · 发现新版本 v" + update : "设置与曲库备份"} onClick={openSettings}>
-        <Settings size={19} strokeWidth={1.75} />{!compact && <span>设置</span>}
+        <Settings size={19} strokeWidth={1.75} />{(bottom || !iconOnly) && <span>设置</span>}
         {update && <span className="absolute right-2 top-1 size-2 rounded-full bg-primary" aria-label="有可用更新" />}
       </button>
     </nav>

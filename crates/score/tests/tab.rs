@@ -160,6 +160,10 @@ fn tab_preview_follows_volta_pickup_tuning_and_rest() {
     assert_eq!(score.tab_loop_preview(0, [2, 2]).unwrap(), &steps[3..]);
     assert!(score.tab_loop_preview(0, [2, 1]).is_err());
     assert!(score.tab_loop_preview(0, [0, 3]).is_err());
+    let practice = score.tab_editor_preview(0, Some([0, 2])).unwrap();
+    assert_eq!(practice.iter().map(|step| step.bar).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(practice[0].quarter_beats, 0.5);
+    assert!(practice[2].notes.is_empty());
 }
 
 #[test]

@@ -68,8 +68,9 @@ function visitAt(visits: GuideVisit[], seconds: number) {
   return visits[low] && visits[low].start <= seconds ? low : -1;
 }
 
-export function ScorePlayhead({ layout, page, showPage, follow }: {
+export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapMode }: {
   layout: ScoreLayout; page?: number; showPage: (page: number) => void; follow: boolean;
+  tapMode: "off" | "pickA" | "pickB"; setTapMode: (mode: "off" | "pickA" | "pickB") => void;
 }) {
   const guide = usePlaybackClock((state) => state.guide);
   const seconds = usePlaybackClock((state) => state.seconds);
@@ -131,10 +132,16 @@ export function ScorePlayhead({ layout, page, showPage, follow }: {
   function choose(section: number, bar: number, extend: boolean) {
     if (!guide) return;
     const savedAnchor = anchor.current?.visits === guide.visits ? anchor.current.index : index;
-    const first = extend ? savedAnchor : -1;
+    const first = (extend || tapMode === "pickB") ? savedAnchor : -1;
     const nearest = nearestVisit(section, bar, first >= 0 ? first : Math.max(0, index));
     if (nearest < 0) return;
-    if (extend && first >= 0) selectRange(first, nearest);
+    if (tapMode === "pickA" || (tapMode === "pickB" && anchor.current?.visits !== guide.visits)) {
+      anchor.current = { visits: guide.visits, index: nearest };
+      setTapMode("pickB");
+    } else if (tapMode === "pickB" && first >= 0) {
+      selectRange(first, nearest);
+      setTapMode("off");
+    } else if (extend && first >= 0) selectRange(first, nearest);
     else {
       anchor.current = { visits: guide.visits, index: nearest };
       usePlaybackClock.setState({ guideAction: { kind: "seek", seconds: guide.visits[nearest].start } });
@@ -143,7 +150,7 @@ export function ScorePlayhead({ layout, page, showPage, follow }: {
 
   function startDrag(event: PointerEvent<HTMLButtonElement>, section: number, bar: number) {
     suppressClick.current = false;
-    if (!guide || event.button !== 0 || event.shiftKey || event.pointerType !== "mouse") return;
+    if (!guide || tapMode !== "off" || event.button !== 0 || event.shiftKey || event.pointerType !== "mouse") return;
     const first = nearestVisit(section, bar, Math.max(0, index));
     if (first < 0) return;
     gesture.current = { pointer: event.pointerId, visits: guide.visits, first, last: first, x: event.clientX, y: event.clientY, moved: false };
@@ -183,9 +190,11 @@ export function ScorePlayhead({ layout, page, showPage, follow }: {
       const id = `${box.section}:${box.bar}`;
       return <button key={`${id}:${box.first}`} ref={visible ? currentBar : null} type="button" className="score-bar-hit"
         data-section={box.section} data-bar={box.bar}
-        data-loop={loopBars.has(id) || undefined} data-range-preview={selectedBars.has(id) || undefined}
+        data-loop={loopBars.has(id) || undefined} data-range-preview={selectedBars.has(id) || (tapMode === "pickB" && anchor.current?.visits === guide.visits
+          && guide.visits[anchor.current.index]?.section === box.section && guide.visits[anchor.current.index]?.bar === box.bar) || undefined}
         aria-current={visible ? "step" : undefined}
-        aria-label={`定位到谱段 ${box.section + 1} 的第 ${box.bar + 1} 小节`} title="点击定位，拖选或 Shift + 点击设置循环"
+        aria-label={`${tapMode === "pickA" ? "将 A 设在" : tapMode === "pickB" ? "将 B 设在" : "定位到"}谱段 ${box.section + 1} 的第 ${box.bar + 1} 小节`}
+        title={tapMode === "off" ? "点击定位，拖选或 Shift + 点击设置循环" : undefined}
         onPointerDown={(event) => startDrag(event, box.section, box.bar)} onPointerMove={trackDrag}
         onPointerUp={(event) => endDrag(event, true)} onPointerCancel={(event) => endDrag(event, false)}
         onLostPointerCapture={(event) => endDrag(event, false)}

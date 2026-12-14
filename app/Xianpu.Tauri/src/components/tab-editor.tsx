@@ -1,6 +1,8 @@
+import { usePlatform } from "@/platform";
+import { releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { save } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -76,6 +78,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   initialSection?: number;
   initialTone?: GuitarTone;
 }) {
+  const { androidPractice } = usePlatform();
   const [section, setSection] = useState(initialSection);
   const [bar, setBar] = useState(0);
   const [copiedBar, setCopiedBar] = useState<{ source: TabBar; number: number }>();
@@ -154,6 +157,8 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   const displayedColumns = track && displayedMeasure ? tabColumns(track, displayedMeasure) : columns;
   const displayedNotes = new Map(displayedMeasure?.Notes.map((item) => [`${item.StringIndex}-${item.Column}`, item]));
   const highlightedColumn = playhead ? Math.min(playhead.column, displayedColumns - 1) : -1;
+  const staffLoopAnchor = useRef<number | null>(null);
+  useEffect(() => { staffLoopAnchor.current = null; }, [selectedSection, barCount]);
   const staffPreview = useRef<HTMLDivElement>(null);
   const staffCanvases = useRef(new Map<number, HTMLCanvasElement>());
   const [staffSize, setStaffSize] = useState({ width: 0, scale: 1 });
@@ -234,6 +239,21 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   const graceText = graceFret.trim();
   const validGrace = !graceText || (pitchedNote && /^\d{1,2}$/.test(graceText) && Number(graceText) <= 36);
   const graceChanged = graceText !== savedGraceFret || (!!graceText && graceLink !== currentArticulation.graceLink);
+  useEffect(() => {
+    const dispose = subscribeAndroidBeforePause(() => {
+      loopRequest.current = undefined;
+      setPlayhead(undefined);
+      setCountInBeat(undefined);
+      setPendingLoopRevision(undefined);
+      setPreviewing(false);
+    });
+    return () => { dispose(); releaseAndroidAudio("editor-tab"); };
+  }, []);
+
+  useEffect(() => {
+    if (!previewing) releaseAndroidAudio("editor-tab");
+  }, [previewing]);
+
   useEffect(() => {
     if (!previewing) return;
     let cancelled = false;
@@ -523,6 +543,14 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     if (!row) return false;
     const hit = hitTabStaff(row.boxes, staffWidth, row.height, event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
     if (!hit) return false;
+    if (event.type === "click" && event.shiftKey && !previewing && selectedBar >= 0) {
+      const anchor = staffLoopAnchor.current ?? selectedBar;
+      setLoop({ section: selectedSection, count: barCount,
+        bars: [Math.min(anchor, hit.bar), Math.max(anchor, hit.bar)] });
+      staffLoopAnchor.current = anchor;
+    } else {
+      staffLoopAnchor.current = hit.bar;
+    }
     resetGridInput();
     setBar(hit.bar);
     setColumn(hit.column);
@@ -531,13 +559,15 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   }
 
   function focusTabField(id: string) {
-    requestAnimationFrame(() => {
+    const focus = () => {
       const field = document.getElementById(id);
       if (!field) return;
       const details = field.closest("details");
       if (details) details.open = true;
       field.focus();
-    });
+    };
+    if (androidPractice) focus();
+    else requestAnimationFrame(focus);
   }
 
   function moveGridCell(key: string, backwards: boolean) {
@@ -704,10 +734,13 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
           onChange={(event) => setPreviewBpm(event.target.value)} />
         <Button type="button" size="sm" variant="outline" aria-label="加快 5 BPM" disabled={pending}
           onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) + 5)))}>＋</Button>
-        <label htmlFor="tab-preview-speed">倍速</label>
-        <StudioSelect id="tab-preview-speed" label="试听倍速" value={previewSpeed} disabled={pending}
-          options={previewSpeeds.map((speed) => [speed, speed + "%"])}
-          onChange={(value) => setPreviewSpeed(Number(value))} />
+        <div role="group" aria-label="练习速度" className="inline-flex flex-wrap items-center gap-1">
+          {previewSpeeds.map((speed) => <Button key={speed} type="button" size="sm"
+            variant={previewSpeed === speed ? "secondary" : "ghost"}
+            aria-pressed={previewSpeed === speed} disabled={pending}
+            onClick={() => setPreviewSpeed(speed)}>{speed === 100 ? "原速" : speed + "%"}</Button>)}
+        </div>
+        {canPreview && <output className="text-xs text-muted-foreground">{Math.round(effectiveBpm)} BPM</output>}
         <label htmlFor="tab-preview-tone">音色</label>
         <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
           options={guitarTones.map(({ value, label }) => [value, label])}
@@ -721,7 +754,8 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
           title="用当前小节设置 A，换一小节再点设置 B，再次点击清除"
           onClick={markLoop}>{!loopBars ? "设置循环 A" : loopBars[0] === loopBars[1] && selectedBar !== loopBars[0]
             ? "设置循环 B" : "清除 A–B 循环"}</Button>
-        {loopBars && <span role="status">第 {loopBars[0] + 1}{loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""} 小节循环</span>}
+        {loopBars ? <span role="status">第 {loopBars[0] + 1}{loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""} 小节循环</span>
+          : <span className="text-xs text-muted-foreground">{androidPractice ? "点小节后设 A；再点另一小节设 B" : "点小节，Shift + 点击扩选；F5 试听"}</span>}
         {previewing && <span>{playhead ? `试听第 ${playhead.bar + 1} 小节`
           : countInBeat ? `预备拍 ${countInBeat.beat}/${countInBeat.total}` : "正在开始试听"}</span>}
         {previewing && pendingLoopRevision !== undefined && activeLoopRevision < pendingLoopRevision &&
@@ -1114,6 +1148,12 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             <Button type="button" key={value} size="sm" variant="outline" disabled={busy}
               onClick={() => setNote(String(value))}>{value}</Button>)}
         </div>
+        {androidPractice && <div className="tab-actions" aria-label="触屏音符操作">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-fret")}>编辑品位</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-duration")}>节奏设置</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-chord-mark")}>和弦标记</Button>
+          <Button type="button" variant="outline" disabled={busy || !note} onClick={() => setNote("")}>删除音符</Button>
+        </div>}
         <div className="tab-actions">
           <Button type="button" variant="outline" disabled={busy} title="Insert，后续内容跨小节右移"
             onClick={() => shiftSlot(true)}>插入一格</Button>

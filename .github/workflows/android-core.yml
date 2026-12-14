@@ -1,4 +1,4 @@
-name: Android shared Rust verification
+name: Android ARM64 verification
 
 on:
   workflow_dispatch:
@@ -30,17 +30,28 @@ jobs:
             "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION"
           fi
           toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$toolchain/aarch64-linux-android24-clang"
+          test -x "$toolchain/aarch64-linux-android26-clang"
           {
             echo "ANDROID_HOME=$sdk"
             echo "ANDROID_NDK_HOME=$ndk"
             echo "ANDROID_NDK_ROOT=$ndk"
             echo "NDK_HOME=$ndk"
-            echo "CC_aarch64_linux_android=$toolchain/aarch64-linux-android24-clang"
-            echo "CXX_aarch64_linux_android=$toolchain/aarch64-linux-android24-clang++"
+            echo "CC_aarch64_linux_android=$toolchain/aarch64-linux-android26-clang"
+            echo "CXX_aarch64_linux_android=$toolchain/aarch64-linux-android26-clang++"
             echo "AR_aarch64_linux_android=$toolchain/llvm-ar"
-            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android24-clang"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android26-clang"
           } >> "$GITHUB_ENV"
           echo "$toolchain" >> "$GITHUB_PATH"
-      - name: Check portable score, library, and audio crates
-        run: cargo check --locked --target aarch64-linux-android -p stringnote-score -p stringnote-library -p stringnote-audio
+      - name: Build and link the Android native library
+        env:
+          TAURI_ANDROID_PROJECT_PATH: ${{ github.workspace }}/app/Xianpu.Tauri/src-tauri/gen/android
+          WRY_ANDROID_PACKAGE: app.stringnote.desktop
+          WRY_ANDROID_LIBRARY: stringnote_tauri
+          TAURI_ANDROID_PACKAGE_UNESCAPED: app.stringnote.desktop
+        run: cargo build --locked --target aarch64-linux-android -p stringnote-tauri --lib
+      - name: Verify 16 KiB ELF load alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          llvm-readelf -lW target/aarch64-linux-android/debug/libstringnote_tauri.so |
+            awk '$1 == "LOAD" { found++; if ($NF != "0x4000") bad++ } END { exit !(found && !bad) }'

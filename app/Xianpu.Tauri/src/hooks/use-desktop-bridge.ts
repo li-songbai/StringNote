@@ -1,3 +1,5 @@
+import { invokeBinary } from "@/platform/binary-ipc";
+import { usePlatform } from "@/platform";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -91,6 +93,7 @@ export function useDesktopBridge({
   onOpenShortcuts,
   message,
 }: UseDesktopBridgeOptions) {
+  const { windowsShell } = usePlatform();
   const [desktopTray, setDesktopTray] = useState<DesktopTrayState>();
   const [practiceFullscreen, setPracticeFullscreen] = useState(false);
   const fullscreenSwitching = useRef(false);
@@ -114,6 +117,7 @@ export function useDesktopBridge({
 
   // System tray events
   useEffect(() => {
+    if (!windowsShell) return;
     let cancelled = false;
     const unsubscribers: (() => void)[] = [];
     function track(listenResult: Promise<() => void>) {
@@ -153,9 +157,10 @@ export function useDesktopBridge({
       if (!cancelled) setDesktopTray(status);
     }).catch(() => undefined);
     return () => { cancelled = true; unsubscribers.forEach((unsubscribe) => unsubscribe()); };
-  }, [message, onTrayCheckUpdate, setAutoTabClick, setComposeTone, setDrawer, setMenu]);
+  }, [message, onTrayCheckUpdate, setAutoTabClick, setComposeTone, setDrawer, setMenu, windowsShell]);
 
   useEffect(() => {
+    if (!windowsShell) return;
     let dispose: (() => void) | undefined;
     let active = true;
     void listen<StudioMode>("stringnote-tray-workspace", ({ payload }) => {
@@ -164,11 +169,12 @@ export function useDesktopBridge({
       switchMode(payload);
     }).then((unlisten) => { if (active) dispose = unlisten; else unlisten(); }).catch(() => undefined);
     return () => { active = false; dispose?.(); };
-  }, [setDrawer, switchMode]);
+  }, [setDrawer, switchMode, windowsShell]);
 
   // Windows shell file-open queue
   const [externalOpenVersion, setExternalOpenVersion] = useState(0);
   useEffect(() => {
+    if (!windowsShell) return;
     let cancelled = false;
     let dispose: (() => void) | undefined;
     void listen("stringnote-platform-open", () => setExternalOpenVersion((version) => version + 1)).then((unlisten) => {
@@ -179,7 +185,7 @@ export function useDesktopBridge({
       }
     }).catch(() => undefined);
     return () => { cancelled = true; dispose?.(); };
-  }, []);
+  }, [windowsShell]);
 
   const processExternalOpen = useEffectEvent(async () => {
     if (busyRef.current) return;
@@ -199,9 +205,9 @@ export function useDesktopBridge({
   });
 
   useEffect(() => {
-    if (busy) return;
+    if (!windowsShell || busy) return;
     void processExternalOpen().catch((error) => message(String(error), true));
-  }, [busy, externalOpenVersion, message]);
+  }, [busy, externalOpenVersion, message, windowsShell]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -361,7 +367,7 @@ export function useDesktopBridge({
         ? await (await import("@/share-card")).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
         : await decodeShareInput(text);
       const bytes = new TextEncoder().encode(JSON.stringify(score));
-      open(await invoke<OpenScore>("import_score", bytes));
+      open(await invokeBinary<OpenScore>("import_score", bytes));
       refreshLibrary();
       message(`已从剪贴板导入《${score.Title || "未命名曲谱"}》。`);
     });

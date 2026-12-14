@@ -11,4 +11,5 @@ dist/
 /target/
 /app/Xianpu.Tauri/dist/
 /app/Xianpu.Tauri/node_modules/
-/app/Xianpu.Tauri/src-tauri/gen/
+/app/Xianpu.Tauri/src-tauri/gen/*
+!/app/Xianpu.Tauri/src-tauri/gen/android/

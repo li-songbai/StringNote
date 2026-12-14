@@ -1,3 +1,4 @@
+import { acquireAndroidAudio, releaseAndroidAudio } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
 import { metronomeBeatIndex } from "@/audio-output-clock";
 import { listen } from "@tauri-apps/api/event";
@@ -58,7 +59,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
     return () => {
       cancelled = true;
       dispose?.();
-      void invoke("release_score_metronome").catch(() => undefined);
+      void invoke("release_score_metronome").catch(() => undefined).finally(() => releaseAndroidAudio("metronome"));
     };
   }, []);
 
@@ -91,9 +92,11 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
     try {
       if (playing) {
         await invoke("stop_metronome");
+        releaseAndroidAudio("metronome");
         startedAt.current = 0;
         setActiveBeat(0);
       } else {
+        await acquireAndroidAudio("metronome");
         activeConfig.current = { bpm: tempo, beats };
         startedAt.current = performance.now();
         setActiveBeat(0);
@@ -101,6 +104,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
       }
       setPlaying(!playing);
     } catch (error) {
+      if (!playing) releaseAndroidAudio("metronome");
       message(String(error), true);
     } finally {
       setBusy(false);

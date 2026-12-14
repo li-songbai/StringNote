@@ -674,6 +674,16 @@ body {
 
 
 /* Practice controls live below the score viewport, not on top of it. */
+/* Android edge-to-edge content only; desktop layout is unchanged. */
+html[data-platform="android"] #root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+html[data-platform="android"] .practice-dock {
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+}
+
 .practice-dock {
   align-self: center; flex: none; width: min(980px, calc(100% - 28px));
   container: practice-dock / inline-size;
@@ -893,4 +903,9 @@ body {
   }
   .studio-workspace-shell:has(> .studio-library) > .studio-workspace-content { grid-area: 2 / 2; }
   .studio-workspace-shell > .studio-resizer { display: none; }
+}
+@container practice-dock (max-width: 720px) {
+  .practice-dock #backing { position: relative; }
+  .practice-dock .practice-backing-loop { position: static; }
+  .practice-dock .practice-segment-panel { inset-inline: 8px; width: min(320px, calc(100% - 16px)); max-width: none; margin-inline: auto; }
 }

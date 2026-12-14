@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usePlatform } from "@/platform";
+import { usePlaybackClock } from "@/session";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ContextMenu } from "radix-ui";
 import { FileText, Guitar, Sparkles } from "lucide-react";
@@ -14,6 +16,7 @@ import { tabTitle } from "@/tab";
 import type { StudioMode } from "@/api/studio-types";
 
 export interface ScorePaperStageProps {
+  compactAndroid?: boolean;
   mode: StudioMode;
   current: OpenScore;
   busy: boolean;
@@ -62,6 +65,7 @@ export interface ScorePaperStageProps {
 }
 
 export function ScorePaperStage({
+  compactAndroid,
   mode,
   current,
   busy,
@@ -105,6 +109,10 @@ export function ScorePaperStage({
   message,
 }: ScorePaperStageProps) {
   const [tabMenu, setTabMenu] = useState<number | null>(null);
+  const { androidPractice } = usePlatform();
+  const [tapMode, setTapMode] = useState<"off" | "pickA" | "pickB">("off");
+  const canTapLoop = usePlaybackClock((state) => androidPractice && mode === "practice" && !!state.guide?.visits.length);
+  useEffect(() => { setTapMode("off"); }, [canTapLoop, current.id]);
   const [tabHover, setTabHover] = useState<{ top: number; height: number }>();
   const isBlankScore = mode === "compose"
     && current.score.Lines.every((line) => !line.Text.trim() && !line.Chords.length && !line.PartTitle?.trim())
@@ -113,7 +121,7 @@ export function ScorePaperStage({
   return (
     <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-white text-[#18181B]" style={{ boxShadow: "var(--shadow-paper)" }}>
       {mode === "compose" && (
-        <ScoreHeader key={openedVersion} score={current.score} busy={busy} paged={paged}
+        <ScoreHeader key={openedVersion} compactAndroid={compactAndroid} score={current.score} busy={busy} paged={paged}
           openHarmony={onOpenHarmony}
           saveText={(field, value) => mutate("edit_score_details", { details: {
             title: field === "title" ? value : current.score.Title,
@@ -128,6 +136,15 @@ export function ScorePaperStage({
           }[edit.kind])} />
       )}
 
+      {canTapLoop && <div className="flex items-center gap-2 border-b border-border p-2">
+        <Button type="button" variant="outline" aria-pressed={tapMode !== "off"} disabled={busy}
+          onClick={() => setTapMode(tapMode === "off" ? "pickA" : "off")}>
+          {tapMode === "off" ? "选小节循环" : "取消选段"}
+        </Button>
+        <span role="status" className="text-xs text-muted-foreground">
+          {tapMode === "pickA" ? "点起始小节 A" : tapMode === "pickB" ? "点结束小节 B；同一小节也可以" : "依次点 A、B 即可循环"}
+        </span>
+      </div>}
       <div ref={paperViewport} data-score-paper-viewport className="w-full overflow-x-auto">
         {isBlankScore && (
           <div className="mx-auto my-8 max-w-2xl px-6">
@@ -289,7 +306,9 @@ export function ScorePaperStage({
           )}
 
           {layout && mode === "practice" && (
-            <ScorePlayhead layout={layout} page={paged ? pageIndex : undefined} showPage={setPage} follow={!practiceScroll} />
+            <ScorePlayhead key={current.id} layout={layout} page={paged ? pageIndex : undefined}
+              showPage={setPage} follow={!practiceScroll && tapMode === "off"}
+              tapMode={canTapLoop ? tapMode : "off"} setTapMode={setTapMode} />
           )}
           {layout && tabTarget === null && previewedTab?.id === current.id && (
             <PaperTabPlayhead key={`${current.id}:${previewedTab.section}`} layout={layout} page={paged ? pageIndex : undefined}

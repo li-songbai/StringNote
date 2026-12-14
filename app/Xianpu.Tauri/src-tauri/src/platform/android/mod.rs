@@ -1,0 +1,160 @@
+use crate::{BackingState, ImportedScore, Library, MAX_IMPORT_BYTES, Mutex};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+use super::AndroidAudioPause;
+use tauri::{AppHandle, Emitter, Manager, State, Wry, ipc::Channel, plugin::{Builder, PluginHandle}};
+
+#[derive(Default)]
+struct BackgroundWatch(AtomicU64);
+
+fn pause_for_background(app: &AppHandle, keep_backing: bool) -> Result<AndroidAudioPause, String> {
+    if !keep_backing { app.state::<BackgroundWatch>().0.store(0, Ordering::Release); }
+    let position = app.state::<BackingState>().pause_for_background(app, keep_backing)?;
+    Ok(AndroidAudioPause { position, keep_backing })
+}
+
+pub(super) fn visibility_pause(app: &AppHandle) -> Result<AndroidAudioPause, String> {
+    let keep_backing = granted(app, "backgroundActive").unwrap_or(false);
+    pause_for_background(app, keep_backing)
+}
+
+pub(crate) fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    builder.plugin(Builder::<Wry, ()>::new("android-practice")
+        .setup(|app, api| {
+            app.manage(BackgroundWatch::default());
+            app.manage(api.register_android_plugin("app.stringnote.desktop", "PracticePlugin")?);
+            Ok(())
+        }).build())
+}
+
+fn call<T: DeserializeOwned>(app: &AppHandle, command: &str, args: impl Serialize) -> Result<T, String> {
+    app.state::<PluginHandle<Wry>>().run_mobile_plugin(command, args).map_err(|error| error.to_string())
+}
+
+pub(crate) fn attach_bridge(app: &AppHandle) -> Result<(), String> {
+    let target = app.clone();
+    let handler = Channel::<serde_json::Value>::new(move |message| {
+        let value = message.deserialize::<serde_json::Value>()?;
+        match value.get("kind").and_then(|v| v.as_str()) {
+            Some("incoming") => { let _ = target.emit("stringnote-android-incoming", ()); }
+            Some(kind @ ("interrupted" | "background" | "background-keep")) => {
+                if let Ok(state) = pause_for_background(&target, kind == "background-keep") {
+                    let _ = target.emit("stringnote-android-audio-paused", state);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    });
+    call(app, "bridge", json!({ "handler": handler }))
+}
+
+pub(crate) fn peek(app: &AppHandle) -> Result<super::AndroidIncoming, String> {
+    call(app, "peek", json!({}))
+}
+
+pub(crate) fn consume(app: &AppHandle, token: &str, accept: bool,
+    backing: &State<'_, BackingState>, library: &State<'_, Mutex<Library>>,
+) -> Result<Option<ImportedScore>, String> {
+    use std::io::Read;
+    #[derive(Deserialize)]
+    struct Response { file: Option<String> }
+    let response: Response = call(app, "consume", json!({ "token": token, "accept": accept }))?;
+    let Some(name) = response.file else { return Ok(None); };
+    if name.len() != 36 || name != token || !name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("练琴包读取结果无效。".into());
+    }
+    let path = app.path().app_cache_dir().map_err(|e| e.to_string())?
+        .join("stringnote-import").join(name);
+    let mut bytes = Vec::new();
+    let result = std::fs::File::open(&path).and_then(|file| {
+        file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes)
+    });
+    let _ = std::fs::remove_file(&path);
+    result.map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_IMPORT_BYTES || !bytes.starts_with(b"PK") {
+        return Err("请选择 64 MiB 以内的弦笺练琴包。".into());
+    }
+    crate::store_import(crate::decode_imported_score(&bytes)?, library, backing).map(Some)
+}
+
+pub(crate) fn share(app: &AppHandle, library: &State<'_, Mutex<Library>>, id: &str, revision: i64) -> Result<(), String> {
+    let entry = library.lock().map_err(|e| e.to_string())?.load(id).map_err(|e| e.to_string())?;
+    if entry.revision != revision { return Err("曲谱已更新，请重新打开。".into()); }
+    let title: String = entry.pack.score.title.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .take(45).collect();
+    let title = title.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let filename = format!("{}.xianpu.zip", if title.is_empty() { "弦笺练琴包" } else { title });
+    let root = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("stringnote-share");
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for item in entries.flatten() {
+            let old = item.metadata().ok().and_then(|m| m.modified().ok()).and_then(|v| v.elapsed().ok())
+                .is_some_and(|age| age.as_secs() >= 24 * 3600);
+            if old && item.file_type().is_ok_and(|f| f.is_dir()) {
+                let _ = std::fs::remove_dir_all(item.path());
+            }
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let directory = stamp.to_string();
+    let dir = root.join(&directory);
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let bytes = entry.pack.into_archive().map_err(|e| e.to_string())?;
+    let file = dir.join(&filename);
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    let result = call(app, "sharePack", json!({ "directory": directory, "filename": filename }));
+    if result.is_err() { let _ = std::fs::remove_file(file); let _ = std::fs::remove_dir(dir); }
+    result
+}
+
+pub(crate) fn granted(app: &AppHandle, command: &str) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct ResultValue { granted: bool }
+    call::<ResultValue>(app, command, json!({})).map(|r| r.granted)
+}
+
+pub(super) fn acquire_audio(app: &AppHandle, title: Option<String>) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Focus { granted: bool, session: u64 }
+    let focus: Focus = call(app, "acquireFocus", json!({ "backgroundTitle": title }))?;
+    if focus.granted && focus.session != 0 {
+        let handle = app.clone();
+        let id = focus.session;
+        app.state::<BackgroundWatch>().0.store(id, Ordering::Release);
+        // WebView timers can be suspended with the screen off.
+        std::thread::spawn(move || {
+            let watch = handle.state::<BackgroundWatch>();
+            let start = Instant::now();
+            let mut had_player = false;
+            let mut empty_ticks = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(400));
+                if watch.0.load(Ordering::Acquire) != id { break; }
+                match handle.state::<BackingState>().backing_finished() {
+                    Some(false) => { had_player = true; empty_ticks = 0; }
+                    _ if had_player => empty_ticks += 1,
+                    _ => {}
+                }
+                if empty_ticks >= 2 || (!had_player && start.elapsed() >= Duration::from_secs(30)) {
+                    if watch.0.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                        let _ = call::<()>(&handle, "finishBackground", json!({ "session": id, "timedOut": !had_player }));
+                    }
+                    break;
+                }
+            }
+        });
+    }
+    Ok(focus.granted)
+}
+
+pub(crate) fn release_audio(app: &AppHandle, background_only: bool) -> Result<(), String> {
+    app.state::<BackgroundWatch>().0.store(0, Ordering::Release);
+    call(app, if background_only { "endBackground" } else { "releaseAudio" }, json!({}))
+}
+
+pub(crate) fn clipboard(app: &AppHandle) -> Result<super::AndroidClipboard, String> {
+    call(app, "readClipboard", json!({}))
+}

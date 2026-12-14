@@ -1,6 +1,7 @@
 import type { DragEvent, RefObject } from "react";
 import { useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
+import { usePlatform } from "@/platform";
 import { Copy, Headphones, Library, Music2, Plus, Search, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +76,7 @@ export function LibrarySidebar({
   onAllowDrop,
   onDropSong,
 }: LibrarySidebarProps) {
+  const { androidPractice } = usePlatform();
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [backingOnly, setBackingOnly] = useState(false);
   const score = current?.score;
@@ -189,10 +191,10 @@ export function LibrarySidebar({
             const updated = libraryDate(row.legacy_updated_at);
             return (
               <li key={row.id}>
-                <LibraryRowMenu favorite={row.favorite} hasBacking={row.has_backing} backingBytes={row.backing_bytes}
-                  busy={busy || mode !== "compose"} onAction={(action) => onLibraryAction(row.id, action)}>
+                <LibraryRowMenu title={row.title} favorite={row.favorite} hasBacking={row.has_backing} backingBytes={row.backing_bytes}
+                  busy={busy || mode !== "compose"} readOnly={mode !== "compose"} onAction={(action) => onLibraryAction(row.id, action)}>
                   <button type="button" disabled={busy} aria-current={active}
-                    draggable={mode === "compose" && !busy} onDragStart={(event) => {
+                    draggable={!androidPractice && mode === "compose" && !busy} onDragStart={(event) => {
                       event.dataTransfer.effectAllowed = "move";
                       event.dataTransfer.setData(librarySongDrag, row.id);
                     }}

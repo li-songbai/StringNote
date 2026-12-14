@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invokeBinary } from "./platform/binary-ipc";
 import type { Score } from "./score";
 
 export const SHARE_PREFIX = "XIANPU://gz/";
@@ -91,7 +91,7 @@ export async function decodeShareInput(text: string): Promise<Score> {
   if (!trimmed) throw new Error("请先粘贴弦笺分享口令或隐形分享消息。");
 
   const legacyStealth = trimmed.includes(legacyStealthHeader) ? legacyStealthEnvelope(trimmed) : undefined;
-  if (legacyStealth) return invoke<Score>("decode_share_v2", legacyStealth);
+  if (legacyStealth) return invokeBinary<Score>("decode_share_v2", legacyStealth);
 
   const stealth = trimmed.includes(stealthGzipHeader) ? decodeStealthBytes(trimmed) : null;
   if (stealth) {
@@ -109,9 +109,12 @@ export async function decodeShareInput(text: string): Promise<Score> {
   const legacy = trimmed.match(/XIANPU:\/\/v([12])\/([A-Za-z0-9_-]+)/);
   if (legacy) {
     if (legacy[2].length > Math.ceil(256 * 1024 * 4 / 3)) throw new Error("旧版口令超过可导入的大小。");
-    return invoke<Score>(legacy[1] === "2" ? "decode_share_v2" : "decode_share_v1", fromBase64Url(legacy[2]));
+    return invokeBinary<Score>(legacy[1] === "2" ? "decode_share_v2" : "decode_share_v1", fromBase64Url(legacy[2]));
   }
 
+  if (trimmed.includes("【弦笺曲谱】")) {
+    throw new Error("没有读到完整的隐藏口令。请复制原始整条消息，或让分享者发送 XIANPU:// 口令。");
+  }
   throw new Error("未识别到有效的弦笺分享口令。");
 }
 

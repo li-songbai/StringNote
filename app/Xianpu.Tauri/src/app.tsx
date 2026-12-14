@@ -1,3 +1,6 @@
+import { AndroidSettingsPage, useAndroidSettingsBack } from "@/platform/android-settings-page";
+import { AndroidDisclosure } from "@/platform/android-disclosure";
+import { invokeBinary } from "@/platform/binary-ipc";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -44,6 +47,9 @@ import {
 } from "@/session";
 import { applyTheme, loadThemeMode, saveThemeMode, type ThemeMode } from "@/theme";
 import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
+import { usePlatform } from "@/platform";
+import { useAndroidLayout } from "@/platform/android-layout";
+import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
 import { revealLibraryRow, type ComposeTab, type OverlayDrawer, type StudioMode } from "@/api/studio-types";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
@@ -90,9 +96,16 @@ export function App() {
   const [query, setQuery] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [category, setCategory] = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const platform = usePlatform();
+  const androidLayout = useAndroidLayout();
+  const androidSettingsOpen = platform.androidPractice && drawer === "settings";
+  useAndroidSettingsBack(androidSettingsOpen, () => setDrawer((prev) => prev === "settings" ? "none" : prev));
+  const phoneNav = androidLayout === "phone";
+  const mobileTask = phoneNav || androidLayout === "short";
+  const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
+  const [sidebarOpen, setSidebarOpen] = useState(!singlePane);
   const [libraryWidth, setLibraryWidth] = useState(244);
-  const libraryBeforePractice = useRef(true);
+  const libraryBeforePractice = useRef(!singlePane);
   const libraryResults = useRef<HTMLUListElement>(null);
   const libraryScroll = useRef({ element: null as HTMLUListElement | null, top: 0, filter: "", revealed: -1 });
   const [recentSongs, setRecentSongs] = useState(readRecentLibrary);
@@ -194,26 +207,45 @@ export function App() {
 
   useEffect(() => {
     let checking = false;
-    const checkClipboard = async () => {
-      if (checking || busyRef.current || drawer !== "none" || commandOpen || clipboardShare) return;
-      if (!navigator.clipboard?.readText) return;
+    let disposed = false;
+    let retry: number | undefined;
+    const checkClipboard = async (remaining = 1) => {
+      if (disposed || checking || busyRef.current || drawer !== "none" || commandOpen || clipboardShare
+        || document.visibilityState === "hidden") return;
+      if (!platform.androidPractice && !navigator.clipboard?.readText) return;
       checking = true;
       try {
-        const text = (await navigator.clipboard.readText()).trim();
-        if (!text || text === seenClipboardShare.current || !looksLikeShareInput(text)) return;
-        seenClipboardShare.current = text;
+        const item = platform.androidPractice ? await readAndroidClipboard() : undefined;
+        if (item && !item.focused) {
+          if (remaining) retry = window.setTimeout(() => void checkClipboard(remaining - 1), 300);
+          return;
+        }
+        const text = (item ? item.text ?? "" : await navigator.clipboard.readText()).trim();
+        if (disposed || !text || text === seenClipboardShare.current || !looksLikeShareInput(text)) return;
         const decoded = await decodeShareInput(text);
-        setClipboardShare({ score: decoded, raw: text });
+        if (!disposed) {
+          seenClipboardShare.current = text;
+          setClipboardShare({ score: decoded, raw: text });
+        }
       } catch {
-        // Ignore clipboard permission errors or non-share clipboard text
+        // Permission or damaged contents: the manual paste form gives a specific error.
       } finally {
         checking = false;
       }
     };
-    const onFocus = () => { void checkClipboard(); };
+    const onFocus = () => { window.clearTimeout(retry); void checkClipboard(); };
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [drawer, commandOpen, clipboardShare]);
+    if (platform.androidPractice) {
+      document.addEventListener("visibilitychange", onFocus);
+      onFocus();
+    }
+    return () => {
+      disposed = true;
+      window.clearTimeout(retry);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [drawer, commandOpen, clipboardShare, platform.androidPractice]);
 
   useEffect(() => {
     const names: string[] = JSON.parse(voicingRequest);
@@ -232,13 +264,18 @@ export function App() {
   }, [voicingRequest, message]);
   useEffect(() => { if (drawer !== "ai") setFretboardSolo(undefined); }, [drawer]);
 
-  const clearPaperTabPreview = useCallback(() => setPreviewedTab(null), []);
+  const clearPaperTabPreview = useCallback(() => {
+    setPreviewedTab(null);
+    releaseAndroidAudio("paper-tab");
+  }, []);
+  useEffect(() => subscribeAndroidBeforePause(clearPaperTabPreview), [clearPaperTabPreview]);
   const clearRevealLine = useCallback(() => setRevealLine(undefined), []);
   const clearRevealTab = useCallback(() => setRevealTab(undefined), []);
   const refreshLibrary = useCallback(() => setLibraryVersion((version) => version + 1), []);
   const resizeLibrary = useCallback((width: number) => setLibraryWidth(Math.max(170, Math.min(420, width))), []);
 
   const switchMode = useCallback((next: StudioMode) => {
+    if (platform.androidPractice) setDrawer((prev) => prev === "settings" ? "none" : prev);
     if (next !== "theory") setSongGroove(undefined);
     if (next === mode) return;
     if (mode === "compose") libraryBeforePractice.current = sidebarOpen;
@@ -249,7 +286,7 @@ export function App() {
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
     setSidebarOpen(next === "compose" && libraryBeforePractice.current);
-  }, [mode, sidebarOpen]);
+  }, [mode, sidebarOpen, platform.androidPractice]);
 
   const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">) => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
@@ -290,6 +327,7 @@ export function App() {
   // 1. Score viewport (zoom, pan, A4 pagination, canvas draw, auto-scroll)
   const viewport = useScoreViewport({
     mode,
+    compactAndroid: mobileTask,
     scoreId: current?.id,
     hasScore: current !== null,
     layout,
@@ -330,6 +368,7 @@ export function App() {
     if (mode === "drill" || mode === "theory") switchMode("compose");
   }, [mode, setViewportPage, switchMode]);
 
+
   // 2. Score I/O (import, export, Guitar Pro, backing, deck bridge)
   const scoreIo = useScoreIo({
     current,
@@ -337,6 +376,13 @@ export function App() {
     diagramsPending,
     perform,
     open,
+    openGpPractice: (opened) => {
+      open(opened);
+      switchMode("compose");
+      setRevealTab(0);
+      setTabTarget(0);
+    },
+    openPracticePack: platform.androidPractice ? (opened) => { open(opened); switchMode("practice"); } : undefined,
     refreshLibrary,
     setMenu,
     setQuery,
@@ -345,6 +391,8 @@ export function App() {
     setOpenedVersion,
     message,
   });
+
+  useAndroidIncoming(platform.androidPractice, busy, scoreIo.acceptAndroidPack);
 
   // 3. Library administration (storage, snapshots, soundfonts, backups, actions)
   const libraryAdmin = useLibraryAdmin({
@@ -406,7 +454,7 @@ export function App() {
   }, [message, perform, refreshLibrary]);
 
   useEffect(() => {
-    if (legacyCheckedRef.current || libraryAdmin.libraryCount > 0) return;
+    if (!platform.legacyWpf || legacyCheckedRef.current || libraryAdmin.libraryCount > 0) return;
     if (localStorage.getItem("stringnote.legacyMigrationDismissed")) {
       legacyCheckedRef.current = true;
       return;
@@ -421,7 +469,7 @@ export function App() {
         .catch(() => undefined);
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [libraryAdmin.libraryCount]);
+  }, [libraryAdmin.libraryCount, platform.legacyWpf]);
 
   // Paper tab preview helpers
   useEffect(() => {
@@ -454,13 +502,13 @@ export function App() {
       }
       setChosenSection(section);
       const bpm = selected.score.Bpm ?? 0;
-      await invoke("start_tab_preview", {
+      await playAndroidTabPreview("paper-tab", () => invoke("start_tab_preview", {
         request: {
           id: selected.id, revision: selected.revision, section, tone: composeTone,
           bpm: bpm >= 24 && bpm <= 240 ? bpm : 80,
           clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
         },
-      });
+      }));
       setPreviewedTab({ id: selected.id, section });
       message("正在试听六线谱。");
     });
@@ -556,6 +604,7 @@ export function App() {
   });
 
   useEffect(() => {
+    if (!platform.desktopUpdates) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void getVersion()
@@ -570,7 +619,7 @@ export function App() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, []);
+  }, [platform.desktopUpdates]);
 
   // Preserve library scroll & auto-reopen last score
   const libraryFilterKey = JSON.stringify([query.trim(), favoritesOnly, category]);
@@ -617,12 +666,83 @@ export function App() {
     })().catch(() => {});
   }, [libraryAdmin.rows, current, recentSongs, setViewportPage]);
 
+  const practiceOptions = (
+            <div className="practice-footer-controls">
+              <label>滚速 <NativeSelect size="sm" aria-label="自动滚屏速度" value={practiceScrollSpeed}
+                onChange={(event) => setPracticeScrollSpeed(Number(event.currentTarget.value))}>
+                <option value={14}>极慢</option><option value={24}>慢速</option><option value={38}>中速</option>
+                <option value={54}>较快</option><option value={74}>快速</option>
+              </NativeSelect></label>
+              <div className="practice-meter-controls" ref={setPracticeMeterPortal} />
+            </div>
+  );
+  const zoomControls = (
+            <>
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom <= (mode === "compose" ? viewport.minComposeZoom : 70)}
+                aria-label="缩小谱面" title="Ctrl/⌘ + -" onClick={() => viewport.adjustZoom(-10)}><ZoomOut className="size-3.5" /></Button>
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs tabular-nums"
+                title={mode === "compose" ? "Ctrl/⌘ + 0 适应窗口" : "Ctrl/⌘ + 0 重置 100%"} onClick={viewport.resetZoom}>
+                {mode === "compose" && viewport.composeZoom === undefined ? "适应 " : ""}{Math.round(viewport.activeZoom)}%
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom >= (mode === "compose" ? 200 : 150)}
+                aria-label="放大谱面" title="Ctrl/⌘ + +" onClick={() => viewport.adjustZoom(10)}><ZoomIn className="size-3.5" /></Button>
+              <Button type="button" size="sm" variant="outline" className="h-6 px-2"
+                onClick={viewport.resetZoom}>{mode === "compose" ? "适应" : "重置缩放"}</Button>
+            </>
+  );
+
+  const settingsContent = (
+    <Suspense fallback={lazyFallback}>
+      <SettingsPanel
+        inlineAndroid={androidSettingsOpen}
+        busy={busy}
+        current={current}
+        libraryLocation={libraryAdmin.libraryLocation}
+        snapshots={libraryAdmin.snapshots}
+        selectedSnapshot={libraryAdmin.selectedSnapshot}
+        setSelectedSnapshot={libraryAdmin.setSelectedSnapshot}
+        jumpToUpdate={jumpToUpdate}
+        onJumpedToUpdate={() => setJumpToUpdate(false)}
+        latestRelease={latestRelease}
+        onReleaseInfo={setLatestRelease}
+        autoTabClick={autoTabClick}
+        setAutoTabClick={setAutoTabClick}
+        studioTone={libraryAdmin.studioTone}
+        setStudioTone={libraryAdmin.setStudioTone}
+        toneSources={libraryAdmin.toneSources}
+        desktopTray={desktopTray}
+        setDesktopTray={setDesktopTray}
+        perform={perform}
+        message={message}
+        scheduleLibraryDirectory={libraryAdmin.scheduleLibraryDirectory}
+        cleanupUnusedAudio={libraryAdmin.cleanupUnusedAudio}
+        exportLibraryBackup={libraryAdmin.exportLibraryBackup}
+        triggerRestoreZip={() => restoreZipRef.current?.click()}
+        createManualSnapshot={libraryAdmin.createManualSnapshot}
+        restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
+        importLegacyBacking={libraryAdmin.importLegacyBacking}
+        onMigrateLegacyDirectory={() => {
+          void pickLegacyWpfDirectory().then((dir) => {
+            if (dir) {
+              setDrawer("none");
+              runLegacyDirectoryMigration(dir);
+            }
+          });
+        }}
+        changeSoundFont={libraryAdmin.changeSoundFont}
+      />
+    </Suspense>
+  );
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--canvas)] text-foreground"
+      data-android-layout={androidLayout}
+      data-mobile-task={mobileTask || undefined}
+      data-android-settings={androidSettingsOpen || undefined}
       onClick={(event) => {
         // Pointer selection should not turn Space into a second click on a song,
         // beat control or fret. Preserve native keyboard activation and menus.
-        if (!event.detail || (mode !== "practice" && mode !== "drill")) return;
+        if (androidSettingsOpen || !event.detail || (mode !== "practice" && mode !== "drill")) return;
         const button = event.target instanceof Element ? event.target.closest("button") : null;
         if (button && button === document.activeElement &&
           !button.closest("dialog,[role=dialog],[role=menu],[aria-haspopup],[role=tab],[role=combobox]")) {
@@ -642,13 +762,17 @@ export function App() {
         if (file && !busy) scoreIo.importFile(file);
       }}>
       {/* Hidden global file inputs */}
-      <input ref={importFileRef} id="file" type="file" hidden accept=".json,.db,.zip,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp,.png,.jpg,.jpeg,.webp" onChange={scoreIo.importScore} />
+      <input ref={importFileRef} id="file" type="file" hidden accept=".json,.db,.zip,.xianpupack,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp,.png,.jpg,.jpeg,.webp" onChange={scoreIo.importScore} />
       <input ref={legacyDbRef} id="legacy-backup" type="file" hidden accept=".db,.json" onChange={scoreIo.importBackup} />
+      {platform.androidPractice && <input ref={libraryAdmin.soundFontPicker} type="file" hidden
+        accept=".sf2,application/octet-stream" onChange={libraryAdmin.acceptSoundFontUpload} />}
       <input ref={restoreZipRef} id="restore-library-backup" type="file" hidden accept=".zip" onChange={libraryAdmin.restoreLibraryBackup} />
 
       <StudioHeader
         mode={mode}
         practiceFullscreen={practiceFullscreen}
+        hiddenForSettings={androidSettingsOpen}
+        compactAndroid={singlePane}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         libraryCount={libraryAdmin.libraryCount}
@@ -689,8 +813,8 @@ export function App() {
         message={message}
       />
 
-      <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden">
-        {!(mode === "practice" && practiceFullscreen) && <WorkspaceNav openSettings={() => toggleDrawer("settings")} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} />}
+      <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden" data-settings-page={androidSettingsOpen || undefined}>
+        {!phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav compactRail={androidLayout === "short"} openSettings={() => toggleDrawer("settings")} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} settingsActive={androidSettingsOpen} inlineSettings={platform.androidPractice} />}
         {sidebarOpen && !(mode === "practice" && practiceFullscreen) && (
           <LibrarySidebar
             mode={mode}
@@ -712,7 +836,9 @@ export function App() {
             recentSongs={recentSongs}
             libraryResultsRef={libraryResults}
             onScrollTopChange={(top) => { libraryScroll.current.top = top; }}
-            onOpenScore={libraryAdmin.openLibraryScore}
+            onOpenScore={(id) => void libraryAdmin.openLibraryScore(id).then((opened) => {
+              if (opened && singlePane) setSidebarOpen(false);
+            })}
             onCreateBlank={libraryAdmin.createBlankScore}
             onLibraryAction={(id, action) => void libraryAdmin.libraryAction(id, action)}
             onToggleCurrentFavorite={() => void mutate("set_score_favorite", { favorite: !score?.Favorite },
@@ -724,7 +850,7 @@ export function App() {
           />
         )}
 
-        <div className="studio-workspace-content flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="studio-workspace-content flex min-h-0 min-w-0 flex-1 flex-col" inert={androidSettingsOpen}>
           <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "p-4"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
@@ -739,7 +865,7 @@ export function App() {
                     </option>
                   ))}
                 </NativeSelect></label>
-                <Button type="submit" disabled={busy}>导入轨道</Button>
+                <Button type="submit" disabled={busy}>导入并练习</Button>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => {
                   scoreIo.setGuitarPro(undefined);
                   message("已取消 Guitar Pro 导入。");
@@ -761,7 +887,7 @@ export function App() {
                   close={() => switchMode("compose")} message={message} saveDrill={(drill) => {
                     void perform(async () => {
                       const bytes = new TextEncoder().encode(JSON.stringify(drill));
-                      open(await invoke<OpenScore>("import_score", bytes));
+                      open(await invokeBinary<OpenScore>("import_score", bytes));
                       refreshLibrary();
                       message("练习六线谱已存入曲库。");
                     });
@@ -792,7 +918,7 @@ export function App() {
                   close={() => switchMode("compose")} message={message} saveDrill={(drill) => {
                     void perform(async () => {
                       const bytes = new TextEncoder().encode(JSON.stringify(drill));
-                      open(await invoke<OpenScore>("import_score", bytes));
+                      open(await invokeBinary<OpenScore>("import_score", bytes));
                       refreshLibrary();
                       message("练习六线谱已存入曲库。");
                     });
@@ -804,6 +930,8 @@ export function App() {
               current ? (
                 <div className={`mx-auto flex w-full flex-col gap-3 ${mode === "compose" ? "max-w-[1520px]" : practiceFullscreen ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
                   {mode === "compose" && (
+                    <AndroidDisclosure key={current.id} compact={mobileTask} label="写谱工具"
+                      hint="改词 · 和弦 · 排版" forceOpen={composeTab !== "none" || tabToolsOpen}>
                     <ComposeToolbar
                       tabSection={tabSection}
                       selectSection={setChosenSection}
@@ -870,8 +998,10 @@ export function App() {
                       onTurnScorePage={viewport.turnScorePage}
                       mutate={mutate}
                     />
+                    </AndroidDisclosure>
                   )}
                   <ScorePaperStage
+                    compactAndroid={mobileTask}
                     mode={mode}
                     current={current}
                     busy={busy}
@@ -953,6 +1083,8 @@ export function App() {
 
           {mode === "practice" && (
             <PracticeDock
+              compactAndroid={mobileTask}
+              extraControls={mobileTask ? <>{practiceOptions}<div className="android-practice-zoom">{zoomControls}</div></> : undefined}
               tabSection={tabSection}
               selectSection={setChosenSection}
               previewing={previewedTab?.id === current?.id && !!previewedTab}
@@ -981,6 +1113,7 @@ export function App() {
             />
           )}
         </div>
+        {androidSettingsOpen && <AndroidSettingsPage close={() => setDrawer("none")}>{settingsContent}</AndroidSettingsPage>}
       </div>
 
       {/* Modals & Workbenches */}
@@ -1100,7 +1233,7 @@ export function App() {
                 setClipboardShare(null);
                 void perform(async () => {
                   const bytes = new TextEncoder().encode(JSON.stringify(target));
-                  open(await invoke<OpenScore>("import_score", bytes));
+                  open(await invokeBinary<OpenScore>("import_score", bytes));
                   switchMode("compose");
                   refreshLibrary();
                   message(`已从剪贴板导入曲谱《${target.Title?.trim() || "未命名曲谱"}》。`);
@@ -1119,12 +1252,12 @@ export function App() {
             score={current.score} busy={busy} message={message} close={() => setTabTarget(null)}
             loadMidiSteps={(section) => invoke("tab_midi_steps", { id: current.id, revision: current.revision, section })}
             startPreview={(options) => perform(async () => {
-              await invoke("start_tab_preview", {
+              await playAndroidTabPreview("editor-tab", () => invoke("start_tab_preview", {
                 request: {
                   id: current.id, revision: current.revision, fromEditor: true, ...options,
                   clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
                 },
-              });
+              }));
               return true as const;
             })}
             stopPreview={() => perform(async () => { await invoke("stop_tab_preview"); return true as const; })}
@@ -1136,67 +1269,30 @@ export function App() {
         </Suspense>
       )}
 
-      {drawer !== "none" && (drawer !== "harmony" || mode === "compose" || mode === "practice") && (
+      {drawer !== "none" && !androidSettingsOpen && (drawer !== "harmony" || mode === "compose" || mode === "practice") && (
         <StudioDialog key={drawer}
           label={{ tuner: "调音器", share: "分享曲谱", harmony: "选调与和声", ai: "AI 识谱与编排", settings: "设置" }[drawer]}
           editor={drawer === "settings" ? { busy, feedback: status } : undefined}
           appearance={drawer === "settings" ? "settings" : undefined}
+          className={drawer === "tuner" && mobileTask ? "android-tuner-dialog" : undefined}
           description={drawer === "settings" ? "管理曲库、备份、声音和窗口偏好。" : undefined}
           feedback={drawer === "ai" ? status : undefined}
           close={() => { if (!busy) setDrawer("none"); }}>
-          {drawer === "tuner" && <Suspense fallback={lazyFallback}><Tuner onClose={() => setDrawer("none")} /></Suspense>}
+          {drawer === "tuner" && <Suspense fallback={lazyFallback}><Tuner compactAndroid={mobileTask} onClose={() => setDrawer("none")} /></Suspense>}
           {drawer === "settings" && (
-            <Suspense fallback={lazyFallback}>
-              <SettingsPanel
-                busy={busy}
-                current={current}
-                libraryLocation={libraryAdmin.libraryLocation}
-                snapshots={libraryAdmin.snapshots}
-                selectedSnapshot={libraryAdmin.selectedSnapshot}
-                setSelectedSnapshot={libraryAdmin.setSelectedSnapshot}
-                jumpToUpdate={jumpToUpdate}
-                onJumpedToUpdate={() => setJumpToUpdate(false)}
-                latestRelease={latestRelease}
-                onReleaseInfo={setLatestRelease}
-                autoTabClick={autoTabClick}
-                setAutoTabClick={setAutoTabClick}
-                studioTone={libraryAdmin.studioTone}
-                setStudioTone={libraryAdmin.setStudioTone}
-                toneSources={libraryAdmin.toneSources}
-                desktopTray={desktopTray}
-                setDesktopTray={setDesktopTray}
-                perform={perform}
-                message={message}
-                scheduleLibraryDirectory={libraryAdmin.scheduleLibraryDirectory}
-                cleanupUnusedAudio={libraryAdmin.cleanupUnusedAudio}
-                exportLibraryBackup={libraryAdmin.exportLibraryBackup}
-                triggerRestoreZip={() => restoreZipRef.current?.click()}
-                createManualSnapshot={libraryAdmin.createManualSnapshot}
-                restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
-                importLegacyBacking={libraryAdmin.importLegacyBacking}
-                onMigrateLegacyDirectory={() => {
-                  void pickLegacyWpfDirectory().then((dir) => {
-                    if (dir) {
-                      setDrawer("none");
-                      runLegacyDirectoryMigration(dir);
-                    }
-                  });
-                }}
-                changeSoundFont={libraryAdmin.changeSoundFont}
-              />
-            </Suspense>
+            settingsContent
           )}
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
               <SharePanel score={current?.score} busy={busy} close={() => setDrawer("none")} message={message}
-                onImport={(incoming) => {
-                  void perform(async () => {
-                    const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-                    open(await invoke<OpenScore>("import_score", bytes));
-                    refreshLibrary();
-                    message(`已从分享导入《${incoming.Title || "未命名歌曲"}》。`);
-                  });
-                }} />
+                onImport={async (incoming) => !!await perform(async () => {
+                  const bytes = new TextEncoder().encode(JSON.stringify(incoming));
+                  open(await invokeBinary<OpenScore>("import_score", bytes));
+                  if (platform.androidPractice) switchMode("compose");
+                  refreshLibrary();
+                  message(`已从分享导入《${incoming.Title || "未命名歌曲"}》。`);
+                  return true;
+                })} />
             </Suspense>
           )}
           {drawer === "harmony" && current && (
@@ -1248,7 +1344,7 @@ export function App() {
                   } else {
                     await perform(async () => {
                       const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-                      open(await invoke<OpenScore>("import_score", bytes));
+                      open(await invokeBinary<OpenScore>("import_score", bytes));
                       refreshLibrary();
                       setDrawer("none");
                       message(`已导入 AI 识谱结果，并存入曲库。 ${summary}`);
@@ -1284,37 +1380,17 @@ export function App() {
           <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </Suspense>
       )}
-      <Toaster theme={isDark ? "dark" : "light"} />
+      <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
 
-      <footer className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
-        <p id="status" role="status" data-error={status.error} title={status.text} className={`m-0 truncate ${status.error ? "text-destructive" : "text-muted-foreground"}`}>{status.text}</p>
+      <footer data-mobile-quiet={androidSettingsOpen || (mobileTask && mode !== "compose") || undefined} className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
+        <p id="status" role="status" data-error={status.error} title={status.text} className={`m-0 truncate ${mobileTask ? "sr-only" : ""} ${status.error ? "text-destructive" : "text-muted-foreground"}`}>{status.text}</p>
         <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
-          {mode === "practice" && (
-            <div className="practice-footer-controls">
-              <label>滚速 <NativeSelect size="sm" aria-label="自动滚屏速度" value={practiceScrollSpeed}
-                onChange={(event) => setPracticeScrollSpeed(Number(event.currentTarget.value))}>
-                <option value={14}>极慢</option><option value={24}>慢速</option><option value={38}>中速</option>
-                <option value={54}>较快</option><option value={74}>快速</option>
-              </NativeSelect></label>
-              <div className="practice-meter-controls" ref={setPracticeMeterPortal} />
-            </div>
-          )}
-          {(mode === "compose" || mode === "practice") && (
-            <>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom <= (mode === "compose" ? 50 : 70)}
-                aria-label="缩小谱面" title="Ctrl/⌘ + -" onClick={() => viewport.adjustZoom(-10)}><ZoomOut className="size-3.5" /></Button>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs tabular-nums"
-                title={mode === "compose" ? "Ctrl/⌘ + 0 适应窗口" : "Ctrl/⌘ + 0 重置 100%"} onClick={viewport.resetZoom}>
-                {mode === "compose" && viewport.composeZoom === undefined ? "适应 " : ""}{Math.round(viewport.activeZoom)}%
-              </Button>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom >= (mode === "compose" ? 200 : 150)}
-                aria-label="放大谱面" title="Ctrl/⌘ + +" onClick={() => viewport.adjustZoom(10)}><ZoomIn className="size-3.5" /></Button>
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2"
-                onClick={viewport.resetZoom}>{mode === "compose" ? "适应" : "重置缩放"}</Button>
-            </>
-          )}
+          {mode === "practice" && !mobileTask && practiceOptions}
+          {(mode === "compose" || mode === "practice") && (!mobileTask || mode === "compose") && zoomControls}
         </div>
       </footer>
+      {phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav bottom
+        mode={mode} switchMode={switchMode} openSettings={() => toggleDrawer("settings")} inlineSettings settingsActive={androidSettingsOpen} />}
     </div>
   );
 }

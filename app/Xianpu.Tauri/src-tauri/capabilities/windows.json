@@ -1,0 +1,7 @@
+{
+  "identifier": "windows",
+  "description": "Windows-only application updating and restart.",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": ["updater:default", "process:allow-restart"]
+}
