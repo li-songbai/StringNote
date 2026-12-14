@@ -1,7 +1,7 @@
 import { AndroidSettingsPage, useAndroidSettingsBack } from "@/platform/android-settings-page";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { invokeBinary } from "@/platform/binary-ipc";
-import { getVersion } from "@tauri-apps/api/app";
+import { getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { FilePlus2, FolderOpen, Guitar, ZoomIn, ZoomOut } from "lucide-react";
@@ -607,8 +607,7 @@ export function App() {
     if (!platform.desktopUpdates) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void getVersion()
-        .catch(() => "0.1.0")
+      void getAppVersion()
         .then((ver) => checkGithubReleaseUpdate(ver, { signal: controller.signal }))
         .then((info) => {
           if (info.hasUpdate) setLatestRelease(info);
