@@ -6,6 +6,7 @@ import {
   Play, RefreshCw, RotateCcw, Sparkles, Trash2, Upload, Volume2, VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AboutDeveloper } from "@/components/about-developer";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
@@ -532,13 +533,13 @@ export function SettingsPanel({
                     <Guitar className="size-6" aria-hidden="true" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base">弦笺 · StringNote</h3>
                       <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 font-mono text-xs font-semibold text-accent-foreground">
                         v{appVersion}
                       </span>
                     </div>
-                    <p className="mt-0.5">{inlineAndroid ? "吉他制谱与练琴工作室 · Android" : "面向吉他弹唱与指弹的原生桌面制谱与练琴工作室（Rust + Tauri v2）"}</p>
+                    <p className="mt-0.5">吉他制谱与练琴工具</p>
                   </div>
                 </div>
                 {platform.desktopUpdates && <Button type="button" size="sm" variant="outline" disabled={checkingUpdate} onClick={() => void runUpdateCheck()}>
@@ -546,6 +547,11 @@ export function SettingsPanel({
                   {checkingUpdate ? "正在检查…" : "检查新版本"}
                 </Button>}
               </div>
+            </section>
+
+            <section className="settings-card">
+              <h3>关于弦笺</h3>
+              <p>弦笺是一款给吉他手用的写谱和练琴工具。你可以记下和弦与六线谱，跟着伴奏练歌，也可以把卡住的几小节圈起来反复练。平时想练指板、音阶或把位，也能直接在这里开始。</p>
             </section>
 
             {updateError && (
@@ -607,6 +613,7 @@ export function SettingsPanel({
                 )}
               </section>
             )}
+            <AboutDeveloper />
           </>
         )}
       </div>
