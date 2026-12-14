@@ -558,7 +558,7 @@ export function TheoryStudio({
             {boardLayer === "3nps" && <span className="fretboard-caged-focus" style={{ color: active ? npsColors[Number(active.id)] : undefined }}>
               {active ? `3NPS · 第 ${Number(active.id) + 1} 把 · ${active.label}` : `3NPS · 每弦三音 · 全 ${positions.length} 把`}
             </span>}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <div className="relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               {activeJam ? (
                 <>
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-orange-500" />和弦根音</span>
@@ -575,7 +575,7 @@ export function TheoryStudio({
                 </>
               )}
               {hoveredCell && (
-                <span className="rounded-md border border-[var(--tint-border)] bg-accent px-2 py-0.5 font-mono text-xs font-semibold text-accent-foreground">
+                <span className="pointer-events-none absolute inset-0 flex items-center bg-card font-mono text-xs font-semibold text-accent-foreground">
                   {6 - hoveredCell.string}弦{hoveredCell.fret}品 · {noteName(hoveredCell.midi)} ({intervalLabels[pitchClass(hoveredCell.midi - boardRoot)]})
                 </span>
               )}

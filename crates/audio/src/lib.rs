@@ -22,6 +22,7 @@ pub use soundfont::{
 pub use tone_shape::{set_studio_tone, studio_tone};
 
 pub struct PreparedTrack {
+    tab_mix: Option<practice_mix::TabMix>,
     channels: NonZeroU16,
     sample_rate: NonZeroU32,
     samples: Vec<f32>,
@@ -128,15 +129,15 @@ impl AudioOutput {
 #[derive(Clone)]
 pub struct TabClick {
     pub meters: Vec<(u8, u8)>,
-    pub guitar_gain: f32,
-    pub click_gain: f32,
+    pub guitar_gain: Arc<AtomicU32>,
+    pub click_gain: Arc<AtomicU32>,
 }
 
 pub struct BackingSync {
     pub bpm: i32,
     pub offset: f64,
     pub click: Option<(u8, f32)>,
-    pub guide: Option<(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, f32)>,
+    pub guide: Option<(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, Arc<AtomicU32>)>,
 }
 
 impl Playback {
@@ -177,9 +178,9 @@ impl Playback {
                 backing_click_gain = Some(level);
             }
             if let Some((steps, tone, gain)) = sync.guide {
-                validate_volume(gain)?;
+                validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
                 let effective_bpm = f64::from(sync.bpm) * f64::from(speed);
-                if gain > 0.0 && steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
+                if steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
                     mix.guide = Some((soundfont::render_tab_preview(steps, effective_bpm, tone)?, gain));
                 }
             }
@@ -257,8 +258,8 @@ impl Playback {
     ) -> Result<PreparedTrack, String> {
         let mut prepared = Self::prepare_tab(steps.iter().cloned(), bpm, tone)?;
         if let Some(click) = click {
-            validate_volume(click.guitar_gain)?;
-            validate_volume(click.click_gain)?;
+            validate_volume(f32::from_bits(click.guitar_gain.load(Ordering::Relaxed)))?;
+            validate_volume(f32::from_bits(click.click_gain.load(Ordering::Relaxed)))?;
             practice_mix::mix_tab_clicks(&mut prepared, steps, bpm, click);
         }
         Ok(prepared)
@@ -281,9 +282,9 @@ impl Playback {
             output_duration: (prepared.samples.len() / usize::from(channels.get())) as f64 / f64::from(rate.get()),
             looping,
         };
-        let (tab_loop, source): (_, Box<dyn Source<Item = f32> + Send>) = if looping && switchable {
-            let (control, source) = tab_loop::TabLoopControl::new(prepared);
-            (Some(control), Box::new(source))
+        let (tab_loop, source): (_, Box<dyn Source<Item = f32> + Send>) = if (looping && switchable) || prepared.tab_mix.is_some() {
+            let (control, source) = tab_loop::TabLoopControl::new(prepared, looping);
+            ((looping && switchable).then_some(control), Box::new(source))
         } else {
             let source = SamplesBuffer::new(channels, rate, prepared.samples);
             if looping { (None, Box::new(source.repeat_infinite())) } else { (None, Box::new(source)) }
@@ -430,6 +431,7 @@ mod tests {
     fn assert_tab_loop_clock(switchable: bool) {
         let (player, mut output) = Player::new();
         let prepared = PreparedTrack {
+            tab_mix: None,
             channels: NonZeroU16::new(2).unwrap(),
             sample_rate: NonZeroU32::new(48_000).unwrap(),
             samples: vec![-0.5; 4_800],
@@ -478,6 +480,7 @@ mod tests {
         let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":1,"StringIndex":1,"Fret":"8"}],"ColumnMetas":[{"Column":0,"Duration":"Eighth","IsRest":true}]}]}]}"#).unwrap();
         let steps = score.tab_editor_preview(0, None).unwrap();
         let mut source = tone().prepare(1.0, None).unwrap();
+        let level = Arc::new(AtomicU32::new(0.7f32.to_bits()));
         let guide = soundfont::render_tab_preview(steps, 120.0, GuitarTone::Electric).unwrap();
         let rate = source.sample_rate().get() as usize;
         source.set_mix(practice_mix::BackingMix {
@@ -485,9 +488,14 @@ mod tests {
             sync_offset: 0.3,
             bpm: 120,
             click: None,
-            guide: Some((guide, 0.7)),
+            guide: Some((guide, Arc::clone(&level))),
         });
-        let actual: Vec<f32> = source.take(rate).collect();
+        let mix = source.by_ref();
+        let actual: Vec<f32> = mix.by_ref().take(rate * 7 / 10).collect();
+        level.store(0.0f32.to_bits(), Ordering::Relaxed);
+        assert!(mix.by_ref().take(rate / 20).all(|s| s.abs() < 0.0001));
+        level.store(0.7f32.to_bits(), Ordering::Relaxed);
+        assert!(mix.take(rate / 10).any(|s| s.abs() > 0.002));
         assert!(actual[..rate / 2].iter().all(|sample| sample.abs() < 0.0001));
         assert!(actual[rate * 6 / 10..].iter().any(|sample| sample.abs() > 0.002),
             "the linked synth should be present even when the backing file is muted");
@@ -508,7 +516,7 @@ mod tests {
                     sync_offset: 0.5,
                     bpm: 120,
                     click: click.then(|| (practice_mix::ClickTrack::new(rate, 4, 1.0), Arc::clone(&gain))),
-                    guide: guitar.then(|| (soundfont::render_tab_preview(steps.clone(), 120.0 * f64::from(speed), GuitarTone::Electric).unwrap(), 0.7)),
+                    guide: guitar.then(|| (soundfont::render_tab_preview(steps.clone(), 120.0 * f64::from(speed), GuitarTone::Electric).unwrap(), Arc::new(AtomicU32::new(0.7f32.to_bits())))),
                 });
                 stream
             };

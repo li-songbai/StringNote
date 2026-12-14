@@ -37,8 +37,6 @@ export interface SettingsPanelProps {
   snapshots: LibrarySnapshot[];
   selectedSnapshot: string;
   setSelectedSnapshot: (id: string) => void;
-  jumpToSnapshots?: boolean;
-  onJumpedToSnapshots?: () => void;
   jumpToUpdate?: boolean;
   onJumpedToUpdate?: () => void;
   latestRelease?: ReleaseUpdateInfo | null;
@@ -70,8 +68,6 @@ export function SettingsPanel({
   snapshots,
   selectedSnapshot,
   setSelectedSnapshot,
-  jumpToSnapshots,
-  onJumpedToSnapshots,
   jumpToUpdate,
   onJumpedToUpdate,
   latestRelease,
@@ -96,7 +92,7 @@ export function SettingsPanel({
   changeSoundFont,
 }: SettingsPanelProps) {
   const [section, setSection] = useState<SettingsSection>(() =>
-    jumpToUpdate ? "about" : jumpToSnapshots ? "backup" : "audio",
+    jumpToUpdate ? "about" : "audio",
   );
   const prevVolumes = useRef<Record<"audition" | "backing" | "metronome", number>>({ ...practiceVolumeDefaults });
   const auditionVolume = usePracticeVolumes((value) => value.audition);
@@ -177,11 +173,7 @@ export function SettingsPanel({
     void runUpdateCheck();
   }, [jumpToUpdate, onJumpedToUpdate, runUpdateCheck]);
 
-  useEffect(() => {
-    if (!jumpToSnapshots) return;
-    setSection("backup");
-    onJumpedToSnapshots?.();
-  }, [jumpToSnapshots, onJumpedToSnapshots]);
+
 
   const openReleasePage = useCallback((url: string) => {
     void invoke("open_external_url", { url }).catch(() => {
@@ -231,7 +223,7 @@ export function SettingsPanel({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3>独立混音台</h3>
-                  <p className="mt-0.5">分别平衡吉他试听、伴奏音轨与节拍器电平，即时生效。</p>
+                  <p className="mt-0.5">分别平衡吉他、伴奏音轨与节拍器电平，即时生效。</p>
                 </div>
                 <Button type="button" size="xs" variant="ghost" className="text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
@@ -245,7 +237,7 @@ export function SettingsPanel({
               </div>
               <div className="grid gap-3 pt-1" aria-label="独立音量">
                 {([
-                  ["audition", "吉他试听", auditionVolume],
+                  ["audition", "吉他", auditionVolume],
                   ["backing", "伴奏音频", backingVolume],
                   ["metronome", "节拍器", metronomeVolume],
                 ] as const).map(([channel, label, volume]) => (
@@ -471,7 +463,7 @@ export function SettingsPanel({
                 恢复整库会替换当前曲谱与伴奏，正式导入前会弹出二次确认，且会自动保留一份恢复前快照。
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" disabled={busy} onClick={exportLibraryBackup}>
+                <Button type="button" size="sm" id="export-library-backup" disabled={busy} onClick={exportLibraryBackup}>
                   <Archive className="size-3.5" />导出整库备份
                 </Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={triggerRestoreZip}>

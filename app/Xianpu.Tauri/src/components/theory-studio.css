@@ -14,14 +14,14 @@
   border-bottom: 1px solid var(--border);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
-.theory-workbench-tabs { display: flex; flex-wrap: wrap; min-width: 0; gap: 0 20px; }
+.theory-workbench-tabs { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px; padding-block: 4px; }
 .theory-workbench-tabs button {
-  display: inline-flex; align-items: center; gap: 6px; padding: 9px 2px 8px; white-space: nowrap;
-  border-bottom: 2px solid transparent; font-size: 13.5px; font-weight: 500; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; white-space: nowrap;
+  font-size: 13px; font-weight: 500; color: var(--muted); cursor: pointer;
   transition: color .14s ease, border-color .14s ease;
 }
-.theory-workbench-tabs button:hover { color: var(--ink); }
-.theory-workbench-tabs button[aria-selected="true"] { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+.theory-workbench-tabs button:hover { color: var(--ink); background: var(--subtle); }
+.theory-workbench-tabs button[aria-selected="true"] { background: var(--tint); color: var(--tint-ink); font-weight: 700; }
 .theory-workbench-tabs button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: 4px; }
 .theory-workbench-tabs svg, .theory-workbench-actions svg { width: 15px; height: 15px; flex: none; }
 .theory-workbench-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-block: 5px; }
@@ -36,16 +36,28 @@
 }
 .daily-gym-stage {
   flex: 1 1 0; min-height: 0;
-  display: grid; grid-template-columns: minmax(256px, 304px) minmax(0, 1fr);
+  display: grid; grid-template-columns: clamp(256px, 23cqi, 304px) minmax(0, 1fr);
   align-items: stretch; gap: 14px;
 }
 .daily-gym-library { height: 100%; min-height: 0; gap: 0; border-radius: 16px; }
 .daily-gym-library, .daily-gym-session { border-color: var(--border); box-shadow: var(--shadow-card); }
 .daily-gym-directory-heading {
   display: flex; flex: none; justify-content: space-between; align-items: center;
-  padding: 11px 14px; border-bottom: 1px solid var(--border); font-size: 13.5px;
+  padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13.5px;
 }
 .daily-gym-directory-heading span { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.daily-gym-directory-heading .gym-import {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px;
+  border-radius: 6px; cursor: pointer; color: var(--muted);
+}
+.gym-import:hover, .gym-import:focus-within { background: var(--tint); }
+.daily-plan { padding-inline: 12px; border-bottom: 1px solid var(--border); }
+.daily-plan-toggle {
+  display: flex; width: 100%; gap: 6px; align-items: center; padding-block: 10px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.daily-plan-toggle:hover { color: var(--tint-ink); }
+.daily-plan-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .daily-gym-plan-select [data-slot="native-select-wrapper"] { flex: 1; }
 .daily-gym-session { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; height: 100%; min-height: 0; overflow-y: auto; border-radius: 16px; }
 .daily-gym-kicker { color: var(--brand); font-size: 12px; font-weight: 650; }
@@ -360,3 +372,16 @@
 .theory-lesson-audition, .theory-lesson-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .theory-lesson-pages { margin-left: auto; }
 .theory-lesson-audition [data-slot="button"], .theory-lesson-pages [data-slot="button"] { height: 30px; font-size: 12px; }
+
+@media (max-height: 800px) {
+  .theory-board-card { gap: 4px; padding: 6px 12px; }
+  .theory-workbench-stage { padding: 8px 12px; }
+  .daily-gym-stage { gap: 8px; }
+  .daily-gym-session { gap: 8px; padding: 12px; }
+  .daily-gym-transport { gap: 4px; padding: 6px; }
+  .daily-gym-transport-tools { gap: 4px; }
+  .daily-gym-transport .daily-gym-control { padding-inline: 6px; }
+  .daily-gym-library { overflow-y: auto; }
+  .daily-gym-library > * { flex-shrink: 0; }
+  .daily-gym-library > [aria-label="练习目录"] { min-height: 120px; }
+}

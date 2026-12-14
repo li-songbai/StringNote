@@ -113,17 +113,17 @@ export function SharePanel({ score, busy, onImport, close, message }: {
 
   return (
     <section className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="口令与名片卡分享">
-      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="tool-dialog-head">
         <div className="flex items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
             <QrCode className="size-4" />
           </div>
           <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">弦笺口令 & 二维码曲谱名片卡</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">零后端分享：支持 1080×540 演出票根名片卡、2 行微信隐形口令，或直接 Ctrl+V 贴图还原</p>
+            <h2 className="m-0 text-sm font-bold text-foreground">分享与导入曲谱</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">生成名片卡或复制分享口令。收到曲谱图片后，按 Ctrl + V 导入。</p>
           </div>
         </div>
-        <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={close}>
+        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={close}>
           <X className="size-4" />
         </Button>
       </div>

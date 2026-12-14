@@ -1,7 +1,7 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { Music, Pencil, Play, Plus, Sparkles, Square } from "lucide-react";
+import { ChevronDown, PanelsTopLeft, FileSliders, MousePointerClick, Music, Pencil, Play, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StudioSelect } from "@/components/studio-select";
@@ -46,6 +46,8 @@ export interface ComposeToolbarProps {
   tabToolsOpen: boolean;
   setTabToolsOpen: Dispatch<SetStateAction<boolean>>;
   focusLine?: { index: number; seq: number };
+  tabSection: number;
+  selectSection: (index: number) => void;
   previewedTab: { id: string; section: number } | null;
   onInsertTabSection: (placement: TabPlacement) => Promise<void>;
   onOpenSongGroove: () => void;
@@ -96,6 +98,8 @@ export function ComposeToolbar({
   tabToolsOpen,
   setTabToolsOpen,
   focusLine,
+  tabSection,
+  selectSection,
   previewedTab,
   onInsertTabSection,
   onOpenSongGroove,
@@ -112,61 +116,40 @@ export function ComposeToolbar({
   onTurnScorePage,
   mutate,
 }: ComposeToolbarProps) {
+  const [showLayout, setShowLayout] = useState(false);
   const isTabOnly = current.score.Lines.length === 0 && current.score.TabSections.length > 0;
   const tabCount = current.score.TabSections.length;
+  const playing = previewedTab?.id === current.id ? previewedTab.section : undefined;
+  const selected = playing ?? tabSection;
+  const section = current.score.TabSections[selected];
 
   return (
-    <Card className="compose-toolbar gap-0 border-border" aria-label="写谱工具栏">
-      {isTabOnly ? (
-        <div className="compose-palette" aria-label="六线谱快捷操作">
-          <div className="compose-palette-mode">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2 py-1 text-xs font-semibold text-accent-foreground">
-              <Music className="size-3.5" aria-hidden="true" />纯六线谱模式
-            </span>
-          </div>
-          <div className="compose-palette-chords flex-1">
-            {current.score.TabSections.map((section, index) => {
-              const isPlaying = previewedTab?.id === current.id && previewedTab.section === index;
-              return (
-                <div key={index} className="inline-flex items-center gap-1 rounded-lg border border-border bg-secondary/70 p-0.5 pl-2 text-xs">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="cursor-pointer font-semibold text-foreground hover:text-primary"
-                    title="点击进入六线谱编辑器"
-                    onClick={() => onSelectTabTarget(index)}
-                  >
-                    {tabTitle(section)}
-                    <span className="ml-1 font-normal text-muted-foreground">({section.Bars.length} 小节)</span>
-                  </button>
-                  <Button type="button" size="xs" variant={isPlaying ? "default" : "ghost"} className="h-6 px-2 text-[11px]"
-                    disabled={busy || current.score.ShowTabSections === false}
-                    onClick={() => void onTogglePaperTabPreview(index)}>
-                    {isPlaying ? <><Square className="size-3" />停止</> : <><Play className="size-3" />试听</>}
-                  </Button>
-                  <Button type="button" size="xs" variant="ghost" className="h-6 px-2 text-[11px]"
-                    disabled={busy} onClick={() => onSelectTabTarget(index)}>
-                    <Pencil className="size-3" />编辑
-                  </Button>
-                </div>
-              );
-            })}
-            <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg border-[var(--tint-border)] bg-accent text-accent-foreground"
-              disabled={busy} onClick={() => void onInsertTabSection({ kind: "outro" })}>
-              <Plus className="size-3" />加谱段
+    <Card className="compose-toolbar gap-0 border-border" data-tab-only={isTabOnly || undefined} aria-label="写谱工具栏">
+      <div className="compose-tools">
+        {isTabOnly && section ? (
+          <div className="tab-transport" role="group" aria-label="六线谱快捷操作">
+            {tabCount === 1 ? (
+              <span className="tab-section-name" title={tabTitle(section)}>
+                <Music size={15} aria-hidden="true" />
+                <strong className="truncate">{tabTitle(section)}</strong>
+                <span>{section.Bars.length} 小节</span>
+              </span>
+            ) : (
+              <StudioSelect label="当前六线谱段" className="tab-section-select" value={selected}
+                disabled={busy || playing !== undefined}
+                options={current.score.TabSections.map((item, index) => [index, (index + 1) + " · " + tabTitle(item) + " · " + item.Bars.length + " 小节"])}
+                onChange={value => selectSection(Number(value))} />
+            )}
+            <Button type="button" size="sm" disabled={busy || current.score.ShowTabSections === false}
+              onClick={() => void onTogglePaperTabPreview(selected)}>
+              {playing !== undefined ? <><Square />停止</> : <><Play />试听</>}
             </Button>
-            <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg"
-              disabled={busy} onClick={onOpenAiSolo}>
-              <Sparkles className="size-3 text-primary" />AI 编 Solo
-            </Button>
-            <Button type="button" size="xs" variant="ghost" className="ml-auto h-7 text-xs text-muted-foreground"
-              disabled={busy} onClick={() => setComposeTab("score")}>
-              ＋ 添加歌词转为弹唱
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSelectTabTarget(selected)}>
+              <Pencil />编辑
             </Button>
           </div>
-        </div>
-      ) : (
-      <div className="compose-palette" aria-label="常用和弦与编辑方式">
+
+                ) : (
         <div className="compose-palette-mode">
           <Button type="button" size="sm" variant={stamp ? "default" : "outline"} aria-pressed={stamp}
             disabled={busy || current.score.Lines.length === 0}
@@ -175,13 +158,109 @@ export function ComposeToolbar({
               setLyricTool(false);
               if (!pickedChord) setPickedChord(palette[0]);
               setStamp((active) => !active);
-            }}>{stamp ? `连点 ${pickedChord}` : "连点"}</Button>
+            }}><MousePointerClick aria-hidden="true" />{stamp ? `连点 ${pickedChord}` : "连点和弦"}</Button>
           <Button type="button" size="sm" variant={lyricTool ? "default" : "outline"}
             disabled={busy || current.score.Lines.length === 0} aria-pressed={lyricTool}
             onClick={() => { setStamp(false); setLyricTool((active) => !active); }}
-            title="点击后，在谱面点一行即可改词">{lyricTool ? "点歌词改词" : "改词"}</Button>
-          <span className="compose-palette-label">{paletteLabel} 调常用和弦：</span>
+            title="点击后，在谱面点一行即可改词"><Pencil aria-hidden="true" />{lyricTool ? "点行改词" : "改词"}</Button>
         </div>
+        )}
+        <label className="flex items-center gap-1 text-muted-foreground">
+          音色
+          <StudioSelect label="写谱试听音色" value={composeTone}
+            options={guitarTones.map(({ value, label }) => [value, label])}
+            onChange={(value) => {
+              const tone = value as GuitarTone;
+              setComposeTone(tone);
+              localStorage.setItem("stringnote.composeTone", tone);
+            }} />
+        </label>
+        {!isTabOnly && <>
+        <span className="compose-toolbar-divider" aria-hidden="true" />
+        <Button type="button" size="sm" variant="outline"
+          disabled={busy || !current.score.Lines.some((line) => line.Chords.length)}
+          onClick={() => onOptimizeVoicings(current.score)}>顺畅把位</Button>
+        <div ref={setChordToolbar} />
+        </>}
+        <DropdownMenu.Root open={tabToolsOpen} onOpenChange={setTabToolsOpen}>
+          <DropdownMenu.Trigger asChild>
+            <Button type="button" size="sm" variant="outline" disabled={busy} className="compose-add-tab" title="添加或编辑六线谱">
+              {isTabOnly ? "谱段" : tabCount > 0 ? `六线谱 (${tabCount})` : "六线谱"}<ChevronDown />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content className="library-menu" align="start" sideOffset={4} collisionPadding={8}>
+              <DropdownMenu.Item className="library-menu-item"
+                onSelect={() => void onInsertTabSection({ kind: "intro" })}>添加前奏六线谱…</DropdownMenu.Item>
+              {!isTabOnly && <DropdownMenu.Item className="library-menu-item" disabled={!current.score.Lines.length}
+                onSelect={() => {
+                  const count = current.score.Lines.length;
+                  const index = focusLine?.index;
+                  const afterLine = index !== undefined && index >= 0 && index < count
+                    ? index : Math.max(0, Math.floor(count / 2) - 1);
+                  void onInsertTabSection({ kind: "interlude", afterLine });
+                }}>添加间奏六线谱…</DropdownMenu.Item>}
+              <DropdownMenu.Item className="library-menu-item"
+                onSelect={() => void onInsertTabSection({ kind: "outro" })}>添加尾奏六线谱…</DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+              {!isTabOnly && <DropdownMenu.Item className="library-menu-item"
+                disabled={!current.score.Lines.some((line) => !line.IsReferenceLine && line.Chords.some((chord) => chord.Name.trim()))}
+                onSelect={onOpenSongGroove}>用本曲和弦生成伴奏六线谱…</DropdownMenu.Item>}
+              <DropdownMenu.Item className="library-menu-item"
+                onSelect={onOpenAiSolo}>
+                <Sparkles className="mr-1 inline size-3.5" />AI 编 Solo…
+              </DropdownMenu.Item>
+              {isTabOnly && <DropdownMenu.Item className="library-menu-item" onSelect={() => setComposeTab("score")}>添加歌词转为弹唱…</DropdownMenu.Item>}
+              {current.score.TabSections.length > 0 && (
+                <>
+                  <DropdownMenu.Separator className="library-menu-separator" />
+                  <DropdownMenu.CheckboxItem className="library-menu-item" checked={current.score.ShowTabSections !== false}
+                    onCheckedChange={(visible) => void mutate("edit_tab", { edit: { kind: "setVisibility", visible } },
+                      visible ? "已显示谱面的六线谱。" : "已隐藏谱面的六线谱。")}>
+                    <DropdownMenu.ItemIndicator>✓ </DropdownMenu.ItemIndicator>在谱面上显示六线谱
+                  </DropdownMenu.CheckboxItem>
+                  {current.score.TabSections.map((section, index) => {
+                    const kind = tabKind(section);
+                    const anchor = section.InsertAfterLineIndex ?? -1;
+                    const position = kind === "intro" ? "开头" : kind === "outro" ? "结尾"
+                      : anchor >= 0 ? `第 ${anchor + 1} 句后` : "句间";
+                    return (
+                      <DropdownMenu.Group key={index}>
+                        <DropdownMenu.Separator className="library-menu-separator" />
+                        <DropdownMenu.Item className="library-menu-item" disabled={current.score.ShowTabSections === false}
+                          onSelect={() => void onTogglePaperTabPreview(index)}>
+                          {previewedTab?.id === current.id && previewedTab.section === index ? "停止试听" : "试听"}「{tabTitle(section)}」
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item className="library-menu-item" onSelect={() => onSelectTabTarget(index)}>
+                          编辑「{tabTitle(section)}」（{position} · {section.Bars.length} 小节）
+                        </DropdownMenu.Item>
+                      </DropdownMenu.Group>
+                    );
+                  })}
+                </>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+
+        <div className="compose-document-tools" aria-label="编辑与页面">
+          {!isTabOnly && <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
+            onClick={() => setComposeTab("score")}><Music aria-hidden="true" />整曲编辑</Button>}
+          <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
+            onClick={() => setComposeTab("details")}><FileSliders aria-hidden="true" />曲目信息</Button>
+          {isTabOnly ? (
+          <Button type="button" size="sm" variant="outline" disabled={busy || !layout?.fitsPng}
+            aria-pressed={paged} onClick={() => setA4(!a4)}>{paged ? "连续预览" : "A4 分页"}</Button>
+          ) : <Button type="button" size="sm" variant="outline" aria-expanded={showLayout}
+            aria-controls="compose-layout" onClick={() => setShowLayout(value => !value)}>
+            <PanelsTopLeft />排版<ChevronDown className={showLayout ? "rotate-180" : ""} />
+          </Button>}
+        </div>
+      </div>
+      {!isTabOnly && (
+      <div className="compose-palette" aria-label="常用和弦与编辑方式">
+          <span className="compose-palette-label">{paletteLabel} 调</span>
+
         <div className="compose-palette-chords">
           {palette.map((chord) => {
             const custom = customChords.find((entry) => entry.key.toLowerCase() === customKey.toLowerCase() &&
@@ -224,8 +303,8 @@ export function ComposeToolbar({
       </div>
       )}
 
-      <div className="compose-tools">
-        <label className="flex items-center gap-1 text-muted-foreground">
+      {!isTabOnly && <div className="compose-tools compose-layout" id="compose-layout" hidden={!showLayout}>
+<label className="flex items-center gap-1 text-muted-foreground">
           排版
           <StudioSelect label="谱面排版" value={columnMode} disabled={busy}
             options={[[0, "合行紧凑"], [1, "逐句单行"], [2, "双栏对照"]]}
@@ -239,89 +318,9 @@ export function ComposeToolbar({
         <Button type="button" size="sm" variant={overview ? "default" : "outline"} aria-pressed={overview} disabled={busy}
           onClick={() => void mutate("set_score_chord_presentation", { mode: chordDisplay, overview: !overview },
             overview ? "已隐藏谱首和弦图。" : "已显示谱首和弦图。")}>谱首和弦图</Button>
-        <label className="flex items-center gap-1 text-muted-foreground">
-          音色
-          <StudioSelect label="写谱试听音色" value={composeTone}
-            options={guitarTones.map(({ value, label }) => [value, label])}
-            onChange={(value) => {
-              const tone = value as GuitarTone;
-              setComposeTone(tone);
-              localStorage.setItem("stringnote.composeTone", tone);
-            }} />
-        </label>
-        <span className="compose-toolbar-divider" aria-hidden="true" />
-        <Button type="button" size="sm" variant="outline"
-          disabled={busy || !current.score.Lines.some((line) => line.Chords.length)}
-          onClick={() => onOptimizeVoicings(current.score)}>顺畅把位</Button>
-        <div ref={setChordToolbar} />
-        <DropdownMenu.Root open={tabToolsOpen} onOpenChange={setTabToolsOpen}>
-          <DropdownMenu.Trigger asChild>
-            <Button type="button" size="sm" variant="outline" disabled={busy} className="compose-add-tab" title="添加或编辑六线谱">
-              {tabCount > 0 ? `六线谱 (${tabCount})` : "＋ 六线谱"}
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content className="library-menu" align="start" sideOffset={4} collisionPadding={8}>
-              <DropdownMenu.Item className="library-menu-item"
-                onSelect={() => void onInsertTabSection({ kind: "intro" })}>添加前奏六线谱…</DropdownMenu.Item>
-              <DropdownMenu.Item className="library-menu-item" disabled={!current.score.Lines.length}
-                onSelect={() => {
-                  const count = current.score.Lines.length;
-                  const index = focusLine?.index;
-                  const afterLine = index !== undefined && index >= 0 && index < count
-                    ? index : Math.max(0, Math.floor(count / 2) - 1);
-                  void onInsertTabSection({ kind: "interlude", afterLine });
-                }}>添加间奏六线谱…</DropdownMenu.Item>
-              <DropdownMenu.Item className="library-menu-item"
-                onSelect={() => void onInsertTabSection({ kind: "outro" })}>添加尾奏六线谱…</DropdownMenu.Item>
-              <DropdownMenu.Separator className="library-menu-separator" />
-              <DropdownMenu.Item className="library-menu-item"
-                disabled={!current.score.Lines.some((line) => !line.IsReferenceLine && line.Chords.some((chord) => chord.Name.trim()))}
-                onSelect={onOpenSongGroove}>用本曲和弦生成伴奏六线谱…</DropdownMenu.Item>
-              <DropdownMenu.Item className="library-menu-item"
-                onSelect={onOpenAiSolo}>
-                AI 按本曲和弦编间奏 Solo…
-              </DropdownMenu.Item>
-              {current.score.TabSections.length > 0 && (
-                <>
-                  <DropdownMenu.Separator className="library-menu-separator" />
-                  <DropdownMenu.CheckboxItem className="library-menu-item" checked={current.score.ShowTabSections !== false}
-                    onCheckedChange={(visible) => void mutate("edit_tab", { edit: { kind: "setVisibility", visible } },
-                      visible ? "已显示谱面的六线谱。" : "已隐藏谱面的六线谱。")}>
-                    <DropdownMenu.ItemIndicator>✓ </DropdownMenu.ItemIndicator>在谱面上显示六线谱
-                  </DropdownMenu.CheckboxItem>
-                  {current.score.TabSections.map((section, index) => {
-                    const kind = tabKind(section);
-                    const anchor = section.InsertAfterLineIndex ?? -1;
-                    const position = kind === "intro" ? "开头" : kind === "outro" ? "结尾"
-                      : anchor >= 0 ? `第 ${anchor + 1} 句后` : "句间";
-                    return (
-                      <DropdownMenu.Group key={index}>
-                        <DropdownMenu.Separator className="library-menu-separator" />
-                        <DropdownMenu.Item className="library-menu-item" disabled={current.score.ShowTabSections === false}
-                          onSelect={() => void onTogglePaperTabPreview(index)}>
-                          {previewedTab?.id === current.id && previewedTab.section === index ? "停止试听" : "试听"}「{tabTitle(section)}」
-                        </DropdownMenu.Item>
-                        <DropdownMenu.Item className="library-menu-item" onSelect={() => onSelectTabTarget(index)}>
-                          编辑「{tabTitle(section)}」（{position} · {section.Bars.length} 小节）
-                        </DropdownMenu.Item>
-                      </DropdownMenu.Group>
-                    );
-                  })}
-                </>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-
-        <div className="compose-document-tools" aria-label="编辑与页面">
-          <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
-            onClick={() => setComposeTab("score")}>词与和弦编辑</Button>
-          <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
-            onClick={() => setComposeTab("details")}>曲谱信息</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy || !layout?.fitsPng}
+                  <Button type="button" size="sm" variant="outline" disabled={busy || !layout?.fitsPng}
             aria-pressed={paged} onClick={() => setA4(!a4)}>{paged ? "连续预览" : "A4 分页"}</Button>
-        </div>
+      </div>}
         {paged && (
           <nav id="a4-controls" aria-label="A4 分页">
             <Button id="a4-previous" type="button" size="sm" variant="outline" disabled={pageIndex === 0}
@@ -332,7 +331,6 @@ export function ComposeToolbar({
               onClick={() => onTurnScorePage(pageIndex + 1)}>下一页</Button>
           </nav>
         )}
-      </div>
 
       {composeTab === "details" && (
         <StudioDialog key={`details-${openedVersion}`} label="曲谱信息" returnToScore editor={{ busy: false, feedback: status }}

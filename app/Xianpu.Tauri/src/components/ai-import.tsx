@@ -84,6 +84,10 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
   }
 
   return <section className="ai-import" aria-label="AI 识谱与编排" aria-busy={busy}>
+    <header className="tool-dialog-head">
+      <div><h2>AI 识谱与编排</h2><p className="text-xs text-muted-foreground">选择模式，复制提示词给外部 AI，再粘贴返回的谱面 JSON。</p></div>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>关闭</Button>
+    </header>
     <div className="flex flex-wrap items-center gap-2">
       <label>工作模式 <NativeSelect value={mode} disabled={busy} onChange={(event) => {
         setMode(event.target.value as typeof mode);
@@ -103,7 +107,7 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
           message("请展开提示词并手动复制。", true);
         }
       }}>复制提示词</Button>
-      <Button type="button" variant="ghost" disabled={busy} onClick={close}>关闭</Button>
+
     </div>
     {arranging && <>
       <div className="ai-arrangement-fields">

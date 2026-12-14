@@ -6,7 +6,7 @@ pub(crate) struct BackingMix {
     pub sync_offset: f64,
     pub bpm: i32,
     pub click: Option<(ClickTrack, std::sync::Arc<AtomicU32>)>,
-    pub guide: Option<(PreparedTrack, f32)>,
+    pub guide: Option<(PreparedTrack, std::sync::Arc<AtomicU32>)>,
 }
 
 pub(crate) struct ClickTrack {
@@ -43,35 +43,79 @@ impl ClickTrack {
     }
 }
 
+// Keep only the beat positions. Baking the guitar and metronome into a single
+// waveform prevented either fader from working during TAB playback.
+pub(super) struct TabMix {
+    settings: crate::TabClick,
+    beats: Vec<(usize, bool)>,
+    sounds: ClickTrack,
+}
+
+impl TabMix {
+    pub(super) fn sample(&self, frame: usize, guitar: f32) -> f32 {
+        let guitar = guitar * f32::from_bits(self.settings.guitar_gain.load(Ordering::Relaxed));
+        let index = self.beats.partition_point(|&(start, _)| start <= frame);
+        if index == 0 { return guitar; }
+        let (start, accent) = self.beats[index - 1];
+        let sound = if accent { &self.sounds.accent } else { &self.sounds.normal };
+        let click = sound.get(frame - start).copied().unwrap_or_default();
+        (guitar + click * f32::from_bits(self.settings.click_gain.load(Ordering::Relaxed))).clamp(-1.0, 1.0)
+    }
+}
+
 pub(super) fn mix_tab_clicks(
     track: &mut PreparedTrack,
     steps: &[stringnote_score::TabPlaybackStep],
     bpm: f64,
     settings: &crate::TabClick,
 ) {
-    let channels = usize::from(track.channels.get());
     let rate = track.sample_rate.get();
     let frames_per_quarter = f64::from(rate) * 60.0 / bpm;
-    let frames = track.samples.len() / channels;
-    for sample in &mut track.samples { *sample *= settings.guitar_gain; }
+    let frames = track.samples.len() / usize::from(track.channels.get());
+    let mut positions = Vec::new();
     let mut begin_beat = 0.0;
     for bar_steps in steps.chunk_by(|a, b| a.visit == b.visit) {
         let first = bar_steps.first().unwrap();
         let end_beat = begin_beat + bar_steps.iter().map(|step| step.quarter_beats).sum::<f64>();
         let (beats, unit) = settings.meters.get(first.bar).copied()
             .filter(|&(beats, unit)| beats > 0 && unit > 0).unwrap_or((4, 4));
-        let click = ClickTrack::new(rate, beats, settings.click_gain);
-        let start = (begin_beat * frames_per_quarter).round() as usize;
-        let end = ((end_beat * frames_per_quarter).round() as usize).min(frames);
+        let start = (begin_beat * frames_per_quarter).round();
+        let end = (end_beat * frames_per_quarter).round().min(frames as f64);
         let period = frames_per_quarter * 4.0 / f64::from(unit);
-        for frame in start..end {
-            let sound = click.sample(frame as u64, start as f64, period);
-            for sample in &mut track.samples[frame * channels..(frame + 1) * channels] {
-                *sample = (*sample + sound).clamp(-1.0, 1.0);
-            }
+        for beat in 0..frames {
+            let frame = (start + beat as f64 * period).round();
+            if frame >= end { break; }
+            positions.push((frame as usize, beat.is_multiple_of(usize::from(beats))));
         }
         begin_beat = end_beat;
     }
+    track.tab_mix = Some(TabMix {
+        settings: settings.clone(), beats: positions, sounds: ClickTrack::new(rate, 4, 1.0),
+    });
+}
+
+#[test]
+fn live_tab_levels_are_independent_and_one_shot_ends() {
+    use std::sync::Arc;
+    let guitar_gain = Arc::new(AtomicU32::new(0));
+    let click_gain = Arc::new(AtomicU32::new(1f32.to_bits()));
+    let track = PreparedTrack {
+        channels: 1.try_into().unwrap(), sample_rate: 48000.try_into().unwrap(),
+        samples: vec![0.5; 400], start_seconds: 0.0, end_seconds: 400.0 / 48000.0,
+        tab_mix: Some(TabMix {
+            settings: crate::TabClick {
+                meters: vec![], guitar_gain: guitar_gain.clone(), click_gain: click_gain.clone(),
+            },
+            beats: vec![(0, true)], sounds: ClickTrack::new(48000, 4, 1.0),
+        }),
+    };
+    let (_, mut source) = crate::tab_loop::TabLoopControl::new(track, false);
+    assert!(source.by_ref().take(100).map(f32::abs).sum::<f32>() > 1.0);
+    click_gain.store(0, Ordering::Relaxed);
+    assert_eq!(source.next(), Some(0.0));
+    guitar_gain.store(0.5f32.to_bits(), Ordering::Relaxed);
+    assert_eq!(source.next(), Some(0.25));
+    assert_eq!(source.count(), 298);
 }
 
 pub(super) fn count_in_samples(rate: u32, bpm: f64, beats: u8, unit: u8) -> Vec<f32> {
@@ -139,6 +183,8 @@ impl BackingMix {
                 click.sample(frame, first, period) * gain
             });
         let guide = self.guide.as_ref().map_or(0.0, |(guide, volume)| {
+            let volume = f32::from_bits(volume.load(Ordering::Relaxed));
+            if volume == 0.0 { return 0.0; }
             // The guitar is rendered at the effective tempo, so the same source-time mapping
             // works after a seek or when the A–B loop returns to its first output frame.
             let elapsed = (frame as f64 - first) / source_to_frames / f64::from(speed);

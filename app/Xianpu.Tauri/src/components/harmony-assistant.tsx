@@ -20,17 +20,17 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
   return (
     <section className="flex max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="选调与和声透视">
       {/* Header (03-harmony-assistant.png) */}
-      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="tool-dialog-head">
         <div className="flex items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
             <Sparkles className="size-4" />
           </div>
           <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">智能选调与全曲和声透视 · {score.Title || "当前曲谱"}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">自动测算「零/少大横按」最佳变调夹方案，并透视全曲顺阶、副属离调与借用色彩和弦</p>
+            <h2 className="m-0 text-sm font-bold text-foreground">选调与和声 · {score.Title || "当前曲谱"}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">比较变调夹位置和横按次数，查看各段和弦的调内功能与借用关系。</p>
           </div>
         </div>
-        <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={close}>
+        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={close}>
           <X className="size-4" />
         </Button>
       </div>

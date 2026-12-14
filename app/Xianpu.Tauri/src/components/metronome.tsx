@@ -117,18 +117,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
         <>
           <Square aria-hidden="true" />
           <span>节拍器 · {validTempo ? tempo : activeConfig.current.bpm}</span>
-          <span className="ml-1 inline-flex items-center gap-1" aria-label={`第 ${activeBeat + 1} / ${beats} 拍`}>
-            {Array.from({ length: beats }, (_, idx) => (
-              <span
-                key={idx}
-                className={`inline-block size-2 rounded-full transition-transform duration-75 ${
-                  idx === activeBeat
-                    ? (idx === 0 ? "scale-125 bg-emerald-300 shadow-[0_0_6px_rgba(110,231,183,0.9)]" : "scale-110 bg-white")
-                    : "bg-white/30"
-                }`}
-              />
-            ))}
-          </span>
+          <BeatStrip active={activeBeat} beats={beats} />
         </>
       ) : (
         <><Play aria-hidden="true" />节拍器</>
@@ -172,4 +161,11 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
       volumePortal,
     )}
   </>;
+}
+
+export function BeatStrip({ active, beats }: { active: number; beats: number }) {
+  return <span className="beat-strip" aria-label={active < 0 ? "等待首拍" : "第 " + (active + 1) + " 拍"}>
+    {Array.from({ length: beats }, (_, index) =>
+      <span key={index} data-active={index === active || undefined}>{index + 1}</span>)}
+  </span>;
 }

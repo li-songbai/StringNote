@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Suspense, lazy, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
-import { Maximize2, Minimize2, Music, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { ArrowDownToLine, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { StudioSelect } from "@/components/studio-select";
+import { tabTitle } from "@/tab";
 import { Metronome } from "@/components/metronome";
 import {
   practiceVolumeDefaults,
@@ -20,6 +22,10 @@ import type { DesktopTrayState, LibrarySummary } from "@/api/studio-types";
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
 export interface PracticeDockProps {
+  tabSection: number;
+  selectSection: (index: number) => void;
+  previewing: boolean;
+  toggleTab: () => void;
   current: OpenScore | null;
   rows: LibrarySummary[];
   busy: boolean;
@@ -44,6 +50,7 @@ export interface PracticeDockProps {
 }
 
 export function PracticeDock({
+  tabSection, selectSection, previewing, toggleTab,
   current,
   rows,
   busy,
@@ -71,16 +78,28 @@ export function PracticeDock({
   const auditionVolume = usePracticeVolumes((value) => value.audition);
   const prevAudition = useRef<number>(practiceVolumeDefaults.audition);
   const score = current?.score;
+  const practiceTab = !current?.backing && score && !score.Lines.length && score.ShowTabSections !== false
+    ? score.TabSections[tabSection] : undefined;
 
   return (
     <section className="practice-dock" aria-label="练琴专注模式">
       <div className="practice-dock-primary">
-        <span className="practice-dock-caption"><Music aria-hidden="true" />练琴专注模式</span>
-        <Button type="button" className="practice-dock-button practice-dock-scroll" variant="outline"
+        {practiceTab && score ? <>
+          {score.TabSections.length > 1 && <StudioSelect label="练琴谱段" className="tab-section-select"
+            value={tabSection} disabled={previewing || busy}
+            options={score.TabSections.map((item, index) => [index, (index + 1) + " · " + tabTitle(item)])}
+            onChange={(value) => selectSection(Number(value))} />}
+          <Button type="button" className="practice-dock-button practice-dock-play" disabled={busy}
+            aria-keyshortcuts="Space" title={tabTitle(practiceTab) + "（空格）"} onClick={toggleTab}>
+            {previewing ? <><Square />停止</> : <><Play />播放六线谱</>}
+          </Button>
+        </> : !current?.backing && <span className="practice-dock-caption"><Music aria-hidden="true" />练琴专注模式</span>}
+        <Button type="button" className={practiceTab || current?.backing ? "practice-dock-button" : "practice-dock-button practice-dock-scroll"} variant="outline"
           disabled={!current} aria-pressed={practiceScroll}
-          title={current?.backing ? "自动滚屏；空格键控制伴奏" : "自动滚屏；空格键可开始或暂停"}
+          title={practiceTab ? "自动滚屏；空格键控制六线谱" : current?.backing ? "自动滚屏；空格键控制伴奏" : "自动滚屏；空格键可开始或暂停"}
           onClick={() => setPracticeScroll((active) => !active)}>
-          {practiceScroll ? "暂停滚屏" : "滚屏"}
+          {practiceScroll ? <Pause /> : practiceTab || current?.backing ? <ArrowDownToLine /> : <Play />}
+          {practiceScroll ? "暂停滚屏" : "自动滚屏"}
         </Button>
         {current?.backing ? (
           <div ref={setPracticeMeterButtonPortal} />
@@ -90,12 +109,12 @@ export function PracticeDock({
         )}
         <div className="practice-volume-slot">
           <Button type="button" className="practice-dock-button" variant="outline"
-            aria-expanded={practiceMixerOpen} onClick={() => setPracticeMixerOpen((open) => !open)}>音量</Button>
+            aria-expanded={practiceMixerOpen} onClick={() => setPracticeMixerOpen((open) => !open)}><Volume2 />音量</Button>
           {practiceMixerOpen && (
             <div className="practice-volume-panel" aria-label="练琴音量">
               <div className="flex items-center gap-2 text-xs">
                 <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
-                  aria-label={auditionVolume === 0 ? "取消吉他试听静音" : "静音吉他试听"}
+                  aria-label={auditionVolume === 0 ? "取消吉他静音" : "静音吉他"}
                   onClick={() => {
                     if (auditionVolume > 0) {
                       prevAudition.current = auditionVolume;
@@ -106,8 +125,8 @@ export function PracticeDock({
                   }}>
                   {auditionVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
                 </Button>
-                <span className="shrink-0">吉他试听</span>
-                <Slider className="flex-1" aria-label="吉他试听音量" min={0} max={100} value={[auditionVolume]}
+                <span className="shrink-0">吉他</span>
+                <Slider className="flex-1" aria-label="吉他音量" min={0} max={100} value={[auditionVolume]}
                   onValueChange={([next]) => {
                     if (typeof next === "number") {
                       if (next > 0) prevAudition.current = next;
@@ -130,7 +149,7 @@ export function PracticeDock({
             </div>
           )}
         </div>
-        <Button type="button" className="practice-dock-button" variant="outline" onClick={onOpenTuner}>调音</Button>
+        <Button type="button" className="practice-dock-button" variant="outline" onClick={onOpenTuner}><AudioLines />调音</Button>
         {current && (
           <label className="picker practice-dock-button practice-audio-picker">
             {current.backing ? "更换伴奏" : "绑定伴奏"}
@@ -147,7 +166,7 @@ export function PracticeDock({
           </Button>
         )}
         <Button type="button" className="practice-dock-button" variant="outline" title="回到写谱编曲（F5）"
-          onClick={onExitPractice}>退出练琴</Button>
+          onClick={onExitPractice}><LogOut />退出练琴</Button>
       </div>
 
       {current?.backing && (

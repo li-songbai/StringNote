@@ -52,6 +52,7 @@ export function useScoreViewport({
   const paperViewport = useRef<HTMLDivElement>(null);
   const scoreScroll = useRef<HTMLElement>(null);
 
+  const wheelAnchor = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : zoom;
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
@@ -89,15 +90,37 @@ export function useScoreViewport({
 
   useEffect(() => {
     const viewport = paperViewport.current;
-    if (!hasScore || mode !== "compose" || !viewport) return;
+    if (!hasScore || (mode !== "compose" && mode !== "practice") || !viewport) return;
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || event.deltaY === 0) return;
+      if ((!event.ctrlKey && !event.metaKey) || event.defaultPrevented || !event.deltaY || event.altKey || event.shiftKey ||
+        Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
+        (event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable],[role=slider]"))) return;
       event.preventDefault();
+      const limit = event.deltaY < 0 ? (mode === "compose" ? 200 : 150) : (mode === "compose" ? 50 : 70);
+      if (activeZoom === limit) return;
+      const rect = canvas.current?.getBoundingClientRect();
+      if (rect?.width && rect.height) {
+        wheelAnchor.current = {
+          x: (event.clientX - rect.left) / rect.width,
+          y: (event.clientY - rect.top) / rect.height,
+          left: event.clientX, top: event.clientY,
+        };
+      }
       adjustZoom(event.deltaY < 0 ? 10 : -10);
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [adjustZoom, hasScore, mode]);
+  }, [activeZoom, adjustZoom, hasScore, mode]);
+
+  // Keep the passage under the pointer stationary, even on long sheets.
+  useLayoutEffect(() => {
+    const anchor = wheelAnchor.current;
+    wheelAnchor.current = null;
+    const rect = canvas.current?.getBoundingClientRect();
+    if (!anchor || !rect || !paperViewport.current || !scoreScroll.current) return;
+    paperViewport.current.scrollLeft += rect.left + rect.width * anchor.x - anchor.left;
+    scoreScroll.current.scrollTop += rect.top + rect.height * anchor.y - anchor.top;
+  }, [activeZoom, mode, scoreId]);
 
   useLayoutEffect(() => {
     if (!scoreId || mode !== "compose") return;
@@ -108,7 +131,7 @@ export function useScoreViewport({
   useEffect(() => {
     const viewport = paperViewport.current;
     const scroll = scoreScroll.current;
-    if (!hasScore || mode !== "compose" || !viewport || !scroll) return;
+    if (!hasScore || (mode !== "compose" && mode !== "practice") || !viewport || !scroll) return;
     let pan: { pointer: number; buttons: number; x: number; y: number; left: number; top: number } | undefined;
     const start = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || (event.button !== 0 && event.button !== 1) || pan || !(event.target instanceof Element) ||

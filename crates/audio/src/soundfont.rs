@@ -387,6 +387,7 @@ pub(super) fn render_tab_preview(
         sample.iter_mut().for_each(|value| *value *= gain);
     }
     Ok(PreparedTrack {
+        tab_mix: None,
         channels: NonZeroU16::new(2).unwrap(),
         sample_rate: NonZeroU32::new(SAMPLE_RATE).unwrap(),
         samples: pcm,

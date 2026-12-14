@@ -118,10 +118,7 @@ export function tabColumnMark(meta: TabColumnMeta | undefined) {
     !meta.IsRest && letRing ? "L.R." : "", !meta.IsRest && accent ? ">" : ""].filter(Boolean).join(" ");
 }
 
-const staffTop = 34;
-const expressionHeight = 24;
 const spacing = 10;
-const rowHeight = 120;
 const barPadding = 8;
 const tabPrefix = 39;
 const sectionHeading = 25;
@@ -742,7 +739,7 @@ function drawFragment(
     const heading = [String(index + 1), bar.PickupTicks ? "弱起" : "", bar.Marker].filter(Boolean).join(" · ");
     context.save();
     context.beginPath();
-    context.rect(x + 1, y, width - 3, rowHeight);
+    context.rect(x + 1, y, width - 3, 16);
     context.clip();
     label(context, heading, x + 4, y + 12, muted, `10px ${sans}`);
     context.restore();
@@ -802,15 +799,14 @@ function drawFragment(
       for (let i = positions.length - 2; i >= 0; i--) positions[i] = Math.min(positions[i], positions[i + 1] - chordWidths[i] - 4);
     }
     context.beginPath();
-    context.rect(x + 1, y + 20, Math.max(1, width - 2), 16);
+    const chordTop = y + (endingMask ? 28 : 16);
+    context.rect(x + 1, chordTop, Math.max(1, width - 2), 16);
     context.clip();
-    for (const [i, mark] of chords.entries()) label(context, mark.Text, Math.max(x + 2, positions[i]), y + 32, green, font);
+    for (const [i, mark] of chords.entries()) label(context, mark.Text, Math.max(x + 2, positions[i]), chordTop + 12, green, font);
     context.restore();
   }
-  if (top > y + staffTop) {
-    drawPitchMarks(context, part, notes, x, top, cellX, bends);
-    drawColumnTechniques(context, part, notes, top, cellX, bendLift);
-  }
+  drawPitchMarks(context, part, notes, x, top, cellX, bends);
+  drawColumnTechniques(context, part, notes, top, cellX, bendLift);
   for (const note of notes) {
     const center = cellX(note.Column);
     const stringY = top + note.StringIndex * spacing;
@@ -840,28 +836,50 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
   const rightEdge = x + width;
   const geometries = rows.map((row, index) => {
     const notes = row.map(visibleNotes);
-    const needsExpression = row.some((part, at) => notes[at].some((note) => {
-      const { technique } = tabArticulation(note);
-      return bendTechniques.has(technique) || [4, 5, 6, 15, 16].includes(technique) || !!note.BendCurve?.length;
-    }) || part.bar.ColumnMetas.some((mark) => {
-      if (mark.IsRest || mark.Column < part.first || mark.Column >= part.end) return false;
-      const { accent, palmMute, letRing, strum } = tabColumnExpression(mark);
-      return accent || palmMute || letRing || strum;
-    }));
     const offsets = row.map(columnOffsets);
     const bends = row.map((part, at) => layoutBends(part, notes[at], offsets[at]));
     const bendLift = Math.max(0, ...bends.flat().map(({ lane }) => lane * bendLaneStep));
-    const expression = needsExpression ? expressionHeight + 18 + bendLift : 0;
+    // Bar numbers, endings and chord names stack from above. Techniques are
+    // drawn relative to the strings, so reserve only the highest mark per bar.
+    let staffTop = editor ? 34 : 24;
+    let below = editor ? 36 : section.ShowRhythmStems === false ? 12 : 23;
+    row.forEach(({ bar, first, end }, at) => {
+      const inRange = (mark: { Column: number }) => mark.Column >= first && mark.Column < end;
+      const hasChords = bar.ChordMarks?.some(mark => inRange(mark) && mark.Text.trim());
+      const header = (tabEndingMask(bar) ? 28 : 16) + (hasChords ? 16 : 0);
+      let above = bar.RepeatEnd && (bar.RepeatCount ?? 2) > 2 ? 16 : 8;
+      const previous = at === 0 && index > 0 ? rows[index - 1].at(-1) : undefined;
+      if (previous && visibleNotes(previous).some(note => note.StringIndex === 0 && tabArticulation(note).link)) {
+        above = Math.max(above, 19);
+      }
+      for (const note of notes[at]) {
+        const { technique, link } = tabArticulation(note);
+        if (link || note.GraceFret || [4, 5, 16].includes(technique)) above = Math.max(above, 19);
+        if (technique === 6 || technique === 15) above = Math.max(above, 13);
+      }
+      for (const { lane } of bends[at]) above = Math.max(above, 27 + lane * bendLaneStep);
+      for (const mark of bar.ColumnMetas) {
+        if (!inRange(mark)) continue;
+        const { accent, palmMute, letRing, strum, tuplet } = tabColumnExpression(mark);
+        if (tuplet) below = Math.max(below, section.ShowRhythmStems === false ? 16 : 30);
+        if (mark.IsRest) continue;
+        if (accent) above = Math.max(above, 31 + bendLift);
+        if (palmMute || letRing) above = Math.max(above, 46 + bendLift);
+        if (strum === 3 || strum === 5) above = Math.max(above, 23);
+      }
+      staffTop = Math.max(staffTop, header + above);
+    });
+    const rowHeight = staffTop + spacing * 5 + below;
     let left = leftEdge;
     const boxes = row.map((part, at): TabStaffBox => {
       const box = {
         bar: part.index, left, width: part.width, first: part.first, end: part.end,
-        top: staffTop + expression + (index === 0 ? sectionHeading : 0), height: 5 * spacing, offsets: offsets[at],
+        top: staffTop + (index === 0 ? sectionHeading : 0), height: 5 * spacing, offsets: offsets[at],
       };
       left += part.width;
       return box;
     });
-    return { row, boxes, notes, expression, bends, bendLift };
+    return { row, boxes, notes, staffTop, rowHeight, bends, bendLift };
   });
   const anchors = geometries.flatMap(({ row, boxes, notes }, index) =>
     row.flatMap((part, at) => notes[at]
@@ -905,13 +923,13 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
       segments[next.row].push({ from: leftEdge + 1, to, string, mark, slide, edge: "incoming" });
     }
   }
-  return geometries.map(({ row, boxes, notes, expression, bends, bendLift }, index) => {
+  return geometries.map(({ row, boxes, notes, staffTop, rowHeight, bends, bendLift }, index) => {
     return {
-      height: rowHeight + expression + (index === 0 ? sectionHeading : 0),
+      height: rowHeight + (index === 0 ? sectionHeading : 0),
       boxes,
       draw(context: ScorePaint, y: number) {
         const rowY = index === 0 ? y + sectionHeading : y;
-        const top = rowY + staffTop + expression;
+        const top = rowY + staffTop;
         if (index === 0) {
           const title = tabTitle(section);
           context.font = `bold 11px ${sans}`;

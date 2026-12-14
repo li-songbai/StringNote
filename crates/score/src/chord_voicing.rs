@@ -166,6 +166,24 @@ pub fn score_chord_voicings(name: &str) -> Vec<ChordVoicing> {
             }
         }
     }
+    // Short, root-position grips. Keep existing shape IDs and defaults intact.
+    let easy = match name.trim() {
+        "G" => Some(([3, -1, 0, 0, 0, -1], [3, 0, 0, 0, 0, 0])),
+        "F" => Some(([-1, -1, 3, 2, 1, -1], [0, 0, 3, 2, 1, 0])),
+        "C" => Some(([-1, 3, 2, 0, 1, -1], [0, 3, 2, 0, 1, 0])),
+        "Em" => Some(([0, 2, 2, 0, -1, -1], [0, 2, 3, 0, 0, 0])),
+        "Am" => Some(([-1, 0, 2, 2, 1, -1], [0, 0, 2, 3, 1, 0])),
+        "G/B" => Some(([-1, 2, 0, 0, 0, 3], [0, 1, 0, 0, 0, 3])),
+        _ => None,
+    };
+    if let Some((pattern, fingers)) = easy {
+        let frets = pattern.map(|n| u8::try_from(n).ok());
+        if !choices.iter().any(|choice| choice.frets == frets) {
+            let mut shape = generated_shape(frets, None);
+            shape.fingers = fingers;
+            choices.push(shape);
+        }
+    }
     choices
 }
 
@@ -528,4 +546,22 @@ fn transition(previous: &Slot, previous_shape: &Shape, next: &Slot, next_shape: 
         cost += f64::from(((before.top - after.top).abs() - 4).max(0)) * 0.16;
     }
     cost.max(-3.5) * weight
+}
+
+#[cfg(test)]
+#[test]
+fn compact_grips_and_bass_walk_are_playable() {
+    for name in ["G", "F", "C", "Am", "Em"] {
+        assert!(score_chord_voicings(name).iter().any(|v|
+            v.frets.iter().flatten().count() <= 5 && v.frets.iter().flatten().all(|n| *n <= 3)));
+    }
+    for name in ["G/B", "D/F#", "C/E", "Gadd9", "Gsus4", "Gmaj7"] {
+        let options = score_chord_voicings(name);
+        assert!(!options.is_empty(), "{name}");
+        if name == "G/B" {
+            let bass = options[0].frets.iter().zip([40, 45, 50, 55, 59, 64])
+                .filter_map(|(f, open)| f.map(|n| open + n)).min().unwrap();
+            assert_eq!(bass % 12, 11);
+        }
+    }
 }

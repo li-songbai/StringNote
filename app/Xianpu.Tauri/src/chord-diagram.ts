@@ -115,3 +115,29 @@ export function drawChordDiagram(ctx: ScorePaint, shape: Voicing, x: number, y: 
   });
   ctx.restore();
 }
+
+const pitchNames = "C C# D D# E F F# G G# A A# B".split(" ");
+function bassPitch(name: string) {
+  const match = name.match(/(?:^|\/)([A-G])([#b]?)/g)?.at(-1)?.replace("/", "");
+  return match ? (pitchNames.indexOf(match[0]) + (match[1] === "b" ? 11 : match[1] ? 1 : 0)) % 12 : -1;
+}
+
+export function chordAlternatives(name: string, before = "", after = "") {
+  const match = /^([A-G][#b]?)(m?)(?:7|maj7|add9|sus[24])?(?:\/[A-G][#b]?)?$/.exec(name);
+  if (!match) return [];
+  const [, root, minor] = match;
+  const triad = root + minor;
+  const notes = root.includes("b") ? "C Db D Eb E F Gb G Ab A Bb B".split(" ") : pitchNames;
+  const prev = bassPitch(before), next = bassPitch(after);
+  const items = [minor ? 3 : 4, 7].map(interval => {
+    const bass = (bassPitch(root) + interval) % 12;
+    const steps = [(prev - bass + 12) % 12, (bass - next + 12) % 12];
+    const walk = prev >= 0 && next >= 0 && steps.every(step => step === 1 || step === 2);
+    return { name: triad + "/" + notes[bass], hint: walk ? [notes[prev], notes[bass], notes[next]].join(" → ") : notes[bass] + " 低音", walk };
+  }).sort((a,b) => Number(b.walk) - Number(a.walk));
+  for (const [symbol, hint] of [[triad, "基础三和弦"], [triad + "7", minor ? "小七" : "属七"],
+    [triad + "add9", "加九音"], [root + "sus4", "挂四"], [minor ? root + "sus2" : root + "maj7", minor ? "挂二" : "大七"]]) {
+    items.push({ name: symbol, hint, walk: false });
+  }
+  return items.filter(item => item.name !== name);
+}

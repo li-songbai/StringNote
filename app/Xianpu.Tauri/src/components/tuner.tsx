@@ -249,17 +249,17 @@ export function Tuner({ onClose }: { onClose: () => void }) {
   return (
     <section className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="吉他实时调音器">
       {/* Header (15-tuner-dialog.png) */}
-      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="tool-dialog-head">
         <div className="flex items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
             <Mic className="size-4" />
           </div>
           <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">吉他实时调音器</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">纯本地零延迟 YIN 基频检测（支持 9 种内置调弦与十二平均律；点击下方琴弦卡片听基准音并锁定单弦）</p>
+            <h2 className="m-0 text-sm font-bold text-foreground">吉他调音器</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">选择调弦方式，点击琴弦试听基准音并锁定该弦。</p>
           </div>
         </div>
-        <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={onClose}>
+        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={onClose}>
           <X className="size-4" />
         </Button>
       </div>

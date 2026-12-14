@@ -143,6 +143,24 @@ export function playGuitarSample(
   source.stop(stopAt + 0.01);
 }
 
+// Match the native practice_mix woodblock instead of sweeping oscillator pitch.
+export function woodblockSamples(rate: number, accent: boolean): Float32Array {
+  const pcm = new Float32Array(Math.floor(rate * 0.048));
+  const frequency = accent ? 1320 : 920;
+  const amplitude = (accent ? 0.92 : 0.72) / 1.35; // Allow headroom for the mallet transient.
+  for (let frame = 0; frame < pcm.length; frame++) {
+    const t = frame / rate;
+    const phase = 2 * Math.PI * frequency * t;
+    const body = 0.72 * Math.sin(phase) + 0.28 * Math.sin(phase * 2.38);
+    const mallet = 0.35 * Math.sin(phase * 3.85) * Math.exp(-420 * t);
+    const envelope = Math.min(1, t / 0.0005, (pcm.length - 1 - frame) / (rate * 0.003));
+    pcm[frame] = amplitude * envelope * (body * Math.exp(-92 * t) + mallet);
+  }
+  return pcm;
+}
+
+const clicks = new WeakMap<AudioContext, Map<boolean, AudioBuffer>>();
+
 export function playWoodblockClick(
   audio: AudioContext,
   output: AudioNode,
@@ -151,16 +169,22 @@ export function playWoodblockClick(
   volume: number,
 ) {
   if (volume <= 0) return;
-  const osc = audio.createOscillator();
+  let bank = clicks.get(audio);
+  if (!bank) {
+    bank = new Map();
+    clicks.set(audio, bank);
+  }
+  let buffer = bank.get(accent);
+  if (!buffer) {
+    const samples = woodblockSamples(audio.sampleRate, accent);
+    buffer = audio.createBuffer(1, samples.length, audio.sampleRate);
+    buffer.getChannelData(0).set(samples);
+    bank.set(accent, buffer);
+  }
+  const source = audio.createBufferSource();
   const gain = audio.createGain();
-  osc.type = "triangle";
-  const freq = accent ? 1120 : 820;
-  osc.frequency.setValueAtTime(freq, time);
-  osc.frequency.exponentialRampToValueAtTime(freq * 0.72, time + 0.032);
-  gain.gain.setValueAtTime(0.001, time);
-  gain.gain.exponentialRampToValueAtTime(volume, time + 0.003);
-  gain.gain.exponentialRampToValueAtTime(0.0005, time + 0.038);
-  osc.connect(gain).connect(output);
-  osc.start(time);
-  osc.stop(time + 0.042);
+  source.buffer = buffer;
+  gain.gain.value = volume;
+  source.connect(gain).connect(output);
+  source.start(time);
 }
