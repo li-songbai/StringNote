@@ -6,6 +6,10 @@ import type { TabBar } from "./tab";
 type Preset = Omit<(typeof catalog)[number], "scale"> & { scale: ScaleId };
 export const drillPresets = catalog as Preset[];
 export const defaultDrillPosition = "FollowCaged";
+
+export function normalizeDrillBpm(value: number, fallback: number) {
+  return Math.min(240, Math.max(30, Math.round(Number.isFinite(value) ? value : fallback)));
+}
 export type DrillPositionBounds = readonly [number, number];
 export type DrillOptions = {
   fixedWindowStartFret?: number;

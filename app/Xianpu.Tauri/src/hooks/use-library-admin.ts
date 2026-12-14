@@ -321,7 +321,7 @@ export function useLibraryAdmin({
     if (!file) return;
     void perform(async () => {
       if (!await confirm(
-        "恢复备份会替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
+        "恢复前会先保存本机安全快照，再替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
         { title: "恢复整库备份", kind: "warning" },
       )) return;
       const bytes = await upload(file, 512);
@@ -332,7 +332,8 @@ export function useLibraryAdmin({
       useSession.getState().clear();
       setOpenedVersion((version) => version + 1);
       setPage(0);
-      message(`已恢复整库备份：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
+      setSnapshotVersion((version) => version + 1);
+      message(`已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
       refreshLibrary();
     });
   }

@@ -478,7 +478,7 @@ export function SettingsPanel({
                 <p className="mt-0.5">用于快速回到这台电脑之前的曲库状态（自动保留最近 5 份，不复制原音频文件）。</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <StudioSelect label="历史快照" className="min-w-[230px] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}
+                <StudioSelect label="历史快照" className="min-w-[min(100%,230px)] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}
                   options={snapshots.length ? snapshots.map((item) => [item.id,
                     `${new Date(item.createdAt).toLocaleString()} · ${item.kind === "auto" ? "自动" : item.kind === "manual" ? "手动" : "恢复前"}`])
                     : [["none", "暂无快照"]]} onChange={setSelectedSnapshot} />

@@ -118,6 +118,27 @@ fn live_tab_levels_are_independent_and_one_shot_ends() {
     assert_eq!(source.count(), 298);
 }
 
+fn metronome_beat_unit(beats: u8) -> u8 {
+    if beats == 6 { 8 } else { 4 }
+}
+
+pub(super) fn metronome_measure(rate: u32, bpm: i32, beats: u8) -> Vec<f32> {
+    count_in_samples(rate, f64::from(bpm), beats, metronome_beat_unit(beats))
+}
+
+#[cfg(test)]
+#[test]
+fn standalone_metronome_matches_the_displayed_meter() {
+    for (beats, period) in [(2, 16_000), (3, 16_000), (4, 16_000), (6, 8_000)] {
+        let samples = metronome_measure(32_000, 120, beats);
+        assert_eq!(samples.len(), usize::from(beats) * period);
+        for beat in samples.chunks_exact(period) {
+            assert!(beat[1..100].iter().any(|sample| sample.abs() > 0.01));
+            assert!(beat[2_000..].iter().all(|sample| *sample == 0.0));
+        }
+    }
+}
+
 pub(super) fn count_in_samples(rate: u32, bpm: f64, beats: u8, unit: u8) -> Vec<f32> {
     let period = f64::from(rate) * 240.0 / (bpm * f64::from(unit));
     let frames = (period * f64::from(beats)).round() as u64;
@@ -179,7 +200,7 @@ impl BackingMix {
             .map_or(0.0, |(click, gain)| {
                 let gain = f32::from_bits(gain.load(Ordering::Relaxed));
                 if gain == 0.0 { return 0.0; }
-                let period = if click.beats == 6 { frames_per_beat / 2.0 } else { frames_per_beat };
+                let period = frames_per_beat * 4.0 / f64::from(metronome_beat_unit(click.beats));
                 click.sample(frame, first, period) * gain
             });
         let guide = self.guide.as_ref().map_or(0.0, |(guide, volume)| {

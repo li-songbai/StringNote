@@ -98,9 +98,9 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
   const masteryPct = Math.round((completed.length / Math.max(1, theoryLessons.length)) * 100);
 
   return (
-    <div className="theory-lesson-layout grid min-h-0 flex-1 gap-3.5 lg:grid-cols-[284px_minmax(0,1fr)_308px]" aria-label="四阶 28 节乐理课">
+    <div className="theory-lesson-layout min-h-0 flex-1" aria-label="四阶 28 节乐理课">
       {/* Left Column: Tier Filter + 28 Lessons List */}
-      <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border-border p-0" style={{ boxShadow: "var(--shadow-card)" }}>
+      <Card className="flex min-h-0 flex-col gap-0 overflow-hidden p-0">
         <div className="border-b border-border p-3">
           <ToggleGroup type="single" size="sm" className="studio-segmented theory-lesson-tiers w-full justify-between" aria-label="课程难度" value={tier}
             onValueChange={(id) => {
@@ -122,7 +122,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             const active = item.id === lesson.id;
             const isDone = completed.includes(item.id);
             return (
-              <button key={item.id} type="button" onClick={() => setLessonId(item.id)}
+              <button key={item.id} type="button" aria-current={active ? "true" : undefined} onClick={() => setLessonId(item.id)}
                 className={`flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] transition ${
                   active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
                 }`}>
@@ -137,10 +137,10 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
       </Card>
 
       {/* Center Column: Lesson Content, Step Tabs, Formula Box, Interactive Compare, Quiz */}
-      <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border-border p-0" style={{ boxShadow: "var(--shadow-card)" }}>
-        <div className="space-y-3 border-b border-border px-6 pb-0 pt-5">
+      <Card className="flex min-h-0 flex-col gap-0 overflow-hidden p-0">
+        <div className="theory-lesson-header space-y-2.5 border-b border-border">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-semibold text-accent-foreground">{lesson.unit} · 第 {lesson.code} 课</span>
+            <span className="theory-lesson-kicker">{lesson.unit} · 第 {lesson.code} 课</span>
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-medium tabular-nums text-muted-foreground">步骤 {stepIndex + 1} / {lesson.steps.length}</span>
               <Button type="button" size="sm" variant={done ? "default" : "outline"} className="h-7.5 rounded-full px-3.5 text-xs font-semibold"
@@ -156,21 +156,21 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           </div>
 
           {/* Step Underline Tabs */}
-          <div className="flex flex-wrap gap-2">
+          <div className="theory-lesson-steps" role="group" aria-label="课程步骤">
             {lesson.steps.map((s, idx) => (
-              <button key={s.title} type="button" onClick={() => setStepIndex(idx)}
-                className={`cursor-pointer border-b-2 px-2.5 py-2 text-[13px] transition ${
+              <button key={s.title} type="button" onClick={() => setStepIndex(idx)} aria-current={idx === stepIndex ? "step" : undefined} title={s.title}
+                className={`theory-lesson-step cursor-pointer border-b-2 text-[13px] ${
                   idx === stepIndex
                     ? "border-primary font-semibold text-primary"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}>
-                0{idx + 1} {s.title.length > 18 ? `${s.title.slice(0, 18)}…` : s.title}
+                <span aria-hidden="true">{String(idx + 1).padStart(2, "0")}</span><span>{s.title}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
+        <div className="theory-lesson-body min-h-0 flex-1 space-y-3 overflow-y-auto">
           {step.focus?.hint && (
             <div className="rounded-xl border border-[var(--tint-border)] bg-accent/80 px-3.5 py-2 text-[13px] font-medium text-accent-foreground">
               {step.focus.hint}
@@ -251,11 +251,11 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
       </Card>
 
       {/* Right Column: Glossary + Study Progress & Step Roadmap */}
-      <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border-border p-0" style={{ boxShadow: "var(--shadow-card)" }}>
+      <Card className="flex min-h-0 flex-col gap-0 overflow-hidden p-0">
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
           <div className="text-[11.5px] font-semibold tracking-wider text-muted-foreground">本课必知专业术语 · GLOSSARY</div>
           {lesson.glossary.length > 0 ? lesson.glossary.map((term) => (
-            <div key={term.cn} className="rounded-xl bg-secondary/70 p-3">
+            <div key={term.cn} className="theory-glossary-term py-2.5">
               <div className="text-[13px] font-bold text-foreground">
                 {term.cn} <span className="font-medium text-primary">{term.en}</span>
               </div>
@@ -283,7 +283,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
               <button
                 key={s.title}
                 type="button"
-                onClick={() => setStepIndex(idx)}
+                onClick={() => setStepIndex(idx)} aria-current={idx === stepIndex ? "step" : undefined}
                 className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
                   idx === stepIndex
                     ? "bg-accent font-semibold text-accent-foreground"

@@ -1,5 +1,5 @@
 import { pitchClass, pitchNames } from "./theory";
-import { chordDegreeName, parseKeyName } from "./harmony";
+import { parseKeyName } from "./harmony";
 import { noteLabel, parseChordPitches, preferFlatsForTonic } from "./theory-coaches";
 import type { Score } from "./score";
 
@@ -32,6 +32,8 @@ export type EarQuestion = {
   abCompare?: { diatonic: number[][]; colored: number[][]; diatonicLabel: string; coloredLabel: string };
   /** 4-bar chord breakdown for slot-by-slot transcription and export to groove. */
   progressionBars?: EarProgressionBar[];
+  /** The clip may be in a different mode from the fretboard. */
+  progressionMinor?: boolean;
   /** Optional real song title when extracted from user library. */
   sourceTitle?: string;
 };
@@ -138,6 +140,29 @@ const nonDiatonicBank: {
   },
 ];
 
+// Score labels use numbers in the relative major. Ear training instead asks
+// for Roman numerals relative to the actual tonic, retaining chord quality.
+const romanRoots = ["I", "♭II", "II", "♭III", "III", "IV", "♯IV", "V", "♭VI", "VI", "♭VII", "VII"];
+function earRoman(semitones: number, quality: string, minor: boolean): string {
+  const degree = romanRoots[pitchClass(semitones)];
+  const suffix = quality.replace(/^(m7b5|m7-5|ø7?)$/i, "ø7").replace(/^dim/i, "°").replace(/^m(?!aj)/i, "");
+  return (minor ? degree.toLowerCase() : degree) + suffix;
+}
+
+export function progressionChoices(question: EarQuestion): string[] {
+  const base = question.progressionMinor
+    ? ["i", "ii°", "♭III", "iv", "v", "V", "♭VI", "♭VII"]
+    : ["I", "ii", "iii", "IV", "V", "vi", "vii°", "iv", "♭VII", "V7/vi", "V7/V"];
+  // Don't reveal the order of extensions by listing them in playback order.
+  const extras = question.progressionBars?.map((bar) => bar.roman).sort() ?? [];
+  return [...new Set([...base, ...extras])];
+}
+
+export function matchesProgression(bars: EarProgressionBar[], picks: string[]): boolean {
+  // Choices come directly from the buttons, so IV/iv and V/V7 must stay distinct.
+  return bars.length > 0 && bars.length === picks.length && bars.every((bar, index) => bar.roman === picks[index]);
+}
+
 export function extractLibraryBlindClips(scores: Score[]): LibraryBlindClip[] {
   const clips: LibraryBlindClip[] = [];
   for (const song of scores) {
@@ -179,7 +204,7 @@ export function extractLibraryBlindClips(scores: Score[]): LibraryBlindClip[] {
       const rootSemi = pitchClass(parsed.rootPitch - root);
       const ivs = parsed.allPitches.map((pc) => pitchClass(pc - parsed.rootPitch)).sort((a, b) => a - b);
       return {
-        roman: chordDegreeName(sym, keyText),
+        roman: earRoman(rootSemi, parsed.quality, parsed.isMinor),
         chord: sym,
         midis: ivs.map((iv) => tonicMidi + rootSemi + iv),
       };
@@ -208,6 +233,7 @@ export function buildLibraryClipQuestion(clip: LibraryBlindClip): EarQuestion {
     sequence: clip.bars.map((b) => b.midis),
     tonicMidi,
     progressionBars: clip.bars,
+    progressionMinor: clip.minor,
     sourceTitle: clip.title,
   };
 }
@@ -412,6 +438,7 @@ export function buildEarQuestion(
     sequence,
     tonicMidi,
     progressionBars,
+    progressionMinor: !!target.minor,
   };
 }
 

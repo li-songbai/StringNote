@@ -4,20 +4,23 @@ import { Button } from "@/components/ui/button";
 
 export type DialogFeedback = { text: string; error: boolean };
 
-export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, feedback = editor?.feedback }: {
+export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, className, icon, feedback = editor?.feedback }: {
   label: string;
   close: () => void;
   returnToScore?: boolean;
   appearance?: "settings" | "danger";
   description?: string;
+  icon?: typeof PencilLine;
+  className?: string;
   children: ReactNode;
   editor?: { busy: boolean; feedback?: DialogFeedback };
   feedback?: DialogFeedback;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
   const titleId = useId();
   const captionIcon = appearance === "danger" ? TriangleAlert : appearance === "settings" ? SlidersHorizontal : returnToScore ? PencilLine : null;
-  const CaptionIcon = captionIcon;
+  const CaptionIcon = icon ?? captionIcon;
   const initialFeedback = useRef(feedback);
   const error = feedback?.error && feedback !== initialFeedback.current ? feedback.text : undefined;
   const dismiss = () => { if (!editor?.busy) close(); };
@@ -28,13 +31,32 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   }, []);
   return <dialog ref={ref} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
     aria-describedby={editor && description ? `${titleId}-description` : undefined} data-appearance={appearance}
-    className={editor ? `studio-dialog studio-editor-dialog${returnToScore ? " studio-score-dialog" : ""}` : "studio-dialog"}
+    className={["studio-dialog", editor && "studio-editor-dialog", returnToScore && editor && "studio-score-dialog", className].filter(Boolean).join(" ")}
+    onPointerDownCapture={(event) => {
+      const bounds = event.currentTarget.getBoundingClientRect();
+      backdropPress.current = event.isPrimary && event.button === 0 && event.target === event.currentTarget
+        && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom);
+    }}
+    onPointerCancel={() => { backdropPress.current = false; }}
     onClick={(event) => {
-      if (event.target !== event.currentTarget) return;
+      const startedOnBackdrop = backdropPress.current;
+      backdropPress.current = false;
+      // A click retargeted to the dialog after selecting text inside it is not a dismissal.
+      if (!startedOnBackdrop || event.detail === 0 || event.target !== event.currentTarget) return;
       const bounds = event.currentTarget.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
     }}
-    onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+    onKeyDown={(event) => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented
+        || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)
+        || event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      event.preventDefault();
+      dismiss();
+    }}
+    onCancel={(event) => {
+      event.preventDefault();
+      if (!event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) dismiss();
+    }}>
     {editor && <header className="studio-editor-dialog-header">
       {CaptionIcon && <span className="studio-dialog-emblem"><CaptionIcon aria-hidden="true" /></span>}
       <div className="studio-dialog-heading">

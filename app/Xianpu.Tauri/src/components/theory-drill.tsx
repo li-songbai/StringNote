@@ -1,5 +1,5 @@
 import { webAudioOutput } from "@/web-audio-output";
-import { audibleAudioTime, drillStartTimes } from "@/audio-output-clock";
+import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Toggle } from "@/components/ui/toggle";
-import { defaultDrillPosition, drillPresets, drillScore, generateDrill, type DrillOptions, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
+import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm, type DrillOptions, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
 import { drawScore, layoutScore, type Score } from "@/score";
 import { canvasPng, renderPdf } from "@/print";
@@ -46,7 +46,7 @@ function DrillSelect({ label, value, options, disabled, onChange }: {
   </div>;
 }
 
-type Running = { audio: AudioContext; channels: Record<"demo" | "metro", GainNode>; interval?: number; musicStart?: number; presetId: string; title: string; bpm: number };
+type Running = { audio: AudioContext; channels: Record<"demo" | "metro", GainNode>; interval?: number; musicStart?: number; musicEnd?: number; audible: number; presetId: string; title: string; bpm: number };
 const groups = [...new Set(drillPresets.map((preset) => preset.group))];
 const plans: { title: string; stations: [string, number][] }[] = [
   { title: "均衡全能 15m", stations: [["u1_spider_1234", 180], ["u2_28_disp_beat", 240], ["u3_45_skip_4th_2", 240], ["u5_58_cof_pent", 240]] },
@@ -54,7 +54,7 @@ const plans: { title: string; stations: [string, number][] }[] = [
   { title: "顺阶琶音与五度圈 15m", stations: [["u1_3nps_major", 180], ["u4_52_triad_alt", 210], ["u4_56_7th_alt_up", 240], ["u5_59_cof_major", 270]] },
   { title: "双音和声与 R&B 加花 12m", stations: [["u6_61_ds_3rd_12", 180], ["u6_62_ds_3rd_23", 180], ["u6_63_ds_6th_13", 180], ["u6_65_ds_10th", 180]] },
 ];
-type Workout = { index: number; phase: "playing" | "rest"; deadline: number };
+type Workout = { index: number; phase: "preparing" | "playing" } | { index: number; phase: "rest"; deadline: number };
 type BarRange = readonly [number, number];
 type LiveTabRow = ReturnType<typeof layoutTabRows>[number];
 
@@ -162,7 +162,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     player.current = null;
     if (!active) return;
     window.clearInterval(active.interval);
-    const seconds = active.musicStart === undefined ? 0 : active.audio.currentTime - active.musicStart;
+    const seconds = drillElapsedSeconds(active.audible, active.musicStart, active.musicEnd);
     void active.audio.close().catch(() => {});
     const [event] = appendDrillSession([], active.presetId, active.title, active.bpm, seconds);
     if (event) void recordDrillEvent(event).catch((error) => report.current("练功记录尚未保存，可重试：" + String(error), true));
@@ -236,13 +236,22 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   }, [current, tabWidth]);
 
   async function start(activePreset = preset, activeBpm = bpm, shouldLoop = loop,
-    segment: BarRange | null = barRange, includeCountIn = preRoll, ladder = speedLadder) {
+    segment: BarRange | null = barRange, includeCountIn = preRoll, ladder = speedLadder,
+    station?: { index: number; seconds: number }) {
     const full = activePreset === preset ? drill : generateDrill(activePreset, root, tuning, position, positionBounds, drillOptions);
     const perBar = 4 * activePreset.subdivision;
     const first = segment ? segment[0] * perBar : 0;
     const sequence = segment ? full.slice(first, (segment[1] + 1) * perBar) : full;
     const repeating = shouldLoop || !!segment || ladder;
-    if (player.current || !Number.isInteger(activeBpm) || activeBpm < 30 || activeBpm > 240 || !sequence.length) return;
+    if (player.current) return;
+    if (!Number.isInteger(activeBpm) || activeBpm < 30 || activeBpm > 240 || !sequence.length) {
+      if (station) {
+        setWorkout(null);
+        setTimeLeft(0);
+        message("这站没有可播放的练习音，日课已停止。", true);
+      }
+      return;
+    }
     let active: Running | undefined;
     try {
       const audio = new AudioContext({ latencyHint: "interactive" });
@@ -252,7 +261,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         channels[channel].gain.value = levels.current[channel] / 100;
         channels[channel].connect(output);
       }
-      active = { audio, channels, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
+      active = { audio, channels, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
       player.current = active;
       setRunning(true);
       await audio.resume();
@@ -265,6 +274,12 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       const initialStep = stepDuration(activeBpm);
       const { origin, countBeats, firstNote } = drillStartTimes(audio.currentTime, activeBpm, includeCountIn);
       active.musicStart = firstNote;
+      const musicEnd = station ? firstNote + station.seconds : Infinity;
+      if (station) {
+        active.musicEnd = musicEnd;
+        // Cut any final ringing note before the rest, even if the UI timer wakes late.
+        for (const channel of Object.values(channels)) channel.gain.setValueAtTime(0, musicEnd);
+      }
       let nextAt = firstNote;
       let lastVisible = -2;
       let lastAudible = 0;
@@ -291,7 +306,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       // Queue all four pickup clicks once. The metronome toggle only controls the exercise itself.
       countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 0.36));
       function queueUntil(now: number, horizon: number) {
-        while (nextAt <= horizon) {
+        while (nextAt <= horizon && nextAt < musicEnd) {
           const event = at(nextAt);
           if (event.done) break;
           const time = Math.max(now, nextAt);
@@ -322,7 +337,15 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         // The scheduling clock leads the sound the player hears. Do not feed the
         // output clock back into oscillator scheduling or it will skip beats.
         const audible = audibleAudioTime(now, performance.now(), audio.getOutputTimestamp?.(), audio.baseLatency, audio.outputLatency);
+        const previousAudible = lastAudible;
         lastAudible = Math.min(now, Math.max(lastAudible, audible));
+        playback.audible = lastAudible;
+        if (station && previousAudible < firstNote && lastAudible >= firstNote) {
+          setWorkout((current) => current?.index === station.index && current.phase === "preparing"
+            ? { index: station.index, phase: "playing" }
+            : current);
+        }
+        if (lastAudible >= musicEnd) return;
         const display = at(lastAudible);
         if (display.done) { stop(); return; }
         const beat = display.count && lastAudible >= origin ? Math.floor(display.index / activePreset.subdivision) + 1 : 0;
@@ -346,6 +369,10 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     } catch (error) {
       if (active && player.current !== active) return;
       stop();
+      if (station) {
+        setWorkout(null);
+        setTimeLeft(0);
+      }
       message(`练功试听失败：${String(error)}`, true);
     }
   }
@@ -365,8 +392,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     setBarRange(null);
     setBpm(entry.bpm);
     setTimeLeft(station[1]);
-    setWorkout({ index, phase: "playing", deadline: Date.now() + station[1] * 1000 });
-    void start({ ...entry, position: defaultDrillPosition }, entry.bpm, true, null, preRoll, false);
+    setWorkout({ index, phase: "preparing" });
+    void start({ ...entry, position: defaultDrillPosition }, entry.bpm, true, null, preRoll, false, { index, seconds: station[1] });
   }
 
   function nextStation() {
@@ -374,7 +401,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     if (workout.index + 1 >= plan.stations.length) { launchStation(workout.index + 1); return; }
     stop();
     setTimeLeft(8);
-    setWorkout({ index: workout.index + 1, phase: "rest", deadline: Date.now() + 8000 });
+    setWorkout({ index: workout.index + 1, phase: "rest", deadline: performance.now() + 8000 });
   }
 
   useEffect(() => {
@@ -386,9 +413,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   });
 
   useEffect(() => {
-    if (!workout) return;
+    if (!workout || workout.phase === "preparing") return;
     const timer = window.setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((workout.deadline - Date.now()) / 1000));
+      const active = player.current;
+      if (workout.phase === "playing" && (!active || active.musicEnd === undefined)) return;
+      const seconds = workout.phase === "rest"
+        ? (workout.deadline - performance.now()) / 1000
+        : (active?.musicEnd ?? 0) - (active?.audible ?? 0);
+      const remaining = Math.max(0, Math.ceil(seconds));
       setTimeLeft(remaining);
       if (remaining === 0) {
         window.clearInterval(timer);
@@ -594,7 +626,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       <Card className="daily-gym-session min-w-0">
         {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2.5 text-xs">
           <span className="font-semibold text-accent-foreground">
-            {plan.title} · 第 {workout.index + 1}/{plan.stations.length} 站 · {workout.phase === "rest" ? `放松手腕 ${timeLeft} 秒` : `剩余 ${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, "0")}`}
+            {plan.title} · 第 {workout.index + 1}/{plan.stations.length} 站 · {workout.phase === "rest" ? `放松手腕 ${timeLeft} 秒` : workout.phase === "preparing" ? (countBeat ? `预备拍 ${countBeat}/4` : "准备开练…") : `剩余 ${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, "0")}`}
           </span>
           <div className="flex gap-1">
             <Button type="button" size="xs" variant="outline" onClick={() => workout.phase === "rest" ? launchStation(workout.index) : nextStation()}>
@@ -668,13 +700,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
           </Button>
           <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
-              aria-label="降低 5 BPM" onClick={() => setBpm((v) => Math.max(30, v - 5))}><Minus aria-hidden="true" /></Button>
+              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
             <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
               className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
-              onChange={(event) => setBpm(event.target.valueAsNumber)} />
+              onChange={(event) => setBpm(event.target.valueAsNumber)}
+              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
             <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
-              aria-label="增加 5 BPM" onClick={() => setBpm((v) => Math.min(240, v + 5))}><Plus aria-hidden="true" /></Button>
+              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
           </ButtonGroup>
           </div>
           <div className="daily-gym-transport-tools">
@@ -801,7 +834,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             </div>
           )}
         </div>
-          <div ref={tabViewport} className="daily-gym-tab-scroll overflow-auto px-3 py-2">
+          <div ref={tabViewport} tabIndex={-1} role="region" aria-label="跟练六线谱" aria-keyshortcuts="Space"
+            className="daily-gym-tab-scroll overflow-auto px-3 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
             <div ref={tabSheet} className="daily-gym-tab-sheet">
               {liveRows.map((row, rowIndex) => <div key={rowIndex} className="daily-gym-score-row" style={{ height: row.height }}>
                 <DrillTabCanvas row={row} width={tabWidth} />
@@ -815,7 +849,12 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                       data-selectable={!workout || undefined} aria-pressed={picked}
                       style={{ left: box.left, width: box.width, top: Math.max(0, box.top - 19), height: box.height + 38 }}
                       title={"第 " + (box.bar + 1) + " 小节 · 点击选段，Shift 扩选"}
-                      onClick={(event) => pickBar(box.bar, event.shiftKey)}>
+                      onClick={(event) => {
+                        pickBar(box.bar, event.shiftKey);
+                        // After pointer selection, Space should run the selected passage.
+                        // Keep keyboard focus on the button when activated with Space/Enter.
+                        if (event.detail > 0) tabViewport.current?.focus({ preventScroll: true });
+                      }}>
                       <span className="sr-only">第 {box.bar + 1} 小节</span>
                     </button>
                     {playing && <div ref={tabCursor} className="daily-gym-live-cursor" aria-current="step"

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { StudioSelect } from "@/components/studio-select";
 import type { Score } from "@/score";
 import type { Transpose } from "@/session";
 
@@ -127,86 +127,86 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
 
   return (
     <Card id="editor" className="panel">
-      <label htmlFor="line">歌词行</label>
-      <NativeSelect id="line" value={selectedLine} disabled={busy}
-        onChange={(event) => { setLine(Number(event.target.value)); setChord(0); }}>
-        {score.Lines.map((item, index) => <option key={index} value={index}>
-          {item.Text || item.PartTitle || `第 ${index + 1} 行`}
-        </option>)}
-      </NativeSelect>
-      <form id="lyric-form" onSubmit={(event) => {
-        event.preventDefault();
-        if (!line.IsReferenceLine) editLyric(selectedLine, lyric, alternate);
-      }}>
-        <label htmlFor="lyric">歌词</label>
-        <Input id="lyric" value={lyric} disabled={busy || line.IsReferenceLine} onChange={(event) => setLyric(event.target.value)} />
-        <details>
-          <summary className="cursor-pointer">叠行歌词{line.AltLyrics.length > 0 && `（${line.AltLyrics.length} 行）`}</summary>
-          <label htmlFor="alternate-lyrics" className="sr-only">叠行歌词，每遍一行</label>
-          <textarea id="alternate-lyrics" rows={3} value={alternate} disabled={busy || line.IsReferenceLine}
-            className="mt-2 w-full rounded-md border border-input px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-            placeholder="每遍歌词各占一行" onChange={(event) => setAlternate(event.target.value)} />
-        </details>
-        <div className="tab-actions">
-          <Button type="submit" variant="outline" disabled={busy || line.IsReferenceLine}>保存歌词</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void insertLine()}>下方插入</Button>
-          <Button type="button" variant="outline" disabled={busy}
-            onClick={() => void editStructure({ kind: "remove", index: selectedLine })}>删除歌词行</Button>
-        </div>
-      </form>
-      <form onSubmit={(event) => {
-        event.preventDefault();
-        void editStructure({ kind: "setPartTitle", index: selectedLine, title: partTitle });
-      }}>
-        <label htmlFor="part-title">段落标题</label>
-        <Input id="part-title" value={partTitle} placeholder="例如 副歌" disabled={busy || line.IsReferenceLine}
-          onChange={(event) => setPartTitle(event.target.value)} />
-        <Button type="submit" variant="outline" disabled={busy || line.IsReferenceLine || partTitle.trim() === (line.PartTitle ?? "").trim()}>
-          {partTitle.trim() ? "保存段落标题" : "清除段落标题"}
-        </Button>
-        <div className="tab-actions">
-          <Button type="button" variant="outline" disabled={busy || previous === undefined}
-            onClick={() => void movePart(true)}>段落上移</Button>
-          <Button type="button" variant="outline" disabled={busy || next === undefined}
-            onClick={() => void movePart(false)}>段落下移</Button>
-        </div>
-      </form>
-      <label htmlFor="chord">和弦</label>
-      <NativeSelect id="chord" value={selectedChord} disabled={busy || !chord}
-        onChange={(event) => setChord(Number(event.target.value))}>
-        {!chord && <option value={-1}>当前行暂无和弦</option>}
-        {line.Chords.map((item, index) => <option key={index} value={index}>{item.Name}</option>)}
-      </NativeSelect>
-      <form onSubmit={(event) => {
-        event.preventDefault();
-        if (validPosition && chordName.trim()) {
-          editChord(selectedLine, { kind: "set", name: chordName, position: Number(position), beforeChar: before });
-        }
-      }}>
-        <label htmlFor="chord-name">和弦名称</label>
-        <Input id="chord-name" value={chordName} placeholder="例如 Am7 或 G/B" disabled={busy}
-          required onChange={(event) => setChordName(event.target.value)} />
-        <label htmlFor="position">落点</label>
-        <NativeSelect id="position" value={validPosition ? position : ""} disabled={busy}
-          onChange={(event) => setPosition(event.target.value)}>
-          {!validPosition && <option value="" disabled>请选择落点</option>}
-          {positions.map((item, index) => <option key={item.offset} value={item.offset}>
-            {item.label === "行末" ? item.label : `${index + 1} · ${item.label}`}
-          </option>)}
-        </NativeSelect>
-        <label className="check"><Input id="before" type="checkbox" checked={before} disabled={busy}
-          onChange={(event) => setBefore(event.target.checked)} />放在字前</label>
-        <div className="tab-actions">
-          <Button type="submit" disabled={busy || !validPosition || !chordName.trim()}>
-            {occupied ? "替换落点和弦" : "添加和弦"}
+      <section className="score-edit-section score-edit-lyrics" aria-label="歌词">
+        <h3>歌词</h3>
+        <label htmlFor="line">歌词行</label>
+        <StudioSelect id="line" label="歌词行" value={selectedLine} disabled={busy}
+          options={score.Lines.map((item, index) => [index, item.Text || item.PartTitle || `第 ${index + 1} 行`])}
+          onChange={(value) => { setLine(Number(value)); setChord(0); }} />
+        <form id="lyric-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (!line.IsReferenceLine) editLyric(selectedLine, lyric, alternate);
+        }}>
+          <label htmlFor="lyric">歌词</label>
+          <Input id="lyric" value={lyric} disabled={busy || line.IsReferenceLine} onChange={(event) => setLyric(event.target.value)} />
+          <details>
+            <summary className="cursor-pointer">叠行歌词{line.AltLyrics.length > 0 && `（${line.AltLyrics.length} 行）`}</summary>
+            <label htmlFor="alternate-lyrics" className="sr-only">叠行歌词，每遍一行</label>
+            <textarea id="alternate-lyrics" rows={3} value={alternate} disabled={busy || line.IsReferenceLine}
+              className="mt-2 w-full rounded-md border border-input px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              placeholder="每遍歌词各占一行" onChange={(event) => setAlternate(event.target.value)} />
+          </details>
+          <div className="tab-actions">
+            <Button type="submit" variant="outline" disabled={busy || line.IsReferenceLine}>保存歌词</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void insertLine()}>下方插入</Button>
+            <Button type="button" variant="outline" disabled={busy}
+              onClick={() => void editStructure({ kind: "remove", index: selectedLine })}>删除歌词行</Button>
+          </div>
+        </form>
+      </section>
+      <section className="score-edit-section" aria-label="段落">
+        <h3>段落</h3>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          void editStructure({ kind: "setPartTitle", index: selectedLine, title: partTitle });
+        }}>
+          <label htmlFor="part-title">段落标题</label>
+          <Input id="part-title" value={partTitle} placeholder="例如 副歌" disabled={busy || line.IsReferenceLine}
+            onChange={(event) => setPartTitle(event.target.value)} />
+          <Button type="submit" variant="outline" disabled={busy || line.IsReferenceLine || partTitle.trim() === (line.PartTitle ?? "").trim()}>
+            {partTitle.trim() ? "保存段落标题" : "清除段落标题"}
           </Button>
-          <Button id="apply" type="button" variant="outline" disabled={busy || !chord || !validPosition}
-            onClick={() => moveChord(selectedLine, selectedChord, Number(position), before)}>移动和弦</Button>
-          <Button type="button" variant="outline" disabled={busy || !chord}
-            onClick={() => editChord(selectedLine, { kind: "remove", chordIndex: selectedChord })}>删除所选和弦</Button>
-        </div>
-      </form>
-      <section id="transpose">
+          <div className="tab-actions">
+            <Button type="button" variant="outline" disabled={busy || previous === undefined}
+              onClick={() => void movePart(true)}>段落上移</Button>
+            <Button type="button" variant="outline" disabled={busy || next === undefined}
+              onClick={() => void movePart(false)}>段落下移</Button>
+          </div>
+        </form>
+      </section>
+      <section className="score-edit-section" aria-label="和弦">
+        <h3>和弦</h3>
+        <label htmlFor="chord">当前和弦</label>
+        <StudioSelect id="chord" label="当前和弦" value={chord ? selectedChord : -1} disabled={busy || !chord}
+          options={chord ? line.Chords.map((item, index) => [index, item.Name]) : [[-1, "当前行暂无和弦"]]}
+          onChange={(value) => setChord(Number(value))} />
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (validPosition && chordName.trim()) {
+            editChord(selectedLine, { kind: "set", name: chordName, position: Number(position), beforeChar: before });
+          }
+        }}>
+          <label htmlFor="chord-name">和弦名称</label>
+          <Input id="chord-name" value={chordName} placeholder="例如 Am7 或 G/B" disabled={busy}
+            required onChange={(event) => setChordName(event.target.value)} />
+          <label htmlFor="position">落点</label>
+          <StudioSelect id="position" label="落点" value={validPosition ? position : ""} disabled={busy}
+            options={positions.map((item, index) => [item.offset, item.label === "行末" ? item.label : `${index + 1} · ${item.label}`])}
+            onChange={setPosition} />
+          <label className="check"><Input id="before" type="checkbox" checked={before} disabled={busy}
+            onChange={(event) => setBefore(event.target.checked)} />放在字前</label>
+          <div className="tab-actions">
+            <Button type="submit" disabled={busy || !validPosition || !chordName.trim()}>
+              {occupied ? "替换落点和弦" : "添加和弦"}
+            </Button>
+            <Button id="apply" type="button" variant="outline" disabled={busy || !chord || !validPosition}
+              onClick={() => moveChord(selectedLine, selectedChord, Number(position), before)}>移动和弦</Button>
+            <Button type="button" variant="outline" disabled={busy || !chord}
+              onClick={() => editChord(selectedLine, { kind: "remove", chordIndex: selectedChord })}>删除所选和弦</Button>
+          </div>
+        </form>
+      </section>
+      <section id="transpose" className="score-edit-section score-edit-transpose">
         <h3>选调 <output id="selected-key" aria-live="polite">{key}</output></h3>
         <div className="tab-actions">
           <Button id="lower-key" type="button" variant="outline" disabled={busy || !hasChords}

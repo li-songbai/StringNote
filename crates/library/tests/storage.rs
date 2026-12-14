@@ -7,6 +7,30 @@ use stringnote_score::{
 };
 
 #[test]
+fn real_library_count_is_not_capped_by_search_result_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let songs = (0..205)
+        .map(|n| serde_json::json!({"Id": format!("number-{n}"), "Title": format!("Song {n}")}))
+        .collect::<Vec<_>>();
+    let json = serde_json::to_vec(&serde_json::json!({"Songs": songs})).unwrap();
+    assert_eq!(library.import_legacy_json(&json).unwrap().added, 205);
+    assert_eq!(library.search("").unwrap().len(), 200);
+    assert_eq!(library.song_count().unwrap(), 205);
+    assert_eq!(library.recent_scores_for_listening(usize::MAX).unwrap().len(), 32);
+}
+
+#[test]
+fn score_preview_does_not_need_the_backing_audio_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let entry = library.import(pack()).unwrap();
+    fs::remove_file(entry.audio_path.as_ref().unwrap()).unwrap();
+    assert!(library.load(&entry.id).is_err());
+    assert_eq!(library.recent_scores_for_listening(1).unwrap().len(), 1);
+}
+
+#[test]
 fn legacy_notebook_reads_wpf_json_and_sqlite_without_touching_the_source() {
     use stringnote_library::read_legacy_theory_notes;
 
@@ -1737,12 +1761,58 @@ fn exports_and_restores_full_library_backup_with_audio_and_history() {
 }
 
 #[test]
+fn zip_restore_keeps_displaced_scores_and_audio_recoverable_after_cleanup() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = Library::open(source_dir.path()).unwrap();
+    let backup = source.export_backup().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let local = library.import(pack()).unwrap();
+
+    library.restore_backup(&backup).unwrap();
+    assert_eq!(library.song_count().unwrap(), 0);
+    let snapshots = library.list_snapshots().unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].kind, "safety");
+    let plan = library.preview_media_cleanup().unwrap();
+    assert_eq!(plan.files, 0);
+    library.cleanup_unused_media(&plan.token).unwrap();
+    library.restore_snapshot(&snapshots[0].id).unwrap();
+    let restored = library.load(&local.id).unwrap();
+    assert_eq!(restored.pack.score.title, pack().score.title);
+    assert_eq!(restored.pack.audio, pack().audio);
+}
+
+#[test]
+fn zip_restore_does_not_write_assets_or_replace_scores_when_snapshot_fails() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let mut source = Library::open(source_dir.path()).unwrap();
+    source.import(pack()).unwrap();
+    let backup = source.export_backup().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let local = library.import(PracticePack {
+        score: pack().score,
+        audio: None,
+        backing: None,
+    }).unwrap();
+    fs::write(dir.path().join("snapshots"), b"not a directory").unwrap();
+
+    let error = library.restore_backup(&backup).unwrap_err();
+    assert!(error.to_string().contains("安全快照"));
+    assert_eq!(library.song_count().unwrap(), 1);
+    assert!(library.load(&local.id).is_ok());
+    assert_eq!(fs::read_dir(dir.path().join("assets")).unwrap().count(), 0);
+}
+
+#[test]
 fn rejects_corrupted_backup_without_modifying_existing_library() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path()).unwrap();
     let imported = library.import(pack()).unwrap();
 
     assert!(library.restore_backup(b"not a zip archive").is_err());
+    assert!(library.list_snapshots().unwrap().is_empty());
 
     let loaded = library.load(&imported.id).unwrap();
     assert_eq!(loaded.pack.score.title, pack().score.title);

@@ -695,7 +695,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               column: 0, string: 0, loop: remapLoopAfterBarEdit(barCount, true) }));
         }}>新增小节</Button>
       </div>
-      {(track || previewing) && <div className="tab-actions items-center">
+      {(track || previewing) && <div className="tab-actions tab-workbench-preview items-center" role="group" aria-label="试听控制">
         <label htmlFor="tab-preview-bpm">试听 BPM</label>
         <Button type="button" size="sm" variant="outline" aria-label="减慢 5 BPM" disabled={pending}
           onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) - 5)))}>−</Button>
@@ -729,7 +729,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
         {nextPreviewSettings && <span className="text-sm text-muted-foreground">{loopEnabled
           ? "预备拍设置将在下次开始试听时生效" : "新设置将在下次开始试听时生效"}</span>}
       </div>}
-      {track && <form onSubmit={(event) => {
+      {track && <form className="tab-workbench-section" aria-label="谱段设置" onSubmit={(event) => {
         event.preventDefault();
         void editTab({
           kind: "configureSection", section: selectedSection, title,
@@ -779,7 +779,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
           <Button type="button" variant="outline" disabled={busy}
             onClick={() => setDeleteSection(track)}>删除谱段</Button>
         </div>
-        {deleteSection === track && <div className="tab-actions items-center" role="group" aria-label="确认删除谱段">
+        {deleteSection === track && <div className="tab-actions studio-dialog-warning items-center" role="group" aria-label="确认删除谱段">
           <span>删除「{tabTitle(track)}」？</span>
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDeleteSection(undefined)}>取消</Button>
           <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {

@@ -201,9 +201,8 @@ pub fn library_storage_stats(
     let song_count = library
         .lock()
         .map_err(|error| error.to_string())?
-        .search("")
-        .map(|rows| rows.len())
-        .unwrap_or(0);
+        .song_count()
+        .map_err(|error| error.to_string())?;
     Ok(StorageStats {
         db_bytes,
         asset_files,

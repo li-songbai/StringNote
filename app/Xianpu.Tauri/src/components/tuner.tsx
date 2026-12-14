@@ -247,7 +247,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
     : tuned ? "音准已对准！" : cents < 0 ? "偏低，请拧紧弦钮" : "偏高，请拧松弦钮";
 
   return (
-    <section className="flex max-h-[85vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="吉他实时调音器">
+    <section className="flex max-h-[calc(100dvh-26px)] flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
       {/* Header (15-tuner-dialog.png) */}
       <div className="tool-dialog-head">
         <div className="flex items-center gap-3">

@@ -19,6 +19,17 @@ export function audibleAudioTime(
   return Math.max(0, renderTime - latency(baseLatency) - latency(outputLatency));
 }
 
+export function metronomeBeatIndex(elapsedMs: number, bpm: number, beats: number) {
+  const period = (60_000 / Math.max(30, bpm)) * (beats === 6 ? 0.5 : 1);
+  return Math.floor(Math.max(0, elapsedMs) / period) % Math.max(2, beats);
+}
+
+/** Workout time is measured on the audible timeline, not during loading or pickup. */
+export function drillElapsedSeconds(audible: number, firstNote: number | undefined, end?: number) {
+  if (firstNote === undefined) return 0;
+  return Math.max(0, Math.min(end ?? Infinity, audible) - firstNote);
+}
+
 /** Small scheduling headroom, with an explicit optional four-quarter-note pickup. */
 export function drillStartTimes(renderTime: number, bpm: number, countIn: boolean) {
   const origin = renderTime + 0.025;

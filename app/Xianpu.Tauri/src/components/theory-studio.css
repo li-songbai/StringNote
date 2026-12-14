@@ -12,17 +12,19 @@
   flex: none; position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 0 12px; padding-inline: 18px; background: var(--paper);
   border-bottom: 1px solid var(--border);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
-.theory-workbench-tabs { display: flex; flex-wrap: wrap; min-width: 0; gap: 4px; padding-block: 4px; }
+.theory-workbench-tabs { display: flex; flex-wrap: wrap; min-width: 0; gap: 6px; padding-block: 0; }
 .theory-workbench-tabs button {
-  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; padding: 9px 10px 7px; border-bottom: 2px solid transparent; white-space: nowrap;
   font-size: 13px; font-weight: 500; color: var(--muted); cursor: pointer;
   transition: color .14s ease, border-color .14s ease;
 }
 .theory-workbench-tabs button:hover { color: var(--ink); background: var(--subtle); }
-.theory-workbench-tabs button[aria-selected="true"] { background: var(--tint); color: var(--tint-ink); font-weight: 700; }
-.theory-workbench-tabs button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: 4px; }
+.theory-workbench-tabs button[aria-selected="true"] { border-bottom-color: var(--brand); color: var(--tint-ink); font-weight: 700; }
+.theory-workbench-tabs button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .theory-workbench-tabs button { transition: none; }
+}
 .theory-workbench-tabs svg, .theory-workbench-actions svg { width: 15px; height: 15px; flex: none; }
 .theory-workbench-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-block: 5px; }
 .theory-daily-summary {
@@ -36,11 +38,15 @@
 }
 .daily-gym-stage {
   flex: 1 1 0; min-height: 0;
-  display: grid; grid-template-columns: clamp(256px, 23cqi, 304px) minmax(0, 1fr);
+  display: grid; grid-template-columns: clamp(232px, 20cqi, 280px) minmax(0, 1fr);
   align-items: stretch; gap: 14px;
 }
-.daily-gym-library { height: 100%; min-height: 0; gap: 0; border-radius: 16px; }
-.daily-gym-library, .daily-gym-session { border-color: var(--border); box-shadow: var(--shadow-card); }
+
+.daily-gym-stage .daily-gym-library, .daily-gym-stage .daily-gym-session { border-color: var(--border); box-shadow: none; border-radius: 10px; }
+.daily-gym-stage .daily-gym-library { height: 100%; min-height: 0; gap: 0; }
+@container theory-workbench (max-width: 770px) {
+  .daily-gym-stage .daily-gym-library { height: auto; }
+}
 .daily-gym-directory-heading {
   display: flex; flex: none; justify-content: space-between; align-items: center;
   padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13.5px;
@@ -71,18 +77,19 @@
   flex: none; min-height: 32px; padding: 7px 14px; background: var(--tint);
   border-bottom: 1px solid var(--tint-border); font-variant-numeric: tabular-nums;
 }
-.daily-gym-tab-scroll { flex: 1 1 0; min-height: 160px; background: #FFFFFF; }
+.daily-gym-tab-scroll { flex: 1 1 0; min-height: 0; background: #FFFFFF; }
 .daily-gym-below-score { flex: none; display: grid; gap: 8px; padding-top: 2px; }
 .daily-gym-materials { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--subtle); }
 .daily-gym-materials h4 { margin: 0; font-size: 13px; font-weight: 650; }
 @container theory-workbench (max-width: 770px) {
-  .theory-studio { height: auto; min-height: 100%; overflow: visible; }
-  .theory-workbench-stage { overflow: visible; }
+  /* Query descendants, not the element providing the query. Keep the stage scrollable. */
   .theory-workbench-nav, .theory-workbench-stage { padding-inline: 12px; }
-  .theory-workbench-tabs { gap: 0 12px; }
-  .daily-gym-stage { grid-template-columns: minmax(0, 1fr); }
-  .daily-gym-library { height: auto; max-height: 330px; }
+  .theory-workbench-tabs { gap: 0 6px; }
+  .daily-gym-stage { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .daily-gym-library { height: auto; max-height: 330px; overflow-y: auto; }
   .daily-gym-session { height: auto; overflow: visible; }
+  .daily-gym-tablature { flex: none; min-height: 0; }
+  .daily-gym-tab-scroll { flex: 0 0 auto; min-height: 132px; max-height: min(48dvh, 360px); }
 }
 .theory-studio .studio-select {
   height: 26px;
@@ -143,27 +150,29 @@
 }
 .daily-gym-heading-copy { flex: 1 1 320px; min-width: 0; }
 .daily-gym-heading-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.daily-gym-session-heading h3 { margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -0.015em; line-height: 1.3; color: var(--ink); }
+.daily-gym-session-heading h3 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; color: var(--ink); }
 .daily-gym-session-heading p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .daily-gym-transport [data-slot="button"], .daily-gym-heading-actions [data-slot="button"] { height: 32px; font-size: 12.5px; border-radius: 9px; }
 .daily-gym-start {
   height: 34px; border-radius: 10px; padding-inline: 16px; font-size: 13px; font-weight: 650;
-  background: #172923; color: #FFFFFF; box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 2px 6px rgb(23 41 35 / 18%);
+  background: var(--brand); color: var(--primary-fg); box-shadow: var(--shadow-card);
 }
-.daily-gym-start:hover { background: #234137; }
+.daily-gym-start:hover { background: var(--brand-hover); color: var(--primary-fg); }
 .daily-gym-start svg { fill: currentColor; width: 13px; height: 13px; }
 .daily-gym-bpm { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 9px; padding: 2px 3px; background: var(--paper); font-variant-numeric: tabular-nums; }
 .daily-gym-bpm [data-slot="button"] { height: 26px; width: 26px; border-radius: 7px; }
 .daily-gym-bpm input { appearance: textfield; font-size: 13px; }
 .daily-gym-bpm input::-webkit-inner-spin-button { appearance: none; }
-.daily-gym-tab-scroll { flex: 1 1 0; min-height: 150px; max-height: none; }
 .daily-gym-tab-sheet { min-width: 0; }
 .daily-gym-score-row { position: relative; }
 .daily-gym-score-row canvas { display: block; }
 .daily-gym-live-cursor { position: absolute; pointer-events: none; background: rgb(35 107 70 / 16%); border-left: 2px solid #236b46; border-radius: 2px; }
 .studio-anatomy-layout { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(280px, 0.42fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
 .studio-anatomy-controls { display: grid; align-content: start; gap: 9px; min-width: 0; min-height: 0; overflow-y: auto; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--paper); }
-.studio-anatomy-report { align-content: start; min-width: 0; min-height: 0; overflow-y: auto; background: var(--subtle); }
+.studio-anatomy-report {
+  align-content: start; min-width: 0; min-height: 0; overflow-y: auto;
+  background: var(--paper); border-color: var(--border); box-shadow: none;
+}
 .studio-anatomy-current-voicing { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .studio-anatomy-strings { display: grid; flex: 1 1 300px; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 4px; text-align: center; }
 @container theory-workbench (max-width: 750px) { .studio-anatomy-layout { grid-template-columns: minmax(0, 1fr); } }
@@ -207,16 +216,16 @@
 
 .daily-gym-transport {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 8px 12px; padding: 9px 11px;
-  background: var(--subtle); border: 1px solid var(--border); border-radius: 13px;
+  gap: 8px 12px; padding: 6px 8px;
+  background: var(--subtle); border: 1px solid var(--border); border-radius: 9px;
 }
 .daily-gym-transport-primary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .daily-gym-transport[data-running] .daily-gym-start { background: #991B1B; }
 .daily-gym-transport[data-running] .daily-gym-start:hover { background: #7F1D1D; }
 .daily-gym-transport-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; }
-.daily-gym-control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2.5px; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); }
+.daily-gym-control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px; }
 .daily-gym-transport .daily-gym-control { height: 29px; gap: 5px; padding-inline: 9px; border-radius: 7px; font-size: 12.5px; color: var(--muted); }
-.daily-gym-control[data-state="on"], .daily-gym-control[data-state="open"] { background: var(--tint); color: var(--tint-ink); font-weight: 650; }
+.daily-gym-transport .daily-gym-control:is([data-state="on"], [data-state="open"]) { background: var(--tint); color: var(--tint-ink); font-weight: 650; }
 .daily-gym-switch-label { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .daily-gym-switch-label > svg { width: 14px; height: 14px; }
 .daily-gym-switch-label [data-state="checked"][data-slot="switch"] { background: var(--brand); }
@@ -364,8 +373,57 @@
 }
 .theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-inlay]::after { background: #eee8da; opacity: .82; }
 
-.theory-lesson-layout > [data-slot="card"] { border-color: var(--border); box-shadow: none; }
-.theory-lesson-layout > [data-slot="card"]:first-child { background: var(--subtle); }
+.theory-lesson-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; align-items: stretch;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--paper);
+}
+.theory-lesson-layout > [data-slot="card"] {
+  min-width: 0; height: auto; border: 0; border-radius: 0; box-shadow: none;
+}
+.theory-lesson-layout > [data-slot="card"]:first-child {
+  background: var(--subtle); max-height: 255px;
+  border-radius: 9px 9px 0 0; border-bottom: 1px solid var(--border);
+}
+.theory-lesson-layout > [data-slot="card"]:last-child { border-top: 1px solid var(--border); }
+.theory-lesson-header { padding: 15px 22px 0; }
+.theory-lesson-body { padding: 16px 22px; }
+.theory-lesson-kicker { color: var(--tint-ink); font-size: 12px; font-weight: 650; }
+.theory-glossary-term + .theory-glossary-term { border-top: 1px solid var(--border); }
+@container theory-workbench (max-width: 1059px) {
+  .theory-lesson-layout { flex: 0 0 auto; }
+}
+@container theory-workbench (min-width: 740px) and (max-width: 1059px) {
+  .theory-lesson-layout { grid-template-columns: minmax(200px, 27%) minmax(0, 1fr); }
+  .theory-lesson-layout > [data-slot="card"]:first-child {
+    grid-row: span 2; border-inline-end: 1px solid var(--border);
+    max-height: none; border-bottom: 0; border-start-end-radius: 0; border-end-start-radius: 9px;
+  }
+}
+@container theory-workbench (min-width: 1060px) {
+  .theory-lesson-layout { grid-template-columns: minmax(228px, 20%) minmax(0, 1fr) minmax(220px, 21%); }
+  .theory-lesson-layout > [data-slot="card"]:first-child {
+    max-height: none; border-bottom: 0; border-start-end-radius: 0; border-end-start-radius: 9px;
+    border-inline-end: 1px solid var(--border);
+  }
+  .theory-lesson-layout > [data-slot="card"]:last-child {
+    border-top: 0; border-start-end-radius: 9px; border-end-end-radius: 9px;
+    border-inline-start: 1px solid var(--border);
+  }
+}
+
+.theory-lesson-steps { display: flex; align-items: stretch; gap: 8px; }
+.theory-lesson-step {
+  display: flex; flex: 1 1 0; align-items: center; gap: 6px;
+  min-width: 0; padding: 8px 4px; text-align: start;
+}
+.theory-lesson-step > span:first-child { font-variant-numeric: tabular-nums; font-size: 11px; }
+.theory-lesson-step > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theory-lesson-step:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: 4px; }
+@container theory-workbench (max-width: 739px) {
+  .theory-lesson-layout > [data-slot="card"]:first-child { max-height: 156px; }
+  .theory-lesson-header, .theory-lesson-body { padding-inline: 14px; }
+  .theory-lesson-steps { gap: 4px; }
+}
 .theory-lesson-tiers[data-slot="toggle-group"] { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 1px; }
 .theory-lesson-tiers [data-slot="toggle-group-item"] { min-width: 0; padding-inline: 3px; font-size: 11px; }
 .theory-lesson-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }

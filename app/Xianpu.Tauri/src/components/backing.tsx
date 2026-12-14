@@ -104,6 +104,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   const [options, setOptions] = useState<"sync" | "offset" | "speed" | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const optionsRef = useRef<HTMLDivElement>(null);
+  const [syncOptionsRoot, setSyncOptionsRoot] = useState<HTMLDivElement | null>(null);
   const speedRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"stopped" | "playing" | "paused">("stopped");
@@ -484,6 +485,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   function updateFollow(patch: Partial<BackingFollow>) {
     if (busy || exportDisabled) return;
     const next = { ...follow, ...patch };
+    if (next.enabled && !canFollowSection(next.section) && guideSections.length) next.section = "all";
     const nextActive = next.enabled && canFollowSection(next.section);
     if (next.enabled && !nextActive) {
       next.enabled = false;
@@ -660,13 +662,14 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       if (!volumeRef.current?.contains(event.target)) setVolumeOpen(false);
     }
     function dismissOnEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest("[role=listbox]"))) return;
       const panel = options === "speed" ? speedRef.current : options ? optionsRef.current : volumeRef.current;
       if (!panel?.contains(document.activeElement)) return;
       event.stopPropagation();
       setOptions(null);
       setVolumeOpen(false);
-      panel.querySelector("button")?.focus();
+      (panel.querySelector<HTMLElement>("button[aria-expanded=true]") ?? panel.querySelector("button"))?.focus();
     }
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissOnEscape);
@@ -904,7 +907,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
           onClick={() => setOptions((open) => open === "offset" ? null : "offset")}>
           <ChevronDown aria-hidden="true" />
         </Button>
-        {(options === "sync" || options === "offset") && <div className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
+        {(options === "sync" || options === "offset") && <div ref={setSyncOptionsRoot} className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
           <strong>{options === "sync" ? "联动谱面与练琴设置" : "伴奏对齐"}</strong>
           <label>同步偏移（秒）<Input type="number" min="-600" max="36000" step="0.001"
             value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} /></label>
@@ -933,9 +936,9 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
               </div>
             </>}
             {guideSections.length > 0 && <label>联动六线谱
-              <StudioSelect label="联动六线谱" value={guideEnabled ? follow.section : "off"} disabled={busy || exportDisabled}
+              <StudioSelect label="联动六线谱" portalContainer={syncOptionsRoot} value={following ? follow.section : "off"} disabled={busy || exportDisabled}
                 options={[["off", "关闭"], ["all", "整份六线谱（按谱面顺序）"], ...guideSections.map(({ section, index }) => [index, tabTitle(section)] as const)]}
-                onChange={(value) => updateFollow({ section: value === "off" ? "" : value })} />
+                onChange={(value) => updateFollow(value === "off" ? { enabled: false } : { enabled: true, section: value })} />
             </label>}
             {follow.section === "all" && guideEnabled && <small className="text-muted-foreground">只串联六线谱；未标时值的歌词不计入联动。</small>}
             {following && guideEnabled && guideFirstNote !== null && Number.isFinite(previewOffset) && <small className="text-muted-foreground">
@@ -943,7 +946,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
             </small>}
             {guideEnabled && <>
               <label>合成吉他音色
-                <StudioSelect label="合成吉他音色" value={follow.tone} disabled={busy || exportDisabled}
+                <StudioSelect label="合成吉他音色" portalContainer={syncOptionsRoot} value={follow.tone} disabled={busy || exportDisabled}
                   options={guitarTones.map(({value, label}) => [value, label])}
                   onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
               </label>
