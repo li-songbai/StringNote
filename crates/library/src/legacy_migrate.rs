@@ -1,0 +1,426 @@
+use crate::{
+    DrillProgress, Library, NotebookCard, Result,
+    legacy::{read_legacy_drill_log, read_legacy_theory_notes},
+};
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use stringnote_score::decode_json;
+use tempfile::tempdir;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyPreferences {
+    pub audition_volume: Option<f64>,
+    pub backing_volume: Option<f64>,
+    pub metronome_volume: Option<f64>,
+    pub enable_guitar_tone_shaping: Option<bool>,
+    pub auto_metronome_on_tab_preview: Option<bool>,
+    pub minimize_to_tray_on_close: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyLibraryDetection {
+    pub directory: String,
+    pub is_custom_directory: bool,
+    pub has_sqlite: bool,
+    pub song_count: usize,
+    pub backing_count: usize,
+    pub has_drill_log: bool,
+    pub has_notebook: bool,
+    pub preferences: Option<LegacyPreferences>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyMigrationReport {
+    pub directory: String,
+    pub songs_added: usize,
+    pub songs_skipped: usize,
+    pub backings_bound: usize,
+    pub deck_tracks_added: usize,
+    pub drill_entries_merged: usize,
+    pub notebook_cards_merged: usize,
+    pub preferences: Option<LegacyPreferences>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WpfSettingsFile {
+    #[serde(alias = "CustomDataDirectory", alias = "customDataDirectory")]
+    custom_data_directory: String,
+    #[serde(alias = "EnableGuitarToneShaping", alias = "enableGuitarToneShaping")]
+    enable_guitar_tone_shaping: Option<bool>,
+    #[serde(alias = "AuditionVolume", alias = "auditionVolume")]
+    audition_volume: Option<f64>,
+    #[serde(alias = "BackingVolume", alias = "backingVolume")]
+    backing_volume: Option<f64>,
+    #[serde(alias = "MetronomeVolume", alias = "metronomeVolume")]
+    metronome_volume: Option<f64>,
+    #[serde(alias = "AutoMetronomeOnTabPreview", alias = "autoMetronomeOnTabPreview")]
+    auto_metronome_on_tab_preview: Option<bool>,
+    #[serde(alias = "MinimizeToTrayOnClose", alias = "minimizeToTrayOnClose")]
+    minimize_to_tray_on_close: Option<bool>,
+}
+
+fn read_wpf_settings(default_wpf_dir: &Path) -> Option<(Option<PathBuf>, LegacyPreferences)> {
+    let bytes = fs::read(default_wpf_dir.join("settings.json")).ok()?;
+    let parsed: WpfSettingsFile = decode_json(&bytes).ok()?;
+    let custom_dir = (!parsed.custom_data_directory.trim().is_empty())
+        .then(|| PathBuf::from(parsed.custom_data_directory.trim()));
+    let prefs = LegacyPreferences {
+        audition_volume: parsed.audition_volume.map(|v| v.clamp(0.0, 1.0)),
+        backing_volume: parsed.backing_volume.map(|v| v.clamp(0.0, 1.0)),
+        metronome_volume: parsed.metronome_volume.map(|v| v.clamp(0.0, 1.0)),
+        enable_guitar_tone_shaping: parsed.enable_guitar_tone_shaping,
+        auto_metronome_on_tab_preview: parsed.auto_metronome_on_tab_preview,
+        minimize_to_tray_on_close: parsed.minimize_to_tray_on_close,
+    };
+    Some((custom_dir, prefs))
+}
+
+/// Copies `stringnote.db` (and any active `-wal`/`-shm` sidecars) into a disposable temp
+/// directory, checkpoints WAL on the temp copy so the user's original files are never touched,
+/// and returns clean single-file SQLite bytes.
+fn snapshot_sqlite_from_dir(dir: &Path) -> Result<Vec<u8>> {
+    let source_db = dir.join("stringnote.db");
+    if !source_db.is_file() {
+        return Err("目录中未找到 stringnote.db。".into());
+    }
+    let stage = tempdir()?;
+    let temp_db = stage.path().join("stringnote.db");
+    fs::copy(&source_db, &temp_db)?;
+    let has_wal = dir.join("stringnote.db-wal").is_file();
+    if has_wal {
+        let _ = fs::copy(dir.join("stringnote.db-wal"), stage.path().join("stringnote.db-wal"));
+        if dir.join("stringnote.db-shm").is_file() {
+            let _ = fs::copy(dir.join("stringnote.db-shm"), stage.path().join("stringnote.db-shm"));
+        }
+        if let Ok(conn) = Connection::open(&temp_db) {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;");
+        }
+    }
+    Ok(fs::read(&temp_db)?)
+}
+
+fn inspect_directory(
+    dir: &Path,
+    is_custom_directory: bool,
+    preferences: Option<LegacyPreferences>,
+) -> Option<LegacyLibraryDetection> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let db_path = dir.join("stringnote.db");
+    if db_path.is_file() {
+        let bytes = snapshot_sqlite_from_dir(dir).ok()?;
+        let stage = tempdir().ok()?;
+        let temp_db = stage.path().join("inspect.db");
+        fs::write(&temp_db, &bytes).ok()?;
+        let conn = Connection::open_with_flags(&temp_db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let table_exists = |name: &str| -> bool {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type = 'table')",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap_or(false)
+        };
+        if !table_exists("songs") {
+            return None;
+        }
+        let song_count: usize = conn
+            .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get::<_, i64>(0))
+            .ok()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        let deck_count: usize = if table_exists("audio_deck_tracks") {
+            conn.query_row("SELECT COUNT(*) FROM audio_deck_tracks", [], |row| row.get::<_, i64>(0))
+                .ok()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let asset_count: usize = fs::read_dir(dir.join("assets").join("audio"))
+            .ok()
+            .map(|entries| entries.flatten().filter(|e| e.metadata().is_ok_and(|m| m.is_file())).count())
+            .unwrap_or(0);
+        let has_drill_log = read_legacy_drill_log(&bytes)
+            .map(|log| !log.speeds.is_empty() || !log.bests.is_empty() || !log.days.is_empty())
+            .unwrap_or(false);
+        let has_notebook = read_legacy_theory_notes(&bytes)
+            .map(|cards| !cards.is_empty())
+            .unwrap_or(false);
+        if song_count == 0 && deck_count == 0 && !has_drill_log && !has_notebook {
+            return None;
+        }
+        return Some(LegacyLibraryDetection {
+            directory: dir.display().to_string(),
+            is_custom_directory,
+            has_sqlite: true,
+            song_count,
+            backing_count: asset_count.max(deck_count),
+            has_drill_log,
+            has_notebook,
+            preferences,
+        });
+    }
+
+    let json_path = dir.join("library.json");
+    if json_path.is_file() {
+        let bytes = fs::read(&json_path).ok()?;
+        let doc: serde_json::Value = decode_json(&bytes).ok()?;
+        let song_count = doc
+            .get("Songs")
+            .or_else(|| doc.get("songs"))
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        if song_count == 0 {
+            return None;
+        }
+        return Some(LegacyLibraryDetection {
+            directory: dir.display().to_string(),
+            is_custom_directory,
+            has_sqlite: false,
+            song_count,
+            backing_count: 0,
+            has_drill_log: false,
+            has_notebook: false,
+            preferences,
+        });
+    }
+
+    None
+}
+
+/// Detects a legacy .NET WPF StringNote library by checking:
+/// 1. `CustomDataDirectory` inside `%LocalAppData%\Xianpu\settings.json`
+/// 2. Default `%LocalAppData%\Xianpu`
+pub fn detect_legacy_wpf_library_in(default_wpf_dir: &Path) -> Option<LegacyLibraryDetection> {
+    let settings = read_wpf_settings(default_wpf_dir);
+    let preferences = settings.as_ref().map(|(_, prefs)| prefs.clone());
+    if let Some((Some(custom_dir), _)) = &settings
+        && let Some(found) = inspect_directory(custom_dir, true, preferences.clone())
+    {
+        return Some(found);
+    }
+    inspect_directory(default_wpf_dir, false, preferences)
+}
+
+impl Library {
+    /// Performs a read-only, non-destructive full migration from a legacy WPF directory
+    /// (songs, custom chords, managed audio/deck tracks, drill history, theory notebook).
+    pub fn migrate_legacy_directory(
+        &mut self,
+        source_dir: &Path,
+        default_wpf_dir: Option<&Path>,
+        duration_for: impl Fn(&[u8]) -> Option<f64>,
+    ) -> Result<LegacyMigrationReport> {
+        if !source_dir.is_dir() {
+            return Err("所选旧版曲库目录不存在。".into());
+        }
+        let preferences = default_wpf_dir
+            .and_then(read_wpf_settings)
+            .map(|(_, prefs)| prefs)
+            .or_else(|| read_wpf_settings(source_dir).map(|(_, prefs)| prefs));
+
+        let mut report = LegacyMigrationReport {
+            directory: source_dir.display().to_string(),
+            songs_added: 0,
+            songs_skipped: 0,
+            backings_bound: 0,
+            deck_tracks_added: 0,
+            drill_entries_merged: 0,
+            notebook_cards_merged: 0,
+            preferences,
+        };
+
+        if source_dir.join("stringnote.db").is_file() {
+            let snapshot = snapshot_sqlite_from_dir(source_dir)?;
+            let imported = self.import_legacy_snapshot(&snapshot)?;
+            report.songs_added = imported.added;
+            report.songs_skipped = imported.skipped;
+
+            if source_dir.join("assets").join("audio").is_dir()
+                && let Ok(backing) = self.import_legacy_backing(&snapshot, source_dir, duration_for)
+            {
+                report.backings_bound = backing.bound_ids.len();
+                report.deck_tracks_added = backing.independent_added;
+            }
+
+            if let Ok(legacy_drill) = read_legacy_drill_log(&snapshot) {
+                let count = legacy_drill.speeds.len() + legacy_drill.bests.len() + legacy_drill.days.len();
+                if count > 0 && self.merge_drill_progress(DrillProgress::from_legacy(legacy_drill)).is_ok() {
+                    report.drill_entries_merged = count;
+                }
+            }
+
+            if let Ok(notes) = read_legacy_theory_notes(&snapshot) {
+                let cards = legacy_values_to_notebook_cards(&notes);
+                if !cards.is_empty() && self.merge_theory_notebook(cards.clone()).is_ok() {
+                    report.notebook_cards_merged = cards.len();
+                }
+            }
+            return Ok(report);
+        }
+
+        let json_path = source_dir.join("library.json");
+        if json_path.is_file() {
+            let bytes = fs::read(&json_path)?;
+            let imported = self.import_legacy_json(&bytes)?;
+            report.songs_added = imported.added;
+            report.songs_skipped = imported.skipped;
+            return Ok(report);
+        }
+
+        Err("所选目录中未找到旧版 stringnote.db 或 library.json。".into())
+    }
+}
+
+fn legacy_values_to_notebook_cards(values: &[serde_json::Value]) -> Vec<NotebookCard> {
+    const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    let mut cards = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+
+    for value in values {
+        let Some(obj) = value.as_object() else { continue };
+        let get = |pascal: &str, camel: &str| obj.get(pascal).or_else(|| obj.get(camel));
+        let get_str = |pascal: &str, camel: &str| -> String {
+            get(pascal, camel).and_then(|v| v.as_str()).unwrap_or("").to_string()
+        };
+        let get_i64 = |pascal: &str, camel: &str| -> i64 {
+            get(pascal, camel).and_then(|v| v.as_i64()).unwrap_or(0)
+        };
+        let get_bool = |pascal: &str, camel: &str| -> Option<bool> {
+            get(pascal, camel).and_then(|v| v.as_bool())
+        };
+
+        let root = get_i64("TonicPitch", "tonicPitch").clamp(0, 11) as usize;
+        let capo = get_i64("Capo", "capo").clamp(0, 11);
+        let scale_raw = get_str("ScaleId", "scaleId");
+        let scale = if scale_raw.trim().is_empty() { "major" } else { scale_raw.trim() };
+        let tuning_raw = get_str("TuningId", "tuningId");
+        let tuning_id = if tuning_raw.trim().is_empty() { "standard" } else { tuning_raw.trim() };
+        let caged = get_bool("ShowCaged", "showCaged").unwrap_or(true);
+        let three = get_bool("ShowThreeNps", "showThreeNps").unwrap_or(false);
+        let chord = get_str("HighlightChord", "highlightChord").trim().to_string();
+        let caged_filter = get_str("ActiveCagedFilter", "activeCagedFilter").trim().to_ascii_uppercase();
+        let nps = get_i64("ActiveThreeNpsPosition", "activeThreeNpsPosition").clamp(0, 7);
+        let layer = if three {
+            "3nps"
+        } else if caged {
+            "caged"
+        } else if !chord.is_empty() {
+            "chord"
+        } else {
+            "scale"
+        };
+        let position_id = if three && nps > 0 {
+            (nps - 1).to_string()
+        } else if caged && !three && matches!(caged_filter.as_str(), "C" | "A" | "G" | "E" | "D") {
+            caged_filter
+        } else {
+            String::new()
+        };
+        let capsules = !three && get_bool("ShowCapsules", "showCapsules").unwrap_or(false);
+        let snapshot = serde_json::json!({
+            "tuningId": tuning_id,
+            "root": root,
+            "scale": scale,
+            "layer": layer,
+            "positionId": position_id,
+            "capo": capo,
+            "labels": "degree",
+            "chord": if chord.is_empty() { "C" } else { chord.as_str() },
+            "picked": [null, null, null, null, null, null],
+            "shapeIndex": 0,
+            "capsules": capsules,
+        });
+
+        let title_raw = get_str("Title", "title");
+        let title = if title_raw.trim().is_empty() { "未命名乐理卡片".to_string() } else { title_raw.trim().to_string() };
+        let tag_raw = get_str("Tag", "tag");
+        let tag = if tag_raw.trim().is_empty() { "CAGED".to_string() } else { tag_raw.trim().to_string() };
+        let body = get_str("Content", "content");
+        let old_id = get_str("Id", "id").trim().to_ascii_lowercase();
+        let mut id = if old_id.is_empty() {
+            let payload = serde_json::json!([&title, &tag, &body, &snapshot]).to_string();
+            let hex: String = Sha256::digest(payload.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            format!("legacy-wpf:{hex}")
+        } else {
+            format!("legacy-wpf:{old_id}")
+        };
+        if id.len() > 256 {
+            id.truncate(256);
+        }
+        if !seen_ids.insert(id.clone()) {
+            continue;
+        }
+        let mut summary_parts = vec![format!("{} {}", PITCH_NAMES[root], scale)];
+        if layer == "chord" && !chord.is_empty() {
+            summary_parts.push(chord);
+        }
+        if capo > 0 {
+            summary_parts.push(format!("Capo {capo}"));
+        }
+        cards.push(NotebookCard {
+            id,
+            title,
+            tag,
+            body,
+            summary: summary_parts.join(" · "),
+            snapshot,
+        });
+    }
+    cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_custom_data_directory_from_settings_json_and_migrates_losslessly() {
+        let default_dir = tempdir().unwrap();
+        let custom_dir = tempdir().unwrap();
+        let target_dir = tempdir().unwrap();
+
+        let settings = serde_json::json!({
+            "CustomDataDirectory": custom_dir.path().to_string_lossy(),
+            "AuditionVolume": 0.65,
+            "BackingVolume": 0.90,
+            "EnableGuitarToneShaping": false
+        });
+        fs::write(default_dir.path().join("settings.json"), settings.to_string()).unwrap();
+
+        let legacy_json = serde_json::json!({
+            "Songs": [{
+                "Id": "song-1",
+                "Title": "测试旧曲",
+                "Lines": [{ "Text": "晚风吹过", "AltLyrics": [], "Chords": [] }],
+                "TabSections": []
+            }]
+        });
+        fs::write(custom_dir.path().join("library.json"), legacy_json.to_string()).unwrap();
+
+        let detected = detect_legacy_wpf_library_in(default_dir.path()).expect("should detect custom dir");
+        assert!(detected.is_custom_directory);
+        assert_eq!(detected.song_count, 1);
+        assert_eq!(detected.preferences.as_ref().and_then(|p| p.audition_volume), Some(0.65));
+
+        let mut library = Library::open(target_dir.path()).unwrap();
+        let report = library
+            .migrate_legacy_directory(custom_dir.path(), Some(default_dir.path()), |_| None)
+            .unwrap();
+        assert_eq!(report.songs_added, 1);
+        assert_eq!(library.search("").unwrap().len(), 1);
+        // Source directory remains untouched
+        assert!(custom_dir.path().join("library.json").is_file());
+    }
+}

@@ -1,0 +1,139 @@
+# ENGINEERING-STANDARDS.md — 弦笺 (StringNote) Rust + Tauri + React 工程规范
+
+> 本文档参考 **Microsoft Pragmatic Rust Guidelines**、**Rust API Guidelines**、**Tauri v2 官方架构与安全指南**、**Bulletproof React** 及 **React / Tailwind CSS v4 / shadcn/ui** 官方实践，并结合弦笺（StringNote）桌面/跨平台迁移现状编写。
+
+---
+
+## 0. 规范分级与核心原则
+
+为避免规范流于教条或妨碍迭代，本文档采用 **RFC 2119** 风格分级：
+
+- **必须（MUST）**：涉及数据安全、崩溃风险、跨平台边界或权限隔离的硬性约定；原则上优先由编译器、测试或 CI 强制检查。
+- **建议（SHOULD）**：经过业界验证的默认最佳实践；如因业务复杂度、性能或历史兼容需要偏离，**允许在代码注释或 PR 说明理由即可**。
+- **交给工具（Tooling First）**：格式、缩进、导入顺序等风格问题交由 `rustfmt`、`clippy`、`tsc` 等工具处理，不在规范文档中人为硬卡机械指标（例如不设死板的“单文件行数红线”，改按职责内聚度决定是否拆分）。
+
+---
+
+## 1. 系统边界与架构分层（参考 Tauri v2 安全模型）
+
+Tauri v2 的核心架构原则是明确区分**两个信任边界**：
+
+```text
+WebView 前端（不可信 UI 投影层：React 19 + TypeScript + Tailwind v4 + shadcn/ui）
+   ↓  类型安全 IPC 封装层（src/api/）
+Tauri 平台壳（桥接层：app/Xianpu.Tauri/src-tauri/）
+   ├── capabilities/       # 最小权限声明（按窗口 label 绑定）
+   └── platform/<os>/      # 平台专属能力（如 Windows 托盘、单实例文件打开）
+   ↓
+Rust 共享核心（高信任领域层，平台无关）
+   ├── crates/score/       # 曲谱模型、六线谱、移调、和弦推导、旧版分享解码
+   ├── crates/library/     # SQLite 曲库、事务历史、快照、备份与媒体去重
+   └── crates/audio/       # SoundFont 渲染、WSOLA 流式变速、混音输出
+```
+
+### 架构约束
+- **【必须】共享核心与平台解耦**：`crates/score`、`crates/library`、`crates/audio` 不得依赖 `tauri` 或任何操作系统专属外壳 API（托盘、注册表、资源管理器等）。平台差异必须收敛在 `src-tauri/src/platform/<os>/`，通过条件编译 `#[cfg(target_os = "...")]` 隔离。
+- **【必须】前端输入按不可信数据处理**：Rust 侧 `#[tauri::command]` 必须自行校验路径合法性、文件体积上限、字段边界与版本号（`revision`），不假设前端校验一定生效。
+- **【必须】最小权限 Capabilities & CSP**：`src-tauri/capabilities/` 仅授予窗口实际用到的权限；`tauri.conf.json` 保持严格 CSP，不引入未审计的远程脚本。
+- **【建议】单一真相源**：曲谱内容、曲库状态、伴奏进度以 Rust / SQLite 为准；前端通过 IPC 修改后接收返回快照或订阅 Rust 事件（`emit`）同步，避免在前端长期维护与后端脱节的双份持久化状态。
+
+---
+
+## 2. Rust 开发规范（参考 Microsoft Pragmatic Rust Guidelines & Rust API Guidelines）
+
+### 2.1 错误处理与稳定性
+- **【必须】生产路径避免非预期 `panic`**：`crates/*` 与 `src-tauri/src/` 非测试代码中，可恢复错误统一返回 `Result<T, E>` 并用 `?` 向上传播，避免对外部输入、文件 I/O、数据库查询使用 `.unwrap()`。
+  - *例外*：测试代码（`#[cfg(test)]`）、进程启动前不可恢复的编译期常量或已通过前置条件数学保证成立的不变量（建议用 `.expect("说明为何此处不可能失败")` 写明前提）。
+- **【建议】库错误结构化，边界错误面向用户**：`crates/*` 内部保持清晰的错误语义；在 `#[tauri::command]` 边界映射为简明、可操作的中文提示返回给前端，避免直接把底层原始错误码抛给用户。
+
+### 2.2 SQLite、文件系统与数据安全
+- **【必须】持久化写操作原子化**：
+  - 曲库写操作（编辑、撤销、重做、分类更新）使用 SQLite 事务并校验 `revision` 乐观锁，防止多窗口或并发请求静默覆盖较新版本。
+  - 配置文件、快照、音色槽等关键文件写入采用「临时文件 → 写入并 `sync_all()` → 原子 `rename`」模式，降低异常退出导致文件损坏的风险。
+- **【必须】外部文件与路径设防**：
+  - 打开用户选择的外部 SQLite（旧版备份、历史快照）时启用 `PRAGMA trusted_schema = OFF` 并校验完整性，且始终在临时副本上只读解析，**绝不修改用户原始外部文件**。
+  - 涉及目录复制、清理或按相对路径读取媒体时，必须用 `canonicalize()` 校验目标位于允许根目录内，并用 `symlink_metadata()` 防止符号链接越界；读取外部流时使用 `take(MAX_BYTES + 1)` 限制内存峰值。
+
+### 2.3 并发与音频实时性
+- **【必须】按锁生命周期选对原语**：
+  - 短耗时同步临界区使用 `std::sync::Mutex`，并在同步块内尽快释放，**不得跨 `.await` 持有 `std::sync::MutexGuard`**。
+  - 如确需跨 `.await` 持锁，改用异步锁（如 `tokio::sync::Mutex`）或重构为先提取数据、释放锁后再 `await`。
+- **【建议】音频回调线程轻量化**：`crates/audio` 的实时拉流/混音回调内避免文件 I/O、数据库查询与大块堆分配，将解码和 WSOLA 变速放在后台工作线程并通过有界环形队列（`rtrb`）衔接。
+
+### 2.4 模块划分与验证
+- **【建议】按领域职责拆分模块**：当一个文件同时承担解析、状态变更与序列化等多项职责且阅读成本上升时，拆分为子模块（例如 `tab/ascii.rs`、`tab/expression.rs`、`tab/playback.rs`）。
+- **【必须】核心逻辑带隔离测试**：新增曲谱规则、数据迁移、备份恢复或音频处理逻辑时，在对应 crate 下补充基于 `tempfile::tempdir()` 的自动化测试，严禁在测试中触碰真实用户曲库。
+
+---
+
+## 3. React + TypeScript + Tailwind v4 / shadcn/ui 规范（参考 Bulletproof React & React 官方文档）
+
+### 3.1 目录组织与模块边界（Feature-Driven）
+参考 **Bulletproof React**，建议逐步从“按文件类型平铺”演进为“**按功能域（Feature）内聚**”：
+
+```text
+app/Xianpu.Tauri/src/
+├── components/ui/      # 纯 shadcn/ui 基础原语（保持干净，不掺业务逻辑）
+├── api/                # 统一封装 Tauri invoke() 与事件监听（强类型边界）
+├── features/           # 按工作区/业务域组织（compose / practice / drill / theory / library / settings）
+│   └── <feature>/
+│       ├── components/ # 域内 UI 组件
+│       ├── hooks/      # 域内自定义 Hook
+│       ├── model/      # 域内纯逻辑与类型（便于脱离 DOM 单测）
+│       └── index.ts    # 仅导出对外公开 API，避免跨模块深层引用内部文件
+├── stores/             # 跨工作区共享客户端状态（Zustand）
+└── styles/             # Tailwind v4 @theme 令牌与极简基础样式
+```
+
+- **【建议】单向引用**：通用 `components/ui`、`lib`、`api` 不反向依赖 `features/`；不同 feature 之间优先通过公开入口或顶层编排通信，减少循环依赖。
+- **【建议】渐进拆解巨石组件**：对于当前已较庞大的组件（如 `app.tsx`、`tab-editor.tsx`），遵循**童子军原则**——修改或新增子功能时，顺手把独立弹窗、侧栏或工具条抽成独立组件/Hook，不必为拆分而停工重写。
+
+### 3.2 React 状态与 Effect 规范（参考 React 官方文档 *You Might Not Need an Effect*）
+- **【建议】优先推导而非同步 State**：能从现有 `props` 或 `state` 直接算出的值（如筛选后的曲库、谱面布局、和声分析结果），在渲染期直接计算或用 `useMemo` 缓存，不要用 `useEffect` + 额外 `setState` 做二次同步。
+- **【必须】`useEffect` 做好清理与竞态防护**：仅在同步外部系统（Tauri 事件监听、WebAudio、定时器、全局快捷键、异步 IPC）时使用 `useEffect`；必须返回清理函数，并在异步回调中用 `cancelled` 标志防止快速切换时旧请求覆盖新状态。
+- **【建议】状态分层管理**：
+  - **高频状态独立订阅**：播放时间轴、游标、调音器指针等高频刷新数据放入独立 Zustand store（如 `usePlaybackClock`），由叶子组件局部订阅，避免触发整棵组件树重渲染。
+  - **局部状态就近存放**：表单草稿、下拉开关、临时筛选等仅限单组件使用的状态留在组件内 `useState`，不过度全局化。
+
+### 3.3 TypeScript 与 IPC 封装
+- **【必须】保持严格类型检查**：维持 `tsconfig.json` 的 `strict: true`，避免无原因使用 `any`；扩展 shadcn/原生控件 props 时优先使用 `React.ComponentProps<typeof Button>`。
+- **【建议】收敛 IPC 调用层**：新功能尽量将 `invoke("...")` 封装到 `src/api/` 下的强类型函数中，而不是在组件 JSX 中散写裸命令字符串，方便重构命令名、统一错误处理及编写单元测试。
+
+### 3.4 Tailwind CSS v4 与 `shadcn/ui` 样式规范
+- **【必须】遵循 Tailwind v4 层级机制**：自定义基础样式放入 `@layer base`，避免未分层（unlayered）全局标签选择器（如裸 `main { ... }`）意外覆盖 Tailwind 工具类。
+- **【建议】语义令牌优先**：颜色、背景、边框统一引用 `@theme` 语义类（`bg-card`、`bg-secondary`、`text-muted-foreground`、`border-border`、`text-primary`），同时兼容浅色工作室与夜间深色主题，减少硬编码 `bg-white` / 散落 RGB。
+- **【建议】组合优于魔改**：保持 `src/components/ui/` 原语通用干净；弦笺特有的业务变体在业务组件中通过组合封装，方便后续平滑升级 `shadcn/ui`。
+- **【建议】交互组件一致性**：优先使用统一的 `shadcn/ui` 原语（`Slider`、`Dialog`、`DropdownMenu`、`Tooltip`、`Command`）、`sonner` Toast、`@tauri-apps/plugin-dialog` 与 `lucide-react` 图标；避免混用 `window.confirm`、未换皮原生控件或彩色 Emoji。
+- **【建议】按需懒加载重型模块**：乐理指板、Guitar Pro 解析、名片卡等非首屏必需模块适合使用 `React.lazy` / 动态 `import()` 拆包，控制首屏加载体积。
+
+---
+
+## 4. 依赖引入与合入前验证
+
+### 4.1 第三方依赖选型原则
+- **务实复用**：面对复杂底层能力（如音频解码/变速、二维码编解码、无障碍弹窗/命令面板/Toast），优先评估协议友好（MIT / Apache-2.0 / BSD）、维护活跃、体积可控的成熟包，避免手写脆弱的替代品。
+- **透明引入**：新增核心依赖前，在提交说明或沟通中写明「包名、协议、解决的问题、引入原因」。
+
+### 4.2 变更验证门禁
+功能改动提交前，建议根据影响范围运行对应校验（跨端/全量改动可运行 `scripts/Verify-RustMigration.ps1`）：
+
+```powershell
+# 前端单元测试 + TypeScript 类型检查 + Vite 构建
+Set-Location app/Xianpu.Tauri
+npm.cmd test
+npm.cmd run build
+
+# Rust 格式检查 / 静态分析 / 全工作区单元测试
+Set-Location ../..
+cargo test --locked --workspace
+# 可选静态检查：cargo clippy --workspace --all-targets
+```
+
+### 4.3 Code Review 重点关注项
+Review 不纠结个人代码偏好，优先看以下 6 类高价值问题：
+1. **数据安全**：是否会损坏/覆盖用户曲库或外部原文件？有无路径穿越、未限流读取或非原子落盘？
+2. **并发与竞态**：Rust 是否跨 `.await` 持锁？React 异步切换歌曲/弹窗时是否有过期响应覆盖？
+3. **跨平台边界**：平台专属代码是否错误渗入了 `crates/*` 共享核心？
+4. **可维护性**：是否把不相关的逻辑继续塞进了巨石组件，还是做到了合理的职责内聚？
+5. **体验一致性**：浅/深双主题、13 寸高 DPI 缩放、键盘快捷键（输入框内不误触发）、错误反馈是否清晰自然？
+6. **回归保障**：核心规则或已修 Bug 是否有对应自动化测试兜底？

@@ -1,0 +1,15 @@
+{
+  "identifier": "main",
+  "description": "Allow selecting legacy backup inputs and an explicit export destination.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-message",
+    "fs:allow-write-file",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

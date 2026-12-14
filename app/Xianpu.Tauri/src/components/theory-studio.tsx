@@ -1,0 +1,912 @@
+import { webAudioOutput } from "@/web-audio-output";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ArrowLeft, AudioLines, BookOpen, Bookmark, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Clock3, Grid2X2, Guitar, Headphones, ListMusic, Play, RefreshCw, Sparkles, Volume2, VolumeX, Zap } from "lucide-react";
+import { initializeDrillProgress, useDrillProgress } from "@/drill-progress-store";
+import { drillStats } from "@/theory-drill-log";
+import { Button } from "@/components/ui/button";
+import { Toggle } from "@/components/ui/toggle";
+import { Card } from "@/components/ui/card";
+import { StudioSelect } from "@/components/studio-select";
+import { cagedPositionBands, cagedPositions, degreeLabel, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "@/theory";
+import { guitarTunings, midiFrequency, noteName } from "@/tunings";
+import { guitarTones, type GuitarTone, type Message } from "@/session";
+import type { Score } from "@/score";
+import { TheoryDrill } from "@/components/theory-drill";
+import { TheoryGroove } from "@/components/theory-groove";
+import type { ComponentProps } from "react";
+import type { ProgressionStep, scoreGrooveProgression } from "@/theory-groove";
+import { EarTrainer } from "@/components/ear-trainer";
+import { RealSongDeck } from "@/components/real-song-deck";
+import type { DeckBridge, DeckKeyChoice } from "@/real-song-deck";
+import { TheoryLessons, type LessonSync } from "@/components/theory-lessons";
+import type { LessonFocus } from "@/theory-lessons";
+import type { JamTargetPitchClasses } from "@/theory-coaches";
+import type { DrillPositionBounds, DrillStep } from "@/theory-drill";
+import { chordDegreeName, parseKeyName } from "@/harmony";
+import { ChordAnatomy, StudioPills, TheoryNotebook, type AnatomyNote, type AnatomyPlayback } from "@/components/theory-workbench";
+import { legacyNotebookCards, mergeNotebookCards, notebookSummary, type NotebookSnapshot as Snapshot } from "@/theory-notebook";
+import { changeNotebook, flushNotebook, initializeNotebook, useNotebook } from "@/notebook-store";
+import "./theory-studio.css";
+
+type Tuning = keyof typeof guitarTunings;
+const npsColors = ["#2F6B48", "#3B72D2", "#7850C5", "#AD6106", "#C01D66", "#087D96", "#568511"];
+const cagedColors = { C: "#66882E", A: "#BC4669", G: "#7957BB", E: "#3179BF", D: "#218575" } as const;
+type CagedLetter = keyof typeof cagedColors;
+const cagedLetters = Object.keys(cagedColors) as CagedLetter[];
+function cagedLetter(positionId: string): CagedLetter | undefined {
+  const name = positionId.split(":")[0];
+  return cagedLetters.find((letter) => letter === name);
+}
+
+type Layer = "scale" | "caged" | "3nps" | "chord" | "identify";
+type Panel = "none" | "drill" | "groove" | "ear" | "lessons" | "anatomy" | "deck" | "notebook";
+type LabelMode = "degree" | "name" | "interval";
+const recentWorkbenchPanel: Record<"drill" | "theory", Panel | undefined> = { drill: undefined, theory: undefined };
+export type FretboardSoloContext = { key: string; tuning: Tuning; minFret: number; maxFret: number };
+const intervalLabels = ["纯一", "小二", "大二", "小三", "大三", "纯四", "增四", "纯五", "小六", "大六", "小七", "大七"];
+const chordNames = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+function capoNumber(value: string | number | null | undefined) {
+  const num = typeof value === "number" ? value : Number(value?.match(/\d+/)?.[0] ?? 0);
+  return Number.isFinite(num) ? Math.min(12, Math.max(0, Math.trunc(num))) : 0;
+}
+type Shape = (number | null)[];
+const fretNumbers = Array.from({ length: MAX_FRET + 1 }, (_, index) => index);
+const fretMarkers = new Set([3, 5, 7, 9, 12, 15, 17]);
+// Instrument-grade tapered fret widths (0 = compact open lane, 1..17 = realistic acoustic scale taper).
+const fretWeights = [5.2, 9.6, 9.1, 8.6, 8.2, 7.8, 7.4, 7.0, 6.7, 6.4, 6.1, 5.8, 5.5, 5.3, 5.1, 4.9, 4.7, 4.5] as const;
+const fretEdges: number[] = [0];
+for (const weight of fretWeights) fretEdges.push(fretEdges[fretEdges.length - 1] + weight);
+const totalFretWeight = fretEdges[fretEdges.length - 1];
+const fretLeft = (fret: number) => fretEdges[Math.max(0, Math.min(MAX_FRET, fret))];
+const fretRight = (fret: number) => fretEdges[Math.max(0, Math.min(MAX_FRET, fret)) + 1];
+const fretCenter = (fret: number) => (fretLeft(fret) + fretRight(fret)) / 2;
+const fretGridTemplate = `38px ${fretWeights.map((w) => `${w}fr`).join(" ")}`;
+
+export function TheoryStudio({
+  close,
+  message,
+  saveDrill,
+  insertDrill,
+  mode = "theory",
+  initialPanel = "lessons",
+  initialChord,
+  initialTone = "steel",
+  onToneChange,
+  songGroove,
+  insertGroove,
+  canInsertGrooveInterlude,
+  songContext,
+  onOpenTuner,
+  onSoloFromFretboard,
+  deckBridge,
+}: {
+  close: () => void;
+  message: Message;
+  saveDrill: (score: Score) => void;
+  insertDrill?: ComponentProps<typeof TheoryDrill>["insert"];
+  mode?: "drill" | "theory";
+  initialPanel?: Panel;
+  initialChord?: string;
+  initialTone?: GuitarTone;
+  onToneChange?: (tone: GuitarTone) => void;
+  songGroove?: ReturnType<typeof scoreGrooveProgression>;
+  insertGroove?: ComponentProps<typeof TheoryGroove>["insert"];
+  canInsertGrooveInterlude?: boolean;
+  songContext?: { key?: string | null; capo?: string | number | null; fingeringKey?: boolean };
+  onOpenTuner?: () => void;
+  onSoloFromFretboard?: (context: FretboardSoloContext) => void;
+  deckBridge?: DeckBridge;
+}) {
+  const [tuningId, setTuning] = useState<Tuning>("standard");
+  const [root, setRoot] = useState(songGroove?.root ?? 0);
+  const [scale, setScale] = useState<ScaleId>(songGroove?.minor ? "natural_minor" : "major");
+  const [layer, setLayer] = useState<Layer>("scale");
+  const [positionId, setPositionId] = useState("");
+  const [labels, setLabels] = useState<LabelMode>("degree");
+  const [capo, setCapo] = useState(0);
+  const [capsules, setCapsules] = useState(false);
+  const [importingNotes, setImportingNotes] = useState(false);
+  const notesImport = useRef(false);
+  const [compact, setCompact] = useState(() => window.innerHeight <= 760);
+  const [boardCollapsed, setBoardCollapsed] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [tone, setTone] = useState<GuitarTone>(initialTone);
+  useEffect(() => { setTone(initialTone); }, [initialTone]);
+  const [warmupRequest, requestWarmup] = useState(0);
+  const notes = useNotebook((state) => state.cards);
+  const notebookReady = useNotebook((state) => state.ready);
+  const notebookLocked = useNotebook((state) => state.locked);
+  const notebookSaveState = useNotebook((state) => state.saveState);
+  const [noteId, setNoteId] = useState("");
+  const note = notes.find((item) => item.id === noteId) ?? notes[0];
+  const [animated, setAnimated] = useState<{ string: number; fret: number }>();
+  const timers = useRef<number[]>([]);
+  const pendingShape = useRef(0);
+  const [wood, setWood] = useState<"maple" | "rosewood">("maple");
+  const [selected, setSelected] = useState<{ string: number; fret: number; seq: number }>();
+  const [chord, setChord] = useState(initialChord || "C");
+  const [fetchedShapes, setShapes] = useState<Shape[]>([]);
+  const [shapeKey, setShapeKey] = useState("");
+  const [shapeIndex, setShapeIndex] = useState(0);
+  const [customAnatomyShape, setCustomAnatomyShape] = useState<Shape | null>(null);
+  const [picked, setPicked] = useState<Shape>(Array(6).fill(null));
+  const [identified, setIdentified] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [panel, setPanel] = useState<Panel>(() =>
+    initialChord ? "anatomy" : songGroove ? initialPanel : recentWorkbenchPanel[mode] ?? initialPanel,
+  );
+  const [grooveMounted, setGrooveMounted] = useState(panel === "groove");
+  const [addedChord, setAddedChord] = useState<{ id: number; step: ProgressionStep }>();
+  const [importedGrooveChords, setImportedGrooveChords] = useState<{ id: number; steps: ProgressionStep[] }>();
+  const [jamTarget, setJamTarget] = useState<JamTargetPitchClasses | null>(null);
+  const [lessonFocus, setLessonFocus] = useState<LessonFocus | null>(null);
+  const [earFretPick, setEarFretPick] = useState<{ pc: number; seq: number }>();
+  const [hoveredCell, setHoveredCell] = useState<{ string: number; fret: number; midi: number } | null>(null);
+  const draggingRef = useRef(false);
+  const lastDragKey = useRef("");
+  useEffect(() => {
+    if (!initialChord) return;
+    setChord(initialChord);
+    setCustomAnatomyShape(null);
+    setPanel("anatomy");
+    setLayer("chord");
+  }, [initialChord]);
+  useEffect(() => {
+    const endDrag = () => {
+      draggingRef.current = false;
+      lastDragKey.current = "";
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    return () => {
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+    };
+  }, []);
+  useEffect(() => { recentWorkbenchPanel[mode] = panel; }, [mode, panel]);
+  useEffect(() => { if (panel === "anatomy") setLayer((current) => current === "identify" ? current : "chord"); }, [panel]);
+  const drillRecords = useDrillProgress((state) => state.sessions);
+  const oldDrillRecords = useDrillProgress((state) => state.legacy);
+  const drillReady = useDrillProgress((state) => state.ready);
+  useEffect(() => {
+    if (mode === "drill") void initializeDrillProgress().catch(() => undefined);
+  }, [mode]);
+  const dailySummary = useMemo(() => drillStats(drillRecords, "", new Date(), oldDrillRecords), [drillRecords, oldDrillRecords]);
+  const [deckKey, setDeckKey] = useState<DeckKeyChoice>();
+  const [deckFretPick, setDeckFretPick] = useState<{ pc: number }>();
+  const [drillStep, setDrillStep] = useState<DrillStep | null>(null);
+  const [drillNext, setDrillNext] = useState<DrillStep | null>(null);
+  const showDrillStep = useCallback((step: DrillStep | null, next?: DrillStep | null) => {
+    setDrillStep(step);
+    setDrillNext(next ?? null);
+  }, []);
+  const [grooveShape, setGrooveShape] = useState<Shape | null>(null);
+  const audio = useRef<AudioContext | null>(null);
+  const tuning = useMemo(() => guitarTunings[tuningId].midi.map((open) => open + capo), [tuningId, capo]);
+  const boardKey = panel === "deck" ? deckKey : undefined;
+  const boardRoot = boardKey?.root ?? root;
+  const boardScale = boardKey ? (boardKey.minor ? "natural_minor" : "major") : scale;
+  const boardLayer = panel === "deck" && (layer === "chord" || layer === "identify") ? "scale" : layer;
+  const positions = boardLayer === "caged" ? cagedPositions(boardRoot, boardScale, tuning)
+    : boardLayer === "3nps" ? threeNotePositions(boardRoot, boardScale, tuning) : [];
+  const active = positions.find((position) => position.id === positionId) ?? (positionId ? positions.find((position) => position.id.startsWith(positionId + ":")) : undefined);
+  const cagedFocus = boardLayer === "caged" ? cagedLetter(positionId) : undefined;
+  const cagedControl = boardLayer === "caged" ? cagedFocus ?? "all" : "off";
+  const focusedCoordinate = boardLayer === "caged" ? !!cagedFocus : boardLayer === "3nps" && !!active;
+  const coordinateOutlines = ["caged", "3nps"].includes(boardLayer) ? positions.flatMap((position) => {
+    const letter = cagedLetter(position.id);
+    const isNps = boardLayer === "3nps";
+    if (isNps ? (active && position.id !== active.id) : (!letter || (cagedFocus && letter !== cagedFocus))) return [];
+    const bands = isNps ? position.frets.map((frets) => [frets[0], frets[frets.length - 1]] as const) : cagedPositionBands(position.id);
+    if (!bands) return [];
+    const topDown = [...bands].reverse();
+    const rightEdge = topDown.flatMap(([, last], row) => [[fretRight(last) - 0.35, row * 10 + 0.5], [fretRight(last) - 0.35, row * 10 + 9.5]]);
+    const leftEdge = topDown.flatMap(([first], row) => [[fretLeft(first) + 0.35, row * 10 + 0.5], [fretLeft(first) + 0.35, row * 10 + 9.5]]).reverse();
+    const low = Math.min(...bands.map(([first]) => first)), high = Math.max(...bands.map(([, last]) => last));
+    const marker = isNps ? `${Number(position.id) + 1} 把` : `${letter} 形`;
+    const color = isNps ? npsColors[Number(position.id)] : cagedColors[letter!];
+    const label = isNps ? `第 ${Number(position.id) + 1} 把 · ${position.label}` : position.label;
+    return [{ position, marker, label, color, path: [...rightEdge, ...leftEdge].map((pair) => pair.join(",")).join(" "),
+      center: ((fretLeft(low) + fretRight(high)) / 2 / totalFretWeight) * 100 }];
+  }) : [];
+  const practiceFrets = panel === "drill" ? active?.frets.flat() : undefined;
+  const practiceLow = practiceFrets?.length ? Math.min(...practiceFrets) : undefined;
+  const practiceHigh = practiceFrets?.length ? Math.max(...practiceFrets) : undefined;
+  const practiceBounds = useMemo<DrillPositionBounds | undefined>(() => practiceLow === undefined || practiceHigh === undefined
+    ? undefined : [practiceLow, practiceHigh], [practiceLow, practiceHigh]);
+  const allowed = scalePitches(boardRoot, boardScale);
+  const queryKey = `${chord}:${tuning.join(",")}`;
+  const shapes = shapeKey === queryKey ? fetchedShapes : [];
+  const activeShape = grooveShape ?? (
+    boardLayer === "chord"
+      ? (panel === "anatomy" && customAnatomyShape ? customAnatomyShape : shapes[shapeIndex])
+      : boardLayer === "identify" ? picked : undefined
+  );
+  const activeJam = panel === "groove" ? jamTarget : null;
+  const activeLessonFocus = panel === "lessons" ? lessonFocus : null;
+  const drillTrajectory = useMemo(() => {
+    if (panel !== "drill" || !drillStep?.notes[0] || !drillNext?.notes[0]) return null;
+    const cur = drillStep.notes[0];
+    const nxt = drillNext.notes[0];
+    if (cur.string === nxt.string && cur.fret === nxt.fret) return null;
+    const x1 = fretCenter(cur.fret);
+    const y1 = (5 - cur.string) * 10 + 5;
+    const x2 = fretCenter(nxt.fret);
+    const y2 = (5 - nxt.string) * 10 + 5;
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2 - (Math.abs(y1 - y2) < 2 ? 4.5 : 2.5);
+    return { d: `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`, x2, y2 };
+  }, [panel, drillStep, drillNext]);
+  const lessonSpotlightRect = useMemo(() => {
+    if (!activeLessonFocus) return null;
+    const hasFrets = activeLessonFocus.minFret !== undefined || activeLessonFocus.maxFret !== undefined;
+    const hasStrings = Boolean(activeLessonFocus.strings?.length);
+    if (!hasFrets && !hasStrings) return null;
+    const minF = Math.max(0, activeLessonFocus.minFret ?? 0);
+    const maxF = Math.min(MAX_FRET, activeLessonFocus.maxFret ?? MAX_FRET);
+    const rows = hasStrings
+      ? activeLessonFocus.strings!.map((s) => 5 - s)
+      : [0, 5];
+    const minRow = Math.max(0, Math.min(...rows));
+    const maxRow = Math.min(5, Math.max(...rows));
+    const x = fretLeft(minF) + 0.3;
+    const w = Math.max(1, fretRight(maxF) - fretLeft(minF) - 0.6);
+    const y = minRow * 10 + 0.6;
+    const h = (maxRow - minRow + 1) * 10 - 1.2;
+    return { x, y, w, h };
+  }, [activeLessonFocus]);
+
+  const auditionRun = useRef(0);
+  function cancelAudition() {
+    auditionRun.current += 1;
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current = [];
+    setAnimated(undefined);
+    void invoke("stop_theory_audition").catch(() => undefined);
+    const context = audio.current;
+    audio.current = null;
+    if (context) void context.close().catch(() => {});
+  }
+
+  const loadNotebook = useCallback(async () => {
+    try { await initializeNotebook(); return true; }
+    catch (error) { message("无法读取乐理收集本：" + String(error), true); return false; }
+  }, [message]);
+
+  const saveNotebookNow = useCallback(() => {
+    void flushNotebook().catch((error) => message("收集本尚未保存：" + String(error), true));
+  }, [message]);
+
+  useEffect(() => {
+    if (panel !== "notebook") return;
+    void loadNotebook();
+    return saveNotebookNow;
+  }, [loadNotebook, panel, saveNotebookNow]);
+
+  const getSnapshot = (): Snapshot => ({ tuningId, root, scale, layer, positionId, capo, labels, chord, picked, shapeIndex, capsules });
+
+  async function importOldNotes(file: File) {
+    if (notesImport.current) return;
+    if (file.size > 128 * 1024 * 1024) { message("旧版备份超过 128 MiB。", true); return; }
+    notesImport.current = true;
+    setImportingNotes(true);
+    try {
+      const raw = await invoke<unknown[]>("read_legacy_theory_notes", new Uint8Array(await file.arrayBuffer()));
+      const incoming = await legacyNotebookCards(raw);
+      const { added, merged, skipped } = mergeNotebookCards(useNotebook.getState().cards, incoming);
+      if (!incoming.length) { message("这份备份里没有收集本卡片。"); return; }
+      if (added.length && !changeNotebook(() => merged, message)) return;
+      if (added.length) { await flushNotebook(); setNoteId(added[0].id); }
+      message(`旧版收集本：导入 ${added.length} 张，跳过 ${skipped} 张已有卡片。`);
+    } catch (error) { message("无法导入旧版收集本：" + String(error), true); }
+    finally { notesImport.current = false; setImportingNotes(false); }
+  }
+
+  async function captureNote() {
+    const snapshot = getSnapshot();
+    const summary = notebookSummary(snapshot);
+    const id = crypto.randomUUID();
+    if (!await loadNotebook()) return;
+    if (changeNotebook((cards) => [{ id, title: pitchNames[root] + " " + scales[scale].label,
+      tag: layer === "chord" || layer === "identify" ? "和弦" : layer === "caged" ? "CAGED" : "音阶", body: "", summary, snapshot }, ...cards], message)) {
+      setNoteId(id);
+      setPanel("notebook");
+    }
+  }
+
+  function restoreNote(saved: Snapshot) {
+    setDrillStep(null);
+    setDrillNext(null);
+    setGrooveShape(null);
+    setRoot(saved.root);
+    setScale(saved.scale);
+    setCapo(saved.capo);
+    setCapsules(saved.capsules ?? false);
+    setLabels(saved.labels);
+    setTuning(saved.tuningId);
+    setLayer(saved.layer);
+    setPositionId(saved.positionId);
+    setChord(saved.chord);
+    setPicked(saved.picked);
+    if (layer === saved.layer && chord === saved.chord && tuningId === saved.tuningId && capo === saved.capo) {
+      setShapeIndex(Math.min(saved.shapeIndex, Math.max(0, shapes.length - 1)));
+    } else {
+      pendingShape.current = saved.shapeIndex;
+    }
+  }
+
+  function syncScore() {
+    if (!songContext?.key) return;
+    const parsed = parseKeyName(songContext.key);
+    const nextCapo = capoNumber(songContext.capo);
+    const concertRoot = pitchClass(parsed.root + (songContext.fingeringKey ? nextCapo : 0));
+    setRoot(concertRoot);
+    if (parsed.minor !== scales[scale].minor) setScale(parsed.minor ? "natural_minor" : "major");
+    setCapo(nextCapo);
+    setPositionId("");
+    setGrooveShape(null);
+    if (panel === "anatomy") { setChord(chordNames[concertRoot] + (parsed.minor ? "m" : "")); setLayer("chord"); }
+    else if (layer === "chord" || layer === "identify") setLayer("scale");
+    message("已同步当前曲谱调性与变调夹。");
+  }
+
+  const selectPanel = (target: Panel) => {
+    cancelAudition();
+    setDrillStep(null);
+    setDrillNext(null);
+    setGrooveShape(null);
+    setCustomAnatomyShape(null);
+    if (target !== "lessons") setLessonFocus(null);
+    if (target !== "groove") setJamTarget(null);
+    if (target !== "ear") requestWarmup(0);
+    if (target === "groove") setGrooveMounted(true);
+    if (target === "anatomy" && panel !== "anatomy") setLayer("chord");
+    else if (target !== "anatomy" && layer === "identify") setLayer("scale");
+    setPanel(target);
+  };
+
+  function addAnatomyChord(name: string, frets: Shape) {
+    const step: ProgressionStep = { chord: name, roman: chordDegreeName(name, chordNames[root] + (scales[scale].minor ? "m" : "")), beats: 4,
+      voicing: { frets: [...frets], tuning: [...tuning] } };
+    setAddedChord((previous) => ({ id: (previous?.id ?? 0) + 1, step }));
+    selectPanel("groove");
+    message(`已将 ${name} 的当前把位追加到和弦进行。`);
+  }
+
+  function auditionAnatomy(points: AnatomyNote[], style: AnatomyPlayback) {
+    cancelAudition();
+    void audition(points.map(({ string, fret }) => tuning[string] + fret), style === "strum" ? .018 : style === "arpeggio" ? .16 : 0, points);
+  }
+
+  const syncFromLesson = useCallback((sync: LessonSync) => {
+    setRoot(sync.root);
+    setScale(sync.scale);
+    if (sync.tuningId && sync.tuningId in guitarTunings) {
+      setTuning(sync.tuningId as Tuning);
+    }
+    setLessonFocus(sync.focus ?? null);
+    if (sync.chord) {
+      setLayer("chord");
+      setChord(sync.chord);
+      setCustomAnatomyShape(null);
+      setPositionId("");
+    } else if (sync.threeNps) {
+      setLayer("3nps");
+      setPositionId(sync.threeNpsPos && sync.threeNpsPos > 0 ? String(sync.threeNpsPos - 1) : "");
+    } else if (sync.caged) {
+      setLayer("caged");
+      setPositionId(sync.caged !== "ALL" ? sync.caged : "");
+    } else {
+      setLayer("scale");
+      setPositionId("");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (layer !== "chord") return;
+    let mounted = true;
+    setShapes([]);
+    setShapeIndex(0);
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      void invoke<Shape[]>("theory_chord_shapes", { name: chord, tuning })
+        .then((result) => { if (mounted) {
+          setShapes(result);
+          setShapeKey(queryKey);
+          setShapeIndex(Math.min(pendingShape.current, Math.max(0, result.length - 1)));
+          pendingShape.current = 0;
+        } })
+        .catch((error) => { if (mounted) { setShapes([]); setShapeKey(queryKey); message(String(error), true); } })
+        .finally(() => { if (mounted) setLoading(false); });
+    }, 140);
+    return () => { mounted = false; window.clearTimeout(timer); };
+  }, [layer, chord, queryKey, tuning, message]);
+
+  useEffect(() => {
+    if (layer !== "identify") return;
+    let mounted = true;
+    setIdentified([]);
+    const notes = picked.flatMap((fret, string) => fret === null ? [] : [tuning[string] + fret]);
+    void invoke<string[]>("theory_identify_chord", { notes })
+      .then((result) => { if (mounted) setIdentified(result); })
+      .catch((error) => { if (mounted) message(String(error), true); });
+    return () => { mounted = false; };
+  }, [layer, picked, tuning, message]);
+
+  useEffect(() => () => {
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    void invoke("stop_theory_audition").catch(() => undefined);
+    const context = audio.current;
+    audio.current = null;
+    if (context) void context.close().catch(() => {});
+  }, []);
+
+  async function audition(midi: number[], interval = 0.23, points: { string: number; fret: number }[] = []) {
+    if (!midi.length || muted) return;
+    const runId = ++auditionRun.current;
+    const intervalMs = Math.max(0, Math.round(interval * 1000));
+    const scheduleVisuals = () => {
+      if (!points.length || auditionRun.current !== runId) return;
+      points.forEach((point, index) => {
+        timers.current.push(window.setTimeout(() => {
+          if (auditionRun.current === runId) setAnimated(point);
+        }, (0.015 + index * interval) * 1000));
+      });
+      timers.current.push(window.setTimeout(() => {
+        if (auditionRun.current === runId) setAnimated(undefined);
+      }, (midi.length * interval + 0.18) * 1000));
+    };
+    try {
+      await invoke("audition_theory_notes", { midis: midi.map((n) => Math.max(24, Math.min(108, Math.round(n)))), intervalMs, tone });
+      scheduleVisuals();
+      return;
+    } catch {
+      // Fallback to Web Audio when running in browser preview without Tauri backend.
+    }
+    try {
+      const context = audio.current ?? new AudioContext();
+      audio.current = context;
+      await context.resume();
+      if (audio.current !== context || auditionRun.current !== runId) return;
+      scheduleVisuals();
+      const wave: OscillatorType = tone === "nylon" ? "sine" : tone === "overdrive" ? "sawtooth" : "triangle";
+      midi.forEach((note, index) => {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const time = context.currentTime + 0.015 + index * interval;
+        oscillator.type = wave;
+        oscillator.frequency.value = midiFrequency(note, 440);
+        gain.gain.setValueAtTime(0.001, time);
+        gain.gain.exponentialRampToValueAtTime(wave === "sawtooth" ? 0.085 : 0.15, time + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.32);
+        oscillator.connect(gain).connect(webAudioOutput(context));
+        oscillator.start(time);
+        oscillator.stop(time + 0.33);
+      });
+    } catch (error) {
+      message(`指板试听失败：${String(error)}`, true);
+    }
+  }
+
+  function playShape(scaleOnly = false) {
+    const shape = scaleOnly ? undefined : activeShape;
+    const focus = activeLessonFocus;
+    const hasLessonFocus = Boolean(
+      focus && (focus.strings?.length || focus.minFret !== undefined || focus.maxFret !== undefined),
+    );
+    const inFocus = (string: number, fret: number) => {
+      if (!hasLessonFocus || !focus) return true;
+      if (focus.strings?.length && !focus.strings.includes(string)) return false;
+      if (focus.minFret !== undefined && fret < focus.minFret) return false;
+      if (focus.maxFret !== undefined && fret > focus.maxFret) return false;
+      return true;
+    };
+    const candidates = tuning.flatMap((open, string) => fretNumbers.flatMap((fret) => {
+      const midi = open + fret;
+      if (!shape && !inFocus(string, fret)) return [];
+      const visible = shape ? shape[string] === fret
+        : active ? active.frets[string].includes(fret) : allowed.has(pitchClass(midi));
+      return visible ? [{ midi, string, fret }] : [];
+    })).sort((a, b) => a.midi - b.midi || a.string - b.string);
+    const first = shape || hasLessonFocus
+      ? candidates[0]?.midi
+      : candidates.find((candidate) => pitchClass(candidate.midi) === boardRoot)?.midi ?? candidates[0]?.midi;
+    if (first === undefined) return;
+    const sequence = candidates.filter((candidate, i) =>
+      (i === 0 || candidates[i - 1].midi !== candidate.midi) &&
+      (shape || hasLessonFocus || (candidate.midi >= first && candidate.midi <= first + 12)),
+    );
+    setBoardCollapsed(false);
+    cancelAudition();
+    void audition(sequence.map((point) => point.midi), hasLessonFocus && sequence.length <= 8 ? 0.32 : 0.23, sequence);
+  }
+
+  function playTriad() {
+    const points = activeShape?.flatMap((fret, string) => fret === null ? [] : [{ fret, string }]);
+    if (points?.length) { void audition(points.map((point) => tuning[point.string] + point.fret), .035, points); return; }
+    void audition([0, scales[boardScale].minor ? 3 : 4, 7].map((step) => 48 + boardRoot + step), .035);
+  }
+
+  const workbenchId = useId();
+  const tabs = mode === "drill"
+    ? [
+      { id: "drill", label: "指板练功房 (39)", icon: Zap },
+      { id: "ear", label: "五阶练耳训练", icon: AudioLines },
+    ] as const
+    : [
+      { id: "lessons", label: "28 节乐理课", icon: BookOpen },
+      { id: "groove", label: "进行与律动", icon: ListMusic },
+      { id: "anatomy", label: "和弦解剖", icon: Grid2X2 },
+      { id: "deck", label: "真歌扒谱定调", icon: Headphones },
+      { id: "notebook", label: "收集本", icon: Bookmark },
+    ] as const;
+
+  return (
+    <section className="theory-studio" aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
+      <div className="theory-board-card">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
+              {pitchNames[boardRoot]} · {scales[boardScale].label}
+            </h2>
+            {boardLayer === "caged" && <span className="fretboard-caged-focus" style={{ color: cagedFocus ? cagedColors[cagedFocus] : undefined }}>
+              {cagedFocus ? `聚焦 ${active?.label ?? cagedFocus + " 形"}` : "CAGED 全指板"}
+            </span>}
+            {boardLayer === "3nps" && <span className="fretboard-caged-focus" style={{ color: active ? npsColors[Number(active.id)] : undefined }}>
+              {active ? `3NPS · 第 ${Number(active.id) + 1} 把 · ${active.label}` : `3NPS · 每弦三音 · 全 ${positions.length} 把`}
+            </span>}
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+              {activeJam ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-orange-500" />和弦根音</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-[#236B46]" />和弦内音</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-amber-500" />特征色彩音</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full border border-zinc-400 bg-white" />经过音</span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-orange-500" />根音 1</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-violet-600" />三音 3/♭3</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-[#236B46]" />五音 5</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full border border-zinc-400 bg-white" />音阶音</span>
+                </>
+              )}
+              {hoveredCell && (
+                <span className="rounded-md border border-[var(--tint-border)] bg-accent px-2 py-0.5 font-mono text-xs font-semibold text-accent-foreground">
+                  {6 - hoveredCell.string}弦{hoveredCell.fret}品 · {noteName(hoveredCell.midi)} ({intervalLabels[pitchClass(hoveredCell.midi - boardRoot)]})
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="fretboard-commands" aria-label="指板工具">
+            <div className="fretboard-command-group" role="group" aria-label="指板木色与音色">
+              <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
+              <Select value={tone} onValueChange={(value) => {
+                const next = value as GuitarTone;
+                setTone(next);
+                onToneChange?.(next);
+              }}>
+                <SelectTrigger size="sm" className="fretboard-tone-trigger" aria-label="指板试听音色">
+                  <Guitar aria-hidden="true" /><SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu">
+                  {guitarTones.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="fretboard-command-group" role="group" aria-label="试听">
+              <Button type="button" size="sm" variant="secondary" className="fretboard-audition" onClick={() => playShape()}>
+                <Play aria-hidden="true" />播指型
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
+            </div>
+            <div className="fretboard-command-group" role="group" aria-label="指板视图">
+              <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
+              <Toggle type="button" size="sm" pressed={compact} disabled={boardCollapsed} onPressedChange={setCompact} aria-label="精简指板"
+                title={compact ? "展开指板高度" : "精简指板高度"}>
+                {compact ? <ChevronsUpDown aria-hidden="true" /> : <ChevronsDownUp aria-hidden="true" />}{compact ? "展开" : "精简"}
+              </Toggle>
+              <Toggle type="button" size="sm" pressed={boardCollapsed} onPressedChange={setBoardCollapsed} aria-label="收起指板"
+                title={boardCollapsed ? "显示 0–17 品指板" : "收起指板，腾出整屏下方工作区"}>
+                {boardCollapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}{boardCollapsed ? "显示指板" : "收起"}
+              </Toggle>
+              <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
+                aria-label="指板静音" title={muted ? "取消静音" : "静音"}>
+                {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}{muted ? "取消静音" : "静音"}
+              </Toggle>
+            </div>
+            <Button type="button" size="sm" variant="ghost" className="fretboard-back" onClick={close}><ArrowLeft aria-hidden="true" />返回谱面</Button>
+          </div>
+        </div>
+
+        {!boardCollapsed && activeLessonFocus?.hint && (
+          <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[var(--tint-border)] bg-accent/85 px-2.5 py-0.5 text-[11px] font-medium text-accent-foreground">
+            <span className="size-1.5 rounded-full bg-primary" />
+            {activeLessonFocus.hint}
+          </div>
+        )}
+
+        {/* 0-17 Fretboard */}
+        {!boardCollapsed && <div className="fretboard-scroll" data-compact={compact || undefined}>
+          <div className="theory-fretboard" style={{ gridTemplateColumns: fretGridTemplate }}
+            data-wood={wood} data-caged={coordinateOutlines.length > 0 || undefined} aria-label="六弦指板">
+            {!!coordinateOutlines.length && <div className="fretboard-caged-overlay" aria-label="可见指板把位">
+              <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none" aria-hidden="true">
+                {coordinateOutlines.map(({ position, color, path }) => <polygon key={position.id} points={path}
+                  fill={color} fillOpacity={focusedCoordinate ? .14 : .065}
+                  stroke={color} strokeOpacity={focusedCoordinate ? .8 : .5}
+                  strokeWidth={focusedCoordinate ? 1.65 : 1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />)}
+              </svg>
+              {coordinateOutlines.map(({ position, marker, color, label, center }) => <button key={position.id} type="button" className="fretboard-caged-mark"
+                title={label} aria-label={label} aria-pressed={positionId === position.id}
+                style={{ left: center + "%", backgroundColor: color }}
+                onClick={() => setPositionId(positionId === position.id ? "" : position.id)}>{marker}</button>)}
+            </div>}
+            {lessonSpotlightRect && (
+              <div className="fretboard-trajectory-overlay" aria-hidden="true">
+                <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none">
+                  <rect
+                    x={lessonSpotlightRect.x}
+                    y={lessonSpotlightRect.y}
+                    width={lessonSpotlightRect.w}
+                    height={lessonSpotlightRect.h}
+                    rx="1.6"
+                    fill="rgba(35, 107, 70, 0.06)"
+                    stroke="#236b46"
+                    strokeWidth="1.6"
+                    strokeDasharray="4 2.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              </div>
+            )}
+            {drillTrajectory && (
+              <div className="fretboard-trajectory-overlay" aria-hidden="true">
+                <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none">
+                  <defs>
+                    <marker id="drill-arrow-head" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                      <path d="M 0 1 L 7 4 L 0 7 z" fill="#2563eb" />
+                    </marker>
+                  </defs>
+                  <path
+                    d={drillTrajectory.d}
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="1.7"
+                    strokeDasharray="3.5 2.2"
+                    markerEnd="url(#drill-arrow-head)"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              </div>
+            )}
+            {[...tuning].reverse().map((open, index) => {
+              const string = 5 - index;
+              const spans = capsules && boardLayer === "caged" ? coordinateOutlines.map(({ position }) => position)
+                .map((item) => item.frets[string]).filter((frets) => frets.length >= 2)
+                .map((frets) => [Math.min(...frets), Math.max(...frets)]) : [];
+              return <div className="theory-string" key={string}>
+                {boardLayer === "identify" ? <button type="button" className="theory-string-name cursor-pointer text-xs font-semibold"
+                  aria-label={(index + 1) + " 弦：切换空弦或哑音"} aria-pressed={picked[string] === 0}
+                  onClick={() => { setPicked((previous) => previous.map((value, row) => row === string ? value === 0 ? null : 0 : value)); if (picked[string] !== 0) void audition([open]); }}>{noteName(open)}</button>
+                  : <span className="theory-string-name fretboard-string-badge" title={noteName(open)}>
+                      <small>{index + 1}</small><strong>{noteName(open).replace(/-?\d+$/, "")}</strong>
+                    </span>}
+                {fretNumbers.map((fret) => {
+                  const midi = open + fret;
+                  const spansHere = spans.filter(([left, right]) => left <= fret && right >= fret);
+                  const capsuleEdge = spansHere.length ? [
+                    spansHere.every(([left]) => fret === left) ? "start" : "",
+                    spansHere.every(([, right]) => fret === right) ? "end" : "",
+                  ].filter(Boolean).join(" ") || "inside" : undefined;
+                  const pc = pitchClass(midi);
+                  const visible = activeJam
+                    ? (activeJam.roots.includes(pc) || activeJam.chordTones.includes(pc) || activeJam.colorTones.includes(pc) || allowed.has(pc))
+                    : activeShape ? activeShape[string] === fret
+                      : boardLayer === "chord" ? false : allowed.has(pc) ||
+                        (boardLayer === "3nps" && coordinateOutlines.some(({ position }) => position.frets[string].includes(fret)));
+                  const focusedFret = !focusedCoordinate || !coordinateOutlines.length ||
+                    coordinateOutlines.some(({ position }) => position.frets[string].includes(fret));
+                  const chordName = boardLayer === "chord" ? chord : boardLayer === "identify" ? identified[0] : undefined;
+                  const displayRoot = drillStep?.key ?? (chordName ? parseKeyName(chordName).root : boardRoot);
+                  const semi = pitchClass(midi - displayRoot);
+                  const role = !visible ? undefined : semi === 0 ? "root" : (semi === 3 || semi === 4) ? "third" : semi === 7 ? "fifth" : "scale";
+                  const jamRole = activeJam && visible
+                    ? (activeJam.roots.includes(pc) ? "root" : activeJam.chordTones.includes(pc) ? "chord" : activeJam.colorTones.includes(pc) ? "color" : "passing")
+                    : undefined;
+                  const lessonDim = Boolean(activeLessonFocus && (
+                    (activeLessonFocus.strings?.length && !activeLessonFocus.strings.includes(string)) ||
+                    (activeLessonFocus.minFret !== undefined && fret < activeLessonFocus.minFret) ||
+                    (activeLessonFocus.maxFret !== undefined && fret > activeLessonFocus.maxFret)
+                  ));
+                  const playing = (animated?.string === string && animated.fret === fret) || drillStep?.notes.some((note) => note.string === string && note.fret === fret);
+                  const nextUp = !playing && drillNext?.notes.some((note) => note.string === string && note.fret === fret);
+                  const cellKey = `${string}:${fret}`;
+                  return <button type="button" className="theory-cell" key={fret}
+                    aria-label={`${index + 1} 弦 ${fret} 品 ${noteName(midi)}`}
+                    title={`${index + 1} 弦 ${fret} 品 · ${noteName(midi)} · ${intervalLabels[semi]}（按住拖动可滑音试听）`}
+                    aria-pressed={boardLayer === "identify" ? visible : selected?.string === string && selected.fret === fret}
+                    data-scale={visible || undefined} data-role={role} data-jam-role={jamRole} data-open={fret === 0 || undefined}
+                    data-string-row={index} data-last-fret={fret === MAX_FRET || undefined}
+                    data-inlay={(fret === 12 ? index === 1 || index === 3 : fretMarkers.has(fret) && index === 2) || undefined}
+                    data-caged-context={!activeShape && !focusedFret || undefined}
+                    data-lesson-dim={lessonDim || undefined}
+                    data-practice={playing || undefined} data-practice-accent={playing && drillStep?.accent ? "" : undefined}
+                    data-practice-next={nextUp || undefined} data-caged-capsule={capsuleEdge}
+                    data-anatomy-voicing={panel === "anatomy" && activeShape && visible ? "" : undefined}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0 || boardLayer === "identify") return;
+                      draggingRef.current = true;
+                      lastDragKey.current = cellKey;
+                      void audition([midi]);
+                    }}
+                    onPointerEnter={() => {
+                      setHoveredCell({ string, fret, midi });
+                      if (!draggingRef.current || boardLayer === "identify" || lastDragKey.current === cellKey) return;
+                      lastDragKey.current = cellKey;
+                      void audition([midi]);
+                    }}
+                    onPointerLeave={() => {
+                      setHoveredCell((prev) => prev && prev.string === string && prev.fret === fret ? null : prev);
+                    }}
+                    onClick={() => {
+                      if (boardLayer === "identify") {
+                        setPicked((previous) => previous.map((value, row) => row === string ? value === fret ? null : fret : value));
+                        void audition([midi]);
+                      } else {
+                        setSelected((prev) => ({ string, fret, seq: (prev?.seq ?? 0) + 1 }));
+                        if (!lastDragKey.current) void audition([midi]);
+                      }
+                      if (panel === "deck") setDeckFretPick({ pc });
+                      if (panel === "ear") setEarFretPick((prev) => ({ pc, seq: (prev?.seq ?? 0) + 1 }));
+                    }}>
+                    {(visible || playing || nextUp) && <span>{labels === "name" ? pitchNames[pc] : labels === "interval" ? intervalLabels[semi] : degreeLabel(midi, displayRoot)}</span>}
+                  </button>;
+                })}
+              </div>;
+            })}
+            <span />
+            {fretNumbers.map((fret) => (
+              <span className="theory-fret-number" data-fret-marker={fretMarkers.has(fret) || undefined} key={fret}>
+                <span>{fret}</span>
+              </span>
+            ))}
+          </div>
+        </div>}
+
+        {!boardCollapsed && <div className="theory-controls border-t border-border/80 pt-2">
+          {boardKey ? <span className="text-xs text-muted-foreground">指板跟随真歌选调</span> : <>
+          <label>调号 <StudioSelect label="指板调号" value={root}
+            options={pitchNames.map((name, index) => [index, name])}
+            onChange={(value) => { setRoot(Number(value)); setPositionId(""); }} /></label>
+          <StudioSelect label="音阶" value={scale}
+            options={Object.entries(scales).map(([id, value]) => [id, value.label])}
+            onChange={(value) => { setScale(value as ScaleId); setPositionId(""); }} /></>}
+          <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"]]} />
+          <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"}>
+            <ToggleGroupItem value="caged" className="h-7 text-[11px]" title="显示 CAGED 五把位"
+              onClick={() => { if (boardLayer !== "caged") { setLayer("caged"); setPositionId(""); setGrooveShape(null); } }}>CAGED</ToggleGroupItem>
+            <ToggleGroupItem value="3nps" className="h-7 text-[11px]" title="显示每弦三音把位"
+              onClick={() => { if (boardLayer !== "3nps") { setLayer("3nps"); setPositionId(""); setGrooveShape(null); setCapsules(false); } }}>3NPS</ToggleGroupItem>
+          </ToggleGroup>
+          {boardLayer !== "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-caged-controls" aria-label="CAGED 把位"
+            value={cagedControl} onValueChange={(next) => {
+              if (!next) return;
+              setLayer(next === "off" ? "scale" : "caged");
+              setPositionId(next === "off" || next === "all" ? "" : next);
+              setGrooveShape(null);
+            }}>
+            <ToggleGroupItem value="off" title="隐藏 CAGED 把位框">关</ToggleGroupItem>
+            <ToggleGroupItem value="all" title="显示全指板的 CAGED 把位">全</ToggleGroupItem>
+            {cagedLetters.map((letter) => <ToggleGroupItem value={letter} title={`聚焦 ${letter} 形`} key={letter}
+              style={{ color: cagedControl === letter ? "#fff" : cagedColors[letter], backgroundColor: cagedControl === letter ? cagedColors[letter] : undefined }}>{letter}</ToggleGroupItem>)}
+          </ToggleGroup>}
+          {boardLayer === "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-nps-controls" aria-label="3NPS 把位"
+            value={active?.id ?? "all"} onValueChange={(next) => { if (next) setPositionId(next === "all" ? "" : next); }}>
+            <ToggleGroupItem value="all" title="显示全指板的 3NPS 把位">全</ToggleGroupItem>
+            {npsColors.map((color, index) => {
+              const id = String(index), option = positions.find((position) => position.id === id);
+              return <ToggleGroupItem key={id} value={id} disabled={!option}
+                title={option ? `第 ${index + 1} 把 · ${option.label}` : "当前调弦下该把位超出可见品位"}
+                style={active?.id === id ? { color: "white", backgroundColor: color } : undefined}>{index + 1} 把</ToggleGroupItem>;
+            })}
+          </ToggleGroup>}
+          <label>调弦 <StudioSelect label="指板调弦" value={tuningId} onChange={(value) => {
+            setTuning(value as Tuning); setPositionId(""); setSelected(undefined);
+          }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} /></label>
+          {layer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
+            aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>}
+          <label>Capo <StudioSelect label="指板变调夹" value={capo}
+            onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
+            options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} /></label>
+        </div>}
+      </div>
+
+      <div className="theory-workbench-nav">
+        <div className="theory-workbench-tabs" role="tablist" aria-label={mode === "drill" ? "每日练功分区" : "扒谱与指板分区"}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]"));
+            const index = buttons.findIndex((button) => button === event.target);
+            if (index < 0) return;
+            const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+              : event.key === "ArrowLeft" ? (index - 1 + buttons.length) % buttons.length
+                : event.key === "ArrowRight" ? (index + 1) % buttons.length : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            buttons[next]?.focus();
+          }}>
+          {tabs.map(({ id, label, icon: Icon }) => <button key={id} id={`${workbenchId}-${id}`} type="button" role="tab"
+            aria-selected={panel === id} aria-controls={`${workbenchId}-panel`} tabIndex={panel === id ? 0 : -1}
+            onClick={() => selectPanel(id)}><Icon aria-hidden="true" />{label}</button>)}
+        </div>
+        {mode === "drill" ? <div className="theory-workbench-actions">
+            {drillReady && <span className="theory-daily-summary">
+              今日 {Math.round(dailySummary.todaySeconds / 60)} 分钟
+              {dailySummary.streak > 0 ? ` · 连续 ${dailySummary.streak} 天` : ""}
+            </span>}
+            <Button type="button" variant="ghost" size="sm" onClick={() => { selectPanel("ear"); requestWarmup((n) => n + 1); }}>
+              <Clock3 aria-hidden="true" />5 分钟练耳热身
+            </Button>
+          </div>
+          : <div className="theory-workbench-actions">
+            {onSoloFromFretboard && <Button type="button" variant="ghost" size="sm" onClick={() => {
+              const range = active?.frets.flat() ?? [];
+              onSoloFromFretboard({ key: chordNames[root] + (scales[scale].minor ? "m" : ""), tuning: tuningId,
+                minFret: range.length ? Math.min(...range) : 5, maxFret: range.length ? Math.max(...range) : 12 });
+            }}><Sparkles aria-hidden="true" />按当前把位编 Solo</Button>}
+            <Button type="button" variant="ghost" size="sm" onClick={captureNote}><Bookmark aria-hidden="true" />收藏当前指板</Button>
+          </div>}
+      </div>
+
+      <div className="theory-workbench-stage" id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
+      {panel === "drill" && <TheoryDrill root={root} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds} onStep={showDrillStep} save={saveDrill} insert={insertDrill} message={message} />}
+      {grooveMounted && <Card className="studio-groove-pane min-h-0 flex-1 overflow-y-auto rounded-2xl border-border p-5" style={{ boxShadow: "var(--shadow-card)" }} hidden={panel !== "groove"}><TheoryGroove root={root} minor={scales[scale].minor} scaleId={scale} tuning={tuning} tone={tone}
+        active={panel === "groove"} addedChord={addedChord} importedChords={importedGrooveChords}
+        initialSteps={songGroove?.steps} initialBpm={songGroove?.bpm} insert={insertGroove} canInsertInterlude={canInsertGrooveInterlude}
+        onShape={setGrooveShape} onJamTarget={setJamTarget}
+        onInspectChord={(chordName) => {
+          setChord(chordName);
+          setCustomAnatomyShape(null);
+          setBoardCollapsed(false);
+          selectPanel("anatomy");
+        }}
+        save={saveDrill} message={message} /></Card>}
+      {panel === "ear" && <EarTrainer root={root} minor={scales[scale].minor} tone={tone} message={message} warmupRequest={warmupRequest}
+        fretPick={earFretPick}
+        onExportToGroove={(steps) => {
+          setImportedGrooveChords((prev) => ({ id: (prev?.id ?? 0) + 1, steps }));
+          setGrooveMounted(true);
+          selectPanel("groove");
+          message(`已将 4 小节盲扒进行（${steps.map((s) => s.chord).join(" → ")}）导入「进行与律动」。`);
+        }} />}
+      {panel === "deck" && <RealSongDeck message={message} minor={scales[scale].minor} tone={tone} fretPick={deckFretPick} previewKey={setDeckKey} bridge={deckBridge} />}
+      {panel === "anatomy" && <ChordAnatomy root={root} degrees={scales[scale].intervals} tuning={tuning}
+        reverse={layer === "identify"} onReverse={(reverse) => { setCustomAnatomyShape(null); setLayer(reverse ? "identify" : "chord"); }}
+        chord={chord} onChord={(name) => { setCustomAnatomyShape(null); setChord(name); setLayer("chord"); }} picked={picked} onClear={() => setPicked(Array(6).fill(null))}
+        matches={identified} shapes={shapes} shape={customAnatomyShape ?? shapes[shapeIndex]} shapeIndex={shapeIndex}
+        onShape={(index) => { setCustomAnatomyShape(null); setShapeIndex(index); }}
+        onCustomVoicing={(frets) => setCustomAnatomyShape(frets)}
+        loading={layer === "chord" && (loading || queryKey !== shapeKey)} play={auditionAnatomy} addToGroove={addAnatomyChord} />}
+      {panel === "notebook" && (notebookReady ? <TheoryNotebook<Snapshot> notes={notes} active={note} onSelect={setNoteId} onAdd={() => void captureNote()}
+        onRestore={restoreNote} onRemove={(id) => { changeNotebook((cards) => cards.filter((item) => item.id !== id), message); }}
+        importing={importingNotes} onImport={(file) => void importOldNotes(file)}
+        locked={notebookLocked} saveState={notebookSaveState} onRetrySave={saveNotebookNow}
+        onReplaceSnapshot={() => {
+          if (!note) return;
+          const snapshot = getSnapshot();
+          changeNotebook((cards) => cards.map((item) => item.id === note.id ? { ...item, snapshot, summary: notebookSummary(snapshot) } : item), message);
+        }}
+        onChange={(patch) => { changeNotebook((cards) => cards.map((item) => item.id === note?.id ? { ...item, ...patch } : item), message); }} />
+        : <Button type="button" variant="outline" onClick={() => void loadNotebook()}>读取收集本 / 重试</Button>)}
+      {panel === "lessons" && <TheoryLessons tuning={tuning} lastClick={selected} onSync={syncFromLesson}
+        onPlayScale={() => playShape(true)} onPlayChord={playTriad} onOpenTuner={onOpenTuner} />}
+      </div>
+    </section>
+  );
+}

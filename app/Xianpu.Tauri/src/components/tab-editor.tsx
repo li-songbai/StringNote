@@ -1,0 +1,1350 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ContextMenu, DropdownMenu } from "radix-ui";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeFile } from "@tauri-apps/plugin-fs";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { StudioSelect } from "@/components/studio-select";
+import type { Score } from "@/score";
+import { guitarTones, type GuitarTone, type Message, type ScoreState, type TabBarSettings, type TabColumnMark, type TabEdit, type TabTechniqueShortcut } from "@/session";
+import { hitTabStaff, layoutTabRows, tabArticulation, tabColumnExpression, tabColumnMark, tabColumnOffset, tabColumns, tabDuration, tabKind, tabLinkOptions, tabStrumOptions, tabTechniques, tabTitle, tabTuning } from "@/tab";
+import { guitarTunings, noteName } from "@/tunings";
+import { exportTabMidi, type TabMidiStep } from "@/midi-export";
+import type { TabBar, TabSection } from "@/tab";
+
+const options = (length: number, suffix = "") => Array.from({ length }, (_, index) =>
+  <option key={index} value={index}>{index + 1}{suffix}</option>);
+const previewSpeeds = [50, 70, 85, 100];
+const timeSignatures = ["4/4", "3/4", "6/8", "2/4", "5/4", "7/8", "12/8"];
+const columnMarkKeys = new Map<string, TabColumnMark>([
+  [".", "dotted"], [">", "accent"], ["m", "palmMute"], ["l", "letRing"], ["r", "rest"],
+]);
+const techniqueKeys = new Map<string, TabTechniqueShortcut>([
+  ["b", "bend"], ["v", "vibrato"], ["~", "vibrato"], ["t", "tap"],
+  ["n", "harmonic"], ["g", "ghostNote"], ["\\", "slideOut"],
+]);
+
+type BarPattern = Extract<TabEdit, { kind: "applyBarPattern" }>["pattern"];
+type TabPreviewStatus = { kind: "countIn"; beat: number; total: number }
+  | { kind: "playing"; bar: number; column: number; revision: number } | { kind: "finished" };
+let nextEditorPreviewSession = 0;
+type FretConnection = { kind: "grace"; fret: string; link: 1 | 2 | 3 } | { kind: "slideIn" };
+const connectionKeys = new Map<string, 1 | 2 | 3>([["h", 1], ["p", 2], ["s", 3], ["/", 3]]);
+const connectionLabels = { 1: "击弦", 2: "勾弦", 3: "滑音", 4: "连线" };
+const barPatterns: { id: BarPattern; label: string }[] = [
+  { id: "strum44", label: "4/4 扫弦 ↓ ↓↑ ↑↓↑" },
+  { id: "arpeggio44", label: "4/4 分解 53231323" },
+  { id: "arpeggio34", label: "3/4 分解 532123" },
+];
+const clampPreviewBpm = (bpm: number) => Math.min(200, Math.max(40, bpm));
+
+function barSettings(bar?: TabBar): TabBarSettings {
+  return {
+    marker: bar?.Marker ?? "", timeSignature: bar?.TimeSignature ?? "",
+    repeatStart: bar?.RepeatStart ?? false, repeatEnd: bar?.RepeatEnd ?? false,
+    repeatCount: Math.max(2, Math.min(16, bar?.RepeatCount ?? 2)),
+    alternateEnding: Math.max(0, Math.min(2, bar?.AlternateEnding ?? 0)),
+  };
+}
+
+type TabLoop = { section: number; count: number; bars: [number, number] };
+type TabSelection = { section: number; bar: number; column: number; string: number; loop?: TabLoop };
+type HistoryDirection = "undo" | "redo";
+
+export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHistory, close,
+  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel" }: {
+  score: Score;
+  busy: boolean;
+  commitTab: (edit: TabEdit) => Promise<(ScoreState & { changed: boolean }) | undefined>;
+  history: ScoreState["history"];
+  moveHistory: (action: HistoryDirection) => Promise<ScoreState | undefined>;
+  close: () => void;
+  startPreview: (options: {
+    section: number;
+    bpm: number;
+    tone: GuitarTone;
+    countIn: boolean;
+    loopBars?: [number, number];
+    editorSession: string;
+  }) => Promise<true | undefined>;
+  stopPreview: () => Promise<true | undefined>;
+  loadMidiSteps: (section: number) => Promise<TabMidiStep[]>;
+  message: Message;
+  initialSection?: number;
+  initialTone?: GuitarTone;
+}) {
+  const [section, setSection] = useState(initialSection);
+  const [bar, setBar] = useState(0);
+  const [copiedBar, setCopiedBar] = useState<{ source: TabBar; number: number }>();
+  const [column, setColumn] = useState(0);
+  const [stringIndex, setString] = useState(0);
+  const [fret, setFret] = useState("");
+  const [technique, setTechnique] = useState(0);
+  const [link, setLink] = useState(0);
+  const [graceFret, setGraceFret] = useState("");
+  const [graceLink, setGraceLink] = useState(3);
+  const [duration, setDuration] = useState(0);
+  const [dotted, setDotted] = useState(false);
+  const [rest, setRest] = useState(false);
+  const [expression, setExpression] = useState(() => tabColumnExpression(undefined));
+  const [chordMark, setChordMark] = useState("");
+  const [pendingPattern, setPendingPattern] = useState<{ measure: TabBar; id: BarPattern }>();
+  const [wholeGrid, setWholeGrid] = useState(false);
+  const [gridColumns, setGridColumns] = useState<string>();
+  const [confirmTrim, setConfirmTrim] = useState(false);
+  const [deleteSection, setDeleteSection] = useState<TabSection>();
+  const [ascii, setAscii] = useState("");
+  const [fragment, setFragment] = useState<File>();
+  const [fragmentBusy, setFragmentBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [countInBeat, setCountInBeat] = useState<{ beat: number; total: number }>();
+  const returnToStaff = useRef(false);
+  const [playhead, setPlayhead] = useState<{ bar: number; column: number }>();
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const gridScroller = useRef<HTMLDivElement>(null);
+  const gridWrites = useRef<Promise<void> | undefined>(undefined);
+  const recentDigit = useRef<{ cell: string; fret: string; time: number; connection?: FretConnection } | undefined>(undefined);
+  const [armedConnection, setArmedConnection] = useState<{ cell: string; connection: FretConnection }>();
+  const armedConnectionRef = useRef<typeof armedConnection>(undefined);
+  const pending = editingBusy || fragmentBusy;
+  const busy = pending || previewing;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [title, setTitle] = useState("");
+  const [sectionMeter, setSectionMeter] = useState("4/4");
+  const [showStems, setShowStems] = useState(true);
+  const [tuningChoice, setTuningChoice] = useState<string>();
+  const [placement, setPlacement] = useState<ReturnType<typeof tabKind>>("outro");
+  const [afterLine, setAfterLine] = useState(-1);
+  const [countIn, setCountIn] = useState(false);
+  const [previewBpm, setPreviewBpm] = useState(String(clampPreviewBpm(score.Bpm && score.Bpm > 0 ? score.Bpm : 92)));
+  const [previewSpeed, setPreviewSpeed] = useState(100);
+  const effectiveBpm = Math.min(220, Math.max(24, Number(previewBpm) * previewSpeed / 100));
+  const [previewTone, setPreviewTone] = useState<GuitarTone>(() =>
+    /solo|电吉他/i.test(score.TabSections[initialSection]?.Title ?? "") ? "overdrive" : initialTone);
+  const [playingSettings, setPlayingSettings] = useState<{ bpm: number; tone: GuitarTone; countIn: boolean }>();
+  const loopRequest = useRef<{ session: string; revision: number; bpm: number; tone: GuitarTone } | undefined>(undefined);
+  const [pendingLoopRevision, setPendingLoopRevision] = useState<number>();
+  const [activeLoopRevision, setActiveLoopRevision] = useState(0);
+  const [settings, setSettings] = useState(() => barSettings());
+  const selectedSection = Math.min(section, score.TabSections.length - 1);
+  const track = score.TabSections[selectedSection];
+  const [loop, setLoop] = useState<TabLoop>();
+  const selectionHistory = useRef(new Map<number, { before: TabSelection; after: TabSelection }>());
+  const barCount = track?.Bars.length ?? 0;
+  const loopBars = loop?.section === selectedSection && loop.count === barCount ? loop.bars : undefined;
+  useEffect(() => {
+    setLoop((current) => current?.section === selectedSection && current.count === barCount ? current : undefined);
+  }, [selectedSection, barCount]);
+  const tuning = tabTuning(track);
+  const tuningPreset = Object.keys(guitarTunings).find((key) =>
+    guitarTunings[key as keyof typeof guitarTunings].midi.every((pitch, index) => pitch === tuning[index])) ?? "custom";
+  const selectedBar = Math.min(bar, (track?.Bars.length ?? 0) - 1);
+  const measure = track?.Bars[selectedBar];
+  useEffect(() => setSettings(barSettings(measure)), [measure]);
+  const columns = measure && track ? tabColumns(track, measure) : 0;
+  const displayedBar = playhead?.bar ?? selectedBar;
+  const displayedMeasure = track?.Bars[displayedBar] ?? measure;
+  const displayedColumns = track && displayedMeasure ? tabColumns(track, displayedMeasure) : columns;
+  const displayedNotes = new Map(displayedMeasure?.Notes.map((item) => [`${item.StringIndex}-${item.Column}`, item]));
+  const highlightedColumn = playhead ? Math.min(playhead.column, displayedColumns - 1) : -1;
+  const staffPreview = useRef<HTMLDivElement>(null);
+  const staffCanvases = useRef(new Map<number, HTMLCanvasElement>());
+  const [staffSize, setStaffSize] = useState({ width: 0, scale: 1 });
+  const hasStaff = !!track;
+  useLayoutEffect(() => {
+    const viewport = staffPreview.current;
+    if (!viewport) return;
+    const measure = () => {
+      const width = Math.floor(viewport.clientWidth);
+      const scale = Math.min(3, window.devicePixelRatio || 1);
+      setStaffSize((previous) => previous.width === width && previous.scale === scale ? previous : { width, scale });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [hasStaff]);
+  const selectedColumn = Math.min(column, columns - 1);
+  const staffWidth = staffSize.width;
+  const staffRows = useMemo(() => track && staffWidth >= 100
+    ? layoutTabRows({ ...track, ShowRhythmStems: showStems }, 10, staffWidth - 20, true, staffWidth >= 1000 ? 3 : staffWidth >= 525 ? 2 : 1)
+    : [], [track, showStems, staffWidth]);
+  const activeStaffBar = previewing ? playhead?.bar : selectedBar;
+  const activeStaffColumn = previewing ? highlightedColumn : selectedColumn;
+  const activeStaffRow = staffRows.findIndex((row) => row.boxes.some((box) =>
+    box.bar === activeStaffBar && activeStaffColumn >= box.first && activeStaffColumn < box.end));
+  useLayoutEffect(() => {
+    staffRows.forEach((row, index) => {
+      const canvas = staffCanvases.current.get(index);
+      const context = canvas?.getContext("2d");
+      if (!canvas || !context) return;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.setTransform(canvas.width / staffWidth, 0, 0, canvas.height / row.height, 0, 0);
+      row.draw(context, 0);
+    });
+  }, [staffRows, staffWidth, staffSize.scale]);
+  useEffect(() => {
+    const viewport = staffPreview.current;
+    const row = staffCanvases.current.get(activeStaffRow);
+    if (!viewport || !row) return;
+    const bounds = viewport.getBoundingClientRect();
+    const staffBounds = row.getBoundingClientRect();
+    if (staffBounds.top < bounds.top) viewport.scrollTop += staffBounds.top - bounds.top;
+    else if (staffBounds.bottom > bounds.bottom) viewport.scrollTop += staffBounds.bottom - bounds.bottom;
+  }, [activeStaffRow, selectedSection, staffWidth]);
+  const gridValue = gridColumns ?? String(wholeGrid ? (track?.ColumnsPerBar || 8) : columns);
+  const requestedColumns = Number(gridValue);
+  const validGridSize = Number.isInteger(requestedColumns) && requestedColumns >= (wholeGrid ? 4 : 1) && requestedColumns <= 64;
+  const trimmedBars = (wholeGrid ? track?.Bars ?? [] : measure ? [measure] : []).filter((bar) =>
+    bar.Notes.some((note) => note.Column >= requestedColumns) ||
+    bar.ColumnMetas.some((meta) => meta.Column >= requestedColumns) ||
+    bar.ChordMarks?.some((mark) => mark.Column >= requestedColumns)).length;
+  useEffect(() => { setGridColumns(undefined); setConfirmTrim(false); }, [measure, track, wholeGrid]);
+  const gridCell = `${selectedSection}/${selectedBar}/${selectedColumn}/${stringIndex}`;
+  const pendingConnection = armedConnection?.cell === gridCell ? armedConnection.connection : undefined;
+  const chordMarks = new Map(measure?.ChordMarks?.map((mark) => [mark.Column, mark.Text]));
+  const columnMarks = new Map(measure?.ColumnMetas.map((meta) => [meta.Column, tabColumnMark(meta)]));
+  const savedChordMark = chordMarks.get(selectedColumn) ?? "";
+  const displayedChordMarks = displayedMeasure === measure ? chordMarks
+    : new Map(displayedMeasure?.ChordMarks?.map((mark) => [mark.Column, mark.Text]));
+  const displayedColumnMarks = displayedMeasure === measure ? columnMarks
+    : new Map(displayedMeasure?.ColumnMetas.map((meta) => [meta.Column, tabColumnMark(meta)]));
+  const patternToConfirm = pendingPattern?.measure === measure ? pendingPattern?.id : undefined;
+  const chordMarkChanged = chordMark.trim() !== savedChordMark.trim();
+  useEffect(() => setChordMark(savedChordMark), [savedChordMark, selectedSection, selectedBar, selectedColumn]);
+  const note = measure?.Notes.slice().reverse().find((item) =>
+    item.Column === selectedColumn && item.StringIndex === stringIndex);
+  const rhythm = measure?.ColumnMetas.slice().reverse().find((item) => item.Column === selectedColumn);
+  const savedExpression = tabColumnExpression(rhythm);
+  const expressionChanged = expression.tuplet !== savedExpression.tuplet || expression.strum !== savedExpression.strum ||
+    expression.accent !== savedExpression.accent || expression.palmMute !== savedExpression.palmMute ||
+    expression.letRing !== savedExpression.letRing;
+  const currentArticulation = tabArticulation(note);
+  const savedGraceFret = note?.GraceFret?.trim() ?? "";
+  const pitchedNote = /^\d{1,2}$/.test(note?.Fret.trim() ?? "") && !rhythm?.IsRest;
+  const graceText = graceFret.trim();
+  const validGrace = !graceText || (pitchedNote && /^\d{1,2}$/.test(graceText) && Number(graceText) <= 36);
+  const graceChanged = graceText !== savedGraceFret || (!!graceText && graceLink !== currentArticulation.graceLink);
+  useEffect(() => {
+    if (!previewing) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await invoke<TabPreviewStatus>("tab_preview_status");
+        if (cancelled) return;
+        if (status.kind === "finished") {
+          loopRequest.current = undefined;
+          setPlayhead(undefined);
+          setPreviewing(false);
+          return;
+        }
+        if (status.kind === "playing") {
+          setActiveLoopRevision(status.revision);
+          setCountInBeat(undefined);
+          setPlayhead((previous) => previous?.bar === status.bar && previous.column === status.column
+            ? previous : { bar: status.bar, column: status.column });
+        } else {
+          setCountInBeat((previous) => previous?.beat === status.beat && previous.total === status.total ? previous : status);
+        }
+        timer = setTimeout(poll, 16);
+      } catch (error) {
+        if (cancelled) return;
+        loopRequest.current = undefined;
+        setPlayhead(undefined);
+        setPreviewing(false);
+        message(String(error), true);
+      }
+    }
+    void poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [previewing, message]);
+  useEffect(() => {
+    if (previewing) previewButton.current?.focus();
+    else if (returnToStaff.current) {
+      returnToStaff.current = false;
+      staffPreview.current?.focus({ preventScroll: true });
+    }
+  }, [previewing]);
+  useEffect(() => {
+    const scroller = gridScroller.current;
+    const cell = scroller?.querySelector("[data-playing=true]");
+    if (!scroller || !cell) return;
+    const bounds = scroller.getBoundingClientRect();
+    const target = cell.getBoundingClientRect();
+    if (target.left < bounds.left) scroller.scrollLeft += target.left - bounds.left - 8;
+    else if (target.right > bounds.right) scroller.scrollLeft += target.right - bounds.right + 8;
+  }, [displayedBar, highlightedColumn]);
+  useEffect(() => {
+    setFret(note?.Fret ?? "");
+    const articulation = tabArticulation(note);
+    setTechnique(articulation.technique);
+    setLink(articulation.link);
+    setGraceFret(note?.GraceFret?.trim() ?? "");
+    setGraceLink(articulation.graceLink);
+  }, [note, selectedSection, selectedBar, selectedColumn, stringIndex]);
+  useEffect(() => {
+    setDuration(tabDuration(rhythm));
+    setDotted(rhythm?.Dotted ?? false);
+    setRest(rhythm?.IsRest ?? false);
+    setExpression(tabColumnExpression(rhythm));
+  }, [rhythm, selectedSection, selectedBar, selectedColumn]);
+  useEffect(() => {
+    setTitle(track?.Title ?? "");
+    setSectionMeter(track?.TimeSignature?.trim() || "4/4");
+    setShowStems(track?.ShowRhythmStems !== false);
+    setTuningChoice(undefined);
+    setPlacement(track ? tabKind(track) : "outro");
+    const anchor = track?.InsertAfterLineIndex ?? -1;
+    setAfterLine(anchor >= 0 && anchor < score.Lines.length ? anchor : -1);
+  }, [track, selectedSection, score.Lines.length]);
+
+  function applySelection(selection: TabSelection) {
+    resetGridInput();
+    setSection(selection.section);
+    setBar(selection.bar);
+    setColumn(selection.column);
+    setString(selection.string);
+    setLoop(selection.loop);
+  }
+
+  async function editTab(edit: TabEdit, nextSelection?: (saved: Score, before: TabSelection) => TabSelection) {
+    const before: TabSelection = { section: selectedSection, bar: selectedBar, column: selectedColumn,
+      string: stringIndex, loop: loopBars ? loop : undefined };
+    const edited = await commitTab(edit);
+    if (!edited) return;
+    const { step } = edited.history;
+    if (edited.changed) {
+      for (const key of selectionHistory.current.keys()) {
+        if (key >= step || key <= step - 50) selectionHistory.current.delete(key);
+      }
+    }
+    if (nextSelection) {
+      const after = nextSelection(edited.score, before);
+      if (edited.changed) selectionHistory.current.set(step, { before, after });
+      applySelection(after);
+    }
+    return edited.score;
+  }
+
+  async function changeHistory(action: HistoryDirection) {
+    if (pending || gridWrites.current || !(action === "undo" ? history.canUndo : history.canRedo)) return;
+    const gridHadFocus = gridScroller.current?.contains(document.activeElement);
+    if (previewing) {
+      if (!await stopPreview()) return;
+      loopRequest.current = undefined;
+      setPreviewing(false);
+      setPlayhead(undefined);
+    }
+    const edited = await moveHistory(action);
+    if (!edited) return;
+    const step = edited.history.step + (action === "undo" ? 1 : 0);
+    const selection = selectionHistory.current.get(step)?.[action === "undo" ? "before" : "after"];
+    if (selection) {
+      applySelection(selection);
+      if (gridHadFocus) focusGridCell(selection.column, selection.string);
+    } else resetGridInput();
+  }
+
+  const setNote = (value: string) => {
+    if (measure) void editTab({
+      kind: "setFret", section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex, fret: value,
+    });
+  };
+
+  function queueGridEdit(edit: TabEdit) {
+    const write = (gridWrites.current ?? Promise.resolve()).then(async () => {
+      if (mounted.current) await editTab(edit);
+    }).finally(() => {
+      if (gridWrites.current === write) gridWrites.current = undefined;
+    });
+    gridWrites.current = write;
+  }
+
+  function typeFret(key: string) {
+    const now = performance.now();
+    const previous = recentDigit.current;
+    const armed = armedConnectionRef.current;
+    const pending = armed?.cell === gridCell ? armed.connection : undefined;
+    const joined = !pending && previous?.cell === gridCell && now - previous.time < 900
+      ? previous.fret + key : "";
+    const pair = /^[1-3]\d$/.test(joined) && Number(joined) <= 36;
+    const value = pair ? joined : key;
+    const connection = key === "x" ? undefined : pending ?? (pair ? previous?.connection : undefined);
+    recentDigit.current = { cell: gridCell, fret: value, time: now, connection };
+    updateArmedConnection(undefined);
+    const position = { section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex };
+    queueGridEdit(connection
+      ? { kind: "setConnectedFret", ...position, fret: Number(value),
+          grace: connection.kind === "grace" ? { fret: connection.fret, link: connection.link } : undefined }
+      : { kind: "setFret", ...position, fret: value });
+  }
+
+  function updateArmedConnection(armed: typeof armedConnection) {
+    armedConnectionRef.current = armed;
+    setArmedConnection(armed);
+  }
+
+  function resetGridInput() {
+    recentDigit.current = undefined;
+    updateArmedConnection(undefined);
+  }
+
+  function armConnection(key: string, link: 1 | 2 | 3) {
+    const previous = recentDigit.current;
+    const fret = previous?.cell === gridCell ? previous.fret : note?.Fret.trim();
+    const hasFret = fret !== undefined && /^\d{1,2}$/.test(fret) && Number(fret) <= 36;
+    if (!hasFret && fret && fret !== "/") return;
+    updateArmedConnection({ cell: gridCell, connection: !hasFret && key === "/"
+      ? { kind: "slideIn" }
+      : { kind: "grace", fret: hasFret ? fret : "0", link } });
+    recentDigit.current = undefined;
+  }
+  function shiftSlot(insert: boolean) {
+    if (!measure || busy) return;
+    void editTab({ kind: "shiftSlot", section: selectedSection, bar: selectedBar, column: selectedColumn, insert },
+      (saved, before) => ({
+        ...before,
+        // Ripple edits preserve existing bar boundaries; overflow can only append a new bar.
+        loop: before.loop && { ...before.loop, count: saved.TabSections[before.section].Bars.length },
+      }));
+  }
+  async function importFragment() {
+    if (!fragment || fragmentBusy || busy) return;
+    setFragmentBusy(true);
+    try {
+      if (fragment.size > 16 * 1024 * 1024) throw Error("六线谱片段不能超过 16 MiB。");
+      const text = await fragment.text();
+      if (!mounted.current) return;
+      if (await editTab({ kind: "importFragment", section: selectedSection, text })) {
+        setFragment(undefined); setBar(0); setColumn(0); setString(0);
+      }
+    } catch (error) {
+      message(String(error), true);
+    } finally {
+      setFragmentBusy(false);
+    }
+  }
+  async function exportFragment(midi = false) {
+    if (!track || fragmentBusy || busy) return;
+    setFragmentBusy(true);
+    try {
+      const fragmentTitle = title.trim() || tabTitle(track);
+      const name = fragmentTitle.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
+      const bytes = midi
+        ? exportTabMidi(fragmentTitle, effectiveBpm, track.TimeSignature || "4/4", previewTone,
+          await loadMidiSteps(selectedSection), track.Bars)
+        : new TextEncoder().encode(JSON.stringify({ ...track, Title: fragmentTitle }, null, 2));
+      if (!mounted.current) return;
+      const path = await save({ defaultPath: `${name || "六线谱片段"}.${midi ? "mid" : "xianputab.json"}`,
+        filters: [{ name: midi ? "标准 MIDI" : "六线谱片段", extensions: [midi ? "mid" : "json"] }] });
+      if (!path || !mounted.current) return;
+      await writeFile(path, bytes);
+      message(midi ? "已导出当前谱段 MIDI。" : "已导出六线谱片段。");
+    } catch (error) {
+      message(String(error), true);
+    } finally {
+      setFragmentBusy(false);
+    }
+  }
+  async function applyBarPattern(pattern: BarPattern) {
+    if (busy || !measure) return;
+    if (await editTab({ kind: "applyBarPattern", section: selectedSection, bar: selectedBar, pattern })) {
+      setPendingPattern(undefined);
+      setColumn(0);
+    }
+  }
+  function saveChordMark() {
+    if (measure && !busy && chordMarkChanged) {
+      void editTab({ kind: "setChordMark", section: selectedSection, bar: selectedBar, column: selectedColumn, text: chordMark });
+    }
+  }
+  const canPreview = !!track?.Bars.length && Number.isInteger(Number(previewBpm))
+    && Number(previewBpm) >= 40 && Number(previewBpm) <= 200;
+  const loopEnabled = !!loopBars;
+  const nextPreviewSettings = previewing && playingSettings &&
+    (playingSettings.countIn !== countIn || (!loopEnabled &&
+      (playingSettings.bpm !== effectiveBpm || playingSettings.tone !== previewTone)));
+
+  useEffect(() => {
+    const current = loopRequest.current;
+    if (!previewing || !loopEnabled || !canPreview || !current ||
+      (current.bpm === effectiveBpm && current.tone === previewTone)) return;
+    const next = { ...current, revision: current.revision + 1, bpm: effectiveBpm, tone: previewTone };
+    loopRequest.current = next;
+    setPendingLoopRevision(next.revision);
+    void invoke("update_tab_editor_loop", next).catch((error) => {
+      if (!mounted.current || loopRequest.current !== next) return;
+      setPendingLoopRevision(undefined);
+      message(String(error), true);
+    });
+  }, [previewing, loopEnabled, canPreview, effectiveBpm, previewTone, message]);
+
+  async function togglePreview() {
+    if (pending || gridWrites.current) return;
+    if (previewing) {
+      if (await stopPreview()) {
+        loopRequest.current = undefined;
+        setPlayhead(undefined);
+        setPreviewing(false);
+      }
+    } else if (canPreview) {
+      const settings = { bpm: effectiveBpm, tone: previewTone, countIn };
+      const session = `${performance.timeOrigin}-${++nextEditorPreviewSession}`;
+      if (await startPreview({ section: selectedSection, loopBars, editorSession: session, ...settings })) {
+        loopRequest.current = { session, revision: 0, bpm: settings.bpm, tone: settings.tone };
+        setActiveLoopRevision(0);
+        setPendingLoopRevision(undefined);
+        setPlayingSettings(settings);
+        setCountInBeat(undefined);
+        returnToStaff.current = true;
+        setPreviewing(true);
+      }
+    }
+  }
+
+  function focusGridCell(column: number, string = stringIndex) {
+    requestAnimationFrame(() => gridScroller.current
+      ?.querySelector<HTMLButtonElement>(`[data-cell="${string}-${column}"]`)?.focus());
+  }
+
+  function selectStaffCell(event: MouseEvent<HTMLCanvasElement>, rowIndex: number) {
+    if (busy) return false;
+    const row = staffRows[rowIndex];
+    if (!row) return false;
+    const hit = hitTabStaff(row.boxes, staffWidth, row.height, event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
+    if (!hit) return false;
+    resetGridInput();
+    setBar(hit.bar);
+    setColumn(hit.column);
+    setString(hit.string);
+    return true;
+  }
+
+  function focusTabField(id: string) {
+    requestAnimationFrame(() => {
+      const field = document.getElementById(id);
+      if (!field) return;
+      const details = field.closest("details");
+      if (details) details.open = true;
+      field.focus();
+    });
+  }
+
+  function moveGridCell(key: string, backwards: boolean) {
+    let nextBar = selectedBar;
+    let nextColumn = selectedColumn;
+    const nextString = Math.max(0, Math.min(5, stringIndex
+      + Number(key === "ArrowDown") - Number(key === "ArrowUp")));
+    const step = key === "ArrowLeft" || backwards ? -1 : 1;
+    if (key !== "ArrowUp" && key !== "ArrowDown") {
+      nextColumn += step;
+      if (nextColumn < 0 && nextBar > 0) {
+        nextBar--;
+        nextColumn = tabColumns(track, track.Bars[nextBar]) - 1;
+      } else if (nextColumn >= columns && nextBar + 1 < track.Bars.length) {
+        nextBar++;
+        nextColumn = 0;
+      } else {
+        nextColumn = Math.max(0, Math.min(columns - 1, nextColumn));
+      }
+    }
+    if (key === "Tab" && nextBar === selectedBar && nextColumn === selectedColumn) return false;
+    resetGridInput();
+    setBar(nextBar);
+    setColumn(nextColumn);
+    setString(nextString);
+    if (document.activeElement !== staffPreview.current) focusGridCell(nextColumn, nextString);
+    return true;
+  }
+
+  function copyBar() {
+    if (busy || !measure) return;
+    setCopiedBar({ source: { ...measure, ColumnCount: columns }, number: selectedBar + 1 });
+    focusGridCell(selectedColumn);
+  }
+
+  async function pasteBar() {
+    if (busy || !measure || !copiedBar) return;
+    if (await editTab({ kind: "pasteBar", section: selectedSection, bar: selectedBar, source: copiedBar.source },
+      (_, before) => ({ ...before, column: 0 }))) focusGridCell(0);
+  }
+
+  async function duplicateBar() {
+    if (busy || !measure) return;
+    if (await editTab({ kind: "duplicateBar", section: selectedSection, bar: selectedBar },
+      (_, before) => ({ ...before, bar: selectedBar + 1, column: 0,
+        loop: remapLoopAfterBarEdit(selectedBar + 1, true) }))) focusGridCell(0);
+  }
+
+  function remapLoopAfterBarEdit(at: number, insert: boolean): TabLoop | undefined {
+    if (!loopBars) return;
+    const [start, end] = loopBars;
+    if (!insert && start === end && at === start) {
+      return;
+    }
+    const bars: [number, number] = insert
+      ? [start + Number(at <= start), end + Number(at <= end)]
+      : [start - Number(at < start), end - Number(at <= end)];
+    return { section: selectedSection, count: barCount + (insert ? 1 : -1), bars };
+  }
+
+  async function insertBar() {
+    if (busy) return;
+    await editTab({ kind: "insertBar", section: selectedSection, afterBar: selectedBar },
+      (_, before) => ({ ...before, bar: selectedBar + 1, column: 0,
+        loop: remapLoopAfterBarEdit(selectedBar + 1, true) }));
+  }
+
+  async function removeBar() {
+    if (busy || barCount <= 1) return;
+    await editTab({ kind: "removeBar", section: selectedSection, bar: selectedBar },
+      (saved, before) => ({ ...before, bar: Math.min(selectedBar, saved.TabSections[selectedSection].Bars.length - 1),
+        column: 0, loop: remapLoopAfterBarEdit(selectedBar, false) }));
+  }
+
+  function setCellArticulation(change: { technique: number } | { link: number }) {
+    if (!note || busy) return;
+    void editTab({ kind: "setArticulation", section: selectedSection, bar: selectedBar,
+      column: selectedColumn, stringIndex, ...change });
+  }
+
+  function setCellRhythm(change: { duration: number } | { strum: number } | { tuplet: number }) {
+    if (busy) return;
+    const savedExpression = tabColumnExpression(rhythm);
+    const nextExpression = "duration" in change ? undefined : { ...savedExpression, ...change };
+    void editTab({ kind: "setRhythm", section: selectedSection, bar: selectedBar, column: selectedColumn,
+      duration: "duration" in change ? change.duration : tabDuration(rhythm),
+      dotted: !!rhythm?.Dotted, rest: !!rhythm?.IsRest, expression: nextExpression });
+  }
+
+  function markLoop() {
+    if (!track || !measure || busy || previewing) return;
+    if (!loopBars) {
+      setLoop({ section: selectedSection, count: barCount, bars: [selectedBar, selectedBar] });
+    } else if (loopBars[0] === loopBars[1] && loopBars[0] !== selectedBar) {
+      setLoop({ section: selectedSection, count: barCount,
+        bars: [Math.min(loopBars[0], selectedBar), Math.max(loopBars[0], selectedBar)] });
+    } else {
+      setLoop(undefined);
+    }
+  }
+
+  function updateBarRepeat(change: Partial<Pick<TabBarSettings, "repeatStart" | "repeatEnd" | "repeatCount" | "alternateEnding">>) {
+    if (!measure || busy) return;
+    void editTab({ kind: "configureBar", section: selectedSection, bar: selectedBar,
+      settings: { ...barSettings(measure), ...change } });
+  }
+
+  async function moveFret(delta: number) {
+    const targetString = stringIndex + delta;
+    if (busy || !note || targetString < 0 || targetString > 5) return;
+    const edited = await editTab({
+      kind: "moveFret", section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex, targetString,
+    });
+    if (!edited) return;
+    setString(targetString);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`#tab-editor [data-cell="${targetString}-${selectedColumn}"]`)?.focus());
+  }
+
+  return (
+    <>
+    <Card id="tab-editor" className="panel" onKeyDown={(event) => {
+      const key = event.key.toLowerCase();
+      if (!event.defaultPrevented && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && !event.altKey
+        && (key === "z" || key === "y")
+        && !(event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=menu]"))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void changeHistory(key === "y" || event.shiftKey ? "redo" : "undo");
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        void moveFret(event.key === "ArrowUp" ? -1 : 1);
+        return;
+      }
+      if (event.key !== "F5") return;
+      event.preventDefault();
+      void togglePreview();
+    }}>
+      <label htmlFor="tab-section">谱段</label>
+      <NativeSelect id="tab-section" value={selectedSection} disabled={busy || !track} onChange={(event) => {
+        resetGridInput();
+        setSection(Number(event.target.value)); setBar(0); setColumn(0); setString(0); setLoop(undefined);
+      }}>
+        {score.TabSections.map((item, index) => <option key={index} value={index}>{tabTitle(item)}</option>)}
+      </NativeSelect>
+      <div className="tab-actions">
+        <Button id="tab-add-section" type="button" variant="outline" disabled={busy} onClick={async () => {
+          const edited = await editTab({ kind: "addSection" });
+          if (edited) { setSection(edited.TabSections.length - 1); setBar(0); setColumn(0); setString(0); }
+        }}>新增谱段</Button>
+        <Button id="tab-add-bar" type="button" variant="outline" disabled={busy || !track} onClick={async () => {
+          await editTab({ kind: "addBar", section: selectedSection },
+            (saved, before) => ({ ...before, bar: saved.TabSections[selectedSection].Bars.length - 1,
+              column: 0, string: 0, loop: remapLoopAfterBarEdit(barCount, true) }));
+        }}>新增小节</Button>
+      </div>
+      {(track || previewing) && <div className="tab-actions items-center">
+        <label htmlFor="tab-preview-bpm">试听 BPM</label>
+        <Button type="button" size="sm" variant="outline" aria-label="减慢 5 BPM" disabled={pending}
+          onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) - 5)))}>−</Button>
+        <Input id="tab-preview-bpm" type="number" className="w-20" min="40" max="200" step="1"
+          value={previewBpm} disabled={pending}
+          onChange={(event) => setPreviewBpm(event.target.value)} />
+        <Button type="button" size="sm" variant="outline" aria-label="加快 5 BPM" disabled={pending}
+          onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) + 5)))}>＋</Button>
+        <label htmlFor="tab-preview-speed">倍速</label>
+        <StudioSelect id="tab-preview-speed" label="试听倍速" value={previewSpeed} disabled={pending}
+          options={previewSpeeds.map((speed) => [speed, speed + "%"])}
+          onChange={(value) => setPreviewSpeed(Number(value))} />
+        <label htmlFor="tab-preview-tone">音色</label>
+        <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
+          options={guitarTones.map(({ value, label }) => [value, label])}
+          onChange={(value) => setPreviewTone(value as GuitarTone)} />
+        <Button type="button" variant="outline" aria-pressed={countIn} disabled={pending}
+          title="开始试听时按首个小节的拍号敲一小节预备拍"
+          onClick={() => setCountIn(!countIn)}>预备拍</Button>
+        <Button ref={previewButton} type="button" variant="outline" disabled={pending || (!previewing && !canPreview)}
+          onClick={() => void togglePreview()}>{previewing ? (loopBars ? "停止循环" : "停止试听") : (loopBars ? "循环试听" : "试听谱段")}</Button>
+        <Button type="button" variant="outline" aria-pressed={!!loopBars} disabled={!measure || busy || previewing}
+          title="用当前小节设置 A，换一小节再点设置 B，再次点击清除"
+          onClick={markLoop}>{!loopBars ? "设置循环 A" : loopBars[0] === loopBars[1] && selectedBar !== loopBars[0]
+            ? "设置循环 B" : "清除 A–B 循环"}</Button>
+        {loopBars && <span role="status">第 {loopBars[0] + 1}{loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""} 小节循环</span>}
+        {previewing && <span>{playhead ? `试听第 ${playhead.bar + 1} 小节`
+          : countInBeat ? `预备拍 ${countInBeat.beat}/${countInBeat.total}` : "正在开始试听"}</span>}
+        {previewing && pendingLoopRevision !== undefined && activeLoopRevision < pendingLoopRevision &&
+          <span className="text-sm text-muted-foreground">新速度或音色将在循环起点切换</span>}
+        {nextPreviewSettings && <span className="text-sm text-muted-foreground">{loopEnabled
+          ? "预备拍设置将在下次开始试听时生效" : "新设置将在下次开始试听时生效"}</span>}
+      </div>}
+      {track && <form onSubmit={(event) => {
+        event.preventDefault();
+        void editTab({
+          kind: "configureSection", section: selectedSection, title,
+          placement: placement === "interlude" ? { kind: placement, afterLine } : { kind: placement },
+          timeSignature: sectionMeter !== (track.TimeSignature?.trim() || "4/4") ? sectionMeter : undefined,
+          showRhythmStems: showStems !== (track.ShowRhythmStems !== false) ? showStems : undefined,
+          openStringMidi: tuningChoice && tuningChoice !== tuningPreset
+            ? guitarTunings[tuningChoice as keyof typeof guitarTunings]?.midi : undefined,
+        });
+      }}>
+        <label htmlFor="tab-title">谱段名称</label>
+        <Input id="tab-title" value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
+        <label htmlFor="tab-section-meter">谱段拍号</label>
+        <Input id="tab-section-meter" value={sectionMeter} disabled={busy} placeholder="例如 4/4 或 6/8"
+          onChange={(event) => setSectionMeter(event.target.value)} />
+        <label className="check"><Input type="checkbox" checked={showStems} disabled={busy}
+          onChange={(event) => setShowStems(event.target.checked)} />显示节奏符干</label>
+        <label htmlFor="tab-section-tuning">谱段调弦</label>
+        <NativeSelect id="tab-section-tuning" value={tuningChoice ?? tuningPreset} disabled={busy}
+          onChange={(event) => setTuningChoice(event.target.value)}>
+          {tuningPreset === "custom" && <option value="custom">原谱调弦（{tuning.map(noteName).join(" ")}）</option>}
+          {Object.entries(guitarTunings).map(([key, info]) => <option key={key} value={key}>{info.label}</option>)}
+        </NativeSelect>
+        <label htmlFor="tab-placement">谱段位置</label>
+        <NativeSelect id="tab-placement" value={placement} disabled={busy} onChange={(event) => {
+          const value = event.target.value;
+          if (value === "intro" || value === "interlude" || value === "outro") setPlacement(value);
+        }}>
+          <option value="intro">前奏</option>
+          <option value="interlude" disabled={!score.Lines.length}>间奏</option>
+          <option value="outro">尾奏</option>
+        </NativeSelect>
+        {placement === "interlude" && <>
+          <label htmlFor="tab-anchor">插在歌词行之后</label>
+          <NativeSelect id="tab-anchor" value={afterLine} disabled={busy}
+            onChange={(event) => setAfterLine(Number(event.target.value))}>
+            <option value={-1} disabled>请选择歌词行</option>
+            {score.Lines.map((line, index) => <option key={index} value={index}>
+              {index + 1} · {line.Text || line.PartTitle || "空行"}
+            </option>)}
+          </NativeSelect>
+        </>}
+        <div className="tab-actions">
+          <Button type="submit" variant="outline" disabled={busy || (placement === "interlude" && afterLine < 0)}>
+            保存谱段
+          </Button>
+          <Button type="button" variant="outline" disabled={busy}
+            onClick={() => setDeleteSection(track)}>删除谱段</Button>
+        </div>
+        {deleteSection === track && <div className="tab-actions items-center" role="group" aria-label="确认删除谱段">
+          <span>删除「{tabTitle(track)}」？</span>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDeleteSection(undefined)}>取消</Button>
+          <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {
+            if (await editTab({ kind: "removeSection", section: selectedSection })) setDeleteSection(undefined);
+          }}>确认删除</Button>
+        </div>}
+      </form>}
+      {measure && <form id="tab-form" onSubmit={(event) => { event.preventDefault(); setNote(fret); }}>
+        <div className="tab-actions">
+          <Button type="button" variant="outline" aria-pressed={!!measure.RepeatStart} disabled={busy}
+            onClick={() => updateBarRepeat({ repeatStart: !measure.RepeatStart })}>||: 反复起点</Button>
+          <Button type="button" variant="outline" aria-pressed={!!measure.RepeatEnd} disabled={busy}
+            onClick={() => updateBarRepeat({ repeatEnd: !measure.RepeatEnd })}>:|| 反复终点</Button>
+          <NativeSelect aria-label="当前小节反复次数" value={barSettings(measure).repeatCount} disabled={busy || !measure.RepeatEnd}
+            onChange={(event) => updateBarRepeat({ repeatCount: Number(event.target.value) })}>
+            {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>反复 ×{count}</option>)}
+          </NativeSelect>
+          <NativeSelect aria-label="当前小节反复房号" value={barSettings(measure).alternateEnding} disabled={busy}
+            onChange={(event) => updateBarRepeat({ alternateEnding: Number(event.target.value) })}>
+            <option value={0}>无跳房</option><option value={1}>一房</option><option value={2}>二房</option>
+          </NativeSelect>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy}>小节拍号 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Content className="library-menu" align="start">
+              {Array.from(new Set(["", ...timeSignatures, measure.TimeSignature ?? ""])).map((signature) => (
+                <DropdownMenu.CheckboxItem key={signature} className="library-menu-item"
+                  checked={(measure.TimeSignature ?? "") === signature} onSelect={() => {
+                    if ((measure.TimeSignature ?? "") !== signature) void editTab({
+                      kind: "configureBar", section: selectedSection, bar: selectedBar,
+                      settings: { ...barSettings(measure), timeSignature: signature },
+                    });
+                  }}>
+                  {signature || "沿用段落拍号"}
+                  <DropdownMenu.ItemIndicator className="ml-auto">✓</DropdownMenu.ItemIndicator>
+                </DropdownMenu.CheckboxItem>
+              ))}
+              <DropdownMenu.Separator className="library-menu-separator" />
+              <DropdownMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-meter")}>打开小节属性…</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy}>节奏模板 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Content className="library-menu" align="start">
+              {barPatterns.map(({ id, label }) => <DropdownMenu.Item key={id} className="library-menu-item" onSelect={() => {
+                if (measure.Notes.length || measure.ColumnMetas.length) {
+                  setPendingPattern({ measure, id });
+                  focusTabField("tab-pattern-options");
+                } else void applyBarPattern(id);
+              }}>{label}</DropdownMenu.Item>)}
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy || fragmentBusy}>导入／导出 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Content className="library-menu" align="start">
+              <DropdownMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-ascii")}>导入 ASCII 文本谱…</DropdownMenu.Item>
+              <DropdownMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-fragment-file")}>导入六线谱片段…</DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+              <DropdownMenu.Item className="library-menu-item" onSelect={() => void exportFragment()}>导出六线谱片段…</DropdownMenu.Item>
+              <DropdownMenu.Item className="library-menu-item" disabled={!canPreview} onSelect={() => void exportFragment(true)}>导出标准 MIDI…</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          <Button type="button" variant="outline"
+            disabled={busy || (!measure.Notes.length && !measure.ColumnMetas.length && !(measure.ChordMarks?.length))}
+            title="清空当前小节的所有品位、时值与和弦标记（可撤销）"
+            onClick={() => {
+              void editTab({
+                kind: "pasteBar",
+                section: selectedSection,
+                bar: selectedBar,
+                source: { ...measure, Notes: [], ColumnMetas: [], ChordMarks: [] },
+              });
+            }}>清空当前小节</Button>
+        </div>
+        <label htmlFor="tab-bar">小节</label>
+        <NativeSelect id="tab-bar" value={selectedBar} disabled={busy}
+          onChange={(event) => { resetGridInput(); setBar(Number(event.target.value)); setColumn(0); setString(0); }}>
+          {options(track.Bars.length)}
+        </NativeSelect>
+        <ContextMenu.Root>
+        <ContextMenu.Trigger asChild disabled={busy}>
+        <div className="tab-grid-editor grid min-w-0 gap-2" onContextMenu={(event) => {
+          if (!(event.target instanceof Element) ||
+            !event.target.closest("[data-cell], [data-tab-staff]")) event.preventDefault();
+        }}
+            onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) resetGridInput(); }}
+            onKeyDown={(event) => {
+              if (previewing || (pending && !gridWrites.current) || event.altKey || event.metaKey || event.nativeEvent.isComposing
+                || (event.target !== staffPreview.current && !(event.target instanceof HTMLButtonElement))) return;
+              if (!event.ctrlKey && /^[0-9x]$/i.test(event.key)) {
+                event.preventDefault();
+                if (!event.repeat) typeFret(event.key.toLowerCase());
+                return;
+              }
+              const connection = event.ctrlKey ? undefined : connectionKeys.get(event.key.toLowerCase());
+              if (connection) {
+                event.preventDefault();
+                if (!event.repeat) armConnection(event.key.toLowerCase(), connection);
+                return;
+              }
+              if (event.key === "Escape" && pendingConnection) {
+                event.preventDefault();
+                event.stopPropagation();
+                resetGridInput();
+                return;
+              }
+              const mark = event.ctrlKey ? undefined : columnMarkKeys.get(
+                event.code === "Period" && event.shiftKey ? ">" : event.key.toLowerCase(),
+              );
+              if (mark) {
+                event.preventDefault();
+                if (!event.repeat) {
+                  resetGridInput();
+                  queueGridEdit({ kind: "toggleColumnMark", section: selectedSection, bar: selectedBar, column: selectedColumn, mark });
+                }
+                return;
+              }
+              const shortcut = event.ctrlKey ? undefined : techniqueKeys.get(event.key.toLowerCase());
+              if (shortcut) {
+                event.preventDefault();
+                if (!event.repeat && (note || gridWrites.current)) {
+                  resetGridInput();
+                  queueGridEdit({ kind: "cycleNoteTechnique", section: selectedSection, bar: selectedBar,
+                    column: selectedColumn, stringIndex, shortcut });
+                }
+                return;
+              }
+              if (!event.ctrlKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab", " "].includes(event.key)) {
+                if (moveGridCell(event.key, event.key === "Tab" && event.shiftKey)) {
+                  event.preventDefault();
+                }
+                return;
+              }
+              if (busy) return;
+              if (event.ctrlKey && !event.shiftKey) {
+                const shortcut = event.key.toLowerCase();
+                if (shortcut === "c" || shortcut === "v" || shortcut === "d") {
+                  event.preventDefault();
+                  if (event.repeat) return;
+                  if (shortcut === "c") copyBar();
+                  if (shortcut === "v") void pasteBar();
+                  if (shortcut === "d") void duplicateBar();
+                  return;
+                }
+              }
+              if ((event.key === "Insert" && !event.ctrlKey) ||
+                (event.key === "Delete" && event.shiftKey && !event.ctrlKey) ||
+                (event.key === "Backspace" && event.ctrlKey)) {
+                event.preventDefault();
+                if (!event.repeat) shiftSlot(event.key === "Insert");
+                return;
+              }
+              if (event.ctrlKey) return;
+              if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                resetGridInput();
+                if (note) setNote("");
+              }
+            }}>
+          <div ref={staffPreview} tabIndex={0} role="group"
+            className="max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-primary"
+            aria-label={`整段六线谱，可点格输入品位；当前第 ${selectedBar + 1} 小节，第 ${selectedColumn + 1} 格，${stringIndex + 1} 弦`}>
+            {staffRows.map((row, index) => {
+              const box = index === activeStaffRow ? row.boxes.find((item) =>
+                item.bar === activeStaffBar && activeStaffColumn >= item.first && activeStaffColumn < item.end) : undefined;
+              const selectionWidth = box
+                ? Math.min(16, tabColumnOffset(box, activeStaffColumn + 1) - tabColumnOffset(box, activeStaffColumn)) : 0;
+              return <div key={index} className="relative min-w-0">
+                <canvas width={Math.ceil(staffWidth * staffSize.scale)} height={Math.ceil(row.height * staffSize.scale)} data-tab-staff
+                  style={{ height: row.height }}
+                  ref={(element) => {
+                    if (element) staffCanvases.current.set(index, element);
+                    else staffCanvases.current.delete(index);
+                  }}
+                  className="block w-full cursor-crosshair"
+                  aria-label={`六线谱第 ${index + 1} 行`}
+                  onClick={(event) => {
+                    if (selectStaffCell(event, index)) staffPreview.current?.focus({ preventScroll: true });
+                  }}
+                  onContextMenu={(event) => {
+                    if (selectStaffCell(event, index)) staffPreview.current?.focus({ preventScroll: true });
+                    else event.preventDefault();
+                  }} />
+                {loopBars && row.boxes.filter((part) => part.bar >= loopBars[0] && part.bar <= loopBars[1]).map((part) => (
+                  <span key={`${part.bar}-${part.first}`} aria-hidden="true"
+                    className="pointer-events-none absolute border-y border-primary/35 bg-primary/10"
+                    style={{
+                      left: `${part.left / staffWidth * 100}%`, width: `${part.width / staffWidth * 100}%`,
+                      top: `${(part.top - 4) / row.height * 100}%`,
+                      height: `${(part.height + 8) / row.height * 100}%`,
+                    }}>
+                    {part.bar === loopBars[0] && part.first === 0 &&
+                      <span className="absolute -bottom-4 left-1 text-[10px] font-semibold text-primary">A</span>}
+                    {loopBars[0] !== loopBars[1] && part.bar === loopBars[1] &&
+                      part.end === tabColumns(track, track.Bars[part.bar]) &&
+                      <span className="absolute -bottom-4 right-1 text-[10px] font-semibold text-primary">B</span>}
+                  </span>
+                ))}
+                {box && <span aria-hidden="true" className={previewing
+                  ? "pointer-events-none absolute w-0.5 -translate-x-1/2 bg-primary"
+                  : "pointer-events-none absolute h-2.5 -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-primary"}
+                  style={{
+                    left: `${(box.left + tabColumnOffset(box, activeStaffColumn + .5)) / staffWidth * 100}%`,
+                    width: previewing ? undefined : selectionWidth,
+                    top: `${(previewing ? box.top - 5 : box.top + stringIndex * box.height / 5) / row.height * 100}%`,
+                    height: previewing ? `${(box.height + 10) / row.height * 100}%` : undefined,
+                  }} />}
+              </div>;
+            })}
+          </div>
+          <div className="tab-grid-scroll" ref={gridScroller}>
+          <div className="tab-note-grid" style={{ gridTemplateColumns: `3rem repeat(${displayedColumns}, 2.25rem)` }}
+            aria-label={`第 ${displayedBar + 1} 小节六线谱网格`}>
+            <span />
+            {Array.from({ length: displayedColumns }, (_, index) => <span className="tab-grid-count" key={index}>{index + 1}</span>)}
+            {[{ label: "和弦", marks: displayedChordMarks }, { label: "节奏", marks: displayedColumnMarks }].map(({ label, marks }) =>
+              Array.from(marks.values()).some(Boolean) && <div className="tab-grid-string" key={label}>
+                <span className="text-xs">{label}</span>
+                {Array.from({ length: displayedColumns }, (_, index) => {
+                  const mark = marks.get(index);
+                  return <span className="truncate px-0.5 text-xs" key={index} title={mark}>{mark}</span>;
+                })}
+              </div>)}
+            {Array.from({ length: 6 }, (_, index) => <div className="tab-grid-string" key={index}>
+              <span title={`第 ${index + 1} 弦空弦音`} className="text-xs">{index + 1} 弦 {noteName(tuning[5 - index])}</span>
+              {Array.from({ length: displayedColumns }, (_, cell) => {
+                const item = displayedNotes.get(`${index}-${cell}`);
+                const articulation = tabArticulation(item);
+                const technique = tabTechniques[articulation.technique];
+                const grace = item?.GraceFret ? `${item.GraceFret} ${connectionLabels[articulation.graceLink as keyof typeof connectionLabels]}` : "";
+                const annotation = [grace, technique].filter(Boolean).join(" · ");
+                const active = !previewing && selectedColumn === cell && stringIndex === index;
+                return <button type="button" key={cell} disabled={busy && !gridWrites.current} className="tab-grid-cell" aria-pressed={active}
+                  data-cell={`${index}-${cell}`} data-playing={highlightedColumn === cell || undefined} tabIndex={active ? 0 : -1}
+                  aria-label={`第 ${cell + 1} 格，${index + 1} 弦${item ? `，${item.Fret}` : ""}${annotation ? `，${annotation}` : ""}`}
+                  title={annotation || undefined}
+                  onContextMenu={() => { resetGridInput(); setColumn(cell); setString(index); }}
+                  onClick={() => { resetGridInput(); setColumn(cell); setString(index); }}>
+                  {item && <span>{item.Fret}{annotation && <small className="tab-grid-technique" aria-hidden="true">{annotation}</small>}</span>}
+                </button>;
+              })}
+            </div>)}
+          </div>
+        </div>
+        </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Content className="library-menu" collisionPadding={8}>
+          <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-fret")}>编辑品位…</ContextMenu.Item>
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="library-menu-item" disabled={!note}>演奏技巧 ›</ContextMenu.SubTrigger>
+            <ContextMenu.SubContent className="library-menu max-h-[60vh] overflow-auto" sideOffset={4}>
+              {tabTechniques.map((label, value) => <ContextMenu.CheckboxItem key={value} className="library-menu-item"
+                checked={currentArticulation.technique === value} onSelect={() => setCellArticulation({ technique: value })}>
+                {label || "无技巧"}<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+              </ContextMenu.CheckboxItem>)}
+              <ContextMenu.Separator className="library-menu-separator" />
+              <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-grace-fret")}
+                disabled={!pitchedNote && !savedGraceFret}>设置装饰音…</ContextMenu.Item>
+            </ContextMenu.SubContent>
+          </ContextMenu.Sub>
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="library-menu-item" disabled={!note}>连接下一音 ›</ContextMenu.SubTrigger>
+            <ContextMenu.SubContent className="library-menu" sideOffset={4}>
+              {tabLinkOptions.map((label, value) => <ContextMenu.CheckboxItem key={value} className="library-menu-item"
+                checked={currentArticulation.link === value} onSelect={() => setCellArticulation({ link: value })}>
+                {label || "无连接"}<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+              </ContextMenu.CheckboxItem>)}
+            </ContextMenu.SubContent>
+          </ContextMenu.Sub>
+          <ContextMenu.Sub>
+            <ContextMenu.SubTrigger className="library-menu-item">拍位节奏 ›</ContextMenu.SubTrigger>
+            <ContextMenu.SubContent className="library-menu" sideOffset={4}>
+              {[0, 1, 2, 4, 8, 16, 32, 64].map((value) => <ContextMenu.CheckboxItem key={value} className="library-menu-item"
+                checked={tabDuration(rhythm) === value} onSelect={() => setCellRhythm({ duration: value })}>
+                {value === 0 ? "自动时值" : value === 1 ? "全音符" : `${value} 分音符`}
+                <ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+              </ContextMenu.CheckboxItem>)}
+              <ContextMenu.Separator className="library-menu-separator" />
+              <ContextMenu.CheckboxItem className="library-menu-item" checked={!!rhythm?.Dotted}
+                onSelect={() => queueGridEdit({ kind: "toggleColumnMark", section: selectedSection, bar: selectedBar,
+                  column: selectedColumn, mark: "dotted" })}>
+                附点<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+              </ContextMenu.CheckboxItem>
+              {([
+                ["accent", "重音"], ["palmMute", "掌根闷音 P.M."], ["letRing", "延响 let ring"],
+              ] as const).map(([mark, label]) => <ContextMenu.CheckboxItem key={mark} className="library-menu-item"
+                disabled={!!rhythm?.IsRest} checked={tabColumnExpression(rhythm)[mark]}
+                onSelect={() => queueGridEdit({ kind: "toggleColumnMark", section: selectedSection, bar: selectedBar,
+                  column: selectedColumn, mark })}>
+                {label}<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+              </ContextMenu.CheckboxItem>)}
+              <ContextMenu.Sub>
+                <ContextMenu.SubTrigger className="library-menu-item">扫弦与琶音 ›</ContextMenu.SubTrigger>
+                <ContextMenu.SubContent className="library-menu" sideOffset={4}>
+                  {tabStrumOptions.map((label, value) => <ContextMenu.CheckboxItem key={value} className="library-menu-item"
+                    disabled={!!rhythm?.IsRest} checked={tabColumnExpression(rhythm).strum === value}
+                    onSelect={() => setCellRhythm({ strum: value })}>
+                    {label}<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+                  </ContextMenu.CheckboxItem>)}
+                </ContextMenu.SubContent>
+              </ContextMenu.Sub>
+              <ContextMenu.Sub>
+                <ContextMenu.SubTrigger className="library-menu-item">连音组 ›</ContextMenu.SubTrigger>
+                <ContextMenu.SubContent className="library-menu" sideOffset={4}>
+                  {[0, 2, 3, 4, 5, 6, 7].map((value) => <ContextMenu.CheckboxItem key={value} className="library-menu-item"
+                    checked={tabColumnExpression(rhythm).tuplet === value} onSelect={() => setCellRhythm({ tuplet: value })}>
+                    {value ? `${value} 连音` : "无连音组"}<ContextMenu.ItemIndicator className="ml-auto">✓</ContextMenu.ItemIndicator>
+                  </ContextMenu.CheckboxItem>)}
+                </ContextMenu.SubContent>
+              </ContextMenu.Sub>
+              <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-duration")}>完整节奏设置…</ContextMenu.Item>
+            </ContextMenu.SubContent>
+          </ContextMenu.Sub>
+          <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-chord-mark")}>和弦标记…</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={!note} onSelect={() => setNote("")}>删除音符</ContextMenu.Item>
+          <ContextMenu.Separator className="library-menu-separator" />
+          <ContextMenu.Item className="library-menu-item" onSelect={() => shiftSlot(true)}>插入拍位，后续右移</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" onSelect={() => shiftSlot(false)}>删除拍位，后续左移</ContextMenu.Item>
+          <ContextMenu.Separator className="library-menu-separator" />
+          <ContextMenu.Item className="library-menu-item" onSelect={copyBar}>复制小节</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={!copiedBar} onSelect={() => void pasteBar()}>粘贴小节</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" onSelect={() => void duplicateBar()}>复制并追加小节</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" onSelect={() => void insertBar()}>后插空白小节</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={barCount <= 1} onSelect={() => void removeBar()}>删除本小节</ContextMenu.Item>
+        </ContextMenu.Content>
+        </ContextMenu.Root>
+        <div className="tab-actions items-center">
+          <strong>第 {selectedBar + 1} 小节 · 第 {selectedColumn + 1} 格 · {stringIndex + 1} 弦</strong>
+          {pendingConnection && <span role="status">{pendingConnection.kind === "slideIn"
+            ? "滑入 · 输入主音品位"
+            : `${pendingConnection.fret} 品 ${connectionLabels[pendingConnection.link]} · 输入主音品位`}</span>}
+          {[0, 1, 2, 3, 4, 5, 7, 9, 12, "x"].map((value) =>
+            <Button type="button" key={value} size="sm" variant="outline" disabled={busy}
+              onClick={() => setNote(String(value))}>{value}</Button>)}
+        </div>
+        <div className="tab-actions">
+          <Button type="button" variant="outline" disabled={busy} title="Insert，后续内容跨小节右移"
+            onClick={() => shiftSlot(true)}>插入一格</Button>
+          <Button type="button" variant="outline" disabled={busy} title="Shift+Delete，后续内容跨小节左移"
+            onClick={() => shiftSlot(false)}>删除本格</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void insertBar()}>后插小节</Button>
+          <Button type="button" variant="outline" disabled={busy} title="Ctrl+C" onClick={copyBar}>复制小节</Button>
+          <Button type="button" variant="outline" disabled={busy || !copiedBar}
+            title={copiedBar ? `将复制的第 ${copiedBar.number} 小节覆盖到当前小节（Ctrl+V）` : "先复制小节"}
+            onClick={() => void pasteBar()}>粘贴小节</Button>
+          <Button type="button" variant="outline" disabled={busy} title="Ctrl+D"
+            onClick={() => void duplicateBar()}>复制并追加</Button>
+          <Button type="button" variant="outline" disabled={busy || barCount <= 1} onClick={() => void removeBar()}>删除本节</Button>
+        </div>
+        <details>
+          <summary className="cursor-pointer">导入 ASCII 文本谱</summary>
+          <div className="mt-2 grid gap-2">
+            <label htmlFor="tab-ascii">每组六行，从 1 弦到 6 弦，用竖线分隔小节</label>
+            <textarea id="tab-ascii" className="min-h-28 rounded-md border border-input p-2 font-mono"
+              placeholder="e|---0---|"
+              value={ascii} disabled={busy} onChange={(event) => setAscii(event.target.value)} />
+            <Button className="justify-self-start" type="button" variant="outline" disabled={busy || !ascii.trim()}
+              onClick={async () => {
+                if (await editTab({ kind: "importAscii", section: selectedSection, text: ascii })) {
+                  setAscii(""); setBar(0); setColumn(0); setString(0);
+                }
+              }}>导入并替换本谱段小节</Button>
+          </div>
+        </details>
+        <details>
+          <summary className="cursor-pointer">六线谱片段导入与导出</summary>
+          <div className="mt-2 grid gap-2">
+            <Input id="tab-fragment-file" type="file" aria-label="选择六线谱片段" accept=".json,application/json" disabled={busy || fragmentBusy}
+              onChange={(event) => {
+                setFragment(event.currentTarget.files?.[0]);
+                event.currentTarget.value = "";
+              }} />
+            {fragment && <span className="text-sm">{fragment.name}</span>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" disabled={busy || fragmentBusy || !fragment}
+                onClick={() => void importFragment()}>导入片段并替换本谱段</Button>
+              <Button type="button" variant="outline" disabled={busy || fragmentBusy}
+                onClick={() => void exportFragment()}>导出六线谱片段</Button>
+              <Button type="button" variant="outline" disabled={busy || !canPreview}
+                onClick={() => void exportFragment(true)}>导出本谱段 MIDI</Button>
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary id="tab-pattern-options" className="cursor-pointer">小节节奏模板</summary>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {barPatterns.map(({ id, label }) => <Button key={id} type="button" size="sm" variant="outline"
+              disabled={busy} onClick={() => measure.Notes.length || measure.ColumnMetas.length
+                ? setPendingPattern({ measure, id }) : void applyBarPattern(id)}>{label}</Button>)}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">扫弦模板可沿用前面的和弦标记，也可在本小节第一拍填写和弦后试听。</p>
+          {patternToConfirm && <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <span>套用「{barPatterns.find(({ id }) => id === patternToConfirm)?.label}」会替换本小节的音符和节奏标记，可撤销。</span>
+            <Button type="button" size="sm" disabled={busy} onClick={() => void applyBarPattern(patternToConfirm)}>替换本小节</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingPattern(undefined)}>取消</Button>
+          </div>}
+        </details>
+        <details>
+          <summary className="cursor-pointer">小节属性</summary>
+          <div className="mt-2 grid gap-2">
+            <label htmlFor="tab-grid-size">网格格数</label>
+            <div className="flex flex-wrap gap-2">
+              <NativeSelect aria-label="网格调整范围" value={wholeGrid ? "section" : "bar"} disabled={busy}
+                onChange={(event) => setWholeGrid(event.target.value === "section")}>
+                <option value="bar">当前小节</option><option value="section">整个谱段</option>
+              </NativeSelect>
+              <Input id="tab-grid-size" type="number" min={wholeGrid ? 4 : 1} max={64} className="w-24"
+                value={gridValue} disabled={busy} onChange={(event) => {
+                  setGridColumns(event.target.value); setConfirmTrim(false);
+                }} />
+              <Button type="button" variant="outline" disabled={busy || !validGridSize} onClick={async () => {
+                if (trimmedBars && !confirmTrim) { setConfirmTrim(true); return; }
+                if (await editTab({ kind: "resizeGrid", section: selectedSection, bar: wholeGrid ? undefined : selectedBar, columns: requestedColumns })) {
+                  setColumn((position) => Math.min(position, requestedColumns - 1));
+                }
+              }}>{confirmTrim ? "确认裁掉超出格数的内容" : "应用格数"}</Button>
+            </div>
+            {confirmTrim && <p className="text-sm text-muted-foreground" role="status">
+              {trimmedBars} 个小节超出新格数的音符、和弦和节奏标记会被移除，可撤销。
+            </p>}
+            <label htmlFor="tab-marker">小节标记</label>
+            <Input id="tab-marker" value={settings.marker} disabled={busy}
+              onChange={(event) => setSettings({ ...settings, marker: event.target.value })} />
+            <label htmlFor="tab-meter">拍号</label>
+            <Input id="tab-meter" list="tab-meter-presets" value={settings.timeSignature} disabled={busy} placeholder="留空沿用拍号"
+              onChange={(event) => setSettings({ ...settings, timeSignature: event.target.value })} />
+            <datalist id="tab-meter-presets">
+              {timeSignatures.map((signature) => <option key={signature} value={signature} />)}
+            </datalist>
+            <Button type="button" size="sm" variant="outline" disabled={busy || !settings.timeSignature}
+              onClick={() => setSettings({ ...settings, timeSignature: "" })}>沿用段落拍号</Button>
+            <label className="check"><Input type="checkbox" checked={settings.repeatStart} disabled={busy}
+              onChange={(event) => setSettings({ ...settings, repeatStart: event.target.checked })} />反复起点</label>
+            <label className="check"><Input type="checkbox" checked={settings.repeatEnd} disabled={busy}
+              onChange={(event) => setSettings({ ...settings, repeatEnd: event.target.checked })} />反复终点</label>
+            <label htmlFor="tab-repeat-count">反复次数</label>
+            <NativeSelect id="tab-repeat-count" value={settings.repeatCount} disabled={busy || !settings.repeatEnd}
+              onChange={(event) => setSettings({ ...settings, repeatCount: Number(event.target.value) })}>
+              {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>{count}</option>)}
+            </NativeSelect>
+            <label htmlFor="tab-alternate-ending">反复房号</label>
+            <NativeSelect id="tab-alternate-ending" value={settings.alternateEnding} disabled={busy}
+              onChange={(event) => setSettings({ ...settings, alternateEnding: Number(event.target.value) })}>
+              <option value={0}>无</option><option value={1}>一房</option><option value={2}>二房</option>
+            </NativeSelect>
+            <Button type="button" variant="outline" disabled={busy}
+              onClick={() => void editTab({ kind: "configureBar", section: selectedSection, bar: selectedBar, settings })}>
+              保存小节属性
+            </Button>
+          </div>
+        </details>
+        <div className="tab-address">
+          <div>
+            <label htmlFor="tab-column">列</label>
+            <NativeSelect id="tab-column" value={selectedColumn} disabled={busy}
+              onChange={(event) => setColumn(Number(event.target.value))}>{options(columns)}</NativeSelect>
+          </div>
+          <div>
+            <label htmlFor="tab-string">弦</label>
+            <NativeSelect id="tab-string" value={stringIndex} disabled={busy}
+              onChange={(event) => setString(Number(event.target.value))}>{options(6, " 弦")}</NativeSelect>
+          </div>
+        </div>
+        <label htmlFor="tab-fret">品位</label>
+        <Input id="tab-fret" value={fret} disabled={busy} placeholder="0–36，x 为闷音"
+          onChange={(event) => setFret(event.target.value)} />
+        <div className="tab-actions">
+          <Button type="submit" disabled={busy}>写入音符</Button>
+          <Button id="tab-erase" type="button" variant="outline" disabled={busy || !note}
+            onClick={() => setNote("")}>删除音符</Button>
+          <Button type="button" variant="outline" disabled={busy || !note || stringIndex === 0}
+            onClick={() => void moveFret(-1)}>同音换高弦</Button>
+          <Button type="button" variant="outline" disabled={busy || !note || stringIndex === 5}
+            onClick={() => void moveFret(1)}>同音换低弦</Button>
+        </div>
+        {note && <>
+          <label htmlFor="tab-technique">演奏技巧</label>
+          <NativeSelect id="tab-technique" value={technique} disabled={busy}
+            onChange={(event) => setTechnique(Number(event.target.value))}>
+            {tabTechniques.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
+          </NativeSelect>
+          <label htmlFor="tab-link">连到同弦下一音</label>
+          <NativeSelect id="tab-link" value={link} disabled={busy}
+            onChange={(event) => setLink(Number(event.target.value))}>
+            {tabLinkOptions.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
+          </NativeSelect>
+          {(pitchedNote || savedGraceFret) && <>
+            <label htmlFor="tab-grace-fret">装饰音品位</label>
+            <Input id="tab-grace-fret" inputMode="numeric" placeholder="0–36，留空移除" value={graceFret}
+              disabled={busy} aria-invalid={!validGrace} onChange={(event) => setGraceFret(event.target.value)} />
+            <label htmlFor="tab-grace-link">装饰音接入主音</label>
+            <NativeSelect id="tab-grace-link" value={graceLink} disabled={busy || !graceText || !validGrace}
+              onChange={(event) => setGraceLink(Number(event.target.value))}>
+              <option value={3}>滑入 S</option>
+              <option value={1}>击入 H</option>
+              <option value={2}>勾入 P</option>
+              <option value={4}>连线</option>
+            </NativeSelect>
+          </>}
+          <Button type="button" variant="outline" disabled={busy || !validGrace ||
+            (technique === currentArticulation.technique && link === currentArticulation.link && !graceChanged)}
+            onClick={() => {
+              void editTab({
+                kind: "setArticulation", section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex,
+                technique: technique === currentArticulation.technique ? undefined : technique,
+                link: link === currentArticulation.link ? undefined : link,
+                grace: graceChanged ? { fret: graceText, link: graceLink } : undefined,
+              });
+            }}>保存演奏标记</Button>
+        </>}
+        <label htmlFor="tab-chord-mark">本列和弦标记</label>
+        <div className="flex flex-wrap gap-2">
+          <Input id="tab-chord-mark" className="min-w-32 flex-1" value={chordMark} disabled={busy}
+            placeholder="例如 C、Am7，留空移除" maxLength={32}
+            onChange={(event) => setChordMark(event.target.value)} onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                saveChordMark();
+              }
+            }} />
+          <Button type="button" variant="outline" disabled={busy || !chordMarkChanged} onClick={saveChordMark}>保存和弦标记</Button>
+        </div>
+        <label htmlFor="tab-duration">本列时值</label>
+        <NativeSelect id="tab-duration" value={duration} disabled={busy}
+          onChange={(event) => setDuration(Number(event.target.value))}>
+          <option value={0}>自动</option>
+          <option value={1}>全音符</option>
+          <option value={2}>二分音符</option>
+          {[4, 8, 16, 32, 64].map((value) => <option key={value} value={value}>{value} 分音符</option>)}
+        </NativeSelect>
+        <label className="check"><Input type="checkbox" checked={dotted} disabled={busy}
+          onChange={(event) => setDotted(event.target.checked)} />附点</label>
+        <label className="check"><Input type="checkbox" checked={rest} disabled={busy}
+          onChange={(event) => setRest(event.target.checked)} />休止（清除本列音符）</label>
+        <label htmlFor="tab-tuplet">本列连音组</label>
+        <NativeSelect id="tab-tuplet" value={expression.tuplet} disabled={busy}
+          onChange={(event) => setExpression({ ...expression, tuplet: Number(event.target.value) })}>
+          <option value={0}>无连音组</option>
+          {[2, 3, 4, 5, 6, 7].map((value) => <option key={value} value={value}>{value} 连音</option>)}
+        </NativeSelect>
+        <label htmlFor="tab-strum">本列扫弦与琶音</label>
+        <NativeSelect id="tab-strum" value={expression.strum} disabled={busy || rest}
+          onChange={(event) => setExpression({ ...expression, strum: Number(event.target.value) })}>
+          {tabStrumOptions.map((label, value) => <option key={value} value={value}>{label}</option>)}
+        </NativeSelect>
+        <label className="check"><Input type="checkbox" checked={expression.accent} disabled={busy || rest}
+          onChange={(event) => setExpression({ ...expression, accent: event.target.checked })} />重音</label>
+        <label className="check"><Input type="checkbox" checked={expression.palmMute} disabled={busy || rest}
+          onChange={(event) => setExpression({ ...expression, palmMute: event.target.checked })} />掌根闷音 P.M.</label>
+        <label className="check"><Input type="checkbox" checked={expression.letRing} disabled={busy || rest}
+          onChange={(event) => setExpression({ ...expression, letRing: event.target.checked })} />延响 let ring</label>
+        <Button type="button" variant="outline" disabled={busy}
+          onClick={() => void editTab({
+            kind: "setRhythm", section: selectedSection, bar: selectedBar, column: selectedColumn,
+            duration, dotted, rest, expression: expressionChanged ? expression : undefined,
+          })}>保存本列节奏</Button>
+      </form>}
+    </Card>
+    <footer className="tab-workbench-footer">
+      <span>修改即时保存</span>
+      <Button type="button" variant="outline" disabled={pending || !history.canUndo}
+        onClick={() => void changeHistory("undo")}>撤销</Button>
+      <Button type="button" variant="outline" disabled={pending || !history.canRedo}
+        onClick={() => void changeHistory("redo")}>重做</Button>
+      <Button type="button" disabled={pending} onClick={close}>完成</Button>
+    </footer>
+    </>
+  );
+}

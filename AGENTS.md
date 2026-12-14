@@ -6,14 +6,49 @@
 
 ## 1. 项目概览
 
-- **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
-- **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
-- **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（纯 WPF，引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`NAudio`、`SoundTouch.Net`、`AlphaTab`、`NuGet.Versioning`、`Velopack`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI` / `WPF-UI.Tray`）
+- **项目名称**：弦笺 · StringNote（`app/Xianpu.Tauri` + `crates/`）
+- **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（Rust + Tauri v2 + React + TypeScript + Tailwind CSS v4 + shadcn/ui）
+- **核心工作流**：LRC / 文本 / Guitar Pro / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG / A4 PDF / MIDI / `.xianpu.json` / 二维码名片卡分享
+- **历史归档**：旧版 `.NET 10 WPF` 实现已完整留存至 `dotnet` 分支（v1.6.10）；本分支已解耦共享资源至 `assets/` 并清理旧版 `.NET` 代码。
 
 ---
 
 ## 2. 目录与模块结构
+
+Rust 迁移实验使用根目录 Cargo 工作区。 `crates/score/` 提供旧曲谱和练琴包读取、LRC / TXT 歌词导入、UTF-16 和弦字位编辑及兼容 JSON 输出，可运行 `cargo test --workspace` 验证。
+`crates/score/src/pack_export.rs` 写入旧版练琴包使用的曲谱 JSON、伴奏设置和音频条目。
+`crates/score/src/legacy_share.rs` 解码旧版 WPF 的 v1 和 v2 分享口令，包括带六线谱技巧、节奏与调弦的 v2 正文。
+`crates/score/src/tab.rs` 提供兼容旧曲谱的六线谱结构及基础品位编辑。Tauri 的 `src/tab.ts` 在谱面预览与 PNG 中共用六线谱绘制。
+`crates/score/src/tab/ascii.rs` 将六行 ASCII 文本谱解析为可编辑的六线谱小节。
+`app/Xianpu.Tauri/src/components/tab-workbench.tsx` 提供独立六线谱编辑窗口，复用曲库编辑事务和谱段试听。
+`crates/score/src/tab/playback.rs` 将反复、时值、休止、弦号和连音转换为共享的六线谱试听事件，`crates/audio/` 按弦分配 SoundFont 通道，生成试听音频并通过 Rodio 输出。
+`crates/audio/src/soundfont.rs` 使用 RustySynth 渲染旧版内置吉他采样。 `crates/library/src/backup.rs` 负责整库 ZIP 快照、校验和恢复。
+`crates/score/src/tab/expression.rs` 转换旧版推弦、揉弦和切音标记，`crates/audio/src/tab_expression.rs` 对推弦曲线插值并生成打板与制音弦瞬态。
+`crates/score/src/chord_transpose.rs` 提供半音及按调名移调。 `chord_voicing.rs` 读取从旧版 `ChordCatalog.All` 导入的内置指法清单，并根据相邻和弦择优。
+Tauri 的 `src/score.ts` 基于同一组歌词和 TAB 绘制块生成连续谱面或 A4 分页， `src-tauri/src/print_pdf.rs` 将页面图像封装为 A4 PDF。
+`app/Xianpu.Tauri/src/components/score-playhead.tsx` 使用谱面共有布局和 Rust 输出的分次小节时间线绘制预览游标，并将小节跳转与循环操作交给伴奏播放控制。
+`app/Xianpu.Tauri/src/components/tuner.tsx` 管理麦克风监听、调音显示和参考音，`src/pitch.ts` 实现带通滤波和 YIN 基频检测，`src/tunings.ts` 与 AI 导入共用调弦表。
+`app/Xianpu.Tauri/src/theory.ts` 提供音阶、CAGED 和每弦三音把位，`src/components/theory-studio.tsx` 提供可试听的乐理指板。
+`crates/score/src/theory_chords.rs` 提供按调弦推导和弦指法与按选弦识别和弦，供指板和六线谱回放共用。
+`app/Xianpu.Tauri/src/theory-drill.ts` 从迁移的 39 套预设生成跟练与 TAB，`src/components/theory-drill.tsx` 与 `src/theory-drill-log.ts` 使用音频时钟调度预备拍和循环，并记录每日练功打卡及多课 A4 练习册 PDF 导出。
+`app/Xianpu.Tauri/src/theory-groove.ts` 与 `src/components/theory-groove.tsx` 提供顺阶和弦进行编排与 16 套右手伴奏律动型试听及六线谱生成。
+`app/Xianpu.Tauri/src/ear-trainer.ts` 与 `src/components/ear-trainer.tsx` 提供五阶练耳训练、主音持续音 Drone、音级倾向解决回放与真歌音频 Chroma 定调检测。
+`app/Xianpu.Tauri/src/theory-lessons.ts`、`src/theory-lessons.json` 与 `src/components/theory-lessons.tsx` 提供四阶 28 节乐理课、术语卡、对比切换及指板联动随堂闯关。
+`app/Xianpu.Tauri/src/harmony.ts` 与 `src/components/harmony-assistant.tsx` 提供全曲和声功能透视（顺阶/副属离调/借用色彩）与零大横按最佳变调夹选调推荐。
+`app/Xianpu.Tauri/src/midi-export.ts` 提供零依赖标准 MIDI（SMF Format 1）多轨导出，`src/share-code.ts`、`src/share-card.ts`（`qrcode` + `jsqr`）与 `src/components/share-panel.tsx` 提供 2 行隐形口令、`XIANPU://gz/` 紧凑口令、PNG `tEXt` 隐形曲谱嵌入及 1080×540 二维码曲谱名片卡导出与贴图识别还原。
+`app/Xianpu.Tauri/` 使用 React、Tailwind CSS v4、shadcn/ui（`src/components/ui/`）、Zustand 和 Lucide。 `src/session.ts` 分别维护曲谱会话与播放进度，进度输出单独订阅时钟。可在该目录运行 `npm run tauri -- dev` 启动实验版。Rust 曲谱集成测试可单独运行 `cargo test -p stringnote-score`。
+`app/Xianpu.Tauri/src/components/paper-editor.tsx` 使用谱面共有布局中的字位和指法图坐标，提供连点、键盘走位、把位替换和原位断句。`src/chord-diagram.ts` 的指法绘制供谱面预览、PNG 和 A4 PDF 共用，曲库事务保存把位与断句历史。
+`app/Xianpu.Tauri/src/components/score-header.tsx` 在写谱页头编辑原调、选调、变调夹与 BPM，通过曲库历史事务保存。PNG 与 A4 PDF 使用包含曲名和谱头信息的打印布局。
+`app/Xianpu.Tauri/src/components/score-arrangement.tsx` 提供写谱编排菜单。`crates/score/src/lyric_edit.rs` 在插入或移动段落时重定位已有六线谱间奏，叠行改词沿用和弦字位映射。
+`app/Xianpu.Tauri/src/components/library-category-menu.tsx` 提供写谱曲库的自定义分类管理，曲库在单个事务中更新受影响曲谱及各曲历史。`lyric_edit.rs` 的自动分段用重复歌词和句长分析新增段落起点，保留原有标题和间奏。
+`app/Xianpu.Tauri/src/components/add-palette-chord.tsx` 在写谱工具栏添加当前曲谱按调保存的自定义和弦。`crates/score/src/chord_edit.rs` 校验词谱字位和自定义指法，并接入全曲把位优化。
+`crates/audio/src/backing_stream.rs` 从曲库音频路径分块解码，后台使用 WSOLA 做不变调变速，通过有界队列将 PCM 交给 Rodio，并按输出帧数换算 A/B 循环内的原音频位置。
+`crates/library/` 提供 WAL SQLite 曲库、FTS5 中文子串搜索、按 SHA-256 去重的伴奏资源及旧版 SQLite 备份导入。实验版默认写入 Tauri 应用数据目录，可用 `XIANPU_TAURI_DATA_DIR` 指定隔离测试目录。
+`crates/library/src/history.rs` 将曲谱编辑、压缩历史快照、版本校验和搜索索引更新置于同一事务。撤销与重做也递增曲谱版本，避免旧窗口覆盖最新曲谱。
+`app/Xianpu.Tauri/src/components/metronome.tsx` 打开曲谱时读取 BPM 初值，通过共享 Rodio 输出启动独立木鱼节拍器。`crates/audio/src/practice_mix.rs` 按伴奏输出帧混入跟拍与选定六线谱段。
+`app/Xianpu.Tauri/src/guitar-pro.ts` 按需加载 AlphaTab Web 核心，用于 Guitar Pro 六弦轨道筛选和旧版兼容 TAB JSON 转换，转换结果复用曲库导入命令。
+`app/Xianpu.Tauri/src/ai-score.ts` 提供外部 AI 识谱提示词和紧凑 JSON 转换。新曲谱使用曲库导入命令，追加使用带版本检查的曲库编辑事务。
+`app/Xianpu.Tauri/src/ai-arrangement.ts` 生成两阶段电吉他编排提示词和指板速查，`crates/score/src/arrangement.rs` 从当前曲谱提取实际音高调性与和弦。`src/ai-lyrics.ts` 处理空格、和弦字位和试排合句。`src/ai-solo-edit.ts` 提供同音换把及音高、品位与重复提示。
 
 ```text
 StringNote/
@@ -83,7 +118,7 @@ StringNote/
 ## 3. 设计与代码约定
 
 ### 3.1 视觉与 UI 规范（详见 [`DESIGN.md`](DESIGN.md)）
-- **唯一视觉规范源**：所有界面布局、配色、字号、图标与 `WPF-UI` 迁移细则统一以根目录 [`DESIGN.md`](DESIGN.md) 为准，禁止在 C# / XAML 中临时发明未登记的散落 RGB 色值或新增系统彩色 Emoji。
+- **唯一视觉规范源**：WPF 界面规范以根目录 [`DESIGN.md`](DESIGN.md) 为准；Rust / Tauri / React 前端 UI 设计与工程规范以 [`docs/REACT-UI-DESIGN.md`](docs/REACT-UI-DESIGN.md) 和 [`docs/ENGINEERING-STANDARDS.md`](docs/ENGINEERING-STANDARDS.md) 为准，禁止临时发明未登记的散落 RGB 色值、原生未换皮控件或新增系统彩色 Emoji。
 - **核心色彩体系（Modern Light Acoustic Studio）**：
   - 品牌强调色（松林绿）：`#236B46`（Hover `#1B5437`，浅底 `#EEF6F1`，浅边 `#C5E0CF`）
   - 中性底色与纸面：画布 `#F4F4F5` / 次级 `#FAFAFA` / 纸面 `#FFFFFF` / 边界 `#E4E4E7`
@@ -107,33 +142,36 @@ StringNote/
 
 ## 4. 构建、验证与发布
 
-> 注意：本项目目标框架为 `net10.0-windows`，完整编译与桌面 GUI 运行需在 Windows 环境（或 GitHub Actions `windows-latest`）执行。
-
-### 本地构建（Windows PowerShell）
+### 本地验证与构建（Windows PowerShell）
 ```powershell
-# 调试构建
-dotnet build app/Xianpu.Desktop/Xianpu.Desktop.csproj
+# 前端类型检查、单测与构建
+Set-Location app/Xianpu.Tauri
+npx.cmd tsc --noEmit
+npm.cmd test
+npm.cmd run build
 
-# 框架依赖打包
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1
+# Rust 全工作区 Clippy 零告警与单元测试
+Set-Location ../..
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 
-# 自包含单文件打包 + Inno Setup 安装包（需安装 Inno Setup 6）
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
+# 正式打包（NSIS 安装包）
+Set-Location app/Xianpu.Tauri
+npm.cmd run tauri -- build --bundles nsis
 ```
 
 ### 分支与合并流程
 - `main` 已开启分支保护，要求 `build-windows` 检查通过；所有改动请走 `feature 分支 → PR → CI 通过 → 合并`。
 
 ### 发布新版本
-1. 更新 `app/Xianpu.Desktop/Xianpu.Desktop.csproj` 中的 `<Version>`。
+1. 同步更新 `app/Xianpu.Tauri/src-tauri/Cargo.toml` 与 `app/Xianpu.Tauri/src-tauri/tauri.conf.json` 中的版本号。
 2. 同步更新 `README.md`（及必要时更新 `docs/` 官网展示内容）。
-3. 提交代码并打上语义化标签推送，触发 `.github/workflows/release.yml` 自动构建并发布到 GitHub Releases：
+3. 提交代码并打上语义化标签推送，触发 `.github/workflows/release.yml` 自动构建 Tauri NSIS 安装包、Portable 便携包与 `latest.json` 并发布到 GitHub Releases：
    ```bash
-   git tag v1.0.1
+   git tag v2.0.0-beta.1
    git push origin main --tags
    ```
-   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。Velopack 预览版使用 `win-preview` 渠道，Velopack 正式版使用 `win` 渠道。旧更新器与官网展示正式版。
-4. `v1.6.6` 及更早版本使用 Inno。从 `v1.6.7` 起增加 Velopack 安装包，并保留以 `StringNote-Setup-` 开头的旧安装更新入口。Inno 的 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）用于原地覆盖旧安装。
+   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。`v2.0.x` 过渡期同时生成 Velopack 桥接包以承接旧版 `.NET v1.6.x` 应用内升级。
 
 ---
 

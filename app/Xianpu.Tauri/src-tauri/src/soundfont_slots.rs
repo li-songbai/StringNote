@@ -1,0 +1,137 @@
+use crate::backing::guitar_tone;
+use serde::Serialize;
+use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use stringnote_audio::{CustomSoundFont, MAX_CUSTOM_SOUNDFONT_BYTES, set_custom_soundfont};
+use tauri::State;
+
+const TONES: [&str; 4] = ["steel", "nylon", "electric", "overdrive"];
+const MAGIC: &[u8; 8] = b"XPSF2V1\n";
+
+#[derive(Clone, Default, Serialize)]
+pub struct ToneSource {
+    source: Option<String>,
+    problem: Option<String>,
+}
+
+pub struct SoundFontSlots {
+    directory: PathBuf,
+    sources: Mutex<[ToneSource; 4]>,
+}
+
+fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    if !file.metadata().map_err(|error| error.to_string())?.is_file() {
+        return Err("请选择有效的音色文件。".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() > max { return Err("SoundFont 文件超过 64 MiB。".into()); }
+    Ok(bytes)
+}
+
+fn read_slot(path: &Path) -> Result<(ToneSource, CustomSoundFont), String> {
+    let bytes = read_limited(path, MAX_CUSTOM_SOUNDFONT_BYTES + 1024)?;
+    let fields = bytes.strip_prefix(MAGIC).ok_or("音色槽文件格式无效。")?;
+    let separator = fields.iter().take(1000).position(|&byte| byte == 0).ok_or("音色槽缺少音色名称。")?;
+    let source = std::str::from_utf8(&fields[..separator]).map_err(|_| "音色名称无效。")?;
+    if source.is_empty() || source.chars().any(char::is_control) { return Err("音色名称无效。".into()); }
+    let font = CustomSoundFont::parse(&fields[separator + 1..])?;
+    Ok((ToneSource { source: Some(source.into()), problem: None }, font))
+}
+
+fn slot_path(directory: &Path, tone: &str) -> PathBuf { directory.join(format!("{tone}.tone")) }
+
+impl SoundFontSlots {
+    pub fn load(directory: &Path) -> Self {
+        let directory = directory.join("soundfonts");
+        let enabled = !fs::read(directory.join("tone-shaping")).is_ok_and(|bytes| bytes == b"0");
+        stringnote_audio::set_studio_tone(enabled);
+        let sources = std::array::from_fn(|index| {
+            let tone = TONES[index];
+            let path = slot_path(&directory, tone);
+            if !path.exists() { return ToneSource::default(); }
+            match read_slot(&path).and_then(|(source, font)| {
+                set_custom_soundfont(guitar_tone(tone)?, Some(font))?;
+                Ok(source)
+            }) {
+                Ok(source) => source,
+                Err(problem) => ToneSource { source: None, problem: Some(problem) },
+            }
+        });
+        Self { directory, sources: Mutex::new(sources) }
+    }
+}
+
+fn slot_index(tone: &str) -> Result<usize, String> {
+    TONES.iter().position(|&item| item == tone).ok_or_else(|| "找不到该吉他音色槽。".into())
+}
+
+#[tauri::command]
+pub fn studio_tone_status() -> bool { stringnote_audio::studio_tone() }
+
+#[tauri::command(async)]
+pub fn set_studio_tone(state: State<'_, SoundFontSlots>, enabled: bool) -> Result<bool, String> {
+    let _guard = state.sources.lock().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&state.directory).map_err(|error| error.to_string())?;
+    fs::write(state.directory.join("tone-shaping"), if enabled { b"1" } else { b"0" })
+        .map_err(|error| error.to_string())?;
+    stringnote_audio::set_studio_tone(enabled);
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub fn soundfont_sources(state: State<'_, SoundFontSlots>) -> Result<[ToneSource; 4], String> {
+    state.sources.lock().map(|items| (*items).clone()).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+pub fn import_soundfont(state: State<'_, SoundFontSlots>, tone: &str, path: String) -> Result<ToneSource, String> {
+    let index = slot_index(tone)?;
+    let guitar = guitar_tone(tone)?;
+    let path = Path::new(&path);
+    if !path.is_absolute() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sf2")) {
+        return Err("请选择 .sf2 音色文件。".into());
+    }
+    let name: String = path.file_name().unwrap_or_default().to_string_lossy()
+        .chars().filter(|ch| !ch.is_control()).take(180).collect();
+    if name.is_empty() { return Err("音色名称无效。".into()); }
+    let bytes = read_limited(path, MAX_CUSTOM_SOUNDFONT_BYTES)?;
+    let font = CustomSoundFont::parse(&bytes)?;
+    let mut sources = state.sources.lock().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&state.directory).map_err(|error| error.to_string())?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
+    let pending = state.directory.join(format!(".{tone}-{stamp}.tmp"));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|error| error.to_string())?;
+    let result = (|| {
+        file.write_all(MAGIC)?;
+        file.write_all(name.as_bytes())?;
+        file.write_all(&[0])?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&pending, slot_path(&state.directory, tone))
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(pending);
+        return Err(error.to_string());
+    }
+    set_custom_soundfont(guitar, Some(font))?;
+    let source = ToneSource { source: Some(name), problem: None };
+    sources[index] = source.clone();
+    Ok(source)
+}
+
+#[tauri::command(async)]
+pub fn reset_soundfont(state: State<'_, SoundFontSlots>, tone: &str) -> Result<ToneSource, String> {
+    let index = slot_index(tone)?;
+    let guitar = guitar_tone(tone)?;
+    let mut sources = state.sources.lock().map_err(|error| error.to_string())?;
+    match fs::remove_file(slot_path(&state.directory, tone)) {
+        Ok(()) => (),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.to_string()),
+    }
+    set_custom_soundfont(guitar, None)?;
+    sources[index] = ToneSource::default();
+    Ok(sources[index].clone())
+}

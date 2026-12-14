@@ -1,0 +1,995 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown, Link2Off, Pause, Play, Repeat2, Volume2, VolumeX, X } from "lucide-react";
+import { ButtonGroup } from "@/components/ui/button-group";
+import { createPortal } from "react-dom";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Slider } from "@/components/ui/slider";
+import { StudioSelect } from "@/components/studio-select";
+import { guitarTones, readPracticeVolume, savePracticeVolume, usePlaybackClock, usePracticeVolumes, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
+import { tabTitle, type TabSection } from "@/tab";
+
+function formatTime(value: number) {
+  const centiseconds = Math.max(0, Math.round(value * 100));
+  return `${Math.floor(centiseconds / 6000)}:${((centiseconds % 6000) / 100).toFixed(2).padStart(5, "0")}`;
+}
+
+function seekableTime(seconds: number, duration: number, loopRange: [number, number] | null) {
+  const min = loopRange?.[0] ?? 0;
+  const end = loopRange?.[1] ?? duration;
+  // The audio clock treats the upper bound as exclusive.
+  const max = Math.max(min, end - Math.min(0.001, (end - min) / 2));
+  return Math.max(min, Math.min(seconds, max));
+}
+
+function Progress({ canSeek, seek, loopRange, restrictLoop }: {
+  canSeek: boolean;
+  seek: (seconds: number) => Promise<void>;
+  loopRange: [number, number] | null;
+  restrictLoop: boolean;
+}) {
+  const seconds = usePlaybackClock((clock) => clock.seconds);
+  const duration = usePlaybackClock((clock) => clock.duration);
+  const [target, setTarget] = useState<number | null>(null);
+  const pending = useRef<number | null>(null);
+  const position = target ?? seconds ?? loopRange?.[0] ?? 0;
+  const seekLimits = restrictLoop ? loopRange : null;
+
+  function reset() {
+    pending.current = null;
+    setTarget(null);
+  }
+  function commit(fallback?: number) {
+    const next = pending.current ?? fallback ?? null;
+    reset();
+    if (canSeek && next !== null) void seek(seekableTime(next, duration, seekLimits));
+  }
+
+  return <div className="practice-backing-progress">
+    <div className="practice-backing-seek">
+      <div className="practice-backing-track" aria-hidden="true">
+        {duration > 0 && loopRange && <span className="practice-backing-loop-span"
+          style={{ left: `${100 * loopRange[0] / duration}%`, width: `${100 * (loopRange[1] - loopRange[0]) / duration}%` }} />}
+      </div>
+      <Slider id="backing-seek"
+        className="practice-backing-scrubber [&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-transparent [&_[data-slot=slider-range]]:bg-emerald-400/75 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-emerald-200 [&_[data-slot=slider-thumb]]:bg-emerald-50"
+        aria-label={seekLimits ? "在 A–B 循环内定位" : "伴奏播放位置"}
+        aria-valuetext={formatTime(position) + " / " + formatTime(duration)}
+        title={seekLimits ? "松开定位到循环内" : "松开定位；也可用方向键调整"}
+        step={0.01} min={0} max={duration || 1} value={[position]}
+        disabled={!canSeek || duration <= 0}
+        onValueChange={([next]) => {
+          if (typeof next !== "number") return;
+          pending.current = seekableTime(next, duration, seekLimits);
+          setTarget(pending.current);
+        }}
+        onValueCommit={([next]) => commit(next)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && pending.current !== null) {
+            event.stopPropagation();
+            reset();
+          }
+        }} />
+    </div>
+    <output id="backing-position" aria-label="伴奏进度" aria-live="off">
+      {formatTime(position)} / {formatTime(duration)}
+    </output>
+  </div>;
+}
+
+function initialMeter(sections: TabSection[]) {
+  const meter = sections[0]?.Bars[0]?.TimeSignature || sections[0]?.TimeSignature;
+  return meter === "6/8" ? 6 : meter === "3/4" ? 3 : meter === "2/4" ? 2 : 4;
+}
+
+const rememberedCueByScore = new Map<string, number>();
+
+type BackingFollow = {
+  enabled: boolean;
+  click: boolean;
+  meter: number;
+  clickVolume: number;
+  section: string;
+  tone: GuitarTone;
+  guideVolume: number;
+};
+
+export function Backing({ info, message, saveSettings, exportPack, exportDisabled, scoreId, revision, sections, onDetach, autoClick, volumePortal, meterPortal, meterButtonPortal, songTitle, defaultTone = "steel" }: {
+  info: BackingInfo; message: Message; exportPack: () => void; exportDisabled: boolean;
+  saveSettings: (bpm: number, syncOffset: number, loopRange: [number, number] | null, speedRatio?: number) => Promise<void>;
+  scoreId: string; revision: number; sections: TabSection[];
+  volumePortal?: HTMLElement | null; meterPortal?: HTMLElement | null; meterButtonPortal?: HTMLElement | null; songTitle?: string; defaultTone?: GuitarTone; onDetach: () => void; autoClick?: boolean;
+}) {
+  const [options, setOptions] = useState<"sync" | "offset" | "speed" | null>(null);
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const speedRef = useRef<HTMLDivElement>(null);
+  const volumeRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"stopped" | "playing" | "paused">("stopped");
+  const [busy, setBusy] = useState(false);
+  const [speed, setSpeed] = useState(() => info.speedRatio ?? 1);
+  const [speedDraft, setSpeedDraft] = useState(() => String(info.speedRatio ?? 1));
+  const changing = useRef(false);
+  const transportRevision = useRef(0);
+  const offsetButton = useRef<HTMLButtonElement>(null);
+  const volume = usePracticeVolumes((value) => value.backing);
+  const [loop, setLoop] = useState(info.loopA !== null && info.loopB !== null && info.loopB > info.loopA);
+  const [start, setStart] = useState(info.loopA === null ? "" : String(info.loopA));
+  const [end, setEnd] = useState(info.loopB === null ? "" : String(info.loopB));
+  const [bpm, setBpm] = useState(String(info.bpm));
+  const [offset, setOffset] = useState(String(info.syncOffset));
+  const [tempoDraft, setTempoDraft] = useState("");
+  const baseBpm = Number(bpm);
+  const baseIsValid = Number.isInteger(baseBpm) && baseBpm >= 24 && baseBpm <= 240;
+  const effectiveBpm = baseIsValid ? Math.round(baseBpm * speed) : null;
+  const [guideFirstNote, setGuideFirstNote] = useState<number | null>(null);
+  const [follow, setFollow] = useState<BackingFollow>({
+    enabled: true, click: Boolean(autoClick), meter: initialMeter(sections), clickVolume: readPracticeVolume("metronome"),
+    section: "all", tone: defaultTone, guideVolume: 70,
+  });
+  const trackLabel = songTitle?.trim() || "未命名曲谱";
+  const guideSections = sections.flatMap((section, index) => section.Bars.length ? [{ section, index }] : []);
+  const canFollowSection = (section: string) => section === "all"
+    ? guideSections.length > 0
+    : section !== "" && guideSections.some((item) => item.index === Number(section));
+  const guideEnabled = canFollowSection(follow.section);
+  const following = follow.enabled && guideEnabled;
+  const [duration, setDuration] = useState<number>();
+  const [activeLoop, setActiveLoop] = useState<[number, number] | null>(null);
+  const guideAction = usePlaybackClock((state) => state.guideAction);
+  const mounted = useRef(false);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const cuedPosition = useRef<number | null>(null);
+  const [hasCued, setHasCued] = useState(false);
+  const storedLoop = loop && start.trim() && end.trim() && Number(start) >= 0
+    && Number(end) - Number(start) >= 0.1 && Number(end) <= (duration ?? 0)
+    ? [Number(start), Number(end)] as [number, number] : null;
+  const settingsDisabled = busy || exportDisabled || status !== "stopped";
+  const playing = status === "playing";
+  const shownLoop = status === "stopped" ? storedLoop : activeLoop;
+  const playLabel = playing ? "暂停" : status === "paused" || hasCued ? "继续播放" : "播放";
+
+  useEffect(() => {
+    mounted.current = true;
+    const saved = rememberedCueByScore.get(scoreId) ?? null;
+    const initialCue = saved !== null && Number.isFinite(saved) && saved > 0 ? saved : null;
+    cuedPosition.current = initialCue;
+    setHasCued(initialCue !== null);
+    usePlaybackClock.setState({ seconds: initialCue, duration: 0, guide: null, guideAction: null });
+    let cancelled = false;
+    void invoke<number>("backing_duration").then((length) => {
+      if (!cancelled) {
+        setDuration(length);
+        if (cuedPosition.current !== null && cuedPosition.current >= length) {
+          cuedPosition.current = null;
+          setHasCued(false);
+          rememberedCueByScore.delete(scoreId);
+          usePlaybackClock.setState({ duration: length, seconds: null });
+        } else {
+          usePlaybackClock.setState({ duration: length });
+        }
+      }
+    }).catch(() => {
+      // Playback still reports decoding errors if the user attempts to play.
+    });
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+      const latest = usePlaybackClock.getState().seconds;
+      const pos = statusRef.current !== "stopped" ? (latest ?? cuedPosition.current) : cuedPosition.current;
+      if (pos !== null && Number.isFinite(pos) && pos > 0) {
+        rememberedCueByScore.set(scoreId, pos);
+      } else {
+        rememberedCueByScore.delete(scoreId);
+      }
+      void invoke("stop_backing").catch(() => undefined);
+      usePlaybackClock.setState({ guide: null, guideAction: null });
+    };
+  }, [scoreId]);
+
+  useEffect(() => {
+    if (!playing || busy) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (cancelled) return;
+      if (changing.current) { timer = setTimeout(poll, 100); return; }
+      const requestedRevision = transportRevision.current;
+      try {
+        const progress = await invoke<{ position: number; finished: boolean }>("backing_position");
+        if (cancelled) return;
+        if (requestedRevision !== transportRevision.current) { timer = setTimeout(poll, 100); return; }
+        usePlaybackClock.setState({ seconds: progress.position });
+        if (progress.finished) {
+          cuedPosition.current = null;
+          setHasCued(false);
+          rememberedCueByScore.delete(scoreId);
+          usePlaybackClock.setState({ guide: null });
+          setStatus("stopped");
+        }
+        else timer = setTimeout(poll, 100);
+      } catch (error) {
+        if (cancelled) return;
+        if (requestedRevision !== transportRevision.current) { timer = setTimeout(poll, 100); return; }
+        usePlaybackClock.setState({ guide: null });
+        setStatus("stopped");
+        message(String(error), true);
+      }
+    }
+    timer = setTimeout(poll, 100);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [playing, busy, message]);
+
+  async function change(action: () => Promise<void>) {
+    if (changing.current) return;
+    changing.current = true;
+    transportRevision.current += 1;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      if (mounted.current) message(String(error), true);
+    } finally {
+      changing.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function startPlayback(loopRange: [number, number] | null, paused = false, offsetOverride?: number, speedOverride = speed, bpmOverride = Number(bpm), config = follow) {
+    const offsetValue = offsetOverride ?? Number(offset);
+    const canSync = Number.isInteger(bpmOverride) && bpmOverride >= 24 && bpmOverride <= 240
+      && (offsetOverride !== undefined || offset.trim() !== "") && Number.isFinite(offsetValue) && offsetValue >= -600 && offsetValue <= 36_000;
+    const wantsClick = config.click;
+    const wantsGuide = config.enabled && canFollowSection(config.section);
+    const hasGuide = canSync && wantsGuide;
+    // Keep a silent click lane so toggling it never restarts the stream.
+    const sync = canSync ? {
+      bpm: bpmOverride, offset: offsetValue,
+      click: [config.meter, wantsClick ? config.clickVolume / 100 : 0],
+      guide: hasGuide ? {
+        scoreId, revision, section: config.section === "all" ? null : Number(config.section),
+        tone: config.tone, volume: config.guideVolume / 100,
+      } : null,
+    } : null;
+    if (!canSync && (wantsGuide || wantsClick)) message("伴奏仍可播放；请设置有效 BPM 和对齐偏移以启用联动。", true);
+    const started = await invoke<{ duration: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
+      "start_backing", { speed: speedOverride, loopRange, volume: volume / 100, sync, paused });
+    if (!mounted.current) {
+      void invoke("stop_backing").catch(() => undefined);
+      return;
+    }
+    setDuration(started.duration);
+    setGuideFirstNote(started.guideFirstNote);
+    setActiveLoop(loopRange);
+    usePlaybackClock.setState({
+      duration: started.duration, seconds: loopRange?.[0] ?? 0,
+      guide: started.guideVisits.length ? { visits: started.guideVisits, loop: loopRange } : null,
+    });
+    setStatus(paused ? "paused" : "playing");
+  }
+
+  const previewRef = useRef<{ key: string; visits: GuideVisit[]; firstNote: number | null } | null>(null);
+  const previewOffset = Number(offset);
+  const idlePreview = status === "stopped" && following && guideEnabled
+    && baseIsValid && offset.trim() !== "" && previewOffset >= -600 && previewOffset <= 36_000;
+  const idleA = storedLoop?.[0];
+  const idleB = storedLoop?.[1];
+
+  useEffect(() => {
+    if (status !== "stopped" || busy) return;
+    if (!idlePreview) {
+      usePlaybackClock.setState({ guide: null });
+      return;
+    }
+    const key = JSON.stringify([scoreId, revision, follow.section, baseBpm, previewOffset]);
+    const previewLoop: [number, number] | null = idleA !== undefined && idleB !== undefined ? [idleA, idleB] : null;
+    const show = (visits: GuideVisit[], firstNote: number | null) => {
+      setGuideFirstNote(firstNote);
+      const current = usePlaybackClock.getState().seconds;
+      const seconds = cuedPosition.current ?? (current !== null && current < (duration ?? Infinity) ? current : idleA ?? 0);
+      usePlaybackClock.setState({
+        seconds, guide: visits.length ? { visits, loop: previewLoop, idle: true } : null,
+      });
+    };
+    if (previewRef.current?.key === key) {
+      show(previewRef.current.visits, previewRef.current.firstNote);
+      return;
+    }
+    let cancelled = false;
+    void invoke<{ guideVisits: GuideVisit[]; guideFirstNote: number | null }>("preview_backing_guide", {
+      scoreId, revision, section: follow.section === "all" ? null : Number(follow.section),
+      bpm: baseBpm, offset: previewOffset,
+    }).then(({ guideVisits, guideFirstNote: firstNote }) => {
+      if (cancelled || changing.current) return;
+      previewRef.current = { key, visits: guideVisits, firstNote };
+      show(guideVisits, firstNote);
+    }).catch(() => {
+      if (!cancelled && !changing.current) usePlaybackClock.setState({ guide: null });
+    });
+    return () => { cancelled = true; };
+  }, [status, idlePreview, scoreId, revision, follow.section, baseBpm, previewOffset, idleA, idleB, duration, busy]);
+
+  const handleGuideAction = useEffectEvent((guideAction: GuideAction) => {
+    usePlaybackClock.setState({ guideAction: null });
+    if (busy || exportDisabled || !duration) return;
+    const stopped = status === "stopped";
+    void change(async () => {
+      if (guideAction.kind === "seek") {
+        const seconds = Math.max(0, guideAction.seconds);
+        const [min, max] = (stopped ? storedLoop : activeLoop) ?? [0, duration];
+        if (seconds < min || seconds >= max) throw new Error("该小节起点超出当前播放范围，可拖选或用 Shift + 点击重设循环。");
+        if (stopped) {
+          cuedPosition.current = seconds > 0 ? seconds : null;
+          setHasCued(seconds > 0);
+        }
+        else await invoke("seek_backing", { seconds });
+        if (mounted.current) usePlaybackClock.setState({ seconds });
+      } else {
+        const range: [number, number] = [
+          Math.max(0, guideAction.range[0]), Math.min(duration, guideAction.range[1]),
+        ];
+        if (range[1] - range[0] < 0.1) throw new Error("所选小节与伴奏重叠不足 0.1 秒。");
+        if (stopped) {
+          cuedPosition.current = range[0] > 0 ? range[0] : null;
+          setHasCued(range[0] > 0);
+          usePlaybackClock.setState(({ guide }) => ({
+            seconds: range[0], guide: guide ? { ...guide, loop: range } : null,
+          }));
+        } else {
+          await startPlayback(range, status === "paused");
+        }
+        if (!mounted.current) return;
+        setStart(String(range[0]));
+        setEnd(String(range[1]));
+        setLoop(true);
+        await saveSettings(Number(bpm), Number(offset), range);
+        message("已按所选小节设置循环。");
+      }
+    });
+  });
+  useEffect(() => {
+    if (guideAction) handleGuideAction(guideAction);
+  }, [guideAction]);
+
+  function togglePlayback() {
+    void change(async () => {
+      if (status === "stopped") {
+        const loopRange = settingsRange();
+        const from = cuedPosition.current;
+        await startPlayback(loopRange, from !== null);
+        if (!mounted.current || from === null) return;
+        const trackLength = usePlaybackClock.getState().duration;
+        const seconds = loopRange && (from < loopRange[0] || from >= loopRange[1])
+          ? loopRange[0] : seekableTime(from, trackLength, loopRange);
+        await invoke("seek_backing", { seconds });
+        await invoke("pause_backing", { paused: false });
+        if (mounted.current) {
+          cuedPosition.current = null;
+          setHasCued(false);
+          usePlaybackClock.setState({ seconds });
+          setStatus("playing");
+        }
+      } else {
+        await invoke("pause_backing", { paused: playing });
+        if (mounted.current) setStatus(playing ? "paused" : "playing");
+      }
+    });
+  }
+
+  function setIdleCue(seconds: number, range: [number, number] | null) {
+    cuedPosition.current = seconds;
+    setHasCued(seconds > 0);
+    usePlaybackClock.setState(({ guide }) => ({ seconds, guide: guide ? { ...guide, loop: range } : null }));
+  }
+
+  function markLoopPoint(point: "A" | "B") {
+    void change(async () => {
+      if (status === "stopped") {
+        if (!duration) return;
+        const cue = cuedPosition.current ?? usePlaybackClock.getState().seconds ?? storedLoop?.[0] ?? 0;
+        const here = Math.round(Math.max(0, Math.min(duration, cue)) * 1000) / 1000;
+        const previousA = start.trim() ? Number(start) : undefined;
+        const previousB = end.trim() ? Number(end) : undefined;
+        if (point === "A") {
+          const range: [number, number] | null = previousB !== undefined && previousB - here >= 0.1
+            ? [here, previousB] : null;
+          if (range || storedLoop) await saveSettings(Number(bpm), Number(offset), range);
+          if (!mounted.current) return;
+          setStart(String(here));
+          if (!range) setEnd("");
+          setLoop(range !== null);
+          setIdleCue(here, range);
+          message(`已标记 A：${formatTime(here)}。拖动进度条再设 B，播放不会自动开始。`);
+        } else {
+          if (previousA === undefined) throw new Error("请先在进度条上定位并设置 A 点。");
+          if (here - previousA < 0.1) throw new Error("B 点需在 A 点之后至少 0.1 秒。");
+          const range: [number, number] = [previousA, here];
+          await saveSettings(Number(bpm), Number(offset), range);
+          if (!mounted.current) return;
+          setEnd(String(here));
+          setLoop(true);
+          setIdleCue(previousA, range);
+          message(`循环已就绪：${formatTime(previousA)} → ${formatTime(here)}。按播放开始。`);
+        }
+        return;
+      }
+      const { position } = await invoke<{ position: number }>("backing_position");
+      if (!mounted.current) return;
+      const here = Math.floor(position * 1000) / 1000;
+      const previousA = start.trim() ? Number(start) : Number.NaN;
+      const previousB = end.trim() ? Number(end) : Number.NaN;
+      const paused = status === "paused";
+
+      if (point === "A") {
+        const keepB = Number.isFinite(previousB) && previousB > here + 0.4;
+        const range: [number, number] | null = keepB ? [here, previousB] : null;
+        if (range || activeLoop) {
+          await startPlayback(range, true);
+          if (!mounted.current) return;
+          const target = Math.min(here, Math.max(0, (duration ?? here + 0.01) - 0.01));
+          await invoke("seek_backing", { seconds: target });
+          if (!paused) await invoke("pause_backing", { paused: false });
+          if (!mounted.current) return;
+          usePlaybackClock.setState({ seconds: target });
+          setStatus(paused ? "paused" : "playing");
+        }
+        setStart(String(here));
+        if (!keepB) setEnd("");
+        setLoop(keepB);
+        if (range || activeLoop) await saveSettings(Number(bpm), Number(offset), range);
+        message(`已设置循环起点 A：${formatTime(here)}。`);
+        return;
+      }
+
+      const b = Math.min(duration ?? Math.max(0.5, here), Math.max(0.5, here));
+      if (b < 0.1) throw new Error("伴奏太短，无法设置循环。");
+      const a = Number.isFinite(previousA) && b > previousA + 0.4 ? previousA : Math.max(0, b - 8);
+      const range: [number, number] = [a, b];
+      await startPlayback(range, paused);
+      if (!mounted.current) return;
+      setStart(String(a));
+      setEnd(String(b));
+      setLoop(true);
+      await saveSettings(Number(bpm), Number(offset), range);
+      message(`已开启 A–B 循环：${formatTime(a)} → ${formatTime(b)}。`);
+    });
+  }
+
+  function adjustVolume(nextVolume: number) {
+    savePracticeVolume("backing", nextVolume);
+  }
+
+  function settingsRange(): [number, number] | null {
+    if (status !== "stopped") return activeLoop;
+    if (!loop) return null;
+    if (!start.trim() || !end.trim()) throw new Error("请填写循环的 A 点和 B 点。");
+    return [Number(start), Number(end)];
+  }
+
+  async function resumeAt(position: number, nextOffset: number, nextSpeed: number, nextBpm = Number(bpm), config = follow) {
+    const wasPlaying = status === "playing";
+    await startPlayback(activeLoop, true, nextOffset, nextSpeed, nextBpm, config);
+    if (!mounted.current) return;
+    const target = seekableTime(position, usePlaybackClock.getState().duration, activeLoop);
+    await invoke("seek_backing", { seconds: target });
+    if (wasPlaying) await invoke("pause_backing", { paused: false });
+    if (!mounted.current) return;
+    usePlaybackClock.setState({ seconds: target });
+    setStatus(wasPlaying ? "playing" : "paused");
+  }
+
+  function updateFollow(patch: Partial<BackingFollow>) {
+    if (busy || exportDisabled) return;
+    const next = { ...follow, ...patch };
+    const nextActive = next.enabled && canFollowSection(next.section);
+    if (next.enabled && !nextActive) {
+      next.enabled = false;
+      if (patch.enabled) {
+        setOptions("sync");
+        message("当前没有可联动的六线谱。节拍器可单独开启同步跟拍。");
+        return;
+      }
+    }
+    void change(async () => {
+      if (status !== "stopped" && (following || nextActive || patch.meter !== undefined)) {
+        const { position } = await invoke<{ position: number }>("backing_position");
+        await resumeAt(position, Number(offset), speed, baseBpm, next);
+      }
+      if (!mounted.current) return;
+      setFollow(next);
+      if (patch.enabled !== undefined) message(nextActive ? "已开启伴奏与谱面联动。" : "已关闭谱面联动。");
+    });
+  }
+
+  function setClick(next: boolean, level = follow.clickVolume) {
+    if (busy || exportDisabled) return;
+    if (next && (!baseIsValid || offset.trim() === "" || !Number.isFinite(previewOffset) || previewOffset < -600 || previewOffset > 36_000)) {
+      setOptions("sync");
+      message("请先设置有效的伴奏 BPM 和对齐偏移。", true);
+      return;
+    }
+    void change(async () => {
+      if (status !== "stopped") await invoke("set_backing_click_gain", { volume: next ? level / 100 : 0 });
+      if (!mounted.current) return;
+      if (level !== follow.clickVolume) savePracticeVolume("metronome", level);
+      setFollow((previous) => ({ ...previous, click: next, clickVolume: level }));
+    });
+  }
+
+  function applySpeed(value: number, nextBpm = baseBpm) {
+    if (busy || exportDisabled) return;
+    void change(async () => {
+      if (!Number.isFinite(value) || value < 0.5 || value > 1.5) throw new Error("伴奏倍率须在 0.50x 至 1.50x 之间。");
+      if (!Number.isInteger(nextBpm) || nextBpm < 24 || nextBpm > 240) throw new Error("原速须在 24 至 240 BPM 之间。");
+      const next = Math.round(value * 1000) / 1000;
+      if (next === speed && nextBpm === info.bpm && next === (info.speedRatio ?? 1)) return;
+      const range = settingsRange();
+      if (status !== "stopped" && (next !== speed || nextBpm !== baseBpm)) {
+        const { position } = await invoke<{ position: number }>("backing_position");
+        await resumeAt(position, Number(offset), next, nextBpm);
+      }
+      if (!mounted.current) return;
+      setSpeed(next);
+      setSpeedDraft(String(next));
+      setBpm(String(nextBpm));
+      await saveSettings(nextBpm, Number(offset), range, next);
+      if (mounted.current) {
+        setTempoDraft("");
+        message(nextBpm !== info.bpm ? `已将 ${nextBpm} BPM 标定为伴奏原速。` : `伴奏速度已设为 ${next.toFixed(2)}x。`);
+      }
+    });
+  }
+
+  function updateOffset(value: number, firstNote?: boolean) {
+    if (busy || exportDisabled) return;
+    void change(async () => {
+      const position = status === "stopped" ? null
+        : (await invoke<{ position: number }>("backing_position")).position;
+      if (firstNote !== undefined && position === null) return;
+      const next = Math.round((firstNote === undefined ? value : (position ?? 0) - (firstNote ? guideFirstNote ?? 0 : 0)) * 1000) / 1000;
+      if (!Number.isFinite(next) || next < -600 || next > 36_000) throw new Error("对齐偏移超出支持范围。");
+      const range = settingsRange();
+      if (position !== null && (following || autoClick)) await resumeAt(position, next, speed);
+      if (!mounted.current) return;
+      setOffset(String(next));
+      await saveSettings(Number(bpm), next, range);
+      if (mounted.current) message(`伴奏对齐偏移：${next.toFixed(2)} 秒。`);
+    });
+  }
+
+  function alignToPosition(firstNote: boolean) {
+    if (status === "stopped" || (firstNote && guideFirstNote === null)) return;
+    updateOffset(0, firstNote);
+  }
+
+  const nudgeOffset = useEffectEvent((delta: number) => updateOffset(Number(offset) + delta));
+  useEffect(() => {
+    const button = offsetButton.current;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.deltaY) return;
+      event.preventDefault();
+      nudgeOffset(-Math.sign(event.deltaY) * (event.shiftKey ? 0.1 : 0.02));
+    };
+    button?.addEventListener("wheel", onWheel, { passive: false });
+    return () => button?.removeEventListener("wheel", onWheel);
+  }, []);
+
+  function persistSettings() {
+    if (!bpm || !offset || (loop && (!start || !end))) {
+      message("请填写节拍、同步偏移和启用的循环点。", true);
+      return;
+    }
+    void change(() => saveSettings(Number(bpm), Number(offset), loop ? [Number(start), Number(end)] : null));
+  }
+
+  const toggleHotkey = useEffectEvent(() => {
+    if (!busy && !exportDisabled) togglePlayback();
+  });
+
+  const restartLoopHotkey = useEffectEvent(() => {
+    if (busy || exportDisabled) return;
+    if (status === "stopped") {
+      const seconds = storedLoop?.[0] ?? 0;
+      cuedPosition.current = seconds > 0 ? seconds : null;
+      setHasCued(seconds > 0);
+      if (seconds <= 0) rememberedCueByScore.delete(scoreId);
+      usePlaybackClock.setState({ seconds });
+      return;
+    }
+    const target = activeLoop?.[0] ?? 0;
+    void change(async () => {
+      await invoke("seek_backing", { seconds: target });
+      if (mounted.current) usePlaybackClock.setState({ seconds: target });
+    });
+  });
+
+  const loopHotkey = useEffectEvent((action: "A" | "B" | "clear") => {
+    if (busy || exportDisabled) return;
+    if (action === "clear") {
+      if (start !== "" || end !== "" || loop || shownLoop) clearLoop();
+      return;
+    }
+    if (!duration) return;
+    if (action === "B" && status === "stopped" && !start.trim()) return;
+    markLoopPoint(action);
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (document.querySelector("dialog[open], [role=dialog], [role=menu]")) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable]")) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        toggleHotkey();
+      } else if (event.key === "Home" || event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        restartLoopHotkey();
+      } else if (event.key === "[") {
+        event.preventDefault();
+        loopHotkey("A");
+      } else if (event.key === "]") {
+        event.preventDefault();
+        loopHotkey("B");
+      } else if (event.key === "\\") {
+        event.preventDefault();
+        loopHotkey("clear");
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!options && !volumeOpen) return;
+    function dismissOutside(event: PointerEvent) {
+      if (!(event.target instanceof Node)) return;
+      const panel = options === "speed" ? speedRef.current : optionsRef.current;
+      if (!panel?.contains(event.target)) setOptions(null);
+      if (!volumeRef.current?.contains(event.target)) setVolumeOpen(false);
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      const panel = options === "speed" ? speedRef.current : options ? optionsRef.current : volumeRef.current;
+      if (!panel?.contains(document.activeElement)) return;
+      event.stopPropagation();
+      setOptions(null);
+      setVolumeOpen(false);
+      panel.querySelector("button")?.focus();
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [options, volumeOpen]);
+
+  function stopPlayback() {
+    void change(async () => {
+      await invoke("stop_backing");
+      if (!mounted.current) return;
+      cuedPosition.current = null;
+      setHasCued(false);
+      rememberedCueByScore.delete(scoreId);
+      setStatus("stopped");
+      usePlaybackClock.setState({ seconds: storedLoop?.[0] ?? 0, guide: null, guideAction: null });
+    });
+  }
+
+  function clearLoop() {
+    void change(async () => {
+      if (status !== "stopped" && activeLoop) {
+        const { position } = await invoke<{ position: number }>("backing_position");
+        const remainPaused = status === "paused";
+        await startPlayback(null, true);
+        if (!mounted.current) return;
+        const seconds = seekableTime(position, usePlaybackClock.getState().duration, null);
+        await invoke("seek_backing", { seconds });
+        if (!remainPaused) await invoke("pause_backing", { paused: false });
+        if (mounted.current) {
+          usePlaybackClock.setState({ seconds });
+          setStatus(remainPaused ? "paused" : "playing");
+        }
+      }
+      if (!mounted.current) return;
+      setLoop(false);
+      setStart("");
+      setEnd("");
+      await saveSettings(Number(bpm), Number(offset), null);
+      message("已清除 A–B 循环。");
+    });
+  }
+
+  const prevChannelVol = useRef({ backing: 100, guide: 85, click: 80 });
+  const backingVolumeEntry = <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={busy || exportDisabled} aria-label={volume === 0 ? "取消伴奏静音" : "静音伴奏"}
+      onClick={() => {
+        if (volume > 0) {
+          prevChannelVol.current.backing = volume;
+          adjustVolume(0);
+        } else {
+          adjustVolume(prevChannelVol.current.backing || 100);
+        }
+      }}>
+      {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
+    <span className="shrink-0">伴奏</span>
+    <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.backing = next;
+          adjustVolume(next);
+        }
+      }} />
+    <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</output>
+  </div>;
+
+  const guideVolumeEntry = guideEnabled && <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={settingsDisabled || !following} aria-label={follow.guideVolume === 0 ? "取消合成吉他静音" : "静音合成吉他"}
+      onClick={() => {
+        if (follow.guideVolume > 0) {
+          prevChannelVol.current.guide = follow.guideVolume;
+          updateFollow({ guideVolume: 0 });
+        } else {
+          updateFollow({ guideVolume: prevChannelVol.current.guide || 85 });
+        }
+      }}>
+      {follow.guideVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
+    <span className="shrink-0">合成吉他</span>
+    <Slider id="backing-guide-volume" className="w-24 flex-1" aria-label="合成吉他音量" min={0} max={100} value={[follow.guideVolume]}
+      disabled={settingsDisabled || !following} title={settingsDisabled ? "停止播放后可调节" : "0% 时只跟光标"}
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.guide = next;
+          updateFollow({ guideVolume: next });
+        }
+      }} />
+    <output className="w-10 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{following ? follow.guideVolume + "%" : "未联动"}</output>
+  </div>;
+
+  const meterButton = <Button type="button" className="practice-dock-button" aria-pressed={follow.click} variant="outline"
+    disabled={busy || exportDisabled} onClick={() => setClick(!follow.click)}
+    title="只跟随伴奏播放，暂停和循环与伴奏同步">
+    {follow.click ? `节拍器 · ${status === "playing" ? effectiveBpm + " BPM" : "跟拍"}` : "节拍器"}
+  </Button>;
+  const meterVolumeEntry = <div className="flex items-center gap-2 text-xs">
+    <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+      disabled={busy || exportDisabled} aria-label={follow.clickVolume === 0 ? "取消节拍器静音" : "静音节拍器"}
+      onClick={() => {
+        if (follow.clickVolume > 0) {
+          prevChannelVol.current.click = follow.clickVolume;
+          setClick(follow.click, 0);
+        } else {
+          setClick(follow.click, prevChannelVol.current.click || 80);
+        }
+      }}>
+      {follow.clickVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+    </Button>
+    <span className="shrink-0">节拍器</span>
+    <Slider id="backing-meter-volume" className="w-24 flex-1" aria-label="节拍器音量" min={0} max={100} value={[follow.clickVolume]} disabled={busy || exportDisabled}
+      onValueChange={([next]) => {
+        if (typeof next === "number") {
+          if (next > 0) prevChannelVol.current.click = next;
+          setClick(follow.click, next);
+        }
+      }} />
+    <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{follow.clickVolume}%</output>
+  </div>;
+
+  const volumeEntry = <div ref={volumeRef} className="relative flex items-center">
+    <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
+      onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
+    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-56 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
+      {backingVolumeEntry}
+      {guideVolumeEntry}
+      {meterVolumeEntry}
+    </div>}
+  </div>;
+
+  return (
+    <section id="backing" className="practice-backing" aria-label="伴奏">
+      {meterButtonPortal ? createPortal(meterButton, meterButtonPortal) : meterButtonPortal === undefined ? meterButton : null}
+      {meterPortal && createPortal(<>
+        <label>原速 BPM <Input type="number" min={24} max={240} step={1} value={bpm}
+          disabled={settingsDisabled} onChange={(event) => setBpm(event.currentTarget.value)} /></label>
+        <label>跟拍拍号<NativeSelect value={follow.meter} disabled={busy || exportDisabled}
+          onChange={(event) => updateFollow({ meter: Number(event.currentTarget.value) })}>
+          <option value={2}>2/4</option><option value={3}>3/4</option>
+          <option value={4}>4/4</option><option value={6}>6/8</option>
+        </NativeSelect></label>
+      </>, meterPortal)}
+      {volumePortal ? createPortal(
+        <>
+        {backingVolumeEntry}
+        {guideVolumeEntry}
+        {meterVolumeEntry}
+        </>, volumePortal) : volumePortal === undefined ? volumeEntry : null}
+      <div className="practice-backing-main">
+        <Button id="backing-play" size="xs" type="button" disabled={busy || exportDisabled}
+          onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
+          {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{status === "stopped" ? (hasCued ? "继续" : "伴奏") : playLabel}
+        </Button>
+        <span className="practice-backing-name" title={trackLabel}>{trackLabel}</span>
+      <Progress canSeek={!busy && !exportDisabled}
+        loopRange={shownLoop} restrictLoop={status !== "stopped"}
+        seek={(seconds) => change(async () => {
+          if (status === "stopped") {
+            cuedPosition.current = seconds > 0 ? seconds : null;
+            setHasCued(seconds > 0);
+          } else await invoke("seek_backing", { seconds });
+          if (mounted.current) usePlaybackClock.setState({ seconds });
+        })} />
+      </div>
+      <div className="practice-backing-actions" aria-label="速度、循环与联动">
+      <div ref={speedRef} className="practice-backing-pair">
+        <Button size="xs" variant="outline" type="button" id="backing-speed" aria-label="伴奏速度"
+          aria-expanded={options === "speed"} disabled={busy || exportDisabled}
+          title="左键切换速度；右键打开预设和自定义倍率"
+          onClick={() => applySpeed([1, 0.9, 0.8, 0.7, 0.6, 0.5].find((value) => value < speed - 0.025) ?? 1)}
+          onContextMenu={(event) => { event.preventDefault(); setOptions("speed"); }}
+          onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("speed"); } }}>
+          {speed.toFixed(2)}x</Button>
+        <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏速度预设" aria-expanded={options === "speed"}
+          disabled={busy || exportDisabled} onClick={() => setOptions((open) => open === "speed" ? null : "speed")}>
+          <ChevronDown aria-hidden="true" />
+        </Button>
+        {options === "speed" && <div className="absolute bottom-full left-0 z-30 mb-2 flex w-60 max-w-[85vw] flex-col gap-2 rounded-md border bg-background p-3 text-foreground shadow-lg">
+          <strong>伴奏速度</strong>
+          <div className="flex flex-wrap gap-1">
+            {[1, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5].map((value) => <Button key={value} type="button" size="xs" variant="outline"
+              aria-pressed={Math.abs(speed - value) < 0.001} disabled={busy || exportDisabled} onClick={() => applySpeed(value)}>{value.toFixed(2)}x</Button>)}
+          </div>
+          <div className="flex gap-1">
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed <= 0.5}
+              onClick={() => applySpeed(Math.max(0.5, speed - 0.05))}>−0.05x</Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed >= 1.5}
+              onClick={() => applySpeed(Math.min(1.5, speed + 0.05))}>+0.05x</Button>
+          </div>
+          <form className="flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); applySpeed(Number(speedDraft)); }}>
+            <Input aria-label="自定义伴奏倍率" type="number" min="0.5" max="1.5" step="0.001" required
+              value={speedDraft} onChange={(event) => setSpeedDraft(event.currentTarget.value)} />
+            <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled}>应用</Button>
+          </form>
+            <div className="border-t pt-2">
+              <small className="text-muted-foreground">原速 {baseIsValid ? baseBpm : "未设"} BPM · 当前约 {effectiveBpm ?? "—"} BPM</small>
+              <form className="mt-1 flex items-center gap-1" onSubmit={(event) => {
+                event.preventDefault();
+                if (baseIsValid) applySpeed(Number(tempoDraft || effectiveBpm) / baseBpm);
+              }}>
+                <Input aria-label="目标练习 BPM" type="number" step="1"
+                  min={baseIsValid ? Math.ceil(baseBpm * 0.5) : undefined}
+                  max={baseIsValid ? Math.floor(baseBpm * 1.5) : undefined}
+                  placeholder={String(effectiveBpm ?? "")} value={tempoDraft}
+                  onChange={(event) => setTempoDraft(event.currentTarget.value)}
+                  disabled={!baseIsValid} />
+                <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled || !tempoDraft.trim() || !baseIsValid}>按 BPM 变速</Button>
+              </form>
+              <Button className="mt-1" type="button" size="xs" variant="outline"
+                disabled={busy || exportDisabled || effectiveBpm === null || effectiveBpm < 24 || effectiveBpm > 240 || speed === 1}
+                title="将当前练习 BPM 作为 1.00x 的联动基准，不修改曲谱的 BPM"
+                onClick={() => { if (effectiveBpm !== null) applySpeed(1, effectiveBpm); }}>
+                将当前 BPM 标定为原速
+              </Button>
+            </div>
+        </div>}
+      </div>
+      <div className="practice-backing-loop" data-loop-active={shownLoop ? "" : undefined}>
+        <span className="practice-backing-loop-state" role="status" title={shownLoop ? "A–B 循环已开启" : "A–B 循环未开启"}>
+          <Repeat2 aria-hidden="true" />A–B<span className="sr-only">{shownLoop ? "循环已开启" : "循环未开启"}</span>
+        </span>
+        <ButtonGroup aria-label="设置 A–B 循环">
+          <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration}
+            aria-label={start ? `设置 A 点，当前 ${formatTime(Number(start))}` : "设置循环起点 A"}
+            title="将当前位置设为循环起点（快捷键 [）" onClick={() => markLoopPoint("A")}>{start ? `A ${formatTime(Number(start))}` : "设 A"}</Button>
+          <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration || (status === "stopped" && !start.trim())}
+            aria-label={end ? `设置 B 点，当前 ${formatTime(Number(end))}` : "设置循环终点 B"}
+            title={status === "stopped" ? "设置 B 点，等按播放后再循环（快捷键 ]）" : "将当前位置设为 B 点并立即循环（快捷键 ]）"} onClick={() => markLoopPoint("B")}>{end ? `B ${formatTime(Number(end))}` : "设 B"}</Button>
+          <Button size="icon-xs" variant="outline" type="button" aria-label="清除 A–B 循环" title="清除 A–B 循环（快捷键 \）"
+            disabled={busy || exportDisabled || !(start !== "" || end !== "" || loop || shownLoop)}
+            onClick={clearLoop}><X aria-hidden="true" /></Button>
+        </ButtonGroup>
+      </div>
+      <div ref={optionsRef} className="practice-backing-pair">
+        <Button id="backing-follow" size="xs" variant={following ? "default" : "outline"} type="button"
+          aria-pressed={following} disabled={busy || exportDisabled}
+          title="左键切换联动；右键选择跟拍和六线谱"
+          onClick={() => updateFollow({ enabled: !following })}
+          onContextMenu={(event) => { event.preventDefault(); setOptions("sync"); }}>联动谱面{following ? " ✓" : ""}</Button>
+        <Button size="icon-xs" variant="outline" type="button" aria-label="联动谱面设置" aria-expanded={options === "sync"}
+          onClick={() => setOptions((open) => open === "sync" ? null : "sync")}><ChevronDown aria-hidden="true" /></Button>
+        <Button ref={offsetButton} size="xs" variant="outline" type="button" disabled={busy || exportDisabled}
+          title="播放时点击对齐首小节；用旁边的下拉微调，也可滚轮微调"
+          onClick={() => status === "stopped" ? setOptions("offset") : alignToPosition(false)}
+          onContextMenu={(event) => { event.preventDefault(); setOptions("offset"); }}
+          onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("offset"); } }}>
+          对齐 {Number(offset || 0).toFixed(2)}s</Button>
+        <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏对齐设置"
+          aria-expanded={options === "offset"} disabled={busy || exportDisabled}
+          onClick={() => setOptions((open) => open === "offset" ? null : "offset")}>
+          <ChevronDown aria-hidden="true" />
+        </Button>
+        {(options === "sync" || options === "offset") && <div className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
+          <strong>{options === "sync" ? "联动谱面与练琴设置" : "伴奏对齐"}</strong>
+          <label>同步偏移（秒）<Input type="number" min="-600" max="36000" step="0.001"
+            value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} /></label>
+          <label>节拍（BPM）<Input type="number" min="24" max="240" step="1"
+            value={bpm} disabled={settingsDisabled} onChange={(event) => setBpm(event.target.value)} /></label>
+          {options === "sync" && <>
+            <label><Input id="backing-loop" type="checkbox" checked={loop} disabled={settingsDisabled}
+              onChange={(event) => setLoop(event.target.checked)} />A/B 循环</label>
+            <label>A（秒）<Input id="backing-a" type="number" step="0.001" min="0" max={duration}
+              value={start} disabled={settingsDisabled || !loop} onChange={(event) => setStart(event.target.value)} /></label>
+            <label>B（秒）<Input id="backing-b" type="number" step="0.001" min="0" max={duration}
+              value={end} disabled={settingsDisabled || !loop} onChange={(event) => setEnd(event.target.value)} /></label>
+            <label><Input type="checkbox" checked={follow.click} disabled={busy || exportDisabled}
+              onChange={(event) => setClick(event.target.checked)} />伴奏跟拍</label>
+            {follow.click && <>
+              <label>跟拍拍号<NativeSelect value={follow.meter} disabled={busy || exportDisabled}
+                onChange={(event) => updateFollow({ meter: Number(event.target.value) })}>
+                <option value={2}>2/4</option><option value={3}>3/4</option>
+                <option value={4}>4/4</option><option value={6}>6/8</option>
+              </NativeSelect></label>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0">跟拍音量</span>
+                <Slider className="w-28" aria-label="跟拍音量" min={0} max={100} value={[follow.clickVolume]} disabled={busy || exportDisabled}
+                  onValueChange={([next]) => { if (typeof next === "number") setClick(follow.click, next); }} />
+                <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{follow.clickVolume}%</span>
+              </div>
+            </>}
+            {guideSections.length > 0 && <label>联动六线谱
+              <StudioSelect label="联动六线谱" value={guideEnabled ? follow.section : "off"} disabled={busy || exportDisabled}
+                options={[["off", "关闭"], ["all", "整份六线谱（按谱面顺序）"], ...guideSections.map(({ section, index }) => [index, tabTitle(section)] as const)]}
+                onChange={(value) => updateFollow({ section: value === "off" ? "" : value })} />
+            </label>}
+            {follow.section === "all" && guideEnabled && <small className="text-muted-foreground">只串联六线谱；未标时值的歌词不计入联动。</small>}
+            {following && guideEnabled && guideFirstNote !== null && Number.isFinite(previewOffset) && <small className="text-muted-foreground">
+              首个合成音在伴奏 {formatTime(Math.max(0, guideFirstNote + previewOffset))} 附近（保留谱头休止和对齐偏移）。
+            </small>}
+            {guideEnabled && <>
+              <label>合成吉他音色
+                <StudioSelect label="合成吉他音色" value={follow.tone} disabled={busy || exportDisabled}
+                  options={guitarTones.map(({value, label}) => [value, label])}
+                  onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
+              </label>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0">合成吉他音量</span>
+                <Slider className="w-28" aria-label="合成吉他音量" min={0} max={100} value={[follow.guideVolume]} disabled={settingsDisabled}
+                  onValueChange={([next]) => { if (typeof next === "number") updateFollow({ guideVolume: next }); }} />
+                <span className="text-[11px] text-muted-foreground">{follow.guideVolume}%（0% 只跟光标）</span>
+              </div>
+            </>}
+          </>}
+          {options === "offset" && <div className="flex flex-wrap gap-1">
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
+              onClick={() => updateOffset(Number(offset) - 0.02)}>−0.02s</Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
+              onClick={() => updateOffset(Number(offset) + 0.02)}>+0.02s</Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
+              onClick={() => alignToPosition(false)}>当前位置对齐首小节</Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped" || guideFirstNote === null}
+              onClick={() => alignToPosition(true)}>当前位置对齐首音</Button>
+          </div>}
+          <Button variant="outline" type="button" disabled={settingsDisabled} onClick={persistSettings}>保存练琴设置</Button>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button id="backing-restart" type="button" size="xs" variant="outline"
+              disabled={busy || exportDisabled || status === "stopped"} title="R / Home 回到循环起点"
+              onClick={() => restartLoopHotkey()}>回到起点</Button>
+            <Button type="button" size="xs" variant="outline" disabled={exportDisabled} onClick={exportPack}>导出练琴包</Button>
+          </div>
+        </div>}
+      </div>
+      <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={busy || (status === "stopped" && !hasCued)}
+        title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><X aria-hidden="true" /></Button>
+      <Button id="backing-detach" type="button" size="icon-xs" variant="outline" disabled={busy || exportDisabled}
+        title="解除本曲的伴奏绑定" aria-label="解除本曲的伴奏绑定" onClick={() => { rememberedCueByScore.delete(scoreId); onDetach(); }}><Link2Off aria-hidden="true" /></Button>
+      </div>
+    </section>
+  );
+}

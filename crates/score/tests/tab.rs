@@ -1,0 +1,582 @@
+use stringnote_score::{Score, TabEdit, TabPlaybackLink, TabPlaybackStep, TabStrike, decode_json};
+
+#[test]
+fn practice_guides_follow_paper_order_and_keep_section_local_bar_numbers() {
+    let score: Score = decode_json(br#"{
+      "Lines":[{"Text":"a"},{"Text":"b"}],
+      "TabSections":[
+        {"Kind":"Outro","Bars":[{}]},
+        {"Kind":"Interlude","InsertAfterLineIndex":1,"Bars":[{}]},
+        {"Kind":"Intro","Bars":[{}]},
+        {"Kind":"Interlude","InsertAfterLineIndex":0,"Bars":[{}]},
+        {"Kind":"Intro","Bars":[]}
+      ]
+    }"#).unwrap();
+    let sections = score.tab_practice_sections(None).unwrap();
+    assert_eq!(sections.iter().map(|(index, _)| *index).collect::<Vec<_>>(), vec![2, 3, 1, 0]);
+    assert!(sections.iter().all(|(_, steps)| steps[0].bar == 0));
+    assert_eq!(sections[1].1[0].dead_strings, 0b111111);
+    assert_eq!(score.tab_practice_sections(Some(1)).unwrap()[0].0, 1);
+}
+
+fn pitches(step: &TabPlaybackStep) -> Vec<u8> {
+    step.notes.iter().map(|note| note.pitch).collect()
+}
+
+#[test]
+fn chord_audition_strums_selected_frets_low_to_high_with_capo() {
+    let frets = [None, Some(3), Some(2), Some(0), Some(1), Some(0)];
+    let step = stringnote_score::chord_audition_step(frets, "Capo 2").unwrap();
+    assert_eq!(pitches(&step), [50, 54, 57, 62, 66]);
+    assert_eq!(
+        step.notes
+            .iter()
+            .map(|note| note.string)
+            .collect::<Vec<_>>(),
+        [4, 3, 2, 1, 0]
+    );
+    assert!(step.strum_interval_ms > 0);
+    assert!(stringnote_score::chord_audition_step([None; 6], "").is_err());
+}
+
+#[test]
+fn move_fret_preserves_pitch_in_drop_d_and_rejects_occupied_strings() {
+    let mut score: Score = decode_json(
+        br#"{"TabSections":[{"OpenStringMidi":[38,45,50,55,59,64],
+        "Bars":[{"Notes":[{"Column":0,"StringIndex":5,"Fret":"9"},
+          {"Column":2,"StringIndex":5,"Fret":"9"},{"Column":2,"StringIndex":4,"Fret":"3"}]}]}]}"#,
+    )
+    .unwrap();
+    let move_fret = |column| TabEdit::MoveFret {
+        section: 0,
+        bar: 0,
+        column,
+        string_index: 5,
+        target_string: 4,
+    };
+    score.edit_tab(move_fret(0)).unwrap();
+    assert_eq!(score.tab_sections[0].bars[0].notes[0].string_index, 4);
+    assert_eq!(score.tab_sections[0].bars[0].notes[0].fret, "2");
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [47]);
+    let before = serde_json::to_value(&score).unwrap();
+    assert!(score.edit_tab(move_fret(2)).is_err());
+    assert_eq!(serde_json::to_value(&score).unwrap(), before);
+}
+
+#[test]
+fn arrangement_source_transposes_chords_and_appended_intro_keeps_its_capo() {
+    let mut score: Score = decode_json(br#"{"Title":"Test","SelectedKey":"G","OriginalKey":"B","Capo":"4",
+        "Lines":[{"Text":"word","PartTitle":"Chorus","Chords":[{"Name":"G/B","Position":2},{"Name":"C","Position":0}]}]}"#)
+        .unwrap();
+    let source = serde_json::to_value(score.arrangement_source()).unwrap();
+    assert_eq!(source["concertKey"], "B");
+    assert_eq!(source["chords"], serde_json::json!(["E", "B/D#"]));
+    let intro = decode_json(
+        br#"{"TabSections":[{"Kind":"Intro","CapoFretOverride":0,
+        "Bars":[{"Notes":[{"StringIndex":0,"Fret":"0"}]}]}]}"#,
+    )
+    .unwrap();
+    score.append_score_content(intro, true).unwrap();
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [64]);
+    assert_eq!(
+        serde_json::to_value(&score.tab_sections[0]).unwrap()["Kind"],
+        "Intro"
+    );
+}
+
+#[test]
+fn tab_preview_preserves_bends_and_percussion_and_resolves_arrow_only_strums() {
+    let score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+      {"ChordMarks":[{"Column":0,"Text":"C"}],"ColumnMetas":[{"Column":0,"Strum":"Down"},{"Column":2,"Strum":5},
+        {"Column":6,"Strum":"Mute","IsRest":true}],"Notes":[{"Column":4,"StringIndex":1,"Fret":"x"}]},
+      {"ColumnMetas":[{"Column":0,"Strum":"Up"}],"Notes":[
+        {"Column":4,"StringIndex":0,"Fret":"7","Technique":"BendFullVibrato",
+         "BendCurve":[{"Position":0,"Semitones":0},{"Position":0.5,"Semitones":1.5},{"Position":1,"Semitones":0}]}]}
+    ]}]}"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(pitches(&steps[0]), [48, 52, 55, 60, 64]);
+    assert_eq!(steps[1].strike, TabStrike::Slap);
+    assert_eq!(steps[2].strike, TabStrike::DeadString);
+    assert_eq!(steps[2].dead_strings, 1 << 1);
+    assert!(steps[3].is_rest);
+    assert_eq!(steps[3].strike, TabStrike::None);
+    assert_eq!(pitches(&steps[4]), [64, 60, 55, 52]);
+    let effect = steps[5].notes[0].pitch_effect.as_ref().unwrap();
+    assert_eq!(effect.curve, [(0.0, 0.0), (0.5, 1.5), (1.0, 0.0)]);
+    assert!(effect.vibrato.is_some());
+}
+
+#[test]
+fn tab_preview_preserves_legacy_strum_order_and_articulation() {
+    let score: Score = decode_json(br#"{
+      "TabSections":[{"Bars":[{
+        "ColumnMetas":[{"Column":0,"Strum":1,"Accent":true,"PalmMute":true},
+          {"Column":2,"Strum":"Up"},{"Column":4,"Strum":"Arpeggio"},{"Column":6,"Strum":1,"IsRest":true}],
+        "Notes":[{"Column":0,"StringIndex":0,"Fret":"0","LinkToNext":"Tie"},{"Column":0,"StringIndex":5,"Fret":"0","LinkToNext":3},
+          {"Column":2,"StringIndex":0,"Fret":"0"},{"Column":2,"StringIndex":5,"Fret":"2"},
+          {"Column":4,"StringIndex":0,"Fret":"0"},{"Column":4,"StringIndex":5,"Fret":"0"},
+          {"Column":6,"StringIndex":0,"Fret":"0"}]
+      }]}]
+    }"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(steps.len(), 4);
+    assert!(steps.iter().all(|step| step.quarter_beats == 1.0));
+    assert_eq!(pitches(&steps[0]), [40, 64]);
+    assert_eq!(steps[0].notes[0].string, 5);
+    assert_eq!(steps[0].notes[0].link_to_next, TabPlaybackLink::Slide);
+    assert_eq!(steps[0].notes[1].link_to_next, TabPlaybackLink::Tie);
+    assert_eq!(steps[0].strum_interval_ms, 11);
+    assert!(steps[0].accent && steps[0].palm_mute);
+    assert_eq!(pitches(&steps[1]), [64, 42]);
+    assert_eq!(steps[1].strum_interval_ms, 9);
+    assert!(!steps[1].accent && !steps[1].palm_mute);
+    assert_eq!(pitches(&steps[2]), [40, 64]);
+    assert_eq!(steps[2].strum_interval_ms, 26);
+    assert!(steps[3].notes.is_empty() && steps[3].is_rest);
+}
+
+#[test]
+fn tab_preview_follows_volta_pickup_tuning_and_rest() {
+    let score: Score = decode_json(br#"{
+      "Capo":"2","TabSections":[{"OpenStringMidi":[38,45,50,55,59,64],"TimeSignature":"3/4","Bars":[
+        {"RepeatStart":true,"PickupTicks":480,"Notes":[{"Column":0,"StringIndex":5,"Fret":"3"}]},
+        {"RepeatEnd":true,"AlternateEnding":1,"Notes":[{"Column":0,"Fret":"7"}]},
+        {"AlternateEnding":2,"TimeSignature":"6/8","ColumnMetas":[{"Column":0,"IsRest":true}],"Notes":[{"Column":0,"Fret":"5"}]}
+      ]}]
+    }"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(
+        steps.iter().map(|step| step.bar).collect::<Vec<_>>(),
+        [0, 1, 0, 2]
+    );
+    assert_eq!(pitches(&steps[0]), [43]);
+    assert_eq!(steps[0].quarter_beats, 0.5);
+    assert_eq!(steps[1].quarter_beats, 3.0);
+    assert!(steps[3].notes.is_empty());
+    assert_eq!(score.tab_sections[0].playback_meter(steps[0].bar), (3, 4));
+    assert_eq!(score.tab_sections[0].playback_meter(steps[3].bar), (6, 8));
+    let loop_steps = score.tab_loop_preview(0, [0, 1]).unwrap();
+    assert_eq!(loop_steps, &steps[..3]);
+    assert_eq!(score.tab_loop_preview(0, [2, 2]).unwrap(), &steps[3..]);
+    assert!(score.tab_loop_preview(0, [2, 1]).is_err());
+    assert!(score.tab_loop_preview(0, [0, 3]).is_err());
+}
+
+#[test]
+fn cross_bar_link_survives_normal_progression_but_not_backward_jump() {
+    let score: Score = decode_json(br#"{"TabSections":[{"GpPlaybackOrder":[0,1,0,1,2],"GpRouteBarCount":3,"Bars":[
+        {"GpRouteOrdinal":0,"Notes":[{"Fret":"3"}]},
+        {"GpRouteOrdinal":1,"Notes":[{"Fret":"3","LinkToNext":"Tie"}]},
+        {"GpRouteOrdinal":2,"Notes":[{"Fret":"3"}]}
+    ]}]}"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    let links: Vec<_> = steps.iter().filter(|step| step.bar == 1)
+        .flat_map(|step| step.notes.iter().map(|note| note.link_to_next)).collect();
+    assert_eq!(links, [TabPlaybackLink::None, TabPlaybackLink::Tie]);
+}
+
+#[test]
+fn imported_guitar_pro_route_follows_jump_and_falls_back_after_bar_insertion() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"GpPlaybackOrder":[0,1,2,0,1],"GpRouteBarCount":3,"Bars":[
+        {"GpRouteOrdinal":0,"Notes":[{"Fret":"1"}]},
+        {"GpRouteOrdinal":1,"Notes":[{"Fret":"2"}]},
+        {"GpRouteOrdinal":2,"Notes":[{"Fret":"3"}]}
+    ]}]}"#).unwrap();
+    let order = |score: &Score| score.tab_preview(0).unwrap().iter().map(|step| step.bar).collect::<Vec<_>>();
+    assert_eq!(order(&score), [0, 1, 2, 0, 1]);
+    let appended = score.tab_sections[0].bars[2].clone();
+    score.tab_sections[0].bars.push(appended);
+    assert_eq!(order(&score), [0, 1, 2, 3]);
+}
+
+#[test]
+fn guitar_pro_shared_first_and_second_then_third_ending_are_played_in_order() {
+    let score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+        {"RepeatStart":true,"Notes":[{"Fret":"1"}]},
+        {"RepeatEnd":true,"RepeatCount":3,"AlternateEndingMask":3,"Notes":[{"Fret":"2"}]},
+        {"AlternateEndingMask":4,"Notes":[{"Fret":"3"}]},
+        {"Notes":[{"Fret":"4"}]}
+    ]}]}"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(
+        steps.iter().map(|step| step.bar).collect::<Vec<_>>(),
+        [0, 1, 0, 1, 0, 2, 3]
+    );
+}
+
+#[test]
+fn unmatched_first_ending_does_not_change_the_next_repeat_pass() {
+    let score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+        {"RepeatStart":true,"Notes":[{"Fret":"1"}]},
+        {"RepeatEnd":true,"AlternateEnding":1,"Notes":[{"Fret":"2"}]},
+        {"Notes":[{"Fret":"3"}]},
+        {"RepeatStart":true,"Notes":[{"Fret":"4"}]},
+        {"RepeatEnd":true,"AlternateEnding":1,"Notes":[{"Fret":"5"}]},
+        {"AlternateEnding":2,"Notes":[{"Fret":"6"}]},
+        {"AlternateEnding":2,"Notes":[{"Fret":"7"}]},
+        {"Notes":[{"Fret":"8"}]}
+    ]}]}"#).unwrap();
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(
+        steps.iter().map(|step| step.bar).collect::<Vec<_>>(),
+        [0, 1, 0, 2, 3, 4, 3, 5, 6, 7]
+    );
+    let loop_steps = score.tab_loop_preview(0, [3, 6]).unwrap();
+    assert_eq!(loop_steps, &steps[4..9]);
+}
+
+#[test]
+fn edits_meter_and_repeat_without_changing_existing_notes_or_pickup() {
+    let mut score: Score =
+        decode_json(br#"{"TabSections":[{"Bars":[{"PickupTicks":120,"Notes":[{"Fret":"3"}]}]}]}"#)
+            .unwrap();
+    let edit = |meter: &str| {
+        serde_json::from_value(serde_json::json!({
+        "kind":"configureBar", "section":0, "bar":0,
+        "settings":{"marker":" B ","timeSignature":meter,"repeatStart":true,"repeatEnd":true,"repeatCount":3,"alternateEnding":2}
+    })).unwrap()
+    };
+    assert!(score.edit_tab(edit("6/3")).is_err());
+    score.edit_tab(edit(" 6 / 8 ")).unwrap();
+    let bar = serde_json::to_value(&score.tab_sections[0].bars[0]).unwrap();
+    assert_eq!(bar["TimeSignature"], "6/8");
+    assert_eq!(bar["PickupTicks"], 120);
+    assert_eq!(bar["RepeatStart"], true);
+    assert_eq!(bar["RepeatEnd"], true);
+    assert_eq!(bar["RepeatCount"], 3);
+    assert_eq!(bar["AlternateEnding"], 2);
+    assert_eq!(bar["Marker"], "B");
+    assert_eq!(bar["Notes"][0]["Fret"], "3");
+    score.edit_tab(edit("")).unwrap();
+    assert!(
+        serde_json::to_value(&score.tab_sections[0].bars[0]).unwrap()["TimeSignature"].is_null()
+    );
+}
+
+#[test]
+fn inserts_and_duplicates_tab_measures_without_losing_legacy_metadata() {
+    let mut score: Score = decode_json(
+        br#"{"TabSections":[{"ColumnsPerBar":12,"Bars":[
+        {"Marker":"A","RepeatEnd":true,"Notes":[{"Fret":"5","Technique":"Vibrato"}],
+        "ColumnMetas":[{"Duration":"Eighth","Dotted":true}]},{"Marker":"B"}]}]}"#,
+    )
+    .unwrap();
+    score
+        .edit_tab(TabEdit::DuplicateBar { section: 0, bar: 0 })
+        .unwrap();
+    score
+        .edit_tab(TabEdit::InsertBar {
+            section: 0,
+            after_bar: 1,
+        })
+        .unwrap();
+    let bars = &score.tab_sections[0].bars;
+    assert_eq!(bars[0], bars[1]);
+    assert_eq!(bars[2].column_count, 12);
+    assert!(bars[2].notes.is_empty());
+    assert_eq!(serde_json::to_value(&bars[3]).unwrap()["Marker"], "B");
+    for _ in 0..3 {
+        score
+            .edit_tab(TabEdit::RemoveBar { section: 0, bar: 0 })
+            .unwrap();
+    }
+    assert!(
+        score
+            .edit_tab(TabEdit::RemoveBar { section: 0, bar: 0 })
+            .is_err()
+    );
+}
+
+#[test]
+fn sets_tab_articulation_without_modifying_other_note_fields() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"Bars":[{"Notes":[
+        {"Column":1,"StringIndex":2,"Fret":"7","GraceFret":"6","Technique":"NaturalHarmonic"}]}]}]}"#).unwrap();
+    let edit =
+        r#"{"kind":"setArticulation","section":0,"bar":0,"column":1,"stringIndex":2,"link":3}"#;
+    score.edit_tab(serde_json::from_str(edit).unwrap()).unwrap();
+    let note = serde_json::to_value(&score.tab_sections[0].bars[0].notes[0]).unwrap();
+    assert_eq!(note["LinkToNext"], 3);
+    assert_eq!(note["Technique"], "NaturalHarmonic");
+    assert_eq!(note["GraceFret"], "6");
+    assert_eq!(note["Fret"], "7");
+    let invalid = edit.replace("\"link\":3", "\"link\":5");
+    assert!(
+        score
+            .edit_tab(serde_json::from_str(&invalid).unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn edits_section_tuning_and_uses_it_for_playback() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"Bars":[{"Notes":[{"StringIndex":5,"Fret":"0"}]}]}]}"#).unwrap();
+    assert_eq!(score.tab_preview(0).unwrap()[0].notes[0].pitch, 40);
+    let edit = |pitch| serde_json::from_value::<TabEdit>(serde_json::json!({
+        "kind":"configureSection","section":0,"title":"Solo","placement":{"kind":"outro"},
+        "openStringMidi":[pitch,45,50,55,59,64]
+    })).unwrap();
+    assert!(score.edit_tab(edit(128)).is_err());
+    assert_eq!(score.tab_preview(0).unwrap()[0].notes[0].pitch, 40);
+    score.edit_tab(edit(38)).unwrap();
+    assert_eq!(score.tab_preview(0).unwrap()[0].notes[0].pitch, 38);
+    assert_eq!(serde_json::to_value(score).unwrap()["TabSections"][0]["OpenStringMidi"],
+        serde_json::json!([38,45,50,55,59,64]));
+}
+
+#[test]
+fn sets_section_meter_and_stem_visibility_without_overriding_bar_meter() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"TimeSignature":"4/4","ShowRhythmStems":true,"Bars":[
+        {"ColumnCount":8,"Notes":[{"Column":0,"Fret":"3"}]},
+        {"ColumnCount":8,"TimeSignature":"2/4","Notes":[{"Column":0,"Fret":"5"}]}]}]}"#).unwrap();
+    let edit = |meter| serde_json::from_value::<TabEdit>(serde_json::json!({
+        "kind":"configureSection","section":0,"title":"Solo","placement":{"kind":"outro"},
+        "timeSignature":meter,"showRhythmStems":false
+    })).unwrap();
+    let original = serde_json::to_value(&score).unwrap();
+    assert!(score.edit_tab(edit("5/3")).is_err());
+    assert_eq!(serde_json::to_value(&score).unwrap(), original);
+    score.edit_tab(edit(" 6 / 8 ")).unwrap();
+    let result = serde_json::to_value(&score).unwrap();
+    let section = &result["TabSections"][0];
+    assert_eq!(section["TimeSignature"], "6/8");
+    assert_eq!(section["ShowRhythmStems"], false);
+    assert_eq!(section["Bars"], original["TabSections"][0]["Bars"]);
+    let steps = score.tab_preview(0).unwrap();
+    assert_eq!(steps.iter().filter(|step| step.bar == 0).map(|step| step.quarter_beats).sum::<f64>(), 3.0);
+    assert_eq!(steps.iter().filter(|step| step.bar == 1).map(|step| step.quarter_beats).sum::<f64>(), 2.0);
+}
+
+#[test]
+fn resizes_a_measure_or_section_and_trims_all_out_of_range_data() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[
+      {"ColumnCount":8,"Marker":"A","Notes":[{"Column":1,"Fret":"3"},{"Column":7,"Fret":"5"}],
+       "ColumnMetas":[{"Column":7,"IsRest":true}],"ChordMarks":[{"Column":1,"Text":"C"},{"Column":7,"Text":"G"}]},
+      {"ColumnCount":6,"Notes":[{"Column":5,"Fret":"7"}]}]}]}"#).unwrap();
+    score.edit_tab(TabEdit::ResizeGrid { section: 0, bar: Some(0), columns: 4 }).unwrap();
+    let track = &score.tab_sections[0];
+    assert_eq!(track.columns_per_bar, 8);
+    assert_eq!(track.bars[0].column_count, 4);
+    assert_eq!(track.bars[1].column_count, 6);
+    assert_eq!(track.bars[0].notes.len(), 1);
+    assert!(track.bars[0].column_metas.is_empty());
+    let bar = serde_json::to_value(&track.bars[0]).unwrap();
+    assert_eq!(bar["Marker"], "A");
+    assert_eq!(bar["ChordMarks"].as_array().unwrap().len(), 1);
+    assert!(score.edit_tab(TabEdit::ResizeGrid { section: 0, bar: None, columns: 3 }).is_err());
+    score.edit_tab(TabEdit::ResizeGrid { section: 0, bar: None, columns: 4 }).unwrap();
+    assert_eq!(score.tab_sections[0].columns_per_bar, 4);
+    assert!(score.tab_sections[0].bars[1].notes.is_empty());
+    score.edit_tab(TabEdit::AddBar { section: 0 }).unwrap();
+    assert_eq!(score.tab_sections[0].bars[2].column_count, 4);
+}
+
+#[test]
+fn setting_tab_rhythm_preserves_other_column_metadata() {
+    let mut score: Score = decode_json(
+        br#"{
+      "TabSections":[{"Bars":[{"Notes":[{"Column":1,"Fret":"3"},{"Column":2,"Fret":"5"}],
+        "ColumnMetas":[{"Column":1,"Duration":"Quarter","Strum":"Down"}]}]}]
+    }"#,
+    )
+    .unwrap();
+    score
+        .edit_tab(TabEdit::SetRhythm {
+            section: 0,
+            bar: 0,
+            column: 1,
+            duration: 8,
+            dotted: true,
+            rest: true,
+            expression: None,
+        })
+        .unwrap();
+    let bar = &score.tab_sections[0].bars[0];
+    assert_eq!(bar.notes.len(), 1);
+    assert_eq!(bar.notes[0].column, 2);
+    let meta = serde_json::to_value(&bar.column_metas[0]).unwrap();
+    assert_eq!(meta["Duration"], 8);
+    assert_eq!(meta["Dotted"], true);
+    assert_eq!(meta["IsRest"], true);
+    assert_eq!(meta["Strum"], "Down");
+}
+
+#[test]
+fn editing_one_fret_preserves_legacy_tab_data_and_clears_rest() {
+    let input = br#"{
+        "TabSections": [{
+            "Kind": 1,
+            "TimeSignature":"7/8",
+            "OpenStringMidi":[38,45,50,55,59,64],
+            "Bars":[{
+                "ColumnCount":4,
+                "PickupTicks":480,
+                "RepeatEnd":true,
+                "AlternateEnding":2,
+                "Notes":[{
+                    "Column":1,"StringIndex":0,"Fret":"5",
+                    "LinkToNext":"Tie","Technique":"BendFull",
+                    "BendCurve":[{"Position":0,"Semitones":0},{"Position":1,"Semitones":2}]
+                }],
+                "ColumnMetas":[{"Column":1,"Duration":64,"IsRest":true,"TupletGroup":3}],
+                "ChordMarks":[{"Column":1,"Text":"Em"}]
+            }]
+        }]
+    }"#;
+    let mut score: Score = decode_json(input).unwrap();
+    let edit = |fret: &str, string_index| TabEdit::SetFret {
+        section: 0,
+        bar: 0,
+        column: 1,
+        string_index,
+        fret: fret.into(),
+    };
+    assert!(score.edit_tab(edit("7", 6)).is_err());
+    assert!(score.edit_tab(edit("37", 0)).is_err());
+    score.edit_tab(edit("7", 0)).unwrap();
+    score.edit_tab(edit("X", 5)).unwrap();
+    let output = serde_json::to_value(&score).unwrap();
+    let section = &output["TabSections"][0];
+    let bar = &section["Bars"][0];
+    assert_eq!(section["Kind"], 1);
+    assert_eq!(section["TimeSignature"], "7/8");
+    assert_eq!(section["OpenStringMidi"][0], 38);
+    assert_eq!(bar["PickupTicks"], 480);
+    assert_eq!(bar["RepeatEnd"], true);
+    assert_eq!(bar["AlternateEnding"], 2);
+    assert_eq!(bar["ChordMarks"][0]["Text"], "Em");
+    assert_eq!(bar["Notes"][0]["Fret"], "7");
+    assert_eq!(bar["Notes"][0]["LinkToNext"], "Tie");
+    assert_eq!(bar["Notes"][0]["BendCurve"][1]["Semitones"], 2);
+    assert_eq!(bar["Notes"][1]["Fret"], "x");
+    assert_eq!(bar["ColumnMetas"][0]["Duration"], 64);
+    assert_eq!(bar["ColumnMetas"][0]["TupletGroup"], 3);
+    assert_eq!(bar["ColumnMetas"][0]["IsRest"], false);
+    score.edit_tab(edit("", 0)).unwrap();
+    assert_eq!(score.tab_sections[0].bars[0].notes.len(), 1);
+}
+
+#[test]
+fn creates_and_extends_a_tail_section_for_a_legacy_score_without_tab() {
+    let mut score: Score =
+        decode_json(br#"{"Lines":[{"Text":"A"}],"TabSections":null,"ShowTabSections":false}"#)
+            .unwrap();
+    score.edit_tab(TabEdit::AddSection { placement: None }).unwrap();
+    score.edit_tab(TabEdit::AddBar { section: 0 }).unwrap();
+    score
+        .edit_tab(TabEdit::SetFret {
+            section: 0,
+            bar: 1,
+            column: 7,
+            string_index: 5,
+            fret: "0".into(),
+        })
+        .unwrap();
+    let output = serde_json::to_value(&score).unwrap();
+    let section = &output["TabSections"][0];
+    assert_eq!(output["ShowTabSections"], true);
+    assert_eq!(section["Kind"], "Outro");
+    assert_eq!(section["InsertAfterLineIndex"], 0);
+    assert_eq!(section["Bars"][1]["Notes"][0]["Fret"], "0");
+}
+#[test]
+fn configures_tab_placement_and_preserves_measures() {
+    let mut score: stringnote_score::Score = stringnote_score::decode_json(
+        br#"{"Lines":[{"Text":"verse"}],"TabSections":[{"Kind":2,"Bars":[{"Notes":[{"Fret":"7"}]}]}]}"#
+    ).unwrap();
+    let edit = |json: &str| serde_json::from_str::<stringnote_score::TabEdit>(json).unwrap();
+    let invalid = edit(
+        r#"{"kind":"configureSection","section":0,"title":"Solo","placement":{"kind":"interlude","afterLine":1}}"#,
+    );
+    assert!(score.edit_tab(invalid).is_err());
+    let original_bars = serde_json::to_value(&score.tab_sections[0].bars).unwrap();
+    for (placement, kind, anchor) in [
+        (r#"{"kind":"intro"}"#, "Intro", -1),
+        (r#"{"kind":"interlude","afterLine":0}"#, "Interlude", 0),
+        (r#"{"kind":"outro"}"#, "Outro", 0),
+    ] {
+        let payload = format!(
+            r#"{{"kind":"configureSection","section":0,"title":" Solo ","placement":{placement}}}"#
+        );
+        score.edit_tab(edit(&payload)).unwrap();
+        let saved = serde_json::to_value(&score.tab_sections[0]).unwrap();
+        assert_eq!(saved["Kind"], kind);
+        assert_eq!(saved["Title"], "Solo");
+        assert_eq!(saved["InsertAfterLineIndex"], anchor);
+        assert_eq!(saved["Bars"], original_bars);
+    }
+    score
+        .edit_tab(edit(r#"{"kind":"removeSection","section":0}"#))
+        .unwrap();
+    assert!(score.tab_sections.is_empty());
+}
+#[test]
+fn inserts_generated_tab_without_replacing_score_content() {
+    let mut score: Score = decode_json(br#"{"ShowTabSections":false,"Lines":[{"Text":"A"}]}"#).unwrap();
+    let edit = serde_json::from_value(serde_json::json!({
+        "kind":"insertSection",
+        "placement":{"kind":"interlude","afterLine":0},
+        "source":{"Title":"Groove","TimeSignature":"6/8","Bars":[{"Notes":[{"Fret":"7"}]}]}
+    })).unwrap();
+    score.edit_tab(edit).unwrap();
+    let value = serde_json::to_value(&score).unwrap();
+    assert_eq!(value["Lines"][0]["Text"], "A");
+    assert_eq!(value["ShowTabSections"], true);
+    let tab = &value["TabSections"][0];
+    assert_eq!(tab["InsertAfterLineIndex"], 0);
+    assert_eq!(tab["TimeSignature"], "6/8");
+    assert_eq!(tab["Bars"][0]["Notes"][0]["Fret"], "7");
+}
+
+#[test]
+fn appended_tab_only_interlude_uses_a_valid_lyric_anchor() {
+    let incoming = || decode_json(br#"{"TabSections":[{"Kind":"Interlude","InsertAfterLineIndex":0,
+        "Bars":[{"Notes":[{"Fret":"9"}]}]}]}"#).unwrap();
+    let mut score: Score = decode_json(br#"{"Lines":[{"Text":"A"},{"Text":"B"}]}"#).unwrap();
+    score.append_score_content(incoming(), true).unwrap();
+    let tab = serde_json::to_value(&score.tab_sections[0]).unwrap();
+    assert_eq!(tab["InsertAfterLineIndex"], 1);
+    assert_eq!(tab["Kind"], "Interlude");
+    assert_eq!(score.lines.len(), 2);
+
+    let mut instrumental = Score::default();
+    instrumental.append_score_content(incoming(), true).unwrap();
+    let tab = serde_json::to_value(&instrumental.tab_sections[0]).unwrap();
+    assert_eq!(tab["InsertAfterLineIndex"], -1);
+    assert_eq!(tab["Kind"], "Intro");
+}
+
+#[test]
+fn inserts_tab_section_with_requested_placement() {
+    let mut score: Score = decode_json(br#"{"ShowTabSections":false,"Lines":[{"Text":"A"},{"Text":"B"}]}"#).unwrap();
+    for (placement, kind, anchor) in [
+        (serde_json::json!({"kind":"intro"}), "Intro", -1),
+        (serde_json::json!({"kind":"interlude","afterLine":1}), "Interlude", 1),
+    ] {
+        let edit = serde_json::from_value(serde_json::json!({"kind":"addSection","placement":placement})).unwrap();
+        score.edit_tab(edit).unwrap();
+        let section = serde_json::to_value(score.tab_sections.last().unwrap()).unwrap();
+        assert_eq!(section["Kind"], kind);
+        assert_eq!(section["InsertAfterLineIndex"], anchor);
+        assert_eq!(section["Bars"].as_array().unwrap().len(), 1);
+    }
+    let invalid = serde_json::from_value(serde_json::json!({
+        "kind":"addSection","placement":{"kind":"interlude","afterLine":2}
+    })).unwrap();
+    assert!(score.edit_tab(invalid).is_err());
+    assert_eq!(score.tab_sections.len(), 2);
+    assert_eq!(serde_json::to_value(&score).unwrap()["ShowTabSections"], true);
+}
+
+#[test]
+fn duplicates_tab_section_with_new_identity_and_same_placement() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"Id":"source","Title":"Solo","Kind":1,
+        "InsertAfterLineIndex":2,"TimeSignature":"6/8","Bars":[{"Notes":[{"Fret":"8"}]}]}]}"#).unwrap();
+    score.edit_tab(TabEdit::DuplicateSection { section: 0 }).unwrap();
+    let mut original = serde_json::to_value(&score.tab_sections[0]).unwrap();
+    let copied = serde_json::to_value(&score.tab_sections[1]).unwrap();
+    assert_ne!(original["Id"], copied["Id"]);
+    assert_eq!(copied["Title"], "Solo (副本)");
+    original["Id"] = copied["Id"].clone();
+    original["Title"] = copied["Title"].clone();
+    assert_eq!(original, copied);
+}

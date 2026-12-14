@@ -1,0 +1,302 @@
+import { useState } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import { ContextMenu } from "radix-ui";
+import { FileText, Guitar, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PaperEditor } from "@/components/paper-editor";
+import { ScoreHeader } from "@/components/score-header";
+import { PaperTabPlayhead, ScorePlayhead } from "@/components/score-playhead";
+import type { DialogFeedback } from "@/components/studio-dialog";
+import type { Voicings } from "@/chord-diagram";
+import { hitTestScore, scorePaperWidth, type Score, type ScoreLayout } from "@/score";
+import type { GuitarTone, Message, OpenScore, ScoreState, TabPlacement } from "@/session";
+import { tabTitle } from "@/tab";
+import type { StudioMode } from "@/api/studio-types";
+
+export interface ScorePaperStageProps {
+  mode: StudioMode;
+  current: OpenScore;
+  busy: boolean;
+  status: DialogFeedback;
+  openedVersion: number;
+  paged: boolean;
+  pageIndex: number;
+  setPage: Dispatch<SetStateAction<number>>;
+  activeZoom: number;
+  layout?: ScoreLayout;
+  paperViewport: RefObject<HTMLDivElement | null>;
+  canvas: RefObject<HTMLCanvasElement | null>;
+  focusLine?: { index: number; seq: number };
+  setFocusLine: Dispatch<SetStateAction<{ index: number; seq: number } | undefined>>;
+  setLineArrangement: Dispatch<SetStateAction<{ panel: "insert" | "stack" | "order"; line: number; seq: number } | undefined>>;
+  setRevealLine: Dispatch<SetStateAction<number | undefined>>;
+  setRevealTab: Dispatch<SetStateAction<number | undefined>>;
+  tabTarget: number | null;
+  setTabTarget: Dispatch<SetStateAction<number | null>>;
+  previewedTab: { id: string; section: number } | null;
+  clearPaperTabPreview: () => void;
+  chordToolbar: HTMLDivElement | null;
+  pickedChord: string;
+  setPickedChord: Dispatch<SetStateAction<string>>;
+  palette: string[];
+  stamp: boolean;
+  composeVoicings: Voicings;
+  composeTone: GuitarTone;
+  lyricTool: boolean;
+  setLyricTool: Dispatch<SetStateAction<boolean>>;
+  practiceScroll: boolean;
+  onOpenHarmony: () => void;
+  onOpenTranspose: () => void;
+  onOptimizeVoicings: (score: Score) => void;
+  onInsertTabSection: (placement: TabPlacement) => Promise<void>;
+  onOpenLyricEditor?: () => void;
+  onOpenAiImport?: () => void;
+  onTogglePaperTabPreview: (section: number) => Promise<void>;
+  onRemovePaperTab: (section: number, title: string) => Promise<void>;
+  mutate: (
+    command: string,
+    args: Record<string, unknown>,
+    feedback: string | ((edited: ScoreState) => string),
+  ) => Promise<Score | undefined>;
+  message: Message;
+}
+
+export function ScorePaperStage({
+  mode,
+  current,
+  busy,
+  status,
+  openedVersion,
+  paged,
+  pageIndex,
+  setPage,
+  activeZoom,
+  layout,
+  paperViewport,
+  canvas,
+  focusLine,
+  setFocusLine,
+  setLineArrangement,
+  setRevealLine,
+  setRevealTab,
+  tabTarget,
+  setTabTarget,
+  previewedTab,
+  clearPaperTabPreview,
+  chordToolbar,
+  pickedChord,
+  setPickedChord,
+  palette,
+  stamp,
+  composeVoicings,
+  composeTone,
+  lyricTool,
+  setLyricTool,
+  practiceScroll,
+  onOpenHarmony,
+  onOpenTranspose,
+  onOptimizeVoicings,
+  onInsertTabSection,
+  onOpenLyricEditor,
+  onOpenAiImport,
+  onTogglePaperTabPreview,
+  onRemovePaperTab,
+  mutate,
+  message,
+}: ScorePaperStageProps) {
+  const [tabMenu, setTabMenu] = useState<number | null>(null);
+  const [tabHover, setTabHover] = useState<{ top: number; height: number }>();
+  const isBlankScore = mode === "compose"
+    && current.score.Lines.every((line) => !line.Text.trim() && !line.Chords.length && !line.PartTitle?.trim())
+    && current.score.TabSections.length === 0;
+
+  return (
+    <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-white text-[#18181B]" style={{ boxShadow: "var(--shadow-paper)" }}>
+      {mode === "compose" && (
+        <ScoreHeader key={openedVersion} score={current.score} busy={busy} paged={paged}
+          openHarmony={onOpenHarmony}
+          saveText={(field, value) => mutate("edit_score_details", { details: {
+            title: field === "title" ? value : current.score.Title,
+            artist: field === "artist" ? value : current.score.Artist ?? "",
+            category: current.score.Category ?? "",
+          } }, field === "title" ? "已保存曲名。" : "已保存原唱。")}
+          openTranspose={onOpenTranspose}
+          transposeSemitone={(amount) => void mutate("transpose_score", { edit: { kind: "semitones", amount } },
+            ({ score: updated }) => `已移调至 ${updated.SelectedKey}。`)}
+          save={(edit) => mutate("edit_score_header", { edit }, {
+            originalKey: "已保存原调。", selectedKey: "已保存选调。", capo: "已保存变调夹。", bpm: "已保存 BPM。",
+          }[edit.kind])} />
+      )}
+
+      <div ref={paperViewport} data-score-paper-viewport className="w-full overflow-x-auto">
+        {isBlankScore && (
+          <div className="mx-auto my-8 max-w-2xl px-6">
+            <div className="rounded-2xl border border-dashed border-[#C5E0CF] bg-[#F7FBF8] p-6 text-center">
+              <div className="text-sm font-bold text-[#18181B]">开始创作你的第一份吉他谱</div>
+              <p className="mt-1 text-xs text-[#71717A]">选择一种起手方式，随时可以自由混排歌词和弦与六线谱段落</p>
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onOpenLyricEditor?.()}
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                >
+                  <FileText className="size-5 text-[#236B46]" />
+                  <strong className="text-xs text-[#18181B]">粘贴 / 输入歌词</strong>
+                  <span className="text-[11px] text-[#71717A]">弹唱词谱与左手和弦标注</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onInsertTabSection({ kind: "intro" })}
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                >
+                  <Guitar className="size-5 text-[#236B46]" />
+                  <strong className="text-xs text-[#18181B]">新建六线谱段</strong>
+                  <span className="text-[11px] text-[#71717A]">指弹独奏 / 前奏 / 电吉他 Solo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onOpenAiImport?.()}
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                >
+                  <Sparkles className="size-5 text-[#236B46]" />
+                  <strong className="text-xs text-[#18181B]">AI 识谱与编排</strong>
+                  <span className="text-[11px] text-[#71717A]">从歌词或文本一键生成谱面</span>
+                </button>
+              </div>
+              {onOpenLyricEditor && (
+                <div className="mt-3">
+                  <Button type="button" size="xs" variant="ghost" className="text-xs text-[#71717A]"
+                    onClick={onOpenLyricEditor}>或直接打开词与和弦编辑器 →</Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="score-preview mx-auto" style={{ width: mode === "compose" ? scorePaperWidth * activeZoom / 100 : `${activeZoom}%` }}>
+          <ContextMenu.Root>
+            <ContextMenu.Trigger asChild disabled={busy || mode !== "compose"}>
+              <canvas ref={canvas} id="score" role="img" onPointerLeave={() => setTabHover(undefined)}
+                onPointerMove={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const hit = mode === "compose" && !busy && layout && rect.width && rect.height
+                    ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
+                      (event.clientX - rect.left) / rect.width) : null;
+                  setTabHover((previous) => hit?.kind !== "tab" ? undefined
+                    : previous?.top === hit.top && previous.height === hit.height ? previous : hit);
+                }}
+                onContextMenu={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const hit = layout && rect.width > 0 && rect.height > 0
+                    ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
+                      (event.clientX - rect.left) / rect.width) : null;
+                  if (hit?.kind !== "tab") { event.preventDefault(); return; }
+                  setTabMenu(hit.tabSection);
+                }}
+                onClick={(event) => {
+                  if (!layout || mode !== "compose" || busy) return;
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  if (rect.height <= 0) return;
+                  const hit = hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
+                    (event.clientX - rect.left) / rect.width);
+                  if (!hit) return;
+                  if (hit.kind === "line") {
+                    setFocusLine((prev) => prev?.index === hit.lineIndex
+                      ? prev : { index: hit.lineIndex, seq: (prev?.seq ?? 0) + 1 });
+                  } else {
+                    setTabTarget(hit.tabSection);
+                  }
+                }} />
+            </ContextMenu.Trigger>
+            {tabMenu !== null && current.score.TabSections[tabMenu] && (
+              <ContextMenu.Portal>
+                <ContextMenu.Content className="library-menu" collisionPadding={8}>
+                  <ContextMenu.Item className="library-menu-item" onSelect={() => void onTogglePaperTabPreview(tabMenu)}>
+                    {previewedTab?.id === current.id && previewedTab.section === tabMenu ? "停止试听此段六线谱" : "试听此段六线谱"}
+                  </ContextMenu.Item>
+                  <ContextMenu.Separator className="library-menu-separator" />
+                  <ContextMenu.Item className="library-menu-item" onSelect={() => setTabTarget(tabMenu)}>
+                    编辑六线谱「{tabTitle(current.score.TabSections[tabMenu])}」…
+                  </ContextMenu.Item>
+                  <ContextMenu.Item className="library-menu-item" onSelect={async () => {
+                    const edited = await mutate("edit_tab", { edit: { kind: "duplicateSection", section: tabMenu } }, "已复制六线谱段落。");
+                    if (edited) setRevealTab(edited.TabSections.length - 1);
+                  }}>复制此六线谱段落</ContextMenu.Item>
+                  <ContextMenu.Separator className="library-menu-separator" />
+                  <ContextMenu.Item className="library-menu-item text-destructive" onSelect={() => {
+                    void onRemovePaperTab(tabMenu, tabTitle(current.score.TabSections[tabMenu])).catch((error) => message(String(error), true));
+                  }}>删除此六线谱段落</ContextMenu.Item>
+                </ContextMenu.Content>
+              </ContextMenu.Portal>
+            )}
+          </ContextMenu.Root>
+
+          {mode === "compose" && !busy && tabHover && (
+            <div aria-hidden="true"
+              className="pointer-events-none absolute inset-x-[4%] rounded-md border border-[#C5E0CF] bg-[#236B46]/5"
+              style={{ top: `${tabHover.top}%`, height: `${tabHover.height}%` }}>
+              <span className="absolute right-2 top-1 text-[11px] text-[#236B46]">点击编辑 · 右键试听</span>
+            </div>
+          )}
+
+          {layout && mode === "compose" && (
+            <PaperEditor feedback={status}
+              key={openedVersion}
+              score={current.score} layout={layout} page={paged ? pageIndex : undefined} busy={busy}
+              activeLine={focusLine?.index} chordToolbar={chordToolbar}
+              optimizeVoicings={() => onOptimizeVoicings(current.score)}
+              showPage={setPage}
+              quickChord={pickedChord} setQuickChord={setPickedChord} palette={palette} stamp={stamp}
+              voicings={composeVoicings} message={message} tone={composeTone}
+              lyricTool={lyricTool} finishLyricTool={() => setLyricTool(false)}
+              insertTabAt={(line) => void onInsertTabSection(line === undefined
+                ? { kind: "intro" } : { kind: "interlude", afterLine: line })}
+              arrangeAt={(panel, line) => {
+                setFocusLine((previous) => ({ index: line, seq: (previous?.seq ?? 0) + 1 }));
+                setLineArrangement((previous) => ({ panel, line, seq: (previous?.seq ?? 0) + 1 }));
+              }}
+              selectLine={(index) => setFocusLine((previous) => previous?.index === index
+                ? previous : { index, seq: (previous?.seq ?? 0) + 1 })}
+              revealLyricLine={setRevealLine}
+              editLyric={(lineIndex, text) => mutate("edit_lyric", { lineIndex, text, alternate: null }, "已修改歌词。")}
+              editAlternate={(index, verse, text) => {
+                const line = current.score.Lines[index];
+                const alternate = [...line.AltLyrics];
+                if (text.trim()) alternate[verse - 1] = text;
+                else alternate.splice(verse - 1, 1);
+                return mutate("edit_lyric_structure", { edit: { kind: "updateStackedRows",
+                  rows: [{ index, text: line.Text, alternate }] } }, "已保存叠行歌词。");
+              }}
+              splitLyric={async (index, text, position) => {
+                const edited = await mutate("edit_lyric_structure", { edit: { kind: "split", index, text, position } }, "已断句。");
+                if (edited) setRevealLine(index + 1);
+                return edited;
+              }}
+              mergeLyric={async (index) => {
+                const edited = await mutate("edit_lyric_structure", { edit: { kind: "mergeAdjacent", index } }, "已合并歌词。");
+                if (edited) setRevealLine(index);
+                return edited;
+              }}
+              editChord={(lineIndex, edit) => mutate("edit_chord", { lineIndex, edit },
+                edit.kind === "remove" ? "已删除和弦。" : edit.kind === "setVoicing" ? "已切换把位。"
+                  : edit.kind === "pasteLine" ? (edit.wholePart ? "已粘贴和弦到本段全部句。" : `已粘贴和弦到第 ${lineIndex + 1} 句。`)
+                  : edit.kind === "replaceAll" ? "已批量替换全曲和弦。"
+                  : edit.kind === "clearAll" ? "已清空歌词和弦标记。" : "已保存和弦。")}
+              moveChord={(lineIndex, chordIndex, position, beforeChar, targetLineIndex) =>
+                mutate("move_chord", { request: { lineIndex, chordIndex, position, beforeChar, targetLineIndex } }, "已移动和弦。")} />
+          )}
+
+          {layout && mode === "practice" && (
+            <ScorePlayhead layout={layout} page={paged ? pageIndex : undefined} showPage={setPage} follow={!practiceScroll} />
+          )}
+          {layout && tabTarget === null && previewedTab?.id === current.id && (
+            <PaperTabPlayhead key={`${current.id}:${previewedTab.section}`} layout={layout} page={paged ? pageIndex : undefined}
+              section={previewedTab.section} showPage={setPage} finished={clearPaperTabPreview} />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

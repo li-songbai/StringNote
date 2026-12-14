@@ -1,0 +1,766 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ContextMenu, DropdownMenu } from "radix-ui";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, type Chord, type Score, type ScoreLayout } from "@/score";
+import type { GuitarTone, Message } from "@/session";
+import { selectedVoicing, type Voicing, type Voicings } from "@/chord-diagram";
+import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
+import { scorePartStarts, type ChordEdit } from "./score-editor";
+import { StudioDialog, type DialogFeedback } from "./studio-dialog";
+
+export const chordDragType = "application/x-stringnote-chord";
+type DraggedChord = { name: string } | { line: number; index: number };
+type Slot = { line: number; position: number };
+function visibleChordAnchor(anchor: HTMLElement) {
+  if (!anchor.isConnected) return;
+  return visiblePaperAnchor(anchor.getBoundingClientRect(),
+    { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight },
+    anchor.closest("main")?.getBoundingClientRect(),
+    anchor.closest("[data-score-paper-viewport]")?.getBoundingClientRect());
+}
+const chordNameKey = (name: string) => name.trim().replaceAll("♯", "#").replaceAll("♭", "b").toLowerCase();
+function handPosition(shape: Voicing) {
+  const fretted = shape.frets.filter((fret): fret is number => fret !== null && fret > 0);
+  return fretted.length ? Math.min(...fretted) : 1;
+}
+
+export function dragChord(event: DragEvent, chord: DraggedChord) {
+  event.dataTransfer.effectAllowed = "index" in chord ? "move" : "copy";
+  event.dataTransfer.setData(chordDragType, JSON.stringify(chord));
+}
+
+function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
+  const { frets, fingers } = shape;
+  const base = Math.max(1, Math.min(...frets.filter((fret): fret is number => fret !== null && fret > 0)));
+  const first = Math.max(...frets.map((fret) => fret ?? 0)) <= 4 ? 1 : base;
+  const rows = Math.max(4, Math.max(...frets.map((fret) => fret ?? 0)) - first + 1);
+  return <svg role="img" aria-label={`${name} 左手指法，从六弦到一弦`} width="124" height={32 + rows * 16}
+    viewBox={`0 0 124 ${32 + rows * 16}`}>
+    <text x="0" y="33" fontSize="10">{first}品</text>
+    {Array.from({ length: rows + 1 }, (_, row) =>
+      <line key={row} x1="30" x2="105" y1={22 + row * 16} y2={22 + row * 16}
+        stroke="currentColor" strokeWidth={row === 0 && first === 1 ? 3 : 1} />)}
+    {frets.map((fret, index) => {
+      const x = 30 + index * 15;
+      return <g key={index}>
+        <line x1={x} x2={x} y1="22" y2={22 + rows * 16} stroke="currentColor" />
+        {fret === null || fret === 0
+          ? <text x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
+          : <circle cx={x} cy={30 + (fret - first) * 16} r="5" fill="#236B46" />}
+        {!!fret && !!fingers[index] && <text x={x} y={33 + (fret - first) * 16}
+          textAnchor="middle" fill="#FFFFFF" fontSize="8">{fingers[index]}</text>}
+      </g>;
+    })}
+  </svg>;
+}
+
+export function PaperEditor({ score, layout, page, showPage, busy, quickChord, setQuickChord, palette, stamp, voicings, message, tone, arrangeAt, insertTabAt, feedback,
+  lyricTool, finishLyricTool, revealLyricLine, selectLine, editLyric, splitLyric, mergeLyric, editChord, moveChord,
+  activeLine, chordToolbar, optimizeVoicings, editAlternate }: {
+  score: Score;
+  layout: ScoreLayout;
+  page?: number;
+  showPage: (page: number) => void;
+  busy: boolean;
+  activeLine?: number;
+  chordToolbar: HTMLElement | null;
+  optimizeVoicings: () => void;
+  feedback: DialogFeedback;
+  quickChord: string;
+  setQuickChord: (name: string) => void;
+  palette: string[];
+  stamp: boolean;
+  voicings: Voicings;
+  message: Message;
+  tone: GuitarTone;
+  arrangeAt: (panel: "insert" | "stack" | "order", line: number) => void;
+  insertTabAt: (line?: number) => void;
+  lyricTool: boolean;
+  finishLyricTool: () => void;
+  revealLyricLine: (line: number) => void;
+  selectLine: (line: number) => void;
+  editLyric: (line: number, text: string) => Promise<Score | undefined>;
+  editAlternate: (line: number, verse: number, text: string) => Promise<Score | undefined>;
+  splitLyric: (line: number, text: string, position: number) => Promise<Score | undefined>;
+  mergeLyric: (first: number) => Promise<Score | undefined>;
+  editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  moveChord: (line: number, index: number, position: number, before: boolean, targetLine?: number) => Promise<Score | undefined>;
+}) {
+  const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
+  const alternateRows = useMemo(() => scoreEditRows(layout, page, true).filter((row) => row.verse), [layout, page]);
+  const editor = useRef<HTMLDivElement>(null);
+  const pickerForm = useRef<HTMLFormElement>(null);
+  const pickerFeedback = useRef(feedback);
+  const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
+  const [lyric, setLyric] = useState<{ line: number; at: number; text: string; verse?: number }>();
+  const [picker, setPicker] = useState<(Slot & {
+    x: number; y: number; above: boolean; maxHeight: number; index?: number; anchor: HTMLElement;
+  })>();
+  const [shapeId, setShapeId] = useState("");
+  const [name, setName] = useState("");
+  const [before, setBefore] = useState(false);
+  const [dropSlot, setDropSlot] = useState<Slot>();
+  const [contextLine, setContextLine] = useState<number>();
+  const [contextChord, setContextChord] = useState<{ line: number; index: number; anchor: HTMLElement }>();
+  const [activeChord, setActiveChord] = useState<{ line: number; position: number; before: boolean }>();
+  const [clearChords, setClearChords] = useState(false);
+  const firstChordLine = score.Lines.findIndex((line) => !line.IsReferenceLine && line.Chords.length > 0);
+  const selectedChordIndex = activeChord && activeChord.line === activeLine
+    ? score.Lines[activeChord.line]?.Chords.findIndex((chord) => chord.Position === activeChord.position && !!chord.BeforeChar === activeChord.before) ?? -1
+    : -1;
+  const menuChord = contextChord && score.Lines[contextChord.line]?.Chords[contextChord.index];
+  const menuShapes = menuChord && voicings[menuChord.Name];
+  const menuShape = selectedVoicing(menuShapes, menuChord?.ShapeId);
+  const menuShapeIndex = Math.max(0, menuShapes?.findIndex((shape) => shape.id === menuShape?.id) ?? -1);
+  const nextMenuShapeIndex = menuShapes?.length ? (menuShapeIndex + 1) % menuShapes.length : 0;
+  const nextMenuShape = menuShapes && menuShapes.length > 1 ? menuShapes[nextMenuShapeIndex] : undefined;
+  const menuLine = contextChord && score.Lines[contextChord.line];
+  const menuLineSummary = menuLine?.Chords.map((chord) => chord.Name).join(" - ");
+  const [replacement, setReplacement] = useState<{ line: number; index: number; source: string; name: string; count: number }>();
+  const [voicingDialog, setVoicingDialog] = useState<{ line: number; index: number; anchor: HTMLElement; selectedId: string; all: boolean }>();
+  const dialogChord = voicingDialog && score.Lines[voicingDialog.line]?.Chords[voicingDialog.index];
+  const dialogShapes = dialogChord && voicings[dialogChord.Name];
+  const dialogShape = selectedVoicing(dialogShapes, voicingDialog?.selectedId);
+  const neighborPositions = useMemo(() => {
+    if (!voicingDialog) return [];
+    const anchors = score.Lines.flatMap((line, at) => line.IsReferenceLine ? [] :
+      line.Chords.map((chord, index) => ({ chord, line: at, index })));
+    const index = anchors.findIndex((anchor) => anchor.line === voicingDialog.line && anchor.index === voicingDialog.index);
+    if (index < 0) return [];
+    return [anchors[index - 1], anchors[index + 1]].flatMap((anchor, side) => {
+      if (!anchor) return [];
+      const shape = selectedVoicing(voicings[anchor.chord.Name], anchor.chord.ShapeId);
+      return shape ? [{ label: side === 0 ? "前" : "后", fret: handPosition(shape) }] : [];
+    });
+  }, [score, voicingDialog?.line, voicingDialog?.index, voicings]);
+  const shiftedFrets = (shape: Voicing) => neighborPositions.reduce((sum, neighbor) =>
+    sum + Math.abs(handPosition(shape) - neighbor.fret), 0);
+  const nearest = dialogShapes?.length && neighborPositions.length
+    ? Math.min(...dialogShapes.map(shiftedFrets)) : undefined;
+  const sameChordCount = menuChord ? score.Lines.reduce((count, row) =>
+    count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(menuChord.Name)).length, 0) : 0;
+  const [copiedLine, setCopiedLine] = useState<Score["Lines"][number]>();
+  function showVoicingDialog(line: number, index: number, anchor: HTMLElement) {
+    const chord = score.Lines[line]?.Chords[index];
+    if (busy || !chord) return;
+    const shape = selectedVoicing(voicings[chord.Name], chord.ShapeId);
+    if (!shape) return;
+    setPicker(undefined);
+    selectLine(line);
+    setVoicingDialog({ line, index, anchor, selectedId: shape.id, all: true });
+  }
+
+  function closeVoicingDialog() {
+    if (!voicingDialog) return;
+    setVoicingDialog(undefined);
+    requestAnimationFrame(() => voicingDialog.anchor.focus({ preventScroll: true }));
+  }
+
+  async function saveDialogVoicing(shape: Voicing) {
+    if (!voicingDialog || busy || score.Lines[voicingDialog.line]?.IsReferenceLine) return;
+    if (await editChord(voicingDialog.line, { kind: "setVoicing", chordIndex: voicingDialog.index,
+      shapeId: shape.id, all: voicingDialog.all })) closeVoicingDialog();
+  }
+  const starts = useMemo(() => scorePartStarts(score), [score]);
+  function canMergeAt(first: number) {
+    const left = score.Lines[first];
+    const right = score.Lines[first + 1];
+    return !!left && !!right && !left.IsReferenceLine && !right.IsReferenceLine
+      && !score.TabSections.some((tab) => (tab.Kind === 1 || tab.Kind === "Interlude") && tab.InsertAfterLineIndex === first);
+  }
+  const contextPart = contextLine === undefined ? -1 : starts.filter((start) => start <= contextLine).length - 1;
+  const contextStart = starts[contextPart];
+  const contextPartLength = contextPart < 0 ? 0
+    : (starts[contextPart + 1] ?? score.Lines.length) - contextStart;
+  const contextPartTitle = score.Lines[contextStart]?.PartTitle?.trim()
+    || (starts.length === 1 ? "全曲" : `段落 ${contextPart + 1}`);
+
+  function canCopyLine(index: number) {
+    const line = score.Lines[index];
+    return !!line && !line.IsReferenceLine && line.Chords.length > 0;
+  }
+
+  function nextEditableLine(index: number) {
+    return score.Lines.findIndex((line, at) => at > index && !line.IsReferenceLine);
+  }
+
+  function copyLineChords(index: number) {
+    if (busy || !canCopyLine(index)) return;
+    setCopiedLine(score.Lines[index]);
+    message("已复制本句和弦。可在目标句右键粘贴，或按 Ctrl+V。");
+  }
+
+  async function pasteLineChords(index: number, source = copiedLine, wholePart = false) {
+    if (busy || !source || !score.Lines[index] || score.Lines[index].IsReferenceLine) return;
+    const updated = await editChord(index, { kind: "pasteLine", sourceText: source.Text, chords: source.Chords, wholePart });
+    if (!updated) return;
+    selectLine(index);
+    setPicker(undefined);
+  }
+
+  function copyToNextLine(index: number) {
+    const next = nextEditableLine(index);
+    if (next < 0 || !canCopyLine(index) || busy) return;
+    const source = score.Lines[index];
+    setCopiedLine(source);
+    void pasteLineChords(next, source);
+  }
+
+  function handleLineChordShortcut(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing || busy) return false;
+    const key = event.key.toLowerCase();
+    if (key === "c" && canCopyLine(index)) {
+      if (!event.repeat) copyLineChords(index);
+    } else if (key === "v" && copiedLine && !score.Lines[index]?.IsReferenceLine) {
+      if (!event.repeat) void pasteLineChords(index);
+    } else if (key === "d" && canCopyLine(index) && nextEditableLine(index) >= 0) {
+      if (!event.repeat) copyToNextLine(index);
+    } else return false;
+    event.preventDefault();
+    return true;
+  }
+
+  function openChord(slot: Slot, anchor: HTMLElement, index?: number, seed = quickChord) {
+    if (busy || (index === undefined && score.Lines[slot.line].IsReferenceLine)) return;
+    const rect = visibleChordAnchor(anchor);
+    if (!rect) return;
+    selectLine(slot.line);
+    const chord = index === undefined ? undefined : score.Lines[slot.line].Chords[index];
+    setActiveChord(chord ? { line: slot.line, position: chord.Position, before: !!chord.BeforeChar } : undefined);
+    setLyric(undefined);
+    setName(chord?.Name ?? seed);
+    setBefore(chord?.BeforeChar ?? false);
+    setShapeId(chord?.ShapeId ?? "");
+    pickerFeedback.current = feedback;
+    setPicker({ ...slot, index, anchor, ...paperPopupPosition(rect,
+      { width: window.innerWidth, height: window.innerHeight }, chord ? 420 : 260) });
+  }
+
+  useEffect(() => {
+    if (!picker) return;
+    const close = (event: PointerEvent) => {
+      if (!busy && event.target instanceof Element && !event.target.closest("[data-paper-control]")) setPicker(undefined);
+    };
+    window.addEventListener("pointerdown", close);
+    const escape = (event: KeyboardEvent) => {
+      if (!busy && event.key === "Escape" && !event.isComposing) {
+        setPicker(undefined);
+        picker.anchor.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("keydown", escape);
+    const reposition = (event: Event) => {
+      if (event.target instanceof Node && pickerForm.current?.contains(event.target)) return;
+      const { anchor } = picker;
+      const rect = visibleChordAnchor(anchor);
+      if (!rect) {
+        setPicker(undefined);
+        return;
+      }
+      const position = paperPopupPosition(rect, { width: window.innerWidth, height: window.innerHeight },
+        picker.index === undefined ? 260 : 420);
+      setPicker((current) => current && current.anchor === anchor ? { ...current, ...position } : current);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [picker, busy]);
+
+  function startLyric(line: number, at: number, verse = 0) {
+    if (busy || score.Lines[line].IsReferenceLine) return;
+    selectLine(line);
+    setPicker(undefined);
+    setLyric({ line, at, verse, text: verse ? score.Lines[line].AltLyrics[verse - 1] ?? "" : score.Lines[line].Text });
+    finishLyricTool();
+  }
+
+  async function dropChord(event: DragEvent, slot: Slot) {
+    if (!event.dataTransfer.types.includes(chordDragType)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropSlot(undefined);
+    if (busy) return;
+    let source: DraggedChord;
+    try { source = JSON.parse(event.dataTransfer.getData(chordDragType)); } catch { return; }
+    if (!source || typeof source !== "object") return;
+    if ("index" in source) {
+      const chord = score.Lines[source.line]?.Chords[source.index];
+      if (chord && (source.line !== slot.line || chord.Position !== slot.position)) {
+        await moveChord(source.line, source.index, slot.position, chord.BeforeChar, slot.line);
+      }
+    } else if ("name" in source && typeof source.name === "string") {
+      await editChord(slot.line, { kind: "set", name: source.name, position: slot.position, beforeChar: false });
+    }
+    setPicker(undefined);
+  }
+
+  const existing = picker && picker.index !== undefined ? score.Lines[picker.line]?.Chords[picker.index] : undefined;
+  const pickerReadOnly = busy || !picker || !!score.Lines[picker.line]?.IsReferenceLine;
+  const oppositeOccupied = !!existing && !!picker && score.Lines[picker.line]?.Chords.some(
+    (chord) => chord.Position === existing.Position && chord.BeforeChar !== existing.BeforeChar);
+  async function savePickerChord(chordName: string) {
+    if (!picker || pickerReadOnly || !chordName.trim()) return;
+    if (!await editChord(picker.line, {
+      kind: "set", name: chordName, position: picker.position, beforeChar: existing?.BeforeChar ?? before,
+    })) return;
+    setQuickChord(chordName.trim());
+    setPicker(undefined);
+    picker.anchor.focus({ preventScroll: true });
+  }
+  const shapes = existing && Object.hasOwn(voicings, existing.Name) ? voicings[existing.Name] : undefined;
+  const selected = selectedVoicing(shapes, shapeId);
+  const lyricRows = lyric && [...rows, ...alternateRows].filter((row) => row.line === lyric.line);
+  const lyricRow = lyric && (lyricRows?.filter((row) => row.verse === (lyric.verse ?? 0) &&
+    (row.slots[0]?.position ?? 0) <= lyric.at).at(-1) ?? lyricRows?.at(-1));
+
+  useLayoutEffect(() => {
+    const location = pendingFocus.current;
+    if (!location || location.page !== page) return;
+    pendingFocus.current = null;
+    editor.current?.querySelector<HTMLButtonElement>(
+      `[data-lyric-slot][data-row="${location.row}"][data-slot="${location.slot}"]`)?.focus();
+  }, [page]);
+
+  function navigate(event: ReactKeyboardEvent<HTMLButtonElement>, rowIndex: number, slotIndex: number) {
+    const key = event.key;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab"].includes(key)) return;
+    const location = nextScoreSlot(rows, score, rowIndex, slotIndex, key, event.shiftKey);
+    const next = location && editor.current
+      ?.querySelector<HTMLButtonElement>(`[data-lyric-slot][data-row="${location.row}"][data-slot="${location.slot}"]`);
+    if (!next && page !== undefined) {
+      const location = nextScorePageSlot(layout, score, page, rows[rowIndex], slotIndex, key, event.shiftKey);
+      if (location) {
+        event.preventDefault();
+        pendingFocus.current = location;
+        showPage(location.page);
+        return;
+      }
+    }
+    if (next || key !== "Tab") event.preventDefault();
+    next?.focus();
+  }
+
+  function removeChordFromKeyboard(event: ReactKeyboardEvent<HTMLButtonElement>, line: number, index: number, position: number) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      (event.key !== "Delete" && event.key !== "Backspace") || index < 0 ||
+      busy || score.Lines[line]?.IsReferenceLine) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    void editChord(line, { kind: "remove", chordIndex: index }).then((updated) => {
+      if (updated && (document.activeElement === document.body || document.activeElement === event.target)) {
+        editor.current?.querySelector<HTMLButtonElement>(
+          `[data-lyric-slot][data-line="${line}"][data-position="${position}"]`)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  async function applyVoicing(all: boolean) {
+    if (!picker || picker.index === undefined || !selected || busy) return;
+    if (await editChord(picker.line, { kind: "setVoicing", chordIndex: picker.index, shapeId: selected.id, all })) {
+      setPicker(undefined);
+      picker.anchor.focus({ preventScroll: true });
+    }
+  }
+
+  function audition(chord: Chord, shape = selectedVoicing(voicings[chord.Name], chord.ShapeId)) {
+    if (!shape) {
+      message(`${chord.Name} 暂无可试听的指法。`, true);
+      return;
+    }
+    void invoke("audition_score_chord", { frets: shape.frets, capo: String(score.Capo ?? ""), tone })
+      .then(() => message(`试听 ${chord.Name}`))
+      .catch((error) => message(String(error), true));
+  }
+
+  function auditionLine(index: number) {
+    const frets = [...score.Lines[index].Chords]
+      .sort((a, b) => a.Position - b.Position || Number(b.BeforeChar) - Number(a.BeforeChar))
+      .flatMap((chord) => {
+        const shape = selectedVoicing(voicings[chord.Name], chord.ShapeId);
+        return shape ? [shape.frets] : [];
+      });
+    if (!frets.length) { message("本句暂无可试听的和弦。", true); return; }
+    void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 85 })
+      .then(() => message(`试听第 ${index + 1} 句和弦进行。`))
+      .catch((error) => message(String(error), true));
+  }
+  return <ContextMenu.Root>
+    <ContextMenu.Trigger asChild><div ref={editor} onContextMenu={(event) => {
+      if (event.defaultPrevented) return;
+      const chord = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chord-index]") : null;
+      if (chord && !busy) {
+        setPicker(undefined);
+        setContextLine(undefined);
+        const line = Number(chord.dataset.chordLine);
+        const index = Number(chord.dataset.chordIndex);
+        const placement = score.Lines[line]?.Chords[index];
+        setActiveChord(placement ? { line, position: placement.Position, before: !!placement.BeforeChar } : undefined);
+        selectLine(line);
+        setContextChord({ line, index, anchor: chord });
+        return;
+      }
+      setContextChord(undefined);
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-lyric-slot]") : null;
+      const row = target ? rows[Number(target.dataset.row)] : undefined;
+      if (!row || busy) { event.preventDefault(); return; }
+      setPicker(undefined);
+      setActiveChord(undefined);
+      setContextLine(row.line);
+    }}>
+    {scoreOverviewTargets(layout, page).map(({ line, index, x, width, top, height }) => {
+      const chord = score.Lines[line].Chords[index];
+      return <button key={`${line}-${index}`} type="button" data-paper-control className="paper-slot cursor-pointer"
+        style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
+        aria-label={`谱首 ${chord.Name} · 试听`} title="单击试听，右键选择把位"
+        onClick={() => audition(chord)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          showVoicingDialog(line, index, event.currentTarget);
+        }} />;
+    })}
+    {alternateRows.map((row) => <button key={`${row.line}-${row.verse}-${row.slots[0]?.position}`}
+      type="button" className="paper-slot" data-paper-control aria-label={`原位编辑第 ${row.verse + 1} 遍歌词`}
+      style={{ left: `${row.left}%`, right: `${row.right}%`, top: `${row.lyricTop}%`, height: `${row.lyricHeight}%` }}
+      onClick={() => { if (lyricTool) startLyric(row.line, row.slots[0].position, row.verse); }}
+      onDoubleClick={() => startLyric(row.line, row.slots[0].position, row.verse)}
+      onKeyDown={(event) => {
+        if (event.key === "F2" || event.key === "Enter") {
+          event.preventDefault();
+          startLyric(row.line, row.slots[0].position, row.verse);
+        }
+      }} />)}
+    {rows.map((row, rowIndex) => <div key={`${row.line}-${row.slots[0]?.position}`}>
+      {row.chords.map(({ index, x, width, top, height }) => {
+        const chord = score.Lines[row.line].Chords[index];
+        return <button key={`${index}-${height}`} type="button" data-paper-control
+          data-chord-line={row.line} data-chord-index={index}
+          tabIndex={height === row.chordHeight ? 0 : -1}
+          className="paper-slot cursor-grab" style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
+          title={`${chord.Name} · Alt+单击试听，右键打开菜单，拖动换位`} aria-label={`${chord.Name} 左手指法`}
+          draggable={!busy} onDragStart={(event) => dragChord(event, { line: row.line, index })}
+          onKeyDown={(event) => {
+            if (!handleLineChordShortcut(event, row.line)) removeChordFromKeyboard(event, row.line, index, chord.Position);
+          }}
+          onClick={(event) => {
+            if (event.altKey) audition(chord);
+            else openChord({ line: row.line, position: chord.Position }, event.currentTarget, index);
+          }} />;
+      })}
+      {row.slots.map(({ position, x, width }, index) => {
+        const line = score.Lines[row.line];
+        const label = Array.from(line.Text.slice(position))[0]?.trim() || (position >= line.Text.length ? "行末" : "空格");
+        const slot = { line: row.line, position };
+        return <button key={position} type="button" data-paper-control data-lyric-slot
+          data-row={rowIndex} data-slot={index} data-line={row.line} data-position={position}
+          tabIndex={rowIndex === 0 && index === 0 ? 0 : -1}
+          aria-label={`第 ${row.line + 1} 行 ${label}，填和弦，F2 改词`}
+          className={`paper-slot ${dropSlot?.line === row.line && dropSlot.position === position ? "paper-drop-slot" : ""}`}
+          style={{ left: `${x}%`, width: `${width}%`, top: `${row.lyricTop}%`, height: `${row.lyricHeight}%` }}
+          onClick={(event) => {
+            if (lyricTool) startLyric(row.line, position);
+            else if (stamp && quickChord && !busy && !line.IsReferenceLine) {
+              if (event.detail <= 1) void editChord(row.line, { kind: "set", name: quickChord, position, beforeChar: false });
+            }
+            else if (event.detail <= 1) openChord(slot, event.currentTarget);
+          }}
+          onDoubleClick={() => { if (!stamp) startLyric(row.line, position); }}
+          onKeyDown={(event) => {
+            if (handleLineChordShortcut(event, row.line)) return;
+            if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+            const onCharIndex = line.Chords.findIndex((chord) => chord.Position === position && !chord.BeforeChar);
+            const chordIndex = onCharIndex >= 0 ? onCharIndex
+              : line.Chords.findIndex((chord) => chord.Position === position);
+            if (event.key === "F2") {
+              event.preventDefault();
+              startLyric(row.line, position);
+            } else if (event.key === "Delete" || event.key === "Backspace") {
+              removeChordFromKeyboard(event, row.line, chordIndex, position);
+            } else if ((event.key === "Enter" || event.key === " ") && !lyricTool) {
+              event.preventDefault();
+              if (!event.repeat) openChord(slot, event.currentTarget, chordIndex < 0 ? undefined : chordIndex);
+            } else if (/^[A-Ga-g]$/.test(event.key)) {
+              event.preventDefault();
+              openChord(slot, event.currentTarget, undefined, event.key.toUpperCase());
+            } else navigate(event, rowIndex, index);
+          }}
+          onDragOver={(event) => {
+            if (busy || !event.dataTransfer.types.includes(chordDragType)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = event.dataTransfer.effectAllowed === "move" ? "move" : "copy";
+            setDropSlot(slot);
+          }}
+          onDragLeave={() => setDropSlot(undefined)}
+          onDrop={(event) => void dropChord(event, slot)} />;
+      })}
+    </div>)}
+    {lyric && lyricRow && <form key={`${lyric.line}-${lyric.verse ?? 0}`} className="paper-lyric-form" style={{
+      top: `${lyricRow.lyricTop}%`, left: `${Math.min(lyricRow.left, 55)}%`,
+      right: `${score.ColumnMode === 2 ? lyricRow.right : 5}%`,
+    }} onSubmit={async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      if (lyric.verse ? await editAlternate(lyric.line, lyric.verse, lyric.text)
+        : lyric.text === score.Lines[lyric.line].Text || await editLyric(lyric.line, lyric.text)) setLyric(undefined);
+    }} onKeyDown={(event) => {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing) setLyric(undefined);
+      if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+    }}>
+      <Input autoFocus aria-label="原位歌词" title="Shift+Enter 断句，↑/↓ 切句" value={lyric.text} readOnly={busy}
+        onChange={(event) => setLyric({ ...lyric, text: event.target.value })}
+        onKeyDown={async (event) => {
+          if (busy || lyric.verse || event.nativeEvent.isComposing) return;
+          if (event.key === "Enter" && event.shiftKey) {
+            event.preventDefault();
+            const next = await splitLyric(lyric.line, lyric.text, event.currentTarget.selectionStart ?? lyric.text.length);
+            if (next) setLyric({ line: lyric.line + 1, at: 0, text: next.Lines[lyric.line + 1].Text });
+          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            const line = lyric.line + (event.key === "ArrowUp" ? -1 : 1);
+            if (!score.Lines[line] || score.Lines[line].IsReferenceLine) return;
+            event.preventDefault();
+            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+            revealLyricLine(line);
+            startLyric(line, 0);
+          }
+        }} />
+      <Button size="sm" type="submit" disabled={busy}>保存</Button>
+      {!lyric.verse && <Button size="sm" type="button" variant="outline" disabled={busy || !lyric.text.trim()}
+        onClick={async () => {
+          if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+          startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
+        }}>＋ 叠行</Button>}
+      <Button size="sm" type="button" variant="ghost" onClick={() => setLyric(undefined)}>取消</Button>
+    </form>}
+    {picker && score.Lines[picker.line] && createPortal(<form ref={pickerForm} data-paper-control aria-label="谱面和弦"
+      className="fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg"
+      style={{ left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void savePickerChord(name);
+      }} onKeyDown={(event) => {
+        if (!busy && event.key === "Escape" && !event.nativeEvent.isComposing) {
+          setPicker(undefined);
+          picker.anchor.focus({ preventScroll: true });
+        }
+      }}>
+      <h3 className="text-sm font-semibold">{existing ? `${existing.Name} · 和弦与把位` : "插入和弦"}</h3>
+      {feedback.error && feedback !== pickerFeedback.current && <p className="text-sm text-red-600" role="alert">{feedback.text}</p>}
+      <Input autoFocus={picker.index === undefined || !selected} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
+        disabled={busy || score.Lines[picker.line].IsReferenceLine}
+        value={name} onChange={(event) => setName(event.target.value)} />
+      {!score.Lines[picker.line].IsReferenceLine && <div className="flex flex-wrap gap-1" role="group" aria-label="本调常用和弦">
+        {palette.map((chord) => <Button key={chord} type="button" size="xs" disabled={busy}
+          variant={chord === name ? "default" : "outline"} onClick={() => void savePickerChord(chord)}>{chord}</Button>)}
+      </div>}
+      {existing && picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
+        <Button type="button" size="sm" variant="outline" disabled={busy || oppositeOccupied} onClick={async () => {
+          if (picker.index === undefined || !await moveChord(picker.line, picker.index, picker.position, !existing.BeforeChar)) return;
+          setPicker(undefined);
+          picker.anchor.focus({ preventScroll: true });
+        }}>{oppositeOccupied ? "另一字位已有和弦" : existing.BeforeChar ? "移到字上" : "移到字前"}</Button>}
+      {existing ? selected ? <>
+        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="选择和弦把位">
+          {shapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
+            autoFocus={shape.id === selected.id} aria-pressed={shape.id === selected.id}
+            className="grid min-w-0 justify-items-center rounded-md border border-border py-1 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
+            onClick={() => setShapeId(shape.id)}>
+            <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(shapes, existing.ShapeId)?.id ? " · 当前" : ""}</span>
+            <ChordDiagram name={existing.Name} shape={shape} />
+          </button>)}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
+          <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={() => void applyVoicing(false)}>仅替换此处</Button>
+          <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
+        </div>
+      </> : <p className="text-sm text-muted-foreground">暂无可用指法</p> :
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={before}
+          onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="submit" disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
+        {picker.index !== undefined && <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+          onClick={async () => {
+            if (picker.index !== undefined && await editChord(picker.line, { kind: "remove", chordIndex: picker.index })) {
+              setPicker(undefined);
+              picker.anchor.focus({ preventScroll: true });
+            }
+          }}>删除</Button>}
+        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => {
+          setPicker(undefined);
+          picker.anchor.focus({ preventScroll: true });
+        }}>关闭</Button>
+      </div>
+    </form>, document.body)}
+    </div></ContextMenu.Trigger>
+    {chordToolbar && createPortal(<DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦 ▾</Button></DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="library-menu" align="start" collisionPadding={8}>
+          <DropdownMenu.Item className="library-menu-item" disabled={activeLine === undefined || !canCopyLine(activeLine)}
+            onSelect={() => { if (activeLine !== undefined) copyLineChords(activeLine); }}>复制当前句和弦（Ctrl+C）</DropdownMenu.Item>
+          <DropdownMenu.Item className="library-menu-item" disabled={!copiedLine || activeLine === undefined || !score.Lines[activeLine] || score.Lines[activeLine].IsReferenceLine}
+            onSelect={() => { if (activeLine !== undefined) void pasteLineChords(activeLine); }}>粘贴句和弦（Ctrl+V）</DropdownMenu.Item>
+          <DropdownMenu.Separator className="library-menu-separator" />
+          <DropdownMenu.Item className="library-menu-item" disabled={firstChordLine < 0}
+            onSelect={optimizeVoicings}>智能顺畅编配全曲把位</DropdownMenu.Item>
+          <DropdownMenu.Item className="library-menu-item" disabled={selectedChordIndex < 0 || activeLine === undefined || !!score.Lines[activeLine]?.IsReferenceLine}
+            onSelect={() => { if (activeLine !== undefined && selectedChordIndex >= 0) void editChord(activeLine, { kind: "remove", chordIndex: selectedChordIndex }); }}>
+            删除选中和弦（Delete）
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className="library-menu-item" disabled={firstChordLine < 0}
+            onSelect={() => setClearChords(true)}>清空整首歌词全部和弦…</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>, chordToolbar)}
+    {clearChords && <StudioDialog label="清空和弦" editor={{ busy, feedback }} close={() => setClearChords(false)}>
+      <div className="grid gap-3 p-4">
+        <p>清空整首歌词上的 {score.Lines.reduce((count, line) => count + line.Chords.length, 0)} 处和弦标记？歌词和六线谱会保留。</p>
+        <div className="flex justify-end gap-2">
+          <Button autoFocus type="button" variant="outline" disabled={busy} onClick={() => setClearChords(false)}>取消</Button>
+          <Button type="button" variant="destructive" disabled={busy || firstChordLine < 0} onClick={async () => {
+            if (await editChord(firstChordLine, { kind: "clearAll" })) setClearChords(false);
+          }}>确定清空</Button>
+        </div>
+      </div>
+    </StudioDialog>}
+    {voicingDialog && dialogChord && dialogShape && <StudioDialog label={`选择「${dialogChord.Name}」把位指法图`}
+      editor={{ busy, feedback }} close={closeVoicingDialog}>
+      <div className="grid gap-3 p-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="候选把位">
+          {dialogShapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
+            autoFocus={shape.id === dialogShape.id} aria-pressed={shape.id === dialogShape.id}
+            className="grid min-w-0 justify-items-center rounded-md border border-border p-2 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
+            onClick={() => {
+              setVoicingDialog({ ...voicingDialog, selectedId: shape.id });
+              audition(dialogChord, shape);
+            }} onDoubleClick={() => void saveDialogVoicing(shape)}>
+            <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(dialogShapes, dialogChord.ShapeId)?.id ? " · 当前" : ""}</span>
+            <ChordDiagram name={dialogChord.Name} shape={shape} />
+            {neighborPositions.length > 0 && <span className="text-xs text-muted-foreground">
+              {neighborPositions.map(({ label, fret }) => `${label}移 ${Math.abs(handPosition(shape) - fret)} 品`).join(" · ")}
+            </span>}
+            {nearest !== undefined && shiftedFrets(shape) === nearest && <span className="text-xs text-primary">衔接推荐</span>}
+            {shape.frets.filter((fret) => (fret ?? 0) > 0).length <= 4 &&
+              new Set(shape.fingers.filter(Boolean)).size === shape.fingers.filter(Boolean).length &&
+              <span className="text-xs text-primary">可不横按</span>}
+          </button>)}
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={voicingDialog.all} disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
+            onChange={(event) => setVoicingDialog({ ...voicingDialog, all: event.target.checked })} />
+          同步替换全曲同名和弦
+        </label>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => audition(dialogChord, dialogShape)}>试听</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={closeVoicingDialog}>取消</Button>
+          <Button type="button" disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
+            onClick={() => void saveDialogVoicing(dialogShape)}>应用把位</Button>
+        </div>
+      </div>
+    </StudioDialog>}
+    {replacement && <StudioDialog label="批量替换全曲和弦" editor={{ busy, feedback }} close={() => setReplacement(undefined)}>
+      <form className="grid gap-3 p-4" onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy || !replacement.name.trim() || chordNameKey(replacement.name) === chordNameKey(replacement.source)) return;
+        if (await editChord(replacement.line, { kind: "replaceAll", chordIndex: replacement.index, name: replacement.name })) {
+          setReplacement(undefined);
+        }
+      }}>
+        <label htmlFor="paper-replace-chord">将全曲 {replacement.count} 处「{replacement.source}」替换为</label>
+        <Input autoFocus id="paper-replace-chord" maxLength={32} placeholder="例如 F#7、G#m7"
+          value={replacement.name} disabled={busy} onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setReplacement({ ...replacement, name: event.target.value })} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setReplacement(undefined)}>取消</Button>
+          <Button type="submit" disabled={busy || !replacement.name.trim() ||
+            chordNameKey(replacement.name) === chordNameKey(replacement.source)}>全曲替换</Button>
+        </div>
+      </form>
+    </StudioDialog>}
+    <ContextMenu.Portal>
+      <ContextMenu.Content className="library-menu" collisionPadding={8}>
+        {contextChord && menuChord && <>
+          {menuShape &&
+            <ContextMenu.Item className="library-menu-item" onSelect={() => audition(menuChord)}>试听此和弦（{menuChord.Name}）</ContextMenu.Item>}
+          <ContextMenu.Item className="library-menu-item" onSelect={() => openChord(
+            { line: contextChord.line, position: menuChord.Position }, contextChord.anchor, contextChord.index,
+          )}>修改和弦（{menuChord.Name}）…</ContextMenu.Item>
+          {sameChordCount >= 2 && <ContextMenu.Item className="library-menu-item"
+            disabled={score.Lines[contextChord.line].IsReferenceLine} onSelect={() => setReplacement({
+              line: contextChord.line, index: contextChord.index, source: menuChord.Name,
+              name: menuChord.Name, count: sameChordCount,
+            })}>批量替换全曲「{menuChord.Name}」（{sameChordCount} 处）…</ContextMenu.Item>}
+          {!!menuShapes?.length && <ContextMenu.Item className="library-menu-item"
+            onSelect={() => showVoicingDialog(contextChord.line, contextChord.index, contextChord.anchor)}>
+            选择把位指法图（{menuShapes.length} 种）…
+          </ContextMenu.Item>}
+          {nextMenuShape && menuShapes && <ContextMenu.Item className="library-menu-item"
+            disabled={score.Lines[contextChord.line].IsReferenceLine} onSelect={async () => {
+              if (await editChord(contextChord.line, { kind: "setVoicing", chordIndex: contextChord.index,
+                shapeId: nextMenuShape.id, all: sameChordCount > 1 })) audition(menuChord, nextMenuShape);
+            }}>{sameChordCount > 1 ? "切换全曲指法把位" : "切换指法把位"}
+            （{menuShapeIndex + 1}/{menuShapes.length} → {nextMenuShapeIndex + 1}
+            {sameChordCount > 1 ? `，共 ${sameChordCount} 处` : ""}）
+          </ContextMenu.Item>}
+          <ContextMenu.Item className="library-menu-item" disabled={score.Lines[contextChord.line].IsReferenceLine}
+            onSelect={() => void editChord(contextChord.line, { kind: "remove", chordIndex: contextChord.index })}>删除此和弦</ContextMenu.Item>
+          <ContextMenu.Separator className="library-menu-separator" />
+          {!!menuLine && menuLine.Chords.length >= 2 && <ContextMenu.Item className="library-menu-item"
+            textValue="试听本句和弦进行" onSelect={() => auditionLine(contextChord.line)}>
+            <span className="truncate">试听本句和弦进行（{menuLineSummary}）</span>
+          </ContextMenu.Item>}
+          <ContextMenu.Item className="library-menu-item" disabled={!canCopyLine(contextChord.line)} textValue="复制本句和弦"
+            onSelect={() => copyLineChords(contextChord.line)}>
+            <span className="truncate">复制本句和弦（{menuLineSummary}）</span>
+          </ContextMenu.Item>
+          {nextEditableLine(contextChord.line) >= 0 && <ContextMenu.Item className="library-menu-item"
+            disabled={!canCopyLine(contextChord.line)} onSelect={() => copyToNextLine(contextChord.line)}>
+            复制本句和弦到下一句（Ctrl+D）
+          </ContextMenu.Item>}
+        </>}
+        {contextLine !== undefined && <>
+          <ContextMenu.Item className="library-menu-item" disabled={busy || !canCopyLine(contextLine)}
+            onSelect={() => copyLineChords(contextLine)}>复制本句和弦</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={busy || !copiedLine || score.Lines[contextLine]?.IsReferenceLine}
+            onSelect={() => void pasteLineChords(contextLine)}>粘贴和弦到本句</ContextMenu.Item>
+          {copiedLine && contextPartLength >= 2 && !score.Lines[contextLine]?.IsReferenceLine &&
+            <ContextMenu.Item className="library-menu-item" disabled={busy}
+              onSelect={() => void pasteLineChords(contextLine, copiedLine, true)}>
+              粘贴和弦到本段全部句（{contextPartTitle} · {contextPartLength} 句）
+            </ContextMenu.Item>}
+          <ContextMenu.Item className="library-menu-item" disabled={busy || !canCopyLine(contextLine) || nextEditableLine(contextLine) < 0}
+            onSelect={() => copyToNextLine(contextLine)}>复制本句和弦到下一句</ContextMenu.Item>
+          <ContextMenu.Separator className="library-menu-separator" />
+          <ContextMenu.Item className="library-menu-item" disabled={busy || !score.Lines[contextLine]?.Chords.length}
+            onSelect={() => auditionLine(contextLine)}>试听本句和弦进行</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={busy || score.Lines[contextLine]?.IsReferenceLine}
+            onSelect={() => startLyric(contextLine, 0)}>原位编辑本句歌词…</ContextMenu.Item>
+          {canMergeAt(contextLine - 1) && <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => void mergeLyric(contextLine - 1)}>与上一句合并</ContextMenu.Item>}
+          {canMergeAt(contextLine) && <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => void mergeLyric(contextLine)}>与下一句合并</ContextMenu.Item>}
+          <ContextMenu.Item className="library-menu-item" disabled={busy || score.Lines[contextLine]?.IsReferenceLine}
+            onSelect={() => arrangeAt("stack", contextLine)}>编辑本句叠行歌词…</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => arrangeAt("insert", contextLine)}>在此句后插入段落…</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => arrangeAt("order", contextLine)}>整理段落与重复段…</ContextMenu.Item>
+          <ContextMenu.Separator className="library-menu-separator" />
+          <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => insertTabAt(contextLine)}>在此句后插入六线谱间奏…</ContextMenu.Item>
+          <ContextMenu.Item className="library-menu-item" disabled={busy}
+            onSelect={() => insertTabAt()}>在谱首插入六线谱前奏…</ContextMenu.Item>
+        </>}
+      </ContextMenu.Content>
+    </ContextMenu.Portal>
+  </ContextMenu.Root>;
+}

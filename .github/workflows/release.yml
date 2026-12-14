@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.1.0-beta.1 or 1.0.0)'
+        description: 'Release version (e.g. 2.0.0-beta.1 or 2.0.0)'
         required: false
         type: string
+      include_legacy_velopack_bridge:
+        description: 'Include Velopack transition bridge assets for legacy .NET v1.6.x clients'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -22,87 +27,71 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          dotnet-version: '10.0.x'
+          components: clippy
 
-      - name: Determine version
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
+
+      - name: Determine release version
         id: version
         shell: pwsh
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          INCLUDE_BRIDGE: ${{ inputs.include_legacy_velopack_bridge }}
         run: |
-          . ./scripts/ReleasePackaging.ps1
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $ver = $env:GITHUB_REF_NAME
+            $ver = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:REQUESTED_VERSION)) {
+            $ver = $env:REQUESTED_VERSION.Trim().TrimStart('v', 'V')
           } else {
-            $ver = $env:REQUESTED_VERSION
+            $conf = Get-Content app/Xianpu.Tauri/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+            $ver = $conf.version
           }
-          if ([string]::IsNullOrWhiteSpace($ver)) {
-            [xml]$project = Get-Content app/Xianpu.Desktop/Xianpu.Desktop.csproj -Raw
-            $ver = $project.Project.PropertyGroup.Version
-          }
-          $plan = Get-StringNoteReleasePlan -Version $ver
-          "version=$($plan.Version)" >> $env:GITHUB_OUTPUT
-          "velopack=$($plan.UseVelopack.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          "prerelease=$($plan.IsPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved version: $($plan.Version), Velopack: $($plan.UseVelopack)"
+          $isPre = $ver.Contains('-')
+          $bridge = if ($env:GITHUB_REF_TYPE -eq 'tag') { $ver.StartsWith('2.0.') } else { $env:INCLUDE_BRIDGE -ne 'false' }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "prerelease=$($isPre.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "bridge=$($bridge.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved version=$ver, prerelease=$isPre, legacyBridge=$bridge"
 
-      - name: Run unit tests
+      - name: Install frontend dependencies
+        working-directory: app/Xianpu.Tauri
+        shell: pwsh
+        run: npm ci
+
+      - name: Run frontend and Rust checks
         shell: pwsh
         run: |
-          dotnet test tests/Xianpu.Desktop.Tests/Xianpu.Desktop.Tests.csproj -c Release
+          Push-Location app/Xianpu.Tauri
+          npx tsc --noEmit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish self-contained win-x64
+      - name: Build Tauri NSIS installer and updater artifacts
+        working-directory: app/Xianpu.Tauri
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          dotnet publish app/Xianpu.Desktop/Xianpu.Desktop.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:Version=$ver `
-            -o publish-win-x64
-
-      - name: Create portable zip
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $portableStage = "portable-win-x64"
-          if (Test-Path $portableStage) { Remove-Item -Path $portableStage -Recurse -Force }
-          Copy-Item -Path "publish-win-x64" -Destination $portableStage -Recurse -Force
-          Copy-Item -Path "README.md" -Destination (Join-Path $portableStage "README.txt") -Force
-          Copy-Item -LiteralPath "启动弦谱.cmd" -Destination (Join-Path $portableStage "Start-Xianpu.cmd") -Force
-          Compress-Archive -Path "$portableStage\*" -DestinationPath "dist\StringNote-Portable-win-x64-$ver.zip" -Force
-
-      - name: Build Inno installer for legacy clients
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-          if (-not $iscc) {
-            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            if (Test-Path $defaultPath) {
-              $iscc = $defaultPath
-            }
-          }
-          if (-not $iscc) {
-            choco install innosetup -y
-            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            if (Test-Path $defaultPath) {
-              $iscc = $defaultPath
-            } else {
-              $iscc = "iscc"
-            }
-          }
-          & $iscc "/DAppVersion=$ver" "/DPublishDir=..\publish-win-x64" "installer\StringNote.iss"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
-          }
+          npm run tauri -- build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Extract tag release notes
         id: notes
@@ -120,17 +109,104 @@ jobs:
             echo "body_path=" >> $env:GITHUB_OUTPUT
           }
 
-      - name: Build Velopack installer and update assets
-        if: steps.version.outputs.velopack == 'true'
+      - name: Stage NSIS installer, updater manifest, and portable zip
         shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           RELEASE_NOTES_PATH: ${{ steps.notes.outputs.body_path }}
         run: |
-          . ./scripts/ReleasePackaging.ps1
-          $plan = Get-StringNoteReleasePlan -Version $env:RELEASE_VERSION
-          New-StringNoteVelopackArtifacts -Plan $plan -PublishPath (Join-Path $PWD 'publish-win-x64') -DistPath (Join-Path $PWD 'dist') -GitHubRepository $env:GITHUB_REPOSITORY -ReleaseNotesPath $env:RELEASE_NOTES_PATH
+          $ver = $env:RELEASE_VERSION
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+
+          $releaseDir = "target\release"
+          $exePath = Join-Path $releaseDir "StringNote.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Built executable not found at $exePath"
+          }
+
+          # 1. Stage NSIS installer (+ optional updater signature & latest.json)
+          $nsisDir = Join-Path $releaseDir "bundle\nsis"
+          $nsisExe = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $nsisExe) {
+            throw "NSIS installer not found in $nsisDir"
+          }
+          $setupName = "StringNote-Setup-$ver-x64.exe"
+          Copy-Item -Path $nsisExe.FullName -Destination (Join-Path "dist" $setupName) -Force
+
+          $sigFile = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
+          if ($sigFile) {
+            Copy-Item -Path $sigFile.FullName -Destination (Join-Path "dist" "$setupName.sig") -Force
+            $sigText = (Get-Content -Path $sigFile.FullName -Raw).Trim()
+            $notesText = if ($env:RELEASE_NOTES_PATH -and (Test-Path $env:RELEASE_NOTES_PATH)) {
+              (Get-Content -Path $env:RELEASE_NOTES_PATH -Raw).Trim()
+            } else {
+              "StringNote v$ver"
+            }
+            $manifest = [ordered]@{
+              version   = $ver
+              notes     = $notesText
+              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $sigText
+                  url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/v$ver/$setupName"
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "dist\latest.json" -Encoding UTF8
+          }
+
+          # 2. Stage Portable ZIP
+          $portableStage = "portable-win-x64"
+          if (Test-Path $portableStage) { Remove-Item -Path $portableStage -Recurse -Force }
+          New-Item -ItemType Directory -Path $portableStage -Force | Out-Null
+          Copy-Item -Path $exePath -Destination (Join-Path $portableStage "StringNote.exe") -Force
+          Copy-Item -Path "README.md" -Destination (Join-Path $portableStage "README.txt") -Force
+          Compress-Archive -Path "$portableStage\*" -DestinationPath "dist\StringNote-Portable-win-x64-$ver.zip" -Force
+
+      - name: Build Velopack transition bridge for legacy .NET v1.6.x users
+        if: steps.version.outputs.bridge == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          IS_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          RELEASE_NOTES_PATH: ${{ steps.notes.outputs.body_path }}
+        run: |
+          $ver = $env:RELEASE_VERSION
+          $channel = if ($env:IS_PRERELEASE -eq 'true') { 'win-preview' } else { 'win' }
+          dotnet tool install -g vpk
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+
+          $vpkStage = "vpk-stage"
+          $vpkOut = "vpk-out"
+          if (Test-Path $vpkStage) { Remove-Item $vpkStage -Recurse -Force }
+          if (Test-Path $vpkOut) { Remove-Item $vpkOut -Recurse -Force }
+          New-Item -ItemType Directory -Path $vpkStage,$vpkOut -Force | Out-Null
+          Copy-Item -Path "target\release\StringNote.exe" -Destination (Join-Path $vpkStage "StringNote.exe") -Force
+
+          $args = @(
+            'pack',
+            '--packId', 'StringNote',
+            '--packTitle', 'StringNote',
+            '--packVersion', $ver,
+            '--packDir', $vpkStage,
+            '--mainExe', 'StringNote.exe',
+            '--icon', 'assets\icons\StringNote.ico',
+            '--channel', $channel,
+            '--outputDir', $vpkOut
+          )
+          if ($env:RELEASE_NOTES_PATH -and (Test-Path $env:RELEASE_NOTES_PATH)) {
+            $args += @('--releaseNotes', $env:RELEASE_NOTES_PATH)
+          }
+          & vpk @args
+          if ($LASTEXITCODE -ne 0) { throw "Velopack bridge packaging failed with exit code $LASTEXITCODE" }
+
+          $vpkSetup = Join-Path $vpkOut "StringNote-$channel-Setup.exe"
+          if (Test-Path $vpkSetup) {
+            Copy-Item -Path $vpkSetup -Destination "dist\StringNote-Install-$ver.exe" -Force
+          }
+          Get-ChildItem -Path $vpkOut -Filter "releases.*.json" | ForEach-Object { Copy-Item $_.FullName -Destination "dist\" -Force }
+          Get-ChildItem -Path $vpkOut -Filter "StringNote-*.nupkg" | ForEach-Object { Copy-Item $_.FullName -Destination "dist\" -Force }
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -142,7 +218,9 @@ jobs:
           generate_release_notes: true
           files: |
             dist/StringNote-Setup-*.exe
-            dist/StringNote-Install-*.exe
+            dist/StringNote-Setup-*.exe.sig
+            dist/latest.json
             dist/StringNote-Portable-*.zip
+            dist/StringNote-Install-*.exe
             dist/releases.*.json
             dist/StringNote-*.nupkg

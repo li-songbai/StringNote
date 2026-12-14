@@ -1,0 +1,651 @@
+use crate::{
+    PreparedTrack,
+    tab_expression::{mix_strike, pitch_at},
+};
+use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
+use std::{
+    io::Cursor,
+    num::{NonZeroU16, NonZeroU32},
+    sync::{Arc, OnceLock, RwLock},
+};
+use stringnote_score::{TabPitchEffect, TabPlaybackLink, TabPlaybackStep, TabStrike};
+
+const SAMPLE_RATE: u32 = 48_000;
+const BEND_RANGE: i32 = 12;
+/// 15 isolated MIDI melody channels (skipping GM percussion channel 9).
+const MELODY_CHANNELS: [i32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+type Bank = OnceLock<Result<Arc<SoundFont>, String>>;
+pub const MAX_CUSTOM_SOUNDFONT_BYTES: usize = 64 * 1024 * 1024;
+static OVERRIDES: RwLock<[Option<CustomSoundFont>; 4]> = RwLock::new([None, None, None, None]);
+
+#[derive(Clone)]
+pub struct CustomSoundFont(Arc<SoundFont>);
+
+impl CustomSoundFont {
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 12 || bytes.len() > MAX_CUSTOM_SOUNDFONT_BYTES
+            || bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"sfbk")
+        {
+            return Err("请选择 64 MiB 以内的有效 SoundFont 2 文件。".into());
+        }
+        let length = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let end = length.checked_add(8).filter(|end| (12..=bytes.len()).contains(end))
+            .ok_or("SoundFont 文件数据不完整。")?;
+        let soundfont = SoundFont::new(&mut Cursor::new(&bytes[..end]))
+            .map_err(|error| error.to_string())?;
+        if !soundfont.get_presets().iter().any(|preset| (0..128).contains(&preset.get_bank_number())) {
+            return Err("SoundFont 中没有可试听的乐器预设。".into());
+        }
+        Ok(Self(Arc::new(soundfont)))
+    }
+}
+
+pub fn set_custom_soundfont(tone: GuitarTone, font: Option<CustomSoundFont>) -> Result<(), String> {
+    OVERRIDES.write().map_err(|_| "音色槽暂不可用。")?[tone.slot()] = font;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct StringVoice {
+    channel: i32,
+    key: i32,
+    pitch: i32,
+    link: TabPlaybackLink,
+    let_ring: bool,
+    bend: f64,
+}
+
+struct PitchMotion {
+    effect: Option<TabPitchEffect>,
+    origin: f64,
+    base: f64,
+    start: usize,
+    duration: usize,
+    transition: usize,
+    last: f64,
+}
+
+impl PitchMotion {
+    fn at(&self, frame: usize) -> f64 {
+        let frame = frame.saturating_sub(self.start);
+        let progress = (frame as f64 / self.duration.max(1) as f64).min(1.0);
+        let seconds = frame as f64 / f64::from(SAMPLE_RATE);
+        let target = self.base
+            + self
+                .effect
+                .as_ref()
+                .map_or(0.0, |effect| pitch_at(effect, progress, seconds));
+        if self.transition == 0 {
+            return target;
+        }
+        let blend = (frame as f64 / self.transition as f64).min(1.0);
+        self.origin + (target - self.origin) * blend
+    }
+}
+
+fn bend(synth: &mut Synthesizer, channel: i32, semitones: f64) {
+    let value = (8192.0 + semitones * 8192.0 / f64::from(BEND_RANGE))
+        .round()
+        .clamp(0.0, 16383.0) as i32;
+    synth.process_midi_message(channel, 0xE0, value & 127, value >> 7);
+}
+
+fn release(synth: &mut Synthesizer, voice: &mut Option<StringVoice>, fast_damp: bool) {
+    if let Some(voice) = voice.take() {
+        if fast_damp {
+            // CC11 expression drop for crisp palm-mute / rest / dead-string damping.
+            synth.process_midi_message(voice.channel, 0xB0, 11, 0);
+        }
+        synth.note_off(voice.channel, voice.key);
+    }
+}
+
+fn allocate_channel(cursor: &mut usize, voices: &[Option<StringVoice>; 6]) -> i32 {
+    for _ in 0..MELODY_CHANNELS.len() {
+        let candidate = MELODY_CHANNELS[*cursor % MELODY_CHANNELS.len()];
+        *cursor = (*cursor + 1) % MELODY_CHANNELS.len();
+        if !voices.iter().any(|voice| voice.is_some_and(|v| v.channel == candidate)) {
+            return candidate;
+        }
+    }
+    let fallback = MELODY_CHANNELS[*cursor % MELODY_CHANNELS.len()];
+    *cursor = (*cursor + 1) % MELODY_CHANNELS.len();
+    fallback
+}
+
+#[derive(Clone, Copy, Default)]
+pub enum GuitarTone {
+    #[default]
+    Steel,
+    Nylon,
+    Electric,
+    Overdrive,
+}
+
+impl GuitarTone {
+    fn slot(self) -> usize {
+        match self { Self::Steel => 0, Self::Nylon => 1, Self::Electric => 2, Self::Overdrive => 3 }
+    }
+
+    fn bank(self) -> Result<(Arc<SoundFont>, i32, bool), String> {
+        static STEEL: Bank = OnceLock::new();
+        static NYLON: Bank = OnceLock::new();
+        static ELECTRIC: Bank = OnceLock::new();
+        let (cache, bytes, program): (&Bank, &[u8], i32) = match self {
+            Self::Steel => (
+                &STEEL,
+                include_bytes!("../../../assets/SoundFonts/guitar_acoustic.sf2"),
+                25,
+            ),
+            Self::Nylon => (
+                &NYLON,
+                include_bytes!("../../../assets/SoundFonts/guitar_nylon.sf2"),
+                24,
+            ),
+            Self::Electric | Self::Overdrive => (
+                &ELECTRIC,
+                include_bytes!("../../../assets/SoundFonts/guitar_electric_clean.sf2"),
+                27,
+            ),
+        };
+        if let Some(font) = &OVERRIDES.read().map_err(|_| "音色槽暂不可用。")?[self.slot()] {
+            let custom_program = if matches!(self, Self::Overdrive) { 29 } else { program };
+            return Ok((Arc::clone(&font.0), custom_program, true));
+        }
+        let bank = cache.get_or_init(|| {
+            SoundFont::new(&mut Cursor::new(bytes))
+                .map(Arc::new)
+                .map_err(|error| error.to_string())
+        });
+        bank.as_ref()
+            .map(|bank| (Arc::clone(bank), program, false))
+            .map_err(Clone::clone)
+    }
+}
+
+pub(super) fn render_tab_preview(
+    steps: impl IntoIterator<Item = TabPlaybackStep>,
+    bpm: f64,
+    tone: GuitarTone,
+) -> Result<PreparedTrack, String> {
+    if !(12.0..=360.0).contains(&bpm) {
+        return Err("六线谱试听速度超出范围。".into());
+    }
+    let (bank, program, custom) = tone.bank()?;
+    let presets = bank.get_presets();
+    let preset = presets
+        .iter()
+        .filter(|preset| (0..128).contains(&preset.get_bank_number()))
+        .min_by_key(|preset| {
+            (
+                preset.get_patch_number() != program,
+                preset.get_bank_number(),
+            )
+        })
+        .ok_or("吉他 SoundFont 没有可用的预设。")?;
+    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
+    let mut voices: [Option<StringVoice>; 6] = [None; 6];
+    let mut channel_cursor = 0usize;
+    for channel in MELODY_CHANNELS {
+        synth.process_midi_message(channel, 0xB0, 0, preset.get_bank_number());
+        synth.process_midi_message(channel, 0xC0, preset.get_patch_number(), 0);
+        synth.process_midi_message(channel, 0xB0, 11, 127);
+        for (controller, value) in [(101, 0), (100, 0), (6, BEND_RANGE), (38, 0)] {
+            synth.process_midi_message(channel, 0xB0, controller, value);
+        }
+    }
+    let mut pcm = Vec::new();
+    let mut left = [0.0; 1024];
+    let mut right = [0.0; 1024];
+    let mut elapsed = 0.0;
+    let mut has_notes = false;
+    let mut strikes = Vec::new();
+    for step in steps {
+        let beats = step.quarter_beats;
+        elapsed += beats * 60.0 / bpm;
+        if !beats.is_finite() || beats <= 0.0 || elapsed > 600.0 {
+            return Err("六线谱试听时值无效或总长超过 10 分钟。".into());
+        }
+        let end = (elapsed * f64::from(SAMPLE_RATE)).round() as usize;
+        let frames = end - pcm.len() / 2;
+        if frames == 0 {
+            continue;
+        }
+        if step.strike != TabStrike::None {
+            strikes.push((pcm.len() / 2, step.strike));
+        }
+        has_notes |= !step.notes.is_empty() || step.strike != TabStrike::None;
+        for (string, voice) in voices.iter_mut().enumerate() {
+            let hard_stop = step.is_rest
+                || step.strike == TabStrike::Mute
+                || step.dead_strings & (1 << string) != 0;
+            if hard_stop
+                || voice.is_some_and(|voice| !voice.let_ring && voice.link == TabPlaybackLink::None)
+            {
+                release(&mut synth, voice, hard_stop);
+            }
+        }
+        let mut render = |synth: &mut Synthesizer,
+                          motions: &mut [Option<(i32, PitchMotion)>; 6],
+                          mut frame: usize,
+                          end: usize| {
+            let block = if motions.iter().any(Option::is_some) {
+                64
+            } else {
+                left.len()
+            };
+            while frame < end {
+                for motion in motions.iter_mut().flatten() {
+                    let pitch = motion.1.at(frame);
+                    if pitch != motion.1.last {
+                        bend(synth, motion.0, pitch);
+                        motion.1.last = pitch;
+                    }
+                }
+                let chunk = (end - frame).min(block);
+                synth.render(&mut left[..chunk], &mut right[..chunk]);
+                pcm.extend(
+                    left[..chunk]
+                        .iter()
+                        .zip(&right[..chunk])
+                        .flat_map(|(&l, &r)| [l, r]),
+                );
+                frame += chunk;
+            }
+        };
+        let sample_rate = SAMPLE_RATE as usize;
+        let damped = step.palm_mute || step.strike == TabStrike::Mute;
+        let gate = if damped {
+            (frames * 58 / 100)
+                .clamp(sample_rate * 95 / 1000, sample_rate * 160 / 1000)
+                .min(frames)
+        } else {
+            frames
+        };
+        let interval = (usize::from(step.strum_interval_ms) * sample_rate / 1000)
+            .min(gate / step.notes.len().max(1));
+        let velocity = if step.accent { 114 } else { 90 };
+        let mut rendered = 0;
+        let mut motions = std::array::from_fn(|_| None);
+        let mut muted_strings = [false; 6];
+        for (index, note) in step.notes.into_iter().enumerate() {
+            let string = usize::from(note.string);
+            if string >= voices.len() {
+                return Err("六线谱试听弦号无效。".into());
+            }
+            muted_strings[string] = damped;
+            if index > 0 && interval > 0 {
+                render(&mut synth, &mut motions, rendered, rendered + interval);
+                rendered += interval;
+            }
+            let velocity = if interval == 0 {
+                velocity
+            } else {
+                velocity - index as i32 * 2
+            };
+            let pitch = i32::from(note.pitch);
+            let mut key = pitch;
+            let channel;
+            let initial_bend;
+            let mut transition = 0;
+            match voices[string] {
+                Some(active) if active.link == TabPlaybackLink::Tie && active.pitch == pitch => {
+                    channel = active.channel;
+                    key = active.key;
+                    initial_bend = active.bend;
+                }
+                Some(active)
+                    if note.grace.is_none() && matches!(
+                        active.link,
+                        TabPlaybackLink::Slide
+                            | TabPlaybackLink::HammerOn
+                            | TabPlaybackLink::PullOff
+                    ) && (pitch - active.key).abs() <= BEND_RANGE =>
+                {
+                    channel = active.channel;
+                    key = active.key;
+                    initial_bend = active.bend;
+                    let ms = if active.link == TabPlaybackLink::Slide {
+                        70
+                    } else {
+                        10
+                    };
+                    transition = (sample_rate * ms / 1000).min((gate - rendered) / 2).max(1);
+                }
+                _ => {
+                    release(&mut synth, &mut voices[string], false);
+                    channel = allocate_channel(&mut channel_cursor, &voices);
+                    if let Some((grace, link)) = note.grace {
+                        initial_bend = f64::from((i32::from(grace) - pitch).clamp(-BEND_RANGE, BEND_RANGE));
+                        let milliseconds = match link {
+                            TabPlaybackLink::HammerOn | TabPlaybackLink::PullOff => 18,
+                            TabPlaybackLink::Tie => 32,
+                            _ => 65,
+                        };
+                        transition = (sample_rate * milliseconds / 1000).min((gate - rendered) / 2).max(1);
+                    } else {
+                        initial_bend = note.pitch_effect.as_ref().map_or(0.0, |effect| pitch_at(effect, 0.0, 0.0));
+                    }
+                    synth.process_midi_message(channel, 0xB0, 11, 127);
+                    bend(&mut synth, channel, initial_bend);
+                    synth.note_on(channel, pitch, velocity.max(1));
+                }
+            }
+            if transition > 0 || note.pitch_effect.is_some() {
+                motions[string] = Some((channel, PitchMotion {
+                    effect: note.pitch_effect,
+                    start: rendered,
+                    duration: gate - rendered,
+                    base: f64::from(pitch - key),
+                    origin: initial_bend,
+                    transition,
+                    last: initial_bend,
+                }));
+            }
+            voices[string] = Some(StringVoice {
+                channel,
+                key,
+                pitch,
+                link: note.link_to_next,
+                let_ring: step.let_ring,
+                bend: initial_bend,
+            });
+        }
+        render(&mut synth, &mut motions, rendered, gate);
+        for (string, voice) in voices.iter_mut().enumerate() {
+            if muted_strings[string] {
+                release(&mut synth, voice, true);
+                motions[string] = None;
+            } else if let Some((_, motion)) = &motions[string]
+                && let Some(voice) = voice
+            {
+                voice.bend = motion.last;
+            }
+        }
+        if gate < frames {
+            render(&mut synth, &mut motions, gate, frames);
+        }
+    }
+    if !has_notes || pcm.is_empty() {
+        return Err("当前谱段没有可试听的音符。".into());
+    }
+    crate::tone_shape::shape(&mut pcm, SAMPLE_RATE, tone, custom, crate::tone_shape::studio_tone());
+    // Keep tablature body strikes and mute cues dry; room/cabinet processing applies to guitar notes.
+    for (frame, strike) in strikes {
+        mix_strike(&mut pcm, frame, SAMPLE_RATE, strike);
+    }
+    let peak = pcm
+        .iter()
+        .fold(1.0_f32, |max, sample| max.max(sample.abs()));
+    if peak > 1.0 {
+        pcm.iter_mut().for_each(|sample| *sample /= peak);
+    }
+    let fade = pcm.len().min(SAMPLE_RATE as usize / 50);
+    for (index, sample) in pcm.rchunks_exact_mut(2).take(fade / 2).enumerate() {
+        let gain = (index * 2) as f32 / fade as f32;
+        sample.iter_mut().for_each(|value| *value *= gain);
+    }
+    Ok(PreparedTrack {
+        channels: NonZeroU16::new(2).unwrap(),
+        sample_rate: NonZeroU32::new(SAMPLE_RATE).unwrap(),
+        samples: pcm,
+        start_seconds: 0.0,
+        end_seconds: elapsed,
+    })
+}
+
+/// Renders a batch of individual guitar note samples (mono i16 PCM) using the selected SoundFont
+/// and cabinet/overdrive tone shaper. Binary layout:
+/// `[u32 sample_rate][u32 count]([u8 midi][u32 sample_len][i16 samples...])` (little-endian).
+pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<u8>, String> {
+    if midis.is_empty() || midis.len() > 64 {
+        return Err("采样音符数量需在 1–64 之间。".into());
+    }
+    let (bank, program, custom) = tone.bank()?;
+    let preset = bank
+        .get_presets()
+        .iter()
+        .filter(|preset| (0..128).contains(&preset.get_bank_number()))
+        .min_by_key(|preset| (preset.get_patch_number() != program, preset.get_bank_number()))
+        .ok_or("吉他 SoundFont 没有可用的预设。")?;
+    let frames = (SAMPLE_RATE as usize * 115) / 100; // 1.15s per note for drills, grooves & ear chords
+    let gate = (SAMPLE_RATE as usize * 95) / 100;
+    let studio = crate::tone_shape::studio_tone();
+    let mut unique = Vec::with_capacity(midis.len());
+    for &raw in midis {
+        let clamped = raw.clamp(24, 108);
+        if !unique.contains(&clamped) {
+            unique.push(clamped);
+        }
+    }
+    let mut out = Vec::with_capacity(8 + unique.len() * (5 + frames * 2));
+    out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    out.extend_from_slice(&(unique.len() as u32).to_le_bytes());
+    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    let mut left = [0.0_f32; 1024];
+    let mut right = [0.0_f32; 1024];
+    let mut stereo = Vec::with_capacity(frames * 2);
+
+    for midi in unique {
+        let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
+        synth.process_midi_message(0, 0xB0, 0, preset.get_bank_number());
+        synth.process_midi_message(0, 0xC0, preset.get_patch_number(), 0);
+        synth.note_on(0, i32::from(midi), 112);
+
+        stereo.clear();
+        let mut done = 0;
+        let mut released = false;
+        while done < frames {
+            if !released && done >= gate {
+                synth.note_off(0, i32::from(midi));
+                released = true;
+            }
+            let next_stop = if released { frames } else { gate };
+            let chunk = (next_stop - done).min(left.len());
+            synth.render(&mut left[..chunk], &mut right[..chunk]);
+            for i in 0..chunk {
+                stereo.push(left[i]);
+                stereo.push(right[i]);
+            }
+            done += chunk;
+        }
+
+        crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
+
+        let mut peak = 0.001_f32;
+        let mut mono = Vec::with_capacity(frames);
+        for pair in stereo.as_chunks::<2>().0 {
+            let s = (pair[0] + pair[1]) * 0.5;
+            peak = peak.max(s.abs());
+            mono.push(s);
+        }
+        let scale = (0.90 / peak).min(3.5);
+        let fade = (SAMPLE_RATE as usize / 40).min(mono.len());
+        let tail_start = mono.len().saturating_sub(fade);
+
+        out.push(midi);
+        out.extend_from_slice(&(mono.len() as u32).to_le_bytes());
+        for (idx, sample) in mono.into_iter().enumerate() {
+            let env = if idx >= tail_start && fade > 0 {
+                (frames.saturating_sub(idx) as f32) / (fade as f32)
+            } else {
+                1.0
+            };
+            let clamped = (sample * scale * env).clamp(-1.0, 1.0);
+            let pcm16 = (clamped * 32767.0).round() as i16;
+            out.extend_from_slice(&pcm16.to_le_bytes());
+        }
+    }
+
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_custom_banks_before_installing_them() {
+        let nylon = include_bytes!("../../../assets/SoundFonts/guitar_nylon.sf2");
+        assert!(CustomSoundFont::parse(nylon).is_ok());
+        assert!(CustomSoundFont::parse(&nylon[..12]).is_err());
+        assert!(CustomSoundFont::parse(b"RIFF\x04\x00\x00\x00WAVE").is_err());
+    }
+    use stringnote_score::TabPlaybackNote;
+
+    fn step(quarter_beats: f64, pitches: &[u8]) -> TabPlaybackStep {
+        TabPlaybackStep {
+            bar: 0,
+            visit: 0,
+            columns: (0.0, 1.0),
+            quarter_beats,
+            notes: pitches
+                .iter()
+                .enumerate()
+                .map(|(string, &pitch)| TabPlaybackNote {
+                    string: string as u8,
+                    pitch,
+                    link_to_next: TabPlaybackLink::None,
+                    pitch_effect: None,
+                    grace: None,
+                })
+                .collect(),
+            strum_interval_ms: 0,
+            accent: false,
+            palm_mute: false,
+            let_ring: false,
+            is_rest: false,
+            strike: TabStrike::None,
+            dead_strings: 0,
+        }
+    }
+
+    #[test]
+    fn renders_a_score_chord_with_and_without_capo_without_opening_audio_output() {
+        let frets = [None, Some(3), Some(2), Some(0), Some(1), Some(0)];
+        let render = |capo| {
+            let chord = stringnote_score::chord_audition_step(frets, capo).unwrap();
+            render_tab_preview([chord], 120.0, GuitarTone::Steel).unwrap()
+        };
+        let open = render("");
+        let capo = render("2");
+        assert!(open.samples.iter().any(|sample| sample.abs() > 0.01));
+        assert!(capo.samples.iter().any(|sample| sample.abs() > 0.01));
+        assert_eq!(open.samples.len(), capo.samples.len());
+        assert_ne!(open.samples, capo.samples);
+    }
+
+    #[test]
+    fn tied_note_matches_an_unsplit_sustained_note() {
+        let mut first = step(1.0, &[52]);
+        first.notes[0].link_to_next = TabPlaybackLink::Tie;
+        let tied = render_tab_preview([first, step(1.0, &[52])], 120.0, GuitarTone::Steel).unwrap();
+        let sustained = render_tab_preview([step(2.0, &[52])], 120.0, GuitarTone::Steel).unwrap();
+        assert_eq!(tied.samples, sustained.samples);
+    }
+
+    #[test]
+    fn grace_note_changes_attack_without_extending_the_beat() {
+        let plain = render_tab_preview([step(1.0, &[64])], 120.0, GuitarTone::Steel).unwrap();
+        let mut slide = step(1.0, &[64]);
+        slide.notes[0].grace = Some((60, TabPlaybackLink::Slide));
+        let mut hammer = step(1.0, &[64]);
+        hammer.notes[0].grace = Some((60, TabPlaybackLink::HammerOn));
+        let slide = render_tab_preview([slide], 120.0, GuitarTone::Steel).unwrap();
+        let hammer = render_tab_preview([hammer], 120.0, GuitarTone::Steel).unwrap();
+        assert_eq!(slide.samples.len(), plain.samples.len());
+        assert_eq!(hammer.samples.len(), plain.samples.len());
+        assert_ne!(slide.samples[..4096], plain.samples[..4096]);
+        assert_ne!(slide.samples[..4096], hammer.samples[..4096]);
+    }
+
+    #[test]
+    fn pitch_curve_and_percussion_change_audio_without_altering_duration() {
+        let plain = render_tab_preview([step(2.0, &[64])], 120.0, GuitarTone::Steel).unwrap();
+        let mut bent = step(2.0, &[64]);
+        bent.notes[0].pitch_effect = Some(TabPitchEffect {
+            curve: vec![(0.0, 0.0), (0.4, 2.0), (1.0, 0.0)],
+            vibrato: Some((5.5, 0.3, 0.2)),
+        });
+        let bent = render_tab_preview([bent], 120.0, GuitarTone::Steel).unwrap();
+        let mut struck = step(2.0, &[]);
+        struck.strike = TabStrike::Slap;
+        let struck = render_tab_preview([struck], 120.0, GuitarTone::Steel).unwrap();
+        assert_eq!(bent.samples.len(), plain.samples.len());
+        assert_ne!(bent.samples, plain.samples);
+        assert_eq!(struck.samples.len(), plain.samples.len());
+        assert!(
+            struck.samples[..2048]
+                .iter()
+                .any(|sample| sample.abs() > 0.01)
+        );
+        let strike_tail = (SAMPLE_RATE as usize * 60 / 1000) * 2;
+        assert!(
+            struck.samples[strike_tail..]
+                .iter()
+                .all(|sample| sample.abs() < 1e-6)
+        );
+    }
+
+    #[test]
+    fn articulations_change_the_audio_without_changing_playback_length() {
+        let render = |strum_interval_ms, accent, palm_mute| {
+            let mut note = step(2.0, &[40, 52, 64]);
+            note.strum_interval_ms = strum_interval_ms;
+            note.accent = accent;
+            note.palm_mute = palm_mute;
+            render_tab_preview([note], 120.0, GuitarTone::Steel)
+                .unwrap()
+                .samples
+        };
+        let plain = render(0, false, false);
+        for articulated in [
+            render(26, false, false),
+            render(0, true, false),
+            render(0, false, true),
+        ] {
+            assert_eq!(articulated.len(), plain.len());
+            assert_ne!(articulated, plain);
+        }
+    }
+
+    #[test]
+    fn slower_tab_preview_keeps_the_same_note_attack_and_extends_the_beat() {
+        let fast = render_tab_preview([step(1.0, &[64])], 90.0, GuitarTone::Steel).unwrap();
+        let slow = render_tab_preview([step(1.0, &[64])], 76.5, GuitarTone::Steel).unwrap();
+        let frames_per_minute = f64::from(SAMPLE_RATE) * 60.0;
+        assert_eq!(fast.samples.len(), (frames_per_minute / 90.0).round() as usize * 2);
+        assert_eq!(slow.samples.len(), (frames_per_minute / 76.5).round() as usize * 2);
+        assert_eq!(&fast.samples[..4096], &slow.samples[..4096]);
+    }
+
+    #[test]
+    fn renders_all_bundled_guitar_tones_with_correct_timing() {
+        let mut tracks = Vec::new();
+        for tone in [
+            GuitarTone::Steel,
+            GuitarTone::Nylon,
+            GuitarTone::Electric,
+            GuitarTone::Overdrive,
+        ] {
+            let steps = [step(0.5, &[]), step(0.5, &[64, 67])];
+            let preview = render_tab_preview(steps, 120.0, tone).unwrap();
+            let middle = SAMPLE_RATE as usize / 2;
+            assert_eq!(preview.samples.len(), middle * 2);
+            assert!(
+                preview.samples[..middle]
+                    .iter()
+                    .all(|sample| sample.abs() < 1e-6)
+            );
+            assert!(
+                preview.samples[middle..]
+                    .iter()
+                    .any(|sample| sample.abs() > 1e-3)
+            );
+            tracks.push(preview.samples);
+        }
+        assert_ne!(tracks[0], tracks[1]);
+        assert_ne!(tracks[1], tracks[2]);
+    }
+}

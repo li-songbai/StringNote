@@ -1,0 +1,208 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { scorePageForTabPosition, tabPreviewBoxes, type ScoreLayout } from "@/score";
+import { usePlaybackClock, type GuideVisit } from "@/session";
+import { tabColumnOffset } from "@/tab";
+
+export type TabPreviewStatus = { kind: "countIn" } | { kind: "playing"; bar: number; column: number } | { kind: "finished" };
+
+export function PaperTabPlayhead({ layout, page, section, showPage, finished }: {
+  layout: ScoreLayout;
+  page?: number;
+  section: number;
+  showPage: (page: number) => void;
+  finished: () => void;
+}) {
+  const [position, setPosition] = useState<{ bar: number; column: number }>();
+  const highlight = useRef<HTMLDivElement>(null);
+  const boxes = useMemo(() => tabPreviewBoxes(layout, section, page), [layout, page, section]);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await invoke<TabPreviewStatus>("tab_preview_status");
+        if (disposed) return;
+        if (status.kind === "finished") { finished(); return; }
+        if (status.kind === "playing") {
+          setPosition((previous) => previous?.bar === status.bar && previous.column === status.column
+            ? previous : status);
+        }
+        timer = setTimeout(poll, 35);
+      } catch {
+        if (!disposed) finished();
+      }
+    }
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [finished]);
+
+  const box = position && boxes.find((box) =>
+    box.bar === position.bar && box.first <= position.column && position.column < box.end);
+  useEffect(() => {
+    if (!position || box || page === undefined) return;
+    const next = scorePageForTabPosition(layout, section, position.bar, position.column);
+    if (next >= 0 && next !== page) showPage(next);
+  }, [box, layout, page, position, section, showPage]);
+  useEffect(() => {
+    if (box) highlight.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [box]);
+  if (!box || !position) return null;
+  const cursor = tabColumnOffset(box, position.column) * 100 / box.width;
+  return <div className="score-playhead" aria-hidden="true">
+    <div ref={highlight} className="score-tab-playing"
+      style={{ left: `${box.xPercent}%`, top: `${box.yPercent}%`, width: `${box.widthPercent}%`, height: `${box.heightPercent}%` }}>
+      <span className="score-cursor" style={{ left: `${cursor}%` }} />
+    </div>
+  </div>;
+}
+
+function visitAt(visits: GuideVisit[], seconds: number) {
+  let low = 0;
+  let high = visits.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (visits[middle].end <= seconds) low = middle + 1;
+    else high = middle;
+  }
+  return visits[low] && visits[low].start <= seconds ? low : -1;
+}
+
+export function ScorePlayhead({ layout, page, showPage, follow }: {
+  layout: ScoreLayout; page?: number; showPage: (page: number) => void; follow: boolean;
+}) {
+  const guide = usePlaybackClock((state) => state.guide);
+  const seconds = usePlaybackClock((state) => state.seconds);
+  const anchor = useRef<{ visits: GuideVisit[]; index: number } | null>(null);
+  const currentBar = useRef<HTMLButtonElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ pointer: number; visits: GuideVisit[]; first: number; last: number; x: number; y: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [selection, setSelection] = useState<{ visits: GuideVisit[]; first: number; last: number } | null>(null);
+  const dragging = selection !== null && selection.visits === guide?.visits;
+  const boxes = useMemo(() => guide ? Array.from(new Set(guide.visits.map((visit) => visit.section))).flatMap((section) =>
+    tabPreviewBoxes(layout, section, page).map((box) => ({ ...box, section })),
+  ) : [], [guide, layout, page]);
+  const index = guide && seconds !== null ? visitAt(guide.visits, seconds) : -1;
+  const active = guide?.visits[index];
+  const span = seconds === null ? undefined : active?.columns.find(([start, end]) => seconds >= start && seconds < end);
+  const column = span && seconds !== null ? span[2] + (span[3] - span[2]) * (seconds - span[0]) / (span[1] - span[0]) : -1;
+  const visibleBox = active && column >= 0 ? boxes.find((box) =>
+    box.section === active.section && box.bar === active.bar && box.first <= column && column < box.end,
+  ) : undefined;
+  const nextPage = follow && !guide?.idle && !dragging && !visibleBox && page !== undefined && active && column >= 0
+    ? scorePageForTabPosition(layout, active.section, active.bar, column) : -1;
+  useEffect(() => {
+    if (nextPage >= 0 && nextPage !== page) showPage(nextPage);
+  }, [nextPage, page, showPage]);
+  useEffect(() => {
+    if (follow && !guide?.idle && !dragging && visibleBox) {
+      currentBar.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [follow, guide?.idle, dragging, visibleBox]);
+  useEffect(() => {
+    gesture.current = null;
+    setSelection(null);
+  }, [guide, page]);
+
+  if (!guide || seconds === null) return null;
+  const loop = guide.loop;
+  const loopBars = new Set(loop ? guide.visits
+    .filter((visit) => visit.start < loop[1] && visit.end > loop[0]).map((visit) => `${visit.section}:${visit.bar}`) : []);
+
+  const selectedBars = new Set(dragging && selection
+    ? guide.visits.slice(Math.min(selection.first, selection.last), Math.max(selection.first, selection.last) + 1)
+      .map((visit) => `${visit.section}:${visit.bar}`)
+    : []);
+
+  function nearestVisit(section: number, bar: number, reference: number) {
+    if (!guide) return -1;
+    return guide.visits.reduce((best, visit, candidate) =>
+      visit.section === section && visit.bar === bar &&
+      (best < 0 || Math.abs(candidate - reference) < Math.abs(best - reference)) ? candidate : best, -1);
+  }
+
+  function selectRange(first: number, last: number) {
+    if (!guide) return;
+    const range: [number, number] = [guide.visits[Math.min(first, last)].start, guide.visits[Math.max(first, last)].end];
+    usePlaybackClock.setState({ guideAction: { kind: "loop", range } });
+  }
+
+  function choose(section: number, bar: number, extend: boolean) {
+    if (!guide) return;
+    const savedAnchor = anchor.current?.visits === guide.visits ? anchor.current.index : index;
+    const first = extend ? savedAnchor : -1;
+    const nearest = nearestVisit(section, bar, first >= 0 ? first : Math.max(0, index));
+    if (nearest < 0) return;
+    if (extend && first >= 0) selectRange(first, nearest);
+    else {
+      anchor.current = { visits: guide.visits, index: nearest };
+      usePlaybackClock.setState({ guideAction: { kind: "seek", seconds: guide.visits[nearest].start } });
+    }
+  }
+
+  function startDrag(event: PointerEvent<HTMLButtonElement>, section: number, bar: number) {
+    suppressClick.current = false;
+    if (!guide || event.button !== 0 || event.shiftKey || event.pointerType !== "mouse") return;
+    const first = nearestVisit(section, bar, Math.max(0, index));
+    if (first < 0) return;
+    gesture.current = { pointer: event.pointerId, visits: guide.visits, first, last: first, x: event.clientX, y: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function trackDrag(event: PointerEvent<HTMLButtonElement>) {
+    const drag = gesture.current;
+    if (!drag || drag.pointer !== event.pointerId || drag.visits !== guide?.visits) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+    drag.moved = true;
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>(".score-bar-hit");
+    if (hit && layer.current?.contains(hit)) {
+      const last = nearestVisit(Number(hit.dataset.section), Number(hit.dataset.bar), drag.last);
+      if (last >= 0) drag.last = last;
+    }
+    const { visits, first, last } = drag;
+    setSelection((previous) => previous?.visits === visits && previous.first === first && previous.last === last
+      ? previous : { visits, first, last });
+  }
+
+  function endDrag(event: PointerEvent<HTMLButtonElement>, commit: boolean) {
+    const drag = gesture.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (commit) trackDrag(event);
+    gesture.current = null;
+    setSelection(null);
+    if (!drag.moved) return;
+    suppressClick.current = true;
+    if (commit && drag.visits === guide?.visits) selectRange(drag.first, drag.last);
+  }
+
+  return <div ref={layer} className="score-playhead">
+    {boxes.map((box) => {
+      const visible = visibleBox === box;
+      const cursor = visible ? tabColumnOffset(box, column) * 100 / box.width : 0;
+      const id = `${box.section}:${box.bar}`;
+      return <button key={`${id}:${box.first}`} ref={visible ? currentBar : null} type="button" className="score-bar-hit"
+        data-section={box.section} data-bar={box.bar}
+        data-loop={loopBars.has(id) || undefined} data-range-preview={selectedBars.has(id) || undefined}
+        aria-current={visible ? "step" : undefined}
+        aria-label={`定位到谱段 ${box.section + 1} 的第 ${box.bar + 1} 小节`} title="点击定位，拖选或 Shift + 点击设置循环"
+        onPointerDown={(event) => startDrag(event, box.section, box.bar)} onPointerMove={trackDrag}
+        onPointerUp={(event) => endDrag(event, true)} onPointerCancel={(event) => endDrag(event, false)}
+        onLostPointerCapture={(event) => endDrag(event, false)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !gesture.current) return;
+          event.stopPropagation();
+          suppressClick.current = true;
+          gesture.current = null;
+          setSelection(null);
+        }}
+        onClick={(event) => {
+          if (suppressClick.current && event.detail > 0) { suppressClick.current = false; return; }
+          choose(box.section, box.bar, event.shiftKey);
+        }}
+        style={{ left: `${box.xPercent}%`, top: `${box.yPercent}%`, width: `${box.widthPercent}%`, height: `${box.heightPercent}%` }}>
+        {visible && <span className="score-cursor" aria-hidden="true" style={{ left: `${cursor}%` }} />}
+      </button>;
+    })}
+  </div>;
+}
