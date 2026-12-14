@@ -27,15 +27,15 @@
   color: var(--ink);
   background: var(--canvas);
   color-scheme: light;
-  --canvas: #F1F3F5;
+  --canvas: #F2F1ED;
   --paper: #FFFFFF;
-  --subtle: #F7F8FA;
+  --subtle: #F8F7F4;
   --warm-paper: #FDFBF6;
   --warm-border: #E8E2D3;
   --ink: #18181B;
-  --border: #E5E7EB;
-  --input-border: #D4D4D8;
-  --muted: #6B7280;
+  --border: #E4E1D9;
+  --input-border: #CCC8BE;
+  --muted: #62665F;
   --brand: #236B46;
   --brand-hover: #1B5437;
   --primary-fg: #FFFFFF;
@@ -44,7 +44,7 @@
   --tint-ink: #1A5236;
   --danger: #DC2626;
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(15, 23, 42, 0.035);
-  --shadow-paper: 0 2px 6px rgba(15, 23, 42, 0.05), 0 14px 36px -10px rgba(15, 23, 42, 0.08);
+  --shadow-paper: 0 2px 5px rgb(44 39 29 / 5%), 0 12px 28px -16px rgb(44 39 29 / 20%);
 }
 
 .dark {
@@ -245,7 +245,7 @@ body {
 .studio-editor-dialog-header {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border);
-  background: linear-gradient(105deg, var(--tint), var(--paper) 75%);
+  background: var(--paper);
 }
 .studio-dialog-heading { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .studio-editor-dialog-header h2, .tab-workbench-header h2 { font-size: 16px; font-weight: 680; line-height: 1.35; }
@@ -349,9 +349,7 @@ body {
   position: relative; z-index: 20; display: grid; flex: none; align-items: center;
   grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px;
   min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--paper) 94%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  background: var(--paper);
 }
 .studio-header[hidden] { display: none; }
 .studio-header-start, .studio-header-actions { display: flex; align-items: center; gap: 5px; min-width: 0; }
@@ -378,7 +376,11 @@ body {
 }
 .studio-modes button:hover { color: var(--ink); background: var(--border); }
 .studio-modes button[aria-pressed=true] {
-  background: var(--brand); color: var(--primary-fg); font-weight: 600; box-shadow: var(--shadow-card);
+  background: var(--tint); color: var(--tint-ink); font-weight: 700;
+}
+.studio-modes button[aria-pressed=true]::before {
+  content: ""; position: absolute; inset-inline-start: 0; inset-block: 27%;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--brand);
 }
 .studio-modes button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .studio-status { gap: 12px; }
@@ -486,8 +488,8 @@ body {
 .compose-toolbar {
   container: compose-toolbar / inline-size;
   padding: 10px 12px;
-  border-radius:12px;
-  box-shadow:var(--shadow-card);
+  border-radius:9px;
+  box-shadow:none;
 }
 .compose-toolbar[data-tab-only] { padding:8px 12px; }
 .compose-toolbar[data-tab-only] .compose-tools { margin:0; padding:0; border:0; background:transparent; }
@@ -510,11 +512,14 @@ body {
 }
 .compose-palette-label {
   display:flex; align-items:center; justify-content:center; min-width:44px; height:31px; padding:0 6px;
-  color:var(--tint-ink); background:var(--tint); font-size:12px; font-weight:650; white-space:nowrap; border-radius:8px;
+  color:var(--muted); background:transparent; font-size:12px; font-weight:650; white-space:nowrap; border-radius:6px;
 }
 .compose-toolbar .compose-palette-chords [data-slot="button"][aria-pressed] {
-  min-width:36px; border-radius:7px; border-bottom-width:2px; height:31px;
+  min-width:36px; border-radius:6px; height:30px;
   font-size:13px; font-weight:600; padding-inline:8px;
+}
+.compose-palette-chords [data-slot="button"][aria-pressed=false] {
+  border-color: transparent; background: var(--subtle);
 }
 .compose-palette-chords [data-slot="button"][aria-pressed=false]:hover {
   color: var(--tint-ink); border-color: var(--tint-border); background: var(--tint);
@@ -579,7 +584,7 @@ body {
 [data-panning="true"], [data-panning="true"] * { cursor: grabbing !important; }
 /* Keep printed score sheet header crisp light paper even in Dark Practice Mode */
 .score-header { padding: 24px 20px 16px; border-bottom: 1px solid #ECEEF0; text-align: center; color: #18181B; }
-.score-header h1 { margin: 0 0 12px; font-size: clamp(20px, 2.2vw, 26px); font-weight: 750; letter-spacing: .03em; line-height: 1.3; overflow-wrap: anywhere; color: #18181B; }
+.score-header h1 { margin: 0 0 13px; font-size: clamp(22px, 2.35vw, 28px); font-weight: 750; letter-spacing: -.012em; line-height: 1.3; overflow-wrap: anywhere; color: #18181B; }
 .score-header h1 input { width: min(100%, 32em); text-align: center; outline-offset: 4px; color: #18181B; font-weight: inherit; letter-spacing: inherit; }
 .score-header-paged { padding: 10px 16px; }
 .score-header-fields { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 7px; }
@@ -602,7 +607,7 @@ body {
 }
 .score-header-select[data-slot="select-trigger"]:hover { background: transparent; color: var(--brand); }
 /* Force crisp light-paper ink inside printed score header even in Dark Practice Mode */
-.score-header .score-header-field { border-color: transparent; background: #F8F9FA; border-radius: 8px; }
+.score-header .score-header-field { border-color: transparent; background: #F7F6F2; border-radius: 7px; }
 .score-header .score-header-field:hover { border-color: #D1D5DB; background: #F3F4F6; }
 .score-header .score-header-field > span { color: #6B7280; }
 .score-header .score-header-field input,
@@ -672,19 +677,19 @@ body {
 .practice-dock {
   align-self: center; flex: none; width: min(980px, calc(100% - 28px));
   container: practice-dock / inline-size;
-  margin: 0 14px 12px; padding: 12px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 16px;
-  background: color-mix(in srgb, #18181B 82%, var(--brand));
-  color: #f4f4f5; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.14);
+  margin: 0 14px 10px; padding: 8px 12px;
+  border: 1px solid #38453e; border-radius: 12px;
+  background: #202923;
+  color: #f4f4f5; box-shadow: 0 7px 18px -9px rgb(0 0 0 / 55%);
   position: relative; z-index: 4; font-size: 12.5px;
 }
-.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; }
 .practice-dock-caption { display: inline-flex; gap: 6px; align-items: center; padding-inline: 4px 16px; border-right: 1px solid #52525b; color: #f4f4f5; font-weight: 600; font-size: 12.5px; }
 .practice-dock-caption svg, .practice-dock-button svg { width: 14px; height: 14px; }
 .practice-dock .practice-dock-button {
-  display: inline-flex; align-items: center; gap: 5px; padding-inline: 12px; height: 34px;
-  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 9px; color: #f4f4f5;
-  background: rgba(255, 255, 255, 0.08); font-size: 12.5px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 5px; padding-inline: 10px; height: 32px;
+  border: 1px solid transparent; border-radius: 7px; color: #ecf1ed;
+  background: transparent; font-size: 12.5px; font-weight: 500;
   transition: background-color .14s ease, border-color .14s ease;
 }
 .practice-dock .practice-dock-button:hover { background: rgba(255, 255, 255, 0.16); color: white; }
@@ -708,8 +713,8 @@ body {
 .practice-volume-panel input[type=range] { height: 20px; accent-color: #236b46; }
 .practice-dock #backing {
   display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center;
-  gap: 5px 8px; margin: 6px 0 0; padding: 6px; border: 1px solid #52525b; border-radius: 8px;
-  background: #27272a; color: #f4f4f5;
+  gap: 5px 8px; margin: 6px 0 0; padding: 6px; border: 1px solid #414c44; border-radius: 8px;
+  background: #29332c; color: #f4f4f5;
 }
 .practice-backing-main, .practice-backing-progress, .practice-backing-seek, .practice-backing-actions,
 .practice-backing-loop, .practice-backing-pair { display: flex; align-items: center; min-width: 0; }
@@ -732,7 +737,7 @@ body {
 .practice-backing-pair { position: relative; flex-wrap: wrap; }
 .practice-backing-actions > :is(button, div > button)[data-variant=outline],
 .practice-backing-loop [data-slot=button-group] > button[data-variant=outline], .practice-backing-pair > button[data-variant=outline] {
-  border-color: #52525b; background: #3f3f46; color: #f4f4f5;
+  border-color: #536256; background: #354239; color: #f4f4f5;
 }
 .practice-backing :is(button, output) { white-space: nowrap; }
 .practice-transport { display:flex; align-items:center; gap:4px; flex:none; }
