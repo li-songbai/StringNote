@@ -1,4 +1,4 @@
-import { getVersion } from "@tauri-apps/api/app";
+import { buildAppVersion, getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
@@ -106,7 +106,7 @@ export function SettingsPanel({
   const backingVolume = usePracticeVolumes((value) => value.backing);
   const metronomeVolume = usePracticeVolumes((value) => value.metronome);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
-  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [appVersion, setAppVersion] = useState(buildAppVersion);
   const platform = usePlatform();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(latestRelease ?? null);
@@ -126,14 +126,14 @@ export function SettingsPanel({
 
   useEffect(() => {
     refreshStorageStats();
-    void getVersion().then(setAppVersion).catch(() => undefined);
+    void getAppVersion().then(setAppVersion);
   }, [refreshStorageStats]);
 
   const runUpdateCheck = useCallback(async () => {
     setCheckingUpdate(true);
     setUpdateError("");
     try {
-      const ver = await getVersion().catch(() => appVersion);
+      const ver = await getAppVersion();
       setAppVersion(ver);
       const [nativeHandle, info] = await Promise.all([
         checkNativeUpdater(),
@@ -154,7 +154,7 @@ export function SettingsPanel({
     } finally {
       setCheckingUpdate(false);
     }
-  }, [appVersion, message, onReleaseInfo]);
+  }, [message, onReleaseInfo]);
 
   const installNativeUpdate = useCallback(async () => {
     if (!nativeUpdate || installingUpdate) return;
