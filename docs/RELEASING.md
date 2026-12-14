@@ -48,9 +48,9 @@ npm --prefix app/Xianpu.Tauri run tauri -- android build --apk --target aarch64 
 
 ## macOS 候选包（尚未公开发布）
 
-- macOS 独立配置以 macOS 13 为候选最低版本；在 macOS 主机从应用目录运行 `npm ci` 和 `npm run tauri -- build --target aarch64-apple-darwin --bundles app,dmg -- --locked`。Intel 环境对应 `x86_64-apple-darwin`。不复用 Windows 更新清单、托盘或文件关联；首版通过应用内导入，不接管系统 JSON/ZIP。
+- macOS 独立配置以 macOS 13 为候选最低版本；在 macOS 主机从应用目录运行 `npm ci` 和 `npm run tauri -- build --target aarch64-apple-darwin --bundles app,dmg -- --locked`。Intel 环境对应 `x86_64-apple-darwin`。不复用 Windows 更新清单和托盘；访达只关联专用的 .xianpu / .xianpupack，旧复合后缀仍可从应用内导入，不接管系统 JSON/ZIP。
 - [macOS CI](../.github/workflows/macos-ci.yml) 在两种架构上运行 Rust 及前端检查、检查包内麦克风说明与 Mach-O 架构，并用临时曲库验证候选程序启动。Actions 里的 QA DMG **不是公开安装包**，不替代签名、Apple 公证或实际 Mac 验收。
 - 官网外部分发前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
-- 实机逐项确认：首次启动和关闭后重开、从应用内选谱或练琴包、谱面保存和恢复、Finder 打开曲库、吉他示范与伴奏循环、首次授权和拒绝麦克风后的调音器行为。桌面应用包能启动不代表麦克风和播放通过；完成前不把 macOS 状态改成正式发布。
+- 实机逐项确认：首次启动、关闭后重开、Dock 唤回最小化窗口、访达打开展示确认、⌘O 选谱或练琴包、练琴全屏与退出、谱面保存和恢复、Finder 打开曲库、吉他示范与伴奏循环、首次授权和拒绝麦克风后的调音器行为。桌面应用包能启动不代表麦克风和播放通过；完成前不把 macOS 状态改成正式发布。
 
 正式候选包可在 Mac 上运行 `bash scripts/verify-macos-release.sh /path/StringNote.dmg arm64`（Intel 改为 `x86_64`）。它验原样 DMG、公证票据、包内架构、Developer ID、Hardened Runtime 和录音权限，不代替真实调音或快进、变速、循环的体验验收。

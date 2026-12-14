@@ -17,7 +17,7 @@ import {
   type Message,
   type OpenScore,
 } from "@/session";
-import type { DesktopTrayState, LibrarySummary } from "@/api/studio-types";
+import type { LibrarySummary } from "@/api/studio-types";
 
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
@@ -39,7 +39,7 @@ export interface PracticeDockProps {
   practiceMixerOpen: boolean;
   setPracticeMixerOpen: Dispatch<SetStateAction<boolean>>;
   practiceMeterPortal: HTMLDivElement | null;
-  desktopTray?: DesktopTrayState;
+  canPracticeFullscreen: boolean;
   practiceFullscreen: boolean;
   onChangeFullscreen: (enabled: boolean) => void;
   onOpenTuner: () => void;
@@ -65,7 +65,7 @@ export function PracticeDock({
   practiceMixerOpen,
   setPracticeMixerOpen,
   practiceMeterPortal,
-  desktopTray,
+  canPracticeFullscreen,
   practiceFullscreen,
   onChangeFullscreen,
   onOpenTuner,
@@ -182,7 +182,7 @@ export function PracticeDock({
               disabled={busy} onChange={onAttachBacking} />
           </label>
         )}
-        {desktopTray?.practiceFullscreen && (
+        {canPracticeFullscreen && (
           <Button type="button" className="practice-dock-button" variant="outline"
             aria-pressed={practiceFullscreen} title={practiceFullscreen ? "退出全屏（F11 / Esc）" : "全屏看谱（F11）"}
             onClick={() => onChangeFullscreen(!practiceFullscreen)}>

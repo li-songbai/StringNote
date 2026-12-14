@@ -17,7 +17,7 @@ struct Pending {
 #[derive(Default)]
 pub struct OpenInbox(Mutex<(u64, VecDeque<Pending>)>);
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 pub(super) fn acceptable(path: &std::path::Path) -> bool {
     path.is_absolute() && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
         let name = name.to_ascii_lowercase();
@@ -26,7 +26,7 @@ pub(super) fn acceptable(path: &std::path::Path) -> bool {
 }
 
 impl OpenInbox {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos", test))]
     pub(super) fn add(&self, paths: Vec<PathBuf>) {
         let Ok(mut queue) = self.0.lock() else { return; };
         for path in paths.into_iter().filter(|path| acceptable(path)) {
@@ -56,4 +56,44 @@ pub fn pending_platform_open(state: State<'_, OpenInbox>) -> Result<Option<OpenT
 pub fn dismiss_platform_open(state: State<'_, OpenInbox>, id: u64) -> Result<(), String> {
     state.take(id)?;
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn local_finder_url(url: &tauri::Url) -> bool {
+    url.scheme() == "file" && matches!(url.host_str(), None | Some("localhost"))
+        && url.query().is_none() && url.fragment().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_local_finder_file_urls() {
+        for (url, valid) in [
+            ("file:///tmp/Score.xianpu", true),
+            ("file://localhost/tmp/Score.xianpupack", true),
+            ("https://example.org/Score.xianpu", false),
+            ("file://server/share/Score.xianpu", false),
+            ("file:///tmp/Score.xianpu?foo=1", false),
+            ("file:///tmp/Score.xianpu#test", false),
+        ] {
+            assert_eq!(local_finder_url(&tauri::Url::parse(url).unwrap()), valid);
+        }
+    }
+
+    #[test]
+    fn open_queue_preserves_order_deduplicates_and_is_bounded() {
+        let root = std::env::temp_dir();
+        let paths: Vec<_> = (0..40).map(|i| root.join(format!("{i}.xianpu"))).collect();
+        let queue = OpenInbox::default();
+        queue.add(vec![paths[0].clone(), paths[0].clone(), root.join("unrelated.zip")]);
+        queue.add(paths.clone());
+        assert!(queue.take(0).is_err());
+        for (i, path) in paths.iter().enumerate().take(32) {
+            assert_eq!(&queue.take(i as u64 + 1).unwrap(), path);
+        }
+        assert!(queue.take(33).is_err());
+        assert!(queue.take(1).is_err());
+    }
 }

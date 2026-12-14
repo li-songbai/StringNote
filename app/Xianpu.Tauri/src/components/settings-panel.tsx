@@ -284,8 +284,8 @@ export function SettingsPanel({
 
             <section className="settings-card">
               <div>
-                <h3>{inlineAndroid ? "播放偏好" : "播放与窗口偏好"}</h3>
-                <p className="mt-0.5">{inlineAndroid ? "设置自动跟拍和吉他音色润色。" : "控制试听联动、箱体声学润色与桌面托盘行为。"}</p>
+                <h3>{inlineAndroid || platform.macosShell ? "播放偏好" : "播放与窗口偏好"}</h3>
+                <p className="mt-0.5">{inlineAndroid || platform.macosShell ? "设置自动跟拍和吉他音色润色。" : "控制试听联动、箱体声学润色与桌面托盘行为。"}</p>
               </div>
               <div className="divide-y divide-border/70 rounded-xl border border-border/80 bg-secondary/45 px-3.5">
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">

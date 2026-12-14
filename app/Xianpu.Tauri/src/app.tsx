@@ -562,7 +562,7 @@ export function App() {
   }, [currentSongIndex, libraryAdmin]);
 
   // 4. Desktop bridge (tray, file open, global shortcuts, paste)
-  const { desktopTray, setDesktopTray, practiceFullscreen, changePracticeFullscreen } = useDesktopBridge({
+  const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen } = useDesktopBridge({
     mode,
     busy,
     busyRef,
@@ -598,6 +598,7 @@ export function App() {
       setDrawer("settings");
       setJumpToUpdate(true);
     }, []),
+    onMacOpenFile: useCallback(() => importFileRef.current?.click(), []),
     onStepSong: stepSong,
     onOpenShortcuts: useCallback(() => setShortcutsOpen((openState) => !openState), []),
     message,
@@ -761,7 +762,7 @@ export function App() {
         if (file && !busy) scoreIo.importFile(file);
       }}>
       {/* Hidden global file inputs */}
-      <input ref={importFileRef} id="file" type="file" hidden accept=".json,.db,.zip,.xianpupack,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp,.png,.jpg,.jpeg,.webp" onChange={scoreIo.importScore} />
+      <input ref={importFileRef} id="file" type="file" hidden accept=".json,.db,.zip,.xianpu,.xianpupack,.lrc,.txt,.gp3,.gp4,.gp5,.gpx,.gp,.png,.jpg,.jpeg,.webp" onChange={scoreIo.importScore} />
       <input ref={legacyDbRef} id="legacy-backup" type="file" hidden accept=".db,.json" onChange={scoreIo.importBackup} />
       {platform.androidPractice && <input ref={libraryAdmin.soundFontPicker} type="file" hidden
         accept=".sf2,application/octet-stream" onChange={libraryAdmin.acceptSoundFontUpload} />}
@@ -1099,7 +1100,7 @@ export function App() {
               practiceMixerOpen={practiceMixerOpen}
               setPracticeMixerOpen={setPracticeMixerOpen}
               practiceMeterPortal={practiceMeterPortal}
-              desktopTray={desktopTray}
+              canPracticeFullscreen={canPracticeFullscreen}
               practiceFullscreen={practiceFullscreen}
               onChangeFullscreen={changePracticeFullscreen}
               onOpenTuner={() => toggleDrawer("tuner")}

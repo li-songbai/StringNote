@@ -10,7 +10,22 @@
       "../../../assets/icons/StringNote.icns",
       "../../../assets/icons/logo64.png"
     ],
-    "fileAssociations": [],
+    "fileAssociations": [
+      {
+        "ext": [
+          "xianpu"
+        ],
+        "name": "弦笺曲谱文件",
+        "mimeType": "application/json"
+      },
+      {
+        "ext": [
+          "xianpupack"
+        ],
+        "name": "弦笺练琴包",
+        "mimeType": "application/zip"
+      }
+    ],
     "macOS": {
       "minimumSystemVersion": "13.0",
       "entitlements": "Entitlements.macos.plist"

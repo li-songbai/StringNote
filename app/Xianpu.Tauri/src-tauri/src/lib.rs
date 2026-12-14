@@ -1073,7 +1073,7 @@ pub fn run() {
     let builder = platform::desktop_plugins(builder);
     #[cfg(target_os = "android")]
     let builder = platform::android_plugins(builder);
-    builder
+    let application = builder
         .manage(BackingState::default())
         .manage(platform::file_open::OpenInbox::default())
         .setup(|app| {
@@ -1226,8 +1226,9 @@ pub fn run() {
             backing::preview_backing_guide,
             backing::backing_position
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("could not start StringNote");
+    application.run(platform::on_run_event);
 }
 
 #[tauri::command(async)]

@@ -45,6 +45,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           components: clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target-macos-ci'
+          key: macos-${{ matrix.target }}
       - name: Install frontend dependencies and test
         working-directory: app/Xianpu.Tauri
         run: |
