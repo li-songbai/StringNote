@@ -8,11 +8,11 @@ use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
 use tauri::{AppHandle, Emitter, State};
 
-pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, AtomicU32);
+pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>);
 
 impl Default for BackingState {
     fn default() -> Self {
-        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), AtomicU32::new(0.78_f32.to_bits()))
+        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())))
     }
 }
 
@@ -272,7 +272,9 @@ impl BackingState {
         let editor_loop = editor_session.filter(|_| follow_columns && looping)
             .map(|session| (session, Arc::new(steps.clone())));
         let guitar_gain = f32::from_bits(self.3.load(Ordering::Relaxed));
-        let click = click.map(|(meters, click_gain)| Arc::new(TabClick { meters, guitar_gain, click_gain }));
+        let click = click.map(|(meters, click_gain)| Arc::new(TabClick {
+            meters, guitar_gain: Arc::clone(&self.3), click_gain: Arc::new(AtomicU32::new(click_gain.to_bits())),
+        }));
         let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
         let playback = Playback::start_prepared_tab(&self.1, prepared, bpm, looping, count_in, editor_loop.is_some())?;
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
@@ -422,6 +424,9 @@ pub fn set_metronome_volume(state: State<'_, BackingState>, volume: f32) -> Resu
     if !(0.0..=1.0).contains(&volume) { return Err("节拍器音量必须在 0 到 1 之间。".into()); }
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     if let Some(player) = &backing.metronome { player.set_volume(volume)?; }
+    if let Some(click) = backing.tab_preview.as_ref().and_then(|preview| preview.click.as_ref()) {
+        click.click_gain.store(volume.to_bits(), Ordering::Relaxed);
+    }
     backing.metro_prefs.volume = volume;
     Ok(())
 }
@@ -561,7 +566,6 @@ struct GuideRequest {
     revision: i64,
     section: Option<usize>,
     tone: String,
-    volume: f32,
 }
 
 pub(super) fn guitar_tone(tone: &str) -> Result<GuitarTone, String> {
@@ -599,14 +603,13 @@ pub fn preview_backing_guide(
             revision,
             section,
             tone: "steel".into(),
-            volume: 0.0,
         }),
-    }.prepare(&library)?;
+    }.prepare(&library, Arc::default())?;
     Ok(BackingGuidePreview { guide_visits, guide_first_note })
 }
 
 impl SyncRequest {
-    fn prepare(self, library: &Mutex<Library>) -> Result<(BackingSync, Vec<GuideVisit>, Option<f64>), String> {
+    fn prepare(self, library: &Mutex<Library>, guitar_gain: Arc<AtomicU32>) -> Result<(BackingSync, Vec<GuideVisit>, Option<f64>), String> {
         if !(24..=240).contains(&self.bpm) || !(-600.0..=36_000.0).contains(&self.offset) {
             return Err("同步需要有效的基准 BPM 和同步偏移。".into());
         }
@@ -622,7 +625,7 @@ impl SyncRequest {
             let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
             let sections = score.tab_practice_sections(guide.section)?;
             (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
-            Some((sections.into_iter().flat_map(|(_, steps)| steps).collect(), tone, guide.volume))
+            Some((sections.into_iter().flat_map(|(_, steps)| steps).collect(), tone, guitar_gain))
         } else {
             None
         };
@@ -658,7 +661,7 @@ pub fn start_backing(
     };
     let (sync, guide_visits, guide_first_note) = match sync {
         Some(request) => {
-            let (sync, visits, first_note) = request.prepare(&library)?;
+            let (sync, visits, first_note) = request.prepare(&library, Arc::clone(&state.3))?;
             (Some(sync), visits, first_note)
         }
         None => (None, Vec::new(), None),

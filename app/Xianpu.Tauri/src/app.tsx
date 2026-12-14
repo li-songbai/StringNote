@@ -1,7 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { Guitar, ZoomIn, ZoomOut } from "lucide-react";
+import { FilePlus2, FolderOpen, Guitar, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddPaletteChord } from "@/components/add-palette-chord";
@@ -18,7 +18,7 @@ import { LibrarySidebar } from "@/components/library-sidebar";
 import { PracticeDock } from "@/components/practice-dock";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import { StudioDialog } from "@/components/studio-dialog";
-import { StudioHeader } from "@/components/studio-header";
+import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -78,7 +78,6 @@ export function App() {
   const [composeTab, setComposeTab] = useState<ComposeTab>("none");
   const [commandOpen, setCommandOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [jumpToSnapshots, setJumpToSnapshots] = useState(false);
   const [jumpToUpdate, setJumpToUpdate] = useState(false);
   const [latestRelease, setLatestRelease] = useState<ReleaseUpdateInfo | null>(null);
   const [openedVersion, setOpenedVersion] = useState(0);
@@ -104,6 +103,8 @@ export function App() {
   const [tabTarget, setTabTarget] = useState<number | null>(null);
   const [arrangeCurrentSong, setArrangeCurrentSong] = useState(false);
   const [fretboardSolo, setFretboardSolo] = useState<FretboardSoloContext>();
+  const [chosenSection, setChosenSection] = useState(0);
+  const tabSection = Math.min(chosenSection, Math.max(0, (score?.TabSections.length ?? 0) - 1));
   const [previewedTab, setPreviewedTab] = useState<{ id: string; section: number } | null>(null);
   const [focusLine, setFocusLine] = useState<{ index: number; seq: number }>();
   const [pickedChord, setPickedChord] = useState("");
@@ -300,8 +301,16 @@ export function App() {
     message,
   });
 
+  // A workspace button would otherwise consume the next Space as a second click.
+  useLayoutEffect(() => {
+    if (mode === "practice" || mode === "drill" || mode === "theory") {
+      viewport.scoreScroll.current?.focus({ preventScroll: true });
+    }
+  }, [mode, viewport.scoreScroll]);
+
   const setViewportPage = viewport.setPage;
   const open = useCallback((opened: OpenScore) => {
+    setChosenSection(0);
     setComposeTab("none");
     setPracticeScroll(false);
     setViewportPage(0);
@@ -429,6 +438,7 @@ export function App() {
         message("已停止六线谱试听。");
         return;
       }
+      setChosenSection(section);
       const bpm = selected.score.Bpm ?? 0;
       await invoke("start_tab_preview", {
         request: {
@@ -499,6 +509,7 @@ export function App() {
     menu,
     practiceMixerOpen,
     previewedTab,
+    tabSection,
     scoreScroll: viewport.scoreScroll,
     autoOpenedRef,
     setDrawer,
@@ -594,6 +605,16 @@ export function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--canvas)] text-foreground"
+      onClick={(event) => {
+        // Pointer selection should not turn Space into a second click on a song,
+        // beat control or fret. Preserve native keyboard activation and menus.
+        if (!event.detail || (mode !== "practice" && mode !== "drill")) return;
+        const button = event.target instanceof Element ? event.target.closest("button") : null;
+        if (button && button === document.activeElement &&
+          !button.closest("dialog,[role=dialog],[role=menu],[aria-haspopup],[role=tab],[role=combobox]")) {
+          viewport.scoreScroll.current?.focus({ preventScroll: true });
+        }
+      }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -625,7 +646,6 @@ export function App() {
         drawer={drawer}
         isDark={isDark}
         toggleTheme={toggleTheme}
-        switchMode={switchMode}
         toggleDrawer={toggleDrawer}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onTriggerImportFile={() => importFileRef.current?.click()}
@@ -650,14 +670,13 @@ export function App() {
         printLayout={printLayout}
         diagramsPending={diagramsPending}
         onExportFile={(ext) => scoreIo.exportFile(ext)}
-        updateAvailableVersion={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined}
-        onOpenUpdate={() => { setDrawer("settings"); setJumpToUpdate(true); }}
         canStepSong={canStepSong}
         onStepSong={stepSong}
         message={message}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {!(mode === "practice" && practiceFullscreen) && <WorkspaceNav openSettings={() => toggleDrawer("settings")} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} />}
         {sidebarOpen && !(mode === "practice" && practiceFullscreen) && (
           <LibrarySidebar
             mode={mode}
@@ -688,14 +707,11 @@ export function App() {
             onOpenNewCategory={() => libraryAdmin.setNewCategory("")}
             onAllowDrop={libraryAdmin.allowLibraryDrop}
             onDropSong={libraryAdmin.placeLibrarySong}
-            onExportBackup={libraryAdmin.exportLibraryBackup}
-            onTriggerRestoreBackup={() => restoreZipRef.current?.click()}
-            onOpenSnapshots={() => { setJumpToSnapshots(true); setDrawer("settings"); }}
           />
         )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <main ref={viewport.scoreScroll} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "p-4"}`}>
+          <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "p-4"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();
@@ -775,6 +791,8 @@ export function App() {
                 <div className={`mx-auto flex w-full flex-col gap-3 ${mode === "compose" ? "max-w-[1520px]" : practiceFullscreen ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
                   {mode === "compose" && (
                     <ComposeToolbar
+                      tabSection={tabSection}
+                      selectSection={setChosenSection}
                       current={current}
                       busy={busy}
                       status={status}
@@ -884,14 +902,36 @@ export function App() {
                   />
                 </div>
               ) : (
-                <Card className="mx-auto my-12 flex max-w-md flex-col items-center gap-3 p-8 text-center">
-                  <Guitar className="size-10 text-primary" />
-                  <h2 className="text-base font-semibold">欢迎使用弦笺 · StringNote</h2>
-                  <p className="text-xs text-muted-foreground">从左侧曲库选择一首曲谱，或点击上方「导入 / 新建」开始制谱与练琴。</p>
-                  <div className="flex gap-2">
-                    <Button type="button" size="sm" onClick={() => importFileRef.current?.click()}>导入曲谱</Button>
-                    <Button type="button" size="sm" variant="outline" onClick={() => switchMode("theory")}>打开乐理指板</Button>
+                <Card className="studio-welcome">
+                  <svg className="welcome-neck" viewBox="0 0 480 112" aria-hidden="true">
+                    {[36, 118, 195, 268, 337, 402, 464].map(x => (
+                      <line key={x} x1={x} x2={x} y1="12" y2="100" stroke="currentColor" strokeWidth={x === 36 ? 5 : 1.5} />
+                    ))}
+                    {[16, 32, 48, 64, 80, 96].map((y, i) => (
+                      <line key={y} x2="480" y1={y} y2={y} stroke="currentColor" strokeWidth={1 + i * .24} />
+                    ))}
+                    {[[77, 32], [157, 64], [232, 80]].map(([x, y], i) => (
+                      <g key={x}>
+                        <circle cx={x} cy={y} r="12" fill="var(--brand)" />
+                        <text x={x} y={y + 4} textAnchor="middle" fill="var(--primary-fg)" fontSize="12" fontWeight="bold">{i + 1}</text>
+                      </g>
+                    ))}
+                  </svg>
+                  <div className="grid justify-items-center gap-2 px-4">
+                    <h2 className="text-xl font-semibold">弦笺 · StringNote</h2>
+                    <p className="text-sm text-muted-foreground">从曲库选一首歌，或开始写一份新谱。</p>
                   </div>
+                  <div className="flex flex-wrap justify-center gap-2 px-4">
+                    <Button type="button" disabled={busy} onClick={() => importFileRef.current?.click()}>
+                      <FolderOpen aria-hidden="true" />导入曲谱
+                    </Button>
+                    <Button type="button" variant="outline" disabled={busy} onClick={libraryAdmin.createBlankScore}>
+                      <FilePlus2 aria-hidden="true" />新建曲谱
+                    </Button>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => switchMode("theory")}>
+                    <Guitar aria-hidden="true" />打开乐理指板
+                  </Button>
                 </Card>
               )
             )}
@@ -899,6 +939,10 @@ export function App() {
 
           {mode === "practice" && (
             <PracticeDock
+              tabSection={tabSection}
+              selectSection={setChosenSection}
+              previewing={previewedTab?.id === current?.id && !!previewedTab}
+              toggleTab={() => void togglePaperTabPreview(previewedTab?.id === current?.id && previewedTab ? previewedTab.section : tabSection)}
               current={current}
               rows={libraryAdmin.rows}
               busy={busy}
@@ -1096,8 +1140,6 @@ export function App() {
                 snapshots={libraryAdmin.snapshots}
                 selectedSnapshot={libraryAdmin.selectedSnapshot}
                 setSelectedSnapshot={libraryAdmin.setSelectedSnapshot}
-                jumpToSnapshots={jumpToSnapshots}
-                onJumpedToSnapshots={() => setJumpToSnapshots(false)}
                 jumpToUpdate={jumpToUpdate}
                 onJumpedToUpdate={() => setJumpToUpdate(false)}
                 latestRelease={latestRelease}
@@ -1230,8 +1272,8 @@ export function App() {
       )}
       <Toaster theme={isDark ? "dark" : "light"} />
 
-      <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
-        <p id="status" role="status" title={status.text} className={`m-0 truncate ${status.error ? "text-destructive" : "text-muted-foreground"}`}>{status.text}</p>
+      <footer className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
+        <p id="status" role="status" data-error={status.error} title={status.text} className={`m-0 truncate ${status.error ? "text-destructive" : "text-muted-foreground"}`}>{status.text}</p>
         <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
           {mode === "practice" && (
             <div className="practice-footer-controls">

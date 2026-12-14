@@ -24,6 +24,7 @@ export interface UseDesktopBridgeOptions {
   drawer: OverlayDrawer;
   menu: "none" | "import" | "export";
   practiceMixerOpen: boolean;
+  tabSection: number;
   previewedTab: { id: string; section: number } | null;
   scoreScroll: RefObject<HTMLElement | null>;
   autoOpenedRef: MutableRefObject<boolean>;
@@ -61,6 +62,7 @@ export function useDesktopBridge({
   drawer,
   menu,
   practiceMixerOpen,
+  tabSection,
   previewedTab,
   scoreScroll,
   autoOpenedRef,
@@ -313,8 +315,8 @@ export function useDesktopBridge({
   const practiceSpace = useEffectEvent((event: KeyboardEvent) => {
     if (mode !== "practice" || !current || current.backing || event.defaultPrevented || event.repeat ||
       event.code !== "Space" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.isComposing ||
-      document.querySelector("dialog[open]") ||
-      (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable], [role=menu]"))) return;
+      document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]") ||
+      (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"))) return;
     event.preventDefault();
     if (busyRef.current) return;
     if (previewedTab?.id === current.id) {
@@ -322,10 +324,10 @@ export function useDesktopBridge({
       return;
     }
     const paper = scoreScroll.current;
-    const firstTab = current.score.TabSections[0];
-    if (firstTab && current.score.ShowTabSections !== false && paper &&
-      paper.scrollHeight - paper.clientHeight <= 2) {
-      void togglePaperTabPreview(0);
+    const selectedTab = current.score.TabSections[tabSection];
+    if (selectedTab && current.score.ShowTabSections !== false && paper &&
+      (!current.score.Lines.length || paper.scrollHeight - paper.clientHeight <= 2)) {
+      void togglePaperTabPreview(tabSection);
     } else {
       setPracticeScroll((active) => !active);
     }

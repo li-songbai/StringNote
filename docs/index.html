@@ -267,7 +267,7 @@
         <div class="section-header">
           <p class="section-kicker">Interactive Demo</p>
           <h2 class="section-title">现在就在浏览器里试弹：指板、色彩对比、律动与调音基准音</h2>
-          <p class="section-desc">按乐手真实场景分为 <strong>写谱编曲 · 上琴练曲 · 每日练功 · 扒谱与指板</strong> 四大工作区（<kbd>Ctrl</kbd>+<kbd>1</kbd>~<kbd>4</kbd> 秒切）。点击下方即可用浏览器 Web Audio 实时试听核心玩法。</p>
+          <p class="section-desc">从左侧导航切换 <strong>写谱编曲 · 上琴练曲 · 每日练功 · 扒谱与指板</strong> 四大工作区（<kbd>Ctrl</kbd>+<kbd>1</kbd>~<kbd>4</kbd> 秒切）。点击下方即可用浏览器 Web Audio 实时试听核心玩法。</p>
         </div>
 
         <div class="studio-shell">
@@ -531,7 +531,10 @@
               <li>主谱面可右键插入、编辑、复制或删除六线谱段，试听时自动跟随播放位置翻页</li>
               <li>写谱工具栏可添加、试听或编辑指定六线谱段，显示设置与图片、PDF 导出同步</li>
               <li>六线谱菜单可将本曲和弦带入 16 套律动工坊，插回原曲后定位到新谱段</li>
-              <li>写谱谱面支持适应窗口、Ctrl 加滚轮缩放，以及中键或空白处左键拖动</li>
+              <li>写谱和练琴均支持滚轮上下浏览、Ctrl + 滚轮以鼠标为中心缩放、中键拖动平移</li>
+              <li>模式栏和曲库可独立收起，写谱时常用和弦单独一行，排版选项按需展开。</li>
+              <li>支持简易指法、低音下行与色彩和弦建议，可试听前后和弦衔接。练琴时高亮当前拍位。</li>
+              <li>六线谱按技巧标记自动收紧行距，纯六线谱可选段试听，练琴时可一键回到伴奏循环起点</li>
               <li>可用 Ctrl+1 至 Ctrl+4 快速切换四个工作区</li>
               <li>写谱页可直接粘贴曲谱名片图、Tauri 或旧版 WPF 分享口令</li>
               <li>本地曲库支持新建分类、拖入归类和分类计数，曲谱右键菜单显示伴奏练琴包的预计大小</li>
@@ -803,8 +806,8 @@
                 <td>编辑模式 <kbd>Alt</kbd>+单击和弦立即扫弦试听（练琴模式直接左键单击）；六线谱编辑器内 <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> 一键同音换弦移把位</td>
               </tr>
               <tr>
-                <td><kbd>Ctrl</kbd>+滚轮 / 拖拽文件</td>
-                <td>平滑缩放谱面纸张；拖动已放置和弦换位；拖入 <code>.lrc</code> / <code>.txt</code> / <code>.png</code>（名片卡/弦笺原图）/ <code>.xianpu.json</code> 直接打开曲谱</td>
+                <td>Ctrl + 滚轮 / 拖拽文件</td>
+                <td>以鼠标位置为中心缩放谱面；拖动已放置和弦换位；拖入 <code>.lrc</code> / <code>.txt</code> / <code>.png</code>（名片卡/弦笺原图）/ <code>.xianpu.json</code> 直接打开曲谱</td>
               </tr>
             </tbody>
           </table>

@@ -1,8 +1,10 @@
+import { chordAlternatives } from "../src/chord-diagram";
 import assert from "node:assert/strict";
 import { exporter, importer, model } from "@coderline/alphatab/core";
 import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32 } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
+import { woodblockSamples } from "../src/guitar-sample-bank";
 import { audibleAudioTime, drillStartTimes } from "../src/audio-output-clock";
 import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill } from "../src/theory-drill";
@@ -95,6 +97,18 @@ assert.equal(visiblePaperAnchor({ ...hiddenChord, left: 350, right: 370 }, narro
 const partlyVisibleChord = visiblePaperAnchor({ ...hiddenChord, right: 107 }, narrowPaper);
 assert.deepEqual(partlyVisibleChord, { left: 100, right: 107, top: 220, bottom: 240 });
 assert.equal(visiblePaperAnchor(partlyVisibleChord!, { ...narrowPaper, top: 240 }), undefined);
+for (const rate of [44100, 48000]) {
+  const normal = woodblockSamples(rate, false);
+  const accent = woodblockSamples(rate, true);
+  const energy = (pcm: Float32Array) => pcm.reduce((sum, v) => sum + v * v, 0);
+  for (const pcm of [normal, accent]) {
+    assert.equal(pcm.length, Math.floor(rate * 0.048));
+    assert.ok(pcm[0] === 0 && pcm.at(-1) === 0);
+    assert.ok(pcm.every(v => Number.isFinite(v) && Math.abs(v) <= 1));
+    assert.ok(energy(pcm.slice(pcm.length / 2)) < energy(pcm) * 0.03);
+  }
+  assert.ok(energy(accent) > energy(normal));
+}
 const directStart = drillStartTimes(2, 76, false);
 assert.equal(directStart.origin, directStart.firstNote, "direct start schedules the first note in the initial audio buffer");
 assert.ok(directStart.firstNote - 2 < 0.03);
@@ -342,6 +356,13 @@ const expressionTab: TabSection = { ColumnsPerBar: 12, Bars: [{
 tabText.length = 0;
 tabLines.length = 0;
 tabCurves.length = 0;
+const compactTab: TabSection = { ColumnsPerBar: 8, Bars: Array.from({ length: 4 }, () => ({
+  Notes: [{ Column: 0, StringIndex: 0, Fret: "9", Technique: "Vibrato" }], ColumnMetas: [],
+})) };
+const compactRows = layoutTabRows(compactTab, 0, 752, false, 1);
+assert.equal(compactRows.length, 4);
+assert.ok(compactRows[1].height < 110 && compactRows[1].height >= 100, "vibrato leaves room for the mark without a full bend lane");
+assert.ok(compactRows[0].height > compactRows[1].height, "only the first row reserves a section title");
 const [expressionRow] = layoutTabRows(expressionTab, 0, 752);
 assert.ok(expressionRow.height > autoRow.height && endingRows[0].height > autoRow.height, "both pitch and column expression reserve dedicated space");
 expressionRow.draw(tabContext, 0);
@@ -1059,3 +1080,8 @@ void runAsyncChecks().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+assert.deepEqual(chordAlternatives("G", "C", "Am")[0], { name:"G/B", hint:"C → B → A", walk:true });
+assert.equal(chordAlternatives("D", "G", "Em")[0].hint, "G → F# → E");
+assert.equal(chordAlternatives("G", "C", "F")[0].walk, false);
+assert.ok(chordAlternatives("G/B").some(item => item.name === "G"));

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, type Chord, type Score, type ScoreLayout } from "@/score";
 import type { GuitarTone, Message } from "@/session";
-import { selectedVoicing, type Voicing, type Voicings } from "@/chord-diagram";
+import { chordAlternatives, selectedVoicing, type Voicing, type Voicings } from "@/chord-diagram";
 import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
 import { scorePartStarts, type ChordEdit } from "./score-editor";
 import { StudioDialog, type DialogFeedback } from "./studio-dialog";
@@ -39,7 +39,7 @@ function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
   const rows = Math.max(4, Math.max(...frets.map((fret) => fret ?? 0)) - first + 1);
   return <svg role="img" aria-label={`${name} 左手指法，从六弦到一弦`} width="124" height={32 + rows * 16}
     viewBox={`0 0 124 ${32 + rows * 16}`}>
-    <text x="0" y="33" fontSize="10">{first}品</text>
+    <text fill="currentColor" x="0" y="33" fontSize="10">{first}品</text>
     {Array.from({ length: rows + 1 }, (_, row) =>
       <line key={row} x1="30" x2="105" y1={22 + row * 16} y2={22 + row * 16}
         stroke="currentColor" strokeWidth={row === 0 && first === 1 ? 3 : 1} />)}
@@ -48,7 +48,7 @@ function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
       return <g key={index}>
         <line x1={x} x2={x} y1="22" y2={22 + rows * 16} stroke="currentColor" />
         {fret === null || fret === 0
-          ? <text x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
+          ? <text fill="currentColor" x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
           : <circle cx={x} cy={30 + (fret - first) * 16} r="5" fill="#236B46" />}
         {!!fret && !!fingers[index] && <text x={x} y={33 + (fret - first) * 16}
           textAnchor="middle" fill="#FFFFFF" fontSize="8">{fingers[index]}</text>}
@@ -120,7 +120,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const menuLine = contextChord && score.Lines[contextChord.line];
   const menuLineSummary = menuLine?.Chords.map((chord) => chord.Name).join(" - ");
   const [replacement, setReplacement] = useState<{ line: number; index: number; source: string; name: string; count: number }>();
-  const [voicingDialog, setVoicingDialog] = useState<{ line: number; index: number; anchor: HTMLElement; selectedId: string; all: boolean }>();
+  const [voicingDialog, setVoicingDialog] = useState<{ line: number; index: number; anchor: HTMLElement; selectedId: string; all: boolean; alternative?: string }>();
   const dialogChord = voicingDialog && score.Lines[voicingDialog.line]?.Chords[voicingDialog.index];
   const dialogShapes = dialogChord && voicings[dialogChord.Name];
   const dialogShape = selectedVoicing(dialogShapes, voicingDialog?.selectedId);
@@ -133,9 +133,24 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     return [anchors[index - 1], anchors[index + 1]].flatMap((anchor, side) => {
       if (!anchor) return [];
       const shape = selectedVoicing(voicings[anchor.chord.Name], anchor.chord.ShapeId);
-      return shape ? [{ label: side === 0 ? "前" : "后", fret: handPosition(shape) }] : [];
+      return shape ? [{ label: side === 0 ? "前" : "后", name: anchor.chord.Name, shape, fret: handPosition(shape) }] : [];
     });
   }, [score, voicingDialog?.line, voicingDialog?.index, voicings]);
+  const beforeChord = neighborPositions.find(item => item.label === "前");
+  const afterChord = neighborPositions.find(item => item.label === "后");
+  const alternatives = useMemo(() => chordAlternatives(dialogChord?.Name ?? "", beforeChord?.name, afterChord?.name),
+    [dialogChord?.Name, beforeChord?.name, afterChord?.name]);
+  const [variants, setVariants] = useState<Voicings>({});
+  useEffect(() => {
+    if (!alternatives.length) return;
+    let cancelled = false;
+    void invoke<Voicings>("score_chord_voicings", { names: alternatives.map(item => item.name) })
+      .then(result => { if (!cancelled) setVariants(result); })
+      .catch(error => { if (!cancelled) message(String(error), true); });
+    return () => { cancelled = true; };
+  }, [alternatives, message]);
+  const alternative = voicingDialog?.alternative;
+  const previewShape = alternative ? variants[alternative]?.[0] : dialogShape;
   const shiftedFrets = (shape: Voicing) => neighborPositions.reduce((sum, neighbor) =>
     sum + Math.abs(handPosition(shape) - neighbor.fret), 0);
   const nearest = dialogShapes?.length && neighborPositions.length
@@ -150,7 +165,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     if (!shape) return;
     setPicker(undefined);
     selectLine(line);
-    setVoicingDialog({ line, index, anchor, selectedId: shape.id, all: true });
+    setVoicingDialog({ line, index, anchor, selectedId: shape.id, all: false });
   }
 
   function closeVoicingDialog() {
@@ -161,6 +176,11 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
 
   async function saveDialogVoicing(shape: Voicing) {
     if (!voicingDialog || busy || score.Lines[voicingDialog.line]?.IsReferenceLine) return;
+    if (alternative && dialogChord) {
+      if (await editChord(voicingDialog.line, { kind: "set", name: alternative, position: dialogChord.Position,
+        beforeChar: !!dialogChord.BeforeChar })) closeVoicingDialog();
+      return;
+    }
     if (await editChord(voicingDialog.line, { kind: "setVoicing", chordIndex: voicingDialog.index,
       shapeId: shape.id, all: voicingDialog.all })) closeVoicingDialog();
   }
@@ -632,15 +652,29 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         </div>
       </div>
     </StudioDialog>}
-    {voicingDialog && dialogChord && dialogShape && <StudioDialog label={`选择「${dialogChord.Name}」把位指法图`}
+    {voicingDialog && dialogChord && dialogShape && <StudioDialog label={dialogChord.Name + " · 指法与和声"} description="单击试听，双击应用把位。改和弦只影响当前这一处。"
       editor={{ busy, feedback }} close={closeVoicingDialog}>
-      <div className="grid gap-3 p-4">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="候选把位">
+      <div className="grip-panel">
+        {alternatives.length > 0 && <section>
+          <h3>低音与色彩 <small>{[beforeChord?.name, alternative ?? dialogChord.Name, afterChord?.name].filter(Boolean).join("  →  ")}</small></h3>
+          <div className="chord-colors">
+            {alternatives.map(item => {
+              const shape = variants[item.name]?.[0];
+              return shape && <button type="button" key={item.name} disabled={busy} aria-pressed={alternative === item.name}
+                onClick={() => {
+                  setVoicingDialog({ ...voicingDialog, alternative: item.name, all:false });
+                  audition({ ...dialogChord, Name:item.name }, shape);
+                }}><strong>{item.name}</strong><small>{item.walk ? "下行 " : ""}{item.hint}</small></button>;
+            })}
+          </div>
+        </section>}
+        <h3>{dialogChord.Name} 的按法 <small>选择原和弦指法可取消改和弦</small></h3>
+        <div className="grip-grid" role="group" aria-label="候选把位">
           {dialogShapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
-            autoFocus={shape.id === dialogShape.id} aria-pressed={shape.id === dialogShape.id}
+            autoFocus={shape.id === dialogShape.id} aria-pressed={!alternative && shape.id === dialogShape.id}
             className="grid min-w-0 justify-items-center rounded-md border border-border p-2 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
             onClick={() => {
-              setVoicingDialog({ ...voicingDialog, selectedId: shape.id });
+              setVoicingDialog({ ...voicingDialog, alternative: undefined, selectedId: shape.id });
               audition(dialogChord, shape);
             }} onDoubleClick={() => void saveDialogVoicing(shape)}>
             <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(dialogShapes, dialogChord.ShapeId)?.id ? " · 当前" : ""}</span>
@@ -648,22 +682,28 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             {neighborPositions.length > 0 && <span className="text-xs text-muted-foreground">
               {neighborPositions.map(({ label, fret }) => `${label}移 ${Math.abs(handPosition(shape) - fret)} 品`).join(" · ")}
             </span>}
-            {nearest !== undefined && shiftedFrets(shape) === nearest && <span className="text-xs text-primary">衔接推荐</span>}
-            {shape.frets.filter((fret) => (fret ?? 0) > 0).length <= 4 &&
-              new Set(shape.fingers.filter(Boolean)).size === shape.fingers.filter(Boolean).length &&
-              <span className="text-xs text-primary">可不横按</span>}
+            <small>{nearest !== undefined && shiftedFrets(shape) === nearest ? "衔接推荐" :
+              shape.frets.filter(f => (f ?? 0) > 0).length <= 3 && Math.max(...shape.frets.map(f => f ?? 0)) <= 3
+                ? "简易按法" : handPosition(shape) + " 品起"}</small>
           </button>)}
         </div>
-        <label className="flex items-center gap-2 text-sm">
+        <div className="grip-footer">
+        {alternative && previewShape ? <div className="grip-preview"><ChordDiagram name={alternative} shape={previewShape} />
+          <strong>{dialogChord.Name} → {alternative} · 仅此处</strong></div> : <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={voicingDialog.all} disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
             onChange={(event) => setVoicingDialog({ ...voicingDialog, all: event.target.checked })} />
           同步替换全曲同名和弦
-        </label>
+        </label>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => audition(dialogChord, dialogShape)}>试听</Button>
+          <Button type="button" variant="outline" disabled={busy || !previewShape} onClick={() => {
+            const frets = [beforeChord?.shape, previewShape, afterChord?.shape].flatMap(shape => shape ? [shape.frets] : []);
+            void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 85 })
+              .catch(error => message(String(error), true));
+          }}>试听衔接</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={closeVoicingDialog}>取消</Button>
           <Button type="button" disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
-            onClick={() => void saveDialogVoicing(dialogShape)}>应用把位</Button>
+            onClick={() => void saveDialogVoicing(dialogShape)}>{alternative ? "换为 " + alternative : "应用把位"}</Button>
+        </div>
         </div>
       </div>
     </StudioDialog>}

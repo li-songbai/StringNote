@@ -1,9 +1,11 @@
+import logo from "../../../../assets/icons/logo64.png";
 import { invoke } from "@tauri-apps/api/core";
 import { DropdownMenu } from "radix-ui";
 import {
-  BookOpen, ChevronLeft, ChevronRight, Compass, Download, Flame, FolderOpen, Guitar, Maximize2, Minimize2, Moon,
+  PanelLeftClose, PanelLeftOpen, BookOpen, ChevronLeft, ChevronRight, Compass, Download, Flame, FolderOpen, Guitar, Maximize2, Minimize2, Moon,
   Music, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
 } from "lucide-react";
+import { useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import { ScoreArrangement } from "@/components/score-arrangement";
@@ -29,7 +31,7 @@ export interface StudioHeaderProps {
   drawer: OverlayDrawer;
   isDark: boolean;
   toggleTheme: () => void;
-  switchMode: (next: StudioMode) => void;
+
   toggleDrawer: (target: Exclude<OverlayDrawer, "none">) => void;
   onOpenCommandPalette: () => void;
   onTriggerImportFile: () => void;
@@ -58,8 +60,6 @@ export interface StudioHeaderProps {
   printLayout?: ScoreLayout;
   diagramsPending: boolean;
   onExportFile: (extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid") => void;
-  updateAvailableVersion?: string;
-  onOpenUpdate?: () => void;
   canStepSong?: { prev: boolean; next: boolean };
   onStepSong?: (delta: -1 | 1) => void;
   message: Message;
@@ -79,7 +79,6 @@ export function StudioHeader({
   drawer,
   isDark,
   toggleTheme,
-  switchMode,
   toggleDrawer,
   onOpenCommandPalette,
   onTriggerImportFile,
@@ -104,8 +103,6 @@ export function StudioHeader({
   printLayout,
   diagramsPending,
   onExportFile,
-  updateAvailableVersion,
-  onOpenUpdate,
   canStepSong,
   onStepSong,
   message,
@@ -115,15 +112,16 @@ export function StudioHeader({
   return (
     <header className="studio-header" hidden={mode === "practice" && practiceFullscreen}>
       <div className="studio-header-start">
+        <div className="studio-brand"><img src={logo} alt="" width="32" height="32" />弦笺</div>
         <Button type="button" size="sm" variant="outline"
-          className="h-8 rounded-full border-border bg-secondary/80 px-3.5 text-[12.5px] font-semibold text-foreground hover:bg-accent"
+          className="h-8 rounded-lg border-border bg-secondary/80 px-3.5 text-[12.5px] font-semibold text-foreground hover:bg-accent"
           aria-controls="studio-library" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((v) => !v)}>
           <BookOpen className="size-3.5 text-primary" />曲库 ({libraryCount})
         </Button>
         {mode === "practice" && score?.Title && (
-          <div className="flex min-w-0 items-center gap-0.5 rounded-full border border-border/80 bg-secondary/60 px-1 py-0.5">
+          <div className="flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
+              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !canStepSong?.prev} title="上一首（Alt+←）" aria-label="上一首"
                 onClick={() => onStepSong(-1)}>
                 <ChevronLeft className="size-3.5" />
@@ -131,7 +129,7 @@ export function StudioHeader({
             )}
             <span className="studio-header-song px-1" title={score.Title}>{score.Title}</span>
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
+              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !canStepSong?.next} title="下一首（Alt+→）" aria-label="下一首"
                 onClick={() => onStepSong(1)}>
                 <ChevronRight className="size-3.5" />
@@ -146,7 +144,7 @@ export function StudioHeader({
             }}>
               <DropdownMenu.Trigger asChild>
                 <Button type="button" size="sm" variant="outline" disabled={busy}
-                  className="h-8 rounded-full border-[var(--tint-border)] bg-accent px-3.5 text-[12.5px] font-semibold text-accent-foreground hover:brightness-95">
+                  className="h-8 rounded-lg border-[var(--tint-border)] bg-accent px-3.5 text-[12.5px] font-semibold text-accent-foreground hover:brightness-95">
                   <Plus className="size-3.5" />导入 ▾
                 </Button>
               </DropdownMenu.Trigger>
@@ -175,11 +173,11 @@ export function StudioHeader({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            <div className="inline-flex items-center rounded-full border border-border/80 bg-secondary/50 p-0.5">
-              <Button id="undo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-full p-0 text-muted-foreground hover:text-foreground"
+            <div className="inline-flex items-center rounded-lg border border-border/80 bg-secondary/50 p-0.5">
+              <Button id="undo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canUndo}
                 onClick={() => onHistory("undo")} title="撤销 (Ctrl/⌘+Z)"><Undo2 className="size-3.5" /></Button>
-              <Button id="redo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-full p-0 text-muted-foreground hover:text-foreground"
+              <Button id="redo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canRedo}
                 onClick={() => onHistory("redo")} title="重做 (Ctrl/⌘+Y)"><Redo2 className="size-3.5" /></Button>
             </div>
@@ -187,29 +185,10 @@ export function StudioHeader({
         )}
       </div>
 
-      {/* 4-Mode Segmented Switcher */}
-      <nav aria-label="工作区模式" className="studio-modes">
-        {([
-          { id: "compose", label: "写谱编曲", icon: PenLine },
-          { id: "practice", label: "上琴练曲", icon: Music },
-          { id: "drill", label: "每日练功", icon: Flame },
-          { id: "theory", label: "扒谱与指板", icon: Compass },
-        ] as const).map(({ id, label, icon: Icon }) => {
-          const active = mode === id;
-          return (
-            <button key={id} type="button" aria-pressed={active}
-              onClick={() => switchMode(id)}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[13px] transition-all ${
-                active
-                  ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-black/[0.04]"
-                  : "font-medium text-muted-foreground hover:text-foreground"
-              }`}>
-              <Icon className={`size-3.5 ${active ? "text-primary" : ""}`} />{label}
-            </button>
-          );
-        })}
-      </nav>
-
+      <div className="studio-context">
+        <strong>{workspaces[mode].label}</strong>
+        {mode === "compose" && score?.Title && <span className="truncate" title={score.Title}>{score.Title}</span>}
+      </div>
       {/* Right Tools & Export */}
       <div className="studio-header-actions">
         {current && mode === "compose" && (
@@ -254,7 +233,7 @@ export function StudioHeader({
         {current && mode === "practice" && (
           <Button type="button" size="sm" variant={drawer === "harmony" ? "secondary" : "ghost"}
             className="h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground" disabled={busy}
-            onClick={() => toggleDrawer("harmony")}>★ 选调/和声</Button>
+            onClick={() => toggleDrawer("harmony")}>☆ 选调/和声</Button>
         )}
         {(mode === "compose" || mode === "practice") && (
           <DropdownMenu.Root modal={false} open={menu === "export"} onOpenChange={(open) => {
@@ -262,7 +241,7 @@ export function StudioHeader({
           }}>
             <DropdownMenu.Trigger asChild>
               <Button type="button" size="sm" disabled={busy || !current}
-                className="h-8 rounded-full bg-foreground px-3.5 text-[12.5px] font-semibold text-background shadow-xs hover:bg-foreground/90">
+                className="h-8 rounded-lg bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground shadow-xs hover:bg-primary/90">
                 <Download className="size-3.5" />导出 ▾
               </Button>
             </DropdownMenu.Trigger>
@@ -315,7 +294,7 @@ export function StudioHeader({
           </DropdownMenu.Root>
         )}
         <Button type="button" size="sm" variant="outline"
-          className="h-8 gap-1.5 rounded-full border-border bg-secondary/70 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
+          className="h-8 gap-1.5 rounded-lg border-border bg-secondary/70 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
           onClick={onOpenCommandPalette} title="打开快捷命令面板 (Ctrl/⌘+K) · 按 ? 查看快捷键">
           <Search className="size-3.5" />
           <span className="hidden 2xl:inline">快捷命令</span>
@@ -326,15 +305,7 @@ export function StudioHeader({
           onClick={() => toggleDrawer("tuner")}>
           <Guitar className="size-3.5" />调音
         </Button>
-        <Button id="open-settings" type="button" size="sm" variant={drawer === "settings" ? "secondary" : "ghost"}
-          className="relative h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground" aria-haspopup="dialog"
-          title={updateAvailableVersion ? `设置（发现新版本 v${updateAvailableVersion}，点击查看更新）` : "设置与曲库备份"}
-          onClick={() => updateAvailableVersion && onOpenUpdate ? onOpenUpdate() : toggleDrawer("settings")}>
-          <Settings className="size-3.5" />设置
-          {updateAvailableVersion && (
-            <span className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-card" aria-label={`发现新版本 v${updateAvailableVersion}`} />
-          )}
-        </Button>
+
         <Button type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
           onClick={toggleTheme} aria-label={isDark ? "切换浅色工作室主题" : "切换夜间练琴深色主题"}
           title={isDark ? "切换浅色工作室主题" : "切换夜间练琴深色主题"}>
@@ -346,5 +317,47 @@ export function StudioHeader({
         </Button>
       </div>
     </header>
+  );
+}
+
+const workspaces = {
+  compose: { label: "写谱编曲", short: "写谱", icon: PenLine },
+  practice: { label: "上琴练曲", short: "练琴", icon: Music },
+  drill: { label: "每日练功", short: "练功", icon: Flame },
+  theory: { label: "扒谱与指板", short: "指板", icon: Compass },
+} satisfies Record<StudioMode, { label: string; short: string; icon: typeof Music }>;
+
+export function WorkspaceNav({ mode, switchMode, openSettings, update }: {
+  openSettings: () => void;
+  update?: string;
+  mode: StudioMode;
+  switchMode: (next: StudioMode) => void;
+}) {
+  const [compact, setCompact] = useState(() => localStorage.getItem("stringnote.compactNav") === "1");
+  const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
+  const action = compact ? "展开模式栏" : "收起模式栏";
+  return (
+    <nav aria-label="工作区模式" className="studio-modes" data-compact={compact || undefined}>
+      <button className="mode-toggle" type="button" aria-label={action} aria-expanded={!compact} title={action}
+        onClick={() => {
+          localStorage.setItem("stringnote.compactNav", compact ? "0" : "1");
+          setCompact(!compact);
+        }}><Toggle size={17} /></button>
+      {(Object.keys(workspaces) as StudioMode[]).map(id => {
+        const { label, short, icon: Icon } = workspaces[id];
+        return (
+          <button key={id} type="button" aria-pressed={mode === id} aria-label={label}
+            title={label} onClick={() => switchMode(id)}>
+            <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
+            {!compact && <span>{short}</span>}
+          </button>
+        );
+      })}
+      <button id="open-settings" aria-label="设置" type="button" className="mt-auto" aria-haspopup="dialog"
+        title={update ? "设置 · 发现新版本 v" + update : "设置与曲库备份"} onClick={openSettings}>
+        <Settings size={19} strokeWidth={1.75} />{!compact && <span>设置</span>}
+        {update && <span className="absolute right-2 top-1 size-2 rounded-full bg-primary" aria-label="有可用更新" />}
+      </button>
+    </nav>
   );
 }

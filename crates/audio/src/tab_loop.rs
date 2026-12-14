@@ -5,6 +5,7 @@ use std::{num::{NonZeroU16, NonZeroU32}, sync::{Arc, Mutex}, time::Duration};
 struct Take {
     revision: u32,
     samples: Vec<f32>,
+    mix: Option<crate::practice_mix::TabMix>,
 }
 
 struct Change {
@@ -27,7 +28,7 @@ pub(super) struct TabLoopControl {
 }
 
 impl TabLoopControl {
-    pub(super) fn new(prepared: PreparedTrack) -> (Self, impl Source<Item = f32> + Send + 'static) {
+    pub(super) fn new(prepared: PreparedTrack, looping: bool) -> (Self, impl Source<Item = f32> + Send + 'static) {
         let channels = prepared.channels;
         let rate = prepared.sample_rate;
         let state = Arc::new(Mutex::new(State {
@@ -40,6 +41,7 @@ impl TabLoopControl {
         }));
         let source = TabLoopSource {
             state: Arc::clone(&state), channels, rate, samples: prepared.samples,
+            mix: prepared.tab_mix, looping,
             offset: 0, frames: 0,
         };
         (Self { state, channels, rate }, source)
@@ -58,7 +60,7 @@ impl TabLoopControl {
     pub(super) fn queue(&self, revision: u32, track: PreparedTrack) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if revision == state.requested && track.channels == self.channels && track.sample_rate == self.rate {
-            state.pending = Some(Take { revision, samples: track.samples });
+            state.pending = Some(Take { revision, samples: track.samples, mix: track.tab_mix });
         }
     }
 
@@ -78,6 +80,8 @@ struct TabLoopSource {
     channels: NonZeroU16,
     rate: NonZeroU32,
     samples: Vec<f32>,
+    mix: Option<crate::practice_mix::TabMix>,
+    looping: bool,
     offset: usize,
     frames: u64,
 }
@@ -87,16 +91,21 @@ impl Iterator for TabLoopSource {
 
     fn next(&mut self) -> Option<f32> {
         if self.offset == self.samples.len() {
+            if !self.looping { return None; }
             self.frames += (self.samples.len() / usize::from(self.channels.get())) as u64;
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(take) = state.pending.take() {
                 self.samples = take.samples;
+                self.mix = take.mix;
                 state.changes.push(Change { start: self.frames, revision: take.revision,
                     frames: (self.samples.len() / usize::from(self.channels.get())) as u64 });
             }
             self.offset = 0;
         }
         let sample = self.samples[self.offset];
+        let sample = self.mix.as_ref().map_or(sample, |mix| {
+            mix.sample(self.offset / usize::from(self.channels.get()), sample)
+        });
         self.offset += 1;
         Some(sample)
     }
@@ -115,6 +124,7 @@ mod tests {
 
     fn track(samples: Vec<f32>) -> PreparedTrack {
         PreparedTrack {
+            tab_mix: None,
             channels: NonZeroU16::new(1).unwrap(),
             sample_rate: NonZeroU32::new(8).unwrap(),
             end_seconds: samples.len() as f64 / 8.0,
@@ -125,7 +135,7 @@ mod tests {
 
     #[test]
     fn takes_latest_replacement_at_cycle_boundary() {
-        let (control, mut source) = TabLoopControl::new(track(vec![1.0, 2.0, 3.0, 4.0]));
+        let (control, mut source) = TabLoopControl::new(track(vec![1.0, 2.0, 3.0, 4.0]), true);
         assert_eq!(source.next(), Some(1.0));
         assert!(control.request(1));
         assert!(control.request(2));

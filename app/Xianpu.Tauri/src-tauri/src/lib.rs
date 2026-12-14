@@ -641,7 +641,7 @@ fn start_tab_preview(
     };
     let meter = steps.first().filter(|_| request.count_in.unwrap_or(false))
         .map(|step| score.tab_sections[request.section].playback_meter(step.bar));
-    let click = request.click_volume.filter(|gain| *gain > 0.0).map(|gain| {
+    let click = request.click_volume.map(|gain| {
         let tab = &score.tab_sections[request.section];
         let meters = (0..tab.bars.len()).map(|bar| tab.playback_meter(bar)).collect();
         (meters, gain)

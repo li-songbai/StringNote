@@ -46,7 +46,7 @@ function DrillSelect({ label, value, options, disabled, onChange }: {
   </div>;
 }
 
-type Running = { audio: AudioContext; interval?: number; musicStart?: number; presetId: string; title: string; bpm: number };
+type Running = { audio: AudioContext; channels: Record<"demo" | "metro", GainNode>; interval?: number; musicStart?: number; presetId: string; title: string; bpm: number };
 const groups = [...new Set(drillPresets.map((preset) => preset.group))];
 const plans: { title: string; stations: [string, number][] }[] = [
   { title: "均衡全能 15m", stations: [["u1_spider_1234", 180], ["u2_28_disp_beat", 240], ["u3_45_skip_4th_2", 240], ["u5_58_cof_pent", 240]] },
@@ -78,6 +78,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
   const [id, setId] = useState(drillPresets[0].id);
+  const [planOpen, setPlanOpen] = useState(() => window.innerHeight > 800);
   const [planIndex, setPlanIndex] = useState(0);
   const [workout, setWorkout] = useState<Workout | null>(null);
   const [timeLeft, setTimeLeft] = useState(0);
@@ -245,7 +246,13 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     let active: Running | undefined;
     try {
       const audio = new AudioContext({ latencyHint: "interactive" });
-      active = { audio, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
+      const output = webAudioOutput(audio);
+      const channels = { demo: audio.createGain(), metro: audio.createGain() };
+      for (const channel of ["demo", "metro"] as const) {
+        channels[channel].gain.value = levels.current[channel] / 100;
+        channels[channel].connect(output);
+      }
+      active = { audio, channels, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
       player.current = active;
       setRunning(true);
       await audio.resume();
@@ -256,7 +263,6 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       if (player.current !== active) return;
       const stepDuration = (tempo: number) => 60 / tempo / activePreset.subdivision;
       const initialStep = stepDuration(activeBpm);
-      const output = webAudioOutput(audio);
       const { origin, countBeats, firstNote } = drillStartTimes(audio.currentTime, activeBpm, includeCountIn);
       active.musicStart = firstNote;
       let nextAt = firstNote;
@@ -283,7 +289,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         return { index, count: false, end: start + (index + 1) * dt, tempo, done: index >= sequence.length };
       }
       // Queue all four pickup clicks once. The metronome toggle only controls the exercise itself.
-      countBeats.forEach((time, index) => playWoodblockClick(audio, output, time, index === 0, 0.36 * levels.current.metro / 100));
+      countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 0.36));
       function queueUntil(now: number, horizon: number) {
         while (nextAt <= horizon) {
           const event = at(nextAt);
@@ -294,14 +300,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             const step = sequence[index];
             const next = sequence[index + 1];
             if (metro && step.beat) {
-              playWoodblockClick(audio, output, time, index % perBar === 0, 0.28 * levels.current.metro / 100);
+              playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.28);
             }
             if (demo) {
               const noteLen = stepDuration(event.tempo) * 0.94;
-              const noteVol = (step.accent ? 0.88 : 0.66) * levels.current.demo / 100 / Math.max(1, Math.sqrt(step.notes.length));
+              const noteVol = (step.accent ? 0.88 : 0.66) / Math.max(1, Math.sqrt(step.notes.length));
               for (const note of step.notes) {
                 const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
-                playGuitarSample(audio, output, sampleMap.get(note.midi), note.midi, time, noteVol, noteLen, target);
+                playGuitarSample(audio, channels.demo, sampleMap.get(note.midi), note.midi, time, noteVol, noteLen, target);
               }
             }
           }
@@ -503,7 +509,18 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   return (
     <div className="daily-gym-stage" aria-label="指板练功房">
       <Card className="daily-gym-library flex flex-col overflow-hidden p-0">
-        <div className="daily-gym-directory-heading"><strong>练习目录</strong><span>{drillPresets.length} 项</span></div>
+        <div className="daily-gym-directory-heading">
+          <strong>练习目录 <span>{drillPresets.length}</span></strong>
+          <label className="picker gym-import" title="导入旧版练功历史">
+            <Upload className="size-3.5" aria-hidden="true" />
+            <span>{legacyImporting ? "正在读取旧版备份…" : "导入历史"}</span>
+            <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={legacyImporting} aria-label="导入旧版练功历史" onChange={(event) => {
+              const file = event.currentTarget.files?.item(0);
+              event.currentTarget.value = "";
+              if (file) void importOldLog(file);
+            }} />
+          </label>
+        </div>
         <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">
             <Flame className="size-3.5 text-primary" aria-hidden="true" />
@@ -516,22 +533,20 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
           {(stats.legacyTodayMinutes > 0 || stats.legacyTodayDrills > 0) && <div className="mt-1 text-[11.5px] text-muted-foreground">
             今日旧版记录：{stats.legacyTodayMinutes} 分钟 · {stats.legacyTodayDrills} 项
           </div>}
-          <label className="picker mt-2.5 inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--tint-border)] bg-card/85 px-2.5 text-xs font-medium text-accent-foreground transition hover:bg-card">
-            <Upload className="size-3.5" aria-hidden="true" />
-            <span>{legacyImporting ? "正在读取旧版备份…" : "导入旧版练功历史"}</span>
-            <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={legacyImporting} aria-label="导入旧版练功历史" onChange={(event) => {
-              const file = event.currentTarget.files?.item(0);
-              event.currentTarget.value = "";
-              if (file) void importOldLog(file);
-            }} />
-          </label>
+
         </div>
-        <div className="border-b border-border p-3">
-          <div className="mb-2 text-xs font-semibold text-foreground/85">每日练琴日课</div>
+        <div className="daily-plan">
+          <button type="button" className="daily-plan-toggle" aria-expanded={planOpen}
+            onClick={() => setPlanOpen(open => !open)}>
+            <ListMusic size={15} />每日练琴日课
+            <span className="ml-auto truncate font-normal text-muted-foreground">{plan.title}</span>
+            <ChevronDown size={14} />
+          </button>
+          {planOpen && <div className="pb-3">
           <div className="daily-gym-plan-select flex items-center gap-1.5">
             <StudioSelect label="每日练琴日课" value={planIndex} disabled={!!workout} className="daily-gym-plan-trigger"
               onChange={(value) => setPlanIndex(Number(value))} options={plans.map((item, index) => [index, item.title])} />
-            <Button type="button" size="sm" variant="outline" className="h-[31px] rounded-lg px-2.5 text-xs font-semibold" disabled={!!workout} onClick={() => launchStation(0)}>▶ 开练</Button>
+            <Button type="button" size="sm" variant="outline" className="h-[31px] rounded-lg px-2.5 text-xs font-semibold" disabled={!!workout} onClick={() => launchStation(0)}><Play size={13} />开练</Button>
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {plan.stations.map(([presetId, duration], index) => {
@@ -544,6 +559,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
               </Button>;
             })}
           </div>
+          </div>}
         </div>
         <div ref={directoryRef} className="min-h-0 min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-3" aria-label="练习目录">
           {groups.map((group) => (
@@ -685,6 +701,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                         onValueChange={([next]) => {
                           if (typeof next !== "number") return;
                           levels.current = { ...levels.current, [channel]: next };
+                          const active = player.current;
+                          active?.channels[channel].gain.setTargetAtTime(next / 100, active.audio.currentTime, 0.008);
                           setLevelsUI(levels.current);
                         }} />
                       <output>{levelsUI[channel]}%</output>

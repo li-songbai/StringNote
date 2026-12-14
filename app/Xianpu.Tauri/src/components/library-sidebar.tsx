@@ -1,7 +1,7 @@
 import type { DragEvent, RefObject } from "react";
 import { useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Headphones, Plus, Search, Star } from "lucide-react";
+import { Copy, Headphones, Library, Music2, Plus, Search, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LibraryCategoryMenu } from "@/components/library-category-menu";
@@ -44,9 +44,6 @@ export interface LibrarySidebarProps {
   onOpenNewCategory: () => void;
   onAllowDrop: (event: DragEvent) => void;
   onDropSong: (event: DragEvent, destination: { category: string } | { favorite: true }) => void;
-  onExportBackup: () => void;
-  onTriggerRestoreBackup: () => void;
-  onOpenSnapshots: () => void;
 }
 
 export function LibrarySidebar({
@@ -77,9 +74,6 @@ export function LibrarySidebar({
   onOpenNewCategory,
   onAllowDrop,
   onDropSong,
-  onExportBackup,
-  onTriggerRestoreBackup,
-  onOpenSnapshots,
 }: LibrarySidebarProps) {
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [backingOnly, setBackingOnly] = useState(false);
@@ -92,7 +86,7 @@ export function LibrarySidebar({
       <aside id="studio-library" className="studio-library flex shrink-0 flex-col border-r border-border bg-card"
         style={{ width, maxWidth: "55%" }}>
         <div className="studio-library-head">
-          <span className="studio-library-caption">本地曲库
+          <span className="studio-library-caption"><Library className="size-4 text-primary" aria-hidden="true" />本地曲库
             <span className="studio-library-count">
               {category || favoritesOnly || backingOnly || query.trim()
                 ? `${displayedRows.length >= 200 ? "200+" : displayedRows.length}/${libraryCount}`
@@ -103,8 +97,8 @@ export function LibrarySidebar({
             onClick={onCreateBlank}>
             <Plus className="size-3.5 text-primary" />新建
           </Button>
-          <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground" disabled={busy || !current}
-            onClick={() => current && onLibraryAction(current.id, "duplicate")}>副本</Button>
+          <Button type="button" size="sm" variant="ghost" className="size-7 p-0 text-muted-foreground" title="创建副本" aria-label="创建副本" disabled={busy || !current}
+            onClick={() => current && onLibraryAction(current.id, "duplicate")}><Copy className="size-3.5" /></Button>
         </div>
 
         <div className="grid gap-2.5 border-b border-border bg-secondary/50 p-3">
@@ -123,15 +117,15 @@ export function LibrarySidebar({
               }} />
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <Button type="button" size="sm" className="h-6.5 rounded-full px-2.5 text-xs"
+            <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
               variant={!favoritesOnly && !category && !backingOnly ? "default" : "outline"}
               onClick={() => { setBackingOnly(false); onResetFilters(); }}>全部 <span className="opacity-75">{libraryCount}</span></Button>
-            <Button type="button" size="sm" className="h-6.5 rounded-full px-2.5 text-xs"
+            <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
               variant={favoritesOnly ? "default" : "outline"}
               onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { favorite: true })}
-              onClick={onToggleFavorites}>★ 收藏 <span className="opacity-75">{favoriteCount}</span></Button>
+              onClick={onToggleFavorites}><Star className="size-3" />收藏 <span className="opacity-75">{favoriteCount}</span></Button>
             {backingCount > 0 && (
-              <Button type="button" size="sm" className="h-6.5 rounded-full px-2.5 text-xs"
+              <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
                 variant={backingOnly ? "default" : "outline"}
                 title="只看已绑定伴奏音频的曲谱"
                 onClick={() => setBackingOnly((v) => !v)}>
@@ -140,7 +134,7 @@ export function LibrarySidebar({
             )}
             {categoryCounts.map(({ label: item, songs }) => (
               <LibraryCategoryMenu key={item} category={item} enabled={mode === "compose"} busy={busy} change={onChangeCategory}>
-                <Button type="button" size="sm" className="h-6.5 rounded-full px-2.5 text-xs"
+                <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
                   variant={category === item ? "default" : "outline"}
                   onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { category: item })}
                   onClick={() => onSelectCategory(item)}>
@@ -150,7 +144,7 @@ export function LibrarySidebar({
             ))}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
-                <Button type="button" size="sm" variant="ghost" className="h-6.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
                   disabled={busy}>最近打开 ▾</Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
@@ -167,7 +161,7 @@ export function LibrarySidebar({
             </DropdownMenu.Root>
             {mode === "compose" && (
               <Button type="button" size="sm" variant="ghost"
-                className="h-6.5 rounded-full border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground" disabled={busy}
+                className="h-7 rounded-lg border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground" disabled={busy}
                 onClick={onOpenNewCategory}>＋ 分类</Button>
             )}
           </div>
@@ -191,6 +185,7 @@ export function LibrarySidebar({
           }}>
           {displayedRows.length ? displayedRows.map((row) => {
             const active = row.id === current?.id;
+            const capo = Number(row.capo.match(/\d+/)?.[0] ?? 0);
             const updated = libraryDate(row.legacy_updated_at);
             return (
               <li key={row.id}>
@@ -202,7 +197,11 @@ export function LibrarySidebar({
                       event.dataTransfer.setData(librarySongDrag, row.id);
                     }}
                     onClick={() => onOpenScore(row.id)}
-                    className="studio-library-row">
+                    className="studio-library-row"
+                    title={[row.title, row.key, capo > 0 && `变调夹 ${capo} 品`, row.artist, row.category, updated].filter(Boolean).join(" · ")}>
+                    <span className="library-key">
+                      {row.key || <Music2 className="size-4" aria-hidden="true" />}
+                    </span>
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em]">{row.title || "未命名歌曲"}</span>
                       <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -214,16 +213,11 @@ export function LibrarySidebar({
                             <Headphones className="size-3.5" aria-label="已绑伴奏" />
                           </span>
                         )}
-                        {row.key && (
-                          <span className="rounded-md border border-[var(--tint-border)] bg-accent px-1.5 py-0.5 text-[11.5px] font-semibold leading-none text-accent-foreground">
-                            {row.key}{Number.parseInt(row.capo.match(/\d+/)?.[0] ?? "0", 10) > 0 ? ` · ${row.capo.match(/\d+/)?.[0]}品` : ""}
-                          </span>
-                        )}
                         {row.favorite && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" />}
                       </div>
                     </div>
                     <div className="studio-library-meta">
-                      <span className="truncate">{[row.artist || "未知歌手", row.category || "未分类"].join(" · ")}</span>
+                      <span className="truncate">{[row.artist || "未知歌手", capo > 0 && `变调夹 ${capo} 品`, row.category || "未分类"].filter(Boolean).join(" · ")}</span>
                       {updated && <time dateTime={row.legacy_updated_at ?? undefined} title="旧曲谱记录时间">{updated}</time>}
                     </div>
                   </button>
@@ -231,8 +225,9 @@ export function LibrarySidebar({
               </li>
             );
           }) : (
-            <li className="px-2 py-6 text-center text-xs text-muted-foreground">
-              {query.trim() || favoritesOnly || backingOnly || category ? "没有匹配曲谱。" : "曲库暂无曲谱，点击左上角导入或新建。"}
+            <li className="grid justify-items-center gap-2 px-2 py-8 text-center text-xs text-muted-foreground">
+              <Music2 className="size-6 opacity-60" aria-hidden="true" />
+              {query.trim() || favoritesOnly || backingOnly || category ? "没有匹配曲谱。" : "曲库暂无曲谱"}
             </li>
           )}
         </ul>
@@ -253,21 +248,12 @@ export function LibrarySidebar({
           </div>
         )}
 
-        {mode === "compose" && (
-          <div className="studio-library-backups" aria-label="曲库备份">
-            <Button id="export-library-backup" type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs"
-              disabled={busy} onClick={onExportBackup}>导出备份</Button>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs"
-              disabled={busy} onClick={onTriggerRestoreBackup}>恢复备份</Button>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy}
-              onClick={onOpenSnapshots}>历史快照</Button>
-          </div>
-        )}
+
       </aside>
 
       <div role="separator" aria-label="调整曲库宽度" aria-orientation="vertical" aria-controls="studio-library"
         aria-valuemin={170} aria-valuemax={420} aria-valuenow={width} tabIndex={0}
-        className="w-1 shrink-0 cursor-col-resize touch-none bg-border/60 hover:bg-primary/40 focus-visible:bg-primary/50"
+        className="studio-resizer w-1 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-primary/40 focus-visible:bg-primary/50"
         onPointerDown={(event) => {
           if (event.button !== 0 || !event.isPrimary) return;
           event.preventDefault();
