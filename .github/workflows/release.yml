@@ -213,8 +213,8 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 弦笺 v${{ steps.version.outputs.version }}
-          # Wait for the verified Android APK before publishing the first dual-platform release.
-          draft: ${{ steps.version.outputs.version == '2.0.0' }}
+          # Keep stable releases as drafts until both Windows and signed Android APK artifacts are verified.
+          draft: ${{ steps.version.outputs.prerelease != 'true' }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true

@@ -10,6 +10,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -38,6 +40,7 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     private var incoming: Incoming? = null
     private var events: Channel? = null
     private val audio by lazy { host.getSystemService(AudioManager::class.java) }
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var focus: AudioFocusRequest? = null
     private var focusEpoch = 0
     private var resumed = false
@@ -66,56 +69,63 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
 
     @Command
     fun bridge(invoke: Invoke) {
-        events = invoke.parseArgs(BridgeArgs::class.java).handler
-        if (incoming == null) host.intent?.let { intent ->
-            receive(intent)
-            if (incoming != null) host.setIntent(Intent(Intent.ACTION_MAIN))
+        val handler = invoke.parseArgs(BridgeArgs::class.java).handler
+        host.runOnUiThread {
+            events = handler
+            if (incoming == null) host.intent?.let { intent ->
+                receive(intent)
+                if (incoming != null) host.setIntent(Intent(Intent.ACTION_MAIN))
+            }
+            if (incoming != null) signal("incoming")
+            invoke.resolve()
         }
-        if (incoming != null) signal("incoming")
-        invoke.resolve()
     }
 
     @Command
     fun peek(invoke: Invoke) {
-        val item = incoming
-        invoke.resolve(JSObject().apply {
-            if (item != null) { put("token", item.token); put("name", item.name) }
-        })
+        host.runOnUiThread {
+            val item = incoming
+            invoke.resolve(JSObject().apply {
+                if (item != null) { put("token", item.token); put("name", item.name) }
+            })
+        }
     }
 
     @Command
     fun consume(invoke: Invoke) {
         val args = invoke.parseArgs(IncomingArgs::class.java)
-        val item = incoming?.takeIf { it.token == args.token }
-        if (item == null) { invoke.reject("练琴包已更换或已处理。"); return }
-        incoming = null
-        if (!args.accept) { invoke.resolve(JSObject()); return }
-        Thread {
-            val dir = File(host.cacheDir, "stringnote-import")
-            val file = File(dir, item.token)
-            try {
-                dir.mkdirs()
-                val input = host.contentResolver.openInputStream(item.uri) ?: error("无法读取此文件。")
-                input.use { stream ->
-                    file.outputStream().use { out ->
-                        val buffer = ByteArray(65536)
-                        var total = 0L
-                        while (true) {
-                            val count = stream.read(buffer)
-                            if (count < 0) break
-                            total += count
-                            if (total > 64L * 1024 * 1024) error("练琴包超过 64 MiB。")
-                            out.write(buffer, 0, count)
+        host.runOnUiThread {
+            val item = incoming?.takeIf { it.token == args.token }
+            if (item == null) { invoke.reject("练琴包已更换或已处理。"); return@runOnUiThread }
+            incoming = null
+            if (!args.accept) { invoke.resolve(JSObject()); return@runOnUiThread }
+            Thread {
+                val dir = File(host.cacheDir, "stringnote-import")
+                val file = File(dir, item.token)
+                try {
+                    dir.mkdirs()
+                    val input = host.contentResolver.openInputStream(item.uri) ?: error("无法读取此文件。")
+                    input.use { stream ->
+                        file.outputStream().use { out ->
+                            val buffer = ByteArray(65536)
+                            var total = 0L
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                if (total > 64L * 1024 * 1024) error("练琴包超过 64 MiB。")
+                                out.write(buffer, 0, count)
+                            }
+                            if (total == 0L) error("练琴包为空。")
                         }
-                        if (total == 0L) error("练琴包为空。")
                     }
+                    invoke.resolve(JSObject().put("file", item.token))
+                } catch (e: Exception) {
+                    file.delete()
+                    invoke.reject(e.message ?: "无法读取练琴包。")
                 }
-                invoke.resolve(JSObject().put("file", item.token))
-            } catch (e: Exception) {
-                file.delete()
-                invoke.reject(e.message ?: "无法读取练琴包。")
-            }
-        }.start()
+            }.start()
+        }
     }
 
     @Command
@@ -184,12 +194,12 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener { change ->
+            .setOnAudioFocusChangeListener({ change ->
                 if (change < 0 && focus != null && epoch == focusEpoch) {
                     stopAudio()
                     signal("interrupted")
                 }
-            }.build()
+            }, mainHandler).build()
         val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (granted) focus = request
         return granted

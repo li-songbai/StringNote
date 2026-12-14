@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>弦笺 · StringNote — Windows 原生吉他记谱、乐理指板与练耳扒谱工作台</title>
-  <meta name="description" content="弦笺 (StringNote) 是面向 Windows 的轻量原生吉他工作台，集 AI 双区四模板识谱与电吉他编排、歌词和弦与规范六线谱、四档 MeltySynth 实录音色、微信 2 行隐形口令与免原图二维码名片卡分享、0–17 品 CAGED/3NPS 互动指板、39 套指板练功房、五阶练耳与真歌定调台及 9 调弦实时调音器于一体。" />
+  <title>弦笺 · StringNote — Windows / Android 吉他记谱、练琴与乐理工作台</title>
+  <meta name="description" content="弦笺 (StringNote) 是支持 Windows 和 Android 的吉他工作台，集 AI 双区四模板识谱与电吉他编排、歌词和弦与规范六线谱、四档 SoundFont 实录音色、微信 2 行隐形口令与免原图二维码名片卡分享、0–17 品 CAGED/3NPS 互动指板、39 套指板练功房、五阶练耳与真歌定调台及 9 调弦实时调音器于一体。" />
   <meta property="og:title" content="弦笺 · StringNote — 写谱、乐理指板、练耳扒谱一站式原生吉他工作台" />
-  <meta property="og:description" content="AI 识谱与乐手参考编排、微信免原图二维码名片卡与 2 行隐形口令分享、四档 MeltySynth 实录音色、四阶 28 节互动乐理课、39 套指板练功房、五阶练耳与真歌定调台、9 调弦实时调音器，SQLite 本地离线可用。" />
+  <meta property="og:description" content="AI 识谱与乐手参考编排、微信免原图二维码名片卡与 2 行隐形口令分享、四档 SoundFont 实录音色、四阶 28 节互动乐理课、39 套指板练功房、五阶练耳与真歌定调台、9 调弦实时调音器，SQLite 本地离线可用。" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://li-songbai.github.io/StringNote/" />
   <link rel="icon" type="image/png" href="./favicon.png" />
@@ -32,7 +32,7 @@
         <a href="#studio">在线试玩</a>
         <a href="#features">核心特性</a>
         <a href="#catalog">功能全景</a>
-        <a href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">使用说明书 PDF</a>
+        <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">使用指南</a>
         <a href="#download">下载安装</a>
       </nav>
 
@@ -48,21 +48,21 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="hero-eyebrow">Windows 11 原生吉他工作台 · 个人免费（禁止商用）</p>
+          <p class="hero-eyebrow">Windows / Android 吉他工作台 · 个人免费（禁止商用）</p>
           <h1 class="hero-title">把写谱、乐理指板与练耳扒谱，装进一座安静的原生吉他工作室</h1>
           <p class="hero-subtitle">
-            <strong>弦笺 (StringNote)</strong> 集弹唱记谱、规范六线谱与四档 <strong>MeltySynth 实录音色</strong>、AI 双区识谱与电吉他编排、<strong>微信免原图二维码名片卡 / 2 行隐形口令</strong>分享、0–17 品互动指板、39 套练功房与五阶真歌定调台于一体，纯本地 SQLite 离线秒开。
+            <strong>弦笺 (StringNote)</strong> 集弹唱记谱、规范六线谱与四档 <strong>SoundFont 实录音色</strong>、AI 双区识谱与电吉他编排、<strong>微信免原图二维码名片卡 / 2 行隐形口令</strong>分享、0–17 品互动指板、39 套练功房与五阶真歌定调台于一体，纯本地 SQLite 离线秒开。
           </p>
 
           <div class="hero-cta">
-            <a id="hero-download-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.6.4/StringNote-Setup-1.6.4.exe" target="_blank" rel="noopener noreferrer">
-              下载安装包（<span data-latest-version>v1.6.4</span>）
+            <a id="hero-download-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Setup-2.0.0-x64.exe" target="_blank" rel="noopener noreferrer">
+              下载安装包（<span data-latest-version>v2.0.0</span>）
             </a>
             <a class="btn btn-secondary btn-lg" href="#screenshots">
-              真机截图 (17)
+              1.x 历史截图
             </a>
-            <a class="btn btn-ghost btn-lg" href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">
-              说明书 PDF
+            <a class="btn btn-ghost btn-lg" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">
+              2.x 使用指南
             </a>
           </div>
 
@@ -92,7 +92,7 @@
             <span class="meta-sep">·</span>
             <span class="hero-meta-item">零后端微信分享</span>
             <span class="meta-sep">·</span>
-            <span class="hero-meta-item">.NET 10 WPF Fluent</span>
+            <span class="hero-meta-item">Rust · Tauri v2 · React</span>
           </div>
         </div>
 
@@ -186,7 +186,7 @@
       <div class="container">
         <div class="section-header">
           <p class="section-kicker">Real App Screenshots</p>
-          <h2 class="section-title">所见即所得：全原生 Windows 11 Fluent 实景界面</h2>
+          <h2 class="section-title">所见即所得：Windows 桌面历史实景截图（1.x）</h2>
           <p class="section-desc">以下均为桌面端 144 DPI 真实运行截图，无任何概念图修饰。点击标签切换场景，或单击任意界面放大至原图审阅细节。</p>
         </div>
 
@@ -221,8 +221,7 @@
                 </ul>
               </div>
               <div class="gallery-aside-footer">
-                <a class="btn btn-secondary" href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">下载完整图文说明书 PDF</a>
-                <a class="btn btn-ghost" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">在线阅读 →</a>
+                <a class="btn btn-secondary" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">打开 2.x 使用指南</a>
               </div>
             </div>
           </div>
@@ -474,7 +473,7 @@
                   </g>
                 </svg>
                 <div class="solo-pills-row">
-                  <span class="solo-pill">MeltySynth 4 档实录 SoundFont + 箱体 DSP</span>
+                  <span class="solo-pill">四档实录 SoundFont + 箱体 DSP</span>
                   <span class="solo-pill">50%–100% 变速 + 4 拍预备拍</span>
                   <span class="solo-pill">Alt+↑/↓ 同音换弦移把位</span>
                   <span class="solo-pill">F5 本曲伴奏 A–B 循环</span>
@@ -493,7 +492,7 @@
         <div class="section-header">
           <p class="section-kicker">Features</p>
           <h2 class="section-title">六大核心能力，覆盖吉他手从写谱到精进的全链路</h2>
-          <p class="section-desc">正式版 <span data-latest-version>v1.6.4</span> 已发布，六线谱 60 FPS 声卡锁拍节奏光标、持续硬件循环节拍器与练琴悬浮栏状态升级、零吞和弦句合并，全功能本地离线可用。</p>
+          <p class="section-desc">正式版 <span data-latest-version>v2.0.0</span> 已发布，六线谱 60 FPS 声卡锁拍节奏光标、持续硬件循环节拍器与练琴悬浮栏状态升级、零吞和弦句合并，全功能本地离线可用。</p>
         </div>
 
         <div class="feature-grid">
@@ -511,8 +510,8 @@
 
           <article class="feature-card">
             <span class="feature-tag">和弦、六线谱与实录音色</span>
-            <h3>智能选调透视、规范 TAB 与 MeltySynth 立体声实录</h3>
-            <p>左手和弦与六线谱无缝嵌合在同一张纸面上，内置 <code>MeltySynth</code> 48kHz 立体声 SoundFont 引擎与 Martin / Fender 音箱箱体 DSP。</p>
+            <h3>智能选调透视、规范 TAB 与 SoundFont 立体声实录</h3>
+            <p>左手和弦与六线谱无缝嵌合在同一张纸面上，内置 RustySynth 立体声采样引擎与 Martin / Fender 音箱箱体 DSP。</p>
             <ul class="feature-list">
               <li>支持任意延伸/斜杠和弦推导、Viterbi 全曲顺畅把位寻优、右键换把位试听与谱头「选调/和声」零横按变调夹推荐</li>
               <li>规范 TAB 支持跳房子一/二房、打板 <code>✕</code>、16 种电吉他技巧、±12 半音无断层滑音/揉弦、A–B 循环与 <code>Alt+↑/↓</code> 同音移把位</li>
@@ -651,7 +650,7 @@
             <ul class="catalog-list">
               <li><strong>完整记谱与自适应密度排版</strong>：前奏/间奏/尾奏独立 TAB、拍号、反复记号、跳房子 <code>1./2.</code>、标准休止符、三连音/六连音，逐列内容自适应列宽与动态规划逐行均衡分行。</li>
               <li><strong>16 种技巧覆盖木/电吉他</strong>：全/半音推弦、推弦释放、推弦揉弦 <code>Full ~</code>、预推弦 <code>pb</code>、预推释放、自然/人工/捏泛音 <code>N.H./A.H./P.H.</code>、普通/宽揉弦、点弦 <code>T</code>、滑入/滑出、击勾 <code>H/P</code>、打板 <code>✕</code>、闷音 <code>P.M.</code>。</li>
-              <li><strong>MeltySynth 四档实录音色 &amp; 啃谱三件套</strong>：内置 Martin 钢弦 / 尼龙古典 / Fender 电清音 / 电子管过载 4 档立体声 <code>.sf2</code> 实录 + 箱体 DSP（含 ±12 半音滑音与揉弦、四槽位支持自定义替换）、50%–100% 变速、4 拍预备拍、A–B 循环与 <code>Alt+↑/↓</code> 同音移把位。</li>
+              <li><strong>SoundFont 四档实录音色 &amp; 啃谱三件套</strong>：内置 Martin 钢弦 / 尼龙古典 / Fender 电清音 / 电子管过载 4 档立体声 <code>.sf2</code> 实录 + 箱体 DSP（含 ±12 半音滑音与揉弦、四槽位支持自定义替换）、50%–100% 变速、4 拍预备拍、A–B 循环与 <code>Alt+↑/↓</code> 同音移把位。</li>
             </ul>
           </article>
 
@@ -717,7 +716,7 @@
         </div>
 
         <p class="catalog-footer-note">
-          需要带 17 张高清截图的完整教程？可直接下载 <a href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">图文使用说明书 PDF（19 页离线版）</a>，或在仓库在线查阅 <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">USER_GUIDE.md</a> 与 <a href="https://github.com/li-songbai/StringNote/blob/main/docs/FEATURES.md" target="_blank" rel="noopener noreferrer">FEATURES.md →</a>
+          需要操作步骤？请读 <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">弦笺 2.x 使用指南</a>。
         </p>
       </div>
     </section>
@@ -745,7 +744,7 @@
           <article class="step-card">
             <div class="step-num">03 / ZERO-FRICTION</div>
             <h3>零后端压缩分享 &amp; 开源透明</h3>
-            <p>基于 .NET 10 WPF 原生编译，采用 <code>v2</code> 二进制 + Brotli 协议支持微信口令与名片卡离线传谱；老用户自动无损迁移旧版 <code>library.json</code>，支持 <code>.db</code>/<code>.json</code> 双格式整库恢复。</p>
+            <p>基于 Rust + Tauri v2，支持弦笺口令与名片卡离线传谱，并兼容旧版口令；Windows 支持只读迁移旧曲库，两端均支持整库 ZIP 备份和恢复。</p>
           </article>
         </div>
       </div>
@@ -818,7 +817,7 @@
             <ol class="ai-steps">
               <li>点击顶部「导入 ▾ → AI 识谱 / 编排」，在<strong>识谱导入区</strong>选弹唱/指弹/电吉他模板，或在<strong>AI 编排区</strong>挑选 6 位经典乐手风格（支持自由输入其他乐手）并「复制 Prompt」。</li>
               <li>将 Prompt（按需附上曲谱图片）发给任意大模型（Gemini、ChatGPT、Claude、豆包等）。</li>
-              <li>将回复粘贴回弹窗，自动容错提取 JSON、执行跨把大跳与调内音体检，渲染为可编辑、支持 MeltySynth 四档实录音色试听的规范曲谱。</li>
+              <li>将回复粘贴回弹窗，自动容错提取 JSON、执行跨把大跳与调内音体检，渲染为可编辑、支持 SoundFont 四档实录音色试听的规范曲谱。</li>
             </ol>
           </aside>
         </div>
@@ -847,8 +846,8 @@
               </ul>
             </div>
             <div class="download-actions">
-              <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.6.4/StringNote-Setup-1.6.4.exe" target="_blank" rel="noopener noreferrer">
-                下载安装程序（<span data-latest-version>v1.6.4</span>）
+              <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Setup-2.0.0-x64.exe" target="_blank" rel="noopener noreferrer">
+                下载安装程序（<span data-latest-version>v2.0.0</span>）
               </a>
               <a id="download-legacy-setup-btn" class="btn btn-ghost" target="_blank" rel="noopener noreferrer" hidden>
                 旧版安装用户覆盖升级
@@ -868,7 +867,7 @@
               </ul>
             </div>
             <div class="download-actions">
-              <a id="download-portable-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v1.6.4/StringNote-Portable-win-x64-1.6.4.zip" target="_blank" rel="noopener noreferrer">
+              <a id="download-portable-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Portable-win-x64-2.0.0.zip" target="_blank" rel="noopener noreferrer">
                 下载便携版 ZIP
               </a>
               <a class="btn btn-ghost" href="https://github.com/li-songbai/StringNote/releases" target="_blank" rel="noopener noreferrer">
@@ -890,17 +889,16 @@
 
         <div class="manual-banner">
           <div class="manual-banner-copy">
-            <h3>需要一份离线图文教程？下载《弦笺软件使用说明书》</h3>
-            <p>内含 17 张 144 DPI 实景高清截图、9 章逐功能图文详解与全部快捷键速查表（19 页 A4 排版，离线单文件直接阅览）。</p>
+            <h3>弦笺 2.x 使用指南</h3>
+            <p>查看 Windows 和 Android 的安装、导入、练琴和备份操作。</p>
           </div>
           <div class="manual-banner-actions">
-            <a class="btn btn-primary" href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">下载图文说明书 PDF</a>
-            <a class="btn btn-secondary" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">GitHub 在线阅读</a>
+            <a class="btn btn-primary" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">打开 2.x 使用指南</a>
           </div>
         </div>
 
         <div class="release-status">
-          <span id="release-meta-text">当前正式版本：v1.6.4（支持应用内一键检查更新）</span>
+          <span id="release-meta-text">当前正式版本：v2.0.0（Windows 支持应用内检查更新）</span>
           <a href="https://github.com/li-songbai/StringNote/issues" target="_blank" rel="noopener noreferrer">遇到问题或有功能建议？前往 Issues 反馈 →</a>
         </div>
       </div>
@@ -909,13 +907,12 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>弦笺 · StringNote — Windows 原生吉他记谱、乐理指板与练耳扒谱工作台</div>
+      <div>弦笺 · StringNote — Windows / Android 吉他记谱、练琴与乐理工作台</div>
       <div class="footer-links">
-        <a href="./USER_GUIDE.pdf" target="_blank" rel="noopener noreferrer">使用说明书 (PDF)</a>
-        <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">在线图文手册</a>
+        <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">使用指南</a>
         <a href="https://github.com/li-songbai/StringNote" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <a href="https://github.com/li-songbai/StringNote/releases" target="_blank" rel="noopener noreferrer">版本发布</a>
-        <a href="https://github.com/li-songbai/StringNote/blob/codex/tauri-spike/docs/TAURI-MIGRATION.md" target="_blank" rel="noopener noreferrer">Rust / Tauri 迁移进度</a>
+        <a href="https://github.com/li-songbai/StringNote/blob/main/docs/RELEASING.md" target="_blank" rel="noopener noreferrer">打包与发布手册</a>
         <a href="https://github.com/li-songbai/StringNote/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
       </div>
     </div>
