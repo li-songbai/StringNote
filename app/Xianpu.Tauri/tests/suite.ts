@@ -5,7 +5,7 @@ import { exporter, importer, model } from "@coderline/alphatab/core";
 import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32 } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
-import { woodblockSamples } from "../src/guitar-sample-bank";
+import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
@@ -1084,6 +1084,90 @@ async function runAsyncChecks() {
   assert.ok(compareSemver("1.6.7", "1.6.7-beta.1") > 0);
   assert.equal(compareSemver("v2.0.0", "2.0.0"), 0);
   results.sectionBChecks = 20;
+
+  // Native prewarm and playback reuse the same pending request; a failed or stale
+  // response must not replace samples from the currently selected SoundFont.
+  {
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    type NativeRequest = { midis: number[]; tone: string; resolve: (bytes: ArrayBuffer) => void; reject: (reason: Error) => void };
+    const requests: NativeRequest[] = [];
+    const bank = (midis: readonly number[], value: number) => {
+      const bytes = new ArrayBuffer(8 + midis.length * 7);
+      const view = new DataView(bytes);
+      view.setUint32(0, 24000, true);
+      view.setUint32(4, midis.length, true);
+      midis.forEach((midi, index) => {
+        const offset = 8 + 7 * index;
+        view.setUint8(offset, midi);
+        view.setUint32(offset + 1, 1, true);
+        view.setInt16(offset + 5, value, true);
+      });
+      return bytes;
+    };
+    const audio = {
+      sampleRate: 48000,
+      createBuffer: (_channels: number, length: number, sampleRate: number) => ({
+        length, sampleRate, copyToChannel: (samples: Float32Array) => copied.push(samples[0]),
+      }),
+    } as unknown as AudioContext;
+    const copied: number[] = [];
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { __TAURI_INTERNALS__: { invoke: (command: string, args: { midis: number[]; tone: string }) => {
+        assert.equal(command, "render_soundfont_notes");
+        return new Promise<ArrayBuffer>((resolve, reject) => requests.push({ ...args, resolve, reject }));
+      } } },
+    });
+    try {
+      clearGuitarSampleCache();
+      const warm = warmGuitarSamples([40, 41, 40], "electric");
+      const play = loadGuitarSamples(audio, [41], "electric");
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].midis, [40, 41]);
+      requests[0].resolve(bank([40, 41], 8192));
+      await warm;
+      assert.equal((await play).get(41)?.sampleRate, 24000);
+      assert.equal(copied.at(-1), 0.25);
+      await loadGuitarSamples(audio, [40, 41], "electric");
+      assert.equal(requests.length, 1);
+
+      const rejected = loadGuitarSamples(audio, [40], "nylon");
+      assert.equal(requests[1].tone, "nylon");
+      requests[1].reject(new Error("not ready"));
+      assert.equal((await rejected).get(40)?.sampleRate, 48000);
+      const retried = loadGuitarSamples(audio, [40], "nylon");
+      assert.equal(requests.length, 3);
+      requests[2].resolve(bank([40], 4096));
+      assert.equal((await retried).get(40)?.sampleRate, 24000);
+
+      const old = warmGuitarSamples([44], "steel");
+      clearGuitarSampleCache();
+      const fresh = warmGuitarSamples([44], "steel");
+      requests[3].resolve(bank([44], 4096));
+      requests[4].resolve(bank([44], 16384));
+      await Promise.all([old, fresh]);
+      await loadGuitarSamples(audio, [44], "steel");
+      assert.equal(copied.at(-1), 0.5);
+      assert.equal(requests.length, 5);
+
+      // Browser mode can throw synchronously before any IPC promise exists.
+      const mock = (window as unknown as {__TAURI_INTERNALS__: {invoke: unknown}}).__TAURI_INTERNALS__;
+      const invoke = mock.invoke;
+      mock.invoke = () => { throw new Error("native transport unavailable"); };
+      await warmGuitarSamples([47], "steel");
+      assert.equal((await loadGuitarSamples(audio, [47], "steel")).get(47)?.sampleRate, 48000);
+      mock.invoke = invoke;
+      const recovered = loadGuitarSamples(audio, [47], "steel");
+      assert.equal(requests.length, 6);
+      requests[5].resolve(bank([47], 4096));
+      assert.equal((await recovered).get(47)?.sampleRate, 24000);
+    } finally {
+      clearGuitarSampleCache();
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
+  }
+  results.sampleBankChecks = 4;
 
   console.log("TAURI_FRONTEND_TESTS_PASS", results);
 }

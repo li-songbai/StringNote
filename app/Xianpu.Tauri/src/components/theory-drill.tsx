@@ -28,7 +28,7 @@ import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
 import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
-import { loadGuitarSamples, playGuitarSample, playWoodblockClick } from "@/guitar-sample-bank";
+import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
 import type { GuitarTone, Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
@@ -122,6 +122,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const tabSheet = useRef<HTMLDivElement>(null);
   const [tabWidth, setTabWidth] = useState(0);
   const [running, setRunning] = useState(false);
+  const [preparingAudio, setPreparingAudio] = useState(false);
   const [current, setCurrent] = useState(-1);
   const [countBeat, setCountBeat] = useState(0);
   const records = useDrillProgress((state) => state.sessions);
@@ -141,6 +142,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     () => generateDrill(preset, root, tuning, position, positionBounds, drillOptions),
     [preset, root, tuning, position, positionBounds, drillOptions],
   );
+  useEffect(() => {
+    if (!demo) return;
+    // Skip transient selections when the user changes exercise, shape, or tone rapidly.
+    const preload = window.setTimeout(() => {
+      void warmGuitarSamples(drill.flatMap((step) => step.notes.map((note) => note.midi)), tone);
+    }, 75);
+    return () => window.clearTimeout(preload);
+  }, [demo, drill, tone]);
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
   const bestBpms = useMemo(() => {
     const map: Record<string, number> = {};
@@ -197,6 +206,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   function stop() {
     finishPlayer();
+    setPreparingAudio(false);
     setRunning(false);
     setCurrent(-1);
     setCountBeat(0);
@@ -204,6 +214,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   }
 
   useEffect(() => {
+    setPreparingAudio(false);
     setRunning(false);
     setWorkout(null);
     setCurrent(-1);
@@ -264,6 +275,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       active = { audio, channels, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
       player.current = active;
       setRunning(true);
+      setPreparingAudio(demo);
       await audio.resume();
       if (player.current !== active) return;
       const sampleMap = demo
@@ -280,6 +292,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         // Cut any final ringing note before the rest, even if the UI timer wakes late.
         for (const channel of Object.values(channels)) channel.gain.setValueAtTime(0, musicEnd);
       }
+      setPreparingAudio(false);
       let nextAt = firstNote;
       let lastVisible = -2;
       let lastAudible = 0;
@@ -823,7 +836,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
           {running ? (
             <output className="text-sm font-semibold text-primary">
               {!step
-                ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : "准备跟练…")
+                ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : preparingAudio ? "准备音色…" : "准备跟练…")
                 : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " 调 · "}${step.notes.map((note) => noteName(note.midi)).join(" / ")}`}
             </output>
           ) : (
