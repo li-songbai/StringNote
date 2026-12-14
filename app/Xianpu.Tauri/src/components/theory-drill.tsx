@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Toggle } from "@/components/ui/toggle";
-import { defaultDrillPosition, drillPresets, drillScore, generateDrill, type DrillOptions, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
+import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm, type DrillOptions, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
 import { drawScore, layoutScore, type Score } from "@/score";
 import { canvasPng, renderPdf } from "@/print";
@@ -668,13 +668,14 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
           </Button>
           <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
-              aria-label="降低 5 BPM" onClick={() => setBpm((v) => Math.max(30, v - 5))}><Minus aria-hidden="true" /></Button>
+              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
             <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
               className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
-              onChange={(event) => setBpm(event.target.valueAsNumber)} />
+              onChange={(event) => setBpm(event.target.valueAsNumber)}
+              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
             <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
-              aria-label="增加 5 BPM" onClick={() => setBpm((v) => Math.min(240, v + 5))}><Plus aria-hidden="true" /></Button>
+              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
           </ButtonGroup>
           </div>
           <div className="daily-gym-transport-tools">
@@ -801,7 +802,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             </div>
           )}
         </div>
-          <div ref={tabViewport} className="daily-gym-tab-scroll overflow-auto px-3 py-2">
+          <div ref={tabViewport} tabIndex={-1} role="region" aria-label="跟练六线谱" aria-keyshortcuts="Space"
+            className="daily-gym-tab-scroll overflow-auto px-3 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
             <div ref={tabSheet} className="daily-gym-tab-sheet">
               {liveRows.map((row, rowIndex) => <div key={rowIndex} className="daily-gym-score-row" style={{ height: row.height }}>
                 <DrillTabCanvas row={row} width={tabWidth} />
@@ -815,7 +817,12 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                       data-selectable={!workout || undefined} aria-pressed={picked}
                       style={{ left: box.left, width: box.width, top: Math.max(0, box.top - 19), height: box.height + 38 }}
                       title={"第 " + (box.bar + 1) + " 小节 · 点击选段，Shift 扩选"}
-                      onClick={(event) => pickBar(box.bar, event.shiftKey)}>
+                      onClick={(event) => {
+                        pickBar(box.bar, event.shiftKey);
+                        // After pointer selection, Space should run the selected passage.
+                        // Keep keyboard focus on the button when activated with Space/Enter.
+                        if (event.detail > 0) tabViewport.current?.focus({ preventScroll: true });
+                      }}>
                       <span className="sr-only">第 {box.bar + 1} 小节</span>
                     </button>
                     {playing && <div ref={tabCursor} className="daily-gym-live-cursor" aria-current="step"

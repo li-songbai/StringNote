@@ -208,6 +208,9 @@ export function useDesktopBridge({
     const handler = (event: KeyboardEvent) => {
       if (event.isComposing || event.defaultPrevented) return;
       const focus = event.target instanceof Element ? event.target : null;
+      // Dialogs and transient menus own their keyboard interactions.
+      if (document.querySelector("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [role=menu][data-state=open], [role=listbox][data-state=open]")
+        || focus?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
       if (event.key === "F11" && mode === "practice" && desktopTray?.practiceFullscreen
         && !focus?.closest("dialog[open], [role=menu]")) {
         event.preventDefault();
@@ -273,7 +276,7 @@ export function useDesktopBridge({
       }
       if (key === "k") {
         event.preventDefault();
-        setCommandOpen((openState) => !openState);
+        if (!event.repeat) setCommandOpen((openState) => !openState);
         return;
       }
       if (key === "f") {
@@ -282,24 +285,25 @@ export function useDesktopBridge({
         requestAnimationFrame(() => document.getElementById("library-query")?.focus());
         return;
       }
-      if (key === "=" || key === "+") {
+      if ((mode === "compose" || mode === "practice") && (key === "=" || key === "+")) {
         event.preventDefault();
         adjustZoom(10);
         return;
       }
-      if (key === "-") {
+      if ((mode === "compose" || mode === "practice") && key === "-") {
         event.preventDefault();
         adjustZoom(-10);
         return;
       }
-      if (key === "0") {
+      if ((mode === "compose" || mode === "practice") && key === "0") {
         event.preventDefault();
         resetZoom();
         return;
       }
       if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
-      if (key !== "z" && key !== "y") return;
+      if (mode !== "compose" || (key !== "z" && key !== "y")) return;
       event.preventDefault();
+      if (event.repeat || busyRef.current) return;
       void history(key === "y" || event.shiftKey ? "redo" : "undo");
     };
     document.addEventListener("keydown", handler);

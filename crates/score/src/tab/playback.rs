@@ -205,6 +205,7 @@ impl TabSection {
             Some(route) => route,
             None => playback_order(&self.bars)?,
         };
+        let mut last_note_by_string: [Option<(usize, usize)>; 6] = [None; 6];
         for (visit, &index) in order.iter().enumerate() {
             let jumps_after_bar = order.get(visit + 1).is_some_and(|&next| next != index + 1);
             let bar = &self.bars[index];
@@ -363,18 +364,11 @@ impl TabSection {
                 } else {
                     explicit[event].map_or(span, |value| value.min(span))
                 };
-                let mut notes: Vec<_> = if *rest {
+                let notes: Vec<_> = if *rest {
                     Vec::new()
                 } else {
                     notes.iter().flatten().cloned().collect()
                 };
-                // A written link targets the next notated measure, not the
-                // unrelated first note after a backward repeat or jump.
-                if jumps_after_bar && event + 1 == events.len() {
-                    for note in &mut notes {
-                        note.link_to_next = TabPlaybackLink::None;
-                    }
-                }
                 let previous_count = steps.len();
                 let column_start = *column as f64;
                 let column_end = if use_explicit {
@@ -411,6 +405,13 @@ impl TabSection {
                     step.palm_mute = flag(&meta.other, "PalmMute");
                     step.let_ring = flag(&meta.other, "LetRing");
                 }
+                if let Some(step) = steps.get(previous_count) {
+                    for (note_index, note) in step.notes.iter().enumerate() {
+                        if let Some(last) = last_note_by_string.get_mut(usize::from(note.string)) {
+                            *last = Some((previous_count, note_index));
+                        }
+                    }
+                }
                 if !use_explicit {
                     push_step(
                         &mut steps,
@@ -420,6 +421,12 @@ impl TabSection {
                         span - duration,
                         Vec::new(),
                     );
+                }
+            }
+            if jumps_after_bar {
+                // A string's last written note need not occur in the final column or bar.
+                for (step, note) in last_note_by_string.iter_mut().filter_map(Option::take) {
+                    steps[step].notes[note].link_to_next = TabPlaybackLink::None;
                 }
             }
         }

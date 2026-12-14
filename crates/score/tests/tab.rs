@@ -166,13 +166,20 @@ fn tab_preview_follows_volta_pickup_tuning_and_rest() {
 fn cross_bar_link_survives_normal_progression_but_not_backward_jump() {
     let score: Score = decode_json(br#"{"TabSections":[{"GpPlaybackOrder":[0,1,0,1,2],"GpRouteBarCount":3,"Bars":[
         {"GpRouteOrdinal":0,"Notes":[{"Fret":"3"}]},
-        {"GpRouteOrdinal":1,"Notes":[{"Fret":"3","LinkToNext":"Tie"}]},
+        {"GpRouteOrdinal":1,"Notes":[
+            {"Column":0,"StringIndex":0,"Fret":"3","LinkToNext":"Tie"},
+            {"Column":4,"StringIndex":1,"Fret":"5"}
+        ]},
         {"GpRouteOrdinal":2,"Notes":[{"Fret":"3"}]}
     ]}]}"#).unwrap();
-    let steps = score.tab_preview(0).unwrap();
-    let links: Vec<_> = steps.iter().filter(|step| step.bar == 1)
-        .flat_map(|step| step.notes.iter().map(|note| note.link_to_next)).collect();
-    assert_eq!(links, [TabPlaybackLink::None, TabPlaybackLink::Tie]);
+    for steps in [score.tab_preview(0).unwrap(), score.tab_editor_preview(0, None).unwrap()] {
+        let links: Vec<_> = steps.iter().filter(|step| step.bar == 1)
+            .flat_map(|step| step.notes.iter())
+            .filter(|note| note.string == 0)
+            .map(|note| note.link_to_next)
+            .collect();
+        assert_eq!(links, [TabPlaybackLink::None, TabPlaybackLink::Tie]);
+    }
 }
 
 #[test]

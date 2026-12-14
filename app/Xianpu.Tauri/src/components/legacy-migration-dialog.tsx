@@ -33,6 +33,7 @@ export type LegacyMigrationReport = {
   deckTracksAdded: number;
   drillEntriesMerged: number;
   notebookCardsMerged: number;
+  warnings: string[];
   preferences?: LegacyPreferences | null;
 };
 

@@ -7,6 +7,30 @@ use stringnote_score::{
 };
 
 #[test]
+fn real_library_count_is_not_capped_by_search_result_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let songs = (0..205)
+        .map(|n| serde_json::json!({"Id": format!("number-{n}"), "Title": format!("Song {n}")}))
+        .collect::<Vec<_>>();
+    let json = serde_json::to_vec(&serde_json::json!({"Songs": songs})).unwrap();
+    assert_eq!(library.import_legacy_json(&json).unwrap().added, 205);
+    assert_eq!(library.search("").unwrap().len(), 200);
+    assert_eq!(library.song_count().unwrap(), 205);
+    assert_eq!(library.recent_scores_for_listening(usize::MAX).unwrap().len(), 32);
+}
+
+#[test]
+fn score_preview_does_not_need_the_backing_audio_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let entry = library.import(pack()).unwrap();
+    fs::remove_file(entry.audio_path.as_ref().unwrap()).unwrap();
+    assert!(library.load(&entry.id).is_err());
+    assert_eq!(library.recent_scores_for_listening(1).unwrap().len(), 1);
+}
+
+#[test]
 fn legacy_notebook_reads_wpf_json_and_sqlite_without_touching_the_source() {
     use stringnote_library::read_legacy_theory_notes;
 

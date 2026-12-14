@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { metronomeBeatIndex } from "@/audio-output-clock";
 import { listen } from "@tauri-apps/api/event";
 import { Play, Square, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -65,23 +66,19 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
   useEffect(() => {
     if (!playing) return;
     if (startedAt.current === 0) startedAt.current = performance.now();
-    const beatMs = (60_000 / Math.max(30, activeConfig.current.bpm)) * (activeConfig.current.beats === 6 ? 0.5 : 1);
-    const total = Math.max(2, activeConfig.current.beats);
     const timer = window.setInterval(() => {
-      const elapsed = Math.max(0, performance.now() - startedAt.current);
-      setActiveBeat(Math.floor(elapsed / beatMs) % total);
+      const { bpm, beats } = activeConfig.current;
+      setActiveBeat(metronomeBeatIndex(performance.now() - startedAt.current, bpm, beats));
     }, 30);
     return () => window.clearInterval(timer);
-  }, [playing, bpm, beats]);
+  }, [playing]);
 
   // Live update BPM or time signature while running (debounced for numeric typing)
   useEffect(() => {
     if (!playing || !validTempo) return;
     if (activeConfig.current.bpm === tempo && activeConfig.current.beats === beats) return;
     const timer = window.setTimeout(() => {
-      activeConfig.current = { bpm: tempo, beats };
-      startedAt.current = performance.now();
-      setActiveBeat(0);
+      // The native status event updates the visual clock after playback actually starts.
       void invoke("start_metronome", { bpm: tempo, beats, volume: volume / 100 }).catch((error) => {
         message(String(error), true);
       });

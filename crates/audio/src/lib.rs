@@ -106,12 +106,7 @@ impl AudioOutput {
         }
         validate_volume(volume)?;
         let rate = 32_000;
-        let period = f64::from(rate) * 60.0 / f64::from(bpm);
-        let frames = (period * f64::from(beats)).round() as u64;
-        let click = practice_mix::ClickTrack::new(rate, beats, 1.0);
-        let samples: Vec<_> = (0..frames)
-            .map(|frame| click.sample(frame, 0.0, period))
-            .collect();
+        let samples = practice_mix::metronome_measure(rate, bpm, beats);
         let player = self.player()?;
         player.set_volume(volume);
         player.append(self.mute_gate(

@@ -46,6 +46,7 @@ pub struct LegacyMigrationReport {
     pub deck_tracks_added: usize,
     pub drill_entries_merged: usize,
     pub notebook_cards_merged: usize,
+    pub warnings: Vec<String>,
     pub preferences: Option<LegacyPreferences>,
 }
 
@@ -108,6 +109,14 @@ fn snapshot_sqlite_from_dir(dir: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(&temp_db)?)
 }
 
+fn supplemental_data(bytes: &[u8]) -> (bool, bool) {
+    let has_drill_log = read_legacy_drill_log(bytes).is_ok_and(|log| {
+        !log.speeds.is_empty() || !log.bests.is_empty() || !log.days.is_empty()
+    });
+    let has_notebook = read_legacy_theory_notes(bytes).is_ok_and(|cards| !cards.is_empty());
+    (has_drill_log, has_notebook)
+}
+
 fn inspect_directory(
     dir: &Path,
     is_custom_directory: bool,
@@ -151,12 +160,7 @@ fn inspect_directory(
             .ok()
             .map(|entries| entries.flatten().filter(|e| e.metadata().is_ok_and(|m| m.is_file())).count())
             .unwrap_or(0);
-        let has_drill_log = read_legacy_drill_log(&bytes)
-            .map(|log| !log.speeds.is_empty() || !log.bests.is_empty() || !log.days.is_empty())
-            .unwrap_or(false);
-        let has_notebook = read_legacy_theory_notes(&bytes)
-            .map(|cards| !cards.is_empty())
-            .unwrap_or(false);
+        let (has_drill_log, has_notebook) = supplemental_data(&bytes);
         if song_count == 0 && deck_count == 0 && !has_drill_log && !has_notebook {
             return None;
         }
@@ -179,9 +183,10 @@ fn inspect_directory(
         let song_count = doc
             .get("Songs")
             .or_else(|| doc.get("songs"))
-            .and_then(serde_json::Value::as_array)
-            .map_or(0, Vec::len);
-        if song_count == 0 {
+            .and_then(serde_json::Value::as_array)?
+            .len();
+        let (has_drill_log, has_notebook) = supplemental_data(&bytes);
+        if song_count == 0 && !has_drill_log && !has_notebook {
             return None;
         }
         return Some(LegacyLibraryDetection {
@@ -190,8 +195,8 @@ fn inspect_directory(
             has_sqlite: false,
             song_count,
             backing_count: 0,
-            has_drill_log: false,
-            has_notebook: false,
+            has_drill_log,
+            has_notebook,
             preferences,
         });
     }
@@ -238,48 +243,68 @@ impl Library {
             deck_tracks_added: 0,
             drill_entries_merged: 0,
             notebook_cards_merged: 0,
+            warnings: Vec::new(),
             preferences,
         };
 
-        if source_dir.join("stringnote.db").is_file() {
-            let snapshot = snapshot_sqlite_from_dir(source_dir)?;
-            let imported = self.import_legacy_snapshot(&snapshot)?;
-            report.songs_added = imported.added;
-            report.songs_skipped = imported.skipped;
-
-            if source_dir.join("assets").join("audio").is_dir()
-                && let Ok(backing) = self.import_legacy_backing(&snapshot, source_dir, duration_for)
-            {
-                report.backings_bound = backing.bound_ids.len();
-                report.deck_tracks_added = backing.independent_added;
-            }
-
-            if let Ok(legacy_drill) = read_legacy_drill_log(&snapshot) {
-                let count = legacy_drill.speeds.len() + legacy_drill.bests.len() + legacy_drill.days.len();
-                if count > 0 && self.merge_drill_progress(DrillProgress::from_legacy(legacy_drill)).is_ok() {
-                    report.drill_entries_merged = count;
-                }
-            }
-
-            if let Ok(notes) = read_legacy_theory_notes(&snapshot) {
-                let cards = legacy_values_to_notebook_cards(&notes);
-                if !cards.is_empty() && self.merge_theory_notebook(cards.clone()).is_ok() {
-                    report.notebook_cards_merged = cards.len();
-                }
-            }
-            return Ok(report);
-        }
-
-        let json_path = source_dir.join("library.json");
-        if json_path.is_file() {
-            let bytes = fs::read(&json_path)?;
+        let (snapshot, imported) = if source_dir.join("stringnote.db").is_file() {
+            let bytes = snapshot_sqlite_from_dir(source_dir)?;
+            let imported = self.import_legacy_snapshot(&bytes)?;
+            (bytes, imported)
+        } else if source_dir.join("library.json").is_file() {
+            let bytes = fs::read(source_dir.join("library.json"))?;
             let imported = self.import_legacy_json(&bytes)?;
-            report.songs_added = imported.added;
-            report.songs_skipped = imported.skipped;
-            return Ok(report);
-        }
+            (bytes, imported)
+        } else {
+            return Err("所选目录中未找到旧版 stringnote.db 或 library.json。".into());
+        };
+        report.songs_added = imported.added;
+        report.songs_skipped = imported.skipped;
 
-        Err("所选目录中未找到旧版 stringnote.db 或 library.json。".into())
+        // Scores have committed. Report optional failures separately so a retry can
+        // merge missing records without replacing existing songs or local edits.
+        if imported.backing_tracks > 0 {
+            match self.import_legacy_backing(&snapshot, source_dir, duration_for) {
+                Ok(backing) => {
+                    report.backings_bound = backing.bound_ids.len();
+                    report.deck_tracks_added = backing.independent_added;
+                    if backing.unavailable > 0 {
+                        report.warnings.push(format!("{} 份旧音频缺失或无法读取", backing.unavailable));
+                    }
+                    if backing.unmatched > 0 {
+                        report.warnings.push(format!("{} 份伴奏未匹配到曲谱", backing.unmatched));
+                    }
+                }
+                Err(error) => report.warnings.push(format!("伴奏和真歌未迁移：{error}")),
+            }
+        }
+        match self.merge_legacy_drills(&snapshot) {
+            Ok(count) => report.drill_entries_merged = count,
+            Err(error) => report.warnings.push(format!("练功历史未迁移：{error}")),
+        }
+        match self.merge_legacy_notebook(&snapshot) {
+            Ok(count) => report.notebook_cards_merged = count,
+            Err(error) => report.warnings.push(format!("收集本未迁移：{error}")),
+        }
+        Ok(report)
+    }
+
+    fn merge_legacy_drills(&mut self, bytes: &[u8]) -> Result<usize> {
+        let incoming = DrillProgress::from_legacy(read_legacy_drill_log(bytes)?);
+        if incoming.len() == 0 {
+            return Ok(0);
+        }
+        let before = self.drill_progress()?.len();
+        Ok(self.merge_drill_progress(incoming)?.len().saturating_sub(before))
+    }
+
+    fn merge_legacy_notebook(&mut self, bytes: &[u8]) -> Result<usize> {
+        let cards = legacy_values_to_notebook_cards(&read_legacy_theory_notes(bytes)?);
+        if cards.is_empty() {
+            return Ok(0);
+        }
+        let before = self.theory_notebook()?.len();
+        Ok(self.merge_theory_notebook(cards)?.len().saturating_sub(before))
     }
 }
 
@@ -384,6 +409,64 @@ fn legacy_values_to_notebook_cards(values: &[serde_json::Value]) -> Vec<Notebook
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_json_collections_once_even_when_the_library_has_no_scores() {
+        let source = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        let json = serde_json::json!({
+            "Songs": [],
+            "DrillBestBpms": { "u1": 108 },
+            "WorkoutLogs": [{ "DateKey": "2026-12-10", "Minutes": 15, "CompletedDrills": 3 }],
+            "TheoryNotes": [{ "Id": "C1", "Title": "练习", "Content": "每弦三音",
+                "ShowThreeNps": true, "ActiveThreeNpsPosition": 2 }]
+        }).to_string();
+        let path = source.path().join("library.json");
+        fs::write(&path, &json).unwrap();
+        let detected = detect_legacy_wpf_library_in(source.path()).unwrap();
+        assert!(detected.has_drill_log && detected.has_notebook);
+        assert_eq!(detected.song_count, 0);
+
+        let mut library = Library::open(target.path()).unwrap();
+        for expected in [(2, 1), (0, 0)] {
+            let report = library.migrate_legacy_directory(source.path(), None, |_| None).unwrap();
+            assert_eq!((report.drill_entries_merged, report.notebook_cards_merged), expected);
+            assert!(report.warnings.is_empty());
+        }
+        let progress = serde_json::to_value(library.drill_progress().unwrap()).unwrap();
+        assert_eq!(progress["legacy"]["bests"][0]["bpm"], 108);
+        assert_eq!(progress["legacy"]["days"][0]["minutes"], 15);
+        let cards = library.theory_notebook().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].snapshot["positionId"], "1");
+        assert_eq!(fs::read_to_string(path).unwrap(), json);
+    }
+
+    #[test]
+    fn reports_partial_migration_and_retries_without_duplicate_scores() {
+        let source = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        let mut library = Library::open(target.path()).unwrap();
+        let mut json = serde_json::json!({
+            "songs": [{ "Id": "song-1", "Title": "测试旧曲", "Lines": [{ "Text": "晚风" }] }],
+            "drillBestBpms": { "u1": -1 },
+            "theoryNotes": [{ "id": "card-1", "title": "练习" }]
+        });
+        let path = source.path().join("library.json");
+        fs::write(&path, json.to_string()).unwrap();
+        let partial = library.migrate_legacy_directory(source.path(), None, |_| None).unwrap();
+        assert_eq!((partial.songs_added, partial.notebook_cards_merged), (1, 1));
+        assert_eq!(partial.warnings.len(), 1);
+        assert!(partial.warnings[0].contains("练功历史"));
+        assert_eq!(library.drill_progress().unwrap().len(), 0);
+
+        json["drillBestBpms"]["u1"] = 90.into();
+        fs::write(path, json.to_string()).unwrap();
+        let retry = library.migrate_legacy_directory(source.path(), None, |_| None).unwrap();
+        assert!(retry.warnings.is_empty());
+        assert_eq!((retry.songs_added, retry.songs_skipped), (0, 1));
+        assert_eq!((retry.drill_entries_merged, retry.notebook_cards_merged), (1, 0));
+    }
 
     #[test]
     fn detects_custom_data_directory_from_settings_json_and_migrates_losslessly() {

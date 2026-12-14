@@ -26,6 +26,9 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Toaster } from "@/components/ui/sonner";
 import { combineCustomChords, mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import { decodeShareInput, looksLikeShareInput } from "@/share-code";
+import { maintainDrillProgress } from "@/drill-progress-store";
+import { maintainNotebook } from "@/notebook-store";
+import { maintainRealSongDeck } from "@/real-song-deck";
 import { commonChordPalette, type CapoRecommendation } from "@/harmony";
 import { readRecentLibrary, rememberRecentSong, writeRecentLibrary } from "@/library-recent";
 import { editableScoreLayout, layoutScore, type Score } from "@/score";
@@ -370,12 +373,16 @@ export function App() {
 
   const runLegacyDirectoryMigration = useCallback((directory: string) => {
     void perform(async () => {
-      const report = await invoke<LegacyMigrationReport>("migrate_legacy_wpf_directory", { directory });
+      // Flush pending edits before the merge and reload every affected store afterwards.
+      const report = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
+        () => invoke<LegacyMigrationReport>("migrate_legacy_wpf_directory", { directory }),
+        true,
+      ), true), true);
       await applyLegacyPreferences(report.preferences);
       if (typeof report.preferences?.autoMetronomeOnTabPreview === "boolean") {
         setAutoTabClick(report.preferences.autoMetronomeOnTabPreview);
       }
-      localStorage.setItem("stringnote.legacyMigrationDismissed", "done");
+      if (!report.warnings.length) localStorage.setItem("stringnote.legacyMigrationDismissed", "done");
       setLegacyPrompt(null);
       autoOpenedRef.current = false;
       refreshLibrary();
@@ -387,7 +394,14 @@ export function App() {
         report.drillEntriesMerged > 0 ? `练功记录 ${report.drillEntriesMerged} 条` : "",
         report.notebookCardsMerged > 0 ? `收集本 ${report.notebookCardsMerged} 张` : "",
       ].filter(Boolean).join("，");
-      message(`旧版曲库迁移完成：${parts}。`);
+      if (report.warnings.length) {
+        const title = `旧版曲库仅部分迁移：${parts}。`;
+        const detail = `${report.warnings.join("；")}。可在「设置 → 备份与迁移」重新选择原目录补迁。`;
+        setStatus({ text: title + detail, error: true });
+        toast.warning(title, { description: detail, duration: 12000, closeButton: true });
+      } else {
+        message(`旧版曲库迁移完成：${parts}。`);
+      }
     });
   }, [message, perform, refreshLibrary]);
 
@@ -402,7 +416,7 @@ export function App() {
       legacyCheckedRef.current = true;
       void invoke<LegacyLibraryDetection | null>("detect_legacy_wpf_library")
         .then((detected) => {
-          if (detected && detected.songCount > 0) setLegacyPrompt(detected);
+          if (detected) setLegacyPrompt(detected);
         })
         .catch(() => undefined);
     }, 600);

@@ -1,6 +1,6 @@
 import { webAudioOutput } from "@/web-audio-output";
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -8,6 +8,8 @@ import {
   buildLibraryClipQuestion,
   extractLibraryBlindClips,
   loadEarStats,
+  matchesProgression,
+  progressionChoices,
   recordEarAnswer,
   saveEarStats,
   type BassFilterMode,
@@ -44,13 +46,6 @@ const bassOptions: { id: BassFilterMode; label: string }[] = [
   { id: "bass_only", label: "仅听低音" },
 ];
 
-const slotRomansMajor = ["I", "ii", "iii", "IV", "V", "vi", "iv", "♭VII", "V7/vi", "V7/V"];
-const slotRomansMinor = ["i", "ii°", "♭III", "iv", "v", "V", "♭VI", "♭VII"];
-
-function normRoman(value: string): string {
-  return value.replaceAll("b", "♭").replace(/maj7|7|m7|add9/gi, "").trim().toLowerCase();
-}
-
 export function EarTrainer({
   root,
   minor,
@@ -68,17 +63,17 @@ export function EarTrainer({
   fretPick?: { pc: number; seq: number };
   onExportToGroove?: (steps: ProgressionStep[], keyRoot: number, keyMinor: boolean) => void;
 }) {
-  const [stage, setStage] = useState<EarStage>("degree");
   const [difficulty, setDifficulty] = useState<EarDifficulty>("beginner");
   const [bassFilter, setBassFilter] = useState<BassFilterMode>("full");
   const [useLibraryClips, setUseLibraryClips] = useState(false);
   const [slotMode, setSlotMode] = useState(false);
   const [libraryClips, setLibraryClips] = useState<LibraryBlindClip[]>([]);
-  const [loadingClips, setLoadingClips] = useState(false);
+  const loadingClips = useLibraryClips && libraryClips.length === 0;
   const [question, setQuestion] = useState<EarQuestion>(() => buildEarQuestion("degree", root, minor, "beginner"));
+  const stage = question.stage;
   const [warmup, setWarmup] = useState<{ index: number; right: number; done: boolean } | null>(null);
   const lastWarmupRequest = useRef(0);
-  const lastFretSeq = useRef(0);
+  const lastFretSeq = useRef(fretPick?.seq ?? 0);
   const [picked, setPicked] = useState<string | null>(null);
   const [slotPicks, setSlotPicks] = useState<string[]>(["", "", "", ""]);
   const [activeSlot, setActiveSlot] = useState(0);
@@ -86,6 +81,13 @@ export function EarTrainer({
   const [droneOn, setDroneOn] = useState(false);
   const audioRef = useRef<AudioContext | null>(null);
   const droneRef = useRef<{ osc: OscillatorNode; gain: GainNode } | null>(null);
+
+  // Cancel both pending sample loads and already scheduled notes on question changes.
+  const playback = useRef<{ output?: GainNode } | null>(null);
+  const stopQuestionAudio = useCallback(() => {
+    playback.current?.output?.disconnect();
+    playback.current = null;
+  }, []);
 
   const stopDrone = useCallback(() => {
     const active = droneRef.current;
@@ -97,11 +99,12 @@ export function EarTrainer({
   }, []);
 
   useEffect(() => () => {
+    stopQuestionAudio();
     stopDrone();
     const ctx = audioRef.current;
     audioRef.current = null;
     if (ctx) void ctx.close().catch(() => {});
-  }, [stopDrone]);
+  }, [stopDrone, stopQuestionAudio]);
 
   const ensureAudio = useCallback(async () => {
     const ctx = audioRef.current ?? new AudioContext();
@@ -111,9 +114,17 @@ export function EarTrainer({
   }, []);
 
   const playGroups = useCallback(async (groups: number[][], stepSec = 0.62) => {
+    stopQuestionAudio();
+    const request: { output?: GainNode } = {};
+    playback.current = request;
     try {
       const ctx = await ensureAudio();
-      let destination: AudioNode = webAudioOutput(ctx);
+      if (playback.current !== request) return;
+      const sampleMap = await loadGuitarSamples(ctx, groups.flat(), tone);
+      if (playback.current !== request) return;
+      request.output = ctx.createGain();
+      request.output.connect(webAudioOutput(ctx));
+      let destination: AudioNode = request.output;
       if (bassFilter === "bass_boost") {
         const shelf = ctx.createBiquadFilter();
         shelf.type = "lowshelf";
@@ -130,7 +141,6 @@ export function EarTrainer({
         destination = lp;
       }
 
-      const sampleMap = await loadGuitarSamples(ctx, groups.flat(), tone);
       const baseStart = ctx.currentTime + 0.04;
       groups.forEach((rawNotes, groupIdx) => {
         const notes = bassFilter === "bass_only" && rawNotes.length > 1
@@ -144,9 +154,11 @@ export function EarTrainer({
         });
       });
     } catch (error) {
+      if (playback.current !== request) return;
+      stopQuestionAudio();
       message(`练耳音频播放失败：${String(error)}`, true);
     }
-  }, [bassFilter, ensureAudio, message, tone]);
+  }, [bassFilter, ensureAudio, message, stopQuestionAudio, tone]);
 
   const toggleDrone = useCallback(async () => {
     if (droneOn) { stopDrone(); return; }
@@ -168,9 +180,8 @@ export function EarTrainer({
 
   // Load real songs from user SQLite library when toggled on
   useEffect(() => {
-    if (!useLibraryClips || libraryClips.length > 0) return;
+    if (!loadingClips) return;
     let cancelled = false;
-    setLoadingClips(true);
     void (async () => {
       try {
         const scores = await invoke<Score[]>("peek_library_scores", { limit: 16 });
@@ -186,52 +197,48 @@ export function EarTrainer({
           message(`读取曲库真歌失败：${String(err)}`, true);
           setUseLibraryClips(false);
         }
-      } finally {
-        if (!cancelled) setLoadingClips(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [useLibraryClips, libraryClips.length, message]);
+  }, [loadingClips, message]);
 
-  const buildNext = useCallback((nextStage: EarStage, nextDiff: EarDifficulty): EarQuestion => {
-    if (nextStage === "progression" && useLibraryClips && libraryClips.length > 0) {
-      const clip = libraryClips[Math.floor(Math.random() * libraryClips.length)];
-      return buildLibraryClipQuestion(clip);
-    }
-    return buildEarQuestion(nextStage, root, minor, nextDiff);
-  }, [libraryClips, minor, root, useLibraryClips]);
-
-  const nextQuestion = useCallback((nextStage = stage, nextDiff = difficulty) => {
-    const q = buildNext(nextStage, nextDiff);
+  // The stage is owned by the question. Generating a second random question
+  // in a stage effect would grade a different sequence than the one played.
+  const clips = useLibraryClips && libraryClips.length ? libraryClips : null;
+  function nextQuestion(nextStage = stage, autoplay = true) {
+    const q = nextStage === "progression" && clips
+      ? buildLibraryClipQuestion(clips[Math.floor(Math.random() * clips.length)])
+      : buildEarQuestion(nextStage, root, minor, difficulty);
     setQuestion(q);
     setPicked(null);
     setSlotPicks(["", "", "", ""]);
     setActiveSlot(0);
-    void playGroups(q.sequence, nextStage === "interval" ? 0.55 : 0.68);
-  }, [buildNext, difficulty, playGroups, stage]);
+    if (autoplay) void playGroups(q.sequence, q.stage === "interval" ? 0.55 : 0.68);
+    else stopQuestionAudio();
+  }
 
+  const refreshQuestion = useEffectEvent(() => nextQuestion(stage, false));
+  const source = useRef({ root, minor, difficulty, clips });
   useEffect(() => {
-    setQuestion(buildNext(stage, difficulty));
-    setPicked(null);
-    setSlotPicks(["", "", "", ""]);
-    setActiveSlot(0);
-  }, [buildNext, stage, difficulty]);
+    const prev = source.current;
+    source.current = { root, minor, difficulty, clips };
+    if (root !== prev.root || minor !== prev.minor || difficulty !== prev.difficulty ||
+      (stage === "progression" && clips !== prev.clips)) refreshQuestion();
+  }, [root, minor, difficulty, clips, stage]);
 
   const warmupStages: EarStage[] = ["key_find", "degree", "interval", "chord_color", "non_diatonic", "progression"];
 
   function startWarmup() {
     setWarmup({ index: 0, right: 0, done: false });
-    setStage("key_find");
-    nextQuestion("key_find", difficulty);
+    nextQuestion("key_find");
   }
 
+  const requestWarmup = useEffectEvent(startWarmup);
   useEffect(() => {
     if (warmupRequest <= 0 || lastWarmupRequest.current === warmupRequest) return;
     lastWarmupRequest.current = warmupRequest;
-    setWarmup({ index: 0, right: 0, done: false });
-    setStage("key_find");
-    nextQuestion("key_find", difficulty);
-  }, [difficulty, nextQuestion, warmupRequest]);
+    requestWarmup();
+  }, [warmupRequest]);
 
   const recordOutcome = useCallback((correct: boolean, outcomeId: string) => {
     setPicked(outcomeId);
@@ -260,8 +267,7 @@ export function EarTrainer({
     const index = warmup.index + 1;
     if (index >= warmupStages.length) { setWarmup({ ...warmup, done: true }); return; }
     setWarmup({ ...warmup, index });
-    setStage(warmupStages[index]);
-    nextQuestion(warmupStages[index], difficulty);
+    nextQuestion(warmupStages[index]);
   }
 
   function answer(optionId: string) {
@@ -271,20 +277,20 @@ export function EarTrainer({
 
   function submitSlots() {
     if (picked !== null || !question.progressionBars?.length) return;
-    const allCorrect = question.progressionBars.every((bar, idx) => normRoman(slotPicks[idx] ?? "") === normRoman(bar.roman));
+    const allCorrect = matchesProgression(question.progressionBars, slotPicks);
     recordOutcome(allCorrect, allCorrect ? question.answerId : "slot-wrong");
   }
 
   const accuracy = stats.total ? Math.round((stats.right / stats.total) * 100) : 0;
   const isSlotTranscriber = question.stage === "progression" && (slotMode || useLibraryClips) && Boolean(question.progressionBars?.length);
-  const romanChoices = minor ? slotRomansMinor : slotRomansMajor;
+  const romanChoices = isSlotTranscriber ? progressionChoices(question) : [];
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3.5" aria-label="六阶练耳训练">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <ToggleGroup type="single" size="sm" className="studio-segmented" aria-label="练耳阶段" value={stage}
-            onValueChange={(id) => { const next = stageOptions.find((item) => item.id === id); if (next) { setWarmup(null); setStage(next.id); } }}>
+            onValueChange={(id) => { const next = stageOptions.find((item) => item.id === id); if (next) { setWarmup(null); nextQuestion(next.id, false); } }}>
             {stageOptions.map((item) => <ToggleGroupItem key={item.id} value={item.id}>{item.label}</ToggleGroupItem>)}
           </ToggleGroup>
           <ToggleGroup type="single" size="sm" className="studio-segmented" aria-label="练耳难度" value={difficulty}
@@ -377,7 +383,7 @@ export function EarTrainer({
               {question.progressionBars.map((bar, idx) => {
                 const userVal = slotPicks[idx];
                 const revealed = picked !== null;
-                const match = normRoman(userVal) === normRoman(bar.roman);
+                const match = userVal === bar.roman;
                 return (
                   <button key={idx} type="button" onClick={() => {
                     setActiveSlot(idx);
@@ -410,8 +416,8 @@ export function EarTrainer({
                 <Button type="button" size="xs" variant="outline"
                   onClick={() => onExportToGroove(
                     question.progressionBars!.map((b) => ({ chord: b.chord, roman: b.roman, beats: 4 })),
-                    root,
-                    minor,
+                    question.tonicMidi % 12,
+                    question.progressionMinor ?? minor,
                   )}>一键导入和弦进行 →</Button>
               )}
             </div>

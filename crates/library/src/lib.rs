@@ -388,6 +388,24 @@ impl Library {
         history::current_score(&self.conn, id, revision).map(|(_, json)| json)
     }
 
+    pub fn song_count(&self) -> Result<usize> {
+        let count: i64 = self.conn.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))?;
+        Ok(usize::try_from(count)?)
+    }
+
+    /// Read recent score content without loading or inspecting any attached audio.
+    pub fn recent_scores_for_listening(&self, limit: usize) -> Result<Vec<Score>> {
+        let mut stmt = self.conn.prepare("SELECT content_json FROM songs ORDER BY row_id DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit.min(32) as i64], |row| row.get::<_, String>(0))?;
+        let mut scores = Vec::new();
+        for json in rows {
+            if let Ok(score) = decode_json(json?.as_bytes()) {
+                scores.push(score);
+            }
+        }
+        Ok(scores)
+    }
+
     pub fn search(&self, query: &str) -> Result<Vec<Summary>> {
         self.search_filtered(query, false, None)
     }

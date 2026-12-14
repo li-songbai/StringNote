@@ -756,16 +756,11 @@ fn peek_library_scores(
     library: State<'_, Mutex<Library>>,
     limit: Option<usize>,
 ) -> Result<Vec<Score>, String> {
-    let cap = limit.unwrap_or(16).min(32);
-    let lib = library.lock().map_err(|error| error.to_string())?;
-    let rows = lib.search("").map_err(|error| error.to_string())?;
-    let mut scores = Vec::with_capacity(rows.len().min(cap));
-    for row in rows.into_iter().take(cap) {
-        if let Ok(entry) = lib.load(&row.id) {
-            scores.push(entry.pack.score);
-        }
-    }
-    Ok(scores)
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .recent_scores_for_listening(limit.unwrap_or(16))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]

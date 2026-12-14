@@ -15,6 +15,7 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   feedback?: DialogFeedback;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
   const titleId = useId();
   const captionIcon = appearance === "danger" ? TriangleAlert : appearance === "settings" ? SlidersHorizontal : returnToScore ? PencilLine : null;
   const CaptionIcon = captionIcon;
@@ -29,8 +30,17 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   return <dialog ref={ref} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
     aria-describedby={editor && description ? `${titleId}-description` : undefined} data-appearance={appearance}
     className={editor ? `studio-dialog studio-editor-dialog${returnToScore ? " studio-score-dialog" : ""}` : "studio-dialog"}
+    onPointerDownCapture={(event) => {
+      const bounds = event.currentTarget.getBoundingClientRect();
+      backdropPress.current = event.isPrimary && event.button === 0 && event.target === event.currentTarget
+        && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom);
+    }}
+    onPointerCancel={() => { backdropPress.current = false; }}
     onClick={(event) => {
-      if (event.target !== event.currentTarget) return;
+      const startedOnBackdrop = backdropPress.current;
+      backdropPress.current = false;
+      // A click retargeted to the dialog after selecting text inside it is not a dismissal.
+      if (!startedOnBackdrop || event.detail === 0 || event.target !== event.currentTarget) return;
       const bounds = event.currentTarget.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
     }}
