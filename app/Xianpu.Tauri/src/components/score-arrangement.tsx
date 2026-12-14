@@ -318,7 +318,7 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
         {lines.map((line) => <option key={line} value={line}>{lineLabel(score, line)}</option>)}
       </NativeSelect>
     </label>
-    <div className="overflow-hidden rounded-md border">
+    <div className="overflow-hidden rounded-lg border border-border">
       <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 border-b border-border bg-secondary p-2 text-sm">
         <span>和弦字位</span>
         <pre className="overflow-x-auto px-3 font-mono text-primary">{chordRuler(draft.text, line.Chords) || "尚未放置和弦"}</pre>
@@ -339,7 +339,7 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
       </div>
     </div>
     {alignError && <p className="text-sm text-red-600" role="alert">{alignError}</p>}
-    <div className="flex flex-wrap gap-2">
+    <div className="studio-dialog-actions justify-start">
       <Button type="button" variant="outline" disabled={unavailable} onClick={() => {
         update({ ...draft, alternate: [...draft.alternate, ""] });
         requestAnimationFrame(() => verses.current?.querySelector<HTMLInputElement>(`#stacked-verse-${draft.alternate.length}`)?.focus());

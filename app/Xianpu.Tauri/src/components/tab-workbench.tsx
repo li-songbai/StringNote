@@ -24,7 +24,17 @@ export function TabWorkbench({ close, feedback, ...editor }: ComponentProps<type
   }
 
   return <dialog ref={dialog} className="tab-workbench" aria-labelledby="tab-workbench-title"
-    onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+    onKeyDown={(event) => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented
+        || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)
+        || event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      event.preventDefault();
+      dismiss();
+    }}
+    onCancel={(event) => {
+      event.preventDefault();
+      if (!event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) dismiss();
+    }}>
     <header className="tab-workbench-header">
       <span className="studio-dialog-emblem"><Music2 aria-hidden="true" /></span>
       <h2 id="tab-workbench-title">编辑六线谱</h2>

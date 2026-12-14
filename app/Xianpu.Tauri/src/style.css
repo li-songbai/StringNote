@@ -843,3 +843,34 @@ body {
 .grip-preview { display:flex; align-items:center; gap:10px; }
 .grip-preview svg { height:76px; width:96px; }
 @media (max-height:460px) { .grip-footer { position:static; } }
+
+/* Secondary tools share one paper surface; only their contents scroll. */
+.studio-dialog:focus, .tab-workbench:focus { outline: none; }
+.studio-workbook-dialog[open] {
+  width: min(790px, calc(100vw - 24px)); height: min(730px, calc(100dvh - 24px));
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.studio-workbook-dialog .studio-editor-dialog-header { flex: none; }
+.studio-dialog > .score-details-panel { border: 0; border-radius: 0; padding: 18px 20px; }
+.studio-dialog > #editor {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start;
+  gap: 12px; padding: 16px 20px; border: 0; border-radius: 0;
+  background: var(--canvas);
+}
+.score-edit-section {
+  display: grid; min-width: 0; gap: 8px; padding: 13px;
+  background: var(--paper); border: 1px solid var(--border); border-radius: 9px;
+}
+.score-edit-section h3 { margin: 0 0 3px; font-size: 14px; font-weight: 680; }
+.score-edit-section :is(label:not(.check), summary) { font-size: 12px; color: var(--muted); }
+.score-edit-lyrics, .score-edit-transpose { grid-column: 1 / -1; }
+.score-edit-section .studio-select-control[data-slot=select-trigger] { width: 100%; min-width: 0; }
+.score-edit-section .tab-actions [data-slot=button] { height: 32px; }
+@media (max-width: 540px) {
+  .studio-dialog > #editor { padding: 12px; grid-template-columns: minmax(0, 1fr); }
+}
+.studio-dialog .studio-control-menu[data-slot="select-content"] { border-color: var(--input-border); outline: none; }
+.tab-workbench .tab-workbench-header { background: var(--paper); }
+.tab-workbench-preview { padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }
+.tab-workbench .tab-workbench-section { padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.tab-workbench-section .studio-dialog-warning { grid-column: 1 / -1; margin: 0; }

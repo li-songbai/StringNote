@@ -4,12 +4,13 @@ import { Button } from "@/components/ui/button";
 
 export type DialogFeedback = { text: string; error: boolean };
 
-export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, className, feedback = editor?.feedback }: {
+export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, className, icon, feedback = editor?.feedback }: {
   label: string;
   close: () => void;
   returnToScore?: boolean;
   appearance?: "settings" | "danger";
   description?: string;
+  icon?: typeof PencilLine;
   className?: string;
   children: ReactNode;
   editor?: { busy: boolean; feedback?: DialogFeedback };
@@ -19,7 +20,7 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   const backdropPress = useRef(false);
   const titleId = useId();
   const captionIcon = appearance === "danger" ? TriangleAlert : appearance === "settings" ? SlidersHorizontal : returnToScore ? PencilLine : null;
-  const CaptionIcon = captionIcon;
+  const CaptionIcon = icon ?? captionIcon;
   const initialFeedback = useRef(feedback);
   const error = feedback?.error && feedback !== initialFeedback.current ? feedback.text : undefined;
   const dismiss = () => { if (!editor?.busy) close(); };
@@ -45,7 +46,17 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
       const bounds = event.currentTarget.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
     }}
-    onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+    onKeyDown={(event) => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented
+        || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)
+        || event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      event.preventDefault();
+      dismiss();
+    }}
+    onCancel={(event) => {
+      event.preventDefault();
+      if (!event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) dismiss();
+    }}>
     {editor && <header className="studio-editor-dialog-header">
       {CaptionIcon && <span className="studio-dialog-emblem"><CaptionIcon aria-hidden="true" /></span>}
       <div className="studio-dialog-heading">

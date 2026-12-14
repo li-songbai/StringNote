@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { BookOpenCheck, FileDown, ImageDown, Printer, X } from "lucide-react";
+import { BookOpenCheck, FileDown, ImageDown, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StudioDialog } from "@/components/studio-dialog";
 import { drillPresets, type DrillOptions } from "@/theory-drill";
@@ -145,27 +145,12 @@ export function DrillWorkbookDialog({
   }
 
   return (
-    <StudioDialog label="打印 / 导出指板练习册" close={() => { if (busy === null) onOpenChange(false); }}>
-      <section className="flex max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
-              <BookOpenCheck className="size-4" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 className="m-0 text-sm font-bold text-foreground">打印 / 导出指板练习册（A4 合集）</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                当前基准：{keyLabel} 调 · 勾选多条练习一键生成防断行 A4 矢量打印、分页 PDF 或高清拼接长图
-              </p>
-            </div>
-          </div>
-          <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground"
-            disabled={busy !== null} onClick={() => onOpenChange(false)}>
-            <X className="size-4" />
-          </Button>
-        </div>
-
-        <div className="flex flex-1 flex-col gap-3 overflow-hidden p-4">
+    <StudioDialog label="打印 / 导出指板练习册" icon={BookOpenCheck} editor={{ busy: busy !== null }}
+      className="studio-workbook-dialog"
+      description={`当前基准：${keyLabel} 调。勾选练习，可打印 A4、导出 PDF 或长图。`}
+      close={() => onOpenChange(false)}>
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1.5">
               <Button
@@ -248,7 +233,7 @@ export function DrillWorkbookDialog({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-5 py-3">
           <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => onOpenChange(false)}>
             取消
           </Button>

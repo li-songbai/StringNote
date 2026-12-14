@@ -18,8 +18,7 @@ export function ScoreDetails({ score, busy, saveDetails }: {
   useEffect(() => { setTitle(Title); setArtist(Artist); setCategory(Category); }, [Title, Artist, Category]);
   const changed = title.trim() !== Title || artist.trim() !== Artist || category.trim() !== Category;
 
-  return <Card className="panel">
-    <h2>曲谱信息</h2>
+  return <Card className="panel score-details-panel">
     <form onSubmit={(event) => {
       event.preventDefault();
       if (changed && title.trim()) saveDetails({ title, artist, category });
@@ -30,7 +29,7 @@ export function ScoreDetails({ score, busy, saveDetails }: {
       <Input id="score-artist" value={artist} onChange={(event) => setArtist(event.target.value)} disabled={busy} />
       <label htmlFor="score-category">分类</label>
       <Input id="score-category" value={category} onChange={(event) => setCategory(event.target.value)} disabled={busy} />
-      <Button type="submit" variant="outline" disabled={busy || !changed || !title.trim()}>保存曲谱信息</Button>
+      <div className="studio-dialog-actions"><Button type="submit" disabled={busy || !changed || !title.trim()}>保存曲谱信息</Button></div>
     </form>
   </Card>;
 }
