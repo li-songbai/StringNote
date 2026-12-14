@@ -2,7 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Archive, Copy, ExternalLink, FolderOpen, Guitar, HardDrive, History, Music2,
+  Archive, Copy, Download, ExternalLink, FolderOpen, Guitar, HardDrive, HardDriveDownload, History, Music2,
   Play, RefreshCw, RotateCcw, Sparkles, Trash2, Upload, Volume2, VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
 import { guitarTones, practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
-import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
+import { checkGithubReleaseUpdate, checkNativeUpdater, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
 
 type SettingsSection = "audio" | "storage" | "backup" | "about";
@@ -59,6 +59,7 @@ export interface SettingsPanelProps {
   createManualSnapshot: () => void;
   restoreSelectedSnapshot: () => void;
   importLegacyBacking: (songId?: string) => void;
+  onMigrateLegacyDirectory?: () => void;
   changeSoundFont: (tone: GuitarTone, reset?: boolean) => void;
 }
 
@@ -91,6 +92,7 @@ export function SettingsPanel({
   createManualSnapshot,
   restoreSelectedSnapshot,
   importLegacyBacking,
+  onMigrateLegacyDirectory,
   changeSoundFont,
 }: SettingsPanelProps) {
   const [section, setSection] = useState<SettingsSection>(() =>
@@ -104,6 +106,10 @@ export function SettingsPanel({
   const [appVersion, setAppVersion] = useState("0.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(latestRelease ?? null);
+  const [nativeUpdate, setNativeUpdate] = useState<NativeUpdateHandle | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [installProgress, setInstallProgress] = useState<number | null>(null);
+  const [installReady, setInstallReady] = useState(false);
   const [updateError, setUpdateError] = useState("");
 
   useEffect(() => {
@@ -125,10 +131,18 @@ export function SettingsPanel({
     try {
       const ver = await getVersion().catch(() => appVersion);
       setAppVersion(ver);
-      const info = await checkGithubReleaseUpdate(ver);
+      const [nativeHandle, info] = await Promise.all([
+        checkNativeUpdater(),
+        checkGithubReleaseUpdate(ver, { includePrerelease: ver.includes("-") }),
+      ]);
+      setNativeUpdate(nativeHandle);
       setUpdateInfo(info);
       onReleaseInfo?.(info);
-      message(info.hasUpdate ? `发现新版本 v${info.latestVersion}。` : `当前已是最新版本 (v${info.currentVersion})。`);
+      message(
+        nativeHandle || info.hasUpdate
+          ? `发现新版本 v${nativeHandle?.version ?? info.latestVersion}。`
+          : `当前已是最新版本 (v${info.currentVersion})。`,
+      );
     } catch (error) {
       const text = `检查更新失败：${String(error)}`;
       setUpdateError(text);
@@ -137,6 +151,24 @@ export function SettingsPanel({
       setCheckingUpdate(false);
     }
   }, [appVersion, message, onReleaseInfo]);
+
+  const installNativeUpdate = useCallback(async () => {
+    if (!nativeUpdate || installingUpdate) return;
+    setInstallingUpdate(true);
+    setInstallProgress(0);
+    setUpdateError("");
+    try {
+      await nativeUpdate.downloadAndInstall((pct) => setInstallProgress(pct));
+      setInstallReady(true);
+      message(`v${nativeUpdate.version} 已下载并校验完成，点击重启即可生效。`);
+    } catch (error) {
+      const text = `自动更新下载失败：${String(error)}（可点击「前往 GitHub 下载」手动安装）`;
+      setUpdateError(text);
+      message(text, true);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [installingUpdate, message, nativeUpdate]);
 
   useEffect(() => {
     if (!jumpToUpdate) return;
@@ -468,12 +500,17 @@ export function SettingsPanel({
 
             <section className="settings-card">
               <div>
-                <h3>旧版 .NET 弦笺数据补迁</h3>
-                <p className="mt-0.5">需选择旧版数据库备份与原曲库目录；补迁不会重复导入已有曲谱，也不会覆盖现有伴奏。</p>
+                <h3>旧版 .NET 弦笺数据迁移</h3>
+                <p className="mt-0.5">支持一键全量迁移旧版曲库目录（含自定义目录、曲谱、自定义和弦、伴奏、真歌、练功与收集本），只读复制不改动原文件。</p>
               </div>
               <div className="flex flex-wrap gap-2">
+                {onMigrateLegacyDirectory && (
+                  <Button type="button" size="sm" disabled={busy} onClick={onMigrateLegacyDirectory}>
+                    <HardDriveDownload className="size-3.5" />选择旧版目录一键迁移…
+                  </Button>
+                )}
                 <Button type="button" size="sm" variant="outline" disabled={busy}
-                  onClick={() => importLegacyBacking()}>补迁旧版伴奏和真歌…</Button>
+                  onClick={() => importLegacyBacking()}>单独补迁旧版伴奏和真歌…</Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy || !current || !!current.backing}
                   onClick={() => { if (current) importLegacyBacking(current.id); }}>只补当前曲谱伴奏…</Button>
               </div>
@@ -525,8 +562,21 @@ export function SettingsPanel({
                       <p className="mt-0.5">发布日期：{new Date(updateInfo.publishedAt).toLocaleDateString()}</p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Button type="button" size="sm" onClick={() => openReleasePage(updateInfo.htmlUrl)}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {nativeUpdate && !installReady && (
+                      <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void installNativeUpdate()}>
+                        <Download className="size-3.5" />
+                        {installingUpdate
+                          ? (installProgress !== null ? `下载更新中 ${installProgress}%…` : "下载更新中…")
+                          : `立即下载并更新 (v${nativeUpdate.version})`}
+                      </Button>
+                    )}
+                    {nativeUpdate && installReady && (
+                      <Button type="button" size="sm" onClick={() => void nativeUpdate.relaunch()}>
+                        <RefreshCw className="size-3.5" />立即重启完成升级
+                      </Button>
+                    )}
+                    <Button type="button" size="sm" variant={nativeUpdate ? "outline" : "default"} onClick={() => openReleasePage(updateInfo.htmlUrl)}>
                       <ExternalLink className="size-3.5" />
                       {updateInfo.hasUpdate ? "前往 GitHub 下载" : "查看发布历史"}
                     </Button>
@@ -537,6 +587,14 @@ export function SettingsPanel({
                     </Button>
                   </div>
                 </div>
+                {installingUpdate && (
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-border">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{ width: `${installProgress ?? 30}%` }}
+                    />
+                  </div>
+                )}
                 {updateInfo.releaseNotes && (
                   <div className="max-h-56 overflow-y-auto whitespace-pre-line rounded-xl border border-border/80 bg-card px-4 py-3 text-xs leading-relaxed text-foreground/85">
                     {updateInfo.releaseNotes}

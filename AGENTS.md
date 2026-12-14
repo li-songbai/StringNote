@@ -6,10 +6,10 @@
 
 ## 1. 项目概览
 
-- **项目名称**：弦笺 · StringNote（`Xianpu.Desktop`）
-- **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（WPF / .NET 10）
-- **核心工作流**：LRC / 文本 / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG 曲谱 / `.xianpu.json` 分享
-- **目标平台**：`net10.0-windows`（纯 WPF，引入 `CommunityToolkit.Mvvm`、`Microsoft.Data.Sqlite`、`MeltySynth`、`NAudio`、`SoundTouch.Net`、`AlphaTab`、`NuGet.Versioning`、`Velopack`、`ZXing.Net` 与 MIT 现代组件库 `WPF-UI` / `WPF-UI.Tray`）
+- **项目名称**：弦笺 · StringNote（`app/Xianpu.Tauri` + `crates/`）
+- **定位**：面向 Windows 的轻量原生吉他弹唱与指弹记谱工具（Rust + Tauri v2 + React + TypeScript + Tailwind CSS v4 + shadcn/ui）
+- **核心工作流**：LRC / 文本 / Guitar Pro / AI 识谱导入 → 谱面可视化标记左手和弦与六线谱（TAB）→ 段落编排与多段叠行排版 → 导出高清 PNG / A4 PDF / MIDI / `.xianpu.json` / 二维码名片卡分享
+- **历史归档**：旧版 `.NET 10 WPF` 实现已完整留存至 `dotnet` 分支（v1.6.10）；本分支已解耦共享资源至 `assets/` 并清理旧版 `.NET` 代码。
 
 ---
 
@@ -142,33 +142,36 @@ StringNote/
 
 ## 4. 构建、验证与发布
 
-> 注意：本项目目标框架为 `net10.0-windows`，完整编译与桌面 GUI 运行需在 Windows 环境（或 GitHub Actions `windows-latest`）执行。
-
-### 本地构建（Windows PowerShell）
+### 本地验证与构建（Windows PowerShell）
 ```powershell
-# 调试构建
-dotnet build app/Xianpu.Desktop/Xianpu.Desktop.csproj
+# 前端类型检查、单测与构建
+Set-Location app/Xianpu.Tauri
+npx.cmd tsc --noEmit
+npm.cmd test
+npm.cmd run build
 
-# 框架依赖打包
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1
+# Rust 全工作区 Clippy 零告警与单元测试
+Set-Location ../..
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 
-# 自包含单文件打包 + Inno Setup 安装包（需安装 Inno Setup 6）
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
+# 正式打包（NSIS 安装包）
+Set-Location app/Xianpu.Tauri
+npm.cmd run tauri -- build --bundles nsis
 ```
 
 ### 分支与合并流程
 - `main` 已开启分支保护，要求 `build-windows` 检查通过；所有改动请走 `feature 分支 → PR → CI 通过 → 合并`。
 
 ### 发布新版本
-1. 更新 `app/Xianpu.Desktop/Xianpu.Desktop.csproj` 中的 `<Version>`。
+1. 同步更新 `app/Xianpu.Tauri/src-tauri/Cargo.toml` 与 `app/Xianpu.Tauri/src-tauri/tauri.conf.json` 中的版本号。
 2. 同步更新 `README.md`（及必要时更新 `docs/` 官网展示内容）。
-3. 提交代码并打上语义化标签推送，触发 `.github/workflows/release.yml` 自动构建并发布到 GitHub Releases：
+3. 提交代码并打上语义化标签推送，触发 `.github/workflows/release.yml` 自动构建 Tauri NSIS 安装包、Portable 便携包与 `latest.json` 并发布到 GitHub Releases：
    ```bash
-   git tag v1.0.1
+   git tag v2.0.0-beta.1
    git push origin main --tags
    ```
-   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。Velopack 预览版使用 `win-preview` 渠道，Velopack 正式版使用 `win` 渠道。旧更新器与官网展示正式版。
-4. `v1.6.6` 及更早版本使用 Inno。从 `v1.6.7` 起增加 Velopack 安装包，并保留以 `StringNote-Setup-` 开头的旧安装更新入口。Inno 的 `AppId` 与安装目录（`%LocalAppData%\Programs\StringNote`）用于原地覆盖旧安装。
+   版本号含 `-`（如 `beta`）会标记为 GitHub Pre-release。`v2.0.x` 过渡期同时生成 Velopack 桥接包以承接旧版 `.NET v1.6.x` 应用内升级。
 
 ---
 

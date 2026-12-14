@@ -4,7 +4,7 @@
 
 🌐 **项目主页**：[https://li-songbai.github.io/StringNote/](https://li-songbai.github.io/StringNote/)  
 📖 **图文使用说明书**：[在线阅读（Markdown）](docs/USER_GUIDE.md) · [离线 PDF 版下载（含全套高清截图）](docs/USER_GUIDE.pdf)  
-📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（当前正式版 v1.6.10）
+📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（v2.0 起正式采用 Rust + Tauri v2 原生架构；旧版 .NET v1.6.10 源码已归档至 `dotnet` 分支）
 
 ---
 
@@ -50,7 +50,7 @@
 - **零依赖多调弦实时麦克风调音器（`🎚 调音`）**：纯本地 `winmm` 录音 + **YIN 基频检测算法（±1 音分精度）**，内置 9 种吉他调弦（Standard / 降半音 / Drop D / DADGAD 等）与十二平均律半音阶、可切换 A4 基准音（432/440/442 Hz）及外置声卡输入；配备 2D 矢量指针表盘与 6 根可点击发声/单弦锁定琴弦卡片，顶栏、`F5` 练琴条与 `F6` 乐理指板均可一键直达。
 - **上琴练曲专注工作区（`Ctrl+2` / `F5`）& 流式伴奏主时钟联动**：一键隐藏编辑栏、放大谱面，展开曲库时自动隐藏编辑/删除按钮变身纯净切歌单；底部浮出自动滚屏、三通道独立音量混音台（吉他试听 / 伴奏音频 / 节拍器）、木鱼节拍器与 **NAudio + SoundTouch.Net 流式原曲/伴奏跟练条**——支持为每首歌绑定本地 MP3/WAV/M4A/FLAC 伴奏（SHA-256 去重托管），提供 **0.50x–1.50x 实时变速不变调**、**BPM ↔ 伴奏倍速双向无级联动**（右键倍速支持 ±0.05x 微调与原速标定）、联动时伴奏、模拟吉他和节拍音共用一个输出时钟，六线谱光标根据实际播放位置更新、起点对齐微调与 **A–B 循环**。绑定伴奏并对齐谱面后，点击一个 TAB 小节或跨行拖选多个小节，伴奏会定位到该区间起点，保留当前播放或暂停状态。在谱面上按 `Esc` 可清除选区和对应循环。
 - **看谱自动滚屏 & 内置节拍器**：集成多档速度自动滚屏（`Space` 空格随时暂停/继续）与零依赖木鱼音色节拍器（联动谱头 `BPM`，支持 `4/4`、`3/4`、`6/8` 拍号切换）。
-- **轻量桌面体验**：基于 .NET 10 WPF 原生构建，适配 13 寸小屏与高分屏缩放，配备自定义无边框标题栏、Windows 系统托盘驻留与应用内自动检查更新。
+- **轻量桌面体验**：基于 Rust + Tauri v2 + React 原生构建，适配 13 寸小屏与高分屏缩放，配备自定义无边框标题栏、Windows 系统托盘驻留与应用内自动检查更新。
 
 ### 6. 每日练功（`Ctrl+3` / `F7`）与扒谱与指板工作台（`Ctrl+4` / `F6`）
 - **全景交互式 0–17 品吉他指板（极简浅色工作室界面）**：全应用采用纯白通栏 + 炭黑主操作 + 克制松林绿 + 统一单色矢量图标的现代桌面设计，消除传统嵌套灰框；内置枫木 / 玫瑰木指板切换、9 种常用调弦（Standard / Drop D / DADGAD / Open G 等）、20 种音阶、变调夹联动与当前曲谱调号同步；内置 **`MeltySynth` + Martin 6 弦原声钢弦（91 采样 48 kHz）+ FreePats CC0 实录 Fender 电吉他 + 古典尼龙真琴 `.sf2` 音源**，配备 Martin D 桶箱体共鸣 / Fender 弹簧混响 / 电子管过载 4×12 箱体模拟后级 DSP，支持在「设置」中为四把琴分别独立挂载自定义 `.sf2` 并逐个试听。
@@ -102,34 +102,37 @@
 ## 安装与更新
 
 ### 方式一：安装程序（推荐）
-前往 [GitHub Releases](https://github.com/li-songbai/StringNote/releases) 下载安装包。
+前往 [GitHub Releases](https://github.com/li-songbai/StringNote/releases) 下载安装包：
 
-- **已有 Inno 安装**使用应用内「检查更新」，或下载 `StringNote-Setup-<version>.exe` 覆盖安装。它沿用 `%LocalAppData%\Programs\StringNote` 和原有的打开曲谱方式。
-- **首次安装**从 `v1.6.7` 起可以选 `StringNote-Install-<version>.exe`。这个安装包使用 Velopack，应用内更新支持差量下载。
-
-> 从 `0.1.0-beta.x` 升级：在应用内「检查更新」即可直接升级到正式版，或下载新版安装包覆盖安装；曲库数据存放在 `%LocalAppData%\Xianpu`（或自定义目录），升级不受影响。
+- **全新安装 / Tauri 版升级**：下载 `StringNote-Setup-<version>-x64.exe`（NSIS 免管理员权限安装），后续支持应用内一键检测、下载签名更新包并自动重启升级。
+- **从旧版 .NET（v1.6.x）升级**：安装 v2.0 后首次启动会自动探测旧版曲库（兼容默认 `%LocalAppData%\Xianpu` 及自定义数据目录），一键只读无损迁移全部曲谱、自定义和弦、伴奏音频、练功记录、收集本与偏好设置；原旧版数据目录保持不动。
 
 ### 方式二：免安装便携版
-下载 `StringNote-Portable-win-x64-<version>.zip`，完整解压后直接运行 `Xianpu.Desktop.exe` 或 `Start-Xianpu.cmd`（自包含 .NET 10 运行时，无需额外安装运行环境）。
+下载 `StringNote-Portable-win-x64-<version>.zip`，完整解压后直接运行 `StringNote.exe`。
 
 ---
 
 ## 本地构建（Windows）
 
-需要安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（Windows x64）：
+需要安装 [Rust Toolchain (stable + MSVC)](https://rustup.rs/) 与 [Node.js 22+](https://nodejs.org/)：
 
 ```powershell
-# 直接构建
-dotnet build app/Xianpu.Desktop/Xianpu.Desktop.csproj
+# 1. 前端依赖与开发模式（带热重载）
+Set-Location app/Xianpu.Tauri
+npm ci
+npm run tauri -- dev
 
-# 框架依赖打包（生成便携 ZIP）
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1
+# 2. 全量验证（类型检查、前端单测、Clippy 零告警与 Rust 单元测试）
+npx tsc --noEmit
+npm test
+Set-Location ../..
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 
-# 自包含单文件打包（如本机已安装 Inno Setup 6，将同时生成安装包）
-pwsh -ExecutionPolicy Bypass -File .\Build.ps1 -SelfContained -Version 1.0.0
+# 3. 正式打包（NSIS 安装包）
+Set-Location app/Xianpu.Tauri
+npm run tauri -- build --bundles nsis
 ```
-
-也可直接双击根目录的 [启动弦谱.cmd](启动弦谱.cmd) 快速启动本地构建产物。
 
 ---
 

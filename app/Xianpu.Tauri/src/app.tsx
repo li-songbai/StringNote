@@ -6,6 +6,13 @@ import { toast } from "sonner";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddPaletteChord } from "@/components/add-palette-chord";
 import { ComposeToolbar } from "@/components/compose-toolbar";
+import {
+  applyLegacyPreferences,
+  LegacyMigrationDialog,
+  pickLegacyWpfDirectory,
+  type LegacyLibraryDetection,
+  type LegacyMigrationReport,
+} from "@/components/legacy-migration-dialog";
 import { LibraryDialogs } from "@/components/library-dialogs";
 import { LibrarySidebar } from "@/components/library-sidebar";
 import { PracticeDock } from "@/components/practice-dock";
@@ -127,6 +134,8 @@ export function App() {
   const [voicingRequestDone, setVoicingRequestDone] = useState("");
   const [libraryCustomChords, setLibraryCustomChords] = useState<CustomPaletteChord[]>([]);
   const [clipboardShare, setClipboardShare] = useState<{ score: Score; raw: string } | null>(null);
+  const [legacyPrompt, setLegacyPrompt] = useState<LegacyLibraryDetection | null>(null);
+  const legacyCheckedRef = useRef(false);
   const seenClipboardShare = useRef("");
   const chordDisplay = score?.ChordDisplayMode ?? "first-diagram";
   const overview = score?.ShowChordGuide ?? true;
@@ -349,6 +358,47 @@ export function App() {
     exportFile: scoreIo.exportFile,
     message,
   });
+
+  const runLegacyDirectoryMigration = useCallback((directory: string) => {
+    void perform(async () => {
+      const report = await invoke<LegacyMigrationReport>("migrate_legacy_wpf_directory", { directory });
+      await applyLegacyPreferences(report.preferences);
+      if (typeof report.preferences?.autoMetronomeOnTabPreview === "boolean") {
+        setAutoTabClick(report.preferences.autoMetronomeOnTabPreview);
+      }
+      localStorage.setItem("stringnote.legacyMigrationDismissed", "done");
+      setLegacyPrompt(null);
+      autoOpenedRef.current = false;
+      refreshLibrary();
+      const parts = [
+        `新增 ${report.songsAdded} 首曲谱`,
+        report.songsSkipped > 0 ? `跳过重复 ${report.songsSkipped} 首` : "",
+        report.backingsBound > 0 ? `伴奏 ${report.backingsBound} 首` : "",
+        report.deckTracksAdded > 0 ? `真歌 ${report.deckTracksAdded} 首` : "",
+        report.drillEntriesMerged > 0 ? `练功记录 ${report.drillEntriesMerged} 条` : "",
+        report.notebookCardsMerged > 0 ? `收集本 ${report.notebookCardsMerged} 张` : "",
+      ].filter(Boolean).join("，");
+      message(`旧版曲库迁移完成：${parts}。`);
+    });
+  }, [message, perform, refreshLibrary]);
+
+  useEffect(() => {
+    if (legacyCheckedRef.current || libraryAdmin.libraryCount > 0) return;
+    if (localStorage.getItem("stringnote.legacyMigrationDismissed")) {
+      legacyCheckedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (legacyCheckedRef.current) return;
+      legacyCheckedRef.current = true;
+      void invoke<LegacyLibraryDetection | null>("detect_legacy_wpf_library")
+        .then((detected) => {
+          if (detected && detected.songCount > 0) setLegacyPrompt(detected);
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [libraryAdmin.libraryCount]);
 
   // Paper tab preview helpers
   useEffect(() => {
@@ -944,6 +994,24 @@ export function App() {
           }} />
       )}
 
+      {legacyPrompt && (
+        <LegacyMigrationDialog
+          detection={legacyPrompt}
+          busy={busy}
+          feedback={status}
+          onMigrate={(dir) => runLegacyDirectoryMigration(dir)}
+          onPickOther={() => {
+            void pickLegacyWpfDirectory().then((dir) => {
+              if (dir) runLegacyDirectoryMigration(dir);
+            });
+          }}
+          onDismiss={() => {
+            localStorage.setItem("stringnote.legacyMigrationDismissed", "dismissed");
+            setLegacyPrompt(null);
+          }}
+        />
+      )}
+
       {clipboardShare && (
         <StudioDialog
           label="检测到剪贴板中的弦笺分享曲谱"
@@ -1050,6 +1118,14 @@ export function App() {
                 createManualSnapshot={libraryAdmin.createManualSnapshot}
                 restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
                 importLegacyBacking={libraryAdmin.importLegacyBacking}
+                onMigrateLegacyDirectory={() => {
+                  void pickLegacyWpfDirectory().then((dir) => {
+                    if (dir) {
+                      setDrawer("none");
+                      runLegacyDirectoryMigration(dir);
+                    }
+                  });
+                }}
                 changeSoundFont={libraryAdmin.changeSoundFont}
               />
             </Suspense>

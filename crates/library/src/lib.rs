@@ -6,6 +6,7 @@ mod drill_progress;
 mod history;
 mod legacy;
 mod legacy_backing;
+mod legacy_migrate;
 mod media_cleanup;
 mod notebook;
 mod real_song;
@@ -18,6 +19,9 @@ pub use deck_bridge::DeckBackingSettings;
 pub use history::{HistoryAction, HistoryState, ScoreState};
 pub use legacy::{LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_theory_notes};
 pub use legacy_backing::LegacyBackingImport;
+pub use legacy_migrate::{
+    LegacyLibraryDetection, LegacyMigrationReport, LegacyPreferences, detect_legacy_wpf_library_in,
+};
 pub use notebook::NotebookCard;
 pub use media_cleanup::{MediaCleanupPreview, MediaCleanupResult};
 pub use snapshots::LibrarySnapshot;

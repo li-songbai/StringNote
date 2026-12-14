@@ -34,6 +34,13 @@ impl DrillProgress {
     pub(super) fn len(&self) -> usize {
         self.sessions.len() + self.legacy.speeds.len() + self.legacy.bests.len() + self.legacy.days.len()
     }
+
+    pub(crate) fn from_legacy(legacy: LegacyDrillLog) -> Self {
+        Self {
+            sessions: Vec::new(),
+            legacy,
+        }
+    }
 }
 
 impl Library {

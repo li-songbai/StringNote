@@ -72,6 +72,48 @@ type GithubReleasePayload = {
   draft?: boolean;
 };
 
+export type NativeUpdateHandle = {
+  version: string;
+  body?: string;
+  date?: string;
+  downloadAndInstall: (onProgress?: (percent: number | null) => void) => Promise<void>;
+  relaunch: () => Promise<void>;
+};
+
+export async function checkNativeUpdater(): Promise<NativeUpdateHandle | null> {
+  try {
+    const [{ check }, { relaunch }] = await Promise.all([
+      import("@tauri-apps/plugin-updater"),
+      import("@tauri-apps/plugin-process"),
+    ]);
+    const update = await check();
+    if (!update) return null;
+    return {
+      version: update.version,
+      body: update.body ?? undefined,
+      date: update.date ?? undefined,
+      async downloadAndInstall(onProgress) {
+        let total = 0;
+        let downloaded = 0;
+        await update.downloadAndInstall((event) => {
+          if (event.event === "Started") {
+            total = event.data.contentLength ?? 0;
+            onProgress?.(0);
+          } else if (event.event === "Progress") {
+            downloaded += event.data.chunkLength;
+            onProgress?.(total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : null);
+          } else if (event.event === "Finished") {
+            onProgress?.(100);
+          }
+        });
+      },
+      relaunch: async () => { await relaunch(); },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function checkGithubReleaseUpdate(
   currentVersion: string,
   options?: { includePrerelease?: boolean; signal?: AbortSignal },

@@ -12,7 +12,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 use stringnote_library::{
-    BackupSummary, DeckBackingSettings, Entry, HistoryAction, HistoryState, LegacyImport, Library, LibraryCustomChord, NotebookCard, ScoreState, Summary,
+    BackupSummary, DeckBackingSettings, Entry, HistoryAction, HistoryState, LegacyImport,
+    LegacyLibraryDetection, LegacyMigrationReport, Library, LibraryCustomChord, NotebookCard,
+    ScoreState, Summary, detect_legacy_wpf_library_in,
 };
 use stringnote_score::{
     ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails,
@@ -1061,6 +1063,8 @@ pub fn run() {
         .on_window_event(platform::on_window_event)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             import_score,
             platform::file_open::pending_platform_open,
@@ -1134,6 +1138,8 @@ pub fn run() {
             peek_library_scores,
             import_legacy_library,
             import_legacy_backing,
+            detect_legacy_wpf_library,
+            migrate_legacy_wpf_directory,
             read_legacy_theory_notes,
             read_legacy_drill_log,
             add_real_song_track,
@@ -1209,6 +1215,35 @@ fn remove_library_custom_chord(
         .map_err(|error| error.to_string())?
         .remove_custom_chord(&key, &name)
         .map_err(|error| error.to_string())
+}
+
+fn default_legacy_wpf_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Xianpu"))
+}
+
+#[tauri::command(async)]
+fn detect_legacy_wpf_library() -> Option<LegacyLibraryDetection> {
+    let default_dir = default_legacy_wpf_dir()?;
+    detect_legacy_wpf_library_in(&default_dir)
+}
+
+#[tauri::command(async)]
+fn migrate_legacy_wpf_directory(
+    library: State<'_, Mutex<Library>>,
+    directory: String,
+) -> Result<LegacyMigrationReport, String> {
+    let source = PathBuf::from(directory.trim());
+    let default_dir = default_legacy_wpf_dir();
+    let report = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .migrate_legacy_directory(&source, default_dir.as_deref(), |bytes| {
+            stringnote_audio::Track::decode(Arc::from(bytes))
+                .ok()
+                .map(|track| track.duration())
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(report)
 }
 
 #[tauri::command(async)]

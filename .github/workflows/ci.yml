@@ -16,16 +16,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          dotnet-version: '10.0.x'
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
 
-      - name: Restore dependencies
-        run: dotnet restore app/Xianpu.Desktop/Xianpu.Desktop.csproj
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
-      - name: Build Release
-        run: dotnet build app/Xianpu.Desktop/Xianpu.Desktop.csproj -c Release --no-restore
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      - name: Run Unit Tests
-        run: dotnet test tests/Xianpu.Desktop.Tests/Xianpu.Desktop.Tests.csproj -c Release --verbosity normal
+      - name: Install frontend dependencies
+        working-directory: app/Xianpu.Tauri
+        run: npm ci
+
+      - name: Frontend typecheck, test and build
+        working-directory: app/Xianpu.Tauri
+        run: |
+          npx tsc --noEmit
+          npm test
+          npm run build
+
+      - name: Rust Clippy (zero warnings)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Rust workspace unit tests
+        run: cargo test --locked --workspace

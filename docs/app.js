@@ -923,9 +923,10 @@
       const published = latest.published_at ? latest.published_at.slice(0, 10) : '';
       const assets = Array.isArray(latest.assets) ? latest.assets : [];
 
+      // v2.0+ prefers Tauri native NSIS installer (StringNote-Setup-*.exe), falling back to Velopack installer.
+      const nsisSetup = assets.find((a) => /^StringNote-Setup-.*\.exe$/i.test(a.name));
       const velopackSetup = assets.find((a) => /^StringNote-Install-.*\.exe$/i.test(a.name));
-      const legacySetup = assets.find((a) => /^StringNote-Setup-.*\.exe$/i.test(a.name));
-      const setupAsset = velopackSetup || legacySetup;
+      const setupAsset = nsisSetup || velopackSetup;
       const portableAsset = assets.find((a) => /Portable-.*\.zip$/i.test(a.name));
 
       versionEls.forEach((el) => {
@@ -933,8 +934,8 @@
       });
 
       if (setupAsset && setupLink) setupLink.href = setupAsset.browser_download_url;
-      if (velopackSetup && legacySetup && legacySetupLink) {
-        legacySetupLink.href = legacySetup.browser_download_url;
+      if (nsisSetup && velopackSetup && legacySetupLink) {
+        legacySetupLink.href = velopackSetup.browser_download_url;
         legacySetupLink.hidden = false;
       }
       if (setupAsset && heroDownloadBtn) heroDownloadBtn.href = setupAsset.browser_download_url;

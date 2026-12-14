@@ -1,6 +1,6 @@
 [package]
 name = "stringnote-tauri"
-version = "0.1.0"
+version = "2.0.0-beta.1"
 edition = "2024"
 publish = false
 
@@ -23,6 +23,8 @@ stringnote-score = { path = "../../../crates/score" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

@@ -134,19 +134,17 @@ impl GuitarTone {
         let (cache, bytes, program): (&Bank, &[u8], i32) = match self {
             Self::Steel => (
                 &STEEL,
-                include_bytes!("../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_acoustic.sf2"),
+                include_bytes!("../../../assets/SoundFonts/guitar_acoustic.sf2"),
                 25,
             ),
             Self::Nylon => (
                 &NYLON,
-                include_bytes!("../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_nylon.sf2"),
+                include_bytes!("../../../assets/SoundFonts/guitar_nylon.sf2"),
                 24,
             ),
             Self::Electric | Self::Overdrive => (
                 &ELECTRIC,
-                include_bytes!(
-                    "../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_electric_clean.sf2"
-                ),
+                include_bytes!("../../../assets/SoundFonts/guitar_electric_clean.sf2"),
                 27,
             ),
         };
@@ -489,7 +487,7 @@ mod tests {
 
     #[test]
     fn validates_custom_banks_before_installing_them() {
-        let nylon = include_bytes!("../../../app/Xianpu.Desktop/Assets/SoundFonts/guitar_nylon.sf2");
+        let nylon = include_bytes!("../../../assets/SoundFonts/guitar_nylon.sf2");
         assert!(CustomSoundFont::parse(nylon).is_ok());
         assert!(CustomSoundFont::parse(&nylon[..12]).is_err());
         assert!(CustomSoundFont::parse(b"RIFF\x04\x00\x00\x00WAVE").is_err());
