@@ -12,7 +12,8 @@
     ],
     "fileAssociations": [],
     "macOS": {
-      "minimumSystemVersion": "13.0"
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.macos.plist"
     }
   },
   "plugins": {
