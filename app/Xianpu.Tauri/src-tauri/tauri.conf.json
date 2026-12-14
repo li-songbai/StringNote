@@ -49,5 +49,13 @@
         "mimeType": "application/zip"
       }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI5MThDRDFCODVCNkQ0OUIKUldTYjFMYUZHODBZdVE5YjA1RFA4RlNLaVVaNlhyZmU1QVdJREVEWVhyTEFSNVQ5V0xhYzQ0a3UK",
+      "endpoints": [
+        "https://github.com/li-songbai/StringNote/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
