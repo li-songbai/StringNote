@@ -28,7 +28,7 @@ import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
 import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
-import { loadGuitarSamples, playGuitarSample, playWoodblockClick } from "@/guitar-sample-bank";
+import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
 import type { GuitarTone, Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
@@ -122,6 +122,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const tabSheet = useRef<HTMLDivElement>(null);
   const [tabWidth, setTabWidth] = useState(0);
   const [running, setRunning] = useState(false);
+  const [preparingAudio, setPreparingAudio] = useState(false);
   const [current, setCurrent] = useState(-1);
   const [countBeat, setCountBeat] = useState(0);
   const records = useDrillProgress((state) => state.sessions);
@@ -141,6 +142,9 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     () => generateDrill(preset, root, tuning, position, positionBounds, drillOptions),
     [preset, root, tuning, position, positionBounds, drillOptions],
   );
+  useEffect(() => {
+    if (demo) void warmGuitarSamples(drill.flatMap((step) => step.notes.map((note) => note.midi)), tone);
+  }, [demo, drill, tone]);
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
   const bestBpms = useMemo(() => {
     const map: Record<string, number> = {};
@@ -197,6 +201,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   function stop() {
     finishPlayer();
+    setPreparingAudio(false);
     setRunning(false);
     setCurrent(-1);
     setCountBeat(0);
@@ -204,6 +209,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   }
 
   useEffect(() => {
+    setPreparingAudio(false);
     setRunning(false);
     setWorkout(null);
     setCurrent(-1);
@@ -255,6 +261,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       active = { audio, channels, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
       player.current = active;
       setRunning(true);
+      setPreparingAudio(true);
       await audio.resume();
       if (player.current !== active) return;
       const sampleMap = demo
@@ -265,6 +272,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       const initialStep = stepDuration(activeBpm);
       const { origin, countBeats, firstNote } = drillStartTimes(audio.currentTime, activeBpm, includeCountIn);
       active.musicStart = firstNote;
+      setPreparingAudio(false);
       let nextAt = firstNote;
       let lastVisible = -2;
       let lastAudible = 0;
@@ -666,6 +674,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
             {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
           </Button>
+          {preparingAudio && <span role="status" className="text-xs text-muted-foreground">准备音色…</span>}
           <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
               aria-label="降低 5 BPM" onClick={() => setBpm((v) => Math.max(30, v - 5))}><Minus aria-hidden="true" /></Button>

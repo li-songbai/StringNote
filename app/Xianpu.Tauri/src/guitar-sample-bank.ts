@@ -8,10 +8,17 @@ type CachedRawSample = {
 };
 
 const rawSampleCache = new Map<string, CachedRawSample>();
+const pendingSamples = new Map<string, Promise<void>>();
+let cacheGeneration = 0;
+const sampleKey = (tone: GuitarTone, midi: number) => `${tone}:${midi}`;
+const uniqueMidis = (midis: readonly number[]) =>
+  [...new Set(midis.map((midi) => Math.max(24, Math.min(108, Math.round(midi)))))];
 
 /** Clear cached SoundFont samples (e.g. if the user replaces a custom .sf2 slot). */
 export function clearGuitarSampleCache() {
+  cacheGeneration++;
   rawSampleCache.clear();
+  pendingSamples.clear();
 }
 
 function synthesizeKarplusStrong(sampleRate: number, midi: number, tone: GuitarTone): Float32Array {
@@ -72,41 +79,46 @@ function decodeBinaryBank(buffer: ArrayBuffer, tone: GuitarTone) {
   }
 }
 
+/** Pre-render native samples without opening or playing an AudioContext. */
+export async function warmGuitarSamples(midis: readonly number[], tone: GuitarTone = "steel"): Promise<void> {
+  const generation = cacheGeneration;
+  const keys = uniqueMidis(midis);
+  const missing = keys.filter((midi) => {
+    const key = sampleKey(tone, midi);
+    return !rawSampleCache.has(key) && !pendingSamples.has(key);
+  });
+  for (let start = 0; start < missing.length; start += 64) {
+    const chunk = missing.slice(start, start + 64);
+    const job = invoke<ArrayBuffer>("render_soundfont_notes", { midis: chunk, tone })
+      .then((bytes) => {
+        if (generation === cacheGeneration && bytes instanceof ArrayBuffer) decodeBinaryBank(bytes, tone);
+      })
+      .catch(() => { /* Browser preview or transient native failure: do not poison the cache. */ })
+      .finally(() => {
+        for (const midi of chunk) {
+          const key = sampleKey(tone, midi);
+          if (pendingSamples.get(key) === job) pendingSamples.delete(key);
+        }
+      });
+    for (const midi of chunk) pendingSamples.set(sampleKey(tone, midi), job);
+  }
+  await Promise.all(new Set(keys.map((midi) => pendingSamples.get(sampleKey(tone, midi)))));
+  if (generation !== cacheGeneration) await warmGuitarSamples(keys, tone);
+}
+
 export async function loadGuitarSamples(
   audio: AudioContext,
-  midis: number[],
+  midis: readonly number[],
   tone: GuitarTone = "steel",
 ): Promise<Map<number, AudioBuffer>> {
-  const unique = [...new Set(midis.map((m) => Math.max(24, Math.min(108, Math.round(m)))))];
-  const missing = unique.filter((midi) => !rawSampleCache.has(`${tone}:${midi}`));
-
-  if (missing.length > 0) {
-    try {
-      for (let i = 0; i < missing.length; i += 64) {
-        const chunk = missing.slice(i, i + 64);
-        const bytes = await invoke<ArrayBuffer>("render_soundfont_notes", { midis: chunk, tone });
-        if (bytes instanceof ArrayBuffer && bytes.byteLength >= 8) {
-          decodeBinaryBank(bytes, tone);
-        }
-      }
-    } catch {
-      // Fallback to Karplus-Strong synthesis below when outside Tauri.
-    }
-    for (const midi of missing) {
-      const key = `${tone}:${midi}`;
-      if (!rawSampleCache.has(key)) {
-        rawSampleCache.set(key, {
-          sampleRate: audio.sampleRate,
-          pcm: synthesizeKarplusStrong(audio.sampleRate, midi, tone),
-        });
-      }
-    }
-  }
-
+  const unique = uniqueMidis(midis);
+  await warmGuitarSamples(unique, tone);
   const buffers = new Map<number, AudioBuffer>();
   for (const midi of unique) {
-    const raw = rawSampleCache.get(`${tone}:${midi}`);
-    if (!raw) continue;
+    const raw = rawSampleCache.get(sampleKey(tone, midi)) ?? {
+      sampleRate: audio.sampleRate,
+      pcm: synthesizeKarplusStrong(audio.sampleRate, midi, tone),
+    };
     const buf = audio.createBuffer(1, raw.pcm.length, raw.sampleRate);
     buf.copyToChannel(new Float32Array(raw.pcm), 0);
     buffers.set(midi, buf);
