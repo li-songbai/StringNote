@@ -1,12 +1,17 @@
 # 弦笺 · StringNote
 
-**弦笺 (StringNote)** 是一款面向 Windows 的轻量原生吉他记谱桌面应用，专注于**弹唱谱与指弹六线谱的极简制作、排版与高清导出**。
+**弦笺 (StringNote)** 是一款支持 Windows 和 Android 的吉他记谱与练琴工具，专注于**弹唱谱与指弹六线谱的极简制作、排版与高清导出**。
 
 🌐 **项目主页**：[https://li-songbai.github.io/StringNote/](https://li-songbai.github.io/StringNote/)  
 📖 **图文使用说明书**：[在线阅读（Markdown）](docs/USER_GUIDE.md) · [离线 PDF 版下载（含全套高清截图）](docs/USER_GUIDE.pdf)  
 📦 **最新版下载**：[GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)（v2.0 起正式采用 Rust + Tauri v2 原生架构；旧版 .NET v1.6.10 源码已归档至 `dotnet` 分支）
 
 ---
+
+## 下载与安装
+
+- **Windows 10 / 11（x64）**：在 GitHub Releases 下载 EXE 安装程序，也可选择便携版。由旧版升级前，建议先备份本地曲库。
+- **Android 8.0 及以上（ARM64）**：在同一个 Release 下载 APK。手机和平板通用，支持横竖屏；可用弦笺曲谱或练琴包在设备间手动传递，不会自动同步曲库。
 
 ## 核心特性
 
