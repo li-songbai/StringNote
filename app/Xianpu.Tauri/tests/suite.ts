@@ -6,7 +6,7 @@ import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32 } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { woodblockSamples } from "../src/guitar-sample-bank";
-import { audibleAudioTime, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
+import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
@@ -61,7 +61,11 @@ assert.equal(metronomeBeatIndex(250, 120, 4), 0);
 assert.equal(metronomeBeatIndex(500, 120, 4), 1);
 assert.equal(metronomeBeatIndex(750, 80, 4), 1);
 assert.equal(metronomeBeatIndex(750, 160, 4), 2);
-const results: Record<string, number> = { transportTimingChecks: 7 };
+assert.equal(drillElapsedSeconds(20, undefined), 0);
+assert.equal(drillElapsedSeconds(3.99, 4, 184), 0);
+assert.equal(drillElapsedSeconds(11.5, 4, 184), 7.5);
+assert.equal(drillElapsedSeconds(188.5, 4, 184), 180);
+const results: Record<string, number> = { transportTimingChecks: 11 };
 const gpScore = importer.ScoreLoader.loadAlphaTex(String.raw`\title "Guitar Pro 导入回归"
 .
 :4 3.2 5.2 7.2 8.2 | 5.2 6.2 7.2 8.2`);

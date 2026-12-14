@@ -1761,12 +1761,58 @@ fn exports_and_restores_full_library_backup_with_audio_and_history() {
 }
 
 #[test]
+fn zip_restore_keeps_displaced_scores_and_audio_recoverable_after_cleanup() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = Library::open(source_dir.path()).unwrap();
+    let backup = source.export_backup().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let local = library.import(pack()).unwrap();
+
+    library.restore_backup(&backup).unwrap();
+    assert_eq!(library.song_count().unwrap(), 0);
+    let snapshots = library.list_snapshots().unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].kind, "safety");
+    let plan = library.preview_media_cleanup().unwrap();
+    assert_eq!(plan.files, 0);
+    library.cleanup_unused_media(&plan.token).unwrap();
+    library.restore_snapshot(&snapshots[0].id).unwrap();
+    let restored = library.load(&local.id).unwrap();
+    assert_eq!(restored.pack.score.title, pack().score.title);
+    assert_eq!(restored.pack.audio, pack().audio);
+}
+
+#[test]
+fn zip_restore_does_not_write_assets_or_replace_scores_when_snapshot_fails() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let mut source = Library::open(source_dir.path()).unwrap();
+    source.import(pack()).unwrap();
+    let backup = source.export_backup().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let local = library.import(PracticePack {
+        score: pack().score,
+        audio: None,
+        backing: None,
+    }).unwrap();
+    fs::write(dir.path().join("snapshots"), b"not a directory").unwrap();
+
+    let error = library.restore_backup(&backup).unwrap_err();
+    assert!(error.to_string().contains("安全快照"));
+    assert_eq!(library.song_count().unwrap(), 1);
+    assert!(library.load(&local.id).is_ok());
+    assert_eq!(fs::read_dir(dir.path().join("assets")).unwrap().count(), 0);
+}
+
+#[test]
 fn rejects_corrupted_backup_without_modifying_existing_library() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path()).unwrap();
     let imported = library.import(pack()).unwrap();
 
     assert!(library.restore_backup(b"not a zip archive").is_err());
+    assert!(library.list_snapshots().unwrap().is_empty());
 
     let loaded = library.load(&imported.id).unwrap();
     assert_eq!(loaded.pack.score.title, pack().score.title);

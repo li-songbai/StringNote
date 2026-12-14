@@ -237,6 +237,10 @@ body {
   scrollbar-width: thin;
 }
 .studio-dialog::backdrop, .tab-workbench::backdrop { background: rgb(18 27 23 / 36%); backdrop-filter: blur(4px); }
+.studio-command-dialog {
+  top: min(12dvh, 92px); bottom: auto; width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - min(12dvh, 92px) - 12px);
+}
 .studio-editor-dialog { width: min(540px, calc(100vw - 24px)); scroll-padding-block: 76px 12px; }
 .studio-editor-dialog-header {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;

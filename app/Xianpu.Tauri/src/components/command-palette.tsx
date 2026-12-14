@@ -1,3 +1,4 @@
+import { StudioDialog } from "@/components/studio-dialog";
 import {
   Compass, Flame, Guitar, Keyboard, Moon, Music, PenLine, Plus, QrCode, Settings, Sparkles, Sun,
 } from "lucide-react";
@@ -39,11 +40,7 @@ export function CommandPalette({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/35 px-4 pt-[12vh] backdrop-blur-[2px] animate-in fade-in-0 duration-150"
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-    >
-      <div className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-border bg-card shadow-2xl animate-in zoom-in-95 fade-in-0 duration-150">
+    <StudioDialog label="弦笺快捷命令" close={onClose} className="studio-command-dialog">
         <Command label="弦笺快捷命令">
           <CommandInput placeholder="搜索曲库歌曲、工作区或快捷命令..." autoFocus />
           <CommandList>
@@ -123,7 +120,6 @@ export function CommandPalette({
             )}
           </CommandList>
         </Command>
-      </div>
-    </div>
+    </StudioDialog>
   );
 }

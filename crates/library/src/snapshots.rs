@@ -64,6 +64,12 @@ impl Library {
         self.create_snapshot_inner(if manual { "manual" } else { "auto" })
     }
 
+    pub(super) fn create_safety_snapshot(&self) -> Result<()> {
+        self.create_snapshot_inner("safety")
+            .map(|_| ())
+            .map_err(|error| format!("无法保存恢复前的安全快照，已取消恢复：{error}").into())
+    }
+
     fn create_snapshot_inner(&self, kind: &str) -> Result<LibrarySnapshot> {
         let directory = self.snapshots_dir()?;
         let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
@@ -164,7 +170,7 @@ impl Library {
         drill_progress::write_drill_progress(&check, &drills)?;
         self.merge_local_real_songs(&mut check, &hashes)?;
 
-        self.create_snapshot_inner("safety")?;
+        self.create_safety_snapshot()?;
         copy_database(&check, &mut self.conn)
     }
 }

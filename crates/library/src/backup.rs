@@ -247,6 +247,9 @@ impl Library {
             extracted_assets.push((hash.clone(), data));
         }
 
+        // Validate the entire ZIP first. Do not write even the first asset if
+        // the current library cannot be kept as a restorable safety snapshot.
+        self.create_safety_snapshot()?;
         for (hash, data) in &extracted_assets {
             let target = self.assets.join(hash);
             if !fs::read(&target).is_ok_and(|current| hex_digest(&current) == *hash) {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use stringnote_score::decode_json;
@@ -85,28 +86,73 @@ fn read_wpf_settings(default_wpf_dir: &Path) -> Option<(Option<PathBuf>, LegacyP
     Some((custom_dir, prefs))
 }
 
-/// Copies `stringnote.db` (and any active `-wal`/`-shm` sidecars) into a disposable temp
-/// directory, checkpoints WAL on the temp copy so the user's original files are never touched,
-/// and returns clean single-file SQLite bytes.
-fn snapshot_sqlite_from_dir(dir: &Path) -> Result<Vec<u8>> {
-    let source_db = dir.join("stringnote.db");
-    if !source_db.is_file() {
-        return Err("目录中未找到 stringnote.db。".into());
+// A read-only SQLite connection can still update the source WAL index. Instead,
+// stream the files into a private directory and let SQLite rebuild its own -shm.
+fn legacy_file_digest(path: &Path, copy_to: Option<&Path>) -> Result<Option<[u8; 32]>> {
+    let mut source = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !source.metadata()?.is_file() {
+        return Err("旧版曲库文件或日志不是普通文件。".into());
     }
+    let mut copy = copy_to.map(fs::File::create).transpose()?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 32 * 1024];
+    loop {
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        if let Some(file) = &mut copy {
+            file.write_all(&buffer[..count])?;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(Some(digest.finalize().into()))
+}
+
+fn snapshot_sqlite_from_dir(dir: &Path) -> Result<Vec<u8>> {
     let stage = tempdir()?;
     let temp_db = stage.path().join("stringnote.db");
-    fs::copy(&source_db, &temp_db)?;
-    let has_wal = dir.join("stringnote.db-wal").is_file();
-    if has_wal {
-        let _ = fs::copy(dir.join("stringnote.db-wal"), stage.path().join("stringnote.db-wal"));
-        if dir.join("stringnote.db-shm").is_file() {
-            let _ = fs::copy(dir.join("stringnote.db-shm"), stage.path().join("stringnote.db-shm"));
+    let temp_wal = stage.path().join("stringnote.db-wal");
+    let capture = |copy: bool| -> Result<_> {
+        let journal = dir.join("stringnote.db-journal");
+        if journal.try_exists()? && fs::metadata(journal)?.len() != 0 {
+            return Err("旧版曲库仍有回滚日志，请先打开旧版并正常退出后重试。".into());
         }
-        if let Ok(conn) = Connection::open(&temp_db) {
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;");
-        }
+        let db = legacy_file_digest(&dir.join("stringnote.db"), copy.then_some(&temp_db))?
+            .ok_or("目录中未找到 stringnote.db。")?;
+        let wal = legacy_file_digest(&dir.join("stringnote.db-wal"), copy.then_some(&temp_wal))?;
+        Ok((db, wal))
+    };
+    // File lengths and last-write times may not change when an open WAL is reused.
+    let files = capture(true)?;
+    if files != capture(false)? {
+        return Err("复制期间旧版曲库发生变化，请退出旧版弦笺后重试。".into());
     }
-    Ok(fs::read(&temp_db)?)
+
+    let has_frames = files.1.is_some() && fs::metadata(&temp_wal)?.len() > 32;
+    let conn = Connection::open_with_flags(&temp_db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.pragma_update(None, "trusted_schema", false)?;
+    let integrity: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        return Err("旧版曲库完整性检查失败，已取消迁移。".into());
+    }
+    let (busy, frames, written): (i64, i64, i64) =
+        conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    if busy != 0 || frames != written || (has_frames && frames <= 0) {
+        return Err("旧版曲库日志未能完整合并，请退出旧版弦笺后重试。".into());
+    }
+    let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+    if !mode.eq_ignore_ascii_case("delete") {
+        return Err("无法生成独立的旧版曲库副本。".into());
+    }
+    conn.close().map_err(|(_, error)| error)?;
+    Ok(fs::read(temp_db)?)
 }
 
 fn supplemental_data(bytes: &[u8]) -> (bool, bool) {
@@ -409,6 +455,52 @@ fn legacy_values_to_notebook_cards(values: &[serde_json::Value]) -> Vec<Notebook
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_committed_wal_without_changing_the_open_source() {
+        let source = tempdir().unwrap();
+        let db = source.path().join("stringnote.db");
+        let wal = source.path().join("stringnote.db-wal");
+        let writer = Connection::open(&db).unwrap();
+        writer.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA wal_autocheckpoint=0;
+             CREATE TABLE songs(title TEXT);
+             PRAGMA wal_checkpoint(TRUNCATE);
+             INSERT INTO songs VALUES ('committed');
+             BEGIN;
+             INSERT INTO songs VALUES ('not committed');",
+        ).unwrap();
+        let before = (fs::read(&db).unwrap(), fs::read(&wal).unwrap());
+        assert!(before.1.len() > 32);
+        let bytes = snapshot_sqlite_from_dir(source.path()).unwrap();
+        assert_eq!(&bytes[18..20], &[1, 1]);
+        assert_eq!(before, (fs::read(&db).unwrap(), fs::read(&wal).unwrap()));
+        writer.execute_batch("ROLLBACK").unwrap();
+
+        let (_file, snapshot) = crate::legacy::readonly_legacy_snapshot(&bytes, None).unwrap();
+        let titles: String = snapshot.query_row(
+            "SELECT group_concat(title) FROM songs", [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(titles, "committed");
+    }
+
+    #[test]
+    fn refuses_unreadable_or_unusable_wal_instead_of_importing_a_stale_database() {
+        let source = tempdir().unwrap();
+        let db = source.path().join("stringnote.db");
+        Connection::open(&db).unwrap().execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE songs(title TEXT);",
+        ).unwrap();
+        assert!(snapshot_sqlite_from_dir(source.path()).is_ok());
+        let wal = source.path().join("stringnote.db-wal");
+        fs::create_dir(&wal).unwrap();
+        assert!(snapshot_sqlite_from_dir(source.path()).is_err());
+        fs::remove_dir(&wal).unwrap();
+        fs::write(&wal, [0; 4096]).unwrap();
+        assert!(snapshot_sqlite_from_dir(source.path()).is_err());
+        assert_eq!(fs::read(&wal).unwrap(), vec![0; 4096]);
+    }
 
     #[test]
     fn migrates_json_collections_once_even_when_the_library_has_no_scores() {
