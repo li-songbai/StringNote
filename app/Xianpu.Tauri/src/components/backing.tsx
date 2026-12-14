@@ -1,9 +1,11 @@
+import { usePlatform } from "@/platform";
+import { acquireAndroidAudio, releaseAndroidAudio } from "@/platform/android";
 import { BeatStrip } from "@/components/metronome";
 import { invoke } from "@tauri-apps/api/core";
 import { SkipBack, Square, ChevronDown, Link2Off, Pause, Play, Repeat2, Volume2, VolumeX, X } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { createPortal } from "react-dom";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -11,6 +13,8 @@ import { Slider } from "@/components/ui/slider";
 import { StudioSelect } from "@/components/studio-select";
 import { guitarTones, readPracticeVolume, savePracticeVolume, usePlaybackClock, usePracticeVolumes, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
+import { subscribeAndroidAudioPause } from "@/platform/android";
+import { practiceSegmentBounds, practiceSegmentKey, practiceSegmentScoreKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments, type PracticeSegment } from "@/practice-segments";
 
 function formatTime(value: number) {
   const centiseconds = Math.max(0, Math.round(value * 100));
@@ -95,18 +99,31 @@ type BackingFollow = {
   tone: GuitarTone;
 };
 
-export function Backing({ info, message, saveSettings, exportPack, exportDisabled, scoreId, revision, sections, onDetach, autoClick, volumePortal, meterPortal, meterButtonPortal, songTitle, defaultTone = "steel" }: {
+export function Backing({ compactAndroid = false, compactOptionsOpen = false, onCompactOptionsChange, info, message, saveSettings, exportPack, exportDisabled, scoreId, revision, sections, onDetach, autoClick, volumePortal, meterPortal, meterButtonPortal, songTitle, defaultTone = "steel" }: {
+  compactAndroid?: boolean;
+  compactOptionsOpen?: boolean;
+  onCompactOptionsChange?: (open: boolean) => void;
   info: BackingInfo; message: Message; exportPack: () => void; exportDisabled: boolean;
   saveSettings: (bpm: number, syncOffset: number, loopRange: [number, number] | null, speedRatio?: number) => Promise<void>;
   scoreId: string; revision: number; sections: TabSection[];
   volumePortal?: HTMLElement | null; meterPortal?: HTMLElement | null; meterButtonPortal?: HTMLElement | null; songTitle?: string; defaultTone?: GuitarTone; onDetach: () => void; autoClick?: boolean;
 }) {
-  const [options, setOptions] = useState<"sync" | "offset" | "speed" | null>(null);
+  const { androidPractice } = usePlatform();
+  const [backgroundPlayback, setBackgroundPlayback] = useState(false);
+  const backgroundTitle = androidPractice && backgroundPlayback ? songTitle?.trim() || "弦笺练琴伴奏" : undefined;
+  const [options, setOptions] = useState<"sync" | "offset" | "speed" | "segments" | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const optionsRef = useRef<HTMLDivElement>(null);
   const [syncOptionsRoot, setSyncOptionsRoot] = useState<HTMLDivElement | null>(null);
   const speedRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
+  const segmentsRef = useRef<HTMLDivElement>(null);
+  const segmentsPanelId = useId();
+  const [practiceSegments, setPracticeSegments] = useState(() => readPracticeSegments(scoreId));
+  const [segmentTarget, setSegmentTarget] = useState("");
+  useEffect(() => setPracticeSegments(readPracticeSegments(scoreId)), [scoreId]);
+  const segmentScoreKey = useMemo(() => practiceSegmentScoreKey(sections), [sections]);
+  const segmentVisits = usePlaybackClock(state => state.guide?.visits);
   const [status, setStatus] = useState<"stopped" | "playing" | "paused">("stopped");
   const [busy, setBusy] = useState(false);
   const [speed, setSpeed] = useState(() => info.speedRatio ?? 1);
@@ -151,6 +168,15 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   const settingsDisabled = busy || exportDisabled || status !== "stopped";
   const playing = status === "playing";
   const shownLoop = status === "stopped" ? storedLoop : activeLoop;
+  const segmentScope = JSON.stringify([info.trackName ?? "", duration === undefined ? null : Math.round(duration * 1000),
+    segmentScoreKey, follow.section, baseBpm, Number(offset)]);
+  const segment = shownLoop && segmentVisits
+    ? practiceSegmentBounds(segmentVisits, shownLoop, index => sections[index] ? tabTitle(sections[index]) : "六线谱")
+    : null;
+  const segmentKey = segment && practiceSegmentKey(segmentScope, segment.range);
+  const savedSegment = practiceSegments.find(row => row.key === segmentKey);
+  const goalMin = Math.ceil(baseBpm * 0.5);
+  const goalMax = Math.floor(baseBpm * 1.5);
   const playLabel = playing ? "暂停" : status === "paused" || hasCued ? "继续播放" : "播放";
 
   useEffect(() => {
@@ -186,10 +212,21 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       } else {
         rememberedCueByScore.delete(scoreId);
       }
-      void invoke("stop_backing").catch(() => undefined);
+      void invoke("stop_backing").catch(() => undefined).finally(() => releaseAndroidAudio("backing"));
       usePlaybackClock.setState({ guide: null, guideAction: null });
     };
   }, [scoreId]);
+
+  useEffect(() => {
+    if (!playing && !busy) releaseAndroidAudio("backing");
+  }, [playing, busy]);
+
+  useEffect(() => subscribeAndroidAudioPause((position) => {
+    if (position === null || statusRef.current !== "playing") return;
+    transportRevision.current += 1;
+    usePlaybackClock.setState({ seconds: position });
+    setStatus("paused");
+  }), []);
 
   useEffect(() => {
     if (!playing || busy) return;
@@ -240,6 +277,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   }
 
   async function startPlayback(loopRange: [number, number] | null, paused = false, offsetOverride?: number, speedOverride = speed, bpmOverride = Number(bpm), config = follow) {
+    if (!paused) await acquireAndroidAudio("backing", backgroundTitle);
     const offsetValue = offsetOverride ?? Number(offset);
     const canSync = Number.isInteger(bpmOverride) && bpmOverride >= 24 && bpmOverride <= 240
       && (offsetOverride !== undefined || offset.trim() !== "") && Number.isFinite(offsetValue) && offsetValue >= -600 && offsetValue <= 36_000;
@@ -321,7 +359,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
       if (guideAction.kind === "seek") {
         const seconds = Math.max(0, guideAction.seconds);
         const [min, max] = (stopped ? storedLoop : activeLoop) ?? [0, duration];
-        if (seconds < min || seconds >= max) throw new Error("该小节起点超出当前播放范围，可拖选或用 Shift + 点击重设循环。");
+        if (seconds < min || seconds >= max) throw new Error(androidPractice ? "该小节起点超出当前播放范围。请点「选小节循环」重设范围。" : "该小节起点超出当前播放范围，可拖选或用 Shift + 点击重设循环。");
         if (stopped) {
           cuedPosition.current = seconds > 0 ? seconds : null;
           setHasCued(seconds > 0);
@@ -355,8 +393,61 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     if (guideAction) handleGuideAction(guideAction);
   }, [guideAction]);
 
+  function savePracticeSegment() {
+    if (!segment || !segmentKey || busy || exportDisabled || !baseIsValid || effectiveBpm === null) return;
+    const targetBpm = Number(segmentTarget.trim() || savedSegment?.targetBpm || effectiveBpm);
+    if (!Number.isInteger(targetBpm) || targetBpm < goalMin || targetBpm > goalMax) {
+      message(`目标 BPM 须在 ${goalMin}–${goalMax} 之间。`, true);
+      return;
+    }
+    const next = updatePracticeSegment(practiceSegments, {
+      key: segmentKey, scope: segmentScope, ...segment, speed, targetBpm,
+    });
+    try {
+      writePracticeSegments(scoreId, next);
+      setPracticeSegments(next);
+      setSegmentTarget(String(targetBpm));
+      message("已记录这个小节范围、当前速度与目标 BPM。");
+    } catch (error) { message(String(error), true); }
+  }
+
+  function resumePracticeSegment(entry: PracticeSegment) {
+    if (busy || exportDisabled || changing.current || status !== "stopped" || !duration) return;
+    if (!following || !baseIsValid || entry.scope !== segmentScope || entry.range[1] > duration) {
+      message("伴奏、谱面或联动设置已改变，请重新圈选小节后保存。", true);
+      return;
+    }
+    void change(async () => {
+      const range = entry.range;
+      await saveSettings(baseBpm, Number(offset), range, entry.speed);
+      if (!mounted.current) return;
+      setStart(String(range[0]));
+      setEnd(String(range[1]));
+      setLoop(true);
+      setSpeed(entry.speed);
+      setSpeedDraft(String(entry.speed));
+      setSegmentTarget(String(entry.targetBpm));
+      cuedPosition.current = range[0];
+      setHasCued(true);
+      usePlaybackClock.setState(({ guide }) => ({
+        seconds: range[0], guide: guide ? { ...guide, loop: range } : null,
+      }));
+      setOptions(null);
+      message(`已恢复练习段 · 当前约 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM。按播放继续。`);
+    });
+  }
+
+  function removePracticeSegment(entry: PracticeSegment) {
+    try {
+      const next = practiceSegments.filter(row => row.key !== entry.key);
+      writePracticeSegments(scoreId, next);
+      setPracticeSegments(next);
+    } catch (error) { message(String(error), true); }
+  }
+
   function togglePlayback() {
     void change(async () => {
+      if (!playing) await acquireAndroidAudio("backing", backgroundTitle);
       if (status === "stopped") {
         const loopRange = settingsRange();
         const from = cuedPosition.current;
@@ -657,14 +748,14 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
     if (!options && !volumeOpen) return;
     function dismissOutside(event: PointerEvent) {
       if (!(event.target instanceof Node)) return;
-      const panel = options === "speed" ? speedRef.current : optionsRef.current;
+      const panel = options === "segments" ? segmentsRef.current : options === "speed" ? speedRef.current : optionsRef.current;
       if (!panel?.contains(event.target)) setOptions(null);
       if (!volumeRef.current?.contains(event.target)) setVolumeOpen(false);
     }
     function dismissOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented ||
         (event.target instanceof Element && event.target.closest("[role=listbox]"))) return;
-      const panel = options === "speed" ? speedRef.current : options ? optionsRef.current : volumeRef.current;
+      const panel = options === "segments" ? segmentsRef.current : options === "speed" ? speedRef.current : options ? optionsRef.current : volumeRef.current;
       if (!panel?.contains(document.activeElement)) return;
       event.stopPropagation();
       setOptions(null);
@@ -780,7 +871,7 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
   </div>;
 
   return (
-    <section id="backing" className="practice-backing" aria-label="伴奏">
+    <section id="backing" className="practice-backing" data-android-backing={compactAndroid || undefined} aria-label="伴奏">
       {meterButtonPortal ? createPortal(meterButton, meterButtonPortal) : meterButtonPortal === undefined ? meterButton : null}
       {meterPortal && createPortal(<>
         <label>原速 BPM <Input type="number" min={24} max={240} step={1} value={bpm}
@@ -819,7 +910,15 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
           if (mounted.current) usePlaybackClock.setState({ seconds });
         })} />
       </div>
-      <div className="practice-backing-actions" aria-label="速度、循环与联动">
+      {compactAndroid && <Button type="button" size="xs" variant="outline" className="android-backing-more"
+        aria-expanded={compactOptionsOpen} onClick={() => { onCompactOptionsChange?.(!compactOptionsOpen); setOptions(null); }}>伴奏设置</Button>}
+      <div className="practice-backing-actions" hidden={compactAndroid && !compactOptionsOpen} aria-label="速度、循环与联动">
+        {compactAndroid && <div className="flex flex-wrap gap-1">
+          <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
+            onClick={restartLoopHotkey}><SkipBack aria-hidden="true" />回到起点</Button>
+          <Button type="button" size="xs" variant="outline" disabled={busy || (status === "stopped" && !hasCued)}
+            onClick={stopPlayback}><Square aria-hidden="true" />停止伴奏</Button>
+        </div>}
       <div ref={speedRef} className="practice-backing-pair">
         <Button size="xs" variant="outline" type="button" id="backing-speed" aria-label="伴奏速度"
           aria-expanded={options === "speed"} disabled={busy || exportDisabled}
@@ -872,7 +971,11 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
             </div>
         </div>}
       </div>
-      <div className="practice-backing-loop" data-loop-active={shownLoop ? "" : undefined}>
+      {androidPractice && <Button size="xs" type="button" variant="outline"
+        className="practice-background-toggle" aria-pressed={backgroundPlayback} disabled={busy || playing || exportDisabled}
+        title="开启后下一次播放可在锁屏或切到其他应用时继续"
+        onClick={() => setBackgroundPlayback((enabled) => !enabled)}>后台续播</Button>}
+      <div ref={segmentsRef} className="practice-backing-loop relative" data-loop-active={shownLoop ? "" : undefined}>
         <span className="practice-backing-loop-state" role="status" title={shownLoop ? "A–B 循环已开启" : "A–B 循环未开启"}>
           <Repeat2 aria-hidden="true" />A–B<span className="sr-only">{shownLoop ? "循环已开启" : "循环未开启"}</span>
         </span>
@@ -887,6 +990,41 @@ export function Backing({ info, message, saveSettings, exportPack, exportDisable
             disabled={busy || exportDisabled || !(start !== "" || end !== "" || loop || shownLoop)}
             onClick={clearLoop}><X aria-hidden="true" /></Button>
         </ButtonGroup>
+        {guideSections.length > 0 && <Button size="xs" variant="outline" type="button"
+          aria-expanded={options === "segments"} aria-controls={segmentsPanelId}
+          onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
+          分段练习
+        </Button>}
+        {options === "segments" && <section id={segmentsPanelId} aria-label="分段练习"
+          className="practice-segment-panel absolute bottom-full right-0 z-30 mb-2 grid w-80 max-w-[85vw] max-h-[min(55vh,360px)] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">
+          <div className="flex items-center justify-between gap-2">
+            <strong>分段练习</strong><small className="text-muted-foreground">仅本机</small>
+          </div>
+          {segment && baseIsValid ? <form className="grid gap-2" onSubmit={event => { event.preventDefault(); savePracticeSegment(); }}>
+            <div className="text-xs break-words">{segment.label} · 当前约 {effectiveBpm} BPM</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="shrink-0">目标 BPM <Input aria-label="分段目标 BPM" type="number" min={goalMin} max={goalMax} step={1}
+                className="h-7 w-16" value={segmentTarget} placeholder={String(savedSegment?.targetBpm ?? effectiveBpm ?? "")}
+                onChange={event => setSegmentTarget(event.currentTarget.value)} /></label>
+              <Button type="submit" size="xs" disabled={busy || exportDisabled}>{savedSegment ? "更新进度" : "保存当前段"}</Button>
+            </div>
+          </form> : <p className="text-xs text-muted-foreground">{androidPractice ? "点谱面上方的「选小节循环」，先点起点，再点终点，就能保存这一段。" : "在六线谱上拖选或 Shift＋点击圈出小节，再保存这一段。"}</p>}
+          {practiceSegments.length > 0 && <ul className="grid gap-1 border-t border-border pt-2">
+            {practiceSegments.map(entry => {
+              const available = following && entry.scope === segmentScope && !!duration && entry.range[1] <= duration;
+              return <li key={entry.key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-md bg-muted px-2 py-1.5">
+                <div className="min-w-0">
+                  <div className="break-words text-xs font-medium">{entry.label}</div>
+                  <small className="text-muted-foreground">{available ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM` : "谱面或伴奏设置已变化"}</small>
+                </div>
+                <Button type="button" size="xs" variant="outline" disabled={!available || status !== "stopped" || busy || exportDisabled}
+                  title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
+                <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除练习段 ${entry.label}`}
+                  onClick={() => removePracticeSegment(entry)}><X aria-hidden="true" /></Button>
+              </li>;
+            })}
+          </ul>}
+        </section>}
       </div>
       <div ref={optionsRef} className="practice-backing-pair">
         <Button id="backing-follow" size="xs" variant={following ? "default" : "outline"} type="button"

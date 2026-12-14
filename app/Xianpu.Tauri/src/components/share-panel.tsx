@@ -1,6 +1,8 @@
+import { usePlatform } from "@/platform";
+import { readAndroidClipboard } from "@/platform/android";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { QrCode, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,11 +14,13 @@ import type { Message } from "@/session";
 export function SharePanel({ score, busy, onImport, close, message }: {
   score?: Score;
   busy: boolean;
-  onImport: (incoming: Score) => void;
+  onImport: (incoming: Score) => Promise<boolean>;
   close: () => void;
   message: Message;
 }) {
+  const { androidPractice } = usePlatform();
   const [input, setInput] = useState("");
+  const [importError, setImportError] = useState("");
   const [working, setWorking] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
 
@@ -61,8 +65,8 @@ export function SharePanel({ score, busy, onImport, close, message }: {
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const parsed = await decodeScoreFromImageBytes(bytes, blob.type || "image/png");
-      onImport(parsed);
-      close();
+      if (await onImport(parsed)) close();
+      else setImportError("识别到了曲谱，但没能写入曲库。可返回查看错误后重试。");
     } catch (error) {
       message(String(error), true);
     } finally {
@@ -96,16 +100,21 @@ export function SharePanel({ score, busy, onImport, close, message }: {
     return () => window.removeEventListener("paste", onPaste);
   });
 
-  async function submitImport() {
-    if (!input.trim() || working || busy) return;
+  async function submitImport(fromClipboard = false) {
+    if ((!fromClipboard && !input.trim()) || working || busy) return;
+    setImportError("");
     setWorking(true);
     try {
-      const parsed = await decodeShareInput(input);
-      onImport(parsed);
-      setInput("");
-      close();
+      const text = fromClipboard ? (await readAndroidClipboard()).text?.trim() : input.trim();
+      if (!text) throw new Error("没有读到口令。请复制整条分享消息，或长按下方输入框粘贴。");
+      if (fromClipboard) setInput(text);
+      const parsed = await decodeShareInput(text);
+      if (await onImport(parsed)) {
+        setInput("");
+        close();
+      } else setImportError("口令已解析，但没能写入曲库。原口令已保留，可以重试。");
     } catch (error) {
-      message(String(error), true);
+      setImportError(error instanceof Error ? error.message : String(error));
     } finally {
       setWorking(false);
     }
@@ -120,7 +129,7 @@ export function SharePanel({ score, busy, onImport, close, message }: {
           </div>
           <div>
             <h2 className="m-0 text-sm font-bold text-foreground">分享与导入曲谱</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">生成名片卡或复制分享口令。收到曲谱图片后，按 Ctrl + V 导入。</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{androidPractice ? "粘贴弦笺口令，或选择相册里的曲谱名片。" : "生成名片卡或复制分享口令。收到曲谱图片后，按 Ctrl + V 导入。"}</p>
           </div>
         </div>
         <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={close}>
@@ -149,11 +158,14 @@ export function SharePanel({ score, busy, onImport, close, message }: {
             </Button>
             <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void onImageFile(event)} />
           </div>
-          <p className="m-0 text-xs text-muted-foreground">打开本弹窗时直接按 <strong>Ctrl+V</strong> 粘贴微信/QQ 名片卡截图，自动识别二维码或 PNG 隐形曲谱导入。</p>
+          <p className="m-0 text-xs text-muted-foreground">{androidPractice ? "复制整条分享消息，隐形字符也要一起复制。" : "可按 Ctrl+V 粘贴名片卡截图，识别二维码或 PNG 隐形曲谱。"}</p>
           <textarea className="ai-import-text" rows={3} value={input}
             placeholder="或在此粘贴好友发来的 2 行隐形分享消息 / XIANPU://gz/... 口令"
             onChange={(event) => setInput(event.target.value)} />
-          <div>
+          {importError && <p role="alert" className="m-0 text-sm text-destructive">{importError}</p>}
+          <div className="flex flex-wrap gap-2">
+            {androidPractice && <Button type="button" size="sm" variant="outline" disabled={working || busy}
+              onClick={() => void submitImport(true)}>从剪贴板导入</Button>}
             <Button type="button" size="sm" disabled={working || busy || !input.trim()} onClick={() => void submitImport()}>解析并导入曲库</Button>
           </div>
         </div>

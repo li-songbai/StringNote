@@ -1,6 +1,11 @@
 pub(super) mod tray;
 pub(super) mod file_open;
 
+pub(crate) fn desktop_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+}
+
 pub(super) fn set_practice_fullscreen(window: &tauri::Window, enabled: bool) -> Result<(), String> {
     if window.label() != "main" { return Err("只能切换弦笺主窗口的全屏状态。".into()); }
     window.set_fullscreen(enabled).map_err(|error| error.to_string())

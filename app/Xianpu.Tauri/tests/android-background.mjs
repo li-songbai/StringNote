@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import esbuild from "esbuild";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const built = esbuild.buildSync({ entryPoints: ["src/platform/android.ts"], bundle: true, platform: "node",
+  format: "cjs", write: false, external: ["react", "@tauri-apps/api/core", "@tauri-apps/api/event"] });
+const calls = [];
+const listeners = new Map();
+const doc = new EventTarget();
+doc.documentElement = { dataset: { platform: "android" } };
+doc.visibilityState = "visible";
+globalThis.document = doc;
+let grant = true;
+let visibilityResult = { position: 0, keepBacking: false };
+let delayedGrant;
+let delayNextGrant = false;
+let delayedVisibility;
+let delayVisibility = false;
+
+const mock = async (command, args) => {
+  calls.push({ command, args });
+  if (command === "android_pause_for_background") {
+    if (delayVisibility) { delayVisibility = false; return new Promise(resolve => { delayedVisibility = resolve; }); }
+    return visibilityResult;
+  }
+  if (command === "android_audio_focus" && args?.acquire && delayNextGrant) {
+    delayNextGrant = false;
+    return new Promise(resolve => { delayedGrant = resolve; });
+  }
+  return grant;
+};
+
+const result = { exports: {} };
+new Function("module", "exports", "require", built.outputFiles[0].text)(result, result.exports, (name) => {
+  if (name === "@tauri-apps/api/core") return { invoke: mock };
+  if (name === "@tauri-apps/api/event") return { listen: async (name, fn) => {
+    listeners.set(name, fn);
+    return () => listeners.delete(name);
+  } };
+  return require(name);
+});
+const android = result.exports;
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const audio = () => calls.filter(c => c.command === "android_audio_focus");
+const emit = (payload) => listeners.get("stringnote-android-audio-paused")({ payload });
+const dispose = android.installAndroidLifecycle();
+const interruptions = [];
+let tunerStops = 0;
+let transientStops = 0;
+android.subscribeAndroidAudioPause(position => interruptions.push(position));
+android.subscribeAndroidBeforePause(() => transientStops++);
+android.subscribeAndroidInterruption(() => tunerStops++);
+
+await android.acquireAndroidAudio("backing", "示例曲");
+assert.equal(audio().at(-1).args.backgroundTitle, "示例曲");
+await android.acquireAndroidAudio("drill");
+doc.visibilityState = "hidden";
+visibilityResult = { position: null, keepBacking: true };
+doc.dispatchEvent(new Event("visibilitychange"));
+await turn();
+assert.deepEqual(interruptions, []);
+assert.equal(tunerStops, 1);
+assert.equal(transientStops, 1);
+const before = audio().length;
+android.releaseAndroidAudio("drill");
+await turn();
+assert.equal(audio().length, before, "stopping transient audio must retain the backing lease");
+
+doc.visibilityState = "visible";
+await android.acquireAndroidAudio("paper-tab");
+android.releaseAndroidAudio("backing");
+await turn();
+assert.deepEqual(audio().at(-1).args, { acquire: false, backgroundOnly: true });
+android.releaseAndroidAudio("paper-tab");
+await turn();
+assert.deepEqual(audio().at(-1).args, { acquire: false, backgroundOnly: false });
+
+await android.acquireAndroidAudio("backing", "带循环的谱");
+delayVisibility = true;
+doc.visibilityState = "hidden";
+doc.dispatchEvent(new Event("visibilitychange"));
+emit({ position: 6.2, keepBacking: false });
+delayedVisibility({ position: null, keepBacking: true });
+await turn();
+assert.deepEqual(interruptions, [6.2], "native pause takes precedence over a queued visibility fallback");
+
+doc.visibilityState = "visible";
+delayNextGrant = true;
+const pending = android.acquireAndroidAudio("backing", "慢启动");
+const rejected = assert.rejects(pending, /无法启动后台续播/);
+await turn();
+emit({ position: null, keepBacking: false });
+delayedGrant(true);
+await rejected;
+assert.equal(audio().at(-1).args.acquire, false);
+
+grant = false;
+await assert.rejects(android.acquireAndroidAudio("backing", "被拒绝"), /无法启动后台续播/);
+dispose();
+await turn();
+assert.equal(listeners.size, 0);
+const board = esbuild.buildSync({ entryPoints: ["src/platform/android-fretboard.ts"], bundle: true,
+  platform: "node", format: "cjs", write: false });
+const boardExports = { exports: {} };
+new Function("module", "exports", board.outputFiles[0].text)(boardExports, boardExports.exports);
+const { androidFretWindow } = boardExports.exports;
+assert.deepEqual(androidFretWindow(undefined, 17), [0, 17]);
+assert.deepEqual(androidFretWindow([7, 8, 9, 10], 17), [6, 11]);
+assert.deepEqual(androidFretWindow([0, 2], 17), [0, 3]);
+assert.deepEqual(androidFretWindow([15, 17], 17), [14, 17]);
+console.log("ANDROID_BACKGROUND_LIFECYCLE_PASS");
+console.log("ANDROID_FRETBOARD_WINDOW_PASS");

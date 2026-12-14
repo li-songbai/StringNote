@@ -8,8 +8,6 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",
-    "fs:allow-write-file",
-    "updater:default",
-    "process:allow-restart"
+    "fs:allow-write-file"
   ]
 }

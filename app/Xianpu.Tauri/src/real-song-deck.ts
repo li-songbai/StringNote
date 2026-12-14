@@ -1,3 +1,4 @@
+import { invokeBinary } from "./platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
 import type { AudioKeyResult } from "@/ear-trainer";
 
@@ -80,7 +81,7 @@ async function nativeAdd(file: File, added = Date.now(), settings?: DeckSettings
   const payload = new Uint8Array(meta.length + 1 + audio.byteLength);
   payload.set(meta);
   payload.set(audio, meta.length + 1);
-  return invoke<Saved>("add_real_song_track", payload);
+  return invokeBinary<Saved>("add_real_song_track", payload);
 }
 
 async function migrateDeck() {

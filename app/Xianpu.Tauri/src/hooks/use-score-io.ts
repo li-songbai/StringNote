@@ -1,5 +1,7 @@
+import { invokeBinary } from "@/platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
-import { confirm, save } from "@tauri-apps/plugin-dialog";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { useState } from "react";
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
@@ -9,8 +11,9 @@ import type { TabMidiStep } from "@/midi-export";
 import { canvasPng, renderPdf } from "@/print";
 import { drawScore, type ScoreLayout } from "@/score";
 import { useSession, type Message, type OpenScore } from "@/session";
-import { embedScoreInPng } from "@/share-code";
+import { decodeShareInput, embedScoreInPng, looksLikeShareInput } from "@/share-code";
 import { namedUpload, takeFile, upload } from "@/api/studio-types";
+import { isAndroidUi } from "@/platform/android";
 
 export interface UseScoreIoOptions {
   current: OpenScore | null;
@@ -18,6 +21,8 @@ export interface UseScoreIoOptions {
   diagramsPending: boolean;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   open: (opened: OpenScore) => void;
+  openGpPractice: (opened: OpenScore) => void;
+  openPracticePack?: (opened: OpenScore) => void;
   refreshLibrary: () => void;
   setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
   setQuery: Dispatch<SetStateAction<string>>;
@@ -33,6 +38,8 @@ export function useScoreIo({
   diagramsPending,
   perform,
   open,
+  openGpPractice,
+  openPracticePack,
   refreshLibrary,
   setMenu,
   setQuery,
@@ -44,7 +51,7 @@ export function useScoreIo({
   const [guitarPro, setGuitarPro] = useState<GuitarProImport>();
 
   async function importLegacyBytes(bytes: Awaited<ReturnType<typeof upload>>) {
-    const result = await invoke<{
+    const result = await invokeBinary<{
       added: number;
       skipped: number;
       backing_tracks: number;
@@ -66,10 +73,11 @@ export function useScoreIo({
   async function importGuitarProTrack(imported: GuitarProImport, index: number) {
     const { convertGuitarPro } = await import("@/guitar-pro");
     const { bytes, warnings } = convertGuitarPro(imported, imported.tracks[index]);
-    open(await invoke<OpenScore>("import_score", bytes));
+    const opened = await invokeBinary<OpenScore>("import_score", bytes);
+    openGpPractice(opened);
     setGuitarPro(undefined);
     refreshLibrary();
-    message([`已导入 ${imported.name}，并存入曲库。`, ...warnings].join(" "));
+    message([`已导入 ${opened.score.Title || imported.name}。点击小节，再按住 Shift 点击另一小节即可选取循环。`, ...warnings].join(" "));
   }
 
   function importFile(file: File) {
@@ -90,7 +98,7 @@ export function useScoreIo({
         const bytes = new Uint8Array(await upload(file, 32));
         const { decodeScoreFromImageBytes } = await import("@/share-card");
         const extracted = await decodeScoreFromImageBytes(bytes, file.type || "image/png");
-        open(await invoke<OpenScore>("import_score", new TextEncoder().encode(JSON.stringify(extracted))));
+        open(await invokeBinary<OpenScore>("import_score", new TextEncoder().encode(JSON.stringify(extracted))));
         message(`已从图片还原曲谱《${extracted.Title || file.name}》，并存入曲库。`);
         refreshLibrary();
         return;
@@ -102,7 +110,13 @@ export function useScoreIo({
       }
       const bytes = await upload(file, lyric ? 2 : 64);
       if (lyric) {
-        open(await invoke<OpenScore>("import_lyrics", namedUpload(file.name.slice(0, -4), bytes)));
+        const text = new TextDecoder().decode(bytes);
+        if (/\.txt$/i.test(file.name) && (looksLikeShareInput(text) || text.includes("【弦笺曲谱】"))) {
+          const score = await decodeShareInput(text);
+          open(await invokeBinary<OpenScore>("import_score", new TextEncoder().encode(JSON.stringify(score))));
+        } else {
+          open(await invokeBinary<OpenScore>("import_lyrics", namedUpload(file.name.slice(0, -4), bytes)));
+        }
       } else {
         if (/\.json$/i.test(file.name)) {
           const document: unknown = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
@@ -111,7 +125,9 @@ export function useScoreIo({
             return;
           }
         }
-        open(await invoke<OpenScore>("import_score", bytes));
+        const opened = await invokeBinary<OpenScore>("import_score", bytes);
+        if (openPracticePack && opened.backing && /\.(zip|xianpupack)$/i.test(file.name)) openPracticePack(opened);
+        else open(opened);
       }
       message(`已打开 ${file.name}，并存入曲库。`);
       refreshLibrary();
@@ -154,7 +170,7 @@ export function useScoreIo({
       const selected = useSession.getState().current;
       if (!selected) return;
       const bytes = await upload(file, 64);
-      const updated = await invoke<OpenScore>("attach_backing", namedUpload(file.name, bytes), {
+      const updated = await invokeBinary<OpenScore>("attach_backing", namedUpload(file.name, bytes), {
         headers: { "x-score-id": selected.id, "x-score-revision": String(selected.revision) },
       });
       useSession.getState().open(updated);
@@ -183,7 +199,7 @@ export function useScoreIo({
         tonic: input.tonic ?? null,
         minor: input.minor,
       });
-      const updated = await invoke<OpenScore>("bind_deck_track", namedUpload(header, bytes));
+      const updated = await invokeBinary<OpenScore>("bind_deck_track", namedUpload(header, bytes));
       if (createNew) {
         setQuery("");
         setFavoritesOnly(false);
@@ -207,6 +223,11 @@ export function useScoreIo({
       if (!selected || (extension === "png" && !printLayout?.fitsPng) || (extension === "pdf" && !printLayout)
         || (diagramsPending && (extension === "png" || extension === "pdf"))) return;
       const title = selected.score.Title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
+      if (extension === "xianpu.zip" && isAndroidUi()) {
+        await invoke("android_share_pack", { id: selected.id, revision: selected.revision });
+        message("已打开练琴包的系统分享。");
+        return;
+      }
       const filters = {
         "xianpu.json": { name: "弦笺曲谱", extensions: ["json"] },
         "xianpu.zip": { name: "弦笺练琴包", extensions: ["zip"] },
@@ -251,7 +272,21 @@ export function useScoreIo({
     });
   }
 
+  function acceptAndroidPack(token: string, name: string) {
+    return perform(async () => {
+      const accepted = await confirm(`导入练琴包「${name}」？`, { title: "打开弦笺练琴包" });
+      const opened = await invoke<OpenScore | null>("android_import_incoming", { token, accept: accepted });
+      if (!opened) return;
+      setGuitarPro(undefined);
+      if (opened.backing && openPracticePack) openPracticePack(opened);
+      else open(opened);
+      refreshLibrary();
+      message("已导入练琴包。");
+    });
+  }
+
   return {
+    acceptAndroidPack,
     guitarPro,
     setGuitarPro,
     importScore,

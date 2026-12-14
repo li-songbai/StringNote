@@ -8,11 +8,53 @@ use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
 use tauri::{AppHandle, Emitter, State};
 
-pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>);
+pub struct BackingState(
+    Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>,
+    #[cfg(target_os = "android")] AndroidPreviewEpoch,
+    #[cfg(target_os = "android")] AndroidPreviewEpoch,
+);
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+struct AndroidPreviewEpoch(AtomicU32);
+
+#[cfg(any(target_os = "android", test))]
+impl AndroidPreviewEpoch {
+    fn current(&self) -> u32 { self.0.load(Ordering::Acquire) }
+    fn cancel(&self) { self.0.fetch_add(1, Ordering::AcqRel); }
+    fn accepts(&self, before: u32) -> bool { self.current() == before }
+}
+
+#[cfg(target_os = "android")]
+impl BackingState {
+    pub(crate) fn backing_finished(&self) -> Option<bool> {
+        self.0.lock().ok()?.playback.as_ref().map(Playback::finished)
+    }
+
+    pub(crate) fn pause_for_background(&self, app: &AppHandle, keep_backing: bool) -> Result<Option<f64>, String> {
+        self.4.cancel();
+        if !keep_backing { self.5.cancel(); }
+        let (position, status) = {
+            let mut state = self.0.lock().map_err(|error| error.to_string())?;
+            state.tab_preview = None;
+            state.metronome = None;
+            let position = state.playback.as_ref().filter(|_| !keep_backing).map(|player| {
+                player.set_paused(true);
+                player.position()
+            });
+            (position, state.metro_status())
+        };
+        *self.2.lock().map_err(|error| error.to_string())? = None;
+        let _ = app.emit("stringnote-metronome-changed", status);
+        Ok(position)
+    }
+}
 
 impl Default for BackingState {
     fn default() -> Self {
-        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())))
+        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())),
+            #[cfg(target_os = "android")] AndroidPreviewEpoch::default(),
+            #[cfg(target_os = "android")] AndroidPreviewEpoch::default())
     }
 }
 
@@ -252,7 +294,12 @@ pub struct TabPreviewRequest {
 }
 
 impl BackingState {
-    pub fn start_tab_preview(&self, request: TabPreviewRequest) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    pub(crate) fn tab_preview_epoch(&self) -> u32 { self.4.current() }
+
+    pub fn start_tab_preview(&self, request: TabPreviewRequest,
+        #[cfg(target_os = "android")] started_at: u32,
+    ) -> Result<(), String> {
         let TabPreviewRequest {
             steps,
             bpm,
@@ -276,7 +323,14 @@ impl BackingState {
             meters, guitar_gain: Arc::clone(&self.3), click_gain: Arc::new(AtomicU32::new(click_gain.to_bits())),
         }));
         let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
+        #[cfg(target_os = "android")]
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "android")]
+        if !self.4.accepts(started_at) {
+            return Err("试听已被系统中断。".into());
+        }
         let playback = Playback::start_prepared_tab(&self.1, prepared, bpm, looping, count_in, editor_loop.is_some())?;
+        #[cfg(not(target_os = "android"))]
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         playback.set_volume(if click.is_some() { 1.0 } else { guitar_gain })?;
         backing.tab_preview = Some(TabPreview { playback, timeline, follow_columns, click,
@@ -360,6 +414,7 @@ impl BackingState {
     #[cfg(target_os = "windows")]
     pub fn toggle_tray_mute(&self) -> bool { self.1.toggle_mute() }
 
+    #[cfg(target_os = "windows")]
     pub fn toggle_tray_metronome(&self) -> Result<MetronomeStatus, String> {
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         if backing.metronome.take().is_some() {
@@ -648,6 +703,8 @@ pub fn start_backing(
     sync: Option<SyncRequest>,
     paused: Option<bool>,
 ) -> Result<BackingStart, String> {
+    #[cfg(target_os = "android")]
+    let epoch = state.5.current();
     let (audio, cached) = {
         let backing = state.0.lock().map_err(|error| error.to_string())?;
         (
@@ -683,6 +740,8 @@ pub fn start_backing(
     {
         return Err("伴奏已更换。".into());
     }
+    #[cfg(target_os = "android")]
+    if !state.5.accepts(epoch) { return Err("伴奏已被系统中断，请回到弦笺后重新播放。".into()); }
     // Commit the new source while paused. Drop the old sources before unpausing it.
     backing.metronome = None;
     backing.metro_from_tray = false;
@@ -746,4 +805,22 @@ pub fn backing_position(state: State<'_, BackingState>) -> Result<BackingPositio
         position: playback.position(),
         finished: playback.finished(),
     })
+}
+
+#[cfg(test)]
+mod android_preview_tests {
+    use super::AndroidPreviewEpoch;
+
+    #[test]
+    fn interruption_discards_slow_preview_from_previous_foreground() {
+        let epoch = AndroidPreviewEpoch::default();
+        let slow_preview = epoch.current();
+        assert!(epoch.accepts(slow_preview));
+        epoch.cancel();
+        assert!(!epoch.accepts(slow_preview));
+        let next = epoch.current();
+        assert!(epoch.accepts(next));
+        epoch.cancel();
+        assert!(!epoch.accepts(next));
+    }
 }

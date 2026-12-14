@@ -69,6 +69,18 @@ fn read_route(directory: &Path) -> Result<Route, String> {
 }
 
 impl LibraryLocation {
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn start_android(directory: PathBuf) -> Result<(Library, Self), String> {
+        // Android has one app-private library and one main Activity. The desktop
+        // migration lock is not part of opening the SQLite library on Android.
+        let library = Library::open(&directory).map_err(|error| error.to_string())?;
+        Ok((library, Self {
+            default: directory.clone(), actual: directory, route: Mutex::new(Route::default()),
+            warning: None, locked_by_env: false, _instance_guard: None,
+        }))
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn start(default: PathBuf, override_directory: Option<PathBuf>) -> Result<(Library, Self), String> {
         if let Some(directory) = override_directory {
             let library = Library::open(&directory).map_err(|error| error.to_string())?;
@@ -80,7 +92,10 @@ impl LibraryLocation {
         fs::create_dir_all(&default).map_err(|error| error.to_string())?;
         let guard = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
             .open(default.join("library-location.lock")).map_err(|error| error.to_string())?;
-        guard.try_lock().map_err(|_| "已有弦笺窗口在使用此配置，请先退出再打开。")?;
+        guard.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => "已有弦笺窗口在使用此配置，请先退出再打开。".to_owned(),
+            fs::TryLockError::Error(error) => format!("无法取得曲库目录锁：{error}"),
+        })?;
         let mut route = read_route(&default)?;
         let mut warning = None;
         let mut actual = route.active.clone().unwrap_or_else(|| default.clone());
@@ -127,6 +142,7 @@ impl LibraryLocation {
 
     fn schedule(&self, parent: Option<PathBuf>, to_default: bool) -> Result<LocationInfo, String> {
         if self.locked_by_env { return Err("当前目录由隔离环境指定，不能在这里变更。".into()); }
+        if !cfg!(target_os = "windows") { return Err("此平台使用应用专用曲库目录。".into()); }
         let parent = if to_default { Some(self.default.clone()) } else { parent };
         let parent = parent.map(|path| {
             if !path.is_absolute() { return Err("请选择有效的目标目录。".to_owned()); }
@@ -209,4 +225,42 @@ pub fn library_storage_stats(
         asset_bytes,
         song_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_start_reopens_existing_library_without_touching_desktop_lock() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("stringnote-android-location-{}-{stamp}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+        let cleanup = Cleanup(directory);
+        let path = cleanup.0.as_path();
+        let mut existing = Library::open(path).unwrap();
+        existing.create_category("Android 原曲库").unwrap();
+        assert_eq!(existing.song_count().unwrap(), 0);
+        drop(existing);
+        let db_path = path.join("stringnote.db");
+        assert!(db_path.is_file());
+
+        // Treating this as a lock file would fail even on a desktop filesystem.
+        let lock_path = path.join("library-location.lock");
+        fs::create_dir(&lock_path).unwrap();
+        fs::write(lock_path.join("sentinel"), b"keep").unwrap();
+        let metadata_path = path.join("library-location.json");
+        fs::write(&metadata_path, b"not an Android configuration").unwrap();
+        let (library, location) = LibraryLocation::start_android(path.to_path_buf()).unwrap();
+
+        assert_eq!(library.song_count().unwrap(), 0);
+        assert!(library.categories().unwrap().iter().any(|label| label == "Android 原曲库"));
+        assert_eq!(location.current_path(), path);
+        assert!(location._instance_guard.is_none());
+        assert_eq!(fs::read(lock_path.join("sentinel")).unwrap(), b"keep");
+        assert_eq!(fs::read(metadata_path).unwrap(), b"not an Android configuration");
+        assert!(db_path.is_file());
+    }
 }

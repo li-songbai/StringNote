@@ -1,17 +1,19 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Archive, Copy, Download, ExternalLink, FolderOpen, Guitar, HardDrive, HardDriveDownload, History, Music2,
   Play, RefreshCw, RotateCcw, Sparkles, Trash2, Upload, Volume2, VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AboutDeveloper } from "@/components/about-developer";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
 import { guitarTones, practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
 import { checkGithubReleaseUpdate, checkNativeUpdater, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
+import { usePlatform } from "@/platform";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
 
 type SettingsSection = "audio" | "storage" | "backup" | "about";
@@ -31,6 +33,7 @@ function formatBytes(bytes: number): string {
 }
 
 export interface SettingsPanelProps {
+  inlineAndroid?: boolean;
   busy: boolean;
   current: OpenScore | null;
   libraryLocation?: LibraryLocation;
@@ -62,6 +65,7 @@ export interface SettingsPanelProps {
 }
 
 export function SettingsPanel({
+  inlineAndroid = false,
   busy,
   current,
   libraryLocation,
@@ -94,12 +98,16 @@ export function SettingsPanel({
   const [section, setSection] = useState<SettingsSection>(() =>
     jumpToUpdate ? "about" : "audio",
   );
+  const settingsId = useId();
+  const paneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (inlineAndroid && paneRef.current) paneRef.current.scrollTop = 0; }, [inlineAndroid, section]);
   const prevVolumes = useRef<Record<"audition" | "backing" | "metronome", number>>({ ...practiceVolumeDefaults });
   const auditionVolume = usePracticeVolumes((value) => value.audition);
   const backingVolume = usePracticeVolumes((value) => value.backing);
   const metronomeVolume = usePracticeVolumes((value) => value.metronome);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [appVersion, setAppVersion] = useState("0.1.0");
+  const platform = usePlatform();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<ReleaseUpdateInfo | null>(latestRelease ?? null);
   const [nativeUpdate, setNativeUpdate] = useState<NativeUpdateHandle | null>(null);
@@ -167,11 +175,11 @@ export function SettingsPanel({
   }, [installingUpdate, message, nativeUpdate]);
 
   useEffect(() => {
-    if (!jumpToUpdate) return;
+    if (!jumpToUpdate || !platform.desktopUpdates) return;
     setSection("about");
     onJumpedToUpdate?.();
     void runUpdateCheck();
-  }, [jumpToUpdate, onJumpedToUpdate, runUpdateCheck]);
+  }, [jumpToUpdate, onJumpedToUpdate, platform.desktopUpdates, runUpdateCheck]);
 
 
 
@@ -181,15 +189,16 @@ export function SettingsPanel({
     });
   }, []);
 
+  const androidShortLabels: Record<SettingsSection, string> = { audio: "声音", storage: "存储", backup: "备份", about: "关于" };
   const navItems: { id: SettingsSection; label: string; icon: typeof Volume2; badge?: string; dot?: boolean }[] = [
     { id: "audio", label: "声音与音色", icon: Volume2 },
     { id: "storage", label: "曲库与存储", icon: HardDrive },
     { id: "backup", label: "备份与迁移", icon: Archive, badge: snapshots.length ? String(snapshots.length) : undefined },
-    { id: "about", label: "关于与更新", icon: Sparkles, dot: Boolean(updateInfo?.hasUpdate) },
+    { id: "about", label: platform.desktopUpdates ? "关于与更新" : "关于", icon: Sparkles, dot: platform.desktopUpdates && Boolean(updateInfo?.hasUpdate) },
   ];
 
   return (
-    <div className="settings-shell">
+    <div className="settings-shell" data-android-settings-pane={inlineAndroid || undefined}>
       <nav className="settings-sidebar" role="tablist" aria-label="设置分区">
         {navItems.map(({ id, label, icon: Icon, badge, dot }) => (
           <button
@@ -197,11 +206,14 @@ export function SettingsPanel({
             type="button"
             role="tab"
             aria-selected={section === id}
+            aria-label={inlineAndroid ? label : undefined}
+            id={inlineAndroid ? settingsId + "-" + id : undefined}
+            aria-controls={inlineAndroid ? settingsId + "-pane" : undefined}
             className="settings-nav-item"
             onClick={() => setSection(id)}
           >
             <Icon aria-hidden="true" />
-            <span className="flex-1 truncate">{label}</span>
+            <span className="flex-1 truncate">{inlineAndroid ? androidShortLabels[id] : label}</span>
             {badge && (
               <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-muted-foreground">
                 {badge}
@@ -216,7 +228,9 @@ export function SettingsPanel({
         </div>
       </nav>
 
-      <div className="settings-pane" role="tabpanel">
+      <div className="settings-pane" role="tabpanel" ref={paneRef}
+        id={inlineAndroid ? settingsId + "-pane" : undefined}
+        aria-labelledby={inlineAndroid ? settingsId + "-" + section : undefined}>
         {section === "audio" && (
           <>
             <section className="settings-card">
@@ -241,7 +255,7 @@ export function SettingsPanel({
                   ["backing", "伴奏音频", backingVolume],
                   ["metronome", "节拍器", metronomeVolume],
                 ] as const).map(([channel, label, volume]) => (
-                  <div key={channel} className="grid grid-cols-[28px_68px_minmax(0,1fr)_44px] items-center gap-2.5 text-[13px]">
+                  <div key={channel} className="settings-volume-row grid grid-cols-[28px_68px_minmax(0,1fr)_44px] items-center gap-2.5 text-[13px]">
                     <Button type="button" size="xs" variant="ghost" className="h-7 w-7 rounded-lg p-0"
                       aria-label={volume === 0 ? `取消${label}静音` : `静音${label}`}
                       onClick={() => {
@@ -270,8 +284,8 @@ export function SettingsPanel({
 
             <section className="settings-card">
               <div>
-                <h3>播放与窗口偏好</h3>
-                <p className="mt-0.5">控制试听联动、箱体声学润色与桌面托盘行为。</p>
+                <h3>{inlineAndroid ? "播放偏好" : "播放与窗口偏好"}</h3>
+                <p className="mt-0.5">{inlineAndroid ? "设置自动跟拍和吉他音色润色。" : "控制试听联动、箱体声学润色与桌面托盘行为。"}</p>
               </div>
               <div className="divide-y divide-border/70 rounded-xl border border-border/80 bg-secondary/45 px-3.5">
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
@@ -379,7 +393,7 @@ export function SettingsPanel({
                 </Button>
               </div>
               {storageStats ? (
-                <div className="grid grid-cols-3 gap-2.5" aria-label="存储统计">
+                <div className="settings-storage-stats grid grid-cols-3 gap-2.5" aria-label="存储统计">
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Music2 className="size-3.5 text-primary" />曲库歌曲
@@ -407,7 +421,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>曲库存放位置</h3>
-                <p className="mt-0.5">更改目录后会安全复制并在下次启动时完成校验切换，不会破坏原目录数据。</p>
+                <p className="mt-0.5">{inlineAndroid ? "曲库保存在此设备的弦笺应用空间。换机或卸载前，先在「备份」里导出 ZIP。" : "更改目录后会安全复制并在下次启动时完成校验切换，不会破坏原目录数据。"}</p>
               </div>
               {libraryLocation?.nativeDirectoryControls && (
                 <div className="space-y-2.5">
@@ -475,7 +489,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>本机历史快照</h3>
-                <p className="mt-0.5">用于快速回到这台电脑之前的曲库状态（自动保留最近 5 份，不复制原音频文件）。</p>
+                <p className="mt-0.5">用于快速回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态（自动保留最近 5 份，不复制原音频文件）。</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StudioSelect label="历史快照" className="min-w-[min(100%,230px)] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}
@@ -490,7 +504,7 @@ export function SettingsPanel({
               </div>
             </section>
 
-            <section className="settings-card">
+            {platform.legacyWpf && <section className="settings-card">
               <div>
                 <h3>旧版 .NET 弦笺数据迁移</h3>
                 <p className="mt-0.5">支持一键全量迁移旧版曲库目录（含自定义目录、曲谱、自定义和弦、伴奏、真歌、练功与收集本），只读复制不改动原文件。</p>
@@ -506,7 +520,7 @@ export function SettingsPanel({
                 <Button type="button" size="sm" variant="outline" disabled={busy || !current || !!current.backing}
                   onClick={() => { if (current) importLegacyBacking(current.id); }}>只补当前曲谱伴奏…</Button>
               </div>
-            </section>
+            </section>}
           </>
         )}
 
@@ -519,20 +533,25 @@ export function SettingsPanel({
                     <Guitar className="size-6" aria-hidden="true" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base">弦笺 · StringNote</h3>
                       <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 font-mono text-xs font-semibold text-accent-foreground">
                         v{appVersion}
                       </span>
                     </div>
-                    <p className="mt-0.5">面向吉他弹唱与指弹的原生桌面制谱与练琴工作室（Rust + Tauri v2）</p>
+                    <p className="mt-0.5">吉他制谱与练琴工具</p>
                   </div>
                 </div>
-                <Button type="button" size="sm" variant="outline" disabled={checkingUpdate} onClick={() => void runUpdateCheck()}>
+                {platform.desktopUpdates && <Button type="button" size="sm" variant="outline" disabled={checkingUpdate} onClick={() => void runUpdateCheck()}>
                   <Sparkles className="size-3.5 text-primary" />
                   {checkingUpdate ? "正在检查…" : "检查新版本"}
-                </Button>
+                </Button>}
               </div>
+            </section>
+
+            <section className="settings-card">
+              <h3>关于弦笺</h3>
+              <p>弦笺是一款给吉他手用的写谱和练琴工具。你可以记下和弦与六线谱，跟着伴奏练歌，也可以把卡住的几小节圈起来反复练。平时想练指板、音阶或把位，也能直接在这里开始。</p>
             </section>
 
             {updateError && (
@@ -594,6 +613,7 @@ export function SettingsPanel({
                 )}
               </section>
             )}
+            <AboutDeveloper />
           </>
         )}
       </div>

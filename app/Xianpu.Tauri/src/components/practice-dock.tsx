@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Suspense, lazy, useRef, useState } from "react";
-import type { ChangeEvent, Dispatch, SetStateAction } from "react";
-import { ArrowDownToLine, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import type { ChangeEvent, Dispatch, ReactNode, SetStateAction } from "react";
+import { ArrowDownToLine, Ellipsis, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { StudioSelect } from "@/components/studio-select";
@@ -22,6 +22,8 @@ import type { DesktopTrayState, LibrarySummary } from "@/api/studio-types";
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
 export interface PracticeDockProps {
+  compactAndroid?: boolean;
+  extraControls?: ReactNode;
   tabSection: number;
   selectSection: (index: number) => void;
   previewing: boolean;
@@ -50,6 +52,7 @@ export interface PracticeDockProps {
 }
 
 export function PracticeDock({
+  compactAndroid = false, extraControls,
   tabSection, selectSection, previewing, toggleTab,
   current,
   rows,
@@ -73,6 +76,21 @@ export function PracticeDock({
   perform,
   message,
 }: PracticeDockProps) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [backingOptions, setBackingOptions] = useState(false);
+  const dockRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!compactAndroid || (!moreOpen && !backingOptions)) return;
+    function close() { setMoreOpen(false); setBackingOptions(false); setPracticeMixerOpen(false); }
+    function pointer(event: PointerEvent) {
+      if (event.target instanceof Element && !dockRef.current?.contains(event.target)
+        && !event.target.closest("[data-radix-popper-content-wrapper], [role=listbox]")) close();
+    }
+    function key(event: KeyboardEvent) { if (event.key === "Escape" && !event.defaultPrevented) close(); }
+    document.addEventListener("pointerdown", pointer);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", pointer); document.removeEventListener("keydown", key); };
+  }, [compactAndroid, moreOpen, backingOptions, setPracticeMixerOpen]);
   const [practiceVolumePortal, setPracticeVolumePortal] = useState<HTMLDivElement | null>(null);
   const [practiceMeterButtonPortal, setPracticeMeterButtonPortal] = useState<HTMLDivElement | null>(null);
   const auditionVolume = usePracticeVolumes((value) => value.audition);
@@ -82,7 +100,7 @@ export function PracticeDock({
     ? score.TabSections[tabSection] : undefined;
 
   return (
-    <section className="practice-dock" aria-label="练琴专注模式">
+    <section ref={dockRef} className="practice-dock" data-android-dock={compactAndroid || undefined} aria-label="练琴专注模式">
       <div className="practice-dock-primary">
         {practiceTab && score ? <>
           {score.TabSections.length > 1 && <StudioSelect label="练琴谱段" className="tab-section-select"
@@ -107,6 +125,13 @@ export function PracticeDock({
           <Metronome key={openedVersion} scoreBpm={score?.Bpm} message={message}
             meterPortal={practiceMeterPortal} volumePortal={practiceVolumePortal} />
         )}
+        {compactAndroid && <Button type="button" className="practice-dock-button android-practice-more" variant="outline"
+          aria-expanded={moreOpen} aria-label="练琴更多操作" onClick={() => {
+            if (moreOpen) setPracticeMixerOpen(false);
+            setBackingOptions(false);
+            setMoreOpen(!moreOpen);
+          }}><Ellipsis aria-hidden="true" />更多</Button>}
+        <div className="practice-dock-secondary" hidden={compactAndroid && !moreOpen}>
         <div className="practice-volume-slot">
           <Button type="button" className="practice-dock-button" variant="outline"
             aria-expanded={practiceMixerOpen} onClick={() => setPracticeMixerOpen((open) => !open)}><Volume2 />音量</Button>
@@ -167,11 +192,15 @@ export function PracticeDock({
         )}
         <Button type="button" className="practice-dock-button" variant="outline" title="回到写谱编曲（F5）"
           onClick={onExitPractice}><LogOut />退出练琴</Button>
+          {extraControls}
+        </div>
       </div>
 
       {current?.backing && (
         <Suspense fallback={null}>
-          <Backing key={openedVersion} info={current.backing} message={message}
+          <Backing key={openedVersion} compactAndroid={compactAndroid} compactOptionsOpen={backingOptions} onCompactOptionsChange={(open) => {
+            setBackingOptions(open); setMoreOpen(false); setPracticeMixerOpen(false);
+          }} info={current.backing} message={message}
             scoreId={current.id} revision={current.revision}
             sections={current.score.ShowTabSections === false ? [] : current.score.TabSections}
             songTitle={current.score.Title.trim() || rows.find((row) => row.id === current.id)?.title}

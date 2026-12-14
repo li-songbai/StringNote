@@ -1,6 +1,120 @@
 pub(crate) mod tray;
 pub(crate) mod file_open;
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::plugins as android_plugins;
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct AndroidIncoming {
+    pub token: Option<String>,
+    pub name: Option<String>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_attach_bridge(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android::attach_bridge(&app) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(()) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_incoming(app: tauri::AppHandle) -> Result<AndroidIncoming, String> {
+    #[cfg(target_os = "android")]
+    { android::peek(&app) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(AndroidIncoming::default()) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_import_incoming(app: tauri::AppHandle, token: String, accept: bool,
+    backing: tauri::State<'_, crate::BackingState>, library: tauri::State<'_, crate::Mutex<crate::Library>>,
+) -> Result<Option<crate::ImportedScore>, String> {
+    #[cfg(target_os = "android")]
+    { android::consume(&app, &token, accept, &backing, &library) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, token, accept, backing, library); Err("此功能仅适用于 Android。".into()) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_share_pack(app: tauri::AppHandle, id: String, revision: i64,
+    library: tauri::State<'_, crate::Mutex<crate::Library>>,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android::share(&app, &library, &id, revision) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, id, revision, library); Err("此功能仅适用于 Android。".into()) }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AndroidClipboard {
+    focused: bool,
+    text: Option<String>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_read_clipboard(app: tauri::AppHandle) -> Result<AndroidClipboard, String> {
+    #[cfg(target_os = "android")]
+    { android::clipboard(&app) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(AndroidClipboard::default()) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_microphone(app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android::granted(&app, "microphone") }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(true) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_audio_focus(app: tauri::AppHandle, acquire: bool, background_title: Option<String>, background_only: Option<bool>) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { if acquire { android::acquire_audio(&app, background_title) } else { android::release_audio(&app, background_only.unwrap_or(false)).map(|_| true) } }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, acquire, background_title, background_only); Ok(true) }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) use windows::desktop_plugins;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlatformCapabilities {
+    windows_shell: bool,
+    desktop_updates: bool,
+    legacy_wpf: bool,
+    android_practice: bool,
+}
+
+#[tauri::command]
+pub(crate) fn platform_capabilities() -> PlatformCapabilities {
+    PlatformCapabilities {
+        windows_shell: cfg!(target_os = "windows"),
+        desktop_updates: cfg!(target_os = "windows"),
+        legacy_wpf: cfg!(target_os = "windows"),
+        android_practice: cfg!(target_os = "android"),
+    }
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AndroidAudioPause {
+    position: Option<f64>,
+    keep_backing: bool,
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_pause_for_background(app: tauri::AppHandle) -> Result<AndroidAudioPause, String> {
+    #[cfg(target_os = "android")]
+    { android::visibility_pause(&app) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(AndroidAudioPause::default()) }
+}
+
 pub(crate) fn configure_file_open(app: &tauri::AppHandle, directory: &std::path::Path) -> Result<bool, String> {
     #[cfg(target_os = "windows")]
     { windows::file_open::configure(app, &directory.join("windows-open")) }

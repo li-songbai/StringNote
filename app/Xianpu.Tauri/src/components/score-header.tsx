@@ -1,3 +1,4 @@
+import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -71,10 +72,11 @@ function HeaderText({ label, value, busy, required, save }: {
     }} />;
 }
 
-export function ScoreHeader({ score, busy, paged, save, saveText, openHarmony, openTranspose, transposeSemitone }: {
+export function ScoreHeader({ score, busy, paged, compactAndroid = false, save, saveText, openHarmony, openTranspose, transposeSemitone }: {
   score: Score;
   busy: boolean;
   paged: boolean;
+  compactAndroid?: boolean;
   save: (edit: ScoreHeaderEdit) => Promise<Score | undefined>;
   saveText: (field: "title" | "artist", value: string) => Promise<Score | undefined>;
   openHarmony: () => void;
@@ -98,8 +100,10 @@ export function ScoreHeader({ score, busy, paged, save, saveText, openHarmony, o
     if (normalized !== storedBpm && !await save({ kind: "bpm", value })) setBpm(storedBpm);
   }
 
-  return <header className={`score-header ${paged ? "score-header-paged" : ""}`} aria-label="曲谱页头">
+  return <header className={`score-header ${paged ? "score-header-paged" : ""}`} aria-label="曲谱页头" data-android-summary={compactAndroid || undefined}>
     {!paged && <h1><HeaderText label="曲名" value={score.Title} busy={busy} required save={(value) => saveText("title", value)} /></h1>}
+    <AndroidDisclosure compact={compactAndroid} label="曲谱信息"
+      hint={[score.SelectedKey || score.OriginalKey ? (score.SelectedKey || score.OriginalKey) + " 调" : "", storedBpm && storedBpm + " BPM", capo > 0 && "夹 " + capo + " 品"].filter(Boolean).join(" · ")}>
     <div className="score-header-fields">
       <div className="score-header-field score-header-artist">
         <span>原唱</span><HeaderText label="原唱" value={score.Artist ?? ""} busy={busy} save={(value) => saveText("artist", value)} />
@@ -143,5 +147,6 @@ export function ScoreHeader({ score, busy, paged, save, saveText, openHarmony, o
           }} />
       </label>
     </div>
+    </AndroidDisclosure>
   </header>;
 }

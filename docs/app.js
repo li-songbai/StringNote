@@ -908,6 +908,7 @@
     const setupLink = document.getElementById('download-setup-btn');
     const legacySetupLink = document.getElementById('download-legacy-setup-btn');
     const portableLink = document.getElementById('download-portable-btn');
+    const androidLink = document.getElementById('download-android-btn');
     const heroDownloadBtn = document.getElementById('hero-download-btn');
     const releaseMeta = document.getElementById('release-meta-text');
 
@@ -940,6 +941,11 @@
       }
       if (setupAsset && heroDownloadBtn) heroDownloadBtn.href = setupAsset.browser_download_url;
       if (portableAsset && portableLink) portableLink.href = portableAsset.browser_download_url;
+      const androidAsset = assets.find((a) => /^StringNote-Android-.*-arm64\.apk$/i.test(a.name));
+      if (androidAsset && androidLink) {
+        androidLink.href = androidAsset.browser_download_url;
+        androidLink.textContent = '下载 Android APK';
+      }
       if (releaseMeta) {
         const datePart = published ? ` · 发布于 ${published}` : '';
         releaseMeta.textContent = `当前正式版本：${tag}${datePart}（支持应用内一键检查更新）`;

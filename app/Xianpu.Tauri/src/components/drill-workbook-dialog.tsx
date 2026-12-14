@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { BookOpenCheck, FileDown, ImageDown, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";

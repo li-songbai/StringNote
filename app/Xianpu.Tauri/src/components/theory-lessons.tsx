@@ -1,3 +1,5 @@
+import { AndroidDisclosure } from "@/platform/android-disclosure";
+import { useAndroidLayout } from "@/platform/android-layout";
 import { useEffect, useState } from "react";
 import { AudioLines, ArrowRight, Play } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -95,12 +97,15 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
   const done = completed.includes(lesson.id);
   const currentLessonIdx = visible.findIndex((item) => item.id === lesson.id);
   const nextLesson = currentLessonIdx >= 0 ? visible[currentLessonIdx + 1] : undefined;
+  const sizeClass = useAndroidLayout();
+  const compactAndroid = sizeClass === "phone" || sizeClass === "short";
   const masteryPct = Math.round((completed.length / Math.max(1, theoryLessons.length)) * 100);
 
   return (
     <div className="theory-lesson-layout min-h-0 flex-1" aria-label="四阶 28 节乐理课">
       {/* Left Column: Tier Filter + 28 Lessons List */}
-      <Card className="flex min-h-0 flex-col gap-0 overflow-hidden p-0">
+      <Card className="theory-lesson-index flex min-h-0 flex-col gap-0 overflow-hidden p-0">
+        <AndroidDisclosure compact={compactAndroid} label="课程目录" hint={"第 " + lesson.code + " 课"}>
         <div className="border-b border-border p-3">
           <ToggleGroup type="single" size="sm" className="studio-segmented theory-lesson-tiers w-full justify-between" aria-label="课程难度" value={tier}
             onValueChange={(id) => {
@@ -134,6 +139,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             );
           })}
         </div>
+        </AndroidDisclosure>
       </Card>
 
       {/* Center Column: Lesson Content, Step Tabs, Formula Box, Interactive Compare, Quiz */}
@@ -252,6 +258,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
 
       {/* Right Column: Glossary + Study Progress & Step Roadmap */}
       <Card className="flex min-h-0 flex-col gap-0 overflow-hidden p-0">
+        <AndroidDisclosure compact={compactAndroid} label="术语和学习进度">
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
           <div className="text-[11.5px] font-semibold tracking-wider text-muted-foreground">本课必知专业术语 · GLOSSARY</div>
           {lesson.glossary.length > 0 ? lesson.glossary.map((term) => (
@@ -304,6 +311,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             </Button>
           )}
         </div>
+        </AndroidDisclosure>
       </Card>
     </div>
   );

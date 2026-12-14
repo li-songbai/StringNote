@@ -1,0 +1,304 @@
+/* Android window classes change chrome, not the mounted score or transport. */
+[data-android-layout] > .studio-header[data-android-compact] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  min-height: 54px;
+  padding: 5px 8px;
+}
+.studio-header[data-android-compact] .studio-context { display: none; }
+.studio-header[data-android-compact] .studio-header-start,
+.studio-header[data-android-compact] .studio-header-actions { flex-wrap: nowrap; gap: 4px; }
+.studio-header[data-android-compact] .studio-header-actions { justify-self: end; }
+.studio-header[data-android-compact] button[data-slot="button"] {
+  min-height: 44px;
+  padding-inline: 8px;
+}
+.studio-header[data-android-compact] .studio-song-switcher { min-width: 0; }
+.studio-header[data-android-compact] .studio-song-switcher button[data-slot="button"] {
+  min-height: 44px;
+  min-width: 40px;
+  padding: 0;
+}
+.studio-header[data-android-compact] .studio-header-song { max-width: none; }
+:is([data-android-layout="phone"], [data-android-layout="short"], [data-android-layout="medium"]) > .studio-workspace-shell:has(> .studio-library) { display: flex; }
+:is([data-android-layout="phone"], [data-android-layout="short"], [data-android-layout="medium"]) > .studio-workspace-shell > .studio-library {
+  flex: 1 1 0;
+  width: 100% !important;
+  max-width: none !important;
+  min-width: 0;
+  border: none;
+}
+:is([data-android-layout="phone"], [data-android-layout="short"], [data-android-layout="medium"]) > .studio-workspace-shell:has(> .studio-library) > .studio-workspace-content,
+:is([data-android-layout="phone"], [data-android-layout="short"], [data-android-layout="medium"]) > .studio-workspace-shell > .studio-resizer { display: none; }
+[data-android-layout] > .studio-status { padding-inline: 8px; gap: 6px; }
+[data-android-layout] > .studio-status > div { flex-shrink: 0; }
+[data-android-layout] > .studio-status:has(.practice-footer-controls) { height: auto; min-height: 32px; flex-wrap: wrap; }
+[data-android-layout] > .studio-status:has(.practice-footer-controls) > div { flex-wrap: wrap; }
+
+.android-action-menu .studio-file-menu-item { min-height: 44px; }
+
+.android-bottom-nav {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px 8px 4px;
+  border-top: 1px solid var(--border);
+  background: var(--paper);
+  color: var(--muted);
+}
+.android-bottom-nav button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.android-bottom-nav button[aria-pressed="true"] { background: var(--tint); color: var(--tint-ink); }
+.android-bottom-nav button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+ 
+/* The shell sits inside the edge-to-edge root's safe-area padding. */
+#root > [data-android-layout] {
+  height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+[data-android-layout="short"] .studio-modes[data-compact] {
+  width: 54px;
+  gap: 1px;
+  padding-block: 4px;
+}
+[data-android-layout="short"] .studio-modes[data-compact] button { width: 44px; height: 44px; }
+[data-android-layout="short"] .practice-dock {
+  width: calc(100% - 12px);
+  margin: 0 6px 3px;
+  padding: 3px 6px;
+  bottom: auto;
+}
+[data-android-layout="short"] .practice-dock-primary { gap: 3px; }
+[data-android-layout="short"] .practice-dock-caption { display: none; }
+[data-android-layout="short"] .practice-dock .practice-dock-button { min-height: 36px; }
+[data-android-layout="short"] .practice-dock #backing { margin-top: 3px; }
+[data-android-layout="short"] .practice-backing-name { max-width: 7rem; }
+@container practice-dock (min-width: 690px) {
+  [data-android-layout="short"] .practice-dock #backing {
+    grid-template-columns: minmax(190px, 1fr) minmax(0, auto);
+  }
+}
+[data-android-layout="short"] > .studio-status { min-height: 28px; height: auto; }
+[data-android-layout="short"] > .studio-status [role="status"]:not([data-error="true"]) { min-width: 0; }
+
+@media (max-height: 479.98px), (max-width: 599.98px) {
+  html[data-platform="android"] :is(.studio-dialog, .tab-workbench) {
+    max-width: min(100% - 16px, 100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
+    overscroll-behavior: contain;
+  }
+}
+
+/* Opt in per practice session rather than starting media services automatically. */
+.practice-backing .practice-background-toggle { justify-self: start; }
+.practice-backing .practice-background-toggle[aria-pressed="true"] {
+  background: var(--tint); color: var(--tint-ink);
+}
+
+/* The mobile grid and SVG overlays share the same real fret range. */
+.fretboard-scroll[data-android-fit] { overflow: clip; width: 100%; container-type: inline-size; }
+.theory-studio [data-android-fit] .theory-fretboard { min-width: 0; width: 100%; }
+.theory-studio [data-android-fit] .fretboard-string-badge { min-width: 25px; padding-inline: 3px; gap: 2px; }
+.theory-studio [data-android-fit="all"] .theory-cell span {
+  width: min(100%, clamp(9px, 3.4cqi, 24px));
+  height: auto; aspect-ratio: 1; font-size: clamp(7px, 2.55cqi, 11px);
+  border-width: 1px;
+}
+.theory-studio [data-android-fit="all"] .theory-fret-number { min-width: 0; font-size: clamp(8px, 2.5cqi, 11px); }
+.theory-studio [data-android-fit="all"] .theory-fret-number[data-fret-marker] > span { min-width: 0; width: min(100%, 22px); }
+@container (max-width: 449px) {
+  .theory-studio [data-android-fit="all"] .fretboard-caged-mark { display: none; }
+  .theory-studio [data-android-fit="all"] .theory-fretboard[data-caged] { padding-top: 0; }
+}
+
+/* Compact Android workspaces: reserve screen height for the task, not the controls. */
+.android-disclosure:not([data-compact]), .android-disclosure:not([data-compact]) > .android-disclosure-body,
+.practice-dock:not([data-android-dock]) .practice-dock-secondary { display: contents; }
+.android-disclosure[data-compact] { min-width: 0; }
+.android-disclosure-trigger {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px;
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 9px;
+  color: var(--ink); background: var(--paper); text-align: start; font-size: 12px; font-weight: 650;
+}
+.android-disclosure-trigger small {
+  flex: 1; min-width: 0; text-align: end; color: var(--muted); font-size: 11px; font-weight: 500;
+}
+.android-disclosure-trigger svg { flex: none; margin-inline-start: auto; }
+.android-disclosure-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.android-disclosure-trigger:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.android-disclosure[data-compact] > .android-disclosure-body:not([hidden]) { margin-top: 6px; }
+[data-mobile-task] [hidden] :focus-visible { outline: none; }
+[data-mobile-task] .studio-workspace-content > main:not(:has(.theory-studio)) { padding: 8px; }
+[data-mobile-task] > .studio-status[data-mobile-quiet] {
+  position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%);
+}
+[data-mobile-task] > .studio-status:not([data-mobile-quiet]) { justify-content: end; }
+.score-header[data-android-summary] { padding: 8px 10px; }
+.score-header[data-android-summary] h1 { width: 100%; margin: 0 0 4px; }
+.score-header[data-android-summary] h1 input { width: 100%; min-height: 36px; font-size: 20px; }
+.score-header[data-android-summary] .android-disclosure-trigger { background: var(--subtle); min-height: 38px; }
+
+.practice-dock[data-android-dock] {
+  width: calc(100% - 12px); margin: 0 6px 4px; padding: 3px 5px;
+  border-radius: 12px; bottom: auto;
+}
+.practice-dock[data-android-dock] .practice-dock-caption { display: none; }
+.practice-dock[data-android-dock] .practice-dock-primary { gap: 2px; justify-content: center; }
+.practice-dock[data-android-dock] .practice-dock-button:not(.practice-dock-secondary *) {
+  min-height: 38px; padding-inline: 6px; font-size: 12px;
+}
+.practice-dock[data-android-dock] .tab-section-select { max-width: 118px; }
+.practice-dock[data-android-dock] .practice-dock-secondary:not([hidden]),
+.practice-dock[data-android-dock] .practice-backing-actions:not([hidden]) {
+  position: absolute; z-index: 10; inset-inline: 0; bottom: calc(100% + 5px);
+  align-items: center; display: flex; flex-wrap: wrap; justify-content: start; gap: 5px;
+  padding: 8px; max-height: min(55dvh, 360px); overflow: auto; overscroll-behavior: contain;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+.practice-dock[data-android-dock] .practice-dock-secondary[hidden],
+.practice-dock[data-android-dock] .practice-backing-actions[hidden] { display: none; }
+.practice-dock[data-android-dock] .practice-dock-secondary .practice-dock-button,
+.practice-dock[data-android-dock] .practice-backing-actions button[data-variant="outline"] {
+  min-height: 38px; color: var(--ink); background: var(--subtle); border-color: var(--border);
+}
+.practice-dock[data-android-dock] .practice-backing-actions button[aria-pressed="true"] {
+  background: var(--tint); color: var(--tint-ink);
+}
+.practice-dock[data-android-dock] .practice-volume-slot:has(.practice-volume-panel) { flex-basis: 100%; }
+.practice-dock[data-android-dock] .practice-volume-panel {
+  position: static; margin: 4px 0 0; width: 100%; max-width: none; box-shadow: none;
+}
+.practice-dock[data-android-dock] .practice-footer-controls { flex: 1 1 100%; flex-wrap: wrap; }
+.practice-dock[data-android-dock] .practice-meter-controls { flex-wrap: wrap; }
+.android-practice-zoom { display: flex; flex-wrap: wrap; gap: 4px; }
+.practice-dock #backing[data-android-backing] { position: static; grid-template-columns: minmax(0, 1fr) auto; margin-top: 2px; padding: 3px; gap: 3px; }
+.practice-dock [data-android-backing] .practice-backing-main { min-width: 0; flex-wrap: nowrap; gap: 4px; }
+.practice-dock [data-android-backing] .practice-backing-name { display: none; }
+.practice-dock [data-android-backing] .practice-backing-progress { flex: 1 1 auto; }
+.practice-dock [data-android-backing] .practice-backing-progress output { font-size: 10px; }
+.practice-dock [data-android-backing] #backing-play { min-width: 50px; min-height: 36px; }
+.practice-dock [data-android-backing] #backing-restart, .practice-dock [data-android-backing] #backing-stop { display: none; }
+.practice-dock [data-android-backing] .android-backing-more { min-height: 36px; padding-inline: 5px; color: var(--ink); }
+.practice-dock [data-android-backing] .practice-backing-actions :is(.bottom-full, .practice-segment-panel) {
+  position: static; margin: 0; max-width: 100%; box-shadow: none;
+}
+.practice-dock [data-android-backing] .practice-backing-loop:has(.practice-segment-panel),
+.practice-dock [data-android-backing] .practice-backing-pair:has(.bottom-full) { display: flex; flex-wrap: wrap; flex-basis: 100%; }
+
+[data-mobile-task] .theory-studio { height: auto; min-height: 100%; }
+[data-mobile-task] .theory-board-card { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; gap: 5px; }
+[data-mobile-task] .theory-board-card :is(.fretboard-commands, .fretboard-legend, .fretboard-audition)[hidden] { display: none; }
+[data-mobile-task] .theory-board-card h2 { font-size: 15px; }
+.android-board-quick { display: flex; flex-wrap: wrap; gap: 3px; }
+.android-board-quick button { min-height: 36px; }
+[data-mobile-task] .theory-workbench-nav { position: static; display: block; padding-inline: 8px; }
+[data-mobile-task] .theory-workbench-tabs { gap: 1px; }
+[data-mobile-task] .theory-workbench-tabs button { padding: 7px 6px; min-height: 38px; font-size: 12px; }
+[data-mobile-task] .theory-workbench-actions { padding-block: 0; }
+[data-mobile-task] .theory-workbench-stage { flex: 0 0 auto; min-height: auto; overflow: visible; padding: 8px; }
+[data-mobile-task] .theory-workbench-stage .theory-lesson-layout { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); }
+[data-mobile-task] .theory-workbench-stage .theory-lesson-body { overflow: visible; flex: 0 0 auto; padding: 10px 12px; }
+[data-mobile-task] .theory-workbench-stage .theory-lesson-header { padding: 10px 12px; }
+[data-mobile-task] .theory-lesson-layout > .theory-lesson-index { max-height: none; overflow: visible; }
+[data-mobile-task] .theory-lesson-index .android-disclosure-body:not([hidden]) > :last-child { max-height: 36dvh; overflow: auto; }
+[data-mobile-task] .theory-lesson-footer { padding: 8px 10px; }
+
+[data-mobile-task] .theory-studio [data-android-fit="all"] .theory-cell {
+  min-height: clamp(13px, 5.2cqi, 24px); height: clamp(13px, 5.2cqi, 24px); overflow: clip;
+}
+[data-mobile-task] .theory-studio [data-android-fit="all"] .theory-cell span {
+  --android-note-size: clamp(8px, 2.9cqi, 21px);
+  width: var(--android-note-size); height: var(--android-note-size); min-width: 0;
+  max-width: none; line-height: 1; padding: 0; font-size: clamp(7px, 2.25cqi, 10px);
+}
+[data-mobile-task] .theory-studio [data-android-fit="position"] .theory-cell { min-height: clamp(22px, 7cqi, 34px); }
+[data-mobile-task] .theory-studio .fretboard-string-badge { min-height: 0; line-height: 1; font-size: 10px; }
+[data-mobile-task] .theory-studio .theory-fret-number { min-height: 16px; }
+[data-mobile-task] .theory-studio .theory-fret-number[data-fret-marker] > span { height: 15px; }
+
+html[data-platform="android"] .studio-dialog.android-tuner-dialog {
+  width: min(560px, calc(100vw - 16px)); overflow: hidden;
+}
+[data-android-compact-tuner] {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 18px);
+}
+[data-android-compact-tuner] .tool-dialog-head { flex: none; padding: 7px 10px; }
+[data-android-compact-tuner] .tuner-body { min-height: 0; padding: 8px 10px; }
+[data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 8px; }
+[data-android-compact-tuner] .tuner-gauge { padding: 6px 10px 8px; }
+[data-android-compact-tuner] .tuner-arc { max-width: min(270px, 53dvh); }
+[data-android-compact-tuner] .tuner-strings { gap: 5px; }
+[data-android-compact-tuner] .tuner-strings > button { min-height: 46px; padding-block: 4px; }
+[data-android-compact-tuner] .tuner-actions { flex: none; padding: 6px 10px; }
+[data-android-compact-tuner] .tuner-actions button { min-height: 40px; }
+@media (max-height: 479.98px) and (min-width: 560px) {
+  [data-android-compact-tuner] .tuner-strings { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  [data-android-compact-tuner] .tuner-arc { max-width: 155px; }
+}
+
+/* Use the same app chrome on Android Settings. No overlay, lateral drawer, or backdrop. */
+[data-android-settings] > .studio-status { display: none; }
+.studio-workspace-shell[data-settings-page] { display: flex; background: var(--canvas); }
+.studio-workspace-shell[data-settings-page] > :is(.studio-workspace-content, .studio-library, .studio-resizer) { display: none; }
+.android-settings-page {
+  flex: 1 1 0; min-height: 0; min-width: 0;
+  display: flex; flex-direction: column; overflow: hidden; background: var(--canvas);
+  container: android-settings / inline-size;
+}
+.android-settings-bar {
+  display: flex; align-items: center; flex: none; gap: 4px;
+  padding: 4px 9px; min-height: 52px; background: var(--paper); border-bottom: 1px solid var(--border);
+}
+.android-settings-bar button { min-width: 44px; min-height: 44px; }
+.android-settings-bar h1 { margin: 0; font-size: 17px; font-weight: 700; }
+.android-settings-bar h1:focus { outline: none; }
+.settings-shell[data-android-settings-pane] {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0; width: 100%; background: var(--canvas);
+}
+[data-android-settings-pane] .settings-sidebar {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch;
+  max-width: 760px; width: 100%; justify-self: center;
+  gap: 4px; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--border);
+  background: var(--paper); overflow: visible;
+}
+[data-android-settings-pane] .settings-sidebar > div { display: none; }
+[data-android-settings-pane] .settings-nav-item {
+  justify-content: center; gap: 5px; width: 100%; min-width: 0; min-height: 44px;
+  padding: 4px; font-size: 12px; text-align: center;
+}
+[data-android-settings-pane] .settings-nav-item > span:first-of-type { flex: initial; min-width: 0; }
+[data-android-settings-pane] .settings-pane {
+  width: 100%; max-width: 760px; justify-self: center;
+  padding: 9px 10px 14px; gap: 10px; overscroll-behavior: contain;
+}
+[data-android-settings-pane] .settings-card {
+  min-width: 0; overflow-wrap: anywhere; padding: 12px;
+  border-radius: 11px; box-shadow: none; gap: 8px;
+}
+[data-android-settings-pane] .settings-card h3 { font-size: 14px; }
+[data-android-settings-pane] .settings-card p { line-height: 1.45; }
+[data-android-settings-pane] .settings-card :is(button, [role="switch"]) { flex-shrink: 0; }
+[data-android-settings-pane] .settings-volume-row { min-height: 40px; }
+@container android-settings (max-width: 399px) {
+  [data-android-settings-pane] .settings-nav-item svg { width: 13px; height: 13px; }
+  [data-android-settings-pane] .settings-volume-row {
+    grid-template-columns: 25px minmax(60px, auto) minmax(0, 1fr) 33px; gap: 6px;
+  }
+  [data-android-settings-pane] .settings-storage-stats { gap: 4px; }
+  [data-android-settings-pane] .settings-storage-stats > div { min-width: 0; padding: 7px 5px; }
+  [data-android-settings-pane] .settings-storage-stats > div > div:first-child { flex-wrap: wrap; gap: 2px; }
+  [data-android-settings-pane] .settings-storage-stats > div > div:last-child { font-size: 13px; line-height: 1.3; }
+}

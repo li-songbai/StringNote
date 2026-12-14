@@ -1,3 +1,8 @@
+import { AndroidDisclosure } from "@/platform/android-disclosure";
+import { useAndroidLayout } from "@/platform/android-layout";
+import { usePlatform } from "@/platform";
+import { androidFretWindow } from "@/platform/android-fretboard";
+import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -186,6 +191,11 @@ export function TheoryStudio({
   const [grooveShape, setGrooveShape] = useState<Shape | null>(null);
   const audio = useRef<AudioContext | null>(null);
   const tuning = useMemo(() => guitarTunings[tuningId].midi.map((open) => open + capo), [tuningId, capo]);
+  const { androidPractice } = usePlatform();
+  const sizeClass = useAndroidLayout();
+  const compactAndroid = sizeClass === "phone" || sizeClass === "short";
+  const [boardToolsOpen, setBoardToolsOpen] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
   const boardKey = panel === "deck" ? deckKey : undefined;
   const boardRoot = boardKey?.root ?? root;
   const boardScale = boardKey ? (boardKey.minor ? "natural_minor" : "major") : scale;
@@ -196,10 +206,23 @@ export function TheoryStudio({
   const cagedFocus = boardLayer === "caged" ? cagedLetter(positionId) : undefined;
   const cagedControl = boardLayer === "caged" ? cagedFocus ?? "all" : "off";
   const focusedCoordinate = boardLayer === "caged" ? !!cagedFocus : boardLayer === "3nps" && !!active;
+  const focusFrets = focusedCoordinate && active
+    ? (boardLayer === "caged" ? cagedPositionBands(active.id)?.flat() ?? active.frets.flat() : active.frets.flat())
+    : undefined;
+  const [firstFret, lastFret] = androidFretWindow(androidPractice ? focusFrets : undefined, MAX_FRET);
+  const fittedFrets = androidPractice ? fretNumbers.slice(firstFret, lastFret + 1) : fretNumbers;
+  const fittedFocus = androidPractice && (firstFret > 0 || lastFret < MAX_FRET);
+  const xStart = androidPractice ? fretLeft(firstFret) : 0;
+  const xWidth = androidPractice ? fretRight(lastFret) - xStart : totalFretWeight;
+  const boardViewBox = [xStart, 0, xWidth, 60].join(" ");
+  const fittedGrid = androidPractice
+    ? "32px " + fittedFrets.map(fret => "minmax(0, " + fretWeights[fret] + "fr)").join(" ")
+    : fretGridTemplate;
   const coordinateOutlines = ["caged", "3nps"].includes(boardLayer) ? positions.flatMap((position) => {
     const letter = cagedLetter(position.id);
     const isNps = boardLayer === "3nps";
     if (isNps ? (active && position.id !== active.id) : (!letter || (cagedFocus && letter !== cagedFocus))) return [];
+    if (fittedFocus && active?.id !== position.id) return [];
     const bands = isNps ? position.frets.map((frets) => [frets[0], frets[frets.length - 1]] as const) : cagedPositionBands(position.id);
     if (!bands) return [];
     const topDown = [...bands].reverse();
@@ -210,7 +233,7 @@ export function TheoryStudio({
     const color = isNps ? npsColors[Number(position.id)] : cagedColors[letter!];
     const label = isNps ? `第 ${Number(position.id) + 1} 把 · ${position.label}` : position.label;
     return [{ position, marker, label, color, path: [...rightEdge, ...leftEdge].map((pair) => pair.join(",")).join(" "),
-      center: ((fretLeft(low) + fretRight(high)) / 2 / totalFretWeight) * 100 }];
+      center: (((fretLeft(low) + fretRight(high)) / 2 - xStart) / xWidth) * 100 }];
   }) : [];
   const practiceFrets = panel === "drill" ? active?.frets.flat() : undefined;
   const practiceLow = practiceFrets?.length ? Math.min(...practiceFrets) : undefined;
@@ -294,7 +317,7 @@ export function TheoryStudio({
     notesImport.current = true;
     setImportingNotes(true);
     try {
-      const raw = await invoke<unknown[]>("read_legacy_theory_notes", new Uint8Array(await file.arrayBuffer()));
+      const raw = await invokeBinary<unknown[]>("read_legacy_theory_notes", new Uint8Array(await file.arrayBuffer()));
       const incoming = await legacyNotebookCards(raw);
       const { added, merged, skipped } = mergeNotebookCards(useNotebook.getState().cards, incoming);
       if (!incoming.length) { message("这份备份里没有收集本卡片。"); return; }
@@ -546,7 +569,7 @@ export function TheoryStudio({
 
   return (
     <section className="theory-studio" aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
-      <div className="theory-board-card">
+      <div className="theory-board-card" data-android-board={compactAndroid || undefined}>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
@@ -558,7 +581,7 @@ export function TheoryStudio({
             {boardLayer === "3nps" && <span className="fretboard-caged-focus" style={{ color: active ? npsColors[Number(active.id)] : undefined }}>
               {active ? `3NPS · 第 ${Number(active.id) + 1} 把 · ${active.label}` : `3NPS · 每弦三音 · 全 ${positions.length} 把`}
             </span>}
-            <div className="relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <div className="fretboard-legend relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground" hidden={compactAndroid && !boardToolsOpen}>
               {activeJam ? (
                 <>
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-orange-500" />和弦根音</span>
@@ -581,7 +604,16 @@ export function TheoryStudio({
               )}
             </div>
           </div>
-          <div className="fretboard-commands" aria-label="指板工具">
+          {compactAndroid && <div className="android-board-quick">
+            <Button type="button" size="sm" variant="outline" onClick={() => playShape()}><Play aria-hidden="true" />播指型</Button>
+            <Button type="button" size="sm" variant="ghost" aria-expanded={boardToolsOpen}
+              onClick={() => setBoardToolsOpen(!boardToolsOpen)}>工具</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => {
+              stageRef.current?.focus({ preventScroll: true });
+              stageRef.current?.scrollIntoView({ block: "start" });
+            }}>{mode === "drill" ? "到练习区" : "到内容区"}</Button>
+          </div>}
+          <div className="fretboard-commands" hidden={compactAndroid && !boardToolsOpen} aria-label="指板工具">
             <div className="fretboard-command-group" role="group" aria-label="指板木色与音色">
               <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
               <Select value={tone} onValueChange={(value) => {
@@ -600,7 +632,7 @@ export function TheoryStudio({
               </Select>
             </div>
             <div className="fretboard-command-group" role="group" aria-label="试听">
-              <Button type="button" size="sm" variant="secondary" className="fretboard-audition" onClick={() => playShape()}>
+              <Button type="button" size="sm" variant="secondary" className="fretboard-audition" hidden={compactAndroid} onClick={() => playShape()}>
                 <Play aria-hidden="true" />播指型
               </Button>
               <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
@@ -632,11 +664,11 @@ export function TheoryStudio({
         )}
 
         {/* 0-17 Fretboard */}
-        {!boardCollapsed && <div className="fretboard-scroll" data-compact={compact || undefined}>
-          <div className="theory-fretboard" style={{ gridTemplateColumns: fretGridTemplate }}
+        {!boardCollapsed && <div className="fretboard-scroll" data-compact={compact || undefined} data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}>
+          <div className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
             data-wood={wood} data-caged={coordinateOutlines.length > 0 || undefined} aria-label="六弦指板">
             {!!coordinateOutlines.length && <div className="fretboard-caged-overlay" aria-label="可见指板把位">
-              <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none" aria-hidden="true">
+              <svg viewBox={boardViewBox} preserveAspectRatio="none" aria-hidden="true">
                 {coordinateOutlines.map(({ position, color, path }) => <polygon key={position.id} points={path}
                   fill={color} fillOpacity={focusedCoordinate ? .14 : .065}
                   stroke={color} strokeOpacity={focusedCoordinate ? .8 : .5}
@@ -649,7 +681,7 @@ export function TheoryStudio({
             </div>}
             {lessonSpotlightRect && (
               <div className="fretboard-trajectory-overlay" aria-hidden="true">
-                <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none">
+                <svg viewBox={boardViewBox} preserveAspectRatio="none">
                   <rect
                     x={lessonSpotlightRect.x}
                     y={lessonSpotlightRect.y}
@@ -667,7 +699,7 @@ export function TheoryStudio({
             )}
             {drillTrajectory && (
               <div className="fretboard-trajectory-overlay" aria-hidden="true">
-                <svg viewBox={`0 0 ${totalFretWeight} 60`} preserveAspectRatio="none">
+                <svg viewBox={boardViewBox} preserveAspectRatio="none">
                   <defs>
                     <marker id="drill-arrow-head" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
                       <path d="M 0 1 L 7 4 L 0 7 z" fill="#2563eb" />
@@ -697,7 +729,7 @@ export function TheoryStudio({
                   : <span className="theory-string-name fretboard-string-badge" title={noteName(open)}>
                       <small>{index + 1}</small><strong>{noteName(open).replace(/-?\d+$/, "")}</strong>
                     </span>}
-                {fretNumbers.map((fret) => {
+                {fittedFrets.map((fret) => {
                   const midi = open + fret;
                   const spansHere = spans.filter(([left, right]) => left <= fret && right >= fret);
                   const capsuleEdge = spansHere.length ? [
@@ -771,7 +803,7 @@ export function TheoryStudio({
               </div>;
             })}
             <span />
-            {fretNumbers.map((fret) => (
+            {fittedFrets.map((fret) => (
               <span className="theory-fret-number" data-fret-marker={fretMarkers.has(fret) || undefined} key={fret}>
                 <span>{fret}</span>
               </span>
@@ -779,7 +811,9 @@ export function TheoryStudio({
           </div>
         </div>}
 
-        {!boardCollapsed && <div className="theory-controls border-t border-border/80 pt-2">
+        {!boardCollapsed && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
+          hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : "全指板"}>
+        <div className="theory-controls border-t border-border/80 pt-2">
           {boardKey ? <span className="text-xs text-muted-foreground">指板跟随真歌选调</span> : <>
           <label>调号 <StudioSelect label="指板调号" value={root}
             options={pitchNames.map((name, index) => [index, name])}
@@ -824,7 +858,7 @@ export function TheoryStudio({
           <label>Capo <StudioSelect label="指板变调夹" value={capo}
             onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
             options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} /></label>
-        </div>}
+        </div></AndroidDisclosure>}
       </div>
 
       <div className="theory-workbench-nav">
@@ -864,7 +898,7 @@ export function TheoryStudio({
           </div>}
       </div>
 
-      <div className="theory-workbench-stage" id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
+      <div className="theory-workbench-stage" ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
       {panel === "drill" && <TheoryDrill root={root} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds} onStep={showDrillStep} save={saveDrill} insert={insertDrill} message={message} />}
       {grooveMounted && <Card className="studio-groove-pane min-h-0 flex-1 overflow-y-auto rounded-2xl border-border p-5" style={{ boxShadow: "var(--shadow-card)" }} hidden={panel !== "groove"}><TheoryGroove root={root} minor={scales[scale].minor} scaleId={scale} tuning={tuning} tone={tone}
         active={panel === "groove"} addedChord={addedChord} importedChords={importedGrooveChords}

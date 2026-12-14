@@ -14,6 +14,7 @@ import type { StudioMode } from "@/api/studio-types";
 export interface UseScoreViewportOptions {
   mode: StudioMode;
   scoreId?: string;
+  compactAndroid?: boolean;
   hasScore: boolean;
   layout?: ScoreLayout;
   tabTarget: number | null;
@@ -29,6 +30,7 @@ export interface UseScoreViewportOptions {
 
 export function useScoreViewport({
   mode,
+  compactAndroid = false,
   scoreId,
   hasScore,
   layout,
@@ -53,17 +55,18 @@ export function useScoreViewport({
   const scoreScroll = useRef<HTMLElement>(null);
 
   const wheelAnchor = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const minComposeZoom = compactAndroid ? 25 : 50;
   const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : zoom;
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
 
   const adjustZoom = useCallback((step: number) => {
     if (mode === "compose") {
-      setComposeZoom((manual) => Math.max(50, Math.min(200, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
+      setComposeZoom((manual) => Math.max(minComposeZoom, Math.min(200, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
     } else {
       setZoom((value) => Math.max(70, Math.min(150, value + step)));
     }
-  }, [mode, fitZoom]);
+  }, [mode, fitZoom, minComposeZoom]);
 
   const resetZoom = useCallback(() => {
     if (mode === "compose") setComposeZoom(undefined);
@@ -79,14 +82,16 @@ export function useScoreViewport({
     const viewport = paperViewport.current;
     if (!hasScore || mode !== "compose" || !viewport) return;
     const measure = () => {
-      const available = Math.max(360, viewport.clientWidth - 24);
-      setFitZoom(Math.max(50, Math.min(140, Math.round(available * 100 / scorePaperWidth))));
+      if (compactAndroid && !viewport.clientWidth) return;
+      const available = compactAndroid ? viewport.clientWidth - 2 : Math.max(360, viewport.clientWidth - 24);
+      const fraction = available * 100 / scorePaperWidth;
+      setFitZoom(Math.max(minComposeZoom, Math.min(140, compactAndroid ? Math.floor(fraction) : Math.round(fraction))));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [hasScore, mode]);
+  }, [compactAndroid, hasScore, minComposeZoom, mode]);
 
   useEffect(() => {
     const viewport = paperViewport.current;
@@ -96,7 +101,7 @@ export function useScoreViewport({
         Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
         (event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable],[role=slider]"))) return;
       event.preventDefault();
-      const limit = event.deltaY < 0 ? (mode === "compose" ? 200 : 150) : (mode === "compose" ? 50 : 70);
+      const limit = event.deltaY < 0 ? (mode === "compose" ? 200 : 150) : (mode === "compose" ? minComposeZoom : 70);
       if (activeZoom === limit) return;
       const rect = canvas.current?.getBoundingClientRect();
       if (rect?.width && rect.height) {
@@ -110,7 +115,7 @@ export function useScoreViewport({
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);
-  }, [activeZoom, adjustZoom, hasScore, mode]);
+  }, [activeZoom, adjustZoom, hasScore, minComposeZoom, mode]);
 
   // Keep the passage under the pointer stationary, even on long sheets.
   useLayoutEffect(() => {
@@ -258,6 +263,7 @@ export function useScoreViewport({
     page,
     setPage,
     composeZoom,
+    minComposeZoom,
     activeZoom,
     paged,
     pageIndex,

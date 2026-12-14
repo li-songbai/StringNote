@@ -1,3 +1,5 @@
+import { AndroidDisclosure } from "@/platform/android-disclosure";
+import { isAndroidUi, requestAndroidMicrophone, subscribeAndroidInterruption } from "@/platform/android";
 import { webAudioOutput } from "@/web-audio-output";
 import { loadGuitarSamples } from "@/guitar-sample-bank";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -32,7 +34,7 @@ function captureError(error: unknown) {
   }
 }
 
-export function Tuner({ onClose }: { onClose: () => void }) {
+export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void; compactAndroid?: boolean }) {
   const [preset, setPreset] = useState<Preset>("standard");
   const [a4, setA4] = useState("440");
   const [locked, setLocked] = useState<number | null>(null);
@@ -93,6 +95,14 @@ export function Tuner({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  const stopOnAndroidInterruption = useEffectEvent(() => {
+    if (status === "listening") stop();
+    const tone = reference.current;
+    reference.current = null;
+    if (tone && tone.state !== "closed") void tone.close().catch(() => {});
+  });
+  useEffect(() => subscribeAndroidInterruption(() => stopOnAndroidInterruption()), []);
+
   async function start() {
     setError("");
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -100,11 +110,21 @@ export function Tuner({ onClose }: { onClose: () => void }) {
       return;
     }
     let next: Capture | undefined;
+    let systemGranted = false;
     try {
       next = { context: new AudioContext() };
       capture.current = next;
       setStatus("starting");
       void next.context.resume().catch(() => {});
+      if (!await requestAndroidMicrophone()) {
+        if (capture.current === next) {
+          stop();
+          setError("未允许麦克风。可到系统设置 → 弦笺 → 权限打开麦克风。");
+        }
+        return;
+      }
+      if (capture.current !== next) return;
+      systemGranted = true;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
@@ -138,7 +158,9 @@ export function Tuner({ onClose }: { onClose: () => void }) {
     } catch (reason) {
       if (next && capture.current !== next) return;
       stop();
-      setError(captureError(reason));
+      setError(isAndroidUi() && systemGranted && reason instanceof DOMException && reason.name === "NotAllowedError"
+        ? "系统已授权，但网页音频无法打开麦克风。请检查快捷设置里的「麦克风访问」是否打开，然后重试。"
+        : captureError(reason));
     }
   }
 
@@ -246,28 +268,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
     ? "请拨响任意琴弦..."
     : tuned ? "音准已对准！" : cents < 0 ? "偏低，请拧紧弦钮" : "偏高，请拧松弦钮";
 
-  return (
-    <section className="flex max-h-[calc(100dvh-26px)] flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
-      {/* Header (15-tuner-dialog.png) */}
-      <div className="tool-dialog-head">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
-            <Mic className="size-4" />
-          </div>
-          <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">吉他调音器</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">选择调弦方式，点击琴弦试听基准音并锁定该弦。</p>
-          </div>
-        </div>
-        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
-      </div>
-
-      {/* Body */}
-      <div className="space-y-4 overflow-y-auto bg-secondary/60 p-5">
-        {/* Controls Row */}
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
+  const tuningOptions = (<div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
           <label className="flex items-center gap-2 text-muted-foreground">调弦
             <NativeSelect value={preset} onChange={(event) => {
               setPreset(event.target.value as Preset);
@@ -291,11 +292,33 @@ export function Tuner({ onClose }: { onClose: () => void }) {
                 <option key={device.deviceId} value={device.deviceId}>{device.label || `麦克风 ${index + 1}`}</option>)}
             </NativeSelect>
           </label>
+        </div>);
+
+  return (
+    <section data-android-compact-tuner={compactAndroid || undefined} className="flex max-h-[calc(100dvh-26px)] flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
+      {/* Header (15-tuner-dialog.png) */}
+      <div className="tool-dialog-head">
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
+            <Mic className="size-4" />
+          </div>
+          <div>
+            <h2 className="m-0 text-sm font-bold text-foreground">吉他调音器</h2>
+            {!compactAndroid && <p className="mt-0.5 text-xs text-muted-foreground">选择调弦方式，点击琴弦试听基准音并锁定该弦。</p>}
+          </div>
         </div>
+        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={onClose}>
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      {/* Body */}
+      <div className="tuner-body space-y-4 overflow-y-auto bg-secondary/60 p-5">
+        {!compactAndroid && tuningOptions}
 
         {/* Semicircular SVG Arc Gauge */}
-        <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-6 py-5">
-          <svg viewBox="0 0 260 140" className="w-full max-w-[300px]" aria-hidden="true">
+        <div className="tuner-gauge flex flex-col items-center rounded-2xl border border-border bg-card px-6 py-5">
+          <svg viewBox="0 0 260 140" className="tuner-arc w-full max-w-[300px]" aria-hidden="true">
             <path d="M 32 124 A 98 98 0 0 1 228 124" fill="none" stroke="var(--border)" strokeWidth="10" strokeLinecap="round" />
             <path d="M 116 27 A 98 98 0 0 1 144 27" fill="none" stroke="var(--brand)" strokeWidth="10" strokeLinecap="round" opacity="0.75" />
             <text x="18" y="136" fontSize="11" fill="var(--muted)" fontWeight="600">-50</text>
@@ -310,7 +333,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
             {reading ? noteName(reading.midi) : "— —"}
           </div>
           <div className="mt-1 text-xs font-medium text-muted-foreground">
-            {status === "listening" ? guidance : status === "starting" ? "正在启动麦克风..." : "点击左下角「开启麦克风」，或点击下方琴弦听基准音"}
+            {status === "listening" ? guidance : status === "starting" ? "正在启动麦克风..." : compactAndroid ? "开启麦克风后拨弦" : "点击左下角「开启麦克风」，或点击下方琴弦听基准音"}
           </div>
           {reading && (
             <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
@@ -324,7 +347,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">
-                点击卡片锁定单弦并听基准音（已调准 <strong className="text-primary">{tunedStrings.length}/{strings.length}</strong> 弦）：
+                {compactAndroid ? "点弦试听／锁定" : "点击卡片锁定单弦并听基准音"} · 已调准 <strong className="text-primary">{tunedStrings.length}/{strings.length}</strong>
               </span>
               <div className="flex items-center gap-1">
                 {tunedStrings.length > 0 && (
@@ -339,7 +362,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+            <div className="tuner-strings grid grid-cols-3 gap-2 sm:grid-cols-6">
               {strings.map((midi, index) => {
                 const isActive = reading?.string === index || locked === index;
                 const isDone = tunedStrings.includes(index);
@@ -373,6 +396,8 @@ export function Tuner({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
+        {compactAndroid && <AndroidDisclosure compact label="调音设置"
+          hint={(preset === "chromatic" ? "半音阶" : guitarTunings[preset].label) + " · A4 " + (a4 || "440") + " Hz"}>{tuningOptions}</AndroidDisclosure>}
         {error && (
           <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
             {error}
@@ -381,7 +406,7 @@ export function Tuner({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between border-t border-border bg-card px-5 py-3">
+      <div className="tuner-actions flex items-center justify-between border-t border-border bg-card px-5 py-3">
         <Button type="button" size="sm" variant="outline"
           className="rounded-lg border-[var(--tint-border)] bg-accent px-4 text-xs font-semibold text-accent-foreground hover:brightness-95"
           disabled={status === "stopped" && !validCalibration}
