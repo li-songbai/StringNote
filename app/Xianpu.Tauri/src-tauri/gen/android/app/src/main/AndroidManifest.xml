@@ -37,6 +37,7 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/zip" />
+                <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/vnd.stringnote.practice-pack" />
             </intent-filter>
         </activity>

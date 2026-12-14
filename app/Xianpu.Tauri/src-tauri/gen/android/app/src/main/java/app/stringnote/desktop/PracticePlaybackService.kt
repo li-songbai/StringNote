@@ -32,10 +32,36 @@ class PracticePlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun ensureChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "练琴后台续播", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIFICATION, notification)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getLongExtra("id", 0L) ?: 0L
         if (id == 0L || id != currentId) {
-            if (session == null) stopSelfResult(startId)
+            if (session == null) {
+                // Satisfy Android 8+ startForegroundService contract even when cancelled before onStartCommand runs.
+                runCatching {
+                    ensureChannel()
+                    val placeholder = Notification.Builder(this, CHANNEL)
+                        .setSmallIcon(android.R.drawable.ic_media_play)
+                        .setContentTitle("弦笺")
+                        .build()
+                    startForegroundCompat(placeholder)
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+                if (currentId == 0L) starting = false
+                stopSelfResult(startId)
+            }
             return START_NOT_STICKY
         }
         serviceId = id
@@ -44,8 +70,7 @@ class PracticePlaybackService : Service() {
             return START_NOT_STICKY
         }
         runCatching {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "练琴后台续播", NotificationManager.IMPORTANCE_LOW))
+            ensureChannel()
             session?.release()
             val media = MediaSession(this, "StringNotePractice").also {
                 it.setCallback(object : MediaSession.Callback() {
@@ -76,11 +101,8 @@ class PracticePlaybackService : Service() {
                 .addAction(Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_pause), "暂停", pause).build())
                 .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(NOTIFICATION, notification)
-            }
+            startForegroundCompat(notification)
+            starting = false
             if (!noisyRegistered) {
                 ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                     ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -91,13 +113,17 @@ class PracticePlaybackService : Service() {
             val callback = startup
             startup = null
             callback?.invoke(id)
-        }.onFailure { end(this, id) }
+        }.onFailure {
+            starting = false
+            end(this, id)
+        }
         return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) { interrupt(this, serviceId) }
 
     override fun onDestroy() {
+        starting = false
         if (noisyRegistered) unregisterReceiver(noisy)
         session?.release()
         super.onDestroy()
@@ -112,6 +138,7 @@ class PracticePlaybackService : Service() {
         private val main = Handler(Looper.getMainLooper())
         private var nextId = 0L
         private var currentId = 0L
+        private var starting = false
         private var ready = false
         private var title = ""
         private var startup: ((Long) -> Unit)? = null
@@ -128,9 +155,13 @@ class PracticePlaybackService : Service() {
             startup = result
             stopped = onStop
             try {
+                starting = true
                 ContextCompat.startForegroundService(context, Intent(context, PracticePlaybackService::class.java).putExtra("id", id))
                 main.postDelayed({ if (id == currentId && !ready) end(context, id) }, 3500)
-            } catch (_: Exception) { end(context, id) }
+            } catch (_: Exception) {
+                starting = false
+                end(context, id)
+            }
         }
 
         fun end(context: Context, expected: Long = currentId, notify: Boolean = false) {
@@ -141,7 +172,11 @@ class PracticePlaybackService : Service() {
             val cancelled = stopped
             startup = null
             stopped = null
-            context.stopService(Intent(context, PracticePlaybackService::class.java))
+            // Never call stopService while startForegroundService is still pending:
+            // let onStartCommand satisfy Android's foreground contract and stopSelfResult cleanly.
+            if (!starting) {
+                context.stopService(Intent(context, PracticePlaybackService::class.java))
+            }
             started?.invoke(0)
             if (notify) cancelled?.invoke()
         }
