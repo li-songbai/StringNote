@@ -1,0 +1,110 @@
+name: macOS build and smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/macos-release]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/Xianpu.Tauri/**'
+      - 'assets/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/macos-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-smoke:
+    name: macOS smoke (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-macos-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+      - name: Install frontend dependencies and test
+        working-directory: app/Xianpu.Tauri
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Clippy and Rust tests
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+      - name: Build QA app (not notarized)
+        working-directory: app/Xianpu.Tauri
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
+      - name: Validate app metadata and start with an isolated library
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$CARGO_TARGET_DIR/${{ matrix.target }}/release/bundle/macos/StringNote.app"
+          plist="$app/Contents/Info.plist"
+          plutil -lint "$plist"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = 'app.stringnote.desktop'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = '13.0'
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = '${{ matrix.arch }}'
+          library="$(mktemp -d)"
+          out="$RUNNER_TEMP/stringnote-macos-smoke.log"
+          XIANPU_TAURI_DATA_DIR="$library" "$app/Contents/MacOS/$executable" >"$out" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if ! kill -0 "$pid" 2>/dev/null; then cat "$out"; exit 1; fi
+            if test -s "$library/stringnote.db"; then break; fi
+            sleep 1
+          done
+          test -s "$library/stringnote.db" || { cat "$out"; exit 1; }
+          sleep 2
+          kill -0 "$pid" || { cat "$out"; exit 1; }
+      - name: Build and verify a QA disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$CARGO_TARGET_DIR/${{ matrix.target }}/release/bundle/macos/StringNote.app"
+          staging="$(mktemp -d)"
+          ditto "$app" "$staging/StringNote.app"
+          ln -s /Applications "$staging/Applications"
+          dmg="$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg"
+          hdiutil create -ov -volname 'StringNote QA' -srcfolder "$staging" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+      - name: Upload QA image (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: StringNote-macOS-QA-${{ matrix.arch }}
+          path: '${{ runner.temp }}/StringNote-macOS-QA-${{ matrix.arch }}.dmg'
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload startup log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-log-${{ matrix.arch }}
+          path: '${{ runner.temp }}/stringnote-macos-smoke.log'
+          if-no-files-found: ignore

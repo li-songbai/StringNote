@@ -26,6 +26,7 @@ pub struct LocationInfo {
     current: String,
     default_path: String,
     native_directory_controls: bool,
+    reveal_in_finder: bool,
     pending_parent: Option<String>,
     locked_by_env: bool,
     warning: Option<String>,
@@ -135,6 +136,7 @@ impl LibraryLocation {
         LocationInfo {
             current: pretty(&self.actual), default_path: pretty(&self.default),
             native_directory_controls: cfg!(target_os = "windows"),
+            reveal_in_finder: cfg!(target_os = "macos"),
             pending_parent: route.pending_parent.as_deref().map(pretty),
             locked_by_env: self.locked_by_env, warning: self.warning.clone(),
         }

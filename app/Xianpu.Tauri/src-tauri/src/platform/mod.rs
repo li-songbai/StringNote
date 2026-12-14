@@ -124,6 +124,8 @@ pub(crate) fn configure_file_open(app: &tauri::AppHandle, directory: &std::path:
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub(crate) fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "windows")]
@@ -157,7 +159,9 @@ pub(crate) fn set_practice_fullscreen(window: tauri::Window, enabled: bool) -> R
 pub(crate) fn open_directory(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::open_directory(path) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    { macos::open_directory(path) }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = path; Err("此平台暂不支持打开曲库目录。".into()) }
 }
 
@@ -165,6 +169,8 @@ pub(crate) fn open_directory(path: &str) -> Result<(), String> {
 pub(crate) fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::open_external_url(&url) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    { macos::open_external_url(&url) }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = url; Err("此平台暂不支持直接打开外部链接。".into()) }
 }

@@ -32,6 +32,7 @@ export type LibraryLocation = {
   current: string;
   defaultPath: string;
   nativeDirectoryControls: boolean;
+  revealInFinder: boolean;
   pendingParent?: string | null;
   lockedByEnv: boolean;
   warning?: string | null;
