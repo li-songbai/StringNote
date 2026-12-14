@@ -5,6 +5,7 @@ import { exporter, importer, model } from "@coderline/alphatab/core";
 import { convertGuitarPro, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32 } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
+import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
@@ -1168,6 +1169,32 @@ async function runAsyncChecks() {
     }
   }
   results.sampleBankChecks = 4;
+
+  {
+    const visits = [
+      {section: 0, bar: 0, start: 0, end: 1, columns: []},
+      {section: 0, bar: 1, start: 1, end: 2, columns: []},
+      {section: 0, bar: 0, start: 2, end: 3, columns: []},
+      {section: 1, bar: 0, start: 3, end: 4, columns: []},
+    ];
+    const label = (i: number) => i === 0 ? "主歌" : "副歌";
+    assert.equal(practiceSegmentBounds(visits, [1.5, 2.5], label), null);
+    const span = practiceSegmentBounds(visits, [2.0004, 4], label)!;
+    assert.deepEqual(span.range, [2, 4]);
+    assert.equal(span.label, "主歌 · 第 1 小节（第 2 遍） → 副歌 · 第 1 小节");
+    const scope = "A";
+    const record = { ...span, scope, key: practiceSegmentKey(scope, span.range), speed: 0.75, targetBpm: 110 };
+    const files = new Map<string,string>();
+    const storage = { getItem: (key: string) => files.get(key) ?? null, setItem: (key: string, value: string) => { files.set(key,value); } };
+    writePracticeSegments("song-a", [record, {...record, speed: 2}], storage);
+    assert.deepEqual(readPracticeSegments("song-a", storage), [record]);
+    assert.deepEqual(readPracticeSegments("song-b", storage), []);
+    const updated = updatePracticeSegment([record], { ...record, speed: 0.85 });
+    assert.equal(updated.length, 1);
+    assert.equal(updated[0].speed, 0.85);
+    assert.notEqual(practiceSegmentKey(scope, [0,2]), record.key);
+  }
+  results.practiceSegmentChecks = 8;
 
   console.log("TAURI_FRONTEND_TESTS_PASS", results);
 }

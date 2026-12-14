@@ -894,3 +894,8 @@ body {
   .studio-workspace-shell:has(> .studio-library) > .studio-workspace-content { grid-area: 2 / 2; }
   .studio-workspace-shell > .studio-resizer { display: none; }
 }
+@container practice-dock (max-width: 720px) {
+  .practice-dock #backing { position: relative; }
+  .practice-dock .practice-backing-loop { position: static; }
+  .practice-dock .practice-segment-panel { inset-inline: 8px; width: min(320px, calc(100% - 16px)); max-width: none; margin-inline: auto; }
+}
