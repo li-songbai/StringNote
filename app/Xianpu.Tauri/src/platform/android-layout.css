@@ -230,10 +230,15 @@
 [data-android-compact-tuner] .tuner-actions { flex: none; padding: 6px 10px; }
 [data-android-compact-tuner] .tuner-actions button { min-height: 40px; }
 @media (max-height: 479.98px) and (min-width: 560px) {
-  [data-android-compact-tuner] .tuner-strings { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  [data-android-compact-tuner] .tuner-arc { max-width: 155px; }
+  [data-android-compact-tuner] .tuner-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start;
+  }
+  [data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 0; }
+  [data-android-compact-tuner] .tuner-body > :is(.android-disclosure, [role="alert"]) { grid-column: 1 / -1; }
+  [data-android-compact-tuner] .tuner-body:not(:has(.tuner-strings)) .tuner-gauge { grid-column: 1 / -1; }
+  [data-android-compact-tuner] .tuner-strings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-android-compact-tuner] .tuner-arc { max-width: 128px; }
 }
-
 /* Use the same app chrome on Android Settings. No overlay, lateral drawer, or backdrop. */
 [data-android-settings] > .studio-status { display: none; }
 .studio-workspace-shell[data-settings-page] { display: flex; background: var(--canvas); }
