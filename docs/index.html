@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="写自己的吉他谱。导入、换和弦和把位、转调，再跟着谱练琴。">
-<meta name="theme-color" content="#f7f5ef"><meta property="og:title" content="弦笺 StringNote · 曲谱是写给吉他的情书"><meta property="og:description" content="做一份自己的吉他谱。换个和弦、转个调，再跟着谱慢慢练。"><meta property="og:image" content="https://li-songbai.github.io/StringNote/logo.png">
+<meta name="theme-color" content="#f7f5ef"><meta property="og:title" content="弦笺 StringNote · 曲谱是写给吉他的情书"><meta property="og:description" content="导入一首喜欢的歌，换成顺手的和弦，转到适合自己唱的调，再慢慢练。"><meta property="og:image" content="https://li-songbai.github.io/StringNote/logo.png">
 <title>弦笺 StringNote · 吉他记谱与练琴</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
-<script defer src="./site.js"></script>
+<script defer src="./site.js"></script><script defer src="./score-demo.js"></script>
 </head>
 <body data-page="home">
 <a class="skip" href="#main">跳到内容</a>
@@ -20,19 +20,19 @@
 <section class="wrap hero">
 <div class="hero-copy"><p class="eyebrow"><span></span> 吉他记谱与练琴工具</p>
 <h1>曲谱是写给<br class="desktop-br">吉他的情书<span>。</span></h1>
-<p class="lead">做一份自己的吉他谱。换个和弦、转个调，再跟着谱慢慢练。</p>
+<p class="lead">导入一首喜欢的歌，换成顺手的和弦，转到适合自己唱的调，再慢慢练。</p>
 <div class="actions"><a id="primary-download" class="button primary" href="./download.html">下载弦笺 <span aria-hidden="true">↓</span></a><a class="button quiet" href="./download.html">全部下载 <span aria-hidden="true">↗</span></a></div>
-<p class="micro" id="platform-summary">Windows 与安卓正式版 · macOS Beta</p></div>
+<p class="micro" id="platform-summary">Windows 与安卓正式版 · macOS Beta</p><a class="micro demo-anchor" href="#try-score">试试右边这段谱 ↘</a></div>
 <figure class="score" id="try-score">
-<div class="score-top"><span><i></i> 可交互谱面</span><span>弹唱 · 4/4</span></div>
-<figcaption><strong>窗边练习曲</strong><span id="demo-key">G 调</span></figcaption>
-<div class="demo-tools" aria-label="谱面展示方式">
-<button type="button" data-mode="diagram" aria-pressed="true">和弦图</button><button type="button" data-mode="name" aria-pressed="false">和弦名</button><button type="button" data-mode="degree" aria-pressed="false">级数</button><button type="button" data-mode="first" aria-pressed="false">谱首图</button>
+<div class="score-top"><span><i></i> 弦笺曲库 · 谱例</span><span>弹唱谱 · 和弦节选</span></div>
+<figcaption><div><strong>温柔</strong><small class="score-byline">五月天 · 首句和弦</small></div><span id="demo-key">E 调</span></figcaption>
+<div class="demo-tools" aria-label="和弦谱展示方式">
+<button type="button" data-mode="diagram" aria-pressed="true">和弦图</button><button type="button" data-mode="name" aria-pressed="false">和弦名</button><button type="button" data-mode="degree" aria-pressed="false">级数</button><button type="button" data-mode="first" aria-pressed="false">首现图</button>
 </div>
-<div id="bars" data-mode="diagram" aria-label="示例谱面">
-<div><strong>G</strong><span>把晚风</span></div><div><strong>D</strong><span>留在窗边</span></div><div><strong>Em</strong><span>这一小段</span></div><div><strong>C</strong><span>慢慢弹</span></div>
+<div id="bars" data-mode="diagram" aria-label="E 调的和弦进行：E、C#m、A、B">
+<div><strong>E</strong><span>01</span></div><div><strong>C♯m</strong><span>02</span></div><div><strong>A</strong><span>03</span></div><div><strong>B</strong><span>04</span></div>
 </div>
-<div class="score-bottom"><span id="demo-status" role="status">原调 G · 原创演示片段</span><button type="button" id="transpose" aria-pressed="false">转到 A 调</button></div>
+<div class="score-bottom"><span id="demo-status" role="status">当前 E 调 · 原调 G</span><button type="button" id="transpose" aria-pressed="false">回原调 G</button></div>
 <noscript><p>上方为静态示例，启用 JavaScript 可切换谱面。</p></noscript>
 </figure>
 </section>
