@@ -1274,7 +1274,7 @@ export function App() {
           label={{ tuner: "调音器", share: "分享曲谱", harmony: "选调与和声", ai: "AI 识谱与编排", settings: "设置" }[drawer]}
           editor={drawer === "settings" ? { busy, feedback: status } : undefined}
           appearance={drawer === "settings" ? "settings" : undefined}
-          className={drawer === "tuner" && mobileTask ? "android-tuner-dialog" : undefined}
+          className={drawer === "tuner" && mobileTask ? "android-tuner-dialog" : ["ai", "share", "harmony"].includes(drawer) ? "android-tool-dialog" : undefined}
           description={drawer === "settings" ? "管理曲库、备份、声音和窗口偏好。" : undefined}
           feedback={drawer === "ai" ? status : undefined}
           close={() => { if (!busy) setDrawer("none"); }}>

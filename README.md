@@ -2,9 +2,9 @@
 
 弦笺是一款本地吉他记谱与练琴工具。把歌词、和弦和六线谱排在同一张谱上，也能配上伴奏，圈住几小节慢慢练。
 
-**当前正式版：2.0.0，Windows 和 Android 均已发布。**
+**当前正式版：Windows 2.0.0 · Android 2.0.1。**
 
-[下载安装包](https://github.com/li-songbai/StringNote/releases/latest) · [2.0.0 更新说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.0) · [项目官网](https://li-songbai.github.io/StringNote/) · [2.x 使用指南](docs/USER_GUIDE.md)
+[下载 Windows](https://github.com/li-songbai/StringNote/releases/latest) · [下载 Android APK](https://github.com/li-songbai/StringNote/releases/download/android-v2.0.1/StringNote-Android-2.0.1-arm64.apk) · [2.0.0 更新说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.0) · [项目官网](https://li-songbai.github.io/StringNote/) · [2.x 使用指南](docs/USER_GUIDE.md)
 
 ## 安装与升级
 

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from "react";
 import { installAndroidLifecycle } from "./platform/android";
+import { installAndroidOverlayViewport } from "./platform/android-overlay";
 
 export type PlatformCapabilities = {
   windowsShell: boolean;
@@ -32,7 +33,8 @@ export function PlatformProvider({ children }: PropsWithChildren) {
     if (!capabilities.androidPractice) return;
     document.documentElement.dataset.platform = "android";
     const dispose = installAndroidLifecycle();
-    return () => { delete document.documentElement.dataset.platform; dispose(); };
+    const disposeViewport = installAndroidOverlayViewport();
+    return () => { disposeViewport(); delete document.documentElement.dataset.platform; dispose(); };
   }, [capabilities.androidPractice]);
   return <PlatformContext.Provider value={capabilities}>{children}</PlatformContext.Provider>;
 }

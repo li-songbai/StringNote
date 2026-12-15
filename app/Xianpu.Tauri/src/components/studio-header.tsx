@@ -6,7 +6,7 @@ import {
   PanelLeftClose, PanelLeftOpen, BookOpen, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, Maximize2, Minimize2, Moon,
   Music, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import { ScoreArrangement } from "@/components/score-arrangement";
@@ -114,6 +114,22 @@ export function StudioHeader({
 }: StudioHeaderProps) {
   const { androidPractice, macosShell } = usePlatform();
   const score = current?.score;
+  const [mobileExport, setMobileExport] = useState(false);
+  const mobileExportReturn = useRef<HTMLDivElement>(null);
+  const mobileExportEntry = useRef<HTMLDivElement>(null);
+  const shouldRestoreMenuFocus = useRef(false);
+  useEffect(() => {
+    if (!shouldRestoreMenuFocus.current) return;
+    const id = requestAnimationFrame(() => {
+      (mobileExport ? mobileExportReturn.current : mobileExportEntry.current)?.focus();
+      shouldRestoreMenuFocus.current = false;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [mobileExport]);
+  function showMobileExport(show: boolean) {
+    shouldRestoreMenuFocus.current = true;
+    setMobileExport(show);
+  }
   const exportItems = current && (
       <>
         {mode === "compose" && (
@@ -275,34 +291,42 @@ export function StudioHeader({
             }} />
         )}
         {compactAndroid ? (
-          <DropdownMenu.Root modal={false}>
+          <DropdownMenu.Root modal={false} onOpenChange={(open) => {
+            if (!open) { shouldRestoreMenuFocus.current = false; setMobileExport(false); }
+          }}>
             <DropdownMenu.Trigger asChild>
               <Button type="button" size="icon" variant="outline" aria-label="更多操作">
                 <Ellipsis className="size-5" />
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content className="library-menu studio-file-menu android-action-menu" align="end" sideOffset={6} collisionPadding={8}>
+              <DropdownMenu.Content className="library-menu studio-file-menu android-action-menu" align="end" sideOffset={6} collisionPadding={8} aria-label={mobileExport ? "导出与分享" : "更多操作"}
+                onEscapeKeyDown={(event) => {
+                  if (mobileExport) { event.preventDefault(); showMobileExport(false); }
+                }}>
+                {mobileExport ? <>
+                  <DropdownMenu.Item ref={mobileExportReturn} className="library-menu-item studio-file-menu-item"
+                    onSelect={(event) => { event.preventDefault(); showMobileExport(false); }}>
+                    <ChevronLeft className="size-4" />返回更多操作
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="library-menu-separator" />
+                  {exportItems}
+                </> : <>
                 {mode === "compose" && <>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current} onSelect={onSaveCurrent}>保存曲谱</DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canUndo} onSelect={() => onHistory("undo")}>撤销</DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canRedo} onSelect={() => onHistory("redo")}>重做</DropdownMenu.Item>
                 </>}
                 {mode === "practice" && current && <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy} onSelect={() => toggleDrawer("harmony")}>选调 / 和声</DropdownMenu.Item>}
-                {(mode === "compose" || mode === "practice") && <DropdownMenu.Sub>
-                  <DropdownMenu.SubTrigger className="library-menu-item studio-file-menu-item" disabled={busy || !current}>
-                    <Download className="size-4" />导出与分享<ChevronRight className="ml-auto size-4" />
-                  </DropdownMenu.SubTrigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.SubContent className="library-menu studio-file-menu android-action-menu" sideOffset={4} collisionPadding={8}>
-                      {exportItems}
-                    </DropdownMenu.SubContent>
-                  </DropdownMenu.Portal>
-                </DropdownMenu.Sub>}
+                {(mode === "compose" || mode === "practice") && <DropdownMenu.Item ref={mobileExportEntry} className="library-menu-item studio-file-menu-item" disabled={busy || !current}
+                  onSelect={(event) => { event.preventDefault(); showMobileExport(true); }}>
+                  <Download className="size-4" />导出与分享<ChevronRight className="ml-auto size-4" />
+                </DropdownMenu.Item>}
                 <DropdownMenu.Separator className="library-menu-separator" />
                 <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={() => toggleDrawer("tuner")}><Guitar className="size-4" />调音器</DropdownMenu.Item>
                 <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={onOpenCommandPalette}><Search className="size-4" />快捷命令</DropdownMenu.Item>
                 <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={toggleTheme}>{isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}{isDark ? "切换浅色主题" : "切换深色主题"}</DropdownMenu.Item>
+                </>}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

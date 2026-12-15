@@ -1,9 +1,11 @@
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { usePlatform } from "@/platform";
+import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
+import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2 } from "lucide-react";
@@ -76,14 +78,34 @@ function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
   return <canvas ref={ref} aria-hidden="true" style={{ width, height: row.height }} />;
 }
 
+function DrillDirectoryDisclosure({ compact, group, label, hint, forceOpen, children }: {
+  compact: boolean; group?: boolean; label: string; hint: string; forceOpen?: boolean; children: ReactNode;
+}) {
+  if (!compact) return group ? <div>{children}</div> : <>{children}</>;
+  return <AndroidDisclosure compact label={label} hint={hint} forceOpen={forceOpen}>{children}</AndroidDisclosure>;
+}
+
 export function TheoryDrill({ root, tuning, tone = "steel", position, positionBounds, onStep, save, insert, message }: {
   root: number; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds; onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
   const { androidPractice } = usePlatform();
   const [touchRange, setTouchRange] = useState<"off" | "start" | number>("off");
-  const [id, setId] = useState(drillPresets[0].id);
-  const [planOpen, setPlanOpen] = useState(() => window.innerHeight > 800);
+  const layout = useAndroidLayout();
+  const landscapeLearning = useAndroidLearningSplit();
+  const mobileLearning = layout === "phone" || layout === "short";
+  const [resume] = useState(() => {
+    if (!androidPractice) return null;
+    try {
+      const value = JSON.parse(localStorage.getItem("stringnote.android.last-drill") ?? "null");
+      return value && drillPresets.some((entry) => entry.id === value.id) && Number.isFinite(value.bpm)
+        ? { id: value.id as string, bpm: value.bpm as number } : null;
+    } catch { return null; }
+  });
+  const [id, setId] = useState(resume?.id ?? drillPresets[0].id);
+  const sessionRef = useRef<HTMLDivElement>(null);
+  const libraryId = useId();
+  const [planOpen, setPlanOpen] = useState(() => !mobileLearning && window.innerHeight > 800);
   const [planIndex, setPlanIndex] = useState(0);
   const [workout, setWorkout] = useState<Workout | null>(null);
   const [timeLeft, setTimeLeft] = useState(0);
@@ -103,7 +125,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     [fixedStartFret, cofKeyCount, cofBarsPerKey],
   );
   const isCofPreset = preset.pattern.startsWith("Circle");
-  const [bpm, setBpm] = useState(catalogPreset.bpm);
+  const [bpm, setBpm] = useState(resume ? normalizeDrillBpm(resume.bpm, catalogPreset.bpm) : catalogPreset.bpm);
   const [loop, setLoop] = useState(true);
   const [speedLadder, setSpeedLadder] = useState(false);
   const [barRange, setBarRange] = useState<BarRange | null>(null);
@@ -248,7 +270,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   useEffect(() => {
     const cursor = tabCursor.current;
-    const viewport = tabViewport.current;
+    const viewport = tabViewport.current?.closest<HTMLElement>("[data-android-landscape-stage]") ?? tabViewport.current;
     if (!cursor || !viewport || current < 0) return;
     const note = cursor.getBoundingClientRect();
     const area = viewport.getBoundingClientRect();
@@ -531,7 +553,13 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     if (workout) return;
     setTouchRange("off");
     if (player.current) stop();
-    else if (validBpm && drill.length) void start();
+    else if (validBpm && drill.length) {
+      if (androidPractice) {
+        try { localStorage.setItem("stringnote.android.last-drill", JSON.stringify({ id: preset.id, bpm })); }
+        catch { /* Practice still works when storage is unavailable. */ }
+      }
+      void start();
+    }
   }
 
   const onPracticeKey = useEffectEvent((event: KeyboardEvent) => {
@@ -554,12 +582,12 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   useLayoutEffect(() => {
     const directory = directoryRef.current;
     const activePreset = activePresetRef.current;
-    if (!directory || !activePreset) return;
+    if (mobileLearning || !directory || !activePreset) return;
     const viewport = directory.getBoundingClientRect();
     const row = activePreset.getBoundingClientRect();
     if (row.top < viewport.top) directory.scrollTop += row.top - viewport.top;
     else if (row.bottom > viewport.bottom) directory.scrollTop += row.bottom - viewport.bottom;
-  }, [preset.id]);
+  }, [preset.id, mobileLearning]);
 
   const step = drill[current];
   useEffect(() => {
@@ -574,9 +602,31 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const playingBar = current < 0 ? -1 : Math.floor(current / columns);
   const playingColumn = current < 0 ? -1 : current % columns;
 
+  const primaryTransport = (
+<div className="daily-gym-transport-primary">
+          <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
+            className="daily-gym-start"
+            aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
+            {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
+          </Button>
+          <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
+              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
+            <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
+              className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
+              onChange={(event) => setBpm(event.target.valueAsNumber)}
+              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
+            <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
+              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
+          </ButtonGroup>
+          </div>
+  );
+
   return (
-    <div className="daily-gym-stage" aria-label="指板练功房">
-      <Card className="daily-gym-library flex flex-col overflow-hidden p-0">
+    <div className="daily-gym-stage" data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
+      <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={mobileLearning ? libraryId : undefined}>
+        <DrillDirectoryDisclosure compact={mobileLearning} label="浏览练习目录" hint={drillPresets.length + " 项"} forceOpen={mobileLearning && !!workout}>
         <div className="daily-gym-directory-heading">
           <strong>练习目录 <span>{drillPresets.length}</span></strong>
           <label className="picker gym-import" title="导入旧版练功历史">
@@ -631,8 +681,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         </div>
         <div ref={directoryRef} className="min-h-0 min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-3" aria-label="练习目录">
           {groups.map((group) => (
-            <div key={group}>
-              <div className="px-2 pb-1.5 text-[11.5px] font-semibold tracking-wide text-muted-foreground">{group}</div>
+            <DrillDirectoryDisclosure key={group} compact={mobileLearning} group label={group} hint={String(drillPresets.filter((entry) => entry.group === group).length)}>
+              <div hidden={mobileLearning} className="px-2 pb-1.5 text-[11.5px] font-semibold tracking-wide text-muted-foreground">{group}</div>
               <div className="grid gap-1">
                 {drillPresets.filter((entry) => entry.group === group).map((entry) => {
                   const active = entry.id === preset.id;
@@ -640,7 +690,13 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                   return (
                     <button key={entry.id} type="button" disabled={running || !!workout}
                       ref={active ? activePresetRef : undefined} aria-current={active ? "true" : undefined} title={entry.title}
-                      onClick={() => { setId(entry.id); setRecipe({}); setBpm(entry.bpm); }}
+                      onClick={() => {
+                        setId(entry.id); setRecipe({}); setBpm(entry.bpm);
+                        if (mobileLearning) {
+                          sessionRef.current?.focus({ preventScroll: true });
+                          sessionRef.current?.scrollIntoView({ block: "start" });
+                        }
+                      }}
                       className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
                         active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
                       }`}>
@@ -654,12 +710,23 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                   );
                 })}
               </div>
-            </div>
+            </DrillDirectoryDisclosure>
           ))}
         </div>
+        </DrillDirectoryDisclosure>
       </Card>
 
       <Card className="daily-gym-session min-w-0">
+        {mobileLearning && <div className="android-drill-kicker" ref={sessionRef} tabIndex={-1}>
+          <span>{resume?.id === id ? "继续上次练习" : "当前练习"}</span>
+          <button type="button" className="android-drill-directory-link" aria-controls={libraryId} onClick={() => {
+            const library = document.getElementById(libraryId);
+            const trigger = library?.querySelector<HTMLButtonElement>(".android-disclosure-trigger");
+            if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
+            trigger?.focus({ preventScroll: true });
+            library?.scrollIntoView({ block: "start" });
+          }}>练习目录 <ChevronDown size={13} aria-hidden="true" /></button>
+        </div>}
         {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2.5 text-xs">
           <span className="font-semibold text-accent-foreground">
             {plan.title} · 第 {workout.index + 1}/{plan.stations.length} 站 · {workout.phase === "rest" ? `放松手腕 ${timeLeft} 秒` : workout.phase === "preparing" ? (countBeat ? `预备拍 ${countBeat}/4` : "准备开练…") : `剩余 ${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, "0")}`}
@@ -671,6 +738,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             <Button type="button" size="xs" variant="outline" onClick={() => { setWorkout(null); stop(); }}>结束日课</Button>
           </div>
         </div>}
+        {landscapeLearning && <div className="daily-gym-transport android-landscape-primary-transport"
+          aria-label="开始和速度" data-running={running || undefined}>{primaryTransport}</div>}
         <div className="daily-gym-session-heading">
           <div className="daily-gym-heading-copy">
             <div className="flex flex-wrap items-center gap-2">
@@ -728,24 +797,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         </div>
 
         <div className="daily-gym-transport" aria-label="练习控制" data-running={running || undefined}>
-          <div className="daily-gym-transport-primary">
-          <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
-            className="daily-gym-start"
-            aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
-            {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
-          </Button>
-          <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
-            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
-              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
-            <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
-              className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
-              onChange={(event) => setBpm(event.target.valueAsNumber)}
-              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
-            <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
-            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
-              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
-          </ButtonGroup>
-          </div>
+          {!landscapeLearning && primaryTransport}
           <div className="daily-gym-transport-tools">
             <div className="daily-gym-control-group" role="group" aria-label="声音">
               <Toggle type="button" size="sm" className="daily-gym-control" pressed={demo} disabled={running} onPressedChange={setDemo}>

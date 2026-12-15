@@ -91,14 +91,6 @@
 [data-android-layout="short"] > .studio-status { min-height: 28px; height: auto; }
 [data-android-layout="short"] > .studio-status [role="status"]:not([data-error="true"]) { min-width: 0; }
 
-@media (max-height: 479.98px), (max-width: 599.98px) {
-  html[data-platform="android"] :is(.studio-dialog, .tab-workbench) {
-    max-width: min(100% - 16px, 100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px);
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
-    overscroll-behavior: contain;
-  }
-}
-
 /* Opt in per practice session rather than starting media services automatically. */
 .practice-backing .practice-background-toggle { justify-self: start; }
 .practice-backing .practice-background-toggle[aria-pressed="true"] {
@@ -228,12 +220,6 @@
 [data-mobile-task] .theory-studio .theory-fret-number { min-height: 16px; }
 [data-mobile-task] .theory-studio .theory-fret-number[data-fret-marker] > span { height: 15px; }
 
-html[data-platform="android"] .studio-dialog.android-tuner-dialog {
-  width: min(560px, calc(100vw - 16px)); overflow: hidden;
-}
-[data-android-compact-tuner] {
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 18px);
-}
 [data-android-compact-tuner] .tool-dialog-head { flex: none; padding: 7px 10px; }
 [data-android-compact-tuner] .tuner-body { min-height: 0; padding: 8px 10px; }
 [data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 8px; }
@@ -244,10 +230,15 @@ html[data-platform="android"] .studio-dialog.android-tuner-dialog {
 [data-android-compact-tuner] .tuner-actions { flex: none; padding: 6px 10px; }
 [data-android-compact-tuner] .tuner-actions button { min-height: 40px; }
 @media (max-height: 479.98px) and (min-width: 560px) {
-  [data-android-compact-tuner] .tuner-strings { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  [data-android-compact-tuner] .tuner-arc { max-width: 155px; }
+  [data-android-compact-tuner] .tuner-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start;
+  }
+  [data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 0; }
+  [data-android-compact-tuner] .tuner-body > :is(.android-disclosure, [role="alert"]) { grid-column: 1 / -1; }
+  [data-android-compact-tuner] .tuner-body:not(:has(.tuner-strings)) .tuner-gauge { grid-column: 1 / -1; }
+  [data-android-compact-tuner] .tuner-strings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-android-compact-tuner] .tuner-arc { max-width: 128px; }
 }
-
 /* Use the same app chrome on Android Settings. No overlay, lateral drawer, or backdrop. */
 [data-android-settings] > .studio-status { display: none; }
 .studio-workspace-shell[data-settings-page] { display: flex; background: var(--canvas); }
@@ -301,4 +292,343 @@ html[data-platform="android"] .studio-dialog.android-tuner-dialog {
   [data-android-settings-pane] .settings-storage-stats > div { min-width: 0; padding: 7px 5px; }
   [data-android-settings-pane] .settings-storage-stats > div > div:first-child { flex-wrap: wrap; gap: 2px; }
   [data-android-settings-pane] .settings-storage-stats > div > div:last-child { font-size: 13px; line-height: 1.3; }
+}
+
+/* Portal layers are outside the Android shell, so scope through the document. */
+html[data-platform="android"] {
+  --android-overlay-start: max(8px, env(safe-area-inset-top, 0px));
+  --android-overlay-end: max(8px, env(safe-area-inset-bottom, 0px));
+  --android-overlay-inline-start: max(8px, env(safe-area-inset-left, 0px));
+  --android-overlay-inline-end: max(8px, env(safe-area-inset-right, 0px));
+  --android-overlay-available: max(1px, calc(var(--android-overlay-height, 100dvh) - var(--android-overlay-start) - var(--android-overlay-end)));
+}
+/* Dialogs are cards, not pages. Keep gutters even when the content is long,
+   and center inside the visible viewport (including when the keyboard is up). */
+html[data-platform="android"] :is(dialog.studio-dialog, dialog.tab-workbench),
+html[data-platform="android"] dialog.studio-dialog[data-appearance="settings"] {
+  --android-dialog-max-height: min(var(--android-overlay-available), calc(var(--android-overlay-height, 100dvh) * var(--android-dialog-ratio, .82)));
+  --android-dialog-inset-start: max(16px, calc(env(safe-area-inset-left, 0px) + 8px));
+  --android-dialog-inset-end: max(16px, calc(env(safe-area-inset-right, 0px) + 8px));
+  inset-block-start: calc(var(--android-overlay-top, 0px) + var(--android-overlay-start));
+  inset-block-end: calc(100% - var(--android-overlay-top, 0px) - var(--android-overlay-height, 100dvh) + var(--android-overlay-end));
+  inset-inline: var(--android-dialog-inset-start) var(--android-dialog-inset-end);
+  margin: auto;
+  width: min(var(--android-dialog-width, 460px), calc(100% - var(--android-dialog-inset-start) - var(--android-dialog-inset-end)));
+  max-width: none;
+  max-height: var(--android-dialog-max-height);
+  border-radius: 16px;
+}
+html[data-platform="android"] .studio-score-dialog { --android-dialog-width: 640px; }
+html[data-platform="android"] :is(.android-tool-dialog, .android-tuner-dialog) { --android-dialog-width: 600px; }
+html[data-platform="android"] .tab-workbench { --android-dialog-width: 920px; --android-dialog-ratio: .88; }
+html[data-platform="android"] .android-tuner-dialog { overflow: hidden; }
+html[data-platform="android"] :is(.tuner-panel, .harmony-panel, .studio-dialog > section:first-child, [data-android-compact-tuner]) {
+  max-height: calc(var(--android-dialog-max-height, var(--android-overlay-available)) - 2px);
+}
+html[data-platform="android"] :is(.studio-dialog, .tab-workbench)::backdrop {
+  background: rgb(18 27 23 / 28%);
+  backdrop-filter: blur(2px);
+}
+html[data-platform="android"] :is(.studio-dialog, .tab-workbench) :is(.studio-dialog-actions, .tool-dialog-head) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-platform="android"] :is(.library-menu, .android-action-menu, [data-slot="select-content"], [data-slot="popover-content"], [role="menu"]) {
+  min-width: min(var(--radix-popper-anchor-width, 12rem), 12rem);
+  max-width: min(
+    calc(100vw - var(--android-overlay-inline-start) - var(--android-overlay-inline-end)),
+    var(--radix-popper-available-width, 100vw)
+  );
+  max-height: min(var(--android-overlay-available), var(--radix-popper-available-height, 100dvh));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+html[data-platform="android"] :is(.library-menu-item, [role="menuitem"], [role="menuitemcheckbox"], [role="option"]) {
+  min-width: 0;
+  min-height: 40px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-platform="android"] .android-paper-chord-dialog {
+  --android-dialog-width: 392px;
+  --android-dialog-ratio: .70;
+  --android-dialog-max-height: min(520px, var(--android-overlay-available), calc(var(--android-overlay-height, 100dvh) * var(--android-dialog-ratio)));
+  overflow: hidden;
+}
+.android-paper-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(var(--android-dialog-max-height) - 2px);
+}
+.android-paper-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
+.android-paper-heading h3 { min-width: 0; overflow-wrap: anywhere; font-weight: 680; }
+.android-paper-scroll { display: grid; gap: 6px; min-height: 0; padding: 8px 10px; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.android-paper-scroll::-webkit-scrollbar { display: none; }
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] svg { width: min(100%, 60px); height: auto; }
+/* Make room for more shapes without shrinking touch targets or diagram labels. */
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] > button {
+  min-height: 60px; padding-block: 2px; border-color: transparent; border-radius: 10px;
+  background: var(--subtle);
+}
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] > button[aria-pressed="true"] {
+  border-color: var(--brand); background: var(--tint); color: var(--tint-ink); font-weight: 650;
+}
+@media (min-width: 320px) {
+  .android-paper-scroll [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (orientation: portrait) {
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-rows: min-content;
+  }
+  .android-paper-scroll > input[aria-label="谱面和弦名称"] { min-width: 0; }
+  .android-paper-scroll > :is([role="group"], [role="alert"]) { grid-column: 1 / -1; }
+  .android-paper-scroll > [aria-label="本调常用和弦"] + button { grid-column: 2; grid-row: 1; }
+  .android-paper-scroll > [aria-label="本调常用和弦"] button { padding-inline: 5px; }
+}
+@media (orientation: portrait) and (max-width: 359px) {
+  .android-paper-scroll > [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.android-paper-footer { flex: none; display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--border); padding: 6px 10px; }
+.android-paper-footer button { min-height: 36px; padding-inline: 6px; font-size: 12px; }
+.android-paper-footer button[data-variant="ghost"] { color: var(--muted); }
+.android-paper-footer button.android-paper-delete { color: var(--danger); }
+@media (orientation: landscape) and (max-height: 480px) {
+  html[data-platform="android"] .android-paper-chord-dialog { --android-dialog-width: 550px; --android-dialog-ratio: .82; }
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+    grid-auto-rows: min-content;
+    align-items: start;
+  }
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) > :not([aria-label="选择和弦把位"]) { grid-column: 1; }
+  .android-paper-scroll > [role="group"][aria-label="选择和弦把位"] {
+    grid-column: 2; grid-row: 1 / span 5; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start;
+  }
+  html[data-platform="android"] .tab-workbench { --android-dialog-ratio: .90; }
+}
+
+/* Android learning pages: action-first practice, focused fretboard, no nested directory scroll. */
+.theory-studio[data-android-learning] > .theory-workbench-nav { order: 0; padding: 6px 10px; }
+.theory-studio[data-android-learning] > .theory-board-card { order: 1; }
+.theory-studio[data-android-learning] > .theory-workbench-stage { order: 2; }
+.theory-studio[data-android-learning] :is(.theory-board-card, .theory-workbench-actions, .theory-lesson-steps)[hidden] { display: none; }
+.theory-studio[data-android-learning] .theory-workbench-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.theory-studio[data-android-learning="drill"] .theory-workbench-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.theory-studio[data-android-learning] .theory-workbench-tabs button {
+  justify-content: center; min-width: 0; gap: 3px; padding: 5px 2px; border: 1px solid transparent; border-radius: 9px;
+}
+.theory-studio[data-android-learning] .theory-workbench-tabs button[aria-selected="true"] {
+  background: var(--tint); border-color: var(--tint-border);
+}
+.theory-studio[data-android-learning] .theory-workbench-tabs svg { width: 13px; height: 13px; }
+.theory-studio[data-android-learning] .theory-workbench-actions { gap: 2px; padding-top: 4px; }
+.theory-studio[data-android-learning] .theory-workbench-actions > button { min-height: 32px; padding-inline: 6px; font-size: 11px; }
+.theory-studio[data-android-learning] .theory-workbench-actions > .theory-daily-summary { margin-inline-start: auto; font-size: 11px; }
+.theory-studio[data-android-learning] .android-board-quick { gap: 3px; }
+.theory-studio[data-android-learning] .android-board-quick > button { padding-inline: 6px; }
+.theory-studio[data-android-learning] .theory-board-card .android-disclosure-trigger { min-height: 34px; }
+.android-fret-windows { display: flex; flex-wrap: wrap; gap: 4px; }
+.android-fret-windows button, .android-open-string-full {
+  min-height: 34px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--muted);
+}
+.android-fret-windows button[aria-pressed="true"], .android-open-strings button[aria-pressed="true"] {
+  color: var(--tint-ink); background: var(--tint); border-color: var(--tint-border); font-weight: 650;
+}
+.android-open-string-panel { display: grid; gap: 6px; border-radius: 11px; background: var(--subtle); padding: 8px; }
+.android-open-string-panel > div:first-child { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.android-open-string-panel > div:first-child strong { font-size: 13px; }
+.android-open-string-panel small { color: var(--muted); font-size: 11px; }
+.android-open-strings { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.android-open-strings button { display: grid; place-content: center; gap: 2px; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); }
+.android-open-strings button span { font-size: 10px; color: var(--muted); }
+.android-open-strings button strong { font-size: 14px; }
+.android-open-string-full { justify-self: start; border-color: transparent; padding: 0 3px; min-height: 30px; }
+.android-lesson-step {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 7px 9px;
+  border-radius: 7px; background: var(--tint); color: var(--tint-ink); font-size: 12px; overflow-wrap: anywhere;
+}
+.android-lesson-step span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.theory-studio[data-android-learning] .theory-lesson-index .android-disclosure-body:not([hidden]) > :last-child {
+  max-height: none; overflow: visible;
+}
+.theory-studio[data-android-learning] .theory-lesson-header h3 { font-size: 17px; line-height: 1.35; }
+.daily-gym-stage[data-android-practice-home] { grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-library {
+  order: 2; height: auto; max-height: none; overflow: visible;
+}
+.daily-gym-stage[data-android-practice-home] .daily-gym-session { order: 1; height: auto; overflow: visible; padding: 12px; gap: 8px; }
+.daily-gym-stage[data-android-practice-home] [aria-label="练习目录"] { overflow: visible; padding: 7px; }
+.daily-gym-stage[data-android-practice-home] [aria-label="练习目录"] > .android-disclosure + .android-disclosure { margin-top: 5px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-session-heading { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-copy { flex: none; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions { justify-content: flex-start; gap: 4px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-start { min-height: 44px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-transport-primary { justify-content: flex-start; }
+.android-drill-kicker {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap;
+  color: var(--brand); font-size: 12px; font-weight: 700; scroll-margin-block-start: 8px;
+}
+.android-drill-kicker small { color: var(--muted); font-weight: 500; }
+/* The board stays put; only the right workbench owns the long scroll. */
+[data-mobile-task] main:has(> .theory-studio[data-android-landscape-learning]) { overflow: hidden; }
+.theory-studio[data-android-landscape-learning] {
+  display: grid; flex: 1 1 0; height: 100%; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); align-items: stretch;
+}
+.theory-studio[data-android-landscape-learning]:has(> .theory-board-card:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
+}
+.theory-studio[data-android-landscape-learning] > .theory-workbench-nav { grid-row: 1; grid-column: 1 / -1; }
+.theory-studio[data-android-landscape-learning] > .theory-board-card {
+  grid-row: 2; grid-column: 1; min-height: 0; min-width: 0; align-content: start;
+  container: android-landscape-frets / size;
+  padding: 6px 8px; gap: 4px; border-bottom: 0; border-inline-end: 1px solid var(--border);
+  /* Only very short windows/large system text may need a fallback scroll. */
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: none;
+}
+.theory-studio[data-android-landscape-learning] > .theory-board-card::-webkit-scrollbar { display: none; }
+.theory-studio[data-android-landscape-learning] > .theory-workbench-stage {
+  grid-row: 2; grid-column: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+}
+.theory-studio[data-android-landscape-learning]:has(> .theory-board-card:not([hidden])) > .theory-workbench-stage { grid-column: 2; }
+.theory-studio[data-android-landscape-learning] .daily-gym-tab-scroll { max-height: none; min-height: 0; overflow: visible; }
+.theory-studio[data-android-landscape-learning] .theory-board-card h2 { font-size: 14px; }
+.theory-studio[data-android-landscape-learning] .fretboard-caged-focus { font-size: 10px; }
+.theory-studio[data-android-landscape-learning] .theory-board-card :is(.android-board-quick > button, .android-fret-windows > button) {
+  height: 31px; min-height: 31px; font-size: 11px; padding-inline: 6px;
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card [data-android-fit="position"] .theory-cell {
+  min-height: 20px; min-height: clamp(15px, calc((100cqh - 88px) / 6), 25px);
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card [data-android-fit="position"] .theory-cell span {
+  height: clamp(12px, calc((100cqh - 104px) / 6), 19px);
+  width: clamp(12px, calc((100cqh - 104px) / 6), 19px);
+  font-size: clamp(9px, calc((100cqh - 116px) / 9), 12px);
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card .android-open-string-panel { gap: 4px; padding: 6px; }
+.theory-studio[data-android-landscape-learning] .theory-board-card .android-open-strings button { min-height: 38px; }
+html[data-platform="android"] .android-board-settings-dialog { --android-dialog-width: 540px; }
+.android-board-settings-dialog > :is(.theory-controls, .fretboard-commands, .theory-workbench-actions) {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px;
+}
+.android-drill-directory-link {
+  display: inline-flex; gap: 3px; align-items: center; min-height: 32px; padding: 0 4px;
+  border-radius: 7px; color: var(--muted); font-weight: 600;
+}
+@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
+  .theory-studio[data-android-learning="drill"] > .theory-workbench-nav { display: flex; flex-wrap: nowrap; }
+  .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { flex: 1 1 0; max-width: 325px; }
+  .theory-studio[data-android-learning="drill"] .theory-workbench-actions { padding-top: 0; }
+}
+
+/* Mobile compose: let the paper lead, with compact controls when expanded. */
+[data-mobile-task] .android-disclosure[data-compact]:has(> .android-disclosure-body > .compose-toolbar) > .android-disclosure-trigger,
+.score-header[data-android-summary] .android-disclosure-trigger {
+  min-height: 36px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+[data-mobile-task] .android-disclosure[data-compact]:has(> .android-disclosure-body > .compose-toolbar) > .android-disclosure-body {
+  margin-top: 4px;
+}
+[data-mobile-task] .compose-toolbar { padding: 6px 7px; }
+[data-mobile-task] .compose-toolbar .compose-tools { gap: 4px; align-items: center; }
+[data-mobile-task] .compose-toolbar .compose-palette-mode { gap: 4px; }
+[data-mobile-task] .compose-toolbar .compose-document-tools {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
+  flex: 1 0 100%; margin: 0;
+}
+@media (orientation: landscape) and (min-width: 620px) {
+  [data-mobile-task] .compose-toolbar .compose-document-tools { display: contents; }
+}
+[data-mobile-task] .compose-toolbar .compose-toolbar-divider { display: none; }
+[data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] {
+  height: 35px; min-width: 34px; gap: 4px; padding-inline: 6px; border-radius: 7px; font-size: 12px; box-shadow: none;
+}
+[data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] svg { width: 13px; height: 13px; }
+[data-mobile-task] .compose-toolbar .compose-tools > label {
+  min-height: 35px; min-width: 0; gap: 3px; padding: 1px 2px 1px 5px; border-radius: 7px; font-size: 11px;
+}
+[data-mobile-task] .compose-toolbar .compose-tools .studio-select-control[data-slot="select-trigger"] {
+  height: 32px; min-width: 0; max-width: 118px; padding-inline: 5px; gap: 4px; font-size: 12px;
+}
+[data-mobile-task] .compose-toolbar .compose-tools .studio-select-control[data-slot="select-trigger"] svg { width: 13px; height: 13px; }
+[data-mobile-task] .compose-toolbar .compose-palette {
+  flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; padding-top: 5px;
+}
+[data-mobile-task] .compose-palette-chords { display: contents; }
+[data-mobile-task] .compose-toolbar .compose-palette-label {
+  min-width: 30px; min-height: 30px; padding: 0 3px; font-size: 11px;
+}
+[data-mobile-task] .compose-toolbar .compose-palette [data-slot="button"] {
+  height: 32px; min-width: 34px; padding-inline: 5px; border-radius: 6px; font-size: 12px; box-shadow: none;
+}
+[data-mobile-task] .compose-toolbar .compose-layout { margin-top: 5px; padding-top: 5px; }
+[data-mobile-task] .compose-toolbar #a4-controls { margin-top: 5px; }
+
+.score-header[data-android-summary] {
+  container: android-score-meta / inline-size;
+  padding: 6px 8px;
+}
+.score-header[data-android-summary] h1 input { min-height: 32px; }
+.score-header[data-android-summary] .android-disclosure-body:not([hidden]) { margin-top: 4px; }
+.score-header[data-android-summary] .score-header-fields {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: stretch; gap: 4px;
+}
+.score-header[data-android-summary] .score-header-fields > * { grid-column: span 2; }
+.score-header[data-android-summary] .score-header-fields > :where(.score-header-artist) { grid-column: span 4; }
+.score-header[data-android-summary] .score-header-fields > :where(label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: span 3; }
+.score-header[data-android-summary] .score-header-fields > :is(.score-header-field, .score-header-transpose, .score-header-harmony) {
+  min-width: 0; min-height: 35px; padding: 0 5px; border-radius: 7px; gap: 3px;
+}
+.score-header[data-android-summary] .score-header-field {
+  justify-content: space-between;
+  background: var(--subtle); border-color: transparent; color: var(--ink);
+}
+.score-header[data-android-summary] .score-header-field:focus-within { border-color: var(--brand); background: var(--paper); }
+.score-header[data-android-summary] .score-header-field > span { color: var(--muted); font-size: 11px; }
+.score-header[data-android-summary] .score-header-field input {
+  flex: 1; text-align: end; min-width: 0; max-width: 100%; font-size: 12px; color: var(--ink);
+}
+.score-header[data-android-summary] .score-header-select[data-slot="select-trigger"] {
+  color: var(--ink); min-width: 0; height: 32px; font-size: 12px; padding-inline: 1px;
+}
+.score-header[data-android-summary] .score-header-select[data-slot="select-trigger"] svg { width: 12px; height: 12px; }
+.score-header[data-android-summary] .score-header-fields > .score-header-transpose {
+  justify-content: space-between; background: var(--subtle); border-color: var(--border); padding-inline: 2px;
+}
+.score-header[data-android-summary] .score-header-transpose button { color: var(--ink); min-width: 0; height: 32px; padding: 0 2px; border-radius: 6px; font-size: 11px; }
+.score-header[data-android-summary] .score-header-transpose button:hover { background: var(--tint); }
+.score-header[data-android-summary] .score-header-fields > .score-header-harmony {
+  height: 100%; color: var(--tint-ink); background: var(--tint); border-color: var(--tint-border); font-size: 11px; box-shadow: none;
+}
+.score-header[data-android-summary] .score-header-harmony svg { width: 12px; height: 12px; }
+.score-header[data-android-summary] .score-header-fields:not(:has(> .score-header-transpose)) > :is(.score-header-artist, label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: span 2; }
+.score-header[data-android-summary] .score-header-field:has([aria-label="变调夹"]) { padding-inline: 3px; gap: 2px; }
+.score-header[data-android-summary] .score-header-field:has([aria-label="变调夹"]) > span { font-size: 10px; }
+.score-header[data-android-summary] .score-header-select[aria-label="变调夹"] { font-size: 11px; gap: 2px; }
+.score-header[data-android-summary] .score-header-select[aria-label="变调夹"] svg { width: 10px; height: 10px; }
+@container android-score-meta (min-width: 332px) {
+  .score-header[data-android-summary] .score-header-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .score-header[data-android-summary] .score-header-fields > * { grid-column: auto; }
+  .score-header[data-android-summary] .score-header-fields > :where(.score-header-artist) { grid-column: span 2; }
+  .score-header[data-android-summary] .score-header-fields:not(:has(> .score-header-transpose)) > :is(.score-header-artist, label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: auto; }
+}
+@container android-score-meta (min-width: 570px) {
+  .score-header[data-android-summary] .score-header-fields {
+    grid-template-columns: minmax(100px, 1.5fr) repeat(6, minmax(0, 1fr));
+  }
+  .score-header[data-android-summary] .score-header-fields > * { grid-column: auto; }
+}
+@media (max-height: 325px) {
+  .theory-studio[data-android-landscape-learning] > .theory-workbench-nav { padding-block: 2px; }
+  .theory-studio[data-android-landscape-learning] .theory-workbench-tabs button { min-height: 30px; padding-block: 3px; }
+  .theory-studio[data-android-landscape-learning] .theory-workbench-actions > button { min-height: 28px; height: 28px; }
+  .theory-studio[data-android-landscape-learning] > .theory-board-card { padding-block: 4px; gap: 3px; }
+  .theory-studio[data-android-landscape-learning] .theory-fretboard[data-caged] { padding-top: 0; }
+  .theory-studio[data-android-landscape-learning] .fretboard-caged-mark { display: none; }
 }

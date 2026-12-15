@@ -24,3 +24,18 @@ export function useAndroidLayout(): AndroidLayout | undefined {
   const layout = useSyncExternalStore(subscribe, getSnapshot, () => "expanded" as const);
   return androidPractice ? layout : undefined;
 }
+
+const splitLearning = "(orientation: landscape) and (max-height: 479.98px) and (min-width: 620px)";
+function subscribeSplitLearning(change: () => void) {
+  const query = matchMedia(splitLearning);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+function getSplitLearning() { return matchMedia(splitLearning).matches; }
+function noSplitLearning() { return false; }
+
+export function useAndroidLearningSplit() {
+  const { androidPractice } = usePlatform();
+  const fits = useSyncExternalStore(subscribeSplitLearning, getSplitLearning, noSplitLearning);
+  return androidPractice && fits;
+}

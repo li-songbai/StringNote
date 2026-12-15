@@ -148,7 +148,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="theory-lesson-kicker">{lesson.unit} · 第 {lesson.code} 课</span>
             <div className="flex items-center gap-2.5">
-              <span className="text-xs font-medium tabular-nums text-muted-foreground">步骤 {stepIndex + 1} / {lesson.steps.length}</span>
+              {!compactAndroid && <span className="text-xs font-medium tabular-nums text-muted-foreground">步骤 {stepIndex + 1} / {lesson.steps.length}</span>}
               <Button type="button" size="sm" variant={done ? "default" : "outline"} className="h-7.5 rounded-full px-3.5 text-xs font-semibold"
                 onClick={toggleCompleted}>
                 {done ? "✓ 已掌握" : "标记已掌握"}
@@ -162,7 +162,11 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           </div>
 
           {/* Step Underline Tabs */}
-          <div className="theory-lesson-steps" role="group" aria-label="课程步骤">
+          {compactAndroid && <div className="android-lesson-step" aria-label="当前课程步骤">
+            <span>步骤 {Math.min(stepIndex + 1, lesson.steps.length)} / {lesson.steps.length}</span>
+            <strong>{step.title}</strong>
+          </div>}
+          <div className="theory-lesson-steps" hidden={compactAndroid} role="group" aria-label="课程步骤">
             {lesson.steps.map((s, idx) => (
               <button key={s.title} type="button" onClick={() => setStepIndex(idx)} aria-current={idx === stepIndex ? "step" : undefined} title={s.title}
                 className={`theory-lesson-step cursor-pointer border-b-2 text-[13px] ${
@@ -177,7 +181,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
         </div>
 
         <div className="theory-lesson-body min-h-0 flex-1 space-y-3 overflow-y-auto">
-          {step.focus?.hint && (
+          {!compactAndroid && step.focus?.hint && (
             <div className="rounded-xl border border-[var(--tint-border)] bg-accent/80 px-3.5 py-2 text-[13px] font-medium text-accent-foreground">
               {step.focus.hint}
             </div>

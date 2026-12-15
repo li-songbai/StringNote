@@ -112,7 +112,7 @@ export function ScoreHeader({ score, busy, paged, compactAndroid = false, save, 
         onChange={(value) => void save({ kind: "originalKey", value })} />
       <KeyControl label="选调" value={score.SelectedKey ?? ""} empty={score.OriginalKey || "未设"} busy={busy}
         onChange={(value) => void save({ kind: "selectedKey", value })} />
-      {score.Lines.some((line) => line.Chords.length) && <div className="inline-flex items-center gap-0.5 rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-1 py-0.5">
+      {score.Lines.some((line) => line.Chords.length) && <div className="score-header-transpose inline-flex items-center gap-0.5 rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-1 py-0.5">
         <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦降半音" aria-label="降半音"
           disabled={busy} onClick={() => transposeSemitone(-1)}>♭</Button>
         <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦升半音" aria-label="升半音"
