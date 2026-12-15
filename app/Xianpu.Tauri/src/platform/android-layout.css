@@ -408,3 +408,89 @@ html[data-platform="android"] .android-paper-chord-dialog {
   }
   html[data-platform="android"] .tab-workbench { --android-dialog-ratio: .90; }
 }
+
+/* Android learning pages: action-first practice, focused fretboard, no nested directory scroll. */
+.theory-studio[data-android-learning] > .theory-workbench-nav { order: 0; padding: 6px 10px; }
+.theory-studio[data-android-learning] > .theory-board-card { order: 1; }
+.theory-studio[data-android-learning] > .theory-workbench-stage { order: 2; }
+.theory-studio[data-android-learning] :is(.theory-board-card, .theory-workbench-actions, .theory-lesson-steps)[hidden] { display: none; }
+.theory-studio[data-android-learning] .theory-workbench-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.theory-studio[data-android-learning="drill"] .theory-workbench-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.theory-studio[data-android-learning] .theory-workbench-tabs button {
+  justify-content: center; min-width: 0; gap: 3px; padding: 5px 2px; border: 1px solid transparent; border-radius: 9px;
+}
+.theory-studio[data-android-learning] .theory-workbench-tabs button[aria-selected="true"] {
+  background: var(--tint); border-color: var(--tint-border);
+}
+.theory-studio[data-android-learning] .theory-workbench-tabs svg { width: 13px; height: 13px; }
+.theory-studio[data-android-learning] .theory-workbench-actions { gap: 2px; padding-top: 4px; }
+.theory-studio[data-android-learning] .theory-workbench-actions > button { min-height: 32px; padding-inline: 6px; font-size: 11px; }
+.theory-studio[data-android-learning] .theory-workbench-actions > .theory-daily-summary { margin-inline-start: auto; font-size: 11px; }
+.theory-studio[data-android-learning] .android-board-quick { gap: 3px; }
+.theory-studio[data-android-learning] .android-board-quick > button { padding-inline: 6px; }
+.theory-studio[data-android-learning] .theory-board-card .android-disclosure-trigger { min-height: 34px; }
+.android-fret-windows { display: flex; flex-wrap: wrap; gap: 4px; }
+.android-fret-windows button, .android-open-string-full {
+  min-height: 34px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--muted);
+}
+.android-fret-windows button[aria-pressed="true"], .android-open-strings button[aria-pressed="true"] {
+  color: var(--tint-ink); background: var(--tint); border-color: var(--tint-border); font-weight: 650;
+}
+.android-open-string-panel { display: grid; gap: 6px; border-radius: 11px; background: var(--subtle); padding: 8px; }
+.android-open-string-panel > div:first-child { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.android-open-string-panel > div:first-child strong { font-size: 13px; }
+.android-open-string-panel small { color: var(--muted); font-size: 11px; }
+.android-open-strings { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.android-open-strings button { display: grid; place-content: center; gap: 2px; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); }
+.android-open-strings button span { font-size: 10px; color: var(--muted); }
+.android-open-strings button strong { font-size: 14px; }
+.android-open-string-full { justify-self: start; border-color: transparent; padding: 0 3px; min-height: 30px; }
+.android-lesson-step {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 7px 9px;
+  border-radius: 7px; background: var(--tint); color: var(--tint-ink); font-size: 12px; overflow-wrap: anywhere;
+}
+.android-lesson-step span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.theory-studio[data-android-learning] .theory-lesson-index .android-disclosure-body:not([hidden]) > :last-child {
+  max-height: none; overflow: visible;
+}
+.theory-studio[data-android-learning] .theory-lesson-header h3 { font-size: 17px; line-height: 1.35; }
+.daily-gym-stage[data-android-practice-home] { grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-library {
+  order: 2; height: auto; max-height: none; overflow: visible;
+}
+.daily-gym-stage[data-android-practice-home] .daily-gym-session { order: 1; height: auto; overflow: visible; padding: 12px; gap: 8px; }
+.daily-gym-stage[data-android-practice-home] [aria-label="练习目录"] { overflow: visible; padding: 7px; }
+.daily-gym-stage[data-android-practice-home] [aria-label="练习目录"] > .android-disclosure + .android-disclosure { margin-top: 5px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-session-heading { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-copy { flex: none; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions { justify-content: flex-start; gap: 4px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-start { min-height: 44px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-transport-primary { justify-content: flex-start; }
+.android-drill-kicker {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap;
+  color: var(--brand); font-size: 12px; font-weight: 700; scroll-margin-block-start: 8px;
+}
+.android-drill-kicker small { color: var(--muted); font-weight: 500; }
+@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
+  .theory-studio[data-android-learning]:has(> .theory-board-card:not([hidden])) {
+    display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+  .theory-studio[data-android-learning] > .theory-workbench-nav { grid-column: 1 / -1; }
+  .theory-studio[data-android-learning] > .theory-board-card {
+    position: sticky; top: 0; grid-column: 1; border-bottom: 0; max-height: calc(100dvh - 52px); overflow-y: auto;
+  }
+  .theory-studio[data-android-learning] > .theory-workbench-stage { grid-column: 2; }
+  .theory-studio[data-android-learning] .theory-workbench-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .theory-studio[data-android-learning] [data-android-fit="position"] .theory-cell { min-height: 21px; }
+}
+.android-drill-directory-link {
+  display: inline-flex; gap: 3px; align-items: center; min-height: 32px; padding: 0 4px;
+  border-radius: 7px; color: var(--muted); font-weight: 600;
+}
+@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
+  .theory-studio[data-android-learning="drill"] > .theory-workbench-nav { display: flex; flex-wrap: nowrap; }
+  .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { flex: 1 1 0; max-width: 325px; }
+  .theory-studio[data-android-learning="drill"] .theory-workbench-actions { padding-top: 0; }
+}

@@ -104,10 +104,21 @@ const board = esbuild.buildSync({ entryPoints: ["src/platform/android-fretboard.
   platform: "node", format: "cjs", write: false });
 const boardExports = { exports: {} };
 new Function("module", "exports", board.outputFiles[0].text)(boardExports, boardExports.exports);
-const { androidFretWindow } = boardExports.exports;
+const { activeDrillFrets, activeShapeFrets, androidFretWindow, androidLearningFretWindow } = boardExports.exports;
 assert.deepEqual(androidFretWindow(undefined, 17), [0, 17]);
 assert.deepEqual(androidFretWindow([7, 8, 9, 10], 17), [6, 11]);
 assert.deepEqual(androidFretWindow([0, 2], 17), [0, 3]);
 assert.deepEqual(androidFretWindow([15, 17], 17), [14, 17]);
 console.log("ANDROID_BACKGROUND_LIFECYCLE_PASS");
 console.log("ANDROID_FRETBOARD_WINDOW_PASS");
+
+assert.deepEqual(androidLearningFretWindow("auto", undefined, undefined, 17), [0, 5]);
+assert.deepEqual(androidLearningFretWindow("all", [7, 8], undefined, 17), [0, 17]);
+assert.deepEqual(androidLearningFretWindow(12, undefined, undefined, 17), [12, 17]);
+assert.deepEqual(androidLearningFretWindow("auto", [7, 8, 9, 10], undefined, 17), [6, 11]);
+assert.deepEqual(androidLearningFretWindow("auto", undefined, activeShapeFrets([null, 8, 7, 5, 6, 5]), 17), [4, 9]);
+for (const fret of [0, 5, 6, 11, 12, 17]) {
+  const [start, end] = androidLearningFretWindow("auto", activeDrillFrets({ notes: [{ fret }] }), undefined, 17);
+  assert.ok(start <= fret && end >= fret, "practice note must stay visible");
+}
+console.log("ANDROID_LEARNING_WINDOW_PASS");
