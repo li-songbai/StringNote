@@ -902,54 +902,6 @@
     });
   }
 
-  // ─── Fetch Latest GitHub Release (stable releases only) ───────────────────
-  async function loadLatestRelease() {
-    const versionEls = document.querySelectorAll('[data-latest-version]');
-    const setupLink = document.getElementById('download-setup-btn');
-    const legacySetupLink = document.getElementById('download-legacy-setup-btn');
-    const portableLink = document.getElementById('download-portable-btn');
-    // Android has its own release tag; keep its direct link in index.html.
-    const heroDownloadBtn = document.getElementById('hero-download-btn');
-    const releaseMeta = document.getElementById('release-meta-text');
-
-    try {
-      const resp = await fetch('https://api.github.com/repos/li-songbai/StringNote/releases/latest', {
-        headers: { Accept: 'application/vnd.github+json' }
-      });
-      if (!resp.ok) return;
-      const latest = await resp.json();
-      if (!latest || !latest.tag_name) return;
-
-      const tag = latest.tag_name;
-      const published = latest.published_at ? latest.published_at.slice(0, 10) : '';
-      const assets = Array.isArray(latest.assets) ? latest.assets : [];
-
-      // v2.0+ prefers Tauri native NSIS installer (StringNote-Setup-*.exe), falling back to Velopack installer.
-      const nsisSetup = assets.find((a) => /^StringNote-Setup-.*\.exe$/i.test(a.name));
-      const velopackSetup = assets.find((a) => /^StringNote-Install-.*\.exe$/i.test(a.name));
-      const setupAsset = nsisSetup || velopackSetup;
-      const portableAsset = assets.find((a) => /Portable-.*\.zip$/i.test(a.name));
-
-      versionEls.forEach((el) => {
-        el.textContent = tag;
-      });
-
-      if (setupAsset && setupLink) setupLink.href = setupAsset.browser_download_url;
-      if (nsisSetup && velopackSetup && legacySetupLink) {
-        legacySetupLink.href = velopackSetup.browser_download_url;
-        legacySetupLink.hidden = false;
-      }
-      if (setupAsset && heroDownloadBtn) heroDownloadBtn.href = setupAsset.browser_download_url;
-      if (portableAsset && portableLink) portableLink.href = portableAsset.browser_download_url;
-      if (releaseMeta) {
-        const datePart = published ? ` · 发布于 ${published}` : '';
-        releaseMeta.textContent = `当前正式版本：${tag}${datePart}（支持应用内一键检查更新）`;
-      }
-    } catch {
-      // Fallback to static release links already present in HTML
-    }
-  }
-
   document.addEventListener('DOMContentLoaded', () => {
     bindSheetControls();
     renderPreviewSheet();
@@ -964,6 +916,5 @@
     bindTunerAndSoloControls();
     renderTunerDemo('standard');
     bindCatalogFilters();
-    loadLatestRelease();
   });
 })();

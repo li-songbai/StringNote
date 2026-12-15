@@ -8,16 +8,32 @@
 <title>弦笺快速上手 · 从第一首歌开始</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
-<script defer src="./site.js"></script>
+<script defer src="./site.js"></script><script defer src="./score-demo.js"></script>
 </head>
 <body data-page="start">
 <a class="skip" href="#main">跳到内容</a>
 <header class="top"><div class="wrap nav">
 <a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
-<nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html" aria-current="page">快速上手</a><a href="./explore.html">功能</a></nav>
+<nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html" aria-current="page">快速上手</a><a href="./resources.html">曲谱资源</a><a href="./explore.html">功能</a></nav>
 </div></header>
 <main id="main">
 <div class="wrap inner"><p class="eyebrow"><span></span> 第一次使用</p><h1>从第一首歌开始</h1><p class="lead">第一次不用学全套工具。先导入一首、写一份，或者把两小节真正练下来。</p>
+<aside class="callout">想直接导入现成的歌？<a href="./resources.html#song-examples">去曲谱资源找《我不难过》 →</a></aside>
+<section class="platform-card sample-card" data-token-card id="sample" aria-labelledby="sample-title">
+<div class="platform-title"><h2 id="sample-title">原创练习谱：《清晨的窗》</h2><span class="badge">原创练习谱</span></div>
+<p>C 调 · 4/4 · 72 BPM。四小节分解和弦，带可编辑六线谱，不含伴奏。安卓和 Windows 都能导入。</p>
+<div class="actions"><button type="button" class="button primary" id="copy-sample" data-copy-token="./samples/morning-window-share.txt" hidden>复制样谱口令</button><a class="button quiet" href="./samples/morning-window.xianpu.json" download="morning-window.xianpu.json">下载可编辑曲谱 ↓</a></div>
+<p id="sample-status" data-token-status class="sample-status" role="status"></p>
+<p>复制后回到弦笺，或在「写谱 → 导入」里打开口令入口并粘贴。下载文件的话，从同一个导入菜单选文件。</p>
+<details class="sample-manual" id="sample-manual" data-token-manual><summary>复制失败？查看完整口令</summary><textarea readonly id="sample-token" data-token-field aria-label="《清晨的窗》完整口令" rows="3" hidden spellcheck="false"></textarea><p><a href="./samples/morning-window-share.txt">打开纯文本口令</a>，整条复制即可。</p></details>
+<div class="score sample-score" data-score-demo="sample">
+<div class="score-top"><span><i></i> 和弦展示对比</span><span id="demo-key">C 调</span></div>
+<div class="demo-tools" aria-label="和弦展示方式"><button type="button" data-mode="diagram" aria-pressed="true">和弦图</button><button type="button" data-mode="name" aria-pressed="false">和弦名</button><button type="button" data-mode="degree" aria-pressed="false">级数</button><button type="button" data-mode="first" aria-pressed="false">首现图</button></div>
+<div id="bars" data-mode="diagram" aria-label="C 调的和弦进行：C、G、Am7、C"><div><strong>C</strong><span>01</span></div><div><strong>G</strong><span>02</span></div><div><strong>Am7</strong><span>03</span></div><div><strong>C</strong><span>04</span></div></div>
+<div class="score-bottom"><span role="status" id="demo-status">四小节 · 72 BPM · 原创练习谱</span></div>
+</div>
+<p class="micro">导入后试试：把第 2–3 小节设成循环，再从 72 BPM 开始弹。</p>
+</section>
 <div class="guide-grid">
 <article class="platform-card"><div class="platform-title"><h2>安卓：导入一首歌</h2><span class="badge">分享口令</span></div><ol class="guide-list"><li>从分享者发来的原消息里<strong>复制整条消息</strong>。有些口令字符不可见，只复制歌名或截图不行。</li><li>打开弦笺。如果导入提示没弹出，去「写谱」的「导入」，打开口令入口手动粘贴。</li><li>打开导入后的曲谱，切到「练琴」。如果曲谱带六线谱，点「选小节循环」选起点和终点，再开始练。</li></ol></article>
 <article class="platform-card"><div class="platform-title"><h2>Windows：写第一份谱</h2><span class="badge">弹唱记谱</span></div><ol class="guide-list"><li>在「写谱」里新建曲谱，填曲名，输入或粘贴自己的歌词。</li><li>把和弦放到对应的字上。试着右键点一个和弦，挑一个更好按的把位，或者换个色彩和弦。</li><li>在曲谱信息里试试移调。保存后按 <kbd>F5</kbd> 进入练琴，看看自己弹起来顺不顺。</li></ol></article>
