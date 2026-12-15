@@ -1,0 +1,54 @@
+name: 管理官网曲谱资源
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 添加或更新 upsert；下架整首 remove
+        type: choice
+        options: [upsert, remove]
+        default: upsert
+        required: true
+      id:
+        description: 固定曲目 ID（小写英文、数字、短横线；再次更新用同一个 ID）
+        required: true
+        type: string
+      title:
+        description: 曲名或标题（新增时必填）
+        type: string
+      description:
+        description: 页面说明（可填原唱、版本、难度等）
+        type: string
+      vocal_code:
+        description: 弹唱谱可见口令 XIANPU://gz/…（留空保留；填 - 移除）
+        type: string
+      electric_code:
+        description: 电吉他谱可见口令 XIANPU://gz/…（留空保留；填 - 移除）
+        type: string
+      pack_url:
+        description: GitHub Release 的 .xianpu.zip 公开直链（留空保留；填 - 移除）
+        type: string
+      confirm_public:
+        description: 确认这次加入的谱件和伴奏可以供公众下载
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: score-resources-data
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main' && github.actor == 'li-songbai' && github.triggering_actor == 'li-songbai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 校验并写入内容分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node docs/scripts/manage-resources.mjs

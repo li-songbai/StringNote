@@ -15,12 +15,15 @@
     const rec=document.querySelector('#download-rec');
     if(rec){const link=document.createElement('a');link.href='#'+id;link.textContent='查看 '+label+' 安装包 →';rec.append('按当前设备推荐：'+label,link);rec.hidden=false;}
   }
+  function bindTokenCards(){
   for (const card of document.querySelectorAll('[data-token-card]')) {
-    const button=card.querySelector('[data-copy-token]');
+    if (card.dataset.tokenBound) continue;
+    const button=card.querySelector('[data-copy-token],[data-token-inline]');
     const status=card.querySelector('[data-token-status]'),manual=card.querySelector('[data-token-manual]'),field=card.querySelector('[data-token-field]');
     if(!button||!status||!manual||!field)continue;
-    let pending,token;
-    const get=()=>pending??=fetch(button.dataset.copyToken).then(async response=>{
+    card.dataset.tokenBound='true';
+    let pending,token=button.dataset.tokenInline;
+    const get=()=>token?Promise.resolve(token):pending??=fetch(button.dataset.copyToken).then(async response=>{
       if(!response.ok)throw Error('missing token');
       const value=(await response.text()).trim();
       if(!/^XIANPU:\/\/gz\/[A-Za-z0-9_-]+$/.test(value))throw Error('invalid token');
@@ -42,5 +45,7 @@
         if(token){field.value=token;field.hidden=false;field.focus();field.select();}
       }
     });
-  }
+  }  }
+  bindTokenCards();
+  document.addEventListener('stringnote:resources-ready',bindTokenCards);
 })();
