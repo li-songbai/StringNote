@@ -91,14 +91,6 @@
 [data-android-layout="short"] > .studio-status { min-height: 28px; height: auto; }
 [data-android-layout="short"] > .studio-status [role="status"]:not([data-error="true"]) { min-width: 0; }
 
-@media (max-height: 479.98px), (max-width: 599.98px) {
-  html[data-platform="android"] :is(.studio-dialog, .tab-workbench) {
-    max-width: min(100% - 16px, 100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px);
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
-    overscroll-behavior: contain;
-  }
-}
-
 /* Opt in per practice session rather than starting media services automatically. */
 .practice-backing .practice-background-toggle { justify-self: start; }
 .practice-backing .practice-background-toggle[aria-pressed="true"] {
@@ -228,12 +220,6 @@
 [data-mobile-task] .theory-studio .theory-fret-number { min-height: 16px; }
 [data-mobile-task] .theory-studio .theory-fret-number[data-fret-marker] > span { height: 15px; }
 
-html[data-platform="android"] .studio-dialog.android-tuner-dialog {
-  width: min(560px, calc(100vw - 16px)); overflow: hidden;
-}
-[data-android-compact-tuner] {
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 18px);
-}
 [data-android-compact-tuner] .tool-dialog-head { flex: none; padding: 7px 10px; }
 [data-android-compact-tuner] .tuner-body { min-height: 0; padding: 8px 10px; }
 [data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 8px; }
@@ -311,20 +297,36 @@ html[data-platform="android"] {
   --android-overlay-inline-end: max(8px, env(safe-area-inset-right, 0px));
   --android-overlay-available: max(1px, calc(var(--android-overlay-height, 100dvh) - var(--android-overlay-start) - var(--android-overlay-end)));
 }
+/* Dialogs are cards, not pages. Keep gutters even when the content is long,
+   and center inside the visible viewport (including when the keyboard is up). */
 html[data-platform="android"] :is(dialog.studio-dialog, dialog.tab-workbench),
 html[data-platform="android"] dialog.studio-dialog[data-appearance="settings"] {
-  inset-block: calc(var(--android-overlay-top, 0px) + var(--android-overlay-start)) auto;
-  inset-inline: var(--android-overlay-inline-start) var(--android-overlay-inline-end);
-  margin-block: 0;
-  margin-inline: auto;
-  width: min(var(--android-dialog-width, 820px), calc(100vw - var(--android-overlay-inline-start) - var(--android-overlay-inline-end)));
+  --android-dialog-max-height: min(var(--android-overlay-available), calc(var(--android-overlay-height, 100dvh) * var(--android-dialog-ratio, .82)));
+  --android-dialog-inset-start: max(16px, calc(env(safe-area-inset-left, 0px) + 8px));
+  --android-dialog-inset-end: max(16px, calc(env(safe-area-inset-right, 0px) + 8px));
+  inset-block-start: calc(var(--android-overlay-top, 0px) + var(--android-overlay-start));
+  inset-block-end: calc(100% - var(--android-overlay-top, 0px) - var(--android-overlay-height, 100dvh) + var(--android-overlay-end));
+  inset-inline: var(--android-dialog-inset-start) var(--android-dialog-inset-end);
+  margin: auto;
+  width: min(var(--android-dialog-width, 460px), calc(100% - var(--android-dialog-inset-start) - var(--android-dialog-inset-end)));
   max-width: none;
-  max-height: var(--android-overlay-available);
+  max-height: var(--android-dialog-max-height);
+  border-radius: 16px;
 }
-html[data-platform="android"] .studio-editor-dialog { --android-dialog-width: 560px; }
-html[data-platform="android"] .tab-workbench { --android-dialog-width: 1040px; }
+html[data-platform="android"] .studio-score-dialog { --android-dialog-width: 640px; }
+html[data-platform="android"] :is(.android-tool-dialog, .android-tuner-dialog) { --android-dialog-width: 600px; }
+html[data-platform="android"] .tab-workbench { --android-dialog-width: 920px; --android-dialog-ratio: .88; }
+html[data-platform="android"] .android-tuner-dialog { overflow: hidden; }
 html[data-platform="android"] :is(.tuner-panel, .harmony-panel, .studio-dialog > section:first-child, [data-android-compact-tuner]) {
-  max-height: var(--android-overlay-available);
+  max-height: calc(var(--android-dialog-max-height, var(--android-overlay-available)) - 2px);
+}
+html[data-platform="android"] :is(.studio-dialog, .tab-workbench)::backdrop {
+  background: rgb(18 27 23 / 28%);
+  backdrop-filter: blur(2px);
+}
+html[data-platform="android"] :is(.studio-dialog, .tab-workbench) :is(.studio-dialog-actions, .tool-dialog-head) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 html[data-platform="android"] :is(.library-menu, .android-action-menu, [data-slot="select-content"], [data-slot="popover-content"], [role="menu"]) {
   min-width: min(var(--radix-popper-anchor-width, 12rem), 12rem);
@@ -342,21 +344,26 @@ html[data-platform="android"] :is(.library-menu-item, [role="menuitem"], [role="
   white-space: normal;
   overflow-wrap: anywhere;
 }
-html[data-platform="android"] .android-paper-chord-dialog { --android-dialog-width: 440px; overflow: hidden; }
+html[data-platform="android"] .android-paper-chord-dialog {
+  --android-dialog-width: 392px;
+  --android-dialog-ratio: .70;
+  --android-dialog-max-height: min(520px, var(--android-overlay-available), calc(var(--android-overlay-height, 100dvh) * var(--android-dialog-ratio)));
+  overflow: hidden;
+}
 .android-paper-form {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: var(--android-overlay-available);
+  max-height: calc(var(--android-dialog-max-height) - 2px);
 }
-.android-paper-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.android-paper-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
 .android-paper-heading h3 { min-width: 0; overflow-wrap: anywhere; }
-.android-paper-scroll { display: grid; gap: 8px; min-height: 0; padding: 10px 12px; overflow: auto; overscroll-behavior: contain; }
+.android-paper-scroll { display: grid; gap: 8px; min-height: 0; padding: 8px 12px; overflow: auto; overscroll-behavior: contain; }
 .android-paper-scroll [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.android-paper-scroll [role="group"][aria-label="选择和弦把位"] svg { width: min(100%, 80px); height: auto; }
-.android-paper-footer { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); padding: 8px 12px; }
-.android-paper-footer button { min-height: 38px; }
-@media (max-height: 480px) {
-  .android-paper-heading, .android-paper-footer { padding-block: 4px; }
-  .android-paper-footer button { min-height: 34px; }
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] svg { width: min(100%, 72px); height: auto; }
+.android-paper-footer { flex: none; display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--border); padding: 6px 10px; }
+.android-paper-footer button { min-height: 36px; padding-inline: 6px; font-size: 12px; }
+@media (orientation: landscape) and (max-height: 480px) {
+  html[data-platform="android"] .android-paper-chord-dialog { --android-dialog-width: 510px; --android-dialog-ratio: .82; }
+  html[data-platform="android"] .tab-workbench { --android-dialog-ratio: .90; }
 }
