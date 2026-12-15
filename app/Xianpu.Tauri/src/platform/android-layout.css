@@ -472,18 +472,47 @@ html[data-platform="android"] .android-paper-chord-dialog {
   color: var(--brand); font-size: 12px; font-weight: 700; scroll-margin-block-start: 8px;
 }
 .android-drill-kicker small { color: var(--muted); font-weight: 500; }
-@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
-  .theory-studio[data-android-learning]:has(> .theory-board-card:not([hidden])) {
-    display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  }
-  .theory-studio[data-android-learning] > .theory-workbench-nav { grid-column: 1 / -1; }
-  .theory-studio[data-android-learning] > .theory-board-card {
-    position: sticky; top: 0; grid-column: 1; border-bottom: 0; max-height: calc(100dvh - 52px); overflow-y: auto;
-  }
-  .theory-studio[data-android-learning] > .theory-workbench-stage { grid-column: 2; }
-  .theory-studio[data-android-learning] .theory-workbench-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .theory-studio[data-android-learning] [data-android-fit="position"] .theory-cell { min-height: 21px; }
+/* The board stays put; only the right workbench owns the long scroll. */
+[data-mobile-task] main:has(> .theory-studio[data-android-landscape-learning]) { overflow: hidden; }
+.theory-studio[data-android-landscape-learning] {
+  display: grid; flex: 1 1 0; height: 100%; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); align-items: stretch;
+}
+.theory-studio[data-android-landscape-learning]:has(> .theory-board-card:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
+}
+.theory-studio[data-android-landscape-learning] > .theory-workbench-nav { grid-row: 1; grid-column: 1 / -1; }
+.theory-studio[data-android-landscape-learning] > .theory-board-card {
+  grid-row: 2; grid-column: 1; min-height: 0; min-width: 0; align-content: start;
+  container: android-landscape-frets / size;
+  padding: 6px 8px; gap: 4px; border-bottom: 0; border-inline-end: 1px solid var(--border);
+  /* Only very short windows/large system text may need a fallback scroll. */
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: none;
+}
+.theory-studio[data-android-landscape-learning] > .theory-board-card::-webkit-scrollbar { display: none; }
+.theory-studio[data-android-landscape-learning] > .theory-workbench-stage {
+  grid-row: 2; grid-column: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+}
+.theory-studio[data-android-landscape-learning]:has(> .theory-board-card:not([hidden])) > .theory-workbench-stage { grid-column: 2; }
+.theory-studio[data-android-landscape-learning] .daily-gym-tab-scroll { max-height: none; min-height: 0; overflow: visible; }
+.theory-studio[data-android-landscape-learning] .theory-board-card h2 { font-size: 14px; }
+.theory-studio[data-android-landscape-learning] .fretboard-caged-focus { font-size: 10px; }
+.theory-studio[data-android-landscape-learning] .theory-board-card :is(.android-board-quick > button, .android-fret-windows > button) {
+  height: 31px; min-height: 31px; font-size: 11px; padding-inline: 6px;
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card [data-android-fit="position"] .theory-cell {
+  min-height: 20px; min-height: clamp(15px, calc((100cqh - 88px) / 6), 25px);
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card [data-android-fit="position"] .theory-cell span {
+  height: clamp(12px, calc((100cqh - 104px) / 6), 19px);
+  width: clamp(12px, calc((100cqh - 104px) / 6), 19px);
+  font-size: clamp(9px, calc((100cqh - 116px) / 9), 12px);
+}
+.theory-studio[data-android-landscape-learning] .theory-board-card .android-open-string-panel { gap: 4px; padding: 6px; }
+.theory-studio[data-android-landscape-learning] .theory-board-card .android-open-strings button { min-height: 38px; }
+html[data-platform="android"] .android-board-settings-dialog { --android-dialog-width: 540px; }
+.android-board-settings-dialog > :is(.theory-controls, .fretboard-commands, .theory-workbench-actions) {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px;
 }
 .android-drill-directory-link {
   display: inline-flex; gap: 3px; align-items: center; min-height: 32px; padding: 0 4px;
@@ -594,4 +623,12 @@ html[data-platform="android"] .android-paper-chord-dialog {
     grid-template-columns: minmax(100px, 1.5fr) repeat(6, minmax(0, 1fr));
   }
   .score-header[data-android-summary] .score-header-fields > * { grid-column: auto; }
+}
+@media (max-height: 325px) {
+  .theory-studio[data-android-landscape-learning] > .theory-workbench-nav { padding-block: 2px; }
+  .theory-studio[data-android-landscape-learning] .theory-workbench-tabs button { min-height: 30px; padding-block: 3px; }
+  .theory-studio[data-android-landscape-learning] .theory-workbench-actions > button { min-height: 28px; height: 28px; }
+  .theory-studio[data-android-landscape-learning] > .theory-board-card { padding-block: 4px; gap: 3px; }
+  .theory-studio[data-android-landscape-learning] .theory-fretboard[data-caged] { padding-top: 0; }
+  .theory-studio[data-android-landscape-learning] .fretboard-caged-mark { display: none; }
 }

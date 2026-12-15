@@ -1,7 +1,7 @@
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { usePlatform } from "@/platform";
-import { useAndroidLayout } from "@/platform/android-layout";
+import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
@@ -92,6 +92,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const { androidPractice } = usePlatform();
   const [touchRange, setTouchRange] = useState<"off" | "start" | number>("off");
   const layout = useAndroidLayout();
+  const landscapeLearning = useAndroidLearningSplit();
   const mobileLearning = layout === "phone" || layout === "short";
   const [resume] = useState(() => {
     if (!androidPractice) return null;
@@ -269,7 +270,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   useEffect(() => {
     const cursor = tabCursor.current;
-    const viewport = tabViewport.current;
+    const viewport = tabViewport.current?.closest<HTMLElement>("[data-android-landscape-stage]") ?? tabViewport.current;
     if (!cursor || !viewport || current < 0) return;
     const note = cursor.getBoundingClientRect();
     const area = viewport.getBoundingClientRect();
@@ -601,6 +602,27 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const playingBar = current < 0 ? -1 : Math.floor(current / columns);
   const playingColumn = current < 0 ? -1 : current % columns;
 
+  const primaryTransport = (
+<div className="daily-gym-transport-primary">
+          <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
+            className="daily-gym-start"
+            aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
+            {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
+          </Button>
+          <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
+              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
+            <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
+              className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
+              onChange={(event) => setBpm(event.target.valueAsNumber)}
+              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
+            <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
+            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
+              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
+          </ButtonGroup>
+          </div>
+  );
+
   return (
     <div className="daily-gym-stage" data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
       <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={mobileLearning ? libraryId : undefined}>
@@ -716,6 +738,8 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             <Button type="button" size="xs" variant="outline" onClick={() => { setWorkout(null); stop(); }}>结束日课</Button>
           </div>
         </div>}
+        {landscapeLearning && <div className="daily-gym-transport android-landscape-primary-transport"
+          aria-label="开始和速度" data-running={running || undefined}>{primaryTransport}</div>}
         <div className="daily-gym-session-heading">
           <div className="daily-gym-heading-copy">
             <div className="flex flex-wrap items-center gap-2">
@@ -773,24 +797,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         </div>
 
         <div className="daily-gym-transport" aria-label="练习控制" data-running={running || undefined}>
-          <div className="daily-gym-transport-primary">
-          <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
-            className="daily-gym-start"
-            aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
-            {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
-          </Button>
-          <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
-            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
-              aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
-            <Input aria-label="练习速度 BPM" type="number" min={30} max={240} step={1} value={Number.isNaN(bpm) ? "" : bpm} disabled={running}
-              className="h-6 w-14 border-0 p-0 text-center text-xs font-semibold shadow-none"
-              onChange={(event) => setBpm(event.target.valueAsNumber)}
-              onBlur={(event) => setBpm(normalizeDrillBpm(event.currentTarget.valueAsNumber, preset.bpm))} />
-            <ButtonGroupText className="px-1.5 text-[11px] text-muted-foreground">BPM</ButtonGroupText>
-            <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
-              aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
-          </ButtonGroup>
-          </div>
+          {!landscapeLearning && primaryTransport}
           <div className="daily-gym-transport-tools">
             <div className="daily-gym-control-group" role="group" aria-label="声音">
               <Toggle type="button" size="sm" className="daily-gym-control" pressed={demo} disabled={running} onPressedChange={setDemo}>

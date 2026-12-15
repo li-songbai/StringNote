@@ -1,5 +1,6 @@
 import { AndroidDisclosure } from "@/platform/android-disclosure";
-import { useAndroidLayout } from "@/platform/android-layout";
+import { StudioDialog } from "@/components/studio-dialog";
+import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { usePlatform } from "@/platform";
 import { activeDrillFrets, activeShapeFrets, androidFretWindow, androidLearningFretWindow } from "@/platform/android-fretboard";
 import { invokeBinary } from "@/platform/binary-ipc";
@@ -195,6 +196,9 @@ export function TheoryStudio({
   const sizeClass = useAndroidLayout();
   const compactAndroid = sizeClass === "phone" || sizeClass === "short";
   const [boardToolsOpen, setBoardToolsOpen] = useState(false);
+  const landscapeLearning = useAndroidLearningSplit();
+  const [boardSettingsOpen, setBoardSettingsOpen] = useState(false);
+  const boardIsCollapsed = !landscapeLearning && boardCollapsed;
   const [androidBoardChoice, setAndroidBoardChoice] = useState<"auto" | "all" | number>("auto");
   const [androidDrillBoard, setAndroidDrillBoard] = useState<boolean>();
   const showAndroidBoard = mode !== "drill" || (androidDrillBoard ?? !!drillStep);
@@ -581,8 +585,111 @@ export function TheoryStudio({
       { id: "notebook", label: "收集本", icon: Bookmark },
     ] as const;
 
+  const boardCommands = (
+<div className="fretboard-commands" hidden={compactAndroid && !landscapeLearning && !boardToolsOpen} aria-label="指板工具">
+            <div className="fretboard-command-group" role="group" aria-label="指板木色与音色">
+              <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
+              {landscapeLearning ? <StudioSelect label="指板试听音色" value={tone}
+                options={guitarTones.map(({value,label}) => [value,label])} onChange={(value) => {
+                  const next = value as GuitarTone; setTone(next); onToneChange?.(next);
+                }} /> : <Select value={tone} onValueChange={(value) => {
+                const next = value as GuitarTone;
+                setTone(next);
+                onToneChange?.(next);
+              }}>
+                <SelectTrigger size="sm" className="fretboard-tone-trigger" aria-label="指板试听音色">
+                  <Guitar aria-hidden="true" /><SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu">
+                  {guitarTones.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>}
+            </div>
+            <div className="fretboard-command-group" role="group" aria-label="试听">
+              <Button type="button" size="sm" variant="secondary" className="fretboard-audition" hidden={compactAndroid} onClick={() => playShape()}>
+                <Play aria-hidden="true" />播指型
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
+            </div>
+            <div className="fretboard-command-group" role="group" aria-label="指板视图">
+              <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
+              {!landscapeLearning && <><Toggle type="button" size="sm" pressed={compact} disabled={boardCollapsed} onPressedChange={setCompact} aria-label="精简指板"
+                title={compact ? "展开指板高度" : "精简指板高度"}>
+                {compact ? <ChevronsUpDown aria-hidden="true" /> : <ChevronsDownUp aria-hidden="true" />}{compact ? "展开" : "精简"}
+              </Toggle>
+              <Toggle type="button" size="sm" pressed={boardCollapsed} onPressedChange={setBoardCollapsed} aria-label="收起指板"
+                title={boardCollapsed ? "显示 0–17 品指板" : "收起指板，腾出整屏下方工作区"}>
+                {boardCollapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}{boardCollapsed ? "显示指板" : "收起"}
+              </Toggle></>}
+              <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
+                aria-label="指板静音" title={muted ? "取消静音" : "静音"}>
+                {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}{muted ? "取消静音" : "静音"}
+              </Toggle>
+            </div>
+            <Button type="button" size="sm" variant="ghost" className="fretboard-back" onClick={close}><ArrowLeft aria-hidden="true" />返回谱面</Button>
+          </div>
+  );
+  const boardControls = (
+<div className="theory-controls border-t border-border/80 pt-2">
+          {boardKey ? <span className="text-xs text-muted-foreground">指板跟随真歌选调</span> : <>
+          <label>调号 <StudioSelect label="指板调号" value={root}
+            options={pitchNames.map((name, index) => [index, name])}
+            onChange={(value) => { setRoot(Number(value)); setPositionId(""); }} /></label>
+          <StudioSelect label="音阶" value={scale}
+            options={Object.entries(scales).map(([id, value]) => [id, value.label])}
+            onChange={(value) => { setScale(value as ScaleId); setPositionId(""); }} /></>}
+          <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"]]} />
+          <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"}>
+            <ToggleGroupItem value="caged" className="h-7 text-[11px]" title="显示 CAGED 五把位"
+              onClick={() => { if (boardLayer !== "caged") { setLayer("caged"); setPositionId(""); setGrooveShape(null); } }}>CAGED</ToggleGroupItem>
+            <ToggleGroupItem value="3nps" className="h-7 text-[11px]" title="显示每弦三音把位"
+              onClick={() => { if (boardLayer !== "3nps") { setLayer("3nps"); setPositionId(""); setGrooveShape(null); setCapsules(false); } }}>3NPS</ToggleGroupItem>
+          </ToggleGroup>
+          {boardLayer !== "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-caged-controls" aria-label="CAGED 把位"
+            value={cagedControl} onValueChange={(next) => {
+              if (!next) return;
+              setLayer(next === "off" ? "scale" : "caged");
+              setPositionId(next === "off" || next === "all" ? "" : next); setAndroidBoardChoice("auto");
+              setGrooveShape(null);
+            }}>
+            <ToggleGroupItem value="off" title="隐藏 CAGED 把位框">关</ToggleGroupItem>
+            <ToggleGroupItem value="all" title="显示全指板的 CAGED 把位">全</ToggleGroupItem>
+            {cagedLetters.map((letter) => <ToggleGroupItem value={letter} title={`聚焦 ${letter} 形`} key={letter}
+              style={{ color: cagedControl === letter ? "#fff" : cagedColors[letter], backgroundColor: cagedControl === letter ? cagedColors[letter] : undefined }}>{letter}</ToggleGroupItem>)}
+          </ToggleGroup>}
+          {boardLayer === "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-nps-controls" aria-label="3NPS 把位"
+            value={active?.id ?? "all"} onValueChange={(next) => { if (next) { setPositionId(next === "all" ? "" : next); setAndroidBoardChoice("auto"); } }}>
+            <ToggleGroupItem value="all" title="显示全指板的 3NPS 把位">全</ToggleGroupItem>
+            {npsColors.map((color, index) => {
+              const id = String(index), option = positions.find((position) => position.id === id);
+              return <ToggleGroupItem key={id} value={id} disabled={!option}
+                title={option ? `第 ${index + 1} 把 · ${option.label}` : "当前调弦下该把位超出可见品位"}
+                style={active?.id === id ? { color: "white", backgroundColor: color } : undefined}>{index + 1} 把</ToggleGroupItem>;
+            })}
+          </ToggleGroup>}
+          <label>调弦 <StudioSelect label="指板调弦" value={tuningId} onChange={(value) => {
+            setTuning(value as Tuning); setPositionId(""); setSelected(undefined);
+          }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} /></label>
+          {layer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
+            aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>}
+          <label>Capo <StudioSelect label="指板变调夹" value={capo}
+            onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
+            options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} /></label>
+        </div>
+  );
+  const theoryActions = <>
+{onSoloFromFretboard && <Button type="button" variant="ghost" size="sm" onClick={() => {
+              const range = active?.frets.flat() ?? [];
+              onSoloFromFretboard({ key: chordNames[root] + (scales[scale].minor ? "m" : ""), tuning: tuningId,
+                minFret: range.length ? Math.min(...range) : compactAndroid && fittedFocus ? firstFret : 5, maxFret: range.length ? Math.max(...range) : compactAndroid && fittedFocus ? lastFret : 12 });
+            }}><Sparkles aria-hidden="true" />按当前把位编 Solo</Button>}
+            <Button type="button" variant="ghost" size="sm" onClick={captureNote}><Bookmark aria-hidden="true" />收藏当前指板</Button>
+  </>;
+
   return (
-    <section className="theory-studio" data-android-learning={compactAndroid ? mode : undefined} aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
+    <section className="theory-studio" data-android-learning={compactAndroid ? mode : undefined} data-android-landscape-learning={landscapeLearning || undefined} aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
       <div className="theory-board-card" data-android-board={compactAndroid || undefined} hidden={compactAndroid && !showAndroidBoard} id={workbenchId + "-board"}>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
@@ -595,7 +702,7 @@ export function TheoryStudio({
             {boardLayer === "3nps" && <span className="fretboard-caged-focus" style={{ color: active ? npsColors[Number(active.id)] : undefined }}>
               {active ? `3NPS · 第 ${Number(active.id) + 1} 把 · ${active.label}` : `3NPS · 每弦三音 · 全 ${positions.length} 把`}
             </span>}
-            <div className="fretboard-legend relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground" hidden={compactAndroid && !boardToolsOpen}>
+            <div className="fretboard-legend relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground" hidden={compactAndroid && (!boardToolsOpen || landscapeLearning)}>
               {activeJam ? (
                 <>
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-orange-500" />和弦根音</span>
@@ -620,57 +727,19 @@ export function TheoryStudio({
           </div>
           {compactAndroid && <div className="android-board-quick">
             <Button type="button" size="sm" variant="outline" onClick={() => playShape()}><Play aria-hidden="true" />播指型</Button>
-            <Button type="button" size="sm" variant="ghost" aria-expanded={boardToolsOpen}
-              onClick={() => setBoardToolsOpen(!boardToolsOpen)}>工具</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => {
+            {landscapeLearning
+              ? <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setBoardSettingsOpen(true)}>指板设置</Button>
+              : <Button type="button" size="sm" variant="ghost" aria-expanded={boardToolsOpen}
+                onClick={() => setBoardToolsOpen(!boardToolsOpen)}>工具</Button>}
+            {!landscapeLearning && <Button type="button" size="sm" variant="ghost" onClick={() => {
               stageRef.current?.focus({ preventScroll: true });
               stageRef.current?.scrollIntoView({ block: "start" });
-            }}>{mode === "drill" ? "到练习区" : "到内容区"}</Button>
+            }}>{mode === "drill" ? "到练习区" : "到内容区"}</Button>}
           </div>}
-          <div className="fretboard-commands" hidden={compactAndroid && !boardToolsOpen} aria-label="指板工具">
-            <div className="fretboard-command-group" role="group" aria-label="指板木色与音色">
-              <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
-              <Select value={tone} onValueChange={(value) => {
-                const next = value as GuitarTone;
-                setTone(next);
-                onToneChange?.(next);
-              }}>
-                <SelectTrigger size="sm" className="fretboard-tone-trigger" aria-label="指板试听音色">
-                  <Guitar aria-hidden="true" /><SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu">
-                  {guitarTones.map(({ value, label }) => (
-                    <SelectItem key={value} value={value}>{label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="fretboard-command-group" role="group" aria-label="试听">
-              <Button type="button" size="sm" variant="secondary" className="fretboard-audition" hidden={compactAndroid} onClick={() => playShape()}>
-                <Play aria-hidden="true" />播指型
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
-            </div>
-            <div className="fretboard-command-group" role="group" aria-label="指板视图">
-              <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
-              <Toggle type="button" size="sm" pressed={compact} disabled={boardCollapsed} onPressedChange={setCompact} aria-label="精简指板"
-                title={compact ? "展开指板高度" : "精简指板高度"}>
-                {compact ? <ChevronsUpDown aria-hidden="true" /> : <ChevronsDownUp aria-hidden="true" />}{compact ? "展开" : "精简"}
-              </Toggle>
-              <Toggle type="button" size="sm" pressed={boardCollapsed} onPressedChange={setBoardCollapsed} aria-label="收起指板"
-                title={boardCollapsed ? "显示 0–17 品指板" : "收起指板，腾出整屏下方工作区"}>
-                {boardCollapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}{boardCollapsed ? "显示指板" : "收起"}
-              </Toggle>
-              <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
-                aria-label="指板静音" title={muted ? "取消静音" : "静音"}>
-                {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}{muted ? "取消静音" : "静音"}
-              </Toggle>
-            </div>
-            <Button type="button" size="sm" variant="ghost" className="fretboard-back" onClick={close}><ArrowLeft aria-hidden="true" />返回谱面</Button>
-          </div>
+          {!landscapeLearning && boardCommands}
         </div>
 
-        {!boardCollapsed && !usesOpenStrings && activeLessonFocus?.hint && (
+        {!landscapeLearning && !boardIsCollapsed && !usesOpenStrings && activeLessonFocus?.hint && (
           <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[var(--tint-border)] bg-accent/85 px-2.5 py-0.5 text-[11px] font-medium text-accent-foreground">
             <span className="size-1.5 rounded-full bg-primary" />
             {activeLessonFocus.hint}
@@ -678,7 +747,7 @@ export function TheoryStudio({
         )}
 
         {/* 0-17 Fretboard */}
-        {compactAndroid && !boardCollapsed && !usesOpenStrings && (
+        {compactAndroid && !boardIsCollapsed && !usesOpenStrings && (
           <div className="android-fret-windows" role="group" aria-label="指板显示范围">
             {[0, 6, 12].map((fret) => <button key={fret} type="button"
               aria-pressed={androidBoardChoice === fret || (androidBoardChoice === "auto" && firstFret === fret && lastFret === fret + 5)}
@@ -687,7 +756,7 @@ export function TheoryStudio({
             {focusedCoordinate && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
           </div>
         )}
-        {compactAndroid && usesOpenStrings && !boardCollapsed && (
+        {compactAndroid && usesOpenStrings && !boardIsCollapsed && (
           <div className="android-open-string-panel" aria-label="空弦试听">
             <div><strong>认识六根空弦</strong><small>从 6 弦到 1 弦，点按试听</small></div>
             <div className="android-open-strings">
@@ -702,7 +771,7 @@ export function TheoryStudio({
             <button className="android-open-string-full" type="button" onClick={() => setAndroidBoardChoice("all")}>查看全指板</button>
           </div>
         )}
-        {!boardCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={compact || undefined} data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}>
+        {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={compact || undefined} data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}>
           <div className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
             data-wood={wood} data-caged={coordinateOutlines.length > 0 || undefined} aria-label="六弦指板">
             {!!coordinateOutlines.length && <div className="fretboard-caged-overlay" aria-label="可见指板把位">
@@ -849,54 +918,8 @@ export function TheoryStudio({
           </div>
         </div>}
 
-        {!boardCollapsed && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
-          hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>
-        <div className="theory-controls border-t border-border/80 pt-2">
-          {boardKey ? <span className="text-xs text-muted-foreground">指板跟随真歌选调</span> : <>
-          <label>调号 <StudioSelect label="指板调号" value={root}
-            options={pitchNames.map((name, index) => [index, name])}
-            onChange={(value) => { setRoot(Number(value)); setPositionId(""); }} /></label>
-          <StudioSelect label="音阶" value={scale}
-            options={Object.entries(scales).map(([id, value]) => [id, value.label])}
-            onChange={(value) => { setScale(value as ScaleId); setPositionId(""); }} /></>}
-          <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"]]} />
-          <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"}>
-            <ToggleGroupItem value="caged" className="h-7 text-[11px]" title="显示 CAGED 五把位"
-              onClick={() => { if (boardLayer !== "caged") { setLayer("caged"); setPositionId(""); setGrooveShape(null); } }}>CAGED</ToggleGroupItem>
-            <ToggleGroupItem value="3nps" className="h-7 text-[11px]" title="显示每弦三音把位"
-              onClick={() => { if (boardLayer !== "3nps") { setLayer("3nps"); setPositionId(""); setGrooveShape(null); setCapsules(false); } }}>3NPS</ToggleGroupItem>
-          </ToggleGroup>
-          {boardLayer !== "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-caged-controls" aria-label="CAGED 把位"
-            value={cagedControl} onValueChange={(next) => {
-              if (!next) return;
-              setLayer(next === "off" ? "scale" : "caged");
-              setPositionId(next === "off" || next === "all" ? "" : next); setAndroidBoardChoice("auto");
-              setGrooveShape(null);
-            }}>
-            <ToggleGroupItem value="off" title="隐藏 CAGED 把位框">关</ToggleGroupItem>
-            <ToggleGroupItem value="all" title="显示全指板的 CAGED 把位">全</ToggleGroupItem>
-            {cagedLetters.map((letter) => <ToggleGroupItem value={letter} title={`聚焦 ${letter} 形`} key={letter}
-              style={{ color: cagedControl === letter ? "#fff" : cagedColors[letter], backgroundColor: cagedControl === letter ? cagedColors[letter] : undefined }}>{letter}</ToggleGroupItem>)}
-          </ToggleGroup>}
-          {boardLayer === "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-nps-controls" aria-label="3NPS 把位"
-            value={active?.id ?? "all"} onValueChange={(next) => { if (next) { setPositionId(next === "all" ? "" : next); setAndroidBoardChoice("auto"); } }}>
-            <ToggleGroupItem value="all" title="显示全指板的 3NPS 把位">全</ToggleGroupItem>
-            {npsColors.map((color, index) => {
-              const id = String(index), option = positions.find((position) => position.id === id);
-              return <ToggleGroupItem key={id} value={id} disabled={!option}
-                title={option ? `第 ${index + 1} 把 · ${option.label}` : "当前调弦下该把位超出可见品位"}
-                style={active?.id === id ? { color: "white", backgroundColor: color } : undefined}>{index + 1} 把</ToggleGroupItem>;
-            })}
-          </ToggleGroup>}
-          <label>调弦 <StudioSelect label="指板调弦" value={tuningId} onChange={(value) => {
-            setTuning(value as Tuning); setPositionId(""); setSelected(undefined);
-          }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} /></label>
-          {layer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
-            aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>}
-          <label>Capo <StudioSelect label="指板变调夹" value={capo}
-            onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
-            options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} /></label>
-        </div></AndroidDisclosure>}
+        {!landscapeLearning && !boardIsCollapsed && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
+          hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>}
       </div>
 
       <div className="theory-workbench-nav">
@@ -930,17 +953,18 @@ export function TheoryStudio({
               <Clock3 aria-hidden="true" />5 分钟练耳热身
             </Button>
           </div>
-          : <div className="theory-workbench-actions" hidden={compactAndroid && !boardToolsOpen}>
-            {onSoloFromFretboard && <Button type="button" variant="ghost" size="sm" onClick={() => {
-              const range = active?.frets.flat() ?? [];
-              onSoloFromFretboard({ key: chordNames[root] + (scales[scale].minor ? "m" : ""), tuning: tuningId,
-                minFret: range.length ? Math.min(...range) : compactAndroid && fittedFocus ? firstFret : 5, maxFret: range.length ? Math.max(...range) : compactAndroid && fittedFocus ? lastFret : 12 });
-            }}><Sparkles aria-hidden="true" />按当前把位编 Solo</Button>}
-            <Button type="button" variant="ghost" size="sm" onClick={captureNote}><Bookmark aria-hidden="true" />收藏当前指板</Button>
+          : <div className="theory-workbench-actions" hidden={compactAndroid && (!boardToolsOpen || landscapeLearning)}>{theoryActions}
           </div>}
       </div>
 
-      <div className="theory-workbench-stage" ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
+      {landscapeLearning && boardSettingsOpen && (
+        <StudioDialog label="指板设置" className="android-board-settings-dialog" close={() => setBoardSettingsOpen(false)} editor={{ busy: false }}>
+          {boardControls}
+          {boardCommands}
+          {mode === "theory" && <div className="theory-workbench-actions">{theoryActions}</div>}
+        </StudioDialog>
+      )}
+      <div className="theory-workbench-stage" data-android-landscape-stage={landscapeLearning || undefined} ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
       {panel === "drill" && <TheoryDrill root={root} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds} onStep={showDrillStep} save={saveDrill} insert={insertDrill} message={message} />}
       {grooveMounted && <Card className="studio-groove-pane min-h-0 flex-1 overflow-y-auto rounded-2xl border-border p-5" style={{ boxShadow: "var(--shadow-card)" }} hidden={panel !== "groove"}><TheoryGroove root={root} minor={scales[scale].minor} scaleId={scale} tuning={tuning} tone={tone}
         active={panel === "groove"} addedChord={addedChord} importedChords={importedGrooveChords}
