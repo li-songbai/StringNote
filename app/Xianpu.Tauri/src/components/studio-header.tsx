@@ -112,7 +112,7 @@ export function StudioHeader({
   onStepSong,
   message,
 }: StudioHeaderProps) {
-  const { androidPractice } = usePlatform();
+  const { androidPractice, macosShell } = usePlatform();
   const score = current?.score;
   const exportItems = current && (
       <>
@@ -147,10 +147,10 @@ export function StudioHeader({
         <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"
           onSelect={() => onExportFile("mid")}>导出标准 MIDI</DropdownMenu.Item>
         <DropdownMenu.Item id="save-score" className="library-menu-item studio-file-menu-item"
-          onSelect={() => onExportFile("xianpu.json")}>导出 .xianpu.json</DropdownMenu.Item>
+          onSelect={() => onExportFile("xianpu.json")}>{macosShell ? "导出 .xianpu" : "导出 .xianpu.json"}</DropdownMenu.Item>
         {current.backing && (
           <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-            onSelect={() => onExportFile("xianpu.zip")}>{androidPractice ? "分享练琴包 (.zip)" : "导出练琴包 (.zip)"}</DropdownMenu.Item>
+            onSelect={() => onExportFile("xianpu.zip")}>{androidPractice ? "分享练琴包 (.zip)" : macosShell ? "导出练琴包 (.xianpupack)" : "导出练琴包 (.zip)"}</DropdownMenu.Item>
         )}
         <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
           onSelect={() => toggleDrawer("share")}>口令 / 二维码名片卡</DropdownMenu.Item>

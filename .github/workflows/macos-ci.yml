@@ -1,0 +1,102 @@
+name: macOS build and smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/macos-release]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/Xianpu.Tauri/**'
+      - 'assets/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/macos-ci.yml'
+      - 'scripts/*macos*'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-smoke:
+    name: macOS smoke (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-macos-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target-macos-ci'
+          key: macos-${{ matrix.target }}
+      - name: Install frontend dependencies and test
+        working-directory: app/Xianpu.Tauri
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Clippy and Rust tests
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+      - name: Build QA app (not notarized)
+        working-directory: app/Xianpu.Tauri
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
+      - name: Build and verify a QA disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$CARGO_TARGET_DIR/${{ matrix.target }}/release/bundle/macos/StringNote.app"
+          staging="$(mktemp -d)"
+          ditto "$app" "$staging/StringNote.app"
+          ln -s /Applications "$staging/Applications"
+          dmg="$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg"
+          hdiutil create -ov -volname 'StringNote QA' -srcfolder "$staging" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+      - name: Test the installed QA image and capture the actual app
+        shell: bash
+        run: |
+          bash scripts/verify-macos-qa-package.sh "$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg" ${{ matrix.arch }} "$RUNNER_TEMP/StringNote-macOS-${{ matrix.arch }}.png"
+      - name: Upload actual app screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: StringNote-macOS-screenshot-${{ matrix.arch }}
+          path: '${{ runner.temp }}/StringNote-macOS-${{ matrix.arch }}.png'
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload QA image (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: StringNote-macOS-QA-${{ matrix.arch }}
+          path: '${{ runner.temp }}/StringNote-macOS-QA-${{ matrix.arch }}.dmg'
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload startup logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-log-${{ matrix.arch }}
+          path: '${{ runner.temp }}/stringnote-qa.*/*.log'
+          if-no-files-found: ignore

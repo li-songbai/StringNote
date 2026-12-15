@@ -14,6 +14,8 @@ import { useSession, type Message, type OpenScore } from "@/session";
 import { decodeShareInput, embedScoreInPng, looksLikeShareInput } from "@/share-code";
 import { namedUpload, takeFile, upload } from "@/api/studio-types";
 import { isAndroidUi } from "@/platform/android";
+import { usePlatform } from "@/platform";
+import { scoreExportExtension } from "@/platform/macos";
 
 export interface UseScoreIoOptions {
   current: OpenScore | null;
@@ -49,6 +51,7 @@ export function useScoreIo({
   message,
 }: UseScoreIoOptions) {
   const [guitarPro, setGuitarPro] = useState<GuitarProImport>();
+  const { macosShell } = usePlatform();
 
   async function importLegacyBytes(bytes: Awaited<ReturnType<typeof upload>>) {
     const result = await invokeBinary<{
@@ -228,14 +231,18 @@ export function useScoreIo({
         message("已打开练琴包的系统分享。");
         return;
       }
+      const scoreExtension = scoreExportExtension("xianpu.json", macosShell);
+      const packExtension = scoreExportExtension("xianpu.zip", macosShell);
       const filters = {
-        "xianpu.json": { name: "弦笺曲谱", extensions: ["json"] },
-        "xianpu.zip": { name: "弦笺练琴包", extensions: ["zip"] },
+        "xianpu.json": { name: "弦笺曲谱", extensions: [scoreExtension.filter] },
+        "xianpu.zip": { name: "弦笺练琴包", extensions: [packExtension.filter] },
         png: { name: "PNG", extensions: ["png"] },
         pdf: { name: "PDF", extensions: ["pdf"] },
         mid: { name: "标准 MIDI", extensions: ["mid"] },
       };
-      const path = await save({ defaultPath: `${title || "弦笺曲谱"}.${extension}`, filters: [filters[extension]] });
+      const suffix = extension === "xianpu.json" ? scoreExtension.suffix
+        : extension === "xianpu.zip" ? packExtension.suffix : extension;
+      const path = await save({ defaultPath: `${title || "弦笺曲谱"}.${suffix}`, filters: [filters[extension]] });
       if (!path) return;
       let bytes: Uint8Array;
       if (extension === "pdf" && printLayout) {

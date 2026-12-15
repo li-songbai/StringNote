@@ -4,6 +4,7 @@ import { installAndroidLifecycle } from "./platform/android";
 
 export type PlatformCapabilities = {
   windowsShell: boolean;
+  macosShell: boolean;
   desktopUpdates: boolean;
   legacyWpf: boolean;
   androidPractice: boolean;
@@ -11,7 +12,7 @@ export type PlatformCapabilities = {
 
 function provisionalCapabilities(userAgent: string): PlatformCapabilities {
   const windows = /Windows/i.test(userAgent) && !/Android/i.test(userAgent);
-  return { windowsShell: windows, desktopUpdates: windows, legacyWpf: windows,
+  return { windowsShell: windows, macosShell: false, desktopUpdates: windows, legacyWpf: windows,
     androidPractice: /Android/i.test(userAgent) };
 }
 

@@ -85,6 +85,7 @@ pub(crate) use windows::desktop_plugins;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PlatformCapabilities {
     windows_shell: bool,
+    macos_shell: bool,
     desktop_updates: bool,
     legacy_wpf: bool,
     android_practice: bool,
@@ -94,6 +95,7 @@ pub(crate) struct PlatformCapabilities {
 pub(crate) fn platform_capabilities() -> PlatformCapabilities {
     PlatformCapabilities {
         windows_shell: cfg!(target_os = "windows"),
+        macos_shell: cfg!(target_os = "macos"),
         desktop_updates: cfg!(target_os = "windows"),
         legacy_wpf: cfg!(target_os = "windows"),
         android_practice: cfg!(target_os = "android"),
@@ -124,6 +126,8 @@ pub(crate) fn configure_file_open(app: &tauri::AppHandle, directory: &std::path:
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub(crate) fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "windows")]
@@ -135,7 +139,9 @@ pub(crate) fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
 pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     #[cfg(target_os = "windows")]
     windows::tray::on_window_event(window, event);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    macos::on_window_event(window, event);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = (window, event);
 }
 
@@ -150,14 +156,18 @@ pub(super) fn update_tray_close_label(app: &tauri::AppHandle, enabled: bool) {
 pub(crate) fn set_practice_fullscreen(window: tauri::Window, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::set_practice_fullscreen(&window, enabled) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    { macos::set_practice_fullscreen(&window, enabled) }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = (window, enabled); Err("此平台暂不支持练曲全屏。".into()) }
 }
 
 pub(crate) fn open_directory(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::open_directory(path) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    { macos::open_directory(path) }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = path; Err("此平台暂不支持打开曲库目录。".into()) }
 }
 
@@ -165,6 +175,15 @@ pub(crate) fn open_directory(path: &str) -> Result<(), String> {
 pub(crate) fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::open_external_url(&url) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    { macos::open_external_url(&url) }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = url; Err("此平台暂不支持直接打开外部链接。".into()) }
+}
+
+pub(crate) fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    #[cfg(target_os = "macos")]
+    macos::on_run_event(app, event);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, event);
 }

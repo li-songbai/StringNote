@@ -1,4 +1,5 @@
 import "./ear-trainer";
+import "./macos-platform";
 import { chordAlternatives } from "../src/chord-diagram";
 import assert from "node:assert/strict";
 import { exporter, importer, model } from "@coderline/alphatab/core";

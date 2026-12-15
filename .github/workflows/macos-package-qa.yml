@@ -1,0 +1,124 @@
+name: Verify delivered macOS disk images
+
+on:
+  push:
+    branches: [feat/macos-release]
+    paths: ['.github/workflows/macos-package-qa.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  delivered-image:
+    name: Installed QA image (${{ matrix.arch }})
+    timeout-minutes: 10
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Download the delivered DMG, not a rebuild
+        uses: actions/download-artifact@v4
+        with:
+          name: StringNote-macOS-QA-${{ matrix.arch }}
+          path: ${{ runner.temp }}/delivered-dmg
+          github-token: ${{ github.token }}
+          run-id: '49345782391'
+      - name: Mount, install and test the delivered DMG
+        shell: bash
+        env:
+          QA_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/stringnote-package-qa.XXXXXX")"
+          mount="$root/mount"
+          app="$root/Applications/StringNote.app"
+          library="$root/library"
+          dmg="$RUNNER_TEMP/delivered-dmg/StringNote-macOS-QA-$QA_ARCH.dmg"
+          pid=""
+          mounted=0
+          stop_app() {
+            if [[ -n "$pid" ]]; then
+              kill "$pid" 2>/dev/null || true
+              for attempt in {1..10}; do
+                if ! kill -0 "$pid" 2>/dev/null; then break; fi
+                sleep 1
+              done
+              if kill -0 "$pid" 2>/dev/null; then return 1; fi
+              wait "$pid" 2>/dev/null || true
+              pid=""
+            fi
+          }
+          cleanup() {
+            stop_app || true
+            if [[ "$mounted" == 1 ]]; then hdiutil detach "$mount" || true; fi
+          }
+          trap cleanup EXIT
+          trap 'for log in "$root"/*.log; do if [[ -f "$log" ]]; then cat "$log"; fi; done' ERR
+          mkdir -p "$mount" "$root/Applications" "$library"
+          shasum -a 256 "$dmg"
+          hdiutil verify "$dmg"
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          mounted=1
+          test "$(readlink "$mount/Applications")" = /Applications
+          ditto "$mount/StringNote.app" "$app"
+          hdiutil detach "$mount"
+          mounted=0
+          plist="$app/Contents/Info.plist"
+          plutil -lint "$plist"
+          test "$(uname -m)" = "$QA_ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = app.stringnote.desktop
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 13.0
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist")"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$QA_ARCH"
+          /usr/bin/python3 - "$plist" <<'PY'
+          import plistlib
+          import sys
+          with open(sys.argv[1], 'rb') as f:
+              plist = plistlib.load(f)
+          extensions = {
+              extension
+              for doc in plist.get('CFBundleDocumentTypes', [])
+              for extension in doc.get('CFBundleTypeExtensions', [])
+          }
+          assert {'xianpu', 'xianpupack'} <= extensions, extensions
+          assert not {'json', 'zip'} & extensions, extensions
+          generic = {'public.json', 'public.zip-archive', 'com.pkware.zip-archive'}
+          declared = {uti for doc in plist.get('CFBundleDocumentTypes', []) for uti in doc.get('LSItemContentTypes', [])}
+          if generic & declared:
+              print('::warning::This package advertises a generic document type: ' + ', '.join(sorted(generic & declared)))
+          PY
+          start_app() {
+            XIANPU_TAURI_DATA_DIR="$library" "$app/Contents/MacOS/$executable" > "$root/$1.log" 2>&1 &
+            pid=$!
+            for attempt in {1..25}; do
+              kill -0 "$pid" || return 1
+              if [[ -s "$library/stringnote.db" ]]; then break; fi
+              sleep 1
+            done
+            test -s "$library/stringnote.db"
+            sleep 4
+            kill -0 "$pid"
+          }
+          start_app first
+          identity="$(stat -f '%d:%i' "$library/stringnote.db")"
+          stop_app
+          test "$(sqlite3 "$library/stringnote.db" 'PRAGMA quick_check;')" = ok
+          start_app second
+          test "$(stat -f '%d:%i' "$library/stringnote.db")" = "$identity"
+          # Launch Services delivery smoke only: no UI acceptance or content import is asserted.
+          printf '{}\n' > "$root/QA sample.xianpu"
+          open -a "$app" "$root/QA sample.xianpu"
+          sleep 3
+          kill -0 "$pid"
+          stop_app
+          test "$(sqlite3 "$library/stringnote.db" 'PRAGMA quick_check;')" = ok
+          printf '%s\n' 'DMG mount/copy, architecture, declarations, two launches and SQLite integrity passed.'
+          printf '%s\n' 'No claim about actual score import, physical audio, microphone, or Gatekeeper first launch.'

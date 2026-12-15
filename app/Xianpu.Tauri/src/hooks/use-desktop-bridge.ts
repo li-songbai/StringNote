@@ -1,5 +1,6 @@
 import { invokeBinary } from "@/platform/binary-ipc";
 import { usePlatform } from "@/platform";
+import { isMacOpenShortcut } from "@/platform/macos";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -51,6 +52,7 @@ export interface UseDesktopBridgeOptions {
   refreshLibrary: () => void;
   togglePaperTabPreview: (section: number) => Promise<void>;
   onTrayCheckUpdate?: () => void;
+  onMacOpenFile?: () => void;
   onStepSong?: (delta: -1 | 1) => void;
   onOpenShortcuts?: () => void;
   message: Message;
@@ -89,17 +91,30 @@ export function useDesktopBridge({
   refreshLibrary,
   togglePaperTabPreview,
   onTrayCheckUpdate,
+  onMacOpenFile,
   onStepSong,
   onOpenShortcuts,
   message,
 }: UseDesktopBridgeOptions) {
-  const { windowsShell } = usePlatform();
+  const { windowsShell, macosShell } = usePlatform();
+  const platformFileOpen = windowsShell || macosShell;
   const [desktopTray, setDesktopTray] = useState<DesktopTrayState>();
   const [practiceFullscreen, setPracticeFullscreen] = useState(false);
   const fullscreenSwitching = useRef(false);
+  const canPracticeFullscreen = macosShell || Boolean(desktopTray?.practiceFullscreen);
+
+  useEffect(() => {
+    if (!macosShell) return;
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void listen("stringnote-macos-fullscreen-exited", () => setPracticeFullscreen(false))
+      .then((unlisten) => { if (cancelled) unlisten(); else dispose = unlisten; })
+      .catch(() => undefined);
+    return () => { cancelled = true; dispose?.(); };
+  }, [macosShell]);
 
   const changePracticeFullscreen = useCallback((enabled: boolean) => {
-    if (!desktopTray?.practiceFullscreen || fullscreenSwitching.current) return;
+    if (!canPracticeFullscreen || fullscreenSwitching.current) return;
     fullscreenSwitching.current = true;
     void invoke("set_practice_fullscreen", { enabled })
       .then(() => {
@@ -109,7 +124,7 @@ export function useDesktopBridge({
         fullscreenSwitching.current = false;
         message(String(error), true);
       });
-  }, [desktopTray?.practiceFullscreen, message]);
+  }, [canPracticeFullscreen, message]);
 
   useEffect(() => {
     if (mode !== "practice" && practiceFullscreen) changePracticeFullscreen(false);
@@ -171,10 +186,12 @@ export function useDesktopBridge({
     return () => { active = false; dispose?.(); };
   }, [setDrawer, switchMode, windowsShell]);
 
-  // Windows shell file-open queue
+  // Requests can arrive before the WebView starts listening.
   const [externalOpenVersion, setExternalOpenVersion] = useState(0);
+  const externalOpenInFlight = useRef(false);
+  const externalOpenNeedsRescan = useRef(false);
   useEffect(() => {
-    if (!windowsShell) return;
+    if (!platformFileOpen) return;
     let cancelled = false;
     let dispose: (() => void) | undefined;
     void listen("stringnote-platform-open", () => setExternalOpenVersion((version) => version + 1)).then((unlisten) => {
@@ -185,29 +202,42 @@ export function useDesktopBridge({
       }
     }).catch(() => undefined);
     return () => { cancelled = true; dispose?.(); };
-  }, [windowsShell]);
+  }, [platformFileOpen]);
 
   const processExternalOpen = useEffectEvent(async () => {
     if (busyRef.current) return;
-    const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
-    if (!ticket) return;
-    await perform(async () => {
-      if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: "从 Windows 打开曲谱" })) {
-        await invoke("dismiss_platform_open", { id: ticket.id });
-        return;
+    if (externalOpenInFlight.current) {
+      externalOpenNeedsRescan.current = true;
+      return;
+    }
+    externalOpenInFlight.current = true;
+    try {
+      const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
+      if (!ticket) return;
+      await perform(async () => {
+        if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱" })) {
+          await invoke("dismiss_platform_open", { id: ticket.id });
+          return;
+        }
+        const imported = await invoke<OpenScore>("import_platform_open", { id: ticket.id });
+        autoOpenedRef.current = true;
+        open(imported);
+        refreshLibrary();
+        message(`已打开「${ticket.name}」并存入曲库。`);
+      });
+    } finally {
+      externalOpenInFlight.current = false;
+      if (externalOpenNeedsRescan.current) {
+        externalOpenNeedsRescan.current = false;
+        setExternalOpenVersion((version) => version + 1);
       }
-      const imported = await invoke<OpenScore>("import_platform_open", { id: ticket.id });
-      autoOpenedRef.current = true;
-      open(imported);
-      refreshLibrary();
-      message(`已打开「${ticket.name}」并存入曲库。`);
-    });
+    }
   });
 
   useEffect(() => {
-    if (!windowsShell || busy) return;
+    if (!platformFileOpen || busy) return;
     void processExternalOpen().catch((error) => message(String(error), true));
-  }, [busy, externalOpenVersion, message, windowsShell]);
+  }, [busy, externalOpenVersion, message, platformFileOpen]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -217,7 +247,7 @@ export function useDesktopBridge({
       // Dialogs and transient menus own their keyboard interactions.
       if (document.querySelector("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [role=menu][data-state=open], [role=listbox][data-state=open]")
         || focus?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
-      if (event.key === "F11" && mode === "practice" && desktopTray?.practiceFullscreen
+      if (event.key === "F11" && mode === "practice" && canPracticeFullscreen
         && !focus?.closest("dialog[open], [role=menu]")) {
         event.preventDefault();
         if (!event.repeat) changePracticeFullscreen(!practiceFullscreen);
@@ -265,6 +295,11 @@ export function useDesktopBridge({
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
+      if (macosShell && isMacOpenShortcut(event)) {
+        event.preventDefault();
+        if (!event.repeat && !busyRef.current) onMacOpenFile?.();
+        return;
+      }
       if (key === "s" && mode === "compose") {
         event.preventDefault();
         if (event.target instanceof HTMLInputElement && event.target.closest(".score-header")) {
@@ -315,7 +350,7 @@ export function useDesktopBridge({
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [
-    adjustZoom, busyRef, changePracticeFullscreen, desktopTray?.practiceFullscreen, drawer, history,
+    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, drawer, history, macosShell, onMacOpenFile,
     menu, mode, onOpenShortcuts, onStepSong, practiceFullscreen, practiceMixerOpen, resetZoom, saveCurrentScore, setCommandOpen,
     setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp,
     switchMode,
@@ -383,6 +418,7 @@ export function useDesktopBridge({
     desktopTray,
     setDesktopTray,
     practiceFullscreen,
+    canPracticeFullscreen,
     changePracticeFullscreen,
   };
 }

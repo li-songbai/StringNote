@@ -1,3 +1,4 @@
+import { usePlatform } from "@/platform";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { isAndroidUi, requestAndroidMicrophone, subscribeAndroidInterruption } from "@/platform/android";
 import { webAudioOutput } from "@/web-audio-output";
@@ -24,9 +25,11 @@ function release(capture: Capture) {
   if (capture.context.state !== "closed") void capture.context.close().catch(() => {});
 }
 
-function captureError(error: unknown) {
+function captureError(error: unknown, macosShell: boolean) {
   switch (error instanceof DOMException ? error.name : "") {
-    case "NotAllowedError": return "麦克风权限被拒绝，请在系统或应用权限中允许麦克风访问。";
+    case "NotAllowedError": return macosShell
+      ? "请在 macOS「系统设置 → 隐私与安全性 → 麦克风」允许弦笺访问，然后重试。"
+      : "麦克风权限被拒绝，请在系统或应用权限中允许麦克风访问。";
     case "NotFoundError": return "没有找到可用的麦克风。";
     case "NotReadableError": return "无法读取麦克风，设备可能正被其他程序占用。";
     case "OverconstrainedError": return "所选麦克风已不可用，请改用系统默认设备。";
@@ -35,6 +38,7 @@ function captureError(error: unknown) {
 }
 
 export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void; compactAndroid?: boolean }) {
+  const { macosShell } = usePlatform();
   const [preset, setPreset] = useState<Preset>("standard");
   const [a4, setA4] = useState("440");
   const [locked, setLocked] = useState<number | null>(null);
@@ -160,7 +164,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
       stop();
       setError(isAndroidUi() && systemGranted && reason instanceof DOMException && reason.name === "NotAllowedError"
         ? "系统已授权，但网页音频无法打开麦克风。请检查快捷设置里的「麦克风访问」是否打开，然后重试。"
-        : captureError(reason));
+        : captureError(reason, macosShell));
     }
   }
 

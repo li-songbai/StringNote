@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "createUpdaterArtifacts": false,
+    "icon": [
+      "../../../assets/icons/StringNote.icns",
+      "../../../assets/icons/logo64.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "xianpu"
+        ],
+        "name": "弦笺曲谱文件",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "app.stringnote.desktop.score",
+          "conformsTo": ["public.json", "public.content"]
+        }
+      },
+      {
+        "ext": [
+          "xianpupack"
+        ],
+        "name": "弦笺练琴包",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "app.stringnote.desktop.practice-pack",
+          "conformsTo": ["public.data", "public.content"]
+        }
+      }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.macos.plist"
+    }
+  },
+  "plugins": {
+    "updater": null
+  }
+}

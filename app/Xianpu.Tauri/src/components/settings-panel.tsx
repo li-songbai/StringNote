@@ -284,8 +284,8 @@ export function SettingsPanel({
 
             <section className="settings-card">
               <div>
-                <h3>{inlineAndroid ? "播放偏好" : "播放与窗口偏好"}</h3>
-                <p className="mt-0.5">{inlineAndroid ? "设置自动跟拍和吉他音色润色。" : "控制试听联动、箱体声学润色与桌面托盘行为。"}</p>
+                <h3>{inlineAndroid || platform.macosShell ? "播放偏好" : "播放与窗口偏好"}</h3>
+                <p className="mt-0.5">{inlineAndroid || platform.macosShell ? "设置自动跟拍和吉他音色润色。" : "控制试听联动、箱体声学润色与桌面托盘行为。"}</p>
               </div>
               <div className="divide-y divide-border/70 rounded-xl border border-border/80 bg-secondary/45 px-3.5">
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
@@ -421,8 +421,20 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>曲库存放位置</h3>
-                <p className="mt-0.5">{inlineAndroid ? "曲库保存在此设备的弦笺应用空间。换机或卸载前，先在「备份」里导出 ZIP。" : "更改目录后会安全复制并在下次启动时完成校验切换，不会破坏原目录数据。"}</p>
+                <p className="mt-0.5">{inlineAndroid ? "曲库保存在此设备的弦笺应用空间。换机或卸载前，先在「备份」里导出 ZIP。" : libraryLocation?.revealInFinder ? "曲库保存在 macOS 的应用支持目录。换机前可在「备份」里导出 ZIP。" : "更改目录后会安全复制并在下次启动时完成校验切换，不会破坏原目录数据。"}</p>
               </div>
+              {libraryLocation?.revealInFinder && (
+                <div className="space-y-2.5">
+                  <div className="break-all rounded-xl border border-border/80 bg-secondary/55 px-3 py-2.5 font-mono text-xs">
+                    {libraryLocation.current}
+                  </div>
+                  {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
+                  <Button type="button" size="sm" variant="outline" disabled={busy}
+                    onClick={() => void perform(() => invoke("open_library_directory"))}>
+                    <FolderOpen className="size-3.5" />在访达中打开
+                  </Button>
+                </div>
+              )}
               {libraryLocation?.nativeDirectoryControls && (
                 <div className="space-y-2.5">
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3 py-2.5 font-mono text-xs break-all text-foreground">
