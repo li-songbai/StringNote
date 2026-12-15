@@ -16,14 +16,22 @@
           "xianpu"
         ],
         "name": "弦笺曲谱文件",
-        "mimeType": "application/json"
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "app.stringnote.desktop.score",
+          "conformsTo": ["public.json", "public.content"]
+        }
       },
       {
         "ext": [
           "xianpupack"
         ],
         "name": "弦笺练琴包",
-        "mimeType": "application/zip"
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "app.stringnote.desktop.practice-pack",
+          "conformsTo": ["public.data", "public.content"]
+        }
       }
     ],
     "macOS": {

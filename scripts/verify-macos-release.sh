@@ -38,6 +38,8 @@ app="$mountpoint/StringNote.app"
 plist="$app/Contents/Info.plist"
 [[ -f "$plist" ]] || fail "StringNote.app is missing"
 plutil -lint "$plist"
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+plutil -convert json -o - "$plist" | node "$script_dir/check-macos-document-types.mjs"
 read_plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 [[ "$(read_plist CFBundleIdentifier)" == 'app.stringnote.desktop' ]] || fail "unexpected bundle identifier"
 [[ "$(read_plist LSMinimumSystemVersion)" == '13.0' ]] || fail "unexpected minimum macOS version"

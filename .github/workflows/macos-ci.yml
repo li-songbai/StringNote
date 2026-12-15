@@ -13,6 +13,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/macos-ci.yml'
+      - 'scripts/*macos*'
 
 permissions:
   contents: read
@@ -63,31 +64,6 @@ jobs:
       - name: Build QA app (not notarized)
         working-directory: app/Xianpu.Tauri
         run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
-      - name: Validate app metadata and start with an isolated library
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$CARGO_TARGET_DIR/${{ matrix.target }}/release/bundle/macos/StringNote.app"
-          plist="$app/Contents/Info.plist"
-          plutil -lint "$plist"
-          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = 'app.stringnote.desktop'
-          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = '13.0'
-          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist")"
-          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = '${{ matrix.arch }}'
-          library="$(mktemp -d)"
-          out="$RUNNER_TEMP/stringnote-macos-smoke.log"
-          XIANPU_TAURI_DATA_DIR="$library" "$app/Contents/MacOS/$executable" >"$out" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
-          for i in {1..20}; do
-            if ! kill -0 "$pid" 2>/dev/null; then cat "$out"; exit 1; fi
-            if test -s "$library/stringnote.db"; then break; fi
-            sleep 1
-          done
-          test -s "$library/stringnote.db" || { cat "$out"; exit 1; }
-          sleep 2
-          kill -0 "$pid" || { cat "$out"; exit 1; }
       - name: Build and verify a QA disk image
         shell: bash
         run: |
@@ -99,6 +75,17 @@ jobs:
           dmg="$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg"
           hdiutil create -ov -volname 'StringNote QA' -srcfolder "$staging" -format UDZO "$dmg"
           hdiutil verify "$dmg"
+      - name: Test the installed QA image and capture the actual app
+        shell: bash
+        run: |
+          bash scripts/verify-macos-qa-package.sh "$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg" ${{ matrix.arch }} "$RUNNER_TEMP/StringNote-macOS-${{ matrix.arch }}.png"
+      - name: Upload actual app screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: StringNote-macOS-screenshot-${{ matrix.arch }}
+          path: '${{ runner.temp }}/StringNote-macOS-${{ matrix.arch }}.png'
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload QA image (not a release)
         uses: actions/upload-artifact@v4
         with:
@@ -106,10 +93,10 @@ jobs:
           path: '${{ runner.temp }}/StringNote-macOS-QA-${{ matrix.arch }}.dmg'
           if-no-files-found: error
           retention-days: 7
-      - name: Upload startup log
+      - name: Upload startup logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: startup-log-${{ matrix.arch }}
-          path: '${{ runner.temp }}/stringnote-macos-smoke.log'
+          path: '${{ runner.temp }}/stringnote-qa.*/*.log'
           if-no-files-found: ignore
