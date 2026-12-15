@@ -1,0 +1,266 @@
+{
+  "Title": "清晨的窗",
+  "Artist": "弦笺示例谱",
+  "OriginalKey": "C",
+  "SelectedKey": "C",
+  "Capo": "",
+  "Bpm": 72,
+  "ChordDisplayMode": "diagram",
+  "ShowTabSections": true,
+  "Lines": [
+    {
+      "Text": "玻璃沾着晨雾，琴弦叫醒房间。",
+      "AltLyrics": [],
+      "Chords": [
+        {
+          "Name": "C",
+          "Position": 0,
+          "BeforeChar": true
+        },
+        {
+          "Name": "G",
+          "Position": 3,
+          "BeforeChar": true
+        },
+        {
+          "Name": "Am7",
+          "Position": 7,
+          "BeforeChar": true
+        },
+        {
+          "Name": "C",
+          "Position": 10,
+          "BeforeChar": true
+        }
+      ]
+    }
+  ],
+  "TabSections": [
+    {
+      "Title": "四小节分解和弦",
+      "Kind": "Intro",
+      "TimeSignature": "4/4",
+      "InsertAfterLineIndex": -1,
+      "ShowRhythmStems": true,
+      "ColumnsPerBar": 4,
+      "Bars": [
+        {
+          "ColumnCount": 4,
+          "TimeSignature": "4/4",
+          "Notes": [
+            {
+              "Column": 0,
+              "StringIndex": 4,
+              "Fret": "3"
+            },
+            {
+              "Column": 1,
+              "StringIndex": 3,
+              "Fret": "2"
+            },
+            {
+              "Column": 2,
+              "StringIndex": 2,
+              "Fret": "0"
+            },
+            {
+              "Column": 3,
+              "StringIndex": 1,
+              "Fret": "1"
+            }
+          ],
+          "ColumnMetas": [
+            {
+              "Column": 0,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 1,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 2,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 3,
+              "Duration": "Quarter",
+              "IsRest": false
+            }
+          ],
+          "ChordMarks": [
+            {
+              "Column": 0,
+              "Text": "C"
+            }
+          ]
+        },
+        {
+          "ColumnCount": 4,
+          "TimeSignature": "4/4",
+          "Notes": [
+            {
+              "Column": 0,
+              "StringIndex": 5,
+              "Fret": "3"
+            },
+            {
+              "Column": 1,
+              "StringIndex": 3,
+              "Fret": "0"
+            },
+            {
+              "Column": 2,
+              "StringIndex": 2,
+              "Fret": "0"
+            },
+            {
+              "Column": 3,
+              "StringIndex": 1,
+              "Fret": "0"
+            }
+          ],
+          "ColumnMetas": [
+            {
+              "Column": 0,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 1,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 2,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 3,
+              "Duration": "Quarter",
+              "IsRest": false
+            }
+          ],
+          "ChordMarks": [
+            {
+              "Column": 0,
+              "Text": "G"
+            }
+          ]
+        },
+        {
+          "ColumnCount": 4,
+          "TimeSignature": "4/4",
+          "Notes": [
+            {
+              "Column": 0,
+              "StringIndex": 4,
+              "Fret": "0"
+            },
+            {
+              "Column": 1,
+              "StringIndex": 3,
+              "Fret": "2"
+            },
+            {
+              "Column": 2,
+              "StringIndex": 2,
+              "Fret": "0"
+            },
+            {
+              "Column": 3,
+              "StringIndex": 1,
+              "Fret": "1"
+            }
+          ],
+          "ColumnMetas": [
+            {
+              "Column": 0,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 1,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 2,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 3,
+              "Duration": "Quarter",
+              "IsRest": false
+            }
+          ],
+          "ChordMarks": [
+            {
+              "Column": 0,
+              "Text": "Am7"
+            }
+          ]
+        },
+        {
+          "ColumnCount": 4,
+          "TimeSignature": "4/4",
+          "Notes": [
+            {
+              "Column": 0,
+              "StringIndex": 4,
+              "Fret": "3"
+            },
+            {
+              "Column": 1,
+              "StringIndex": 2,
+              "Fret": "0"
+            },
+            {
+              "Column": 2,
+              "StringIndex": 1,
+              "Fret": "1"
+            },
+            {
+              "Column": 3,
+              "StringIndex": 0,
+              "Fret": "0"
+            }
+          ],
+          "ColumnMetas": [
+            {
+              "Column": 0,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 1,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 2,
+              "Duration": "Quarter",
+              "IsRest": false
+            },
+            {
+              "Column": 3,
+              "Duration": "Quarter",
+              "IsRest": false
+            }
+          ],
+          "ChordMarks": [
+            {
+              "Column": 0,
+              "Text": "C"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

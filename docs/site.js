@@ -1,19 +1,46 @@
 (() => {
   'use strict';
   if (document.body.dataset.page === 'home') {
-    const legacySections=['#screenshots','#studio','#features','#catalog','#architecture','#shortcuts','#ai-workflow'];
+    const legacy=['#screenshots','#studio','#features','#catalog','#architecture','#shortcuts','#ai-workflow'];
     if (location.hash==='#download') {location.replace('./download.html');return;}
-    if (legacySections.includes(location.hash)) {location.replace('./explore.html'+location.hash);return;}
+    if (legacy.includes(location.hash)) {location.replace('./explore.html'+location.hash);return;}
   }
-  const agent = navigator.userAgent;
-  const platforms = /Android/i.test(agent) ? ['android','下载 Android APK','Android 2.0.1 正式版 · ARM64'] : /Windows/i.test(agent) ? ['windows','下载 Windows 安装程序','Windows 2.0.0 正式版 · x64'] : /iPhone|iPad|iPod/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1) ? null : /Macintosh/i.test(agent) ? ['macos','查看 macOS Beta','macOS Beta · Apple 芯片 / Intel'] : null;
-  if (platforms) {
-    const [id,label,summary]=platforms;
+  const agent=navigator.userAgent;
+  const isIPad=/Macintosh/i.test(agent)&&navigator.maxTouchPoints>1;
+  const platform=/Android/i.test(agent)?['android','Android']:/Windows/i.test(agent)?['windows','Windows']:!isIPad&&/Macintosh/i.test(agent)?['macos','macOS']:null;
+  if(platform){
+    const [id,label]=platform;
     const primary=document.querySelector('#primary-download');
-    if(primary){const direct={android:'https://github.com/li-songbai/StringNote/releases/download/android-v2.0.1/StringNote-Android-2.0.1-arm64.apk',windows:'https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Setup-2.0.0-x64.exe'};primary.href=direct[id]??'./download.html#'+id; primary.firstChild.textContent=label+' ';}
-    const meta=document.querySelector('#platform-summary');
-    if(meta) meta.textContent=summary;
+    if(primary){primary.href='./download.html#'+id;primary.firstChild.textContent=(id==='macos'?'查看 macOS Beta':'下载 '+label)+' ';}
     const rec=document.querySelector('#download-rec');
-    if(rec){const link=document.createElement('a');link.href='#'+id;link.textContent=label+' →';rec.append('按当前设备推荐：'+summary,link);rec.hidden=false;}
+    if(rec){const link=document.createElement('a');link.href='#'+id;link.textContent='查看 '+label+' 安装包 →';rec.append('按当前设备推荐：'+label,link);rec.hidden=false;}
+  }
+  for (const card of document.querySelectorAll('[data-token-card]')) {
+    const button=card.querySelector('[data-copy-token]');
+    const status=card.querySelector('[data-token-status]'),manual=card.querySelector('[data-token-manual]'),field=card.querySelector('[data-token-field]');
+    if(!button||!status||!manual||!field)continue;
+    let pending,token;
+    const get=()=>pending??=fetch(button.dataset.copyToken).then(async response=>{
+      if(!response.ok)throw Error('missing token');
+      const value=(await response.text()).trim();
+      if(!/^XIANPU:\/\/gz\/[A-Za-z0-9_-]+$/.test(value))throw Error('invalid token');
+      return value;
+    }).catch(error=>{pending=undefined;throw error;});
+    button.hidden=false;
+    // Fetch before the click so clipboard access can keep the user gesture.
+    for(const event of ['pointerenter','focus'])button.addEventListener(event,()=>void get().then(v=>{token=v;}).catch(()=>{}),{once:true});
+    if(location.protocol!=='file:')void get().then(value=>{token=value;}).catch(()=>{});
+    button.addEventListener('click',async()=>{
+      try {
+        token??=await get();
+        if(!navigator.clipboard||!window.isSecureContext)throw Error('clipboard unavailable');
+        await navigator.clipboard.writeText(token);
+        status.textContent='已复制，回到弦笺粘贴导入即可。';
+      } catch {
+        status.textContent=token?'浏览器没允许复制，请长按选中的文本复制。':'口令暂时加载不到，请打开下方的纯文本口令。';
+        manual.open=true;
+        if(token){field.value=token;field.hidden=false;field.focus();field.select();}
+      }
+    });
   }
 })();

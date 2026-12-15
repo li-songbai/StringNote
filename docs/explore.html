@@ -31,14 +31,14 @@
         <a href="#screenshots">实景截图</a>
         <a href="#studio">在线试玩</a>
         <a href="#features">核心特性</a>
-        <a href="#catalog">功能全景</a>
+        <a href="#catalog">功能全景</a><a href="./resources.html">曲谱资源</a>
         <a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">使用指南</a>
-        <a href="#download">下载安装</a>
+        <a href="./download.html">下载安装</a>
       </nav>
 
       <div class="header-actions">
         <a class="btn btn-ghost" href="https://github.com/li-songbai/StringNote" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a class="btn btn-primary" href="#download">下载 Windows 版</a>
+        <a class="btn btn-primary" href="./download.html">全部下载</a>
       </div>
     </div>
   </header>
@@ -55,9 +55,7 @@
           </p>
 
           <div class="hero-cta">
-            <a id="hero-download-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Setup-2.0.0-x64.exe" target="_blank" rel="noopener noreferrer">
-              下载安装包（<span data-latest-version>v2.0.0</span>）
-            </a>
+            <a class="btn btn-primary btn-lg" href="./download.html">前往下载页</a>
             <a class="btn btn-secondary btn-lg" href="#screenshots">
               1.x 历史截图
             </a>
@@ -492,7 +490,7 @@
         <div class="section-header">
           <p class="section-kicker">Features</p>
           <h2 class="section-title">六大核心能力，覆盖吉他手从写谱到精进的全链路</h2>
-          <p class="section-desc">正式版 <span data-latest-version>v2.0.0</span> 已发布，六线谱 60 FPS 声卡锁拍节奏光标、持续硬件循环节拍器与练琴悬浮栏状态升级、零吞和弦句合并，全功能本地离线可用。</p>
+          <p class="section-desc">弦笺支持六线谱 60 FPS 声卡锁拍节奏光标、持续硬件循环节拍器与练琴悬浮栏状态升级、零吞和弦句合并，全功能本地离线可用。</p>
         </div>
 
         <div class="feature-grid">
@@ -825,84 +823,7 @@
     </section>
 
     <!-- ─── Download ──────────────────────────────────────────── -->
-    <section id="download" class="section section-alt">
-      <div class="container">
-        <div class="section-header">
-          <p class="section-kicker">Download</p>
-          <h2 class="section-title">获取弦笺 StringNote</h2>
-          <p class="section-desc">个人免费使用（禁止商用），Windows 和 Android 安装包均在 GitHub Releases 提供。</p>
-        </div>
-
-        <div class="download-grid">
-          <article class="download-card recommended">
-            <div>
-              <span class="download-badge">推荐 · 自动更新</span>
-              <h3>Windows 安装程序（.exe）</h3>
-              <p>适合日常使用，安装后可通过桌面快捷方式启动，也可在应用内检查更新。</p>
-              <ul class="download-notes">
-                <li>每用户安装，无需管理员权限。</li>
-                <li>已有弦笺可从应用内检查更新，沿用当前安装方式。</li>
-                <li>旧版 <code>library.json</code> 曲库会自动迁移至 SQLite。</li>
-              </ul>
-            </div>
-            <div class="download-actions">
-              <a id="download-setup-btn" class="btn btn-primary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Setup-2.0.0-x64.exe" target="_blank" rel="noopener noreferrer">
-                下载安装程序（<span data-latest-version>v2.0.0</span>）
-              </a>
-              <a id="download-legacy-setup-btn" class="btn btn-ghost" target="_blank" rel="noopener noreferrer" hidden>
-                旧版安装用户覆盖升级
-              </a>
-            </div>
-          </article>
-
-          <article class="download-card">
-            <div>
-              <span class="download-badge">免安装 · 绿色版</span>
-              <h3>便携压缩包（.zip）</h3>
-              <p>无需安装流程，解压到任意目录或 U 盘即可直接运行。</p>
-              <ul class="download-notes">
-                <li>适用于 Windows 10 / 11（x64），使用系统 WebView2</li>
-                <li>2.0 及以上完整解压后运行 <code>StringNote.exe</code></li>
-                <li>支持通过环境变量 <code>XIANPU_DATA_DIR</code> 或设置面板自定义本地曲库与托管音频目录</li>
-              </ul>
-            </div>
-            <div class="download-actions">
-              <a id="download-portable-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.0/StringNote-Portable-win-x64-2.0.0.zip" target="_blank" rel="noopener noreferrer">
-                下载便携版 ZIP
-              </a>
-              <a class="btn btn-ghost" href="https://github.com/li-songbai/StringNote/releases" target="_blank" rel="noopener noreferrer">
-                版本更新日志 →
-              </a>
-            </div>
-          </article>
-          <article class="download-card">
-            <div>
-              <span class="download-badge">手机与平板</span>
-              <h3>Android 安装包（.apk）</h3>
-              <p>Android 8.0 及以上，ARM64。支持横竖屏，通过曲谱或练琴包手动传递，不会自动同步曲库。</p>
-            </div>
-            <div class="download-actions">
-              <a id="download-android-btn" class="btn btn-secondary btn-lg" href="https://github.com/li-songbai/StringNote/releases/download/android-v2.0.1/StringNote-Android-2.0.1-arm64.apk" target="_blank" rel="noopener noreferrer">下载 Android 2.0.1 APK</a>
-            </div>
-          </article>
-        </div>
-
-        <div class="manual-banner">
-          <div class="manual-banner-copy">
-            <h3>弦笺 2.x 使用指南</h3>
-            <p>查看 Windows 和 Android 的安装、导入、练琴和备份操作。</p>
-          </div>
-          <div class="manual-banner-actions">
-            <a class="btn btn-primary" href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">打开 2.x 使用指南</a>
-          </div>
-        </div>
-
-        <div class="release-status">
-          <span id="release-meta-text">当前正式版本：v2.0.0（Windows 支持应用内检查更新）</span>
-          <a href="https://github.com/li-songbai/StringNote/issues" target="_blank" rel="noopener noreferrer">遇到问题或有功能建议？前往 Issues 反馈 →</a>
-        </div>
-      </div>
-    </section>
+    <section id="download" class="section section-alt"><div class="container"><h2>下载弦笺</h2><p>Windows、Android 和 macOS 的安装包统一在下载页提供。</p><a class="btn btn-primary" href="./download.html">前往下载页</a></div></section>
   </main>
 
   <footer class="site-footer">
