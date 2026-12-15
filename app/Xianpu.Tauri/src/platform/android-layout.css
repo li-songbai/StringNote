@@ -494,3 +494,104 @@ html[data-platform="android"] .android-paper-chord-dialog {
   .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { flex: 1 1 0; max-width: 325px; }
   .theory-studio[data-android-learning="drill"] .theory-workbench-actions { padding-top: 0; }
 }
+
+/* Mobile compose: let the paper lead, with compact controls when expanded. */
+[data-mobile-task] .android-disclosure[data-compact]:has(> .android-disclosure-body > .compose-toolbar) > .android-disclosure-trigger,
+.score-header[data-android-summary] .android-disclosure-trigger {
+  min-height: 36px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+[data-mobile-task] .android-disclosure[data-compact]:has(> .android-disclosure-body > .compose-toolbar) > .android-disclosure-body {
+  margin-top: 4px;
+}
+[data-mobile-task] .compose-toolbar { padding: 6px 7px; }
+[data-mobile-task] .compose-toolbar .compose-tools { gap: 4px; align-items: center; }
+[data-mobile-task] .compose-toolbar .compose-palette-mode { gap: 4px; }
+[data-mobile-task] .compose-toolbar .compose-document-tools {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
+  flex: 1 0 100%; margin: 0;
+}
+@media (orientation: landscape) and (min-width: 620px) {
+  [data-mobile-task] .compose-toolbar .compose-document-tools { display: contents; }
+}
+[data-mobile-task] .compose-toolbar .compose-toolbar-divider { display: none; }
+[data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] {
+  height: 35px; min-width: 34px; gap: 4px; padding-inline: 6px; border-radius: 7px; font-size: 12px; box-shadow: none;
+}
+[data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] svg { width: 13px; height: 13px; }
+[data-mobile-task] .compose-toolbar .compose-tools > label {
+  min-height: 35px; min-width: 0; gap: 3px; padding: 1px 2px 1px 5px; border-radius: 7px; font-size: 11px;
+}
+[data-mobile-task] .compose-toolbar .compose-tools .studio-select-control[data-slot="select-trigger"] {
+  height: 32px; min-width: 0; max-width: 118px; padding-inline: 5px; gap: 4px; font-size: 12px;
+}
+[data-mobile-task] .compose-toolbar .compose-tools .studio-select-control[data-slot="select-trigger"] svg { width: 13px; height: 13px; }
+[data-mobile-task] .compose-toolbar .compose-palette {
+  flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; padding-top: 5px;
+}
+[data-mobile-task] .compose-palette-chords { display: contents; }
+[data-mobile-task] .compose-toolbar .compose-palette-label {
+  min-width: 30px; min-height: 30px; padding: 0 3px; font-size: 11px;
+}
+[data-mobile-task] .compose-toolbar .compose-palette [data-slot="button"] {
+  height: 32px; min-width: 34px; padding-inline: 5px; border-radius: 6px; font-size: 12px; box-shadow: none;
+}
+[data-mobile-task] .compose-toolbar .compose-layout { margin-top: 5px; padding-top: 5px; }
+[data-mobile-task] .compose-toolbar #a4-controls { margin-top: 5px; }
+
+.score-header[data-android-summary] {
+  container: android-score-meta / inline-size;
+  padding: 6px 8px;
+}
+.score-header[data-android-summary] h1 input { min-height: 32px; }
+.score-header[data-android-summary] .android-disclosure-body:not([hidden]) { margin-top: 4px; }
+.score-header[data-android-summary] .score-header-fields {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: stretch; gap: 4px;
+}
+.score-header[data-android-summary] .score-header-fields > * { grid-column: span 2; }
+.score-header[data-android-summary] .score-header-fields > :where(.score-header-artist) { grid-column: span 4; }
+.score-header[data-android-summary] .score-header-fields > :where(label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: span 3; }
+.score-header[data-android-summary] .score-header-fields > :is(.score-header-field, .score-header-transpose, .score-header-harmony) {
+  min-width: 0; min-height: 35px; padding: 0 5px; border-radius: 7px; gap: 3px;
+}
+.score-header[data-android-summary] .score-header-field {
+  justify-content: space-between;
+  background: var(--subtle); border-color: transparent; color: var(--ink);
+}
+.score-header[data-android-summary] .score-header-field:focus-within { border-color: var(--brand); background: var(--paper); }
+.score-header[data-android-summary] .score-header-field > span { color: var(--muted); font-size: 11px; }
+.score-header[data-android-summary] .score-header-field input {
+  flex: 1; text-align: end; min-width: 0; max-width: 100%; font-size: 12px; color: var(--ink);
+}
+.score-header[data-android-summary] .score-header-select[data-slot="select-trigger"] {
+  color: var(--ink); min-width: 0; height: 32px; font-size: 12px; padding-inline: 1px;
+}
+.score-header[data-android-summary] .score-header-select[data-slot="select-trigger"] svg { width: 12px; height: 12px; }
+.score-header[data-android-summary] .score-header-fields > .score-header-transpose {
+  justify-content: space-between; background: var(--subtle); border-color: var(--border); padding-inline: 2px;
+}
+.score-header[data-android-summary] .score-header-transpose button { color: var(--ink); min-width: 0; height: 32px; padding: 0 2px; border-radius: 6px; font-size: 11px; }
+.score-header[data-android-summary] .score-header-transpose button:hover { background: var(--tint); }
+.score-header[data-android-summary] .score-header-fields > .score-header-harmony {
+  height: 100%; color: var(--tint-ink); background: var(--tint); border-color: var(--tint-border); font-size: 11px; box-shadow: none;
+}
+.score-header[data-android-summary] .score-header-harmony svg { width: 12px; height: 12px; }
+.score-header[data-android-summary] .score-header-fields:not(:has(> .score-header-transpose)) > :is(.score-header-artist, label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: span 2; }
+.score-header[data-android-summary] .score-header-field:has([aria-label="变调夹"]) { padding-inline: 3px; gap: 2px; }
+.score-header[data-android-summary] .score-header-field:has([aria-label="变调夹"]) > span { font-size: 10px; }
+.score-header[data-android-summary] .score-header-select[aria-label="变调夹"] { font-size: 11px; gap: 2px; }
+.score-header[data-android-summary] .score-header-select[aria-label="变调夹"] svg { width: 10px; height: 10px; }
+@container android-score-meta (min-width: 332px) {
+  .score-header[data-android-summary] .score-header-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .score-header[data-android-summary] .score-header-fields > * { grid-column: auto; }
+  .score-header[data-android-summary] .score-header-fields > :where(.score-header-artist) { grid-column: span 2; }
+  .score-header[data-android-summary] .score-header-fields:not(:has(> .score-header-transpose)) > :is(.score-header-artist, label.score-header-field:last-child, .score-header-field:has([aria-label="变调夹"])) { grid-column: auto; }
+}
+@container android-score-meta (min-width: 570px) {
+  .score-header[data-android-summary] .score-header-fields {
+    grid-template-columns: minmax(100px, 1.5fr) repeat(6, minmax(0, 1fr));
+  }
+  .score-header[data-android-summary] .score-header-fields > * { grid-column: auto; }
+}
