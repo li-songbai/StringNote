@@ -1,6 +1,7 @@
 import { webAudioOutput } from "@/web-audio-output";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Play, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -285,6 +286,32 @@ export function EarTrainer({
   const isSlotTranscriber = question.stage === "progression" && (slotMode || useLibraryClips) && Boolean(question.progressionBars?.length);
   const romanChoices = isSlotTranscriber ? progressionChoices(question) : [];
 
+  const handleEarKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], dialog[open]")) return;
+    if (event.key === " ") {
+      event.preventDefault();
+      void playGroups(question.sequence, stage === "interval" ? 0.55 : 0.68);
+      return;
+    }
+    if (event.key === "Enter" && picked !== null) {
+      event.preventDefault();
+      advance();
+      return;
+    }
+    if (picked === null && !isSlotTranscriber && question.options.length > 0 && /^[1-6]$/.test(event.key)) {
+      const option = question.options[Number(event.key) - 1];
+      if (option) {
+        event.preventDefault();
+        answer(option.id);
+      }
+    }
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", handleEarKey);
+    return () => window.removeEventListener("keydown", handleEarKey);
+  }, []);
+
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3.5" aria-label="六阶练耳训练">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -327,8 +354,9 @@ export function EarTrainer({
 
         <div className="studio-mini-transport" aria-label="练耳试听">
           <Button type="button" size="sm" className="rounded-lg px-4"
+            title="重播题目（空格）"
             onClick={() => void playGroups(question.sequence, stage === "interval" ? 0.55 : 0.68)}>
-            ▶ 播放题目
+            <Play className="size-3.5" aria-hidden="true" />播放题目
           </Button>
           <Button type="button" size="sm" variant="outline"
             onClick={() => void playGroups([[question.tonicMidi]], 0.7)}>主音锚定</Button>
@@ -347,7 +375,8 @@ export function EarTrainer({
           <Button type="button" size="sm" variant={droneOn ? "secondary" : "outline"}
             className={droneOn ? "border-[var(--tint-border)] bg-accent text-accent-foreground" : ""}
             onClick={() => void toggleDrone()}>
-            {droneOn ? "● 关闭主音 Drone" : "开启主音 Drone"}
+            <Radio className="size-3.5" aria-hidden="true" />
+            {droneOn ? "关闭主音 Drone" : "开启主音 Drone"}
           </Button>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-muted-foreground">贝斯滤镜</span>
@@ -429,7 +458,7 @@ export function EarTrainer({
               const isWrong = picked === opt.id && opt.id !== question.answerId;
               return (
                 <button key={opt.id} type="button" onClick={() => answer(opt.id)}
-                  className={`cursor-pointer rounded-xl border px-3 py-3 text-center text-xs font-semibold transition ${
+                  className={`cursor-pointer rounded-xl border px-3 py-3 text-center text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isCorrect
                       ? "border-primary bg-primary text-primary-foreground shadow-xs"
                       : isWrong

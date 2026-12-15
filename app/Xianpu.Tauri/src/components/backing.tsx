@@ -864,7 +864,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   const volumeEntry = <div ref={volumeRef} className="relative flex items-center">
     <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
       onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
-    {volumeOpen && <div className="absolute bottom-full left-0 z-30 mb-2 grid min-w-56 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
+    {volumeOpen && <div data-dock-popover="" className="absolute bottom-full left-0 z-30 mb-2 grid min-w-56 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
       {backingVolumeEntry}
       {meterVolumeEntry}
     </div>}
@@ -931,7 +931,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           disabled={busy || exportDisabled} onClick={() => setOptions((open) => open === "speed" ? null : "speed")}>
           <ChevronDown aria-hidden="true" />
         </Button>
-        {options === "speed" && <div className="absolute bottom-full left-0 z-30 mb-2 flex w-60 max-w-[85vw] flex-col gap-2 rounded-md border bg-background p-3 text-foreground shadow-lg">
+        {options === "speed" && <div data-dock-popover="" className="absolute bottom-full left-0 z-30 mb-2 flex w-60 max-w-[85vw] flex-col gap-2 rounded-md border bg-background p-3 text-foreground shadow-lg">
           <strong>伴奏速度</strong>
           <div className="flex flex-wrap gap-1">
             {[1, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5].map((value) => <Button key={value} type="button" size="xs" variant="outline"
@@ -995,7 +995,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
           分段练习
         </Button>}
-        {options === "segments" && <section id={segmentsPanelId} aria-label="分段练习"
+        {options === "segments" && <section id={segmentsPanelId} data-dock-popover="" aria-label="分段练习"
           className="practice-segment-panel absolute bottom-full right-0 z-30 mb-2 grid w-80 max-w-[85vw] max-h-[min(55vh,360px)] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <strong>分段练习</strong><small className="text-muted-foreground">仅本机</small>
@@ -1045,7 +1045,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           onClick={() => setOptions((open) => open === "offset" ? null : "offset")}>
           <ChevronDown aria-hidden="true" />
         </Button>
-        {(options === "sync" || options === "offset") && <div ref={setSyncOptionsRoot} className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
+        {(options === "sync" || options === "offset") && <div ref={setSyncOptionsRoot} data-dock-popover="" className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
           <strong>{options === "sync" ? "联动谱面与练琴设置" : "伴奏对齐"}</strong>
           <label>同步偏移（秒）<Input type="number" min="-600" max="36000" step="0.001"
             value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} /></label>

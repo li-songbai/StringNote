@@ -1,6 +1,7 @@
 import { usePlatform } from "@/platform";
 import { releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown, Play, Settings2, SlidersHorizontal, Square } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { StudioSelect } from "@/components/studio-select";
 import type { Score } from "@/score";
 import { guitarTones, type GuitarTone, type Message, type ScoreState, type TabBarSettings, type TabColumnMark, type TabEdit, type TabTechniqueShortcut } from "@/session";
@@ -558,7 +560,15 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     return true;
   }
 
+  const [sectionSettingsOpen, setSectionSettingsOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"note" | "rhythm" | "bar">("note");
+  const [narrowInspectorOpen, setNarrowInspectorOpen] = useState(false);
+
   function focusTabField(id: string) {
+    if (["tab-duration", "tab-tuplet", "tab-strum"].includes(id)) setInspectorTab("rhythm");
+    else if (["tab-meter", "tab-marker", "tab-grid-size", "tab-pattern-options", "tab-ascii", "tab-fragment-file"].includes(id)) setInspectorTab("bar");
+    else setInspectorTab("note");
+    setNarrowInspectorOpen(true);
     const focus = () => {
       const field = document.getElementById(id);
       if (!field) return;
@@ -566,8 +576,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
       if (details) details.open = true;
       field.focus();
     };
-    if (androidPractice) focus();
-    else requestAnimationFrame(focus);
+    requestAnimationFrame(() => requestAnimationFrame(focus));
   }
 
   function moveGridCell(key: string, backwards: boolean) {
@@ -707,63 +716,74 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
       event.preventDefault();
       void togglePreview();
     }}>
-      <label htmlFor="tab-section">谱段</label>
-      <NativeSelect id="tab-section" value={selectedSection} disabled={busy || !track} onChange={(event) => {
-        resetGridInput();
-        setSection(Number(event.target.value)); setBar(0); setColumn(0); setString(0); setLoop(undefined);
-      }}>
-        {score.TabSections.map((item, index) => <option key={index} value={index}>{tabTitle(item)}</option>)}
-      </NativeSelect>
-      <div className="tab-actions">
-        <Button id="tab-add-section" type="button" variant="outline" disabled={busy} onClick={async () => {
-          const edited = await editTab({ kind: "addSection" });
-          if (edited) { setSection(edited.TabSections.length - 1); setBar(0); setColumn(0); setString(0); }
-        }}>新增谱段</Button>
-        <Button id="tab-add-bar" type="button" variant="outline" disabled={busy || !track} onClick={async () => {
-          await editTab({ kind: "addBar", section: selectedSection },
-            (saved, before) => ({ ...before, bar: saved.TabSections[selectedSection].Bars.length - 1,
-              column: 0, string: 0, loop: remapLoopAfterBarEdit(barCount, true) }));
-        }}>新增小节</Button>
-      </div>
-      {(track || previewing) && <div className="tab-actions tab-workbench-preview items-center" role="group" aria-label="试听控制">
-        <label htmlFor="tab-preview-bpm">试听 BPM</label>
-        <Button type="button" size="sm" variant="outline" aria-label="减慢 5 BPM" disabled={pending}
-          onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) - 5)))}>−</Button>
-        <Input id="tab-preview-bpm" type="number" className="w-20" min="40" max="200" step="1"
-          value={previewBpm} disabled={pending}
-          onChange={(event) => setPreviewBpm(event.target.value)} />
-        <Button type="button" size="sm" variant="outline" aria-label="加快 5 BPM" disabled={pending}
-          onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) + 5)))}>＋</Button>
-        <div role="group" aria-label="练习速度" className="inline-flex flex-wrap items-center gap-1">
-          {previewSpeeds.map((speed) => <Button key={speed} type="button" size="sm"
-            variant={previewSpeed === speed ? "secondary" : "ghost"}
-            aria-pressed={previewSpeed === speed} disabled={pending}
-            onClick={() => setPreviewSpeed(speed)}>{speed === 100 ? "原速" : speed + "%"}</Button>)}
+      <div className="tab-inline-bar flex flex-wrap items-center gap-2 border-b border-border pb-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label htmlFor="tab-section" className="text-xs font-medium text-muted-foreground">谱段</label>
+          <NativeSelect id="tab-section" size="sm" value={selectedSection} disabled={busy || !track} onChange={(event) => {
+            resetGridInput();
+            setSection(Number(event.target.value)); setBar(0); setColumn(0); setString(0); setLoop(undefined);
+          }}>
+            {score.TabSections.map((item, index) => <option key={index} value={index}>{tabTitle(item)}</option>)}
+          </NativeSelect>
+          <Button id="tab-add-section" type="button" size="sm" variant="outline" disabled={busy} onClick={async () => {
+            const edited = await editTab({ kind: "addSection" });
+            if (edited) { setSection(edited.TabSections.length - 1); setBar(0); setColumn(0); setString(0); }
+          }}>＋ 谱段</Button>
+          <Button id="tab-add-bar" type="button" size="sm" variant="outline" disabled={busy || !track} onClick={async () => {
+            await editTab({ kind: "addBar", section: selectedSection },
+              (saved, before) => ({ ...before, bar: saved.TabSections[selectedSection].Bars.length - 1,
+                column: 0, string: 0, loop: remapLoopAfterBarEdit(barCount, true) }));
+          }}>＋ 小节</Button>
+          {track && (
+            <Button type="button" size="sm" variant={sectionSettingsOpen ? "secondary" : "outline"}
+              aria-expanded={sectionSettingsOpen} onClick={() => setSectionSettingsOpen((open) => !open)}>
+              <Settings2 className="size-3.5" aria-hidden="true" />谱段设置
+            </Button>
+          )}
         </div>
-        {canPreview && <output className="text-xs text-muted-foreground">{Math.round(effectiveBpm)} BPM</output>}
-        <label htmlFor="tab-preview-tone">音色</label>
-        <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
-          options={guitarTones.map(({ value, label }) => [value, label])}
-          onChange={(value) => setPreviewTone(value as GuitarTone)} />
-        <Button type="button" variant="outline" aria-pressed={countIn} disabled={pending}
-          title="开始试听时按首个小节的拍号敲一小节预备拍"
-          onClick={() => setCountIn(!countIn)}>预备拍</Button>
-        <Button ref={previewButton} type="button" variant="outline" disabled={pending || (!previewing && !canPreview)}
-          onClick={() => void togglePreview()}>{previewing ? (loopBars ? "停止循环" : "停止试听") : (loopBars ? "循环试听" : "试听谱段")}</Button>
-        <Button type="button" variant="outline" aria-pressed={!!loopBars} disabled={!measure || busy || previewing}
-          title="用当前小节设置 A，换一小节再点设置 B，再次点击清除"
-          onClick={markLoop}>{!loopBars ? "设置循环 A" : loopBars[0] === loopBars[1] && selectedBar !== loopBars[0]
-            ? "设置循环 B" : "清除 A–B 循环"}</Button>
-        {loopBars ? <span role="status">第 {loopBars[0] + 1}{loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""} 小节循环</span>
-          : <span className="text-xs text-muted-foreground">{androidPractice ? "点小节后设 A；再点另一小节设 B" : "点小节，Shift + 点击扩选；F5 试听"}</span>}
-        {previewing && <span>{playhead ? `试听第 ${playhead.bar + 1} 小节`
-          : countInBeat ? `预备拍 ${countInBeat.beat}/${countInBeat.total}` : "正在开始试听"}</span>}
-        {previewing && pendingLoopRevision !== undefined && activeLoopRevision < pendingLoopRevision &&
-          <span className="text-sm text-muted-foreground">新速度或音色将在循环起点切换</span>}
-        {nextPreviewSettings && <span className="text-sm text-muted-foreground">{loopEnabled
-          ? "预备拍设置将在下次开始试听时生效" : "新设置将在下次开始试听时生效"}</span>}
-      </div>}
-      {track && <form className="tab-workbench-section" aria-label="谱段设置" onSubmit={(event) => {
+        {(track || previewing) && <div className="tab-actions tab-workbench-preview ml-auto items-center" role="group" aria-label="试听控制">
+          <Button ref={previewButton} type="button" size="sm" variant={previewing ? "destructive" : "default"}
+            disabled={pending || (!previewing && !canPreview)} onClick={() => void togglePreview()}>
+            {previewing ? <Square className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
+            {previewing ? (loopBars ? "停止循环" : "停止试听") : (loopBars ? "循环试听" : "试听")}
+          </Button>
+          <div className="inline-flex items-center gap-1">
+            <label htmlFor="tab-preview-bpm" className="text-xs text-muted-foreground">BPM</label>
+            <Button type="button" size="xs" variant="outline" className="h-7 w-7 p-0" aria-label="减慢 5 BPM" disabled={pending}
+              onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) - 5)))}>−</Button>
+            <Input id="tab-preview-bpm" type="number" className="h-7 w-16 px-1.5 text-center text-xs" min="40" max="200" step="1"
+              value={previewBpm} disabled={pending}
+              onChange={(event) => setPreviewBpm(event.target.value)} />
+            <Button type="button" size="xs" variant="outline" className="h-7 w-7 p-0" aria-label="加快 5 BPM" disabled={pending}
+              onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) + 5)))}>＋</Button>
+          </div>
+          <div role="group" aria-label="练习速度" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-secondary/50 p-0.5">
+            {previewSpeeds.map((speed) => <Button key={speed} type="button" size="xs"
+              className="h-6 px-2 text-xs"
+              variant={previewSpeed === speed ? "secondary" : "ghost"}
+              aria-pressed={previewSpeed === speed} disabled={pending}
+              onClick={() => setPreviewSpeed(speed)}>{speed === 100 ? "原速" : speed + "%"}</Button>)}
+          </div>
+          {canPreview && <output className="text-xs tabular-nums text-muted-foreground">{Math.round(effectiveBpm)} BPM</output>}
+          <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
+            options={guitarTones.map(({ value, label }) => [value, label])}
+            onChange={(value) => setPreviewTone(value as GuitarTone)} />
+          <Button type="button" size="sm" variant={countIn ? "secondary" : "outline"} aria-pressed={countIn} disabled={pending}
+            title="开始试听时按首个小节的拍号敲一小节预备拍"
+            onClick={() => setCountIn(!countIn)}>预备拍</Button>
+          <Button type="button" size="sm" variant={loopBars ? "secondary" : "outline"} aria-pressed={!!loopBars} disabled={!measure || busy || previewing}
+            title="用当前小节设置 A，换一小节再点设置 B，再次点击清除"
+            onClick={markLoop}>{!loopBars ? "A–B 循环" : loopBars[0] === loopBars[1] && selectedBar !== loopBars[0]
+              ? "设终点 B" : `循环 ${loopBars[0] + 1}${loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""}`}</Button>
+          {previewing && <span className="text-xs font-medium text-primary">{playhead ? `第 ${playhead.bar + 1} 小节`
+            : countInBeat ? `预备拍 ${countInBeat.beat}/${countInBeat.total}` : "启动试听…"}</span>}
+          {previewing && pendingLoopRevision !== undefined && activeLoopRevision < pendingLoopRevision &&
+            <span className="text-xs text-muted-foreground">新速度/音色将在下轮生效</span>}
+          {nextPreviewSettings && <span className="text-xs text-muted-foreground">新设置下次试听生效</span>}
+        </div>}
+      </div>
+
+      {track && sectionSettingsOpen && <form className="grid gap-3 rounded-xl border border-border bg-secondary/45 p-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="谱段设置" onSubmit={(event) => {
         event.preventDefault();
         void editTab({
           kind: "configureSection", section: selectedSection, title,
@@ -774,69 +794,95 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             ? guitarTunings[tuningChoice as keyof typeof guitarTunings]?.midi : undefined,
         });
       }}>
-        <label htmlFor="tab-title">谱段名称</label>
-        <Input id="tab-title" value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
-        <label htmlFor="tab-section-meter">谱段拍号</label>
-        <Input id="tab-section-meter" value={sectionMeter} disabled={busy} placeholder="例如 4/4 或 6/8"
-          onChange={(event) => setSectionMeter(event.target.value)} />
-        <label className="check"><Input type="checkbox" checked={showStems} disabled={busy}
-          onChange={(event) => setShowStems(event.target.checked)} />显示节奏符干</label>
-        <label htmlFor="tab-section-tuning">谱段调弦</label>
-        <NativeSelect id="tab-section-tuning" value={tuningChoice ?? tuningPreset} disabled={busy}
-          onChange={(event) => setTuningChoice(event.target.value)}>
-          {tuningPreset === "custom" && <option value="custom">原谱调弦（{tuning.map(noteName).join(" ")}）</option>}
-          {Object.entries(guitarTunings).map(([key, info]) => <option key={key} value={key}>{info.label}</option>)}
-        </NativeSelect>
-        <label htmlFor="tab-placement">谱段位置</label>
-        <NativeSelect id="tab-placement" value={placement} disabled={busy} onChange={(event) => {
-          const value = event.target.value;
-          if (value === "intro" || value === "interlude" || value === "outro") setPlacement(value);
-        }}>
-          <option value="intro">前奏</option>
-          <option value="interlude" disabled={!score.Lines.length}>间奏</option>
-          <option value="outro">尾奏</option>
-        </NativeSelect>
-        {placement === "interlude" && <>
-          <label htmlFor="tab-anchor">插在歌词行之后</label>
-          <NativeSelect id="tab-anchor" value={afterLine} disabled={busy}
-            onChange={(event) => setAfterLine(Number(event.target.value))}>
-            <option value={-1} disabled>请选择歌词行</option>
-            {score.Lines.map((line, index) => <option key={index} value={index}>
-              {index + 1} · {line.Text || line.PartTitle || "空行"}
-            </option>)}
+        <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-title">
+          谱段名称
+          <Input id="tab-title" className="h-8 text-xs" value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-section-meter">
+          谱段拍号
+          <Input id="tab-section-meter" className="h-8 text-xs" value={sectionMeter} disabled={busy} placeholder="例如 4/4 或 6/8"
+            onChange={(event) => setSectionMeter(event.target.value)} />
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-section-tuning">
+          谱段调弦
+          <NativeSelect id="tab-section-tuning" size="sm" value={tuningChoice ?? tuningPreset} disabled={busy}
+            onChange={(event) => setTuningChoice(event.target.value)}>
+            {tuningPreset === "custom" && <option value="custom">原谱调弦（{tuning.map(noteName).join(" ")}）</option>}
+            {Object.entries(guitarTunings).map(([key, info]) => <option key={key} value={key}>{info.label}</option>)}
           </NativeSelect>
-        </>}
-        <div className="tab-actions">
-          <Button type="submit" variant="outline" disabled={busy || (placement === "interlude" && afterLine < 0)}>
-            保存谱段
-          </Button>
-          <Button type="button" variant="outline" disabled={busy}
-            onClick={() => setDeleteSection(track)}>删除谱段</Button>
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-placement">
+          谱段位置
+          <NativeSelect id="tab-placement" size="sm" value={placement} disabled={busy} onChange={(event) => {
+            const value = event.target.value;
+            if (value === "intro" || value === "interlude" || value === "outro") setPlacement(value);
+          }}>
+            <option value="intro">前奏</option>
+            <option value="interlude" disabled={!score.Lines.length}>间奏</option>
+            <option value="outro">尾奏</option>
+          </NativeSelect>
+        </label>
+        {placement === "interlude" && (
+          <label className="grid gap-1 text-xs text-muted-foreground sm:col-span-2" htmlFor="tab-anchor">
+            插在歌词行之后
+            <NativeSelect id="tab-anchor" size="sm" value={afterLine} disabled={busy}
+              onChange={(event) => setAfterLine(Number(event.target.value))}>
+              <option value={-1} disabled>请选择歌词行</option>
+              {score.Lines.map((line, index) => <option key={index} value={index}>
+                {index + 1} · {line.Text || line.PartTitle || "空行"}
+              </option>)}
+            </NativeSelect>
+          </label>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-4">
+          <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={showStems} disabled={busy}
+            onChange={(event) => setShowStems(event.target.checked)} />显示节奏符干</label>
+          <div className="tab-actions">
+            <Button type="submit" size="sm" disabled={busy || (placement === "interlude" && afterLine < 0)}>
+              保存谱段
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy}
+              onClick={() => setDeleteSection(track)}>删除谱段</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setSectionSettingsOpen(false)}>收起</Button>
+          </div>
         </div>
-        {deleteSection === track && <div className="tab-actions studio-dialog-warning items-center" role="group" aria-label="确认删除谱段">
+        {deleteSection === track && <div className="tab-actions studio-dialog-warning items-center sm:col-span-2 lg:col-span-4" role="group" aria-label="确认删除谱段">
           <span>删除「{tabTitle(track)}」？</span>
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDeleteSection(undefined)}>取消</Button>
           <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {
-            if (await editTab({ kind: "removeSection", section: selectedSection })) setDeleteSection(undefined);
+            if (await editTab({ kind: "removeSection", section: selectedSection })) {
+              setDeleteSection(undefined);
+              setSectionSettingsOpen(false);
+            }
           }}>确认删除</Button>
         </div>}
       </form>}
-      {measure && <form id="tab-form" onSubmit={(event) => { event.preventDefault(); setNote(fret); }}>
-        <div className="tab-actions">
-          <Button type="button" variant="outline" aria-pressed={!!measure.RepeatStart} disabled={busy}
-            onClick={() => updateBarRepeat({ repeatStart: !measure.RepeatStart })}>||: 反复起点</Button>
-          <Button type="button" variant="outline" aria-pressed={!!measure.RepeatEnd} disabled={busy}
-            onClick={() => updateBarRepeat({ repeatEnd: !measure.RepeatEnd })}>:|| 反复终点</Button>
-          <NativeSelect aria-label="当前小节反复次数" value={barSettings(measure).repeatCount} disabled={busy || !measure.RepeatEnd}
-            onChange={(event) => updateBarRepeat({ repeatCount: Number(event.target.value) })}>
-            {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>反复 ×{count}</option>)}
+
+      {measure && <form id="tab-form" className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_316px] lg:items-start" onSubmit={(event) => { event.preventDefault(); setNote(fret); }}>
+        {/* Left Main Stage: Bar Strip + Staff Preview + 6-String Grid + Quick Frets */}
+        <div className="grid min-w-0 gap-2.5">
+        <div className="tab-inline-bar flex flex-wrap items-center gap-1.5">
+          <label htmlFor="tab-bar" className="text-xs font-medium text-muted-foreground">小节</label>
+          <NativeSelect id="tab-bar" size="sm" value={selectedBar} disabled={busy}
+            onChange={(event) => { resetGridInput(); setBar(Number(event.target.value)); setColumn(0); setString(0); }}>
+            {options(track.Bars.length)}
           </NativeSelect>
-          <NativeSelect aria-label="当前小节反复房号" value={barSettings(measure).alternateEnding} disabled={busy}
+          <Button type="button" size="xs" variant={measure.RepeatStart ? "secondary" : "outline"} aria-pressed={!!measure.RepeatStart} disabled={busy}
+            onClick={() => updateBarRepeat({ repeatStart: !measure.RepeatStart })}>||: 起点</Button>
+          <Button type="button" size="xs" variant={measure.RepeatEnd ? "secondary" : "outline"} aria-pressed={!!measure.RepeatEnd} disabled={busy}
+            onClick={() => updateBarRepeat({ repeatEnd: !measure.RepeatEnd })}>:|| 终点</Button>
+          {measure.RepeatEnd && (
+            <NativeSelect size="xs" aria-label="当前小节反复次数" value={barSettings(measure).repeatCount} disabled={busy}
+              onChange={(event) => updateBarRepeat({ repeatCount: Number(event.target.value) })}>
+              {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>×{count}</option>)}
+            </NativeSelect>
+          )}
+          <NativeSelect size="xs" aria-label="当前小节反复房号" value={barSettings(measure).alternateEnding} disabled={busy}
             onChange={(event) => updateBarRepeat({ alternateEnding: Number(event.target.value) })}>
             <option value={0}>无跳房</option><option value={1}>一房</option><option value={2}>二房</option>
           </NativeSelect>
           <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy}>小节拍号 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Trigger asChild><Button type="button" size="xs" variant="outline" disabled={busy}>拍号<ChevronDown className="size-3 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Content className="library-menu" align="start">
               {Array.from(new Set(["", ...timeSignatures, measure.TimeSignature ?? ""])).map((signature) => (
                 <DropdownMenu.CheckboxItem key={signature} className="library-menu-item"
@@ -855,7 +901,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             </DropdownMenu.Content>
           </DropdownMenu.Root>
           <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy}>节奏模板 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Trigger asChild><Button type="button" size="xs" variant="outline" disabled={busy}>模板<ChevronDown className="size-3 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Content className="library-menu" align="start">
               {barPatterns.map(({ id, label }) => <DropdownMenu.Item key={id} className="library-menu-item" onSelect={() => {
                 if (measure.Notes.length || measure.ColumnMetas.length) {
@@ -866,7 +912,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             </DropdownMenu.Content>
           </DropdownMenu.Root>
           <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={busy || fragmentBusy}>导入／导出 ▾</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Trigger asChild><Button type="button" size="xs" variant="outline" disabled={busy || fragmentBusy}>导入/导出<ChevronDown className="size-3 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Content className="library-menu" align="start">
               <DropdownMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-ascii")}>导入 ASCII 文本谱…</DropdownMenu.Item>
               <DropdownMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-fragment-file")}>导入六线谱片段…</DropdownMenu.Item>
@@ -875,7 +921,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               <DropdownMenu.Item className="library-menu-item" disabled={!canPreview} onSelect={() => void exportFragment(true)}>导出标准 MIDI…</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
-          <Button type="button" variant="outline"
+          <Button type="button" size="xs" variant="outline"
             disabled={busy || (!measure.Notes.length && !measure.ColumnMetas.length && !(measure.ChordMarks?.length))}
             title="清空当前小节的所有品位、时值与和弦标记（可撤销）"
             onClick={() => {
@@ -885,13 +931,14 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                 bar: selectedBar,
                 source: { ...measure, Notes: [], ColumnMetas: [], ChordMarks: [] },
               });
-            }}>清空当前小节</Button>
+            }}>清空小节</Button>
+          <Button type="button" size="xs" variant={narrowInspectorOpen ? "secondary" : "outline"}
+            className="ml-auto lg:hidden" aria-expanded={narrowInspectorOpen}
+            onClick={() => setNarrowInspectorOpen((v) => !v)}>
+            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+            {narrowInspectorOpen ? "收起检查器" : "当前格检查器"}
+          </Button>
         </div>
-        <label htmlFor="tab-bar">小节</label>
-        <NativeSelect id="tab-bar" value={selectedBar} disabled={busy}
-          onChange={(event) => { resetGridInput(); setBar(Number(event.target.value)); setColumn(0); setString(0); }}>
-          {options(track.Bars.length)}
-        </NativeSelect>
         <ContextMenu.Root>
         <ContextMenu.Trigger asChild disabled={busy}>
         <div className="tab-grid-editor grid min-w-0 gap-2" onContextMenu={(event) => {
@@ -1146,241 +1193,296 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
         </ContextMenu.Content>
         </ContextMenu.Root>
         <div className="tab-actions items-center">
-          <strong>第 {selectedBar + 1} 小节 · 第 {selectedColumn + 1} 格 · {stringIndex + 1} 弦</strong>
-          {pendingConnection && <span role="status">{pendingConnection.kind === "slideIn"
+          <strong className="text-xs">第 {selectedBar + 1} 小节 · 第 {selectedColumn + 1} 格 · {stringIndex + 1} 弦</strong>
+          {pendingConnection && <span role="status" className="rounded bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">{pendingConnection.kind === "slideIn"
             ? "滑入 · 输入主音品位"
             : `${pendingConnection.fret} 品 ${connectionLabels[pendingConnection.link]} · 输入主音品位`}</span>}
-          {[0, 1, 2, 3, 4, 5, 7, 9, 12, "x"].map((value) =>
-            <Button type="button" key={value} size="sm" variant="outline" disabled={busy}
-              onClick={() => setNote(String(value))}>{value}</Button>)}
+          <div className="flex flex-wrap items-center gap-1">
+            {[0, 1, 2, 3, 4, 5, 7, 9, 12, "x"].map((value) =>
+              <Button type="button" key={value} size="xs" variant="outline" className="h-7 min-w-7 px-2 font-mono text-xs" disabled={busy}
+                onClick={() => setNote(String(value))}>{value}</Button>)}
+          </div>
         </div>
         {androidPractice && <div className="tab-actions" aria-label="触屏音符操作">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-fret")}>编辑品位</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-duration")}>节奏设置</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => focusTabField("tab-chord-mark")}>和弦标记</Button>
-          <Button type="button" variant="outline" disabled={busy || !note} onClick={() => setNote("")}>删除音符</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => focusTabField("tab-fret")}>编辑品位</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => focusTabField("tab-duration")}>节奏设置</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => focusTabField("tab-chord-mark")}>和弦标记</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || !note} onClick={() => setNote("")}>删除音符</Button>
         </div>}
         <div className="tab-actions">
-          <Button type="button" variant="outline" disabled={busy} title="Insert，后续内容跨小节右移"
+          <Button type="button" size="xs" variant="outline" disabled={busy} title="Insert，后续内容跨小节右移"
             onClick={() => shiftSlot(true)}>插入一格</Button>
-          <Button type="button" variant="outline" disabled={busy} title="Shift+Delete，后续内容跨小节左移"
+          <Button type="button" size="xs" variant="outline" disabled={busy} title="Shift+Delete，后续内容跨小节左移"
             onClick={() => shiftSlot(false)}>删除本格</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void insertBar()}>后插小节</Button>
-          <Button type="button" variant="outline" disabled={busy} title="Ctrl+C" onClick={copyBar}>复制小节</Button>
-          <Button type="button" variant="outline" disabled={busy || !copiedBar}
+          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void insertBar()}>后插小节</Button>
+          <Button type="button" size="xs" variant="outline" disabled={busy} title="Ctrl+C" onClick={copyBar}>复制小节</Button>
+          <Button type="button" size="xs" variant="outline" disabled={busy || !copiedBar}
             title={copiedBar ? `将复制的第 ${copiedBar.number} 小节覆盖到当前小节（Ctrl+V）` : "先复制小节"}
             onClick={() => void pasteBar()}>粘贴小节</Button>
-          <Button type="button" variant="outline" disabled={busy} title="Ctrl+D"
+          <Button type="button" size="xs" variant="outline" disabled={busy} title="Ctrl+D"
             onClick={() => void duplicateBar()}>复制并追加</Button>
-          <Button type="button" variant="outline" disabled={busy || barCount <= 1} onClick={() => void removeBar()}>删除本节</Button>
+          <Button type="button" size="xs" variant="outline" disabled={busy || barCount <= 1} onClick={() => void removeBar()}>删除本节</Button>
         </div>
-        <details>
-          <summary className="cursor-pointer">导入 ASCII 文本谱</summary>
-          <div className="mt-2 grid gap-2">
-            <label htmlFor="tab-ascii">每组六行，从 1 弦到 6 弦，用竖线分隔小节</label>
-            <textarea id="tab-ascii" className="min-h-28 rounded-md border border-input p-2 font-mono"
-              placeholder="e|---0---|"
-              value={ascii} disabled={busy} onChange={(event) => setAscii(event.target.value)} />
-            <Button className="justify-self-start" type="button" variant="outline" disabled={busy || !ascii.trim()}
-              onClick={async () => {
-                if (await editTab({ kind: "importAscii", section: selectedSection, text: ascii })) {
-                  setAscii(""); setBar(0); setColumn(0); setString(0);
-                }
-              }}>导入并替换本谱段小节</Button>
+        {patternToConfirm && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary/50 p-2 text-xs">
+          <span>套用「{barPatterns.find(({ id }) => id === patternToConfirm)?.label}」会替换本小节的音符和节奏标记（可撤销）。</span>
+          <Button type="button" size="xs" disabled={busy} onClick={() => void applyBarPattern(patternToConfirm)}>替换本小节</Button>
+          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setPendingPattern(undefined)}>取消</Button>
+        </div>}
+        </div>
+
+        {/* Right Current-Cell Inspector (always visible on wide, toggleable on narrow) */}
+        <aside aria-label="当前格属性检查器"
+          className={`${narrowInspectorOpen ? "grid" : "hidden"} gap-3 rounded-xl border border-border bg-secondary/35 p-3 lg:grid`}>
+          <div role="tablist" aria-label="检查器分区" className="grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1">
+            {([
+              ["note", "音符技巧"],
+              ["rhythm", "节奏表情"],
+              ["bar", "小节工具"],
+            ] as const).map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={inspectorTab === key}
+                className={`cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${inspectorTab === key ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"}`}
+                onClick={() => setInspectorTab(key)}>
+                {label}
+              </button>
+            ))}
           </div>
-        </details>
-        <details>
-          <summary className="cursor-pointer">六线谱片段导入与导出</summary>
-          <div className="mt-2 grid gap-2">
-            <Input id="tab-fragment-file" type="file" aria-label="选择六线谱片段" accept=".json,application/json" disabled={busy || fragmentBusy}
-              onChange={(event) => {
-                setFragment(event.currentTarget.files?.[0]);
-                event.currentTarget.value = "";
-              }} />
-            {fragment && <span className="text-sm">{fragment.name}</span>}
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" disabled={busy || fragmentBusy || !fragment}
-                onClick={() => void importFragment()}>导入片段并替换本谱段</Button>
-              <Button type="button" variant="outline" disabled={busy || fragmentBusy}
-                onClick={() => void exportFragment()}>导出六线谱片段</Button>
-              <Button type="button" variant="outline" disabled={busy || !canPreview}
-                onClick={() => void exportFragment(true)}>导出本谱段 MIDI</Button>
+
+          {inspectorTab === "note" && (
+            <div className="grid gap-2.5">
+              <div className="tab-address">
+                <div className="grid gap-1">
+                  <label htmlFor="tab-column" className="text-xs text-muted-foreground">列</label>
+                  <NativeSelect id="tab-column" size="sm" value={selectedColumn} disabled={busy}
+                    onChange={(event) => setColumn(Number(event.target.value))}>{options(columns)}</NativeSelect>
+                </div>
+                <div className="grid gap-1">
+                  <label htmlFor="tab-string" className="text-xs text-muted-foreground">弦</label>
+                  <NativeSelect id="tab-string" size="sm" value={stringIndex} disabled={busy}
+                    onChange={(event) => setString(Number(event.target.value))}>{options(6, " 弦")}</NativeSelect>
+                </div>
+              </div>
+              <div className="grid gap-1">
+                <label htmlFor="tab-fret" className="text-xs text-muted-foreground">品位（0–36，x 闷音）</label>
+                <div className="flex gap-1.5">
+                  <Input id="tab-fret" className="h-8 text-xs" value={fret} disabled={busy} placeholder="0–36，x 为闷音"
+                    onChange={(event) => setFret(event.target.value)} />
+                  <Button type="submit" size="sm" disabled={busy}>写入</Button>
+                  <Button id="tab-erase" type="button" size="sm" variant="outline" disabled={busy || !note}
+                    onClick={() => setNote("")}>清除</Button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button type="button" size="xs" variant="outline" disabled={busy || !note || stringIndex === 0}
+                  onClick={() => void moveFret(-1)}>同音换高弦</Button>
+                <Button type="button" size="xs" variant="outline" disabled={busy || !note || stringIndex === 5}
+                  onClick={() => void moveFret(1)}>同音换低弦</Button>
+              </div>
+              {note ? (
+                <div className="grid gap-2 border-t border-border pt-2.5">
+                  <div className="grid gap-1">
+                    <label htmlFor="tab-technique" className="text-xs text-muted-foreground">演奏技巧</label>
+                    <NativeSelect id="tab-technique" size="sm" value={technique} disabled={busy}
+                      onChange={(event) => setTechnique(Number(event.target.value))}>
+                      {tabTechniques.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
+                    </NativeSelect>
+                  </div>
+                  <div className="grid gap-1">
+                    <label htmlFor="tab-link" className="text-xs text-muted-foreground">连到同弦下一音</label>
+                    <NativeSelect id="tab-link" size="sm" value={link} disabled={busy}
+                      onChange={(event) => setLink(Number(event.target.value))}>
+                      {tabLinkOptions.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
+                    </NativeSelect>
+                  </div>
+                  {(pitchedNote || savedGraceFret) && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-grace-fret">
+                        装饰音品位
+                        <Input id="tab-grace-fret" className="h-8 text-xs" inputMode="numeric" placeholder="留空移除" value={graceFret}
+                          disabled={busy} aria-invalid={!validGrace} onChange={(event) => setGraceFret(event.target.value)} />
+                      </label>
+                      <label className="grid gap-1 text-xs text-muted-foreground" htmlFor="tab-grace-link">
+                        装饰音接入
+                        <NativeSelect id="tab-grace-link" size="sm" value={graceLink} disabled={busy || !graceText || !validGrace}
+                          onChange={(event) => setGraceLink(Number(event.target.value))}>
+                          <option value={3}>滑入 S</option>
+                          <option value={1}>击入 H</option>
+                          <option value={2}>勾入 P</option>
+                          <option value={4}>连线</option>
+                        </NativeSelect>
+                      </label>
+                    </div>
+                  )}
+                  <Button type="button" size="sm" variant="outline" disabled={busy || !validGrace ||
+                    (technique === currentArticulation.technique && link === currentArticulation.link && !graceChanged)}
+                    onClick={() => {
+                      void editTab({
+                        kind: "setArticulation", section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex,
+                        technique: technique === currentArticulation.technique ? undefined : technique,
+                        link: link === currentArticulation.link ? undefined : link,
+                        grace: graceChanged ? { fret: graceText, link: graceLink } : undefined,
+                      });
+                    }}>保存演奏标记</Button>
+                </div>
+              ) : (
+                <p className="rounded-lg border border-dashed border-border px-2.5 py-2 text-xs text-muted-foreground">
+                  选中或录入音符后，可在此设置推弦、揉弦、击勾滑与装饰音。
+                </p>
+              )}
+              <div className="grid gap-1 border-t border-border pt-2.5">
+                <label htmlFor="tab-chord-mark" className="text-xs text-muted-foreground">本列和弦标记</label>
+                <div className="flex gap-1.5">
+                  <Input id="tab-chord-mark" className="h-8 min-w-0 flex-1 text-xs" value={chordMark} disabled={busy}
+                    placeholder="如 C、Am7，留空移除" maxLength={32}
+                    onChange={(event) => setChordMark(event.target.value)} onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        saveChordMark();
+                      }
+                    }} />
+                  <Button type="button" size="sm" variant="outline" disabled={busy || !chordMarkChanged} onClick={saveChordMark}>保存</Button>
+                </div>
+              </div>
             </div>
-          </div>
-        </details>
-        <details>
-          <summary id="tab-pattern-options" className="cursor-pointer">小节节奏模板</summary>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {barPatterns.map(({ id, label }) => <Button key={id} type="button" size="sm" variant="outline"
-              disabled={busy} onClick={() => measure.Notes.length || measure.ColumnMetas.length
-                ? setPendingPattern({ measure, id }) : void applyBarPattern(id)}>{label}</Button>)}
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">扫弦模板可沿用前面的和弦标记，也可在本小节第一拍填写和弦后试听。</p>
-          {patternToConfirm && <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            <span>套用「{barPatterns.find(({ id }) => id === patternToConfirm)?.label}」会替换本小节的音符和节奏标记，可撤销。</span>
-            <Button type="button" size="sm" disabled={busy} onClick={() => void applyBarPattern(patternToConfirm)}>替换本小节</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setPendingPattern(undefined)}>取消</Button>
-          </div>}
-        </details>
-        <details>
-          <summary className="cursor-pointer">小节属性</summary>
-          <div className="mt-2 grid gap-2">
-            <label htmlFor="tab-grid-size">网格格数</label>
-            <div className="flex flex-wrap gap-2">
-              <NativeSelect aria-label="网格调整范围" value={wholeGrid ? "section" : "bar"} disabled={busy}
-                onChange={(event) => setWholeGrid(event.target.value === "section")}>
-                <option value="bar">当前小节</option><option value="section">整个谱段</option>
-              </NativeSelect>
-              <Input id="tab-grid-size" type="number" min={wholeGrid ? 4 : 1} max={64} className="w-24"
-                value={gridValue} disabled={busy} onChange={(event) => {
-                  setGridColumns(event.target.value); setConfirmTrim(false);
-                }} />
-              <Button type="button" variant="outline" disabled={busy || !validGridSize} onClick={async () => {
-                if (trimmedBars && !confirmTrim) { setConfirmTrim(true); return; }
-                if (await editTab({ kind: "resizeGrid", section: selectedSection, bar: wholeGrid ? undefined : selectedBar, columns: requestedColumns })) {
-                  setColumn((position) => Math.min(position, requestedColumns - 1));
-                }
-              }}>{confirmTrim ? "确认裁掉超出格数的内容" : "应用格数"}</Button>
+          )}
+
+          {inspectorTab === "rhythm" && (
+            <div className="grid gap-2.5">
+              <div className="grid gap-1">
+                <label htmlFor="tab-duration" className="text-xs text-muted-foreground">本列时值</label>
+                <NativeSelect id="tab-duration" size="sm" value={duration} disabled={busy}
+                  onChange={(event) => setDuration(Number(event.target.value))}>
+                  <option value={0}>自动</option>
+                  <option value={1}>全音符</option>
+                  <option value={2}>二分音符</option>
+                  {[4, 8, 16, 32, 64].map((value) => <option key={value} value={value}>{value} 分音符</option>)}
+                </NativeSelect>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={dotted} disabled={busy}
+                  onChange={(event) => setDotted(event.target.checked)} />附点</label>
+                <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={rest} disabled={busy}
+                  onChange={(event) => setRest(event.target.checked)} />休止（清空本列）</label>
+              </div>
+              <div className="grid gap-1">
+                <label htmlFor="tab-tuplet" className="text-xs text-muted-foreground">本列连音组</label>
+                <NativeSelect id="tab-tuplet" size="sm" value={expression.tuplet} disabled={busy}
+                  onChange={(event) => setExpression({ ...expression, tuplet: Number(event.target.value) })}>
+                  <option value={0}>无连音组</option>
+                  {[2, 3, 4, 5, 6, 7].map((value) => <option key={value} value={value}>{value} 连音</option>)}
+                </NativeSelect>
+              </div>
+              <div className="grid gap-1">
+                <label htmlFor="tab-strum" className="text-xs text-muted-foreground">本列扫弦与琶音</label>
+                <NativeSelect id="tab-strum" size="sm" value={expression.strum} disabled={busy || rest}
+                  onChange={(event) => setExpression({ ...expression, strum: Number(event.target.value) })}>
+                  {tabStrumOptions.map((label, value) => <option key={value} value={value}>{label}</option>)}
+                </NativeSelect>
+              </div>
+              <div className="grid gap-1.5 border-t border-border pt-2">
+                <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={expression.accent} disabled={busy || rest}
+                  onChange={(event) => setExpression({ ...expression, accent: event.target.checked })} />重音</label>
+                <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={expression.palmMute} disabled={busy || rest}
+                  onChange={(event) => setExpression({ ...expression, palmMute: event.target.checked })} />掌根闷音 P.M.</label>
+                <label className="check text-xs"><Input type="checkbox" className="h-4 w-4" checked={expression.letRing} disabled={busy || rest}
+                  onChange={(event) => setExpression({ ...expression, letRing: event.target.checked })} />延响 let ring</label>
+              </div>
+              <Button type="button" size="sm" disabled={busy}
+                onClick={() => void editTab({
+                  kind: "setRhythm", section: selectedSection, bar: selectedBar, column: selectedColumn,
+                  duration, dotted, rest, expression: expressionChanged ? expression : undefined,
+                })}>保存本列节奏</Button>
             </div>
-            {confirmTrim && <p className="text-sm text-muted-foreground" role="status">
-              {trimmedBars} 个小节超出新格数的音符、和弦和节奏标记会被移除，可撤销。
-            </p>}
-            <label htmlFor="tab-marker">小节标记</label>
-            <Input id="tab-marker" value={settings.marker} disabled={busy}
-              onChange={(event) => setSettings({ ...settings, marker: event.target.value })} />
-            <label htmlFor="tab-meter">拍号</label>
-            <Input id="tab-meter" list="tab-meter-presets" value={settings.timeSignature} disabled={busy} placeholder="留空沿用拍号"
-              onChange={(event) => setSettings({ ...settings, timeSignature: event.target.value })} />
-            <datalist id="tab-meter-presets">
-              {timeSignatures.map((signature) => <option key={signature} value={signature} />)}
-            </datalist>
-            <Button type="button" size="sm" variant="outline" disabled={busy || !settings.timeSignature}
-              onClick={() => setSettings({ ...settings, timeSignature: "" })}>沿用段落拍号</Button>
-            <label className="check"><Input type="checkbox" checked={settings.repeatStart} disabled={busy}
-              onChange={(event) => setSettings({ ...settings, repeatStart: event.target.checked })} />反复起点</label>
-            <label className="check"><Input type="checkbox" checked={settings.repeatEnd} disabled={busy}
-              onChange={(event) => setSettings({ ...settings, repeatEnd: event.target.checked })} />反复终点</label>
-            <label htmlFor="tab-repeat-count">反复次数</label>
-            <NativeSelect id="tab-repeat-count" value={settings.repeatCount} disabled={busy || !settings.repeatEnd}
-              onChange={(event) => setSettings({ ...settings, repeatCount: Number(event.target.value) })}>
-              {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>{count}</option>)}
-            </NativeSelect>
-            <label htmlFor="tab-alternate-ending">反复房号</label>
-            <NativeSelect id="tab-alternate-ending" value={settings.alternateEnding} disabled={busy}
-              onChange={(event) => setSettings({ ...settings, alternateEnding: Number(event.target.value) })}>
-              <option value={0}>无</option><option value={1}>一房</option><option value={2}>二房</option>
-            </NativeSelect>
-            <Button type="button" variant="outline" disabled={busy}
-              onClick={() => void editTab({ kind: "configureBar", section: selectedSection, bar: selectedBar, settings })}>
-              保存小节属性
-            </Button>
-          </div>
-        </details>
-        <div className="tab-address">
-          <div>
-            <label htmlFor="tab-column">列</label>
-            <NativeSelect id="tab-column" value={selectedColumn} disabled={busy}
-              onChange={(event) => setColumn(Number(event.target.value))}>{options(columns)}</NativeSelect>
-          </div>
-          <div>
-            <label htmlFor="tab-string">弦</label>
-            <NativeSelect id="tab-string" value={stringIndex} disabled={busy}
-              onChange={(event) => setString(Number(event.target.value))}>{options(6, " 弦")}</NativeSelect>
-          </div>
-        </div>
-        <label htmlFor="tab-fret">品位</label>
-        <Input id="tab-fret" value={fret} disabled={busy} placeholder="0–36，x 为闷音"
-          onChange={(event) => setFret(event.target.value)} />
-        <div className="tab-actions">
-          <Button type="submit" disabled={busy}>写入音符</Button>
-          <Button id="tab-erase" type="button" variant="outline" disabled={busy || !note}
-            onClick={() => setNote("")}>删除音符</Button>
-          <Button type="button" variant="outline" disabled={busy || !note || stringIndex === 0}
-            onClick={() => void moveFret(-1)}>同音换高弦</Button>
-          <Button type="button" variant="outline" disabled={busy || !note || stringIndex === 5}
-            onClick={() => void moveFret(1)}>同音换低弦</Button>
-        </div>
-        {note && <>
-          <label htmlFor="tab-technique">演奏技巧</label>
-          <NativeSelect id="tab-technique" value={technique} disabled={busy}
-            onChange={(event) => setTechnique(Number(event.target.value))}>
-            {tabTechniques.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
-          </NativeSelect>
-          <label htmlFor="tab-link">连到同弦下一音</label>
-          <NativeSelect id="tab-link" value={link} disabled={busy}
-            onChange={(event) => setLink(Number(event.target.value))}>
-            {tabLinkOptions.map((label, value) => <option key={value} value={value}>{label || "无"}</option>)}
-          </NativeSelect>
-          {(pitchedNote || savedGraceFret) && <>
-            <label htmlFor="tab-grace-fret">装饰音品位</label>
-            <Input id="tab-grace-fret" inputMode="numeric" placeholder="0–36，留空移除" value={graceFret}
-              disabled={busy} aria-invalid={!validGrace} onChange={(event) => setGraceFret(event.target.value)} />
-            <label htmlFor="tab-grace-link">装饰音接入主音</label>
-            <NativeSelect id="tab-grace-link" value={graceLink} disabled={busy || !graceText || !validGrace}
-              onChange={(event) => setGraceLink(Number(event.target.value))}>
-              <option value={3}>滑入 S</option>
-              <option value={1}>击入 H</option>
-              <option value={2}>勾入 P</option>
-              <option value={4}>连线</option>
-            </NativeSelect>
-          </>}
-          <Button type="button" variant="outline" disabled={busy || !validGrace ||
-            (technique === currentArticulation.technique && link === currentArticulation.link && !graceChanged)}
-            onClick={() => {
-              void editTab({
-                kind: "setArticulation", section: selectedSection, bar: selectedBar, column: selectedColumn, stringIndex,
-                technique: technique === currentArticulation.technique ? undefined : technique,
-                link: link === currentArticulation.link ? undefined : link,
-                grace: graceChanged ? { fret: graceText, link: graceLink } : undefined,
-              });
-            }}>保存演奏标记</Button>
-        </>}
-        <label htmlFor="tab-chord-mark">本列和弦标记</label>
-        <div className="flex flex-wrap gap-2">
-          <Input id="tab-chord-mark" className="min-w-32 flex-1" value={chordMark} disabled={busy}
-            placeholder="例如 C、Am7，留空移除" maxLength={32}
-            onChange={(event) => setChordMark(event.target.value)} onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                saveChordMark();
-              }
-            }} />
-          <Button type="button" variant="outline" disabled={busy || !chordMarkChanged} onClick={saveChordMark}>保存和弦标记</Button>
-        </div>
-        <label htmlFor="tab-duration">本列时值</label>
-        <NativeSelect id="tab-duration" value={duration} disabled={busy}
-          onChange={(event) => setDuration(Number(event.target.value))}>
-          <option value={0}>自动</option>
-          <option value={1}>全音符</option>
-          <option value={2}>二分音符</option>
-          {[4, 8, 16, 32, 64].map((value) => <option key={value} value={value}>{value} 分音符</option>)}
-        </NativeSelect>
-        <label className="check"><Input type="checkbox" checked={dotted} disabled={busy}
-          onChange={(event) => setDotted(event.target.checked)} />附点</label>
-        <label className="check"><Input type="checkbox" checked={rest} disabled={busy}
-          onChange={(event) => setRest(event.target.checked)} />休止（清除本列音符）</label>
-        <label htmlFor="tab-tuplet">本列连音组</label>
-        <NativeSelect id="tab-tuplet" value={expression.tuplet} disabled={busy}
-          onChange={(event) => setExpression({ ...expression, tuplet: Number(event.target.value) })}>
-          <option value={0}>无连音组</option>
-          {[2, 3, 4, 5, 6, 7].map((value) => <option key={value} value={value}>{value} 连音</option>)}
-        </NativeSelect>
-        <label htmlFor="tab-strum">本列扫弦与琶音</label>
-        <NativeSelect id="tab-strum" value={expression.strum} disabled={busy || rest}
-          onChange={(event) => setExpression({ ...expression, strum: Number(event.target.value) })}>
-          {tabStrumOptions.map((label, value) => <option key={value} value={value}>{label}</option>)}
-        </NativeSelect>
-        <label className="check"><Input type="checkbox" checked={expression.accent} disabled={busy || rest}
-          onChange={(event) => setExpression({ ...expression, accent: event.target.checked })} />重音</label>
-        <label className="check"><Input type="checkbox" checked={expression.palmMute} disabled={busy || rest}
-          onChange={(event) => setExpression({ ...expression, palmMute: event.target.checked })} />掌根闷音 P.M.</label>
-        <label className="check"><Input type="checkbox" checked={expression.letRing} disabled={busy || rest}
-          onChange={(event) => setExpression({ ...expression, letRing: event.target.checked })} />延响 let ring</label>
-        <Button type="button" variant="outline" disabled={busy}
-          onClick={() => void editTab({
-            kind: "setRhythm", section: selectedSection, bar: selectedBar, column: selectedColumn,
-            duration, dotted, rest, expression: expressionChanged ? expression : undefined,
-          })}>保存本列节奏</Button>
+          )}
+
+          {inspectorTab === "bar" && (
+            <div className="grid gap-2.5 text-xs">
+              <div className="grid gap-1.5">
+                <label htmlFor="tab-grid-size" className="text-muted-foreground">网格格数</label>
+                <div className="flex flex-wrap gap-1.5">
+                  <NativeSelect size="sm" aria-label="网格调整范围" value={wholeGrid ? "section" : "bar"} disabled={busy}
+                    onChange={(event) => setWholeGrid(event.target.value === "section")}>
+                    <option value="bar">当前小节</option><option value="section">整个谱段</option>
+                  </NativeSelect>
+                  <Input id="tab-grid-size" type="number" min={wholeGrid ? 4 : 1} max={64} className="h-8 w-16 text-xs"
+                    value={gridValue} disabled={busy} onChange={(event) => {
+                      setGridColumns(event.target.value); setConfirmTrim(false);
+                    }} />
+                  <Button type="button" size="sm" variant="outline" disabled={busy || !validGridSize} onClick={async () => {
+                    if (trimmedBars && !confirmTrim) { setConfirmTrim(true); return; }
+                    if (await editTab({ kind: "resizeGrid", section: selectedSection, bar: wholeGrid ? undefined : selectedBar, columns: requestedColumns })) {
+                      setColumn((position) => Math.min(position, requestedColumns - 1));
+                    }
+                  }}>{confirmTrim ? "确认裁切" : "应用"}</Button>
+                </div>
+                {confirmTrim && <p className="text-xs text-muted-foreground" role="status">
+                  {trimmedBars} 个小节超出新格数的内容将被移除（可撤销）。
+                </p>}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 border-t border-border pt-2">
+                <label className="grid gap-1 text-muted-foreground" htmlFor="tab-marker">
+                  小节标记
+                  <Input id="tab-marker" className="h-8 text-xs" value={settings.marker} disabled={busy}
+                    onChange={(event) => setSettings({ ...settings, marker: event.target.value })} />
+                </label>
+                <label className="grid gap-1 text-muted-foreground" htmlFor="tab-meter">
+                  小节拍号
+                  <Input id="tab-meter" className="h-8 text-xs" list="tab-meter-presets" value={settings.timeSignature} disabled={busy} placeholder="沿用段拍号"
+                    onChange={(event) => setSettings({ ...settings, timeSignature: event.target.value })} />
+                </label>
+                <datalist id="tab-meter-presets">
+                  {timeSignatures.map((signature) => <option key={signature} value={signature} />)}
+                </datalist>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="xs" variant="outline" disabled={busy}
+                  onClick={() => void editTab({ kind: "configureBar", section: selectedSection, bar: selectedBar, settings })}>
+                  保存小节属性
+                </Button>
+                {settings.timeSignature && (
+                  <Button type="button" size="xs" variant="ghost" disabled={busy}
+                    onClick={() => setSettings({ ...settings, timeSignature: "" })}>沿用段拍号</Button>
+                )}
+              </div>
+              <div id="tab-pattern-options" className="grid gap-1.5 border-t border-border pt-2">
+                <span className="font-medium text-foreground">小节节奏模板</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {barPatterns.map(({ id, label }) => <Button key={id} type="button" size="xs" variant="outline"
+                    disabled={busy} onClick={() => measure.Notes.length || measure.ColumnMetas.length
+                      ? setPendingPattern({ measure, id }) : void applyBarPattern(id)}>{label}</Button>)}
+                </div>
+              </div>
+              <div className="grid gap-1.5 border-t border-border pt-2">
+                <label htmlFor="tab-ascii" className="font-medium text-foreground">导入 ASCII 文本谱</label>
+                <Textarea id="tab-ascii" className="min-h-20 font-mono text-xs"
+                  placeholder="e|---0---|"
+                  value={ascii} disabled={busy} onChange={(event) => setAscii(event.target.value)} />
+                <Button className="justify-self-start" type="button" size="xs" variant="outline" disabled={busy || !ascii.trim()}
+                  onClick={async () => {
+                    if (await editTab({ kind: "importAscii", section: selectedSection, text: ascii })) {
+                      setAscii(""); setBar(0); setColumn(0); setString(0);
+                    }
+                  }}>导入并替换本谱段</Button>
+              </div>
+              <div className="grid gap-1.5 border-t border-border pt-2">
+                <span className="font-medium text-foreground">六线谱片段导入与导出</span>
+                <Input id="tab-fragment-file" type="file" className="h-8 text-xs" aria-label="选择六线谱片段" accept=".json,application/json" disabled={busy || fragmentBusy}
+                  onChange={(event) => {
+                    setFragment(event.currentTarget.files?.[0]);
+                    event.currentTarget.value = "";
+                  }} />
+                {fragment && <span className="truncate text-xs text-muted-foreground">{fragment.name}</span>}
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="xs" variant="outline" disabled={busy || fragmentBusy || !fragment}
+                    onClick={() => void importFragment()}>导入片段</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={busy || fragmentBusy}
+                    onClick={() => void exportFragment()}>导出片段</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={busy || !canPreview}
+                    onClick={() => void exportFragment(true)}>导出 MIDI</Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </aside>
       </form>}
     </Card>
     <footer className="tab-workbench-footer">

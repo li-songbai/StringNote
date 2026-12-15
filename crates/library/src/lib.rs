@@ -66,6 +66,14 @@ pub struct Summary {
     pub capo: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScoreMeta {
+    pub id: String,
+    pub revision: i64,
+    pub title: String,
+    pub favorite: bool,
+}
+
 #[derive(Serialize)]
 pub struct CategoryCount {
     pub label: String,
@@ -337,6 +345,23 @@ impl Library {
         };
         tx.commit()?;
         Ok((revision, backing))
+    }
+
+    pub fn score_meta(&self, id: &str) -> Result<ScoreMeta> {
+        let meta = self.conn.query_row(
+            "SELECT id, revision, title, COALESCE(json_extract(content_json, '$.Favorite') = 1, 0)
+             FROM songs WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(ScoreMeta {
+                    id: row.get(0)?,
+                    revision: row.get(1)?,
+                    title: row.get(2)?,
+                    favorite: row.get(3)?,
+                })
+            },
+        )?;
+        Ok(meta)
     }
 
     pub fn load(&self, id: &str) -> Result<Entry> {
@@ -631,4 +656,40 @@ fn search_text(score: &Score) -> String {
         parts.extend(line.chords.iter().map(|chord| chord.name.as_str()));
     }
     parts.join("\n")
+}
+
+#[cfg(test)]
+mod score_meta_tests {
+    use super::*;
+
+    #[test]
+    fn score_meta_reads_title_revision_and_favorite_without_opening_audio() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut library = Library::open(dir.path()).expect("open library");
+        let mut score = Score::new_lyric_score();
+        score.title = "海边灯塔".into();
+        let entry = library
+            .import(PracticePack {
+                score,
+                audio: None,
+                backing: None,
+            })
+            .expect("import score");
+
+        let meta = library.score_meta(&entry.id).expect("read score_meta");
+        assert_eq!(meta.id, entry.id);
+        assert_eq!(meta.revision, entry.revision);
+        assert_eq!(meta.title, "海边灯塔");
+        assert!(!meta.favorite);
+
+        let updated = library
+            .edit(&entry.id, entry.revision, |s| {
+                s.set_favorite(true);
+                Ok(())
+            })
+            .expect("toggle favorite");
+        let meta_after = library.score_meta(&entry.id).expect("read updated score_meta");
+        assert_eq!(meta_after.revision, updated.revision);
+        assert!(meta_after.favorite);
+    }
 }

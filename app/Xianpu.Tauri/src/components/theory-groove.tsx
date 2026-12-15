@@ -1,6 +1,7 @@
 import { webAudioOutput } from "@/web-audio-output";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Target, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/toggle";
 import { Input } from "@/components/ui/input";
@@ -363,9 +364,9 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         <Button type="button" size="xs" variant={coachTab === "upgrade" ? "default" : "outline"}
           disabled={running || steps.length < 2}
           onClick={() => setCoachTab((t) => t === "upgrade" ? "none" : "upgrade")}>更顺滑 / 更丰富</Button>
-        <Toggle type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs"
+        <Toggle type="button" size="sm" variant="outline" className="h-7 gap-1 px-2.5 text-xs"
           pressed={jamMode} disabled={!steps.length} onPressedChange={setJamMode}>
-          ◎ 四色靶向音
+          <Target className="size-3.5" aria-hidden="true" />四色靶向音
         </Toggle>
         {onInspectChord && focusedChord && (
           <Button type="button" size="xs" variant="ghost" className="ml-auto text-primary"
@@ -383,29 +384,47 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
           const selected = selectedBar === index;
           return (
             <div key={`${step.chord}-${index}`}
-              onClick={() => {
-                setSelectedBar(index);
-                const shape = progressionVoicing(step, shapes, tuning);
-                if (shape) onShape(shape);
-              }}
-              className={`relative flex cursor-pointer flex-col justify-between rounded-xl border p-3 transition ${
+              className={`relative rounded-xl border transition ${
                 playing
                   ? "border-primary bg-accent shadow-xs"
                   : selected && (coachTab !== "none" || jamMode)
                     ? "border-primary/60 bg-accent/40"
                     : "border-border bg-card hover:border-primary/40"
               }`}>
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span className="font-mono font-semibold">{step.roman}</span>
-                <button type="button" disabled={running} title="移除该小节"
-                  onClick={(e) => { e.stopPropagation(); setSteps((prev) => prev.filter((_, i) => i !== index)); }}
-                  className="cursor-pointer text-muted-foreground/60 hover:text-foreground">×</button>
-              </div>
-              <div className={`my-1.5 text-lg font-bold ${playing ? "text-accent-foreground" : "text-foreground"}`}>{step.chord}{step.voicing && progressionVoicing(step, {}, tuning) && <span className="ml-1 align-middle text-[10px] font-medium text-primary">已选把位</span>}</div>
-              <div className="flex items-center justify-between">
-                <span className="tracking-widest text-muted-foreground/50">••••</span>
-                <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">{step.beats}拍</span>
-              </div>
+              <button
+                type="button"
+                aria-pressed={selected}
+                onClick={() => {
+                  setSelectedBar(index);
+                  const shape = progressionVoicing(step, shapes, tuning);
+                  if (shape) onShape(shape);
+                }}
+                className="flex w-full cursor-pointer flex-col justify-between rounded-xl p-3 pr-8 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span className="font-mono font-semibold">{step.roman}</span>
+                </div>
+                <div className={`my-1.5 text-lg font-bold ${playing ? "text-accent-foreground" : "text-foreground"}`}>
+                  {step.chord}
+                  {step.voicing && progressionVoicing(step, {}, tuning) && (
+                    <span className="ml-1 align-middle text-[10px] font-medium text-primary">已选把位</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="tracking-widest text-muted-foreground/50" aria-hidden="true">••••</span>
+                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-muted-foreground">{step.beats}拍</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                disabled={running}
+                aria-label={`移除第 ${index + 1} 小节 ${step.chord}`}
+                title="移除该小节"
+                onClick={() => setSteps((prev) => prev.filter((_, i) => i !== index))}
+                className="absolute right-1.5 top-1.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
             </div>
           );
         })}

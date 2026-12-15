@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -338,7 +339,7 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
         </div>)}
       </div>
     </div>
-    {alignError && <p className="text-sm text-red-600" role="alert">{alignError}</p>}
+    {alignError && <p className="text-sm text-destructive" role="alert">{alignError}</p>}
     <div className="studio-dialog-actions justify-start">
       <Button type="button" variant="outline" disabled={unavailable} onClick={() => {
         update({ ...draft, alternate: [...draft.alternate, ""] });
@@ -374,7 +375,7 @@ function MergeStackedParts({ score, busy, edit, close }: Props & { close: () => 
       <NativeSelect value={source} onChange={(event) => setSource(Number(event.target.value))}>{choices}</NativeSelect>
     </label>
     <p className="text-xs text-muted-foreground">来源歌词并入主段，来源段落从谱面移除。</p>
-    {failed && <p role="alert" className="text-xs text-red-600">请确认两段句数和和弦字位兼容，且来源段落没有间奏或反复引用。</p>}
+    {failed && <p role="alert" className="text-xs text-destructive">请确认两段句数和和弦字位兼容，且来源段落没有间奏或反复引用。</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="outline" onClick={close}>取消</Button>
       <Button type="submit" disabled={busy || available.length < 2 || target === source}>合并为叠行</Button>
@@ -410,7 +411,7 @@ export function ScoreArrangement(props: Props) {
   }
   return <>
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild><Button ref={trigger} type="button" size="sm" variant="ghost" disabled={props.busy}>编排 ▾</Button></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger asChild><Button ref={trigger} type="button" size="sm" variant="outline" disabled={props.busy}>编排<ChevronDown className="size-3.5 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="library-menu" align="end" sideOffset={5} collisionPadding={8}
           onCloseAutoFocus={(event) => {

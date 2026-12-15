@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, ReactNode, SetStateAction } from "react";
-import { ArrowDownToLine, Ellipsis, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { ArrowDownToLine, Ellipsis, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Upload, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FilePickerButton } from "@/components/ui/file-picker-button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { StudioSelect } from "@/components/studio-select";
 import { tabTitle } from "@/tab";
@@ -132,11 +134,15 @@ export function PracticeDock({
             setMoreOpen(!moreOpen);
           }}><Ellipsis aria-hidden="true" />更多</Button>}
         <div className="practice-dock-secondary" hidden={compactAndroid && !moreOpen}>
-        <div className="practice-volume-slot">
-          <Button type="button" className="practice-dock-button" variant="outline"
-            aria-expanded={practiceMixerOpen} onClick={() => setPracticeMixerOpen((open) => !open)}><Volume2 />音量</Button>
-          {practiceMixerOpen && (
-            <div className="practice-volume-panel" aria-label="练琴音量">
+        <Popover open={practiceMixerOpen} onOpenChange={setPracticeMixerOpen}>
+          <PopoverTrigger asChild>
+            <Button type="button" className="practice-dock-button" variant="outline"
+              aria-expanded={practiceMixerOpen}><Volume2 aria-hidden="true" />音量</Button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="center" sideOffset={8} collisionPadding={12}
+            className="w-[min(248px,calc(100vw-24px))] rounded-xl border-border bg-card p-3 text-card-foreground shadow-lg"
+            aria-label="练琴音量">
+            <div className="grid gap-2.5">
               <div className="flex items-center gap-2 text-xs">
                 <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
                   aria-label={auditionVolume === 0 ? "取消吉他静音" : "静音吉他"}
@@ -148,7 +154,7 @@ export function PracticeDock({
                       savePracticeVolume("audition", prevAudition.current || practiceVolumeDefaults.audition);
                     }
                   }}>
-                  {auditionVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+                  {auditionVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
                 </Button>
                 <span className="shrink-0">吉他</span>
                 <Slider className="flex-1" aria-label="吉他音量" min={0} max={100} value={[auditionVolume]}
@@ -168,19 +174,30 @@ export function PracticeDock({
                     savePracticeVolume("backing", practiceVolumeDefaults.backing);
                     savePracticeVolume("metronome", practiceVolumeDefaults.metronome);
                   }}>
-                  <RotateCcw className="size-3" />重置默认音量
+                  <RotateCcw className="size-3" aria-hidden="true" />重置默认音量
                 </Button>
               </div>
             </div>
-          )}
-        </div>
-        <Button type="button" className="practice-dock-button" variant="outline" onClick={onOpenTuner}><AudioLines />调音</Button>
+          </PopoverContent>
+        </Popover>
+        {(compactAndroid || practiceFullscreen) && (
+          <Button type="button" className="practice-dock-button" variant="outline" onClick={onOpenTuner}>
+            <AudioLines aria-hidden="true" />调音
+          </Button>
+        )}
         {current && (
-          <label className="picker practice-dock-button practice-audio-picker">
+          <FilePickerButton
+            variant="outline"
+            size="sm"
+            className="practice-dock-button practice-audio-picker"
+            accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
+            disabled={busy}
+            aria-label={current.backing ? "更换伴奏" : "绑定伴奏"}
+            onChange={onAttachBacking}
+          >
+            <Upload aria-hidden="true" />
             {current.backing ? "更换伴奏" : "绑定伴奏"}
-            <input type="file" aria-label={current.backing ? "更换伴奏" : "绑定伴奏"} accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
-              disabled={busy} onChange={onAttachBacking} />
-          </label>
+          </FilePickerButton>
         )}
         {canPracticeFullscreen && (
           <Button type="button" className="practice-dock-button" variant="outline"

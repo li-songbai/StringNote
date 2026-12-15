@@ -22,6 +22,7 @@ import { PracticeDock } from "@/components/practice-dock";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import { StudioDialog } from "@/components/studio-dialog";
 import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
+import { ScoreArrangement } from "@/components/score-arrangement";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -778,7 +779,6 @@ export function App() {
         libraryCount={libraryAdmin.libraryCount}
         current={current}
         busy={busy}
-        status={status}
         menu={menu}
         setMenu={setMenu}
         drawer={drawer}
@@ -792,18 +792,8 @@ export function App() {
         onCreateBlank={libraryAdmin.createBlankScore}
         onHistory={(action) => void history(action)}
         onSaveCurrent={saveCurrentScore}
-        openedVersion={openedVersion}
-        lineArrangement={lineArrangement}
-        setLineArrangement={setLineArrangement}
-        focusLine={focusLine}
-        setFocusLine={setFocusLine}
-        setRevealLine={setRevealLine}
-        setTabToolsOpen={setTabToolsOpen}
-        setTransposeOpen={setTransposeOpen}
         perform={perform}
-        mutate={mutate}
         onLibraryAction={(id, action) => void libraryAdmin.libraryAction(id, action)}
-        onCompactLyrics={libraryAdmin.compactSongLyrics}
         layout={layout}
         printLayout={printLayout}
         diagramsPending={diagramsPending}
@@ -814,7 +804,7 @@ export function App() {
       />
 
       <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden" data-settings-page={androidSettingsOpen || undefined}>
-        {!phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav compactRail={androidLayout === "short"} openSettings={() => toggleDrawer("settings")} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} settingsActive={androidSettingsOpen} inlineSettings={platform.androidPractice} />}
+        {!phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav compactRail={androidLayout === "short"} openSettings={() => toggleDrawer("settings")} openShortcuts={() => setShortcutsOpen(true)} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} settingsActive={androidSettingsOpen} inlineSettings={platform.androidPractice} />}
         {sidebarOpen && !(mode === "practice" && practiceFullscreen) && (
           <LibrarySidebar
             mode={mode}
@@ -851,7 +841,7 @@ export function App() {
         )}
 
         <div className="studio-workspace-content flex min-h-0 min-w-0 flex-1 flex-col" inert={androidSettingsOpen}>
-          <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "p-4"}`}>
+          <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "px-4 py-2.5"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();
@@ -928,11 +918,46 @@ export function App() {
 
             {(mode === "compose" || mode === "practice") && (
               current ? (
-                <div className={`mx-auto flex w-full flex-col gap-3 ${mode === "compose" ? "max-w-[1520px]" : practiceFullscreen ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
+                <div className={`mx-auto flex w-full flex-col gap-2 ${mode === "compose" ? "max-w-[1520px]" : practiceFullscreen ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
                   {mode === "compose" && (
                     <AndroidDisclosure key={current.id} compact={mobileTask} label="写谱工具"
-                      hint="改词 · 和弦 · 排版" forceOpen={composeTab !== "none" || tabToolsOpen}>
+                      hint="改词 · 和弦 · 编排 · 排版" forceOpen={composeTab !== "none" || tabToolsOpen || Boolean(lineArrangement)}>
                     <ComposeToolbar
+                      arrangementControl={
+                        <ScoreArrangement key={`${openedVersion}-${lineArrangement?.seq ?? 0}`}
+                          score={current.score} busy={busy} feedback={status} initialPanel={lineArrangement?.panel}
+                          onPanelClose={() => setLineArrangement(undefined)}
+                          focusLine={lineArrangement?.line ?? focusLine?.index}
+                          previewEdits={(edits) => perform(() => invoke<Score>("preview_lyric_structure",
+                            { id: current.id, revision: current.revision, edits }))}
+                          edit={async (edit, reveal) => {
+                            const changed = await mutate("edit_lyric_structure", { edit }, edit.kind === "batch" ? "已应用段落编排。"
+                              : edit.kind === "insertPart" ? "已插入段落。"
+                              : edit.kind === "setPartRepeat" ? "已保存段落反复次数。"
+                              : edit.kind === "foldDuplicatePart" ? "已将重复段折为反复引用。"
+                              : edit.kind === "setPartTitle" ? (edit.title.trim() ? "已更新段落标题。" : "已并入上一段。")
+                              : edit.kind === "remove" ? "已移除反复引用行。"
+                              : edit.kind === "autoSegment" ? ({ score: nextScore }) => {
+                                const count = nextScore.Lines.filter((line, index) => line.PartTitle !== current.score.Lines[index].PartTitle).length;
+                                return count ? `已识别并标记 ${count} 处段落起点。` : "没有发现需要新增的段落起点。";
+                              }
+                              : edit.kind === "stackParts" || edit.kind === "stackSelectedParts" ? "已合并为叠行歌词。"
+                              : edit.kind === "copyPartChords" ? "已复制和弦到勾选段。"
+                              : edit.kind === "updateStackedRows" ? "已保存叠行歌词。"
+                              : edit.kind === "expandStacked" ? "已按遍次展开叠行歌词。" : "已调整段落顺序。");
+                            if (changed && reveal !== undefined) {
+                              setRevealLine(reveal);
+                              setFocusLine((previous) => ({ index: reveal, seq: (previous?.seq ?? 0) + 1 }));
+                            }
+                            return changed;
+                          }}
+                          action={(action) => {
+                            if (action === "batch") void libraryAdmin.libraryAction(current.id, "lyrics");
+                            else if (action === "compact") libraryAdmin.compactSongLyrics(current);
+                            else if (action === "tab") setTabToolsOpen(true);
+                            else setTransposeOpen(true);
+                          }} />
+                      }
                       tabSection={tabSection}
                       selectSection={setChosenSection}
                       current={current}

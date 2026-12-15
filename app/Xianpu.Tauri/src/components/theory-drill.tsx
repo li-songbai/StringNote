@@ -14,6 +14,7 @@ import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
 import { flushDrillProgress, initializeDrillProgress, mergeOldDrillProgress, recordDrillEvent, useDrillProgress } from "@/drill-progress-store";
 import { writeFile } from "@tauri-apps/plugin-fs";
+import { FilePickerButton } from "@/components/ui/file-picker-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -629,15 +630,23 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         <DrillDirectoryDisclosure compact={mobileLearning} label="浏览练习目录" hint={drillPresets.length + " 项"} forceOpen={mobileLearning && !!workout}>
         <div className="daily-gym-directory-heading">
           <strong>练习目录 <span>{drillPresets.length}</span></strong>
-          <label className="picker gym-import" title="导入旧版练功历史">
-            <Upload className="size-3.5" aria-hidden="true" />
-            <span>{legacyImporting ? "正在读取旧版备份…" : "导入历史"}</span>
-            <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={legacyImporting} aria-label="导入旧版练功历史" onChange={(event) => {
+          <FilePickerButton
+            variant="outline"
+            size="xs"
+            className="h-7 rounded-md px-2 text-xs"
+            accept=".db,.sqlite,.sqlite3,.json"
+            disabled={legacyImporting}
+            title="导入旧版练功历史"
+            aria-label="导入旧版练功历史"
+            onChange={(event) => {
               const file = event.currentTarget.files?.item(0);
               event.currentTarget.value = "";
               if (file) void importOldLog(file);
-            }} />
-          </label>
+            }}
+          >
+            <Upload className="size-3.5" aria-hidden="true" />
+            <span>{legacyImporting ? "读取中…" : "导入历史"}</span>
+          </FilePickerButton>
         </div>
         <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">

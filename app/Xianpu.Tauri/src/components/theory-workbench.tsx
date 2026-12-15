@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Guitar, ListPlus, Waves } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
+import { FilePickerButton } from "@/components/ui/file-picker-button";
+import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Card } from "@/components/ui/card";
@@ -218,14 +220,22 @@ export function TheoryNotebook<T>({ notes, active, onSelect, onAdd, onChange, on
   return <fieldset disabled={locked} className="grid h-full min-h-0 flex-1 min-w-0 items-stretch gap-4 lg:grid-cols-[290px_minmax(0,1fr)]" aria-label="我的乐理收集本">
     <div className="flex min-h-0 flex-col gap-2">
       <Button type="button" onClick={() => { setFilter("全部"); onAdd(); }}>＋ 拍下当前指板存入收集本</Button>
-      <label className="picker text-center">
-        {importing ? "正在读取旧版备份…" : "导入旧版收集本"}
-        <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={importing} aria-label="导入旧版收集本" onChange={(event) => {
+      <FilePickerButton
+        variant="outline"
+        size="sm"
+        className="w-full"
+        accept=".db,.sqlite,.sqlite3,.json"
+        disabled={importing}
+        aria-label="导入旧版收集本"
+        onChange={(event) => {
           const file = event.currentTarget.files?.item(0);
           event.currentTarget.value = "";
           if (file) { setFilter("全部"); onImport(file); }
-        }} />
-      </label>
+        }}
+      >
+        <Upload className="size-3.5" aria-hidden="true" />
+        {importing ? "正在读取旧版备份…" : "导入旧版收集本"}
+      </FilePickerButton>
       <div className={chips}>{["全部", ...allTags.filter((tag) => tag !== "全部")].map((tag) =>
         <Button key={tag} type="button" size="sm" variant={tag === filter ? "secondary" : "outline"} onClick={() => setFilter(tag)}>{tag}</Button>)}</div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto rounded-lg bg-secondary p-2">

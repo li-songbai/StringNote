@@ -1,7 +1,7 @@
-import { Suspense, lazy, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { ChevronDown, PanelsTopLeft, FileSliders, MousePointerClick, Music, Pencil, Play, Sparkles, Square } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, PanelsTopLeft, FileSliders, MousePointerClick, Music, Pencil, Play, SlidersHorizontal, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StudioSelect } from "@/components/studio-select";
@@ -62,6 +62,7 @@ export interface ComposeToolbarProps {
   setA4: Dispatch<SetStateAction<boolean>>;
   pageIndex: number;
   onTurnScorePage: (nextPage: number) => void;
+  arrangementControl?: ReactNode;
   mutate: (
     command: string,
     args: Record<string, unknown>,
@@ -114,14 +115,40 @@ export function ComposeToolbar({
   setA4,
   pageIndex,
   onTurnScorePage,
+  arrangementControl,
   mutate,
 }: ComposeToolbarProps) {
   const [showLayout, setShowLayout] = useState(false);
+  const chordStripRef = useRef<HTMLDivElement>(null);
+  const [chordScroll, setChordScroll] = useState({ left: false, right: false });
+  const updateChordScroll = useCallback(() => {
+    const el = chordStripRef.current;
+    if (!el) {
+      setChordScroll({ left: false, right: false });
+      return;
+    }
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setChordScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+  useEffect(() => {
+    updateChordScroll();
+    const el = chordStripRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateChordScroll);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [palette, updateChordScroll]);
+  const nudgeChordStrip = (delta: number) => {
+    chordStripRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
   const isTabOnly = current.score.Lines.length === 0 && current.score.TabSections.length > 0;
   const tabCount = current.score.TabSections.length;
   const playing = previewedTab?.id === current.id ? previewedTab.section : undefined;
   const selected = playing ?? tabSection;
   const section = current.score.TabSections[selected];
+  void onOptimizeVoicings;
+  const keyCustomChords = customChords.filter((entry) => entry.key.toLowerCase() === customKey.toLowerCase());
 
   return (
     <Card className="compose-toolbar gap-0 border-border" data-tab-only={isTabOnly || undefined} aria-label="写谱工具栏">
@@ -166,7 +193,7 @@ export function ComposeToolbar({
         </div>
         )}
         <label className="flex items-center gap-1 text-muted-foreground">
-          音色
+          <span className="compose-tone-label">音色</span>
           <StudioSelect label="写谱试听音色" value={composeTone}
             options={guitarTones.map(({ value, label }) => [value, label])}
             onChange={(value) => {
@@ -177,9 +204,6 @@ export function ComposeToolbar({
         </label>
         {!isTabOnly && <>
         <span className="compose-toolbar-divider" aria-hidden="true" />
-        <Button type="button" size="sm" variant="outline"
-          disabled={busy || !current.score.Lines.some((line) => line.Chords.length)}
-          onClick={() => onOptimizeVoicings(current.score)}>顺畅把位</Button>
         <div ref={setChordToolbar} />
         </>}
         <DropdownMenu.Root open={tabToolsOpen} onOpenChange={setTabToolsOpen}>
@@ -244,6 +268,7 @@ export function ComposeToolbar({
         </DropdownMenu.Root>
 
         <div className="compose-document-tools" aria-label="编辑与页面">
+          {arrangementControl}
           {!isTabOnly && <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
             onClick={() => setComposeTab("score")}><Music aria-hidden="true" />整曲编辑</Button>}
           <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
@@ -261,7 +286,17 @@ export function ComposeToolbar({
       <div className="compose-palette" aria-label="常用和弦与编辑方式">
           <span className="compose-palette-label">{paletteLabel} 调</span>
 
-        <div className="compose-palette-chords">
+        <div className="compose-palette-scroller"
+          data-overflow-left={chordScroll.left || undefined}
+          data-overflow-right={chordScroll.right || undefined}>
+          {chordScroll.left && (
+            <button type="button" tabIndex={-1} className="compose-palette-nudge compose-palette-nudge-left"
+              aria-label="向左查看更多和弦" title="向左查看更多和弦"
+              onClick={() => nudgeChordStrip(-180)}>
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        <div ref={chordStripRef} className="compose-palette-chords" onScroll={updateChordScroll}>
           {palette.map((chord) => {
             const custom = customChords.find((entry) => entry.key.toLowerCase() === customKey.toLowerCase() &&
               entry.name.toLowerCase() === chord.toLowerCase());
@@ -272,6 +307,7 @@ export function ComposeToolbar({
                     className={`rounded-lg px-2.5 text-[13px] font-semibold ${pickedChord === chord ? "" : "bg-secondary/75 hover:bg-accent"}`}
                     draggable={!busy} disabled={busy} aria-pressed={pickedChord === chord}
                     title={`拖到歌词插入 ${chord}，或选中后点字填入（右键可自定义按法）`}
+                    onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
                     onDragStart={(event) => dragChord(event, { name: chord })}
                     onClick={() => {
                       setLyricTool(false);
@@ -297,8 +333,62 @@ export function ComposeToolbar({
               </ContextMenu.Root>
             );
           })}
+        </div>
+          {chordScroll.right && (
+            <button type="button" tabIndex={-1} className="compose-palette-nudge compose-palette-nudge-right"
+              aria-label="向右查看更多和弦" title="向右查看更多和弦"
+              onClick={() => nudgeChordStrip(180)}>
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <div className="compose-palette-actions flex shrink-0 items-center gap-1">
           <Button type="button" size="xs" variant="outline" className="rounded-lg border-[var(--tint-border)] bg-accent font-semibold text-accent-foreground"
             disabled={busy} onClick={() => setAddingChord(true)}>＋ 加和弦</Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" size="xs" variant="ghost"
+                className="rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                disabled={busy} aria-label={`管理 ${paletteLabel} 调和弦按法`}>
+                <SlidersHorizontal className="size-3.5" aria-hidden="true" />按法
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="library-menu max-h-[60dvh] overflow-auto" align="end" sideOffset={4} collisionPadding={8}>
+                {pickedChord && (
+                  <>
+                    <DropdownMenu.Item className="library-menu-item font-medium" onSelect={() => {
+                      const custom = keyCustomChords.find((entry) => entry.name.toLowerCase() === pickedChord.toLowerCase());
+                      setEditingPaletteChord(custom ?? {
+                        name: pickedChord, key: customKey,
+                        frets: selectedVoicing(composeVoicings[pickedChord])?.frets ?? null,
+                        fingers: selectedVoicing(composeVoicings[pickedChord])?.fingers ?? null,
+                      });
+                    }}>编辑「{pickedChord}」左手按法…</DropdownMenu.Item>
+                    <DropdownMenu.Separator className="library-menu-separator" />
+                  </>
+                )}
+                {keyCustomChords.length > 0 ? keyCustomChords.map((entry) => (
+                  <div key={entry.name} className="flex items-center gap-1">
+                    <DropdownMenu.Item className="library-menu-item flex-1"
+                      onSelect={() => setEditingPaletteChord(entry)}>
+                      修改「{entry.name}」按法…
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className="library-menu-item shrink-0 text-destructive focus:text-destructive"
+                      onSelect={async () => {
+                        if (await onRemoveCustomChord(customKey, entry.name)) {
+                          setPickedChord((prev) => prev === entry.name ? "" : prev);
+                        }
+                      }}>移除</DropdownMenu.Item>
+                  </div>
+                )) : (
+                  <DropdownMenu.Item className="library-menu-item" disabled>
+                    {paletteLabel} 调暂无自定义和弦，可点「＋ 加和弦」或先选中和弦再编辑
+                  </DropdownMenu.Item>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
       </div>
       )}

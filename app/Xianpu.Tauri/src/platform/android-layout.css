@@ -148,7 +148,7 @@
 .practice-dock[data-android-dock] .practice-dock-caption { display: none; }
 .practice-dock[data-android-dock] .practice-dock-primary { gap: 2px; justify-content: center; }
 .practice-dock[data-android-dock] .practice-dock-button:not(.practice-dock-secondary *) {
-  min-height: 38px; padding-inline: 6px; font-size: 12px;
+  min-height: 42px; padding-inline: 8px; font-size: 12px;
 }
 .practice-dock[data-android-dock] .tab-section-select { max-width: 118px; }
 .practice-dock[data-android-dock] .practice-dock-secondary:not([hidden]),
@@ -163,7 +163,7 @@
 .practice-dock[data-android-dock] .practice-backing-actions[hidden] { display: none; }
 .practice-dock[data-android-dock] .practice-dock-secondary .practice-dock-button,
 .practice-dock[data-android-dock] .practice-backing-actions button[data-variant="outline"] {
-  min-height: 38px; color: var(--ink); background: var(--subtle); border-color: var(--border);
+  min-height: 42px; color: var(--ink); background: var(--subtle); border-color: var(--border);
 }
 .practice-dock[data-android-dock] .practice-backing-actions button[aria-pressed="true"] {
   background: var(--tint); color: var(--tint-ink);
@@ -180,9 +180,9 @@
 .practice-dock [data-android-backing] .practice-backing-name { display: none; }
 .practice-dock [data-android-backing] .practice-backing-progress { flex: 1 1 auto; }
 .practice-dock [data-android-backing] .practice-backing-progress output { font-size: 10px; }
-.practice-dock [data-android-backing] #backing-play { min-width: 50px; min-height: 36px; }
+.practice-dock [data-android-backing] #backing-play { min-width: 54px; min-height: 42px; }
 .practice-dock [data-android-backing] #backing-restart, .practice-dock [data-android-backing] #backing-stop { display: none; }
-.practice-dock [data-android-backing] .android-backing-more { min-height: 36px; padding-inline: 5px; color: var(--ink); }
+.practice-dock [data-android-backing] .android-backing-more { min-height: 42px; padding-inline: 7px; color: var(--ink); }
 .practice-dock [data-android-backing] .practice-backing-actions :is(.bottom-full, .practice-segment-panel) {
   position: static; margin: 0; max-width: 100%; box-shadow: none;
 }
@@ -193,11 +193,11 @@
 [data-mobile-task] .theory-board-card { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; gap: 5px; }
 [data-mobile-task] .theory-board-card :is(.fretboard-commands, .fretboard-legend, .fretboard-audition)[hidden] { display: none; }
 [data-mobile-task] .theory-board-card h2 { font-size: 15px; }
-.android-board-quick { display: flex; flex-wrap: wrap; gap: 3px; }
-.android-board-quick button { min-height: 36px; }
+.android-board-quick { display: flex; flex-wrap: wrap; gap: 5px; }
+.android-board-quick button { min-height: 38px; }
 [data-mobile-task] .theory-workbench-nav { position: static; display: block; padding-inline: 8px; }
-[data-mobile-task] .theory-workbench-tabs { gap: 1px; }
-[data-mobile-task] .theory-workbench-tabs button { padding: 7px 6px; min-height: 38px; font-size: 12px; }
+[data-mobile-task] .theory-workbench-tabs { gap: 2px; }
+[data-mobile-task] .theory-workbench-tabs button { padding: 7px 6px; min-height: 40px; font-size: 12px; }
 [data-mobile-task] .theory-workbench-actions { padding-block: 0; }
 [data-mobile-task] .theory-workbench-stage { flex: 0 0 auto; min-height: auto; overflow: visible; padding: 8px; }
 [data-mobile-task] .theory-workbench-stage .theory-lesson-layout { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); }
@@ -429,9 +429,9 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .theory-studio[data-android-learning] .android-board-quick { gap: 3px; }
 .theory-studio[data-android-learning] .android-board-quick > button { padding-inline: 6px; }
 .theory-studio[data-android-learning] .theory-board-card .android-disclosure-trigger { min-height: 34px; }
-.android-fret-windows { display: flex; flex-wrap: wrap; gap: 4px; }
+.android-fret-windows { display: flex; flex-wrap: wrap; gap: 6px; }
 .android-fret-windows button, .android-open-string-full {
-  min-height: 34px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--muted);
+  min-height: 38px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--muted);
 }
 .android-fret-windows button[aria-pressed="true"], .android-open-strings button[aria-pressed="true"] {
   color: var(--tint-ink); background: var(--tint); border-color: var(--tint-border); font-weight: 650;
@@ -463,8 +463,8 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .daily-gym-stage[data-android-practice-home] [aria-label="练习目录"] > .android-disclosure + .android-disclosure { margin-top: 5px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-session-heading { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-heading-copy { flex: none; }
-.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions { justify-content: flex-start; gap: 4px; }
-.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions { justify-content: flex-start; gap: 6px; }
+.daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 36px; padding: 4px 9px; font-size: 12px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-start { min-height: 44px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-transport-primary { justify-content: flex-start; }
 .android-drill-kicker {
@@ -547,7 +547,7 @@ html[data-platform="android"] .android-board-settings-dialog { --android-dialog-
 }
 [data-mobile-task] .compose-toolbar .compose-toolbar-divider { display: none; }
 [data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] {
-  height: 35px; min-width: 34px; gap: 4px; padding-inline: 6px; border-radius: 7px; font-size: 12px; box-shadow: none;
+  height: 38px; min-width: 38px; gap: 4px; padding-inline: 8px; border-radius: 8px; font-size: 12px; box-shadow: none;
 }
 [data-mobile-task] .compose-toolbar .compose-tools [data-slot="button"] svg { width: 13px; height: 13px; }
 [data-mobile-task] .compose-toolbar .compose-tools > label {
@@ -565,7 +565,7 @@ html[data-platform="android"] .android-board-settings-dialog { --android-dialog-
   min-width: 30px; min-height: 30px; padding: 0 3px; font-size: 11px;
 }
 [data-mobile-task] .compose-toolbar .compose-palette [data-slot="button"] {
-  height: 32px; min-width: 34px; padding-inline: 5px; border-radius: 6px; font-size: 12px; box-shadow: none;
+  height: 36px; min-width: 38px; padding-inline: 6px; border-radius: 7px; font-size: 12px; box-shadow: none;
 }
 [data-mobile-task] .compose-toolbar .compose-layout { margin-top: 5px; padding-top: 5px; }
 [data-mobile-task] .compose-toolbar #a4-controls { margin-top: 5px; }

@@ -45,11 +45,12 @@ export function KeyControl({ label, value, empty, busy, onChange }: {
   </div>;
 }
 
-function HeaderText({ label, value, busy, required, save }: {
+function HeaderText({ label, value, busy, required, onInvalid, save }: {
   label: string;
   value: string;
   busy: boolean;
   required?: boolean;
+  onInvalid?: (notice: string) => void;
   save: (value: string) => Promise<Score | undefined>;
 }) {
   const [draft, setDraft] = useState(value);
@@ -60,7 +61,12 @@ function HeaderText({ label, value, busy, required, save }: {
     onBlur={async () => {
       if (canceled.current) { canceled.current = false; return; }
       const clean = draft.trim();
-      if (busy || (required && !clean)) { setDraft(value); return; }
+      if (busy) { setDraft(value); return; }
+      if (required && !clean) {
+        setDraft(value);
+        onInvalid?.(`${label}不能为空，已恢复原值。`);
+        return;
+      }
       setDraft(clean);
       if (clean !== value && !await save(clean)) setDraft(value);
     }}
@@ -85,23 +91,36 @@ export function ScoreHeader({ score, busy, paged, compactAndroid = false, save, 
 }) {
   const storedBpm = score.Bpm ? String(score.Bpm) : "";
   const [bpm, setBpm] = useState(storedBpm);
+  const [notice, setNotice] = useState("");
   const cancel = useRef(false);
   const capo = Math.min(12, Number(String(score.Capo ?? "").match(/\d+/)?.[0] ?? 0));
   useEffect(() => setBpm(storedBpm), [storedBpm]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   async function commitBpm() {
     if (cancel.current) { cancel.current = false; return; }
     if (busy) { setBpm(storedBpm); return; }
     const text = bpm.trim();
-    if (text && !/^[+-]?\d+$/.test(text)) { setBpm(storedBpm); return; }
-    const value = text ? Math.max(30, Math.min(240, Number(text))) : 0;
+    if (text && !/^[+-]?\d+$/.test(text)) {
+      setBpm(storedBpm);
+      setNotice("BPM 请输入 30–240 的整数，已恢复原值。");
+      return;
+    }
+    const raw = text ? Number(text) : 0;
+    const value = text ? Math.max(30, Math.min(240, raw)) : 0;
+    if (text && raw !== value) setNotice(`BPM 已自动限制到 ${value}（允许范围 30–240）。`);
     const normalized = value ? String(value) : "";
     setBpm(normalized);
     if (normalized !== storedBpm && !await save({ kind: "bpm", value })) setBpm(storedBpm);
   }
 
   return <header className={`score-header ${paged ? "score-header-paged" : ""}`} aria-label="曲谱页头" data-android-summary={compactAndroid || undefined}>
-    {!paged && <h1><HeaderText label="曲名" value={score.Title} busy={busy} required save={(value) => saveText("title", value)} /></h1>}
+    {!paged && <h1><HeaderText label="曲名" value={score.Title} busy={busy} required onInvalid={setNotice} save={(value) => saveText("title", value)} /></h1>}
+    {notice && <p role="status" className="mt-1 text-center text-xs font-medium text-[var(--warning)]">{notice}</p>}
     <AndroidDisclosure compact={compactAndroid} label="曲谱信息"
       hint={[score.SelectedKey || score.OriginalKey ? (score.SelectedKey || score.OriginalKey) + " 调" : "", storedBpm && storedBpm + " BPM", capo > 0 && "夹 " + capo + " 品"].filter(Boolean).join(" · ")}>
     <div className="score-header-fields">

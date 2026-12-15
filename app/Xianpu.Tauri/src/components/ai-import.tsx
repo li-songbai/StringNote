@@ -4,9 +4,11 @@ import { aiModes, scorePrompt, parseAiScore, type AiMode } from "@/ai-score";
 import { arrangementPrompt, guitaristPresets, type ArrangementOptions, type ArrangementSource } from "@/ai-arrangement";
 import { refingerArrangement, soloWarnings } from "@/ai-solo-edit";
 import { fitAiVocalPhrases } from "@/ai-lyrics";
+import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 import { guitarTunings } from "@/tunings";
@@ -83,13 +85,15 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
     }
   }
 
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
   return <section className="ai-import" aria-label="AI 识谱与编排" aria-busy={busy}>
     <header className="tool-dialog-head">
-      <div><h2>AI 识谱与编排</h2><p className="text-xs text-muted-foreground">选择模式，复制提示词给外部 AI，再粘贴返回的谱面 JSON。</p></div>
+      <div><h2>AI 识谱与编排</h2><p className="text-xs text-muted-foreground">① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴返回的谱面 JSON 导入。</p></div>
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>关闭</Button>
     </header>
     <div className="flex flex-wrap items-center gap-2">
-      <label>工作模式 <NativeSelect value={mode} disabled={busy} onChange={(event) => {
+      <label className="flex items-center gap-1.5 text-xs font-medium">1. 工作模式 <NativeSelect size="sm" value={mode} disabled={busy} onChange={(event) => {
         setMode(event.target.value as typeof mode);
         setWarnings([]);
         setRefingered(0);
@@ -98,15 +102,20 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
         {Object.entries(aiModes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         <option value="electric_solo">电吉他编排</option>
       </NativeSelect></label>
-      <Button type="button" variant="outline" disabled={pending || !!source?.error} onClick={async () => {
+      <Button type="button" size="sm" variant={copiedPrompt ? "secondary" : "outline"} disabled={pending || !!source?.error} onClick={async () => {
         try {
           await navigator.clipboard.writeText(prompt);
+          setCopiedPrompt(true);
+          window.setTimeout(() => setCopiedPrompt(false), 2000);
           message(arranging ? "提示词已复制，请发给外部 AI，确认编排方向后粘贴最终 JSON。"
             : "提示词已复制，请与谱图一起发给识谱 AI。");
         } catch {
           message("请展开提示词并手动复制。", true);
         }
-      }}>复制提示词</Button>
+      }}>
+        {copiedPrompt ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+        {copiedPrompt ? "已复制提示词" : "2. 复制提示词"}
+      </Button>
 
     </div>
     {arranging && <>
@@ -138,11 +147,11 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
     {mode === "vocal" && <label className="flex items-center gap-2"><Input type="checkbox" checked={fitPhrases}
       onChange={(event) => { setFitPhrases(event.target.checked); setJoined(0); }} />按谱面宽度合并短句</label>}
     <details>
-      <summary>查看提示词</summary>
-      <textarea className="ai-import-text" aria-label="AI 提示词" rows={6} readOnly value={prompt} />
+      <summary className="cursor-pointer text-xs text-muted-foreground">查看完整提示词</summary>
+      <Textarea className="ai-import-text mt-1.5 font-mono text-xs" aria-label="AI 提示词" rows={5} readOnly value={prompt} />
     </details>
-    <label>AI 返回的谱面 JSON
-      <textarea className="ai-import-text" rows={7} maxLength={2 * 1024 * 1024} disabled={busy} value={raw}
+    <label className="grid gap-1 text-xs font-medium">3. 粘贴 AI 返回的谱面 JSON
+      <Textarea className="ai-import-text font-mono text-xs" rows={6} maxLength={2 * 1024 * 1024} disabled={busy} value={raw}
         onChange={(event) => { setRaw(event.target.value); setWarnings([]); setRefingered(0); setJoined(0); }} />
     </label>
     {refingered > 0 && <p>已对 {refingered} 个音同音换把。</p>}
@@ -150,7 +159,7 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
     {warnings.length > 0 && <ul className="ai-arrangement-warnings">
       {warnings.map((warning) => <li key={warning}>{warning}</li>)}
     </ul>}
-    <div className="flex flex-wrap gap-2">
+    <div className="sticky bottom-0 -mx-5 flex flex-wrap gap-2 border-t border-border bg-card/95 px-5 py-2.5 backdrop-blur-xs">
       <Button type="button" disabled={busy || !raw.trim()} onClick={() => submit(false)}>导入为新曲谱</Button>
       <Button type="button" variant="outline" disabled={busy || !scoreId || !raw.trim()}
         onClick={() => submit(true)}>追加到当前曲谱</Button>

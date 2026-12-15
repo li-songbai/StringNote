@@ -199,7 +199,22 @@ export function SettingsPanel({
 
   return (
     <div className="settings-shell" data-android-settings-pane={inlineAndroid || undefined}>
-      <nav className="settings-sidebar" role="tablist" aria-label="设置分区">
+      <nav className="settings-sidebar" role="tablist" aria-label="设置分区"
+        onKeyDown={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          const idx = tabs.findIndex((el) => el === event.target);
+          if (idx < 0) return;
+          const next = event.key === "Home" ? 0
+            : event.key === "End" ? tabs.length - 1
+              : (event.key === "ArrowDown" || event.key === "ArrowRight") ? (idx + 1) % tabs.length
+                : (event.key === "ArrowUp" || event.key === "ArrowLeft") ? (idx - 1 + tabs.length) % tabs.length
+                  : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          tabs[next]?.focus();
+          tabs[next]?.click();
+        }}>
         {navItems.map(({ id, label, icon: Icon, badge, dot }) => (
           <button
             key={id}
@@ -332,7 +347,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>四路吉他 SoundFont 音色槽位</h3>
-                <p className="mt-0.5">全应用写谱、指板、练功房、律动与练耳统一共用以下四套音色，可自由替换自定义 `.sf2`。</p>
+                <p className="mt-0.5">全应用写谱、指板、练功房、律动与练耳统一共用以下四套音色，可自由替换自定义 .sf2 文件。</p>
               </div>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {guitarTones.map(({ value, label }, index) => {
