@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "songs": [
+    {
+      "id": "wo-bu-nan-guo",
+      "title": "《我不难过》",
+      "description": "两个版本，三个入口。只要谱就复制口令；要连伴奏一起练，就选整合练琴包。",
+      "items": [
+        {
+          "kind": "vocal",
+          "title": "孙燕姿版 · 弹唱谱",
+          "note": "G 调指法 · 原调 E♭ · 变调夹 4 品。适合看歌词、换和弦练弹唱。",
+          "tokenPath": "./samples/wo-bu-nan-guo-stefanie-sun-share.txt"
+        },
+        {
+          "kind": "electric",
+          "title": "李荣浩版 · 电吉他谱",
+          "note": "17 小节可编辑六线谱。想单独改指法或先看谱，用这个入口。",
+          "tokenPath": "./samples/wo-bu-nan-guo-li-ronghao-share.txt"
+        },
+        {
+          "kind": "pack",
+          "title": "李荣浩版 · 整合练琴包",
+          "note": "电吉他六线谱、配套伴奏和同步设置一起导入。不用解压，也不用再单独绑定伴奏。",
+          "url": "./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip"
+        }
+      ]
+    }
+  ]
+}
