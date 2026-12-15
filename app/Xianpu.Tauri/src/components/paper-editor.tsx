@@ -1,6 +1,7 @@
+import { usePlatform } from "@/platform";
 import { invoke } from "@tauri-apps/api/core";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,6 +93,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
   const alternateRows = useMemo(() => scoreEditRows(layout, page, true).filter((row) => row.verse), [layout, page]);
   const editor = useRef<HTMLDivElement>(null);
+  const { androidPractice } = usePlatform();
   const pickerForm = useRef<HTMLFormElement>(null);
   const pickerFeedback = useRef(feedback);
   const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
@@ -260,7 +262,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   }
 
   useEffect(() => {
-    if (!picker) return;
+    if (!picker || androidPractice) return;
     const close = (event: PointerEvent) => {
       if (!busy && event.target instanceof Element && !event.target.closest("[data-paper-control]")) setPicker(undefined);
     };
@@ -292,7 +294,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [picker, busy]);
+  }, [picker, busy, androidPractice]);
 
   function startLyric(line: number, at: number, verse = 0) {
     if (busy || score.Lines[line].IsReferenceLine) return;
@@ -412,6 +414,14 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       .then(() => message(`试听第 ${index + 1} 句和弦进行。`))
       .catch((error) => message(String(error), true));
   }
+  const pickerVoicingActions = picker && existing && selected ? <>
+<Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
+          <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={() => void applyVoicing(false)}>仅替换此处</Button>
+          <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
+  </> : null;
+
   return <ContextMenu.Root>
     <ContextMenu.Trigger asChild><div ref={editor} onContextMenu={(event) => {
       if (event.defaultPrevented) return;
@@ -558,21 +568,32 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         }}>＋ 叠行</Button>}
       <Button size="sm" type="button" variant="ghost" onClick={() => setLyric(undefined)}>取消</Button>
     </form>}
-    {picker && score.Lines[picker.line] && createPortal(<form ref={pickerForm} data-paper-control aria-label="谱面和弦"
-      className="fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg"
-      style={{ left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
+    {picker && score.Lines[picker.line] && createPortal(<PaperPickerSurface android={androidPractice} close={() => {
+      if (busy) return;
+      setPicker(undefined);
+      picker.anchor.focus({ preventScroll: true });
+    }}><form ref={pickerForm} data-paper-control aria-label="谱面和弦"
+      className={androidPractice ? "android-paper-form" : "fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg"}
+      style={androidPractice ? undefined : { left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
       onSubmit={(event) => {
         event.preventDefault();
         void savePickerChord(name);
       }} onKeyDown={(event) => {
-        if (!busy && event.key === "Escape" && !event.nativeEvent.isComposing) {
+        if (!androidPractice && !busy && event.key === "Escape" && !event.nativeEvent.isComposing) {
           setPicker(undefined);
           picker.anchor.focus({ preventScroll: true });
         }
       }}>
-      <h3 className="text-sm font-semibold">{existing ? `${existing.Name} · 和弦与把位` : "插入和弦"}</h3>
+      <div className={androidPractice ? "android-paper-heading" : "contents"}>
+        <h3 className="text-sm font-semibold">{existing ? `${existing.Name} · 和弦与把位` : "插入和弦"}</h3>
+        {androidPractice && <Button autoFocus type="button" size="sm" variant="ghost" disabled={busy} onClick={() => {
+          setPicker(undefined);
+          picker.anchor.focus({ preventScroll: true });
+        }}>关闭</Button>}
+      </div>
+      <div className={androidPractice ? "android-paper-scroll" : "contents"}>
       {feedback.error && feedback !== pickerFeedback.current && <p className="text-sm text-red-600" role="alert">{feedback.text}</p>}
-      <Input autoFocus={picker.index === undefined || !selected} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
+      <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
         disabled={busy || score.Lines[picker.line].IsReferenceLine}
         value={name} onChange={(event) => setName(event.target.value)} />
       {!score.Lines[picker.line].IsReferenceLine && <div className="flex flex-wrap gap-1" role="group" aria-label="本调常用和弦">
@@ -588,24 +609,20 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       {existing ? selected ? <>
         <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="选择和弦把位">
           {shapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
-            autoFocus={shape.id === selected.id} aria-pressed={shape.id === selected.id}
+            autoFocus={!androidPractice && shape.id === selected.id} aria-pressed={shape.id === selected.id}
             className="grid min-w-0 justify-items-center rounded-md border border-border py-1 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
             onClick={() => setShapeId(shape.id)}>
             <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(shapes, existing.ShapeId)?.id ? " · 当前" : ""}</span>
             <ChordDiagram name={existing.Name} shape={shape} />
           </button>)}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
-          <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            onClick={() => void applyVoicing(false)}>仅替换此处</Button>
-          <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
-        </div>
+        {!androidPractice && <div className="flex flex-wrap gap-2">{pickerVoicingActions}</div>}
       </> : <p className="text-sm text-muted-foreground">暂无可用指法</p> :
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={before}
           onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
-      <div className="flex flex-wrap gap-2">
+      </div>
+      <div className={androidPractice ? "android-paper-footer" : "flex flex-wrap gap-2"}>
+        {androidPractice && pickerVoicingActions}
         <Button size="sm" type="submit" disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
         {picker.index !== undefined && <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
           onClick={async () => {
@@ -614,12 +631,12 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
               picker.anchor.focus({ preventScroll: true });
             }
           }}>删除</Button>}
-        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => {
+        {!androidPractice && <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => {
           setPicker(undefined);
           picker.anchor.focus({ preventScroll: true });
-        }}>关闭</Button>
+        }}>关闭</Button>}
       </div>
-    </form>, document.body)}
+    </form></PaperPickerSurface>, document.body)}
     </div></ContextMenu.Trigger>
     {chordToolbar && createPortal(<DropdownMenu.Root>
       <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦 ▾</Button></DropdownMenu.Trigger>
@@ -803,4 +820,11 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       </ContextMenu.Content>
     </ContextMenu.Portal>
   </ContextMenu.Root>;
+}
+
+
+function PaperPickerSurface({ android, close, children }: { android: boolean; close: () => void; children: ReactNode }) {
+  return android ? <StudioDialog label="谱面和弦" className="android-paper-chord-dialog" close={close}>
+    {children}
+  </StudioDialog> : <>{children}</>;
 }

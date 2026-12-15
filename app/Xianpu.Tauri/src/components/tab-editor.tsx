@@ -1061,6 +1061,11 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
         </ContextMenu.Trigger>
         <ContextMenu.Content className="library-menu" collisionPadding={8}>
           <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-fret")}>编辑品位…</ContextMenu.Item>
+          {androidPractice ? <>
+            <ContextMenu.Item className="library-menu-item" disabled={!note} onSelect={() => focusTabField("tab-technique")}>演奏技巧…</ContextMenu.Item>
+            <ContextMenu.Item className="library-menu-item" disabled={!note} onSelect={() => focusTabField("tab-link")}>连接下一音…</ContextMenu.Item>
+            <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-duration")}>完整节奏设置…</ContextMenu.Item>
+          </> : <>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className="library-menu-item" disabled={!note}>演奏技巧 ›</ContextMenu.SubTrigger>
             <ContextMenu.SubContent className="library-menu max-h-[60vh] overflow-auto" sideOffset={4}>
@@ -1126,6 +1131,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-duration")}>完整节奏设置…</ContextMenu.Item>
             </ContextMenu.SubContent>
           </ContextMenu.Sub>
+          </>}
           <ContextMenu.Item className="library-menu-item" onSelect={() => focusTabField("tab-chord-mark")}>和弦标记…</ContextMenu.Item>
           <ContextMenu.Item className="library-menu-item" disabled={!note} onSelect={() => setNote("")}>删除音符</ContextMenu.Item>
           <ContextMenu.Separator className="library-menu-separator" />
