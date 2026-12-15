@@ -1,7 +1,7 @@
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { usePlatform } from "@/platform";
-import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
+import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
@@ -703,7 +703,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                         setId(entry.id); setRecipe({}); setBpm(entry.bpm);
                         if (mobileLearning) {
                           sessionRef.current?.focus({ preventScroll: true });
-                          sessionRef.current?.scrollIntoView({ block: "start" });
+                          scrollWithinViewport(sessionRef.current);
                         }
                       }}
                       className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
@@ -733,7 +733,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             const trigger = library?.querySelector<HTMLButtonElement>(".android-disclosure-trigger");
             if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
             trigger?.focus({ preventScroll: true });
-            library?.scrollIntoView({ block: "start" });
+            scrollWithinViewport(library);
           }}>练习目录 <ChevronDown size={13} aria-hidden="true" /></button>
         </div>}
         {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2.5 text-xs">

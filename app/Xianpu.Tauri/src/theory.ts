@@ -29,13 +29,23 @@ export const scales = {
 };
 
 export type ScaleId = keyof typeof scales;
-export type Position = { id: string; label: string; frets: number[][] };
+export type Position = { id: string; label: string; frets: number[][]; bands?: [number, number][] };
 export const degreeLabel = (midi: number, root: number) => degrees[pitchClass(midi - root)];
 export const scalePitches = (root: number, id: ScaleId) => new Set(scales[id].intervals.map((step) => pitchClass(root + step)));
 
-const cagedBounds = [
+// Pentatonic CAGED core fences determine whether a shape fits on the 0–17 fret neck.
+const cagedCoreBounds = [
   [0, 0, 0, 0, 1, 0], [3, 3, 2, 2, 3, 3], [5, 5, 5, 5, 5, 5],
   [8, 7, 7, 7, 8, 8], [10, 10, 10, 9, 10, 10], [12, 12, 12, 12, 13, 12],
+];
+
+// Full diatonic CAGED bands (relative to C major, strings 6E..1e) so 4th/7th degrees are never dropped.
+const cagedDiatonicBands: [number, number][][] = [
+  [[0, 3], [0, 3], [0, 3], [0, 2], [0, 3], [0, 3]],       // C 形 · 0–3 品
+  [[3, 5], [2, 5], [2, 5], [2, 5], [3, 6], [3, 5]],       // A 形 · 2–6 品
+  [[5, 8], [5, 8], [5, 7], [4, 7], [5, 8], [5, 8]],       // G 形 · 4–8 品
+  [[7, 10], [7, 10], [7, 10], [7, 10], [8, 10], [7, 10]], // E 形 · 7–10 品
+  [[10, 13], [10, 12], [9, 12], [9, 12], [10, 13], [10, 13]], // D 形 · 9–13 品
 ];
 
 export function cagedPositionBands(positionId: string): [number, number][] | undefined {
@@ -43,7 +53,7 @@ export function cagedPositionBands(positionId: string): [number, number][] | und
   const index = "CAGED".indexOf(letter);
   if (letter.length !== 1 || index < 0 || !/^-?\d+$/.test(octave ?? "")) return undefined;
   const shift = Number(octave);
-  return cagedBounds[index].map((start, string) => [start + shift, cagedBounds[index + 1][string] + shift]);
+  return cagedDiatonicBands[index].map(([left, right]) => [left + shift, right + shift]);
 }
 
 export function cagedPositions(root: number, id: ScaleId, tuning: number[]): Position[] {
@@ -55,16 +65,45 @@ export function cagedPositions(root: number, id: ScaleId, tuning: number[]): Pos
   for (const octave of [-12, 0, 12]) {
     const shift = origin + octave;
     for (const [index, letter] of [..."CAGED"].entries()) {
-      const start = Math.min(...cagedBounds[index]) + shift;
-      const end = Math.max(...cagedBounds[index + 1]) + shift;
-      if (start < 0 || end > MAX_FRET) continue;
+      const coreStart = Math.min(...cagedCoreBounds[index]) + shift;
+      const coreEnd = Math.max(...cagedCoreBounds[index + 1]) + shift;
+      if (coreStart < 0 || coreEnd > MAX_FRET) continue;
+      const bands: [number, number][] = cagedDiatonicBands[index].map(([left, right]) => [
+        Math.max(0, Math.min(MAX_FRET, left + shift)),
+        Math.max(0, Math.min(MAX_FRET, right + shift)),
+      ]);
+      const baseStart = Math.min(...bands.map(([left]) => left));
+      const baseEnd = Math.max(...bands.map(([, right]) => right));
+      // Cover any scale tone sitting in a 1-semitone inter-string crack (modes, blues, altered, nut/top-fret clamps).
+      for (let string = 0; string < 5; string++) {
+        const hi = tuning[string] + bands[string][1];
+        const lo = tuning[string + 1] + bands[string + 1][0];
+        for (let midi = hi + 1; midi < lo; midi++) {
+          if (!allowed.has(pitchClass(midi))) continue;
+          const onLow = midi - tuning[string];
+          const onHigh = midi - tuning[string + 1];
+          const lowValid = onLow >= 0 && onLow <= MAX_FRET;
+          const highValid = onHigh >= 0 && onHigh <= MAX_FRET;
+          if (!lowValid && !highValid) continue;
+          const lowInSpan = lowValid && onLow >= baseStart && onLow <= baseEnd;
+          const highInSpan = highValid && onHigh >= baseStart && onHigh <= baseEnd;
+          const pickLow = lowInSpan !== highInSpan
+            ? lowInSpan
+            : (lowValid && (!highValid || (onLow - bands[string][0]) <= (bands[string + 1][1] - onHigh)));
+          if (pickLow) bands[string][1] = Math.max(bands[string][1], onLow);
+          else bands[string + 1][0] = Math.min(bands[string + 1][0], onHigh);
+        }
+      }
       const frets = tuning.map((open, string) => {
-        const left = cagedBounds[index][string] + shift;
-        const right = cagedBounds[index + 1][string] + shift;
+        const [left, right] = bands[string];
         return Array.from({ length: right - left + 1 }, (_, step) => left + step)
           .filter((fret) => allowed.has(pitchClass(open + fret)));
       });
-      positions.push({ id: `${letter}:${shift}`, label: `${letter} 形 · ${start}–${end} 品`, frets });
+      const tightBands: [number, number][] = frets.map((row, string) =>
+        row.length ? [row[0], row[row.length - 1]] : bands[string]);
+      const start = Math.min(...tightBands.map(([left]) => left));
+      const end = Math.max(...tightBands.map(([, right]) => right));
+      positions.push({ id: `${letter}:${shift}`, label: `${letter} 形 · ${start}–${end} 品`, frets, bands: tightBands });
     }
   }
   return positions;

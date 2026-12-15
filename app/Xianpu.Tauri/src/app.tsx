@@ -50,7 +50,7 @@ import { applyTheme, loadThemeMode, saveThemeMode, type ThemeMode } from "@/them
 import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
-import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, useAndroidIncoming } from "@/platform/android";
+import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
 import { revealLibraryRow, type ComposeTab, type OverlayDrawer, type StudioMode } from "@/api/studio-types";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
@@ -145,6 +145,9 @@ export function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [isDark, setIsDark] = useState(() => applyTheme(loadThemeMode()));
   useEffect(() => { setIsDark(applyTheme(themeMode)); saveThemeMode(themeMode); }, [themeMode]);
+  useEffect(() => {
+    if (platform.androidPractice) syncAndroidSystemBars(isDark);
+  }, [platform.androidPractice, isDark]);
   const toggleTheme = useCallback(() => setThemeMode((prev) => (prev === "dark" ? "light" : "dark")), []);
 
   // Chord voicings & score layout
@@ -736,7 +739,7 @@ export function App() {
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--canvas)] text-foreground"
+    <div className="flex h-screen flex-col overflow-clip bg-[var(--canvas)] text-foreground"
       data-android-layout={androidLayout}
       data-mobile-task={mobileTask || undefined}
       data-android-settings={androidSettingsOpen || undefined}

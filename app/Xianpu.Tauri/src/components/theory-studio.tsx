@@ -1,6 +1,6 @@
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { StudioDialog } from "@/components/studio-dialog";
-import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
+import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { usePlatform } from "@/platform";
 import { activeDrillFrets, activeShapeFrets, androidFretWindow, androidLearningFretWindow } from "@/platform/android-fretboard";
 import { invokeBinary } from "@/platform/binary-ipc";
@@ -208,7 +208,8 @@ export function TheoryStudio({
     if (!compactAndroid) return;
     const viewport = stageRef.current?.closest("main");
     if (viewport) viewport.scrollTop = 0;
-  }, [mode, compactAndroid]);
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+  }, [mode, compactAndroid, landscapeLearning]);
   const boardKey = panel === "deck" ? deckKey : undefined;
   const boardRoot = boardKey?.root ?? root;
   const boardScale = boardKey ? (boardKey.minor ? "natural_minor" : "major") : scale;
@@ -220,7 +221,7 @@ export function TheoryStudio({
   const cagedControl = boardLayer === "caged" ? cagedFocus ?? "all" : "off";
   const focusedCoordinate = boardLayer === "caged" ? !!cagedFocus : boardLayer === "3nps" && !!active;
   const focusFrets = focusedCoordinate && active
-    ? (boardLayer === "caged" ? cagedPositionBands(active.id)?.flat() ?? active.frets.flat() : active.frets.flat())
+    ? (boardLayer === "caged" ? (active.bands ?? cagedPositionBands(active.id))?.flat() ?? active.frets.flat() : active.frets.flat())
     : undefined;
   const activeLessonFocus = panel === "lessons" ? lessonFocus : null;
   const lessonFretRange = activeLessonFocus?.minFret !== undefined || activeLessonFocus?.maxFret !== undefined
@@ -243,7 +244,7 @@ export function TheoryStudio({
     const isNps = boardLayer === "3nps";
     if (isNps ? (active && position.id !== active.id) : (!letter || (cagedFocus && letter !== cagedFocus))) return [];
     if (fittedFocus && active?.id !== position.id) return [];
-    const bands = isNps ? position.frets.map((frets) => [frets[0], frets[frets.length - 1]] as const) : cagedPositionBands(position.id);
+    const bands = isNps ? position.frets.map((frets) => [frets[0], frets[frets.length - 1]] as const) : (position.bands ?? cagedPositionBands(position.id));
     if (!bands) return [];
     const topDown = [...bands].reverse();
     const rightEdge = topDown.flatMap(([, last], row) => [[fretRight(last) - 0.35, row * 10 + 0.5], [fretRight(last) - 0.35, row * 10 + 9.5]]);
@@ -798,7 +799,7 @@ export function TheoryStudio({
                 onClick={() => setBoardToolsOpen(!boardToolsOpen)}>工具</Button>}
             {!landscapeLearning && <Button type="button" size="sm" variant="ghost" onClick={() => {
               stageRef.current?.focus({ preventScroll: true });
-              stageRef.current?.scrollIntoView({ block: "start" });
+              scrollWithinViewport(stageRef.current);
             }}>{mode === "drill" ? "到练习区" : "到内容区"}</Button>}
           </div>}
           {!landscapeLearning && boardCommands}
@@ -844,7 +845,9 @@ export function TheoryStudio({
             <button className="android-open-string-full" type="button" onClick={() => setAndroidBoardChoice("all")}>查看全指板</button>
           </div>
         )}
-        {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={compact || undefined} data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}>
+        {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={compact || undefined}
+          data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}
+          data-android-fit-wide={androidPractice && fittedFocus && fittedFrets.length > 6 ? "" : undefined}>
           <div className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
             data-wood={wood} data-caged={coordinateOutlines.length > 0 || undefined} aria-label="六弦指板">
             {!!coordinateOutlines.length && <div className="fretboard-caged-overlay" aria-label="可见指板把位">

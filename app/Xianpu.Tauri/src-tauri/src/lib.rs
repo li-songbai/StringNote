@@ -1131,6 +1131,7 @@ pub fn run() {
             platform::android_microphone,
             platform::android_read_clipboard,
             platform::android_audio_focus,
+            platform::android_set_system_bars,
             import_score,
             platform::file_open::pending_platform_open,
             platform::file_open::dismiss_platform_open,

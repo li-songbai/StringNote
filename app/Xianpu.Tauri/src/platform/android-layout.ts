@@ -39,3 +39,13 @@ export function useAndroidLearningSplit() {
   const fits = useSyncExternalStore(subscribeSplitLearning, getSplitLearning, noSplitLearning);
   return androidPractice && fits;
 }
+
+/** Scroll only the nearest workspace scroll container, never bubbling to #root/window. */
+export function scrollWithinViewport(target: Element | null | undefined) {
+  if (!target) return;
+  const scroller = target.closest<HTMLElement>("[data-android-landscape-stage]") ?? target.closest<HTMLElement>("main");
+  if (!scroller) return;
+  const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+  const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - margin;
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+}

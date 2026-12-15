@@ -119,22 +119,22 @@
   }
 }
 
-/* Modern studio thin scrollbars & pine-green native input fallback */
-* {
+/* Modern studio thin scrollbars (desktop only — keep native overlay scrollbars on Android) & pine-green native input fallback */
+html:not([data-platform="android"]) * {
   scrollbar-width: thin;
   scrollbar-color: var(--input-border) transparent;
 }
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--input-border); border-radius: 999px; }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+html:not([data-platform="android"]) ::-webkit-scrollbar { width: 6px; height: 6px; }
+html:not([data-platform="android"]) ::-webkit-scrollbar-track { background: transparent; }
+html:not([data-platform="android"]) ::-webkit-scrollbar-thumb { background: var(--input-border); border-radius: 999px; }
+html:not([data-platform="android"]) ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 input[type="range"] { accent-color: var(--brand); }
 
 html, body, #root {
   height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 body {
