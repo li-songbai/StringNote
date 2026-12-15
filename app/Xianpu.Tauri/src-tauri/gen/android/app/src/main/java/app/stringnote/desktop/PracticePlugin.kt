@@ -16,6 +16,7 @@ import android.provider.OpenableColumns
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -33,6 +34,7 @@ import java.util.UUID
 @InvokeArg internal class FocusArgs { var backgroundTitle: String? = null }
 @InvokeArg internal class BackgroundSessionArgs { var session: Long = 0L; var timedOut: Boolean = false }
 @InvokeArg internal class ShareArgs { lateinit var directory: String; lateinit var filename: String }
+@InvokeArg internal class SystemBarsArgs { var dark: Boolean = false }
 
 @TauriPlugin(permissions = [Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO])])
 class PracticePlugin(private val host: Activity) : Plugin(host) {
@@ -260,6 +262,17 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     @Command
     fun backgroundActive(invoke: Invoke) = host.runOnUiThread {
         invoke.resolve(JSObject().put("granted", PracticePlaybackService.active()))
+    }
+
+    @Command
+    fun setSystemBars(invoke: Invoke) {
+        val dark = invoke.parseArgs(SystemBarsArgs::class.java).dark
+        host.runOnUiThread {
+            val controller = WindowInsetsControllerCompat(host.window, host.window.decorView)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+            invoke.resolve()
+        }
     }
 
     override fun onResume(activity: AppCompatActivity) { resumed = true }

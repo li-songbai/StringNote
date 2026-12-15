@@ -158,3 +158,7 @@ pub(crate) fn release_audio(app: &AppHandle, background_only: bool) -> Result<()
 pub(crate) fn clipboard(app: &AppHandle) -> Result<super::AndroidClipboard, String> {
     call(app, "readClipboard", json!({}))
 }
+
+pub(crate) fn set_system_bars(app: &AppHandle, dark: bool) -> Result<(), String> {
+    call(app, "setSystemBars", json!({ "dark": dark }))
+}

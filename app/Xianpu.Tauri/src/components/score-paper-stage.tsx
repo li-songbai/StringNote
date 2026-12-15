@@ -156,39 +156,33 @@ export function ScorePaperStage({
                   type="button"
                   disabled={busy}
                   onClick={() => onOpenLyricEditor?.()}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
                 >
-                  <FileText className="size-5 text-[#236B46]" />
+                  <FileText className="size-5 text-[#236B46]" aria-hidden="true" />
                   <strong className="text-xs text-[#18181B]">粘贴 / 输入歌词</strong>
-                  <span className="text-[11px] text-[#71717A]">弹唱词谱与左手和弦标注</span>
+                  <span className="text-[11px] text-[#52525B]">弹唱词谱与左手和弦标注</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void onInsertTabSection({ kind: "intro" })}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
                 >
-                  <Guitar className="size-5 text-[#236B46]" />
+                  <Guitar className="size-5 text-[#236B46]" aria-hidden="true" />
                   <strong className="text-xs text-[#18181B]">新建六线谱段</strong>
-                  <span className="text-[11px] text-[#71717A]">指弹独奏 / 前奏 / 电吉他 Solo</span>
+                  <span className="text-[11px] text-[#52525B]">指弹独奏 / 前奏 / 电吉他 Solo</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onOpenAiImport?.()}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
                 >
-                  <Sparkles className="size-5 text-[#236B46]" />
+                  <Sparkles className="size-5 text-[#236B46]" aria-hidden="true" />
                   <strong className="text-xs text-[#18181B]">AI 识谱与编排</strong>
-                  <span className="text-[11px] text-[#71717A]">从歌词或文本一键生成谱面</span>
+                  <span className="text-[11px] text-[#52525B]">从歌词或文本一键生成谱面</span>
                 </button>
               </div>
-              {onOpenLyricEditor && (
-                <div className="mt-3">
-                  <Button type="button" size="xs" variant="ghost" className="text-xs text-[#71717A]"
-                    onClick={onOpenLyricEditor}>或直接打开词与和弦编辑器 →</Button>
-                </div>
-              )}
             </div>
           </div>
         )}

@@ -19,6 +19,13 @@ export type LibraryCategoryCount = {
   favorites: number;
 };
 
+export type LibraryScoreMeta = {
+  id: string;
+  revision: number;
+  title: string;
+  favorite: boolean;
+};
+
 export type StudioMode = "compose" | "practice" | "drill" | "theory";
 export type ComposeTab = "none" | "score" | "details";
 export type OverlayDrawer = "none" | "ai" | "tuner" | "harmony" | "share" | "settings";

@@ -23,6 +23,7 @@ import {
   type LibraryCategoryCount,
   type LibraryEditModal,
   type LibraryLocation,
+  type LibraryScoreMeta,
   type LibrarySnapshot,
   type LibrarySummary,
   type OverlayDrawer,
@@ -91,7 +92,7 @@ export function useLibraryAdmin({
   const [rows, setRows] = useState<LibrarySummary[]>([]);
   const [newCategory, setNewCategory] = useState<string>();
   const [libraryEdit, setLibraryEdit] = useState<LibraryEditModal>();
-  const [libraryDelete, setLibraryDelete] = useState<OpenScore>();
+  const [libraryDelete, setLibraryDelete] = useState<LibraryScoreMeta>();
 
   const categories = categoryCounts.map((item) => item.label);
   const libraryCount = categoryCounts.reduce((sum, item) => sum + item.songs, 0);
@@ -428,6 +429,51 @@ export function useLibraryAdmin({
 
   async function libraryAction(id: string, action: LibraryAction, deleteConfirmed = false) {
     const active = useSession.getState().current;
+    const toMeta = (opened: OpenScore): LibraryScoreMeta => ({
+      id: opened.id,
+      revision: opened.revision,
+      title: opened.score.Title,
+      favorite: Boolean(opened.score.Favorite),
+    });
+    if (action === "delete" && !deleteConfirmed) {
+      const target = active?.id === id
+        ? toMeta(active)
+        : await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      if (target) setLibraryDelete(target);
+      return;
+    }
+    if (action === "delete" && deleteConfirmed) {
+      const target = libraryDelete?.id === id
+        ? libraryDelete
+        : active?.id === id
+          ? toMeta(active)
+          : await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      if (!target) return;
+      await perform(async () => {
+        const args = { id: target.id, revision: target.revision };
+        await invoke("delete_library_score", args);
+        setRecentSongs((items) => items.filter((item) => item.id !== target.id));
+        setLibraryDelete(undefined);
+        refreshLibrary();
+        if (useSession.getState().current?.id === target.id) {
+          useSession.getState().clear();
+          const next = rows.find((row) => row.id !== target.id);
+          if (next) open(await invoke<OpenScore>("open_library_score", { id: next.id }));
+        }
+        message(`已删除曲谱《${target.title || "未命名歌曲"}》。`);
+      });
+      return;
+    }
+    if (action === "favorite" && active?.id !== id) {
+      await perform(async () => {
+        const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+        const nextFav = !target.favorite;
+        await invoke<ScoreState>("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
+        refreshLibrary();
+        message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
+      });
+      return;
+    }
     const target = active?.id === id ? active : await perform(async () => {
       const selected = await invoke<OpenScore>("open_library_score", { id });
       open(selected);
@@ -449,8 +495,6 @@ export function useLibraryAdmin({
       exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", target);
     } else if (action === "shareCard") {
       setDrawer("share");
-    } else if (action === "delete" && !deleteConfirmed) {
-      setLibraryDelete(target);
     } else {
       await perform(async () => {
         const args = { id: target.id, revision: target.revision };
@@ -458,15 +502,6 @@ export function useLibraryAdmin({
           open(await invoke<OpenScore>("duplicate_library_score", args));
           refreshLibrary();
           message("已创建曲谱副本。");
-        } else if (action === "delete") {
-          await invoke("delete_library_score", args);
-          setRecentSongs((items) => items.filter((item) => item.id !== target.id));
-          setLibraryDelete(undefined);
-          useSession.getState().clear();
-          refreshLibrary();
-          const next = rows.find((row) => row.id !== target.id);
-          if (next) open(await invoke<OpenScore>("open_library_score", { id: next.id }));
-          message("已删除曲谱。");
         } else if (action === "shareCode") {
           await navigator.clipboard.writeText(await encodeStealthMessage(target.score));
           message("已复制两行隐形口令。");

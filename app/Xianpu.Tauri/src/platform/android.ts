@@ -14,6 +14,11 @@ export function readAndroidClipboard() {
   return invoke<{ focused: boolean; text?: string | null }>("android_read_clipboard");
 }
 
+export function syncAndroidSystemBars(dark: boolean) {
+  if (!isAndroidUi()) return;
+  void invoke("android_set_system_bars", { dark }).catch(() => undefined);
+}
+
 type TabAudioOwner = "paper-tab" | "editor-tab";
 type AudioOwner = "backing" | "drill" | "metronome" | TabAudioOwner;
 const owners = new Set<AudioOwner>();

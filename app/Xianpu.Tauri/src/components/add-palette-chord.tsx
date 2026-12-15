@@ -198,9 +198,25 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               </Button>
             </div>
 
+            {/* Off-window fretted notes warning */}
+            {(() => {
+              const hiddenFrets = frets
+                .map((f, i) => (f !== null && f > 0 && (f < baseFret || f >= baseFret + visibleRows) ? { s: 6 - i, f } : null))
+                .filter((x): x is { s: number; f: number } => Boolean(x));
+              if (!hiddenFrets.length) return null;
+              const minHidden = Math.min(...hiddenFrets.map((x) => x.f));
+              return (
+                <div role="status" className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-300">
+                  <span>视窗外已按：{hiddenFrets.map((x) => `${x.s}弦${x.f}品`).join("、")}</span>
+                  <Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-[11px]"
+                    onClick={() => setBaseFret(Math.max(1, Math.min(12, minHidden)))}>跳到该把位</Button>
+                </div>
+              );
+            })()}
+
             {/* Top Open/Mute row */}
             <div className="grid grid-cols-[34px_repeat(6,minmax(0,1fr))] items-center gap-1 pb-1.5">
-              <span className="text-center text-[10.5px] text-muted-foreground">弦</span>
+              <span className="text-center text-[11px] text-muted-foreground">弦</span>
               {stringNames.map((label, sIdx) => {
                 const state = frets[sIdx];
                 return (
@@ -210,7 +226,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                     disabled={busy}
                     title={`点击切换 ${label} 弦为空弦(○)或静音(×)`}
                     onClick={() => toggleOpenMute(sIdx)}
-                    className={`flex h-7 cursor-pointer flex-col items-center justify-center rounded-md border text-[11px] font-semibold transition ${
+                    className={`flex h-8 cursor-pointer flex-col items-center justify-center rounded-md border text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       state === 0
                         ? "border-[var(--tint-border)] bg-accent text-accent-foreground"
                         : state === null
@@ -219,7 +235,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                     }`}
                   >
                     <span className="leading-none">{state === 0 ? "○" : state === null ? "×" : "•"}</span>
-                    <span className="text-[9.5px] font-normal opacity-75">{label}</span>
+                    <span className="text-[10px] font-normal opacity-75">{label}</span>
                   </button>
                 );
               })}
@@ -242,7 +258,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                           aria-pressed={active}
                           aria-label={`${stringNames[sIdx]} ${fretNum} 品`}
                           onClick={() => toggleCell(sIdx, fretNum)}
-                          className={`relative flex h-7 cursor-pointer items-center justify-center rounded-md border transition ${
+                          className={`relative flex h-8 cursor-pointer items-center justify-center rounded-md border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                             active
                               ? "border-primary bg-primary text-primary-foreground shadow-xs"
                               : "border-border/60 bg-card/80 hover:border-primary/40 hover:bg-accent/50"
@@ -263,7 +279,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
 
             {/* Finger Number Picker Row */}
             <div className="mt-2 grid grid-cols-[34px_repeat(6,minmax(0,1fr))] items-center gap-1">
-              <span className="text-center text-[10.5px] text-muted-foreground">指法</span>
+              <span className="text-center text-[11px] text-muted-foreground">指法</span>
               {stringNames.map((label, sIdx) => {
                 const fretted = frets[sIdx] !== null && frets[sIdx]! > 0;
                 return (
@@ -273,7 +289,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                     disabled={busy || !fretted}
                     title={fretted ? "点击循环设置左手指法编号（1食/2中/3无名/4小）" : "先在该弦点按品位"}
                     onClick={() => cycleFinger(sIdx)}
-                    className={`h-6 rounded-md border font-mono text-[11px] font-semibold transition ${
+                    className={`h-7 rounded-md border font-mono text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       fretted
                         ? "cursor-pointer border-border bg-card text-foreground hover:border-primary/40 hover:bg-accent"
                         : "border-transparent bg-transparent text-muted-foreground/35"
@@ -333,7 +349,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
 
         {error && <p role="alert" className="m-0 text-xs text-destructive">{error}</p>}
 
-        <div className="studio-dialog-actions">
+        <div className="studio-dialog-actions sticky bottom-0 -mx-4 border-t border-border bg-card/95 px-4 py-2.5 backdrop-blur-xs">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
           <Button type="submit" disabled={busy || !name.trim()}>保存到整库与当前谱</Button>
         </div>

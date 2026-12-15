@@ -16,10 +16,11 @@ const groups: ShortcutGroup[] = [
       ["F5 ~ F8", "快速进入或退出对应工作区"],
       ["Ctrl / ⌘ + S", "保存到本地曲库"],
       ["Ctrl / ⌘ + Z / Y", "撤销 / 重做谱面编辑"],
+      ["F2 / Shift + Enter", "原位改词 / 光标处断句"],
+      ["A – G / Delete", "选中字位填和弦 / 删和弦"],
+      ["Ctrl / ⌘ + C / V", "复制粘贴当前句和弦 / 贴分享码"],
       ["Ctrl / ⌘ + F", "定位到曲库搜索框"],
       ["Ctrl / ⌘ + + / - / 0", "放大 / 缩小 / 适应谱面"],
-      ["Ctrl / ⌘ + 滚轮", "缩放谱面，单滚轮上下浏览，中键拖动平移"],
-      ["Ctrl / ⌘ + V", "直接贴入分享口令或名片卡图片"],
       ["?", "打开本快捷键速查卡"],
     ],
   },
@@ -54,7 +55,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <StudioDialog label="弦笺快捷键速查" close={onClose}>
-      <section className="flex max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+      <section className="flex max-h-[82vh] flex-col overflow-hidden bg-card">
         <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
@@ -67,8 +68,8 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
               </p>
             </div>
           </div>
-          <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-muted-foreground" onClick={onClose}>
-            <X className="size-4" />
+          <Button type="button" size="sm" variant="ghost" aria-label="关闭快捷键速查" className="h-8 w-8 p-0 text-muted-foreground" onClick={onClose}>
+            <X className="size-4" aria-hidden="true" />
           </Button>
         </div>
 

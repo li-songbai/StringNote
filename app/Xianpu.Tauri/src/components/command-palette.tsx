@@ -1,3 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useState } from "react";
+import { usePlatform } from "@/platform";
 import { StudioDialog } from "@/components/studio-dialog";
 import {
   Compass, Flame, Guitar, Keyboard, Moon, Music, PenLine, Plus, QrCode, Settings, Sparkles, Sun,
@@ -5,6 +8,7 @@ import {
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
 } from "@/components/ui/command";
+import type { LibrarySummary } from "@/api/studio-types";
 
 export type CommandSongItem = {
   id: string;
@@ -12,6 +16,9 @@ export type CommandSongItem = {
   artist: string;
   category: string;
 };
+
+const MAX_VISIBLE_SONGS = 30;
+const SEARCH_BACKEND_LIMIT = 200;
 
 export function CommandPalette({
   open,
@@ -32,6 +39,47 @@ export function CommandPalette({
   onSwitchMode: (mode: "compose" | "practice" | "drill" | "theory") => void;
   onAction: (action: "new" | "ai" | "tuner" | "harmony" | "share" | "settings" | "theme" | "shortcuts") => void;
 }) {
+  const { macosShell } = usePlatform();
+  const mod = macosShell ? "⌘" : "Ctrl+";
+  const [search, setSearch] = useState("");
+  const [catalogSongs, setCatalogSongs] = useState<CommandSongItem[] | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setSearch("");
+      return;
+    }
+    let cancelled = false;
+    const trimmed = search.trim();
+    const timer = setTimeout(() => {
+      void invoke<LibrarySummary[]>("search_library", {
+        query: trimmed,
+        favoritesOnly: false,
+        category: null,
+      }).then((results) => {
+        if (!cancelled && Array.isArray(results)) {
+          setCatalogSongs(results);
+        }
+      }).catch(() => undefined);
+    }, trimmed ? 120 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, search]);
+
+  const sourceSongs = catalogSongs ?? songs;
+  const matchedSongs = useMemo(() => {
+    const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return sourceSongs;
+    return sourceSongs.filter((song) => {
+      const hay = `${song.title} ${song.artist} ${song.category}`.toLowerCase();
+      return tokens.every((token) => hay.includes(token));
+    });
+  }, [search, sourceSongs]);
+
+  const visibleSongs = matchedSongs.slice(0, MAX_VISIBLE_SONGS);
+
   if (!open) return null;
 
   const run = (fn: () => void) => {
@@ -39,29 +87,41 @@ export function CommandPalette({
     fn();
   };
 
+  const hitBackendLimit = sourceSongs.length >= SEARCH_BACKEND_LIMIT;
+  const songHeading = matchedSongs.length > MAX_VISIBLE_SONGS
+    ? hitBackendLimit
+      ? `快速打开曲谱（显示前 ${MAX_VISIBLE_SONGS} 首，请继续缩小范围）`
+      : `快速打开曲谱（显示前 ${MAX_VISIBLE_SONGS} / 已匹配 ${matchedSongs.length} 首，继续输入缩小范围）`
+    : `快速打开曲谱 (${matchedSongs.length})`;
+
   return (
     <StudioDialog label="弦笺快捷命令" close={onClose} className="studio-command-dialog">
         <Command label="弦笺快捷命令">
-          <CommandInput placeholder="搜索曲库歌曲、工作区或快捷命令..." autoFocus />
+          <CommandInput
+            value={search}
+            onValueChange={setSearch}
+            placeholder="搜索全部曲库歌曲、工作区或快捷命令..."
+            autoFocus
+          />
           <CommandList>
             <CommandEmpty>未找到匹配的曲谱或命令。</CommandEmpty>
 
             <CommandGroup heading="工作区切换">
               <CommandItem onSelect={() => run(() => onSwitchMode("compose"))}>
                 <PenLine className="size-3.5 text-primary" />写谱编曲
-                <CommandShortcut>Ctrl+1</CommandShortcut>
+                <CommandShortcut>{mod}1</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("practice"))}>
                 <Music className="size-3.5 text-primary" />上琴练曲
-                <CommandShortcut>Ctrl+2</CommandShortcut>
+                <CommandShortcut>{mod}2</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("drill"))}>
                 <Flame className="size-3.5 text-primary" />每日练功
-                <CommandShortcut>Ctrl+3</CommandShortcut>
+                <CommandShortcut>{mod}3</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("theory"))}>
                 <Compass className="size-3.5 text-primary" />扒谱与指板
-                <CommandShortcut>Ctrl+4</CommandShortcut>
+                <CommandShortcut>{mod}4</CommandShortcut>
               </CommandItem>
             </CommandGroup>
 
@@ -98,11 +158,11 @@ export function CommandPalette({
               </CommandItem>
             </CommandGroup>
 
-            {songs.length > 0 && (
+            {visibleSongs.length > 0 && (
               <>
                 <CommandSeparator />
-                <CommandGroup heading={`快速打开曲谱 (${songs.length})`}>
-                  {songs.slice(0, 30).map((song) => (
+                <CommandGroup heading={songHeading}>
+                  {visibleSongs.map((song) => (
                     <CommandItem
                       key={song.id}
                       value={`${song.title} ${song.artist} ${song.category}`}

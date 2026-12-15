@@ -4,7 +4,7 @@ import { isAndroidUi, requestAndroidMicrophone, subscribeAndroidInterruption } f
 import { webAudioOutput } from "@/web-audio-output";
 import { loadGuitarSamples } from "@/guitar-sample-bank";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Check, Mic, RotateCcw, Volume2, X } from "lucide-react";
+import { Check, Lock, Mic, RotateCcw, Volume2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -368,30 +368,38 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
             </div>
             <div className="tuner-strings grid grid-cols-3 gap-2 sm:grid-cols-6">
               {strings.map((midi, index) => {
-                const isActive = reading?.string === index || locked === index;
+                const isLocked = locked === index;
+                const isActive = reading?.string === index || isLocked;
                 const isDone = tunedStrings.includes(index);
                 return (
-                  <button key={index} type="button"
+                  <button key={index} type="button" aria-pressed={isLocked}
                     onClick={() => {
                       setLocked((prev) => prev === index ? null : index);
                       resetReading();
                       if (validCalibration) void playReference(midi);
                     }}
-                    className={`relative flex cursor-pointer flex-col items-center rounded-xl border py-2.5 transition ${
-                      isActive
-                        ? "border-primary bg-accent text-accent-foreground shadow-xs"
-                        : isDone
-                          ? "border-primary/40 bg-accent/50 text-foreground"
-                          : "border-border bg-card text-foreground hover:border-primary/40"
+                    className={`relative flex cursor-pointer flex-col items-center rounded-xl border py-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      isLocked
+                        ? "border-primary bg-accent text-accent-foreground ring-1 ring-primary/40 shadow-xs"
+                        : isActive
+                          ? "border-primary/80 bg-accent/70 text-accent-foreground shadow-xs"
+                          : isDone
+                            ? "border-primary/40 bg-accent/45 text-foreground"
+                            : "border-border bg-card text-foreground hover:border-primary/40"
                     }`}>
+                    {isLocked && (
+                      <span className="absolute left-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-primary/15 text-primary" title="已锁定单弦">
+                        <Lock className="size-2.5" aria-hidden="true" />
+                      </span>
+                    )}
                     {isDone && (
                       <span className="absolute right-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground" title="已稳定调准">
-                        <Check className="size-2.5" />
+                        <Check className="size-2.5" aria-hidden="true" />
                       </span>
                     )}
                     <span className="text-sm font-bold">{noteName(midi)}</span>
                     <span className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
-                      {6 - index}弦 <Volume2 className="size-3" />
+                      {isLocked ? "已锁定" : `${6 - index}弦`} <Volume2 className="size-3" aria-hidden="true" />
                     </span>
                   </button>
                 );
@@ -418,7 +426,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
           <Mic className="size-3.5" />
           {status === "starting" ? "取消启动" : status === "listening" ? "停止监听" : "开启麦克风"}
         </Button>
-        <Button type="button" size="sm" className="rounded-lg bg-foreground px-5 text-background hover:bg-foreground/90" onClick={onClose}>
+        <Button type="button" size="sm" className="rounded-lg px-5" onClick={onClose}>
           完成
         </Button>
       </div>

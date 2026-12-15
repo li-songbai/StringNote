@@ -35,12 +35,17 @@ struct ImportedScore {
 }
 
 fn activate(entry: Entry, backing: &BackingState) -> Result<ImportedScore, String> {
+    let backing_info = backing.replace(
+        Some(entry.id.clone()),
+        entry.audio_path,
+        entry.pack.backing,
+    )?;
     Ok(ImportedScore {
         id: entry.id,
         revision: entry.revision,
         score: entry.pack.score,
         history: entry.history,
-        backing: backing.replace(entry.audio_path, entry.pack.backing)?,
+        backing: backing_info,
     })
 }
 
@@ -181,7 +186,7 @@ fn delete_library_score(
         .map_err(|error| error.to_string())?
         .delete_score(id, revision)
         .map_err(|error| error.to_string())?;
-    state.replace(None, None)?;
+    state.clear_if_score(id)?;
     Ok(())
 }
 
@@ -874,6 +879,18 @@ fn search_library(
 }
 
 #[tauri::command(async)]
+fn peek_library_score_meta(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+) -> Result<stringnote_library::ScoreMeta, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .score_meta(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
 fn open_library_score(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
@@ -1034,7 +1051,7 @@ fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> 
 #[tauri::command(async)]
 fn restore_library_snapshot(library: State<'_, Mutex<Library>>, state: State<'_, BackingState>, id: &str) -> Result<(), String> {
     library.lock().map_err(|error| error.to_string())?.restore_snapshot(id).map_err(|error| error.to_string())?;
-    state.replace(None, None)?;
+    state.replace(None, None, None)?;
     Ok(())
 }
 
@@ -1062,7 +1079,7 @@ fn restore_library_backup(
         .map_err(|error| error.to_string())?
         .restore_backup(&bytes)
         .map_err(|error| error.to_string())?;
-    let _ = state.replace(None, None);
+    let _ = state.replace(None, None, None);
     Ok(summary)
 }
 
@@ -1114,6 +1131,7 @@ pub fn run() {
             platform::android_microphone,
             platform::android_read_clipboard,
             platform::android_audio_focus,
+            platform::android_set_system_bars,
             import_score,
             platform::file_open::pending_platform_open,
             platform::file_open::dismiss_platform_open,
@@ -1184,6 +1202,7 @@ pub fn run() {
             change_library_category,
             set_score_favorite,
             open_library_score,
+            peek_library_score_meta,
             peek_library_scores,
             import_legacy_library,
             import_legacy_backing,

@@ -78,6 +78,14 @@ pub(crate) fn android_audio_focus(app: tauri::AppHandle, acquire: bool, backgrou
     { let _ = (app, acquire, background_title, background_only); Ok(true) }
 }
 
+#[tauri::command(async)]
+pub(crate) fn android_set_system_bars(app: tauri::AppHandle, dark: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android::set_system_bars(&app, dark) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, dark); Ok(()) }
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) use windows::desktop_plugins;
 

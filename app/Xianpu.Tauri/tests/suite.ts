@@ -653,7 +653,29 @@ results.composeRows = editRows.length;
 
 // 1. Theory scales, CAGED, 3NPS
 assert.equal(Object.keys(scales).length, 20, "20 scales");
-assert.ok(cagedPositions(0, "major", std).length >= 5, "CAGED positions in C major");
+const cMajorCaged = cagedPositions(0, "major", std);
+assert.ok(cMajorCaged.length >= 5, "CAGED positions in C major");
+const cMajorA = cMajorCaged.find((position) => position.id === "A:0");
+assert.deepEqual(cMajorA?.frets, [[3, 5], [2, 3, 5], [2, 3, 5], [2, 4, 5], [3, 5, 6], [3, 5]],
+  "C major A shape includes 5th-string 2nd fret (7) and 2nd-string 6th fret (4)");
+const cPentA = cagedPositions(0, "major_pent", std).find((position) => position.id === "A:0");
+assert.deepEqual(cPentA?.frets, [[3, 5], [3, 5], [2, 5], [2, 5], [3, 5], [3, 5]],
+  "C major pentatonic A shape remains 2 notes per string");
+for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
+  const allowed = new Set(scales[scaleId].intervals.map((step) => step % 12));
+  for (let root = 0; root < 12; root++) {
+    const allowedInKey = new Set([...allowed].map((step) => (root + step) % 12));
+    for (const position of cagedPositions(root, scaleId, std)) {
+      const midis = new Set(position.frets.flatMap((row, string) => row.map((fret) => std[string] + fret)));
+      const lo = Math.min(...midis), hi = Math.max(...midis);
+      for (let midi = lo; midi <= hi; midi++) {
+        if (allowedInKey.has(midi % 12)) {
+          assert.ok(midis.has(midi), `CAGED ${scaleId} root=${root} ${position.id} missing midi ${midi}`);
+        }
+      }
+    }
+  }
+}
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 

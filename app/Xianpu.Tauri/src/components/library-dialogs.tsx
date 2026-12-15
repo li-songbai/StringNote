@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
 import type { OpenScore } from "@/session";
-import type { LibraryCategoryCount, LibraryEditModal } from "@/api/studio-types";
+import type { LibraryCategoryCount, LibraryEditModal, LibraryScoreMeta } from "@/api/studio-types";
 
 export interface LibraryDialogsProps {
   busy: boolean;
@@ -13,8 +13,8 @@ export interface LibraryDialogsProps {
   newCategory?: string;
   setNewCategory: (value: string | undefined) => void;
   onCreateCategory: (label: string) => void;
-  libraryDelete?: OpenScore;
-  setLibraryDelete: (value: OpenScore | undefined) => void;
+  libraryDelete?: LibraryScoreMeta;
+  setLibraryDelete: (value: LibraryScoreMeta | undefined) => void;
   onConfirmDelete: (id: string) => void;
   libraryEdit?: LibraryEditModal;
   setLibraryEdit: (value: LibraryEditModal | undefined) => void;
@@ -62,7 +62,9 @@ export function LibraryDialogs({
       {libraryDelete && (
         <StudioDialog label="删除曲谱" appearance="danger" close={() => setLibraryDelete(undefined)} editor={{ busy, feedback: status }}>
           <div className="grid gap-4 p-4">
-            <p className="studio-dialog-warning">确定从本地曲库删除《<strong>{libraryDelete.score.Title}</strong>》？</p>
+            <p className="studio-dialog-warning">
+              确定从本地曲库删除《<strong>{libraryDelete.title || "未命名歌曲"}</strong>》？
+            </p>
             <div className="studio-dialog-actions">
               <Button type="button" variant="outline" autoFocus disabled={busy} onClick={() => setLibraryDelete(undefined)}>取消</Button>
               <Button type="button" variant="destructive" disabled={busy}

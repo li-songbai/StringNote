@@ -18,7 +18,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
   const currentCapo = Math.min(12, Number(score.Capo?.match(/\d+/)?.[0] ?? 0));
 
   return (
-    <section className="flex max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl" aria-label="选调与和声透视">
+    <section className="flex max-h-[82vh] flex-col overflow-hidden bg-card" aria-label="选调与和声透视">
       {/* Header (03-harmony-assistant.png) */}
       <div className="tool-dialog-head">
         <div className="flex items-center gap-3">

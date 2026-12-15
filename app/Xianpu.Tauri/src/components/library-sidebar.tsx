@@ -2,10 +2,11 @@ import type { DragEvent, RefObject } from "react";
 import { useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { usePlatform } from "@/platform";
-import { Copy, Headphones, Library, Music2, Plus, Search, Star } from "lucide-react";
+import { ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { LibraryCategoryMenu } from "@/components/library-category-menu";
+import { isCustomCategory } from "@/components/library-category-menu";
+import { StudioDialog } from "@/components/studio-dialog";
 import { LibraryRowMenu, type LibraryAction } from "@/components/library-row-menu";
 import type { OpenScore } from "@/session";
 import {
@@ -79,9 +80,12 @@ export function LibrarySidebar({
   const { androidPractice } = usePlatform();
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [backingOnly, setBackingOnly] = useState(false);
-  const score = current?.score;
+  const [catDialog, setCatDialog] = useState<{ kind: "rename" | "delete"; target: string; draft: string; error: string }>();
   const backingCount = rows.filter((row) => row.has_backing).length;
   const displayedRows = backingOnly ? rows.filter((row) => row.has_backing) : rows;
+  const hasFilters = Boolean(query.trim() || favoritesOnly || backingOnly || category);
+  const activeCategoryCount = category ? categoryCounts.find((c) => c.label === category)?.songs : undefined;
+  void onToggleCurrentFavorite;
 
   return (
     <>
@@ -95,19 +99,17 @@ export function LibrarySidebar({
                 : libraryCount}
             </span>
           </span>
-          <Button type="button" size="sm" variant="outline" className="h-7 rounded-lg px-2.5 text-xs font-medium" disabled={busy}
+          <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 rounded-lg px-2.5 text-xs font-medium" disabled={busy}
             onClick={onCreateBlank}>
-            <Plus className="size-3.5 text-primary" />新建
+            <Plus className="size-3.5 text-primary" aria-hidden="true" />新建
           </Button>
-          <Button type="button" size="sm" variant="ghost" className="size-7 p-0 text-muted-foreground" title="创建副本" aria-label="创建副本" disabled={busy || !current}
-            onClick={() => current && onLibraryAction(current.id, "duplicate")}><Copy className="size-3.5" /></Button>
         </div>
 
-        <div className="grid gap-2.5 border-b border-border bg-secondary/50 p-3">
+        <div className="grid gap-2 border-b border-border bg-secondary/50 p-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input id="library-query" type="search" value={query} placeholder="搜索歌名、原唱、歌词或和弦…"
-              className="h-8.5 rounded-lg border-border bg-card pl-8 text-[12.5px] shadow-2xs" onChange={(event) => onQueryChange(event.target.value)}
+            <Input id="library-query" type="search" value={query} placeholder="搜索曲名、原唱、和弦…"
+              className="h-8 rounded-lg border-border bg-card pl-8 text-[12.5px] shadow-2xs" onChange={(event) => onQueryChange(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowDown" || event.nativeEvent.isComposing) return;
                 const list = libraryResultsRef.current;
@@ -118,39 +120,102 @@ export function LibrarySidebar({
                 revealLibraryRow(list, row);
               }} />
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1">
+            <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
               variant={!favoritesOnly && !category && !backingOnly ? "default" : "outline"}
               onClick={() => { setBackingOnly(false); onResetFilters(); }}>全部 <span className="opacity-75">{libraryCount}</span></Button>
-            <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
+            <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
               variant={favoritesOnly ? "default" : "outline"}
               onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { favorite: true })}
-              onClick={onToggleFavorites}><Star className="size-3" />收藏 <span className="opacity-75">{favoriteCount}</span></Button>
+              onClick={onToggleFavorites}><Star className="size-3" aria-hidden="true" />收藏 <span className="opacity-75">{favoriteCount}</span></Button>
             {backingCount > 0 && (
-              <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
+              <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
                 variant={backingOnly ? "default" : "outline"}
                 title="只看已绑定伴奏音频的曲谱"
                 onClick={() => setBackingOnly((v) => !v)}>
-                <Headphones className="size-3" />伴奏 <span className="opacity-75">{backingCount}</span>
+                <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-75">{backingCount}</span>
               </Button>
             )}
-            {categoryCounts.map(({ label: item, songs }) => (
-              <LibraryCategoryMenu key={item} category={item} enabled={mode === "compose"} busy={busy} change={onChangeCategory}>
-                <Button type="button" size="sm" className="h-7 rounded-lg px-2.5 text-xs"
-                  variant={category === item ? "default" : "outline"}
-                  onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { category: item })}
-                  onClick={() => onSelectCategory(item)}>
-                  {item} <span className="opacity-75">{songs}</span>
-                </Button>
-              </LibraryCategoryMenu>
-            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
-                <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
-                  disabled={busy}>最近打开 ▾</Button>
+                <Button type="button" size="sm" variant={category ? "secondary" : "outline"}
+                  className="h-7 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-xs"
+                  disabled={busy} aria-label="按分类筛选或管理分类">
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <FolderKanban className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    <span className="truncate">{category ? `${category} (${activeCategoryCount ?? 0})` : "全部分类"}</span>
+                  </span>
+                  <ChevronDown className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content className="library-menu" align="start" sideOffset={4} collisionPadding={8}>
+                <DropdownMenu.Content className="library-menu min-w-[228px]" align="start" sideOffset={4} collisionPadding={8}>
+                  <DropdownMenu.Item className="library-menu-item flex items-center justify-between gap-2"
+                    onSelect={() => { if (category) onSelectCategory(category); }}>
+                    <span>全部分类</span>
+                    <span className="text-xs text-muted-foreground">{libraryCount}</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="library-menu-separator" />
+                  {categoryCounts.map(({ label: item, songs }) => {
+                    const custom = mode === "compose" && isCustomCategory(item);
+                    return (
+                      <div key={item} className="flex items-center gap-1"
+                        onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { category: item })}>
+                        <DropdownMenu.Item
+                          className={`library-menu-item flex min-w-0 flex-1 items-center justify-between gap-2 ${category === item ? "bg-accent font-semibold text-accent-foreground" : ""}`}
+                          onSelect={() => onSelectCategory(item)}>
+                          <span className="truncate">{item}</span>
+                          <span className="text-xs opacity-70">{songs}</span>
+                        </DropdownMenu.Item>
+                        {custom && (
+                          <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
+                            <Button type="button" size="icon" variant="ghost" className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                              aria-label={`重命名分类：${item}`} title={`重命名分类：${item}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setCatDialog({ kind: "rename", target: item, draft: item, error: "" });
+                              }}>
+                              <Pencil className="size-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button type="button" size="icon" variant="ghost" className="size-7 rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+                              aria-label={`删除分类：${item}`} title={`删除分类：${item}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setCatDialog({ kind: "delete", target: item, draft: item, error: "" });
+                              }}>
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {mode === "compose" && (
+                    <>
+                      <DropdownMenu.Separator className="library-menu-separator" />
+                      <DropdownMenu.Item className="library-menu-item flex items-center gap-1.5 font-medium text-primary"
+                        onSelect={onOpenNewCategory}>
+                        <Plus className="size-3.5" aria-hidden="true" />新建分类…
+                      </DropdownMenu.Item>
+                    </>
+                  )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" size="sm" variant="ghost" className="h-7 shrink-0 gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+                  disabled={busy} aria-label="最近打开的曲谱">
+                  <History className="size-3.5" aria-hidden="true" />
+                  <span>最近</span>
+                  <ChevronDown className="size-3 opacity-70" aria-hidden="true" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content className="library-menu" align="end" sideOffset={4} collisionPadding={8}>
                   {!recentSongs.length && <DropdownMenu.Item className="library-menu-item" disabled>暂无最近打开记录</DropdownMenu.Item>}
                   {recentSongs.map((item) => (
                     <DropdownMenu.Item key={item.id} className="library-menu-item"
@@ -161,11 +226,6 @@ export function LibrarySidebar({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {mode === "compose" && (
-              <Button type="button" size="sm" variant="ghost"
-                className="h-7 rounded-lg border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground" disabled={busy}
-                onClick={onOpenNewCategory}>＋ 分类</Button>
-            )}
           </div>
         </div>
 
@@ -227,31 +287,62 @@ export function LibrarySidebar({
               </li>
             );
           }) : (
-            <li className="grid justify-items-center gap-2 px-2 py-8 text-center text-xs text-muted-foreground">
+            <li className="grid justify-items-center gap-2.5 px-3 py-8 text-center text-xs text-muted-foreground">
               <Music2 className="size-6 opacity-60" aria-hidden="true" />
-              {query.trim() || favoritesOnly || backingOnly || category ? "没有匹配曲谱。" : "曲库暂无曲谱"}
+              <span>{hasFilters ? "没有匹配的曲谱。" : "本地曲库还没有曲谱"}</span>
+              {hasFilters ? (
+                <Button type="button" size="xs" variant="outline" onClick={() => {
+                  setBackingOnly(false);
+                  onQueryChange("");
+                  onResetFilters();
+                }}>清空筛选条件</Button>
+              ) : (
+                <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onCreateBlank}>
+                  <Plus className="size-3.5 text-primary" aria-hidden="true" />新建空白曲谱
+                </Button>
+              )}
             </li>
           )}
         </ul>
-
-        {mode === "compose" && current && (
-          <div className="studio-library-actions">
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
-              onClick={onToggleCurrentFavorite}>
-              <Star className={`size-3 ${score?.Favorite ? "fill-amber-400 text-amber-400" : ""}`} />
-              {score?.Favorite ? "已藏" : "收藏"}
-            </Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
-              onClick={() => onLibraryAction(current.id, "rename")}>重命名</Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
-              onClick={() => onLibraryAction(current.id, "lyrics")}>改词</Button>
-            <Button type="button" size="sm" variant="outline" className="studio-library-delete" disabled={busy}
-              onClick={() => onLibraryAction(current.id, "delete")}>删除</Button>
-          </div>
-        )}
-
-
       </aside>
+      {catDialog && (
+        <StudioDialog
+          close={() => { if (!busy) setCatDialog(undefined); }}
+          label={catDialog.kind === "rename" ? "重命名分类" : "删除分类"}
+          appearance={catDialog.kind === "delete" ? "danger" : undefined}
+          editor={{ busy }}
+        >
+          <form className="grid gap-3 p-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (busy) return;
+            try {
+              const ok = await onChangeCategory(catDialog.target, catDialog.kind === "rename" ? catDialog.draft.trim() : null);
+              if (ok) setCatDialog(undefined);
+            } catch (reason) {
+              setCatDialog((prev) => prev ? { ...prev, error: String(reason) } : prev);
+            }
+          }}>
+            {catDialog.kind === "rename" ? (
+              <label className="grid gap-1 text-sm">
+                新分类名称
+                <Input autoFocus required value={catDialog.draft} disabled={busy}
+                  onChange={(event) => setCatDialog((prev) => prev ? { ...prev, draft: event.target.value } : prev)} />
+              </label>
+            ) : (
+              <p className="studio-dialog-warning">删除分类「<strong>{catDialog.target}</strong>」后，分类中的曲谱将移入「弹唱」。</p>
+            )}
+            {catDialog.error && <p role="alert" className="text-sm text-destructive">{catDialog.error}</p>}
+            <div className="studio-dialog-actions">
+              <Button type="button" variant="outline" autoFocus={catDialog.kind === "delete"} disabled={busy}
+                onClick={() => setCatDialog(undefined)}>取消</Button>
+              <Button type="submit" variant={catDialog.kind === "delete" ? "destructive" : "default"}
+                disabled={busy || (catDialog.kind === "rename" && (!catDialog.draft.trim() || catDialog.draft.trim() === catDialog.target))}>
+                {catDialog.kind === "rename" ? "保存名称" : "删除分类"}
+              </Button>
+            </div>
+          </form>
+        </StudioDialog>
+      )}
 
       <div role="separator" aria-label="调整曲库宽度" aria-orientation="vertical" aria-controls="studio-library"
         aria-valuemin={170} aria-valuemax={420} aria-valuenow={width} tabIndex={0}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { Volume2 } from "lucide-react";
+import { FastForward, Pause, Play, Rewind, Volume2 } from "lucide-react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -447,9 +447,15 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
     <div className="real-song-box real-song-player">
       <div className="real-song-row real-song-split">
         <ButtonGroup aria-label="原曲播放">
-          <Button type="button" size="sm" variant="outline" disabled={!duration} onClick={() => seek(position - 5)}>« -5 秒</Button>
-          <Button type="button" size="sm" disabled={!duration} onClick={() => void playPause()}>{playing ? "暂停" : "▶ 播放原曲"}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={!duration} onClick={() => seek(position + 5)}>+5 秒 »</Button>
+          <Button type="button" size="sm" variant="outline" disabled={!duration} onClick={() => seek(position - 5)}>
+            <Rewind className="size-3.5" aria-hidden="true" />-5 秒
+          </Button>
+          <Button type="button" size="sm" disabled={!duration} onClick={() => void playPause()}>
+            {playing ? <><Pause className="size-3.5" aria-hidden="true" />暂停</> : <><Play className="size-3.5" aria-hidden="true" />播放原曲</>}
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={!duration} onClick={() => seek(position + 5)}>
+            +5 秒<FastForward className="size-3.5" aria-hidden="true" />
+          </Button>
         </ButtonGroup>
         <output className="real-song-clock">{clock(position)} / {clock(duration)}</output>
         <div className="real-song-row">
@@ -566,7 +572,7 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
                   <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-primary" />调内音</span>
                 </span>
               </div>
-              <div className="grid grid-cols-12 items-end gap-1.5">
+              <div className="grid grid-cols-6 items-end gap-1.5 sm:grid-cols-12">
                 {track.analysis.chroma.map((energy, pc) => {
                   const pct = Math.max(8, Math.round(energy * 100));
                   const isTonic = activeChoice?.root === pc;
@@ -586,7 +592,7 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
                     >
                       <div className="flex h-12 w-full items-end justify-center">
                         <div
-                          className={`w-full max-w-[18px] rounded-t transition-all ${
+                          className={`w-full max-w-[18px] rounded-t transition-[height] ${
                             isTonic
                               ? "bg-orange-500"
                               : isDiatonic

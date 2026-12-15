@@ -1,7 +1,7 @@
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { usePlatform } from "@/platform";
-import { useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
+import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
@@ -14,6 +14,7 @@ import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
 import { flushDrillProgress, initializeDrillProgress, mergeOldDrillProgress, recordDrillEvent, useDrillProgress } from "@/drill-progress-store";
 import { writeFile } from "@tauri-apps/plugin-fs";
+import { FilePickerButton } from "@/components/ui/file-picker-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -629,15 +630,23 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         <DrillDirectoryDisclosure compact={mobileLearning} label="浏览练习目录" hint={drillPresets.length + " 项"} forceOpen={mobileLearning && !!workout}>
         <div className="daily-gym-directory-heading">
           <strong>练习目录 <span>{drillPresets.length}</span></strong>
-          <label className="picker gym-import" title="导入旧版练功历史">
-            <Upload className="size-3.5" aria-hidden="true" />
-            <span>{legacyImporting ? "正在读取旧版备份…" : "导入历史"}</span>
-            <input type="file" accept=".db,.sqlite,.sqlite3,.json" disabled={legacyImporting} aria-label="导入旧版练功历史" onChange={(event) => {
+          <FilePickerButton
+            variant="outline"
+            size="xs"
+            className="h-7 rounded-md px-2 text-xs"
+            accept=".db,.sqlite,.sqlite3,.json"
+            disabled={legacyImporting}
+            title="导入旧版练功历史"
+            aria-label="导入旧版练功历史"
+            onChange={(event) => {
               const file = event.currentTarget.files?.item(0);
               event.currentTarget.value = "";
               if (file) void importOldLog(file);
-            }} />
-          </label>
+            }}
+          >
+            <Upload className="size-3.5" aria-hidden="true" />
+            <span>{legacyImporting ? "读取中…" : "导入历史"}</span>
+          </FilePickerButton>
         </div>
         <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">
@@ -694,7 +703,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                         setId(entry.id); setRecipe({}); setBpm(entry.bpm);
                         if (mobileLearning) {
                           sessionRef.current?.focus({ preventScroll: true });
-                          sessionRef.current?.scrollIntoView({ block: "start" });
+                          scrollWithinViewport(sessionRef.current);
                         }
                       }}
                       className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
@@ -724,7 +733,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             const trigger = library?.querySelector<HTMLButtonElement>(".android-disclosure-trigger");
             if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
             trigger?.focus({ preventScroll: true });
-            library?.scrollIntoView({ block: "start" });
+            scrollWithinViewport(library);
           }}>练习目录 <ChevronDown size={13} aria-hidden="true" /></button>
         </div>}
         {workout && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2.5 text-xs">

@@ -193,7 +193,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           </div>
 
           {step.keyFormula && (
-            <div className="rounded-xl border border-[var(--tint-border)] border-l-4 border-l-primary bg-accent/65 px-4 py-3 text-[13px]">
+            <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3 text-[13px]">
               <div className="font-semibold text-accent-foreground">核心口诀与推导公式</div>
               <div className="mt-1.5 font-medium leading-relaxed text-foreground">{step.keyFormula}</div>
             </div>
@@ -248,10 +248,10 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             <Button type="button" size="sm" variant="outline" disabled={stepIndex <= 0}
               onClick={() => setStepIndex((i) => Math.max(0, i - 1))}>← 上一步</Button>
             {stepIndex < lesson.steps.length - 1 ? (
-              <Button type="button" size="sm" className="rounded-full bg-foreground px-4 text-background hover:bg-foreground/90"
+              <Button type="button" size="sm" className="rounded-full px-4"
                 onClick={() => setStepIndex((i) => Math.min(lesson.steps.length - 1, i + 1))}>下一步 →</Button>
             ) : nextLesson ? (
-              <Button type="button" size="sm" className="rounded-full bg-primary px-4 text-primary-foreground hover:bg-primary/90"
+              <Button type="button" size="sm" className="rounded-full px-4"
                 onClick={() => setLessonId(nextLesson.id)}>下一课：{nextLesson.code} →</Button>
             ) : (
               <Button type="button" size="sm" variant="outline" disabled>已达末步</Button>
@@ -284,36 +284,9 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
               <span className="font-mono font-semibold text-primary">{completed.length}/{theoryLessons.length} ({masteryPct}%)</span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-border">
-              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${masteryPct}%` }} />
+              <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${masteryPct}%` }} />
             </div>
           </div>
-
-          <div className="space-y-1">
-            <div className="text-xs font-semibold text-muted-foreground">本课步骤导览</div>
-            {lesson.steps.map((s, idx) => (
-              <button
-                key={s.title}
-                type="button"
-                onClick={() => setStepIndex(idx)} aria-current={idx === stepIndex ? "step" : undefined}
-                className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                  idx === stepIndex
-                    ? "bg-accent font-semibold text-accent-foreground"
-                    : "text-muted-foreground hover:bg-card hover:text-foreground"
-                }`}
-              >
-                <span className="font-mono text-[11px]">0{idx + 1}</span>
-                <span className="truncate">{s.title}</span>
-              </button>
-            ))}
-          </div>
-
-          {nextLesson && (
-            <Button type="button" size="sm" variant="outline" className="h-8 w-full justify-between rounded-lg text-xs"
-              onClick={() => setLessonId(nextLesson.id)}>
-              <span className="truncate">下一课：{nextLesson.code}. {nextLesson.title}</span>
-              <ArrowRight className="size-3.5 shrink-0" />
-            </Button>
-          )}
         </div>
         </AndroidDisclosure>
       </Card>

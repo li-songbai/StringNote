@@ -1,5 +1,6 @@
 import { usePlatform } from "@/platform";
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -593,7 +594,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         }}>关闭</Button>}
       </div>
       <div className={androidPractice ? "android-paper-scroll" : "contents"}>
-      {feedback.error && feedback !== pickerFeedback.current && <p className="text-sm text-red-600" role="alert">{feedback.text}</p>}
+      {feedback.error && feedback !== pickerFeedback.current && <p className="text-sm text-destructive" role="alert">{feedback.text}</p>}
       <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
         disabled={busy || score.Lines[picker.line].IsReferenceLine}
         value={name} onChange={(event) => setName(event.target.value)} />
@@ -640,7 +641,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     </form></PaperPickerSurface>, document.body)}
     </div></ContextMenu.Trigger>
     {chordToolbar && createPortal(<DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦 ▾</Button></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦<ChevronDown className="size-3.5 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="library-menu" align="start" collisionPadding={8}>
           <DropdownMenu.Item className="library-menu-item" disabled={activeLine === undefined || !canCopyLine(activeLine)}
