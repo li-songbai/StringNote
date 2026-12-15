@@ -362,13 +362,49 @@ html[data-platform="android"] .android-paper-chord-dialog {
   max-height: calc(var(--android-dialog-max-height) - 2px);
 }
 .android-paper-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--border); }
-.android-paper-heading h3 { min-width: 0; overflow-wrap: anywhere; }
-.android-paper-scroll { display: grid; gap: 8px; min-height: 0; padding: 8px 12px; overflow: auto; overscroll-behavior: contain; }
+.android-paper-heading h3 { min-width: 0; overflow-wrap: anywhere; font-weight: 680; }
+.android-paper-scroll { display: grid; gap: 6px; min-height: 0; padding: 8px 10px; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.android-paper-scroll::-webkit-scrollbar { display: none; }
 .android-paper-scroll [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.android-paper-scroll [role="group"][aria-label="选择和弦把位"] svg { width: min(100%, 72px); height: auto; }
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] svg { width: min(100%, 60px); height: auto; }
+/* Make room for more shapes without shrinking touch targets or diagram labels. */
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] > button {
+  min-height: 60px; padding-block: 2px; border-color: transparent; border-radius: 10px;
+  background: var(--subtle);
+}
+.android-paper-scroll [role="group"][aria-label="选择和弦把位"] > button[aria-pressed="true"] {
+  border-color: var(--brand); background: var(--tint); color: var(--tint-ink); font-weight: 650;
+}
+@media (min-width: 320px) {
+  .android-paper-scroll [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (orientation: portrait) {
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-rows: min-content;
+  }
+  .android-paper-scroll > input[aria-label="谱面和弦名称"] { min-width: 0; }
+  .android-paper-scroll > :is([role="group"], [role="alert"]) { grid-column: 1 / -1; }
+  .android-paper-scroll > [aria-label="本调常用和弦"] + button { grid-column: 2; grid-row: 1; }
+  .android-paper-scroll > [aria-label="本调常用和弦"] button { padding-inline: 5px; }
+}
+@media (orientation: portrait) and (max-width: 359px) {
+  .android-paper-scroll > [role="group"][aria-label="选择和弦把位"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .android-paper-footer { flex: none; display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--border); padding: 6px 10px; }
 .android-paper-footer button { min-height: 36px; padding-inline: 6px; font-size: 12px; }
+.android-paper-footer button[data-variant="ghost"] { color: var(--muted); }
+.android-paper-footer button.android-paper-delete { color: var(--danger); }
 @media (orientation: landscape) and (max-height: 480px) {
-  html[data-platform="android"] .android-paper-chord-dialog { --android-dialog-width: 510px; --android-dialog-ratio: .82; }
+  html[data-platform="android"] .android-paper-chord-dialog { --android-dialog-width: 550px; --android-dialog-ratio: .82; }
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+    grid-auto-rows: min-content;
+    align-items: start;
+  }
+  .android-paper-scroll:has([aria-label="选择和弦把位"]) > :not([aria-label="选择和弦把位"]) { grid-column: 1; }
+  .android-paper-scroll > [role="group"][aria-label="选择和弦把位"] {
+    grid-column: 2; grid-row: 1 / span 5; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start;
+  }
   html[data-platform="android"] .tab-workbench { --android-dialog-ratio: .90; }
 }

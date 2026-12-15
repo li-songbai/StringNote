@@ -414,10 +414,11 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       .then(() => message(`试听第 ${index + 1} 句和弦进行。`))
       .catch((error) => message(String(error), true));
   }
+  const pickerIsRenaming = androidPractice && !!existing && !!name.trim() && name.trim() !== existing.Name;
   const pickerVoicingActions = picker && existing && selected ? <>
 <Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
           <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            onClick={() => void applyVoicing(false)}>仅替换此处</Button>
+            variant={pickerIsRenaming ? "outline" : "default"} onClick={() => void applyVoicing(false)}>仅替换此处</Button>
           <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
             onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
   </> : null;
@@ -623,8 +624,8 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       </div>
       <div className={androidPractice ? "android-paper-footer" : "flex flex-wrap gap-2"}>
         {androidPractice && pickerVoicingActions}
-        <Button size="sm" type="submit" disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
-        {picker.index !== undefined && <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+        <Button size="sm" type="submit" variant={androidPractice && pickerVoicingActions && !pickerIsRenaming ? "ghost" : "default"} disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
+        {picker.index !== undefined && <Button size="sm" type="button" variant={androidPractice ? "ghost" : "outline"} className={androidPractice ? "android-paper-delete" : undefined} disabled={busy || score.Lines[picker.line].IsReferenceLine}
           onClick={async () => {
             if (picker.index !== undefined && await editChord(picker.line, { kind: "remove", chordIndex: picker.index })) {
               setPicker(undefined);
