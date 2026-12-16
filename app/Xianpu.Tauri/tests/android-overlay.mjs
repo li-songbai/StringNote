@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildSync } from "esbuild";
 
 const built = buildSync({ entryPoints: ["src/platform/android-overlay.ts"], bundle: true, platform: "node", format: "cjs", write: false });
@@ -45,3 +46,39 @@ const wideClosed = { ...explicitlyOpened, [librarySlotForLayout(false, "compose"
 assert.equal(isLibraryOpenInLayout(wideClosed, false, "compose"), false);
 assert.equal(isLibraryOpenInLayout(wideClosed, true, "compose"), true, "the two preferences remain independent");
 console.log("ANDROID_LIBRARY_LAYOUT_PASS");
+
+const mainActivity = readFileSync(
+  "src-tauri/gen/android/app/src/main/java/app/stringnote/desktop/MainActivity.kt", "utf8",
+);
+const backScript = /private val androidBackScript = """([\s\S]*?)"""\.trimIndent\(\)/.exec(mainActivity)?.[1];
+assert.ok(backScript, "use the JavaScript actually evaluated by Android");
+const key = class {
+  constructor(type, init) { Object.assign(this, { type }, init); }
+};
+const applyBack = new Function("document", "KeyboardEvent", "Event", "return (\n" + backScript + "\n)");
+const backActions = [];
+const modal = { querySelector: () => null, requestClose: () => backActions.push("dialog") };
+const menu = {
+  contains: () => false,
+  dispatchEvent: (event) => { assert.equal(event.key, "Escape"); backActions.push("menu"); },
+};
+assert.equal(applyBack({
+  activeElement: null, querySelectorAll: () => [], querySelector: () => null,
+}, key, Event), false, "root Back goes to Android");
+assert.equal(applyBack({
+  activeElement: { closest: (select) => select === "dialog:modal" ? modal : menu },
+  querySelectorAll: () => [modal], querySelector: () => null,
+}, key, Event), true, "submenus consume Back before the modal");
+assert.deepEqual(backActions, ["menu"]);
+assert.equal(applyBack({
+  activeElement: null, querySelectorAll: () => [modal], querySelector: () => null,
+}, key, Event), true);
+assert.deepEqual(backActions, ["menu", "dialog"]);
+const oldWebView = { querySelector: () => null,
+  dispatchEvent: (event) => { assert.equal(event.type, "cancel"); return false; },
+  close: () => { throw new Error("cancelled close must not dismiss or leave the application"); },
+};
+assert.equal(applyBack({
+  activeElement: null, querySelectorAll: () => [oldWebView], querySelector: () => null,
+}, key, Event), true);
+console.log("ANDROID_OVERLAY_BACK_PASS");

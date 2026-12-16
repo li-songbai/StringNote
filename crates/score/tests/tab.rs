@@ -697,3 +697,42 @@ fn duplicates_tab_section_with_new_identity_and_same_placement() {
     original["Title"] = copied["Title"].clone();
     assert_eq!(original, copied);
 }
+
+#[test]
+fn duplicates_tab_block_between_bars_preserving_music_and_neighboring_repeats() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+      {"ColumnCount":16,"TimeSignature":"6/8","Notes":[{"Column":0,"Fret":"3","LinkToNext":"HammerOn"},{"Column":3,"Fret":"5"}],
+       "ColumnMetas":[{"Column":0,"Duration":8,"Dotted":true}],"ChordMarks":[{"Column":0,"Text":"G"}]},
+      {"ColumnCount":12,"TimeSignature":"3/4","Notes":[{"Column":0,"Fret":"7","Technique":"Vibrato"}]},
+      {"RepeatStart":true},{"RepeatEnd":true,"RepeatCount":2},{"Marker":"End"}
+    ]}]}"#).unwrap();
+    let old = score.tab_sections[0].bars.clone();
+    score.edit_tab(TabEdit::DuplicateBarBlock { section: 0, start_bar: 0, end_bar: 1, after_bar: 3 }).unwrap();
+    let bars = &score.tab_sections[0].bars;
+    assert_eq!(&bars[..4], &old[..4]);
+    assert_eq!(&bars[4..6], &old[..2]);
+    assert_eq!(bars[6], old[4]);
+    assert_eq!(bar_visits(&score), vec![0, 1, 2, 3, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn tab_block_guards_fail_without_changing_score() {
+    let cases = [
+        (r#"{"Bars":[{},{},{},{}]}"#, 2, 1, 3),
+        (r#"{"Bars":[{},{},{},{}]}"#, 0, 1, 8),
+        (r#"{"Bars":[{},{},{},{}]}"#, 1, 1, 3),
+        (r#"{"Bars":[{"RepeatStart":true},{},{"RepeatEnd":true},{}]}"#, 1, 2, 3),
+        (r#"{"Bars":[{"RepeatStart":true},{},{"RepeatEnd":true},{},{}]}"#, 3, 4, 1),
+        (r#"{"Bars":[{"Notes":[{"Column":4,"Fret":"3","LinkToNext":4}]},{"Notes":[{"Column":0,"Fret":"3"}]},{},{}]}"#, 1, 2, 3),
+        (r#"{"Bars":[{},{"Notes":[{"Column":4,"Fret":"3","LinkToNext":3}]},{"Notes":[{"Column":0,"Fret":"5"}]},{}]}"#, 0, 1, 3),
+        (r#"{"Bars":[{},{},{"Notes":[{"Column":4,"Fret":"3","LinkToNext":3}]},{"Notes":[{"Column":0,"Fret":"5"}]}]}"#, 0, 1, 2),
+        (r#"{"GpPlaybackOrder":[0,2,1],"GpRouteBarCount":3,"Bars":[{"GpRouteOrdinal":0},{"GpRouteOrdinal":1},{"GpRouteOrdinal":2}]}"#, 0, 1, 2),
+    ];
+    for (section, start_bar, end_bar, after_bar) in cases {
+        let mut score: Score = decode_json(format!(r#"{{"TabSections":[{section}]}}"#).as_bytes()).unwrap();
+        let before = score.clone();
+        assert!(score.edit_tab(TabEdit::DuplicateBarBlock { section: 0, start_bar, end_bar, after_bar }).is_err(),
+            "unexpectedly accepted {section}: {start_bar}..{end_bar} after {after_bar}");
+        assert_eq!(score, before);
+    }
+}

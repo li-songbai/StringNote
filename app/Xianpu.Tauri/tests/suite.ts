@@ -1,3 +1,6 @@
+import { prepareAiImport } from "../src/ai-import-preview";
+import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
+import { normalizeTabBlock, remapTabLoopForInsertion } from "../src/tab-block";
 import "./ear-trainer";
 import "./macos-platform";
 import { testDesktopSave } from "./desktop-save";
@@ -105,7 +108,14 @@ assert.equal(legacyGpEncoding(["François", "Mélodie", "café"]), undefined);
 assert.equal(legacyGpEncoding(["Sultans of Swing", "Lead"]), undefined);
 const encodedUtf8 = new TextDecoder("windows-1252").decode(new TextEncoder().encode("汉字"));
 assert.equal(legacyGpEncoding([encodedUtf8]), "utf-8");
-results.guitarProChecks = 13;
+const overflowGp = importer.ScoreLoader.loadAlphaTex('. :4 3.2 4.2 5.2 6.2');
+const overflowStaff = overflowGp.tracks[0].staves[0];
+overflowStaff.track.name = "测试失真吉他";
+overflowStaff.bars[0].voices[0].beats[2].displayStart = 3900;
+overflowStaff.bars[0].voices[0].beats[3].displayStart = 4800;
+assert.throws(() => convertGuitarPro({score:overflowGp, tracks:[overflowStaff], name:"overflow.gp"}, overflowStaff),
+  /测试失真吉他.*第 1 小节（4\/4）.*超出小节的拍号时长/);
+results.guitarProChecks = 14;
 assert.deepEqual(paperPopupPosition({ top: 350, bottom: 375, left: 310 }, { width: 360, height: 400 }, 280), {
   above: true, x: 72, y: 55, maxHeight: 337,
 });
@@ -1395,3 +1405,43 @@ assert.deepEqual(chordAlternatives("G", "C", "Am")[0], { name:"G/B", hint:"C →
 assert.equal(chordAlternatives("D", "G", "Em")[0].hint, "G → F# → E");
 assert.equal(chordAlternatives("G", "C", "F")[0].walk, false);
 assert.ok(chordAlternatives("G/B").some(item => item.name === "G"));
+
+function checkTabBlock(actual: unknown, expected: unknown) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("TAB block range or loop remap did not match");
+}
+checkTabBlock(normalizeTabBlock(6, 3, 9), [3, 6]);
+checkTabBlock(normalizeTabBlock(0, 63, 80), [0, 63]);
+checkTabBlock(normalizeTabBlock(0, 64, 80), undefined);
+checkTabBlock(normalizeTabBlock(6, 6, 80), undefined);
+checkTabBlock(remapTabLoopForInsertion([3, 6], 2, 4), [7, 10]);
+checkTabBlock(remapTabLoopForInsertion([3, 6], 6, 4), [3, 6]);
+checkTabBlock(remapTabLoopForInsertion([3, 6], 3, 4), undefined);
+console.log("TAB_BLOCK_RANGE_AND_LOOP_PASS");
+const ra = "a".repeat(32), rb = "b".repeat(32), rc = "c".repeat(32);
+checkTabBlock(parseRehearsalSetlist(JSON.stringify([null, ra, "bad", rb, ra, {}, rc])), [ra, rb, rc]);
+checkTabBlock(parseRehearsalSetlist("{bad"), []);
+checkTabBlock(addRehearsalSong([ra, rb], rc), [ra, rb, rc]);
+checkTabBlock(addRehearsalSong([ra, rb], rb), undefined);
+checkTabBlock(moveRehearsalSong([ra, rb, rc], rc, -1), [ra, rc, rb]);
+checkTabBlock(moveRehearsalSong([ra, rb], ra, -1), undefined);
+checkTabBlock(rehearsalNeighbors([ra, rb, rc], (id) => id !== rb, ra), { next: rc });
+checkTabBlock(rehearsalNeighbors([ra, rb, rc], (id) => id !== rb, rc), { prev: ra });
+checkTabBlock(rehearsalNeighbors([ra, rb, rc], (id) => id !== ra), { next: rb });
+console.log("REHEARSAL_SETLIST_ORDER_AND_MISSING_PASS");
+
+const aiPreflight = prepareAiImport(JSON.stringify({mode:"vocal",title:"两段测试",parts:[{title:"主歌",lines:[{main:"[G]测试一行"}]}],tabs:[{title:"前奏",bars:[{cols:8,notes:[[0,1,"3"]]}]}]}), {arranging:false});
+if(aiPreflight.lines!==1||aiPreflight.chords!==1||aiPreflight.bars!==1||aiPreflight.notes!==1||aiPreflight.score.Title!=="两段测试")throw new Error("AI preflight inaccurate");
+for (const [draft, expected, arranging] of [
+  [{tabs:[{title:"前奏",bars:[{cols:65}]}]},"前奏 · 第 1 小节",false],
+  [{tabs:[{title:"间奏",bars:[{}, {cols:4,notes:[[4,1,"3"]]}]}]},"间奏 · 第 2 小节：第 1 个音符",false],
+  [{title:"空谱",TabSections:[]},"没有可导入",false],
+  [{title:"只有歌词",parts:[{lines:["一句歌词"]}]},"应包含六线谱音符",true],
+] as const) {
+  let error = "";
+  try { prepareAiImport(JSON.stringify(draft), {arranging}); }
+  catch (failure) { error = String(failure); }
+  if(!error.includes(expected)) throw new Error("Unexpected preflight error: "+error);
+}
+const tabOnly = prepareAiImport('{"mode":"tab","tabs":[{"bars":[{"cols":8,"metas":[{"col":0,"rest":true}]}]}]}', {arranging:false});
+if(tabOnly.warnings.length!==1||tabOnly.notes!==0) throw new Error("Missing empty-TAB warning");
+console.log("AI_IMPORT_PREFLIGHT_PASS");

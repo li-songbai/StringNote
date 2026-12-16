@@ -19,6 +19,7 @@ import { hitTabStaff, layoutTabRows, tabArticulation, tabColumnExpression, tabCo
 import { guitarTunings, noteName } from "@/tunings";
 import { exportTabMidi, type TabMidiStep } from "@/midi-export";
 import type { TabBar, TabSection } from "@/tab";
+import { normalizeTabBlock, remapTabLoopForInsertion } from "@/tab-block";
 
 const options = (length: number, suffix = "") => Array.from({ length }, (_, index) =>
   <option key={index} value={index}>{index + 1}{suffix}</option>);
@@ -60,7 +61,7 @@ type TabSelection = { section: number; bar: number; column: number; string: numb
 type HistoryDirection = "undo" | "redo";
 
 export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHistory, close,
-  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel" }: {
+  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel", hasBacking = false }: {
   score: Score;
   busy: boolean;
   commitTab: (edit: TabEdit) => Promise<(ScoreState & { changed: boolean }) | undefined>;
@@ -80,12 +81,18 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   message: Message;
   initialSection?: number;
   initialTone?: GuitarTone;
+  hasBacking?: boolean;
 }) {
   const { androidPractice, macosShell } = usePlatform();
   const shortcutKey = macosShell ? "⌘" : "Ctrl";
   const [section, setSection] = useState(initialSection);
   const [bar, setBar] = useState(0);
   const [copiedBar, setCopiedBar] = useState<{ source: TabBar; number: number }>();
+  const [blockOpen, setBlockOpen] = useState(false);
+  const [blockPicks, setBlockPicks] = useState<{ first: number; last?: number }>();
+  const [copiedBlock, setCopiedBlock] = useState<{ track: TabSection; range: [number, number] }>();
+  const [blockHint, setBlockHint] = useState("");
+  const blockInsertBusy = useRef(false);
   const [column, setColumn] = useState(0);
   const [stringIndex, setString] = useState(0);
   const [fret, setFret] = useState("");
@@ -154,6 +161,14 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     guitarTunings[key as keyof typeof guitarTunings].midi.every((pitch, index) => pitch === tuning[index])) ?? "custom";
   const selectedBar = Math.min(bar, (track?.Bars.length ?? 0) - 1);
   const measure = track?.Bars[selectedBar];
+  const sourceBlock = copiedBlock?.track === track ? copiedBlock : undefined;
+  const blockRange = blockPicks?.last !== undefined ? normalizeTabBlock(blockPicks.first, blockPicks.last, barCount) : undefined;
+  const shownBlock = blockOpen && (blockRange ?? (blockPicks ? [blockPicks.first, blockPicks.first] : undefined));
+  useEffect(() => {
+    setBlockPicks(undefined);
+    setCopiedBlock(undefined);
+    setBlockHint("");
+  }, [selectedSection, barCount]);
   useEffect(() => setSettings(barSettings(measure)), [measure]);
   const columns = measure && track ? tabColumns(track, measure) : 0;
   const displayedBar = playhead?.bar ?? selectedBar;
@@ -547,7 +562,14 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     if (!row) return false;
     const hit = hitTabStaff(row.boxes, staffWidth, row.height, event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
     if (!hit) return false;
-    if (event.type === "click" && event.shiftKey && !previewing && selectedBar >= 0) {
+    if (blockOpen && event.type === "click" && !previewing) {
+      if (!sourceBlock) {
+        setBlockHint("");
+        setBlockPicks((previous) => event.shiftKey
+          ? { first: previous?.first ?? Math.max(selectedBar, 0), last: hit.bar }
+          : previous && previous.last === undefined ? { ...previous, last: hit.bar } : { first: hit.bar });
+      }
+    } else if (event.type === "click" && event.shiftKey && !previewing && selectedBar >= 0) {
       const anchor = staffLoopAnchor.current ?? selectedBar;
       setLoop({ section: selectedSection, count: barCount,
         bars: [Math.min(anchor, hit.bar), Math.max(anchor, hit.bar)] });
@@ -606,6 +628,48 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     setString(nextString);
     if (document.activeElement !== staffPreview.current) focusGridCell(nextColumn, nextString);
     return true;
+  }
+
+  useEffect(() => {
+    if (copiedBlock && copiedBlock.track !== track) {
+      setCopiedBlock(undefined);
+      setBlockPicks(undefined);
+      setBlockHint("谱段已改变，请重新选范围。");
+    }
+  }, [copiedBlock, track]);
+
+  function pickBlockEdge(edge: "first" | "last") {
+    if (selectedBar < 0 || busy || sourceBlock) return;
+    setBlockHint("");
+    setBlockPicks((previous) => edge === "first"
+      ? { first: selectedBar, ...(previous?.last !== undefined && { last: previous.last }) }
+      : { first: previous?.first ?? selectedBar, last: selectedBar });
+  }
+
+  function copyBlock() {
+    if (!track || !blockRange || busy) return;
+    setCopiedBlock({ track, range: blockRange });
+    setBlockHint("");
+  }
+
+  async function insertBlock() {
+    if (!sourceBlock || busy || selectedBar < 0 || gridWrites.current || blockInsertBusy.current) return;
+    blockInsertBusy.current = true;
+    const [startBar, endBar] = sourceBlock.range;
+    const afterBar = selectedBar;
+    const size = endBar - startBar + 1;
+    const remapped = loopBars && remapTabLoopForInsertion(loopBars, afterBar, size);
+    try {
+      const saved = await editTab({ kind: "duplicateBarBlock", section: selectedSection, startBar, endBar, afterBar },
+        (result, before) => ({ ...before, bar: afterBar + 1, column: 0,
+          loop: remapped ? { section: selectedSection, count: result.TabSections[selectedSection].Bars.length, bars: remapped } : undefined }));
+      if (!saved || !mounted.current) return;
+      setBlockOpen(false);
+      message(`已插入 ${size} 个小节，可一次撤销。${loopBars && !remapped ? "插入点切开了试听循环，请重选 A–B。" : ""}${hasBacking ? "伴奏文件未变，请重新核对同步。" : ""}`);
+      focusGridCell(0);
+    } finally {
+      blockInsertBusy.current = false;
+    }
   }
 
   function copyBar() {
@@ -777,6 +841,10 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             title="用当前小节设置 A，换一小节再点设置 B，再次点击清除"
             onClick={markLoop}>{!loopBars ? "A–B 循环" : loopBars[0] === loopBars[1] && selectedBar !== loopBars[0]
               ? "设终点 B" : `循环 ${loopBars[0] + 1}${loopBars[0] !== loopBars[1] ? `–${loopBars[1] + 1}` : ""}`}</Button>
+          {track && <Button type="button" size="sm" variant={blockOpen ? "secondary" : "outline"} aria-pressed={blockOpen}
+            disabled={busy || barCount < 2} onClick={() => { setBlockOpen(!blockOpen); setBlockPicks(undefined); setCopiedBlock(undefined); setBlockHint(""); }}>
+            {blockOpen ? "退出小节块" : "小节块"}
+          </Button>}
           {previewing && <span className="text-xs font-medium text-primary">{playhead ? `第 ${playhead.bar + 1} 小节`
             : countInBeat ? `预备拍 ${countInBeat.beat}/${countInBeat.total}` : "启动试听…"}</span>}
           {previewing && pendingLoopRevision !== undefined && activeLoopRevision < pendingLoopRevision &&
@@ -785,6 +853,31 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
         </div>}
       </div>
 
+      {track && blockOpen && <section className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-secondary/55 px-2 py-1.5"
+        aria-label="复制连续小节">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span role="status" className="min-w-0 flex-1 text-xs font-semibold">
+            {sourceBlock ? `已复制第 ${sourceBlock.range[0] + 1}–${sourceBlock.range[1] + 1} 小节 · 插到第 ${selectedBar + 1} 小节后`
+              : blockPicks?.last !== undefined && !blockRange ? "请选择 2–64 个连续小节"
+              : blockRange ? `已选第 ${blockRange[0] + 1}–${blockRange[1] + 1} 小节`
+              : blockPicks ? `起点：第 ${blockPicks.first + 1} 小节，请再选终点`
+              : "在谱面点选起止小节"}
+          </span>
+          {!sourceBlock && <>
+            <Button type="button" size="sm" variant="outline" onClick={() => pickBlockEdge("first")} disabled={busy}>设当前为起点</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => pickBlockEdge("last")} disabled={busy || !blockPicks}>设当前为终点</Button>
+            <Button type="button" size="sm" onClick={copyBlock} disabled={!blockRange || busy}>复制所选小节</Button>
+          </>}
+          {sourceBlock && <Button type="button" size="sm" onClick={() => void insertBlock()} disabled={busy}>插到当前小节后</Button>}
+          {(sourceBlock || blockPicks) && <Button type="button" size="sm" variant="ghost" disabled={busy}
+            onClick={() => { setBlockPicks(undefined); setCopiedBlock(undefined); setBlockHint(""); }}>重选</Button>}
+        </div>
+        <p className="m-0 text-xs text-muted-foreground">{sourceBlock
+          ? `先点目标小节，再按插入。不覆盖原小节。${hasBacking ? "伴奏文件不变，插入后需核对同步。" : ""}`
+          : androidPractice ? "点两次选范围；也可以用当前小节设起止。"
+          : "点两次选范围，也支持 Shift＋点击；不改变 A–B 试听范围。"}</p>
+        {blockHint && <p role="status" className="m-0 text-xs text-muted-foreground">{blockHint}</p>}
+      </section>}
       {track && sectionSettingsOpen && <form className="grid gap-3 rounded-xl border border-border bg-secondary/45 p-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="谱段设置" onSubmit={(event) => {
         event.preventDefault();
         void editTab({
@@ -951,8 +1044,8 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                 if (busy) return;
                 event.preventDefault();
                 if (event.repeat) return;
-                if (clipboard === "c") copyBar();
-                if (clipboard === "v") void pasteBar();
+                if (clipboard === "c") { if (blockOpen) copyBlock(); else copyBar(); }
+                if (clipboard === "v") { if (blockOpen) void insertBlock(); else void pasteBar(); }
                 if (clipboard === "d") void duplicateBar();
                 return;
               }
@@ -1017,7 +1110,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               }
             }}>
           <div ref={staffPreview} tabIndex={0} role="group"
-            className="max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-primary"
+            className="tab-staff-preview max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-primary"
             aria-label={`整段六线谱，可点格输入品位；当前第 ${selectedBar + 1} 小节，第 ${selectedColumn + 1} 格，${stringIndex + 1} 弦`}>
             {staffRows.map((row, index) => {
               const box = index === activeStaffRow ? row.boxes.find((item) =>
@@ -1040,6 +1133,12 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                     if (selectStaffCell(event, index)) staffPreview.current?.focus({ preventScroll: true });
                     else event.preventDefault();
                   }} />
+                {shownBlock && row.boxes.filter((part) => part.bar >= shownBlock[0] && part.bar <= shownBlock[1]).map((part) => (
+                  <span key={`block-${part.bar}-${part.first}`} aria-hidden="true"
+                    className="pointer-events-none absolute rounded-sm border border-amber-600/60 bg-amber-300/20"
+                    style={{ left: `${part.left / staffWidth * 100}%`, width: `${part.width / staffWidth * 100}%`,
+                      top: part.top - 2, height: part.height + 4 }} />
+                ))}
                 {loopBars && row.boxes.filter((part) => part.bar >= loopBars[0] && part.bar <= loopBars[1]).map((part) => (
                   <span key={`${part.bar}-${part.first}`} aria-hidden="true"
                     className="pointer-events-none absolute border-y border-primary/35 bg-primary/10"

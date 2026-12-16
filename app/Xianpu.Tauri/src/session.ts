@@ -66,6 +66,7 @@ export type TabEdit = { kind: "addSection"; placement?: TabPlacement } | { kind:
   | { kind: "setChordMark"; section: number; bar: number; column: number; text: string }
   | { kind: "insertBar"; section: number; afterBar: number }
   | { kind: "duplicateBar" | "removeBar" | "clearBar"; section: number; bar: number }
+  | { kind: "duplicateBarBlock"; section: number; startBar: number; endBar: number; afterBar: number }
   | { kind: "pasteBar"; section: number; bar: number; source: TabBar }
   | { kind: "configureSection"; section: number; title: string; placement: TabPlacement;
       timeSignature?: string; showRhythmStems?: boolean; openStringMidi?: number[] }

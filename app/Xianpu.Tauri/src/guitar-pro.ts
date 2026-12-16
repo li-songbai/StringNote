@@ -150,7 +150,15 @@ function convertBar(source: model.Bar, master: model.MasterBar, baseMeter: strin
       bestError = error;
     }
   }
-  if (columns === 0) throw new Error(`第 ${source.index + 1} 小节的节奏超过 64 列网格可表示的密度。`);
+  if (columns === 0) {
+    const lateStart = groups.some(([time]) => time >= ticks);
+    const reason = lateStart
+      ? "有拍位起点已经超出小节的拍号时长，请在原谱核对拍号、附点和休止。"
+      : groups.length > 64
+        ? `有 ${groups.length} 个不同拍位，超过 64 列网格上限；同拍多弦不算多列。`
+        : "不同拍位在 64 列以内无法分开排入网格，请核对连音与细分。";
+    throw new Error(`Guitar Pro「${source.staff.track.name.trim() || "吉他"}」第 ${source.index + 1} 小节（${meter(master)}）：${reason}`);
+  }
   if (groups.length && bestError > 0.01) warnings.add("部分音符起点已就近对齐。");
   const volta = master.alternateEndings;
   const validVolta = Number.isInteger(volta) && volta >= 0 && volta <= 0xff;

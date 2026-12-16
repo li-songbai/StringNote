@@ -928,6 +928,16 @@ fn peek_library_score_meta(
 }
 
 #[tauri::command(async)]
+fn rehearsal_song_titles(
+    library: State<'_, Mutex<Library>>,
+    ids: Vec<String>,
+) -> Result<Vec<(String, String)>, String> {
+    library.lock().map_err(|error| error.to_string())?
+        .rehearsal_song_titles(&ids)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
 fn open_library_score(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
@@ -1285,6 +1295,7 @@ pub fn run() {
             set_score_favorite,
             open_library_score,
             peek_library_score_meta,
+            rehearsal_song_titles,
             peek_library_scores,
             import_legacy_library,
             import_legacy_backing,

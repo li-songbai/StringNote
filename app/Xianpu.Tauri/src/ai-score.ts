@@ -113,7 +113,7 @@ function parseBar(value: unknown, defaultColumns: number): TabBar {
     ColumnCount: columns, Marker: text(bar.marker), TimeSignature: text(bar.time) || undefined,
     RepeatStart: bar.repeatstart === true, RepeatEnd: bar.repeatend === true,
     RepeatCount: integer(bar.repeatcount, 2, 2, 16), AlternateEnding: integer(bar.ending, 0, 0, 2),
-    Notes: list(bar.notes).map((note) => parseNote(note, columns)),
+    Notes: list(bar.notes).map((note, index) => atScoreLocation(`第 ${index + 1} 个音符`, () => parseNote(note, columns))),
     ChordMarks: list(bar.chords).map((value) => {
       const chord: Record<string, unknown> = Array.isArray(value) ? { col: value[0], name: value[1] } : record(value);
       return { Column: integer(chord.col, -1, 0, columns - 1), Text: text(chord.name ?? chord.text).trim() };
@@ -129,6 +129,13 @@ function parseBar(value: unknown, defaultColumns: number): TabBar {
       };
     }),
   };
+}
+
+function atScoreLocation<T>(location: string, parse: () => T): T {
+  try { return parse(); }
+  catch (error) {
+    throw new Error(`${location}：${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export function parseAiScore(raw: string, compactPhrases?: (score: Score, boundaries: Set<Line>) => void): Score {
@@ -165,10 +172,11 @@ export function parseAiScore(raw: string, compactPhrases?: (score: Score, bounda
     }
     return lines;
   });
-  const TabSections = [...list(root.tabs), ...list(root.sections)].map((value): TabSection => {
+  const TabSections = [...list(root.tabs), ...list(root.sections)].map((value, index): TabSection => {
     const section = record(value);
     const kind = text(section.kind).toLowerCase() || (arranged ? "interlude" : "");
-    const columns = integer(section.cols, 8, 1, 64);
+    const label = text(section.title).trim() || `六线谱段 ${index + 1}`;
+    const columns = atScoreLocation(label, () => integer(section.cols, 8, 1, 64));
     const tuning = text(section.tuning ?? root.tuning).toLowerCase();
     const tuningId = tuning === "eb_standard" ? "eb" : tuning === "d_standard" ? "d_std" : tuning;
     return {
@@ -177,7 +185,7 @@ export function parseAiScore(raw: string, compactPhrases?: (score: Score, bounda
       TimeSignature: text(section.time) || "4/4", ColumnsPerBar: columns, ShowRhythmStems: true,
       OpenStringMidi: Object.hasOwn(guitarTunings, tuningId) ? guitarTunings[tuningId as keyof typeof guitarTunings].midi : undefined,
       CapoFretOverride: arranged ? Math.min(capoFret, 12) : undefined,
-      Bars: list(section.bars).map((bar) => parseBar(bar, columns)),
+      Bars: list(section.bars).map((bar, barIndex) => atScoreLocation(`${label} · 第 ${barIndex + 1} 小节`, () => parseBar(bar, columns))),
     };
   }).filter((section) => section.Bars.length);
   if (!Lines.some((line) => line.Text.trim() || line.Chords.length) && !TabSections.length) {

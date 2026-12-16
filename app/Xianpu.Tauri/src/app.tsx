@@ -19,6 +19,8 @@ import {
 import { LibraryDialogs } from "@/components/library-dialogs";
 import { LibrarySidebar } from "@/components/library-sidebar";
 import { PracticeDock } from "@/components/practice-dock";
+import { RehearsalSetlistDialog, RehearsalTransport } from "@/components/rehearsal-setlist";
+import { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import { StudioDialog } from "@/components/studio-dialog";
 import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
@@ -570,17 +572,24 @@ export function App() {
     () => (current ? libraryAdmin.rows.findIndex((row) => row.id === current.id) : -1),
     [current, libraryAdmin.rows],
   );
-  const canStepSong = useMemo(
-    () => ({
-      prev: currentSongIndex > 0,
-      next: currentSongIndex >= 0 && currentSongIndex + 1 < libraryAdmin.rows.length,
-    }),
-    [currentSongIndex, libraryAdmin.rows.length],
-  );
+  const rehearsal = useRehearsalSetlist(current?.id, libraryVersion, mode === "practice", message);
+  const rehearsalPrev = rehearsal.neighbors.prev;
+  const rehearsalNext = rehearsal.neighbors.next;
+  const rehearsalActive = rehearsal.active;
+  const canStepSong = rehearsalActive ? { prev: !!rehearsalPrev, next: !!rehearsalNext } : {
+    prev: currentSongIndex > 0,
+    next: currentSongIndex >= 0 && currentSongIndex + 1 < libraryAdmin.rows.length,
+  };
   const stepSong = useCallback((delta: -1 | 1) => {
+    if (rehearsalActive) {
+      const id = delta === -1 ? rehearsalPrev : rehearsalNext;
+      if (id) void libraryAdmin.openLibraryScore(id);
+      return;
+    }
+    if (currentSongIndex < 0) return;
     const target = libraryAdmin.rows[currentSongIndex + delta];
-    if (target) libraryAdmin.openLibraryScore(target.id);
-  }, [currentSongIndex, libraryAdmin]);
+    if (target) void libraryAdmin.openLibraryScore(target.id);
+  }, [currentSongIndex, libraryAdmin, rehearsalActive, rehearsalPrev, rehearsalNext]);
 
   // 4. Desktop bridge (tray, file open, global shortcuts, paste)
   const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen, withDesktopSave } = useDesktopBridge({
@@ -1133,6 +1142,7 @@ export function App() {
           {mode === "practice" && (
             <PracticeDock
               compactAndroid={mobileTask}
+              rehearsalControls={<RehearsalTransport setlist={rehearsal} currentId={current?.id} busy={busy} step={stepSong} />}
               extraControls={mobileTask ? <>{practiceOptions}<div className="android-practice-zoom">{zoomControls}</div></> : undefined}
               tabSection={tabSection}
               selectSection={setChosenSection}
@@ -1166,6 +1176,10 @@ export function App() {
       </div>
 
       {/* Modals & Workbenches */}
+      {mode === "practice" && rehearsal.open && (
+        <RehearsalSetlistDialog setlist={rehearsal} currentId={current?.id}
+          busy={busy} openSong={libraryAdmin.openLibraryScore} />
+      )}
       <LibraryDialogs
         busy={busy}
         status={status}
@@ -1294,7 +1308,7 @@ export function App() {
 
       {tabTarget !== null && current && (
         <Suspense fallback={lazyFallback}>
-          <TabWorkbench key={openedVersion} initialSection={tabTarget} initialTone={composeTone}
+          <TabWorkbench key={openedVersion} initialSection={tabTarget} initialTone={composeTone} hasBacking={!!current.backing}
             feedback={mode === "compose" ? status : undefined}
             history={current.history} moveHistory={history}
             score={current.score} busy={busy} message={message} close={() => setTabTarget(null)}
@@ -1382,23 +1396,26 @@ export function App() {
             <Suspense fallback={lazyFallback}>
               <AiImport key={JSON.stringify([arrangeCurrentSong, fretboardSolo])}
                 arrangeCurrentSong={arrangeCurrentSong} initialArrangement={fretboardSolo}
-                busy={busy} scoreId={current?.id} revision={current?.revision} close={() => setDrawer("none")}
-                message={message} importScore={async (incoming, append, preserveIntro, summary) => {
-                  if (append) {
-                    const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`);
+                busy={busy} scoreId={current?.id} revision={current?.revision} currentTitle={current?.score.Title}
+                close={() => setDrawer("none")}
+                message={message} importScore={async (incoming, target, preserveIntro, summary) => {
+                  if (target) {
+                    const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`, target);
                     if (edited) {
                       if (mode === "compose" && incoming.TabSections.length) {
                         setRevealTab(edited.TabSections.length - incoming.TabSections.length);
                       }
                       setDrawer("none");
                     }
+                    return !!edited;
                   } else {
-                    await perform(async () => {
+                    return !!await perform(async () => {
                       const bytes = new TextEncoder().encode(JSON.stringify(incoming));
                       open(await invokeBinary<OpenScore>("import_score", bytes));
                       refreshLibrary();
                       setDrawer("none");
                       message(`已导入 AI 识谱结果，并存入曲库。 ${summary}`);
+                      return true;
                     });
                   }
                 }} />

@@ -633,6 +633,15 @@ body {
 .tab-workbench #tab-editor { gap: 8px; padding: 10px 16px; border: 0; box-shadow: none; }
 .tab-workbench #tab-editor .tab-inline-bar [data-slot="native-select-wrapper"] { width: auto; }
 .tab-workbench #tab-editor #tab-form { align-items: start; }
+/* On short desktop windows prioritize editing the current six strings over a tall read-only preview. */
+@media (max-height: 780px) {
+  html:not([data-platform="android"]) .tab-workbench .tab-staff-preview { max-height: clamp(112px, 21dvh, 160px); }
+}
+@media (max-height: 640px) {
+  html:not([data-platform="android"]) .tab-workbench .tab-staff-preview { max-height: 88px; }
+  html:not([data-platform="android"]) .tab-workbench .tab-workbench-header { padding-block: 5px; }
+  html:not([data-platform="android"]) .tab-workbench .tab-workbench-preview { padding: 5px; }
+}
 .tab-grid-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }
 .tab-note-grid { display: grid; width: max-content; min-width: 100%; padding: 6px 8px; text-align: center; }
 .tab-grid-string { display: contents; }

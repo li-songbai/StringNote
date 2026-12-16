@@ -26,6 +26,7 @@ const Backing = lazy(() => import("@/components/backing").then((m) => ({ default
 export interface PracticeDockProps {
   compactAndroid?: boolean;
   extraControls?: ReactNode;
+  rehearsalControls?: ReactNode;
   tabSection: number;
   selectSection: (index: number) => void;
   previewing: boolean;
@@ -54,7 +55,7 @@ export interface PracticeDockProps {
 }
 
 export function PracticeDock({
-  compactAndroid = false, extraControls,
+  compactAndroid = false, extraControls, rehearsalControls,
   tabSection, selectSection, previewing, toggleTab,
   current,
   rows,
@@ -127,6 +128,7 @@ export function PracticeDock({
           <Metronome key={openedVersion} scoreBpm={score?.Bpm} message={message}
             meterPortal={practiceMeterPortal} volumePortal={practiceVolumePortal} />
         )}
+        {rehearsalControls}
         {compactAndroid && <Button type="button" className="practice-dock-button android-practice-more" variant="outline"
           aria-expanded={moreOpen} aria-label="练琴更多操作" onClick={() => {
             if (moreOpen) setPracticeMixerOpen(false);

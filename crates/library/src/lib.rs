@@ -428,6 +428,21 @@ impl Library {
         Ok(meta)
     }
 
+    /// Titles needed for the local rehearsal order, without loading scores or activating audio.
+    pub fn rehearsal_song_titles(&self, ids: &[String]) -> Result<Vec<(String, String)>> {
+        if ids.len() > 60 || ids.iter().any(|id| id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            return Err("曲单曲目编号无效或超过 60 首。".into());
+        }
+        let mut query = self.conn.prepare_cached("SELECT title FROM songs WHERE id = ?1")?;
+        let mut titles = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(title) = query.query_row([id], |row| row.get::<_, String>(0)).optional()? {
+                titles.push((id.clone(), title));
+            }
+        }
+        Ok(titles)
+    }
+
     pub fn load(&self, id: &str) -> Result<Entry> {
         let mut entry = self.load_for_playback(id)?;
         entry.pack.audio = entry.audio_path.as_ref().map(fs::read).transpose()?;

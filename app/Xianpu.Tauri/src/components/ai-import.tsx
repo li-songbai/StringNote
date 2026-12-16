@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import { aiModes, scorePrompt, parseAiScore, type AiMode } from "@/ai-score";
+import { useEffect, useRef, useState } from "react";
+import { aiModes, scorePrompt, type AiMode } from "@/ai-score";
 import { arrangementPrompt, guitaristPresets, type ArrangementOptions, type ArrangementSource } from "@/ai-arrangement";
-import { refingerArrangement, soloWarnings } from "@/ai-solo-edit";
+import { prepareAiImport } from "@/ai-import-preview";
 import { fitAiVocalPhrases } from "@/ai-lyrics";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,15 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
+import type { ScoreRevision } from "@/api/studio-types";
 import { guitarTunings } from "@/tunings";
 
-export function AiImport({ busy, scoreId, revision, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
+export function AiImport({ busy, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
   busy: boolean;
   scoreId?: string;
   revision?: number;
-  importScore: (score: Score, append: boolean, preserveIntro: boolean, summary: string) => void;
+  currentTitle?: string;
+  importScore: (score: Score, target: ScoreRevision | undefined, preserveIntro: boolean, summary: string) => Promise<boolean>;
   close: () => void;
   message: Message;
   arrangeCurrentSong?: boolean;
@@ -29,16 +31,20 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
   const [raw, setRaw] = useState("");
   const [includeScore, setIncludeScore] = useState(arrangeCurrentSong);
   const [sourceState, setSourceState] = useState<{ key: string; data?: ArrangementSource; error?: string }>();
-  const [warnings, setWarnings] = useState<string[]>([]);
   const [refinger, setRefinger] = useState(true);
-  const [refingered, setRefingered] = useState(0);
   const [fitPhrases, setFitPhrases] = useState(true);
-  const [joined, setJoined] = useState(0);
+  const [preview, setPreview] = useState<(ReturnType<typeof prepareAiImport> & { raw: string; key: string; joined: number; target?: ScoreRevision })>();
+  const [previewError, setPreviewError] = useState("");
+  const [writing, setWriting] = useState(false);
+  const writeLock = useRef(false);
   const [options, setOptions] = useState<ArrangementOptions>({
     song: "", reference: "", tuning: "standard", key: "", minFret: 5, maxFret: 14, direct: false,
     ...initialArrangement,
   });
   const arranging = mode === "electric_solo";
+  const locked = busy || writing;
+  const previewKey = JSON.stringify([mode, fitPhrases, refinger, options.minFret, options.maxFret, options.reference, scoreId, revision]);
+  const checked = preview?.raw === raw && preview.key === previewKey ? preview : undefined;
   const sourceKey = arranging && includeScore && scoreId && revision !== undefined ? `${scoreId}:${revision}` : "";
   const source = sourceKey && sourceState?.key === sourceKey ? sourceState : undefined;
   const pending = !!sourceKey && !source;
@@ -57,47 +63,94 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
     setOptions((previous) => ({ ...previous, [key]: value }));
   }
 
-  function submit(append: boolean) {
+  function inspect() {
+    if (locked || !raw.trim()) return;
+    setPreviewError("");
     try {
-      let joinedCount = 0;
-      const score = parseAiScore(raw, !arranging && fitPhrases ? (score, boundaries) => {
-        joinedCount = fitAiVocalPhrases(score, boundaries, document.createElement("canvas"));
-      } : undefined);
-      if (arranging && !score.TabSections?.some((section) => section.Bars.some((bar) => bar.Notes.length))) {
-        throw new Error("编排结果应包含六线谱音符。");
-      }
-      const refingeredCount = arranging && refinger ? refingerArrangement(score, options.minFret, options.maxFret) : 0;
-      const notes = arranging ? soloWarnings(score, options.reference) : [];
-      setRefingered(refingeredCount);
-      setJoined(joinedCount);
-      setWarnings(notes);
-      const chords = score.Lines.reduce((count, line) => count + line.Chords.length, 0);
-      const bars = score.TabSections.reduce((count, section) => count + section.Bars.length, 0);
-      const summary = [
-        `${score.Lines.length} 句歌词、${chords} 个和弦、${bars} 个六线谱小节`,
-        joinedCount > 0 ? `已合并 ${joinedCount} 处相邻短句` : "",
-        refingeredCount > 0 ? `已同音换把 ${refingeredCount} 处` : "",
-        ...notes,
-      ].filter(Boolean).join("。");
-      importScore(score, append, arranging, summary);
+      let joined = 0;
+      const plan = prepareAiImport(raw, {
+        arranging,
+        compactPhrases: !arranging && fitPhrases ? (score, boundaries) => {
+          joined = fitAiVocalPhrases(score, boundaries, document.createElement("canvas"));
+        } : undefined,
+        refinger: arranging && refinger ? { low: options.minFret, high: options.maxFret } : undefined,
+        reference: options.reference,
+      });
+      setPreview({ ...plan, raw, key: previewKey, joined,
+        target: scoreId && revision !== undefined ? { id: scoreId, revision } : undefined });
+      (document.activeElement as HTMLElement | null)?.blur();
     } catch (error) {
-      message(error instanceof SyntaxError ? "JSON 格式有误，请检查识谱结果是否完整。" : String(error), true);
+      setPreview(undefined);
+      setPreviewError(error instanceof SyntaxError ? "JSON 格式有误，请检查识谱结果是否完整。"
+        : error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function commit(append: boolean) {
+    if (!checked || locked || writeLock.current || (append && !checked.target)) return;
+    writeLock.current = true;
+    setWriting(true);
+    setPreviewError("");
+    try {
+      const summary = `${checked.lines} 句歌词、${checked.chords} 个和弦、${checked.bars} 个六线谱小节。`;
+      if (!await importScore(checked.score, append ? checked.target : undefined, arranging, summary)) {
+        setPreviewError("未写入曲库。请查看错误提示；原 JSON 和预检仍保留。");
+      }
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : String(error));
+    } finally {
+      writeLock.current = false;
+      setWriting(false);
     }
   }
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
+  if (checked) {
+    const { score, lines, chords, bars, notes, joined, refingered, warnings, target } = checked;
+    const lyricPreview = score.Lines.filter((line) => line.Text.trim()).slice(0, 2);
+    return <section className="ai-import" aria-label="AI 导入预检" aria-busy={locked}>
+      <header className="tool-dialog-head">
+        <div><h2>导入前预检</h2><p className="text-xs text-muted-foreground">本地检查，还没写入曲库。请对照原谱确认。</p></div>
+        <Button type="button" size="sm" variant="ghost" disabled={locked}
+          onClick={() => { setPreview(undefined); setPreviewError(""); }}>返回修改</Button>
+      </header>
+      <article className="grid min-w-0 gap-1.5 rounded-lg border border-border bg-card p-2.5">
+        <h3 className="m-0 break-all text-sm font-bold">{score.Title || "未命名曲谱"}{score.Artist ? ` · ${score.Artist}` : ""}</h3>
+        <p className="m-0 text-xs text-muted-foreground">原调 {score.OriginalKey || "未设"} · 指法调 {score.SelectedKey || "未设"}{score.Bpm ? ` · ${score.Bpm} BPM` : ""}</p>
+        <p className="m-0 text-xs font-medium">{lines} 句歌词 · {chords} 个歌词和弦 · {bars} 小节六线谱 · {notes} 个谱面音符</p>
+        {lyricPreview.length > 0
+          ? lyricPreview.map((line, index) => <p key={index} className="m-0 truncate text-xs text-muted-foreground">{line.Text}</p>)
+          : score.TabSections.slice(0, 2).map((section, index) => <p key={index} className="m-0 truncate text-xs text-muted-foreground">
+            {section.Title || `六线谱段 ${index + 1}`} · {section.Bars.length} 小节{section.TimeSignature ? ` · ${section.TimeSignature}` : ""}
+          </p>)}
+        {(joined > 0 || refingered > 0) && <p className="m-0 text-xs text-muted-foreground">
+          {[joined > 0 && `合并了 ${joined} 处短句`, refingered > 0 && `同音换把 ${refingered} 处`].filter(Boolean).join(" · ")}
+        </p>}
+      </article>
+      {warnings.length > 0 && <details className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs">
+        <summary>有 {warnings.length} 项需要人工核对</summary>
+        <ul className="m-0 list-disc pl-4">{warnings.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      </details>}
+      {target && <p className="m-0 break-all text-xs text-muted-foreground">选择追加会修改「{currentTitle || "当前曲谱"}」，可撤销；导入新曲谱不会改原谱。</p>}
+      {previewError && <p className="m-0 text-xs text-destructive" role="alert">{previewError}</p>}
+      <div className="sticky bottom-0 -mx-5 flex flex-wrap gap-2 border-t border-border bg-card/95 px-5 py-2.5">
+        <Button type="button" disabled={locked} onClick={() => void commit(false)}>确认导入为新曲谱</Button>
+        {target && <Button type="button" variant="outline" disabled={locked} onClick={() => void commit(true)}>确认追加</Button>}
+      </div>
+    </section>;
+  }
+
   return <section className="ai-import" aria-label="AI 识谱与编排" aria-busy={busy}>
     <header className="tool-dialog-head">
-      <div><h2>AI 识谱与编排</h2><p className="text-xs text-muted-foreground">① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴返回的谱面 JSON 导入。</p></div>
+      <div><h2>AI 识谱与编排</h2><p className="text-xs text-muted-foreground">① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴谱面 JSON，预检后再确认导入。</p></div>
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>关闭</Button>
     </header>
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-1.5 text-xs font-medium">1. 工作模式 <NativeSelect size="sm" value={mode} disabled={busy} onChange={(event) => {
         setMode(event.target.value as typeof mode);
-        setWarnings([]);
-        setRefingered(0);
-        setJoined(0);
+        setPreview(undefined);
+        setPreviewError("");
       }}>
         {Object.entries(aiModes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         <option value="electric_solo">电吉他编排</option>
@@ -139,30 +192,26 @@ export function AiImport({ busy, scoreId, revision, importScore, close, message,
         <label className="ai-arrangement-check"><Input type="checkbox" checked={options.direct}
           onChange={(event) => option("direct", event.target.checked)} />直接出谱</label>
         <label className="ai-arrangement-check"><Input type="checkbox" checked={refinger}
-          onChange={(event) => { setRefinger(event.target.checked); setRefingered(0); setWarnings([]); }} />导入时同音优化把位</label>
+          onChange={(event) => { setRefinger(event.target.checked); setPreview(undefined); setPreviewError(""); }} />导入时同音优化把位</label>
       </div>
       {pending && <p role="status">正在提取曲谱和声。</p>}
       {source?.error && <p role="alert">{source.error}</p>}
     </>}
     {mode === "vocal" && <label className="flex items-center gap-2"><Input type="checkbox" checked={fitPhrases}
-      onChange={(event) => { setFitPhrases(event.target.checked); setJoined(0); }} />按谱面宽度合并短句</label>}
+      onChange={(event) => { setFitPhrases(event.target.checked); setPreview(undefined); setPreviewError(""); }} />按谱面宽度合并短句</label>}
     <details>
       <summary className="cursor-pointer text-xs text-muted-foreground">查看完整提示词</summary>
       <Textarea className="ai-import-text mt-1.5 font-mono text-xs" aria-label="AI 提示词" rows={5} readOnly value={prompt} />
     </details>
     <label className="grid gap-1 text-xs font-medium">3. 粘贴 AI 返回的谱面 JSON
       <Textarea className="ai-import-text font-mono text-xs" rows={6} maxLength={2 * 1024 * 1024} disabled={busy} value={raw}
-        onChange={(event) => { setRaw(event.target.value); setWarnings([]); setRefingered(0); setJoined(0); }} />
+        onChange={(event) => { setRaw(event.target.value); setPreview(undefined); setPreviewError(""); }} />
     </label>
-    {refingered > 0 && <p>已对 {refingered} 个音同音换把。</p>}
-    {joined > 0 && <p>已合并 {joined} 处短句。</p>}
-    {warnings.length > 0 && <ul className="ai-arrangement-warnings">
-      {warnings.map((warning) => <li key={warning}>{warning}</li>)}
-    </ul>}
+    {(previewError || preview) && <p className="m-0 text-xs text-destructive" role="alert">
+      {previewError || "曲谱或导入选项已变更，请重新预检。"}
+    </p>}
     <div className="sticky bottom-0 -mx-5 flex flex-wrap gap-2 border-t border-border bg-card/95 px-5 py-2.5 backdrop-blur-xs">
-      <Button type="button" disabled={busy || !raw.trim()} onClick={() => submit(false)}>导入为新曲谱</Button>
-      <Button type="button" variant="outline" disabled={busy || !scoreId || !raw.trim()}
-        onClick={() => submit(true)}>追加到当前曲谱</Button>
+      <Button type="button" disabled={locked || !raw.trim()} onClick={inspect}>预检谱面</Button>
     </div>
   </section>;
 }

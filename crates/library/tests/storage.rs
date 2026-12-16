@@ -1846,3 +1846,44 @@ fn reimport_refuses_a_damaged_same_hash_audio_file_without_overwriting_it() {
     assert_eq!(library.song_count().unwrap(), 1);
     assert_eq!(fs::read(path).unwrap(), corrupt);
 }
+
+#[test]
+fn rehearsal_lookup_is_read_only_and_preserves_request_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut library = Library::open(temp.path()).unwrap();
+    let a = library.import(pack()).unwrap();
+    let mut other = pack();
+    other.score.title = "第二首".into();
+    let b = library.import(other).unwrap();
+    let missing = "f".repeat(32);
+    let titles = library.rehearsal_song_titles(&[b.id.clone(), missing, a.id.clone()]).unwrap();
+    assert_eq!(titles, vec![(b.id, "第二首".into()), (a.id.clone(), a.pack.score.title)]);
+    assert_eq!(library.score_meta(&a.id).unwrap().revision, a.revision);
+    assert!(library.rehearsal_song_titles(&["bad".into()]).is_err());
+    assert!(library.rehearsal_song_titles(&vec![a.id; 61]).is_err());
+}
+
+#[test]
+fn inserts_tab_block_in_a_single_undoable_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Library::open(temp.path()).unwrap();
+    let mut input = pack();
+    input.score = decode_json(br#"{"TabSections":[{"Bars":[
+      {"ColumnCount":16,"TimeSignature":"6/8","Notes":[{"Column":4,"Fret":"3"}],"ChordMarks":[{"Column":0,"Text":"G"}]},
+      {"Notes":[{"Column":1,"Fret":"7"}]}, {"Notes":[{"Column":0,"Fret":"8"}]}, {}
+    ]}]}"#).unwrap();
+    let song = store.import(input).unwrap();
+    let edited = store.edit(&song.id, song.revision, |score| {
+        score.edit_tab(serde_json::from_value(serde_json::json!({
+            "kind":"duplicateBarBlock","section":0,"startBar":0,"endBar":1,"afterBar":2
+        })).unwrap())
+    }).unwrap();
+    assert_eq!(edited.revision, song.revision + 1);
+    let bars = &edited.score.tab_sections[0].bars;
+    assert_eq!(bars.len(), 6);
+    assert_eq!(&bars[3..5], &song.pack.score.tab_sections[0].bars[..2]);
+    let undone = store.move_history(&song.id, edited.revision, HistoryAction::Undo).unwrap();
+    assert_eq!(undone.score, song.pack.score);
+    let redone = store.move_history(&song.id, undone.revision, HistoryAction::Redo).unwrap();
+    assert_eq!(redone.score, edited.score);
+}

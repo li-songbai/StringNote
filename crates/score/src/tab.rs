@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 mod ascii;
+mod block;
 mod expression;
 mod playback;
 pub use expression::{TabPitchEffect, TabStrike, TabTechniqueShortcut};
@@ -224,6 +225,12 @@ pub enum TabEdit {
     DuplicateBar {
         section: usize,
         bar: usize,
+    },
+    DuplicateBarBlock {
+        section: usize,
+        start_bar: usize,
+        end_bar: usize,
+        after_bar: usize,
     },
     PasteBar {
         section: usize,
@@ -624,6 +631,10 @@ impl Score {
                     .ok_or("六线谱段不存在。")?;
                 let copy = section.bars.get(bar).ok_or("小节不存在。")?.clone();
                 section.bars.insert(bar + 1, copy);
+            }
+            TabEdit::DuplicateBarBlock { section, start_bar, end_bar, after_bar } => {
+                self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?
+                    .duplicate_bar_block(start_bar, end_bar, after_bar)?;
             }
             TabEdit::PasteBar { section, bar, source } => {
                 let section = self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?;

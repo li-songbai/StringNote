@@ -185,6 +185,8 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     : null;
   const segmentKey = segment && practiceSegmentKey(segmentScope, segment.range);
   const savedSegment = practiceSegments.find(row => row.key === segmentKey);
+  const segmentButtonLabel = segment && baseIsValid && effectiveBpm !== null && !savedSegment
+    ? "保存练习段" : "分段练习";
   const goalMin = Math.ceil(baseBpm * 0.5);
   const goalMax = Math.floor(baseBpm * 1.5);
   const playLabel = playing ? "暂停" : status === "paused" || hasCued ? "继续播放" : "播放";
@@ -921,8 +923,17 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           if (stillCurrent(operation)) usePlaybackClock.setState({ seconds });
         })} />
       </div>
-      {compactAndroid && <Button type="button" size="xs" variant="outline" className="android-backing-more"
-        aria-expanded={compactOptionsOpen} onClick={() => { onCompactOptionsChange?.(!compactOptionsOpen); setOptions(null); }}>伴奏设置</Button>}
+      {compactAndroid && <div className="flex shrink-0 items-center gap-1">
+        {!compactOptionsOpen && segmentButtonLabel === "保存练习段" &&
+          <Button type="button" size="xs" variant="outline" className="android-backing-more whitespace-nowrap"
+            disabled={busy || exportDisabled} aria-controls={segmentsPanelId} onClick={() => {
+              setSegmentTarget("");
+              onCompactOptionsChange?.(true);
+              setOptions("segments");
+            }}>保存练习段</Button>}
+        <Button type="button" size="xs" variant="outline" className="android-backing-more whitespace-nowrap"
+          aria-expanded={compactOptionsOpen} onClick={() => { onCompactOptionsChange?.(!compactOptionsOpen); setOptions(null); }}>伴奏设置</Button>
+      </div>}
       <div className="practice-backing-actions" hidden={compactAndroid && !compactOptionsOpen} aria-label="速度、循环与联动">
         {compactAndroid && <div className="flex flex-wrap gap-1">
           <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
@@ -1003,8 +1014,9 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
         </ButtonGroup>
         {guideSections.length > 0 && <Button size="xs" variant="outline" type="button"
           aria-expanded={options === "segments"} aria-controls={segmentsPanelId}
+          title={segmentButtonLabel === "保存练习段" ? "保存当前完整小节范围，并设置目标 BPM" : "查看和续练已保存的小节"}
           onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
-          分段练习
+          {segmentButtonLabel}
         </Button>}
         {options === "segments" && <section id={segmentsPanelId} data-dock-popover="" aria-label="分段练习"
           className="practice-segment-panel absolute bottom-full right-0 z-30 mb-2 grid w-80 max-w-[85vw] max-h-[min(55vh,360px)] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">
