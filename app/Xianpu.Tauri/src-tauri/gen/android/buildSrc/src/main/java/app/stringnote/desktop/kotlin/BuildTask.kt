@@ -23,44 +23,21 @@ abstract class BuildTask : DefaultTask() {
 
     @TaskAction
     fun assemble() {
-        val executable = """D:\Program Files\nodejs\node""";
-        try {
-            runTauriCli(executable)
-        } catch (e: Exception) {
-            if (Os.isFamily(Os.FAMILY_WINDOWS)) {
-                // Try different Windows-specific extensions
-                val fallbacks = listOf(
-                    "$executable.exe",
-                    "$executable.cmd",
-                    "$executable.bat",
-                )
-
-                var lastException: Exception = e
-                for (fallback in fallbacks) {
-                    try {
-                        runTauriCli(fallback)
-                        return
-                    } catch (fallbackException: Exception) {
-                        lastException = fallbackException
-                    }
-                }
-                throw lastException
-            } else {
-                throw e;
-            }
-        }
-    }
-
-    fun runTauriCli(executable: String) {
+        val executable = System.getenv("STRINGNOTE_NODE")?.takeIf { it.isNotBlank() }
+            ?: if (Os.isFamily(Os.FAMILY_WINDOWS)) "node.exe" else "node"
         val rootDirRel = rootDirRel ?: throw GradleException("rootDirRel cannot be null")
         val target = target ?: throw GradleException("target cannot be null")
         val release = release ?: throw GradleException("release cannot be null")
-        val args = listOf("..\\node_modules/@tauri-apps/cli/tauri.js", "android", "android-studio-script");
+        val rustDir = File(projectDir, rootDirRel).canonicalFile
+        val cli = File(rustDir.parentFile, "node_modules/@tauri-apps/cli/tauri.js")
+        if (!cli.isFile) {
+            throw GradleException("Tauri CLI not found: run npm ci in the Tauri app directory first.")
+        }
 
         execOperations.exec {
-            workingDir(File(projectDir, rootDirRel))
+            workingDir(rustDir)
             executable(executable)
-            args(args)
+            args(cli.absolutePath, "android", "android-studio-script")
             if (logger.isEnabled(LogLevel.DEBUG)) {
                 args("-vv")
             } else if (logger.isEnabled(LogLevel.INFO)) {

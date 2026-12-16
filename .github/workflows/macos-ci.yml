@@ -14,12 +14,33 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/macos-ci.yml'
       - 'scripts/*macos*'
+      - 'scripts/ci-release-scope.mjs'
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  verification-scope:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Choose verification scope
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-release-scope.mjs
+
   macos-smoke:
+    needs: verification-scope
+    if: needs.verification-scope.outputs.run != 'false'
     name: macOS smoke (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

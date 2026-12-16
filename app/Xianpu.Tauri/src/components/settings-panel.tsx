@@ -1,3 +1,4 @@
+import { MacUpdateControls } from "@/components/macos-update-controls";
 import { buildAppVersion, getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AboutDeveloper } from "@/components/about-developer";
+import { AndroidUpdateCard } from "@/components/android-update-card";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
@@ -210,7 +212,7 @@ export function SettingsPanel({
     { id: "audio", label: "声音与音色", icon: Volume2 },
     { id: "storage", label: "曲库与存储", icon: HardDrive },
     { id: "backup", label: "备份与迁移", icon: Archive, badge: snapshots.length ? String(snapshots.length) : undefined },
-    { id: "about", label: platform.desktopUpdates ? "关于与更新" : "关于", icon: Sparkles, dot: platform.desktopUpdates && Boolean(updateInfo?.hasUpdate) },
+    { id: "about", label: platform.desktopUpdates || platform.macosShell || platform.androidPractice ? "关于与更新" : "关于", icon: Sparkles, dot: platform.desktopUpdates && Boolean(updateInfo?.hasUpdate) },
   ];
 
   return (
@@ -573,6 +575,10 @@ export function SettingsPanel({
 
         {section === "about" && (
           <>
+            {platform.androidPractice && <AndroidUpdateCard />}
+            {platform.macosShell && <section className="settings-card">
+              <MacUpdateControls installedVersion={appVersion} arch={platform.macosUpdateArch} />
+            </section>}
             <section className="settings-card">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3.5">

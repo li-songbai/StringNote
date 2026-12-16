@@ -113,6 +113,22 @@ pub(crate) fn android_lan_multicast(app: tauri::AppHandle, active: bool) -> Resu
 }
 
 #[tauri::command(async)]
+pub(crate) fn android_update_manifest(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    { android::update_manifest(&app) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Err("此平台不支持 Android 更新。".into()) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn open_android_update(app: tauri::AppHandle, version: String, android_only: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { android::open_update(&app, version, android_only) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, version, android_only); Err("此平台不支持 Android 更新。".into()) }
+}
+
+#[tauri::command(async)]
 pub(crate) fn android_audio_focus(app: tauri::AppHandle, acquire: bool, background_title: Option<String>, background_only: Option<bool>) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     { if acquire { android::acquire_audio(&app, background_title) } else { android::release_audio(&app, background_only.unwrap_or(false)).map(|_| true) } }
@@ -136,6 +152,7 @@ pub(crate) use windows::desktop_plugins;
 pub(crate) struct PlatformCapabilities {
     windows_shell: bool,
     macos_shell: bool,
+    macos_update_arch: Option<&'static str>,
     desktop_updates: bool,
     legacy_wpf: bool,
     android_practice: bool,
@@ -146,6 +163,11 @@ pub(crate) fn platform_capabilities() -> PlatformCapabilities {
     PlatformCapabilities {
         windows_shell: cfg!(target_os = "windows"),
         macos_shell: cfg!(target_os = "macos"),
+        macos_update_arch: match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => Some("arm64"),
+            ("macos", "x86_64") => Some("x86_64"),
+            _ => None,
+        },
         desktop_updates: cfg!(target_os = "windows"),
         legacy_wpf: cfg!(target_os = "windows"),
         android_practice: cfg!(target_os = "android"),

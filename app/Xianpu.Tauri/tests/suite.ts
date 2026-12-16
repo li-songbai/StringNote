@@ -1,8 +1,10 @@
+import "./android-update";
 import { prepareAiImport } from "../src/ai-import-preview";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "../src/tab-block";
 import "./ear-trainer";
 import "./macos-platform";
+import "./macos-beta-update";
 import { testDesktopSave } from "./desktop-save";
 import { chordAlternatives } from "../src/chord-diagram";
 import assert from "node:assert/strict";

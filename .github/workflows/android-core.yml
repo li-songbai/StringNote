@@ -2,14 +2,44 @@ name: Android ARM64 verification
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/Xianpu.Tauri/**'
+      - 'assets/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/android-core.yml'
+      - 'scripts/ci-release-scope.mjs'
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  android-core-arm64:
+  verification-scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      run: ${{ steps.scope.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Choose verification scope
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-release-scope.mjs
+
+  android-core-arm64:
+    needs: verification-scope
+    if: needs.verification-scope.outputs.run != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       ANDROID_NDK_VERSION: '27.2.12479018'
     steps:
@@ -19,12 +49,24 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - name: Configure Android NDK toolchain
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure Android SDK and NDK
         shell: bash
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -d "$sdk"
+          if [[ ! -f "$sdk/platforms/android-37.0/android.jar" || ! -x "$sdk/build-tools/37.0.0/apksigner" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
+          fi
           ndk="$sdk/ndk/$ANDROID_NDK_VERSION"
           if [[ ! -d "$ndk" ]]; then
             "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION"
@@ -42,16 +84,19 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android26-clang"
           } >> "$GITHUB_ENV"
           echo "$toolchain" >> "$GITHUB_PATH"
-      - name: Build and link the Android native library
-        env:
-          TAURI_ANDROID_PROJECT_PATH: ${{ github.workspace }}/app/Xianpu.Tauri/src-tauri/gen/android
-          WRY_ANDROID_PACKAGE: app.stringnote.desktop
-          WRY_ANDROID_LIBRARY: stringnote_tauri
-          TAURI_ANDROID_PACKAGE_UNESCAPED: app.stringnote.desktop
-        run: cargo build --locked --target aarch64-linux-android -p stringnote-tauri --lib
-      - name: Verify 16 KiB ELF load alignment
+      - name: Build a debug ARM64 APK (includes the Kotlin bridge)
+        working-directory: app/Xianpu.Tauri
+        run: |
+          npm ci
+          npm run tauri -- android build --debug --apk --target aarch64 --ci
+      - name: Verify the Android APK and 16 KiB ELF load alignment
         shell: bash
         run: |
           set -euo pipefail
-          llvm-readelf -lW target/aarch64-linux-android/debug/libstringnote_tauri.so |
+          mapfile -t apks < <(find app/Xianpu.Tauri/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          unzip -p "$apk" lib/arm64-v8a/libstringnote_tauri.so > "$RUNNER_TEMP/stringnote-android.so"
+          test -s "$RUNNER_TEMP/stringnote-android.so"
+          llvm-readelf -lW "$RUNNER_TEMP/stringnote-android.so" |
             awk '$1 == "LOAD" { found++; if ($NF != "0x4000") bad++ } END { exit !(found && !bad) }'

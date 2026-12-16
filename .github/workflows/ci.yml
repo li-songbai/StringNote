@@ -8,6 +8,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -15,6 +19,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Choose verification scope
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-release-scope.mjs
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -23,27 +35,38 @@ jobs:
           cache: 'npm'
           cache-dependency-path: app/Xianpu.Tauri/package-lock.json
 
+      - name: Verify official download links and versions
+        run: |
+          node scripts/check-site-release.mjs
+          node scripts/check-app-update-manifests.mjs
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs
+
       - name: Setup Rust stable
+        if: steps.scope.outputs.windows != 'false'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
 
       - name: Rust cache
+        if: steps.scope.outputs.windows != 'false'
         uses: Swatinem/rust-cache@v2
 
       - name: Install frontend dependencies
+        if: steps.scope.outputs.windows != 'false'
         working-directory: app/Xianpu.Tauri
         run: npm ci
 
       - name: Frontend typecheck, test and build
+        if: steps.scope.outputs.windows != 'false'
         working-directory: app/Xianpu.Tauri
         run: |
-          npx tsc --noEmit
           npm test
           npm run build
 
       - name: Rust Clippy (zero warnings)
+        if: steps.scope.outputs.windows != 'false'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Rust workspace unit tests
+        if: steps.scope.outputs.windows != 'false'
         run: cargo test --locked --workspace

@@ -32,6 +32,10 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import android.os.SystemClock
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -47,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @InvokeArg internal class SystemBarsArgs { var dark: Boolean = false }
 @InvokeArg internal class MulticastArgs { var active: Boolean = false }
 
+@InvokeArg internal class OpenUpdateArgs { lateinit var version: String; var androidOnly: Boolean = false }
 @TauriPlugin(permissions = [
     Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
     Permission(alias = "localNetwork", strings = [Manifest.permission.ACCESS_LOCAL_NETWORK]),
@@ -69,6 +74,70 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     private var focus: AudioFocusRequest? = null
     private var focusEpoch = 0
     private var resumed = false
+
+    private val checkingUpdate = AtomicBoolean()
+
+    @Command
+    @Suppress("DEPRECATION")
+    fun updateManifest(invoke: Invoke) {
+        if (!Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
+            invoke.reject("本机没有适配的 Android 安装包。")
+            return
+        }
+        if (!checkingUpdate.compareAndSet(false, true)) {
+            invoke.reject("正在检查更新。")
+            return
+        }
+        Thread({
+            val result = runCatching {
+                val pkg = host.packageManager.getPackageInfo(host.packageName, 0)
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkg.longVersionCode else pkg.versionCode.toLong()
+                val request = URL("https://li-songbai.github.io/StringNote/updates/android.json")
+                    .openConnection() as HttpsURLConnection
+                try {
+                    request.instanceFollowRedirects = false
+                    request.connectTimeout = 8_000
+                    request.readTimeout = 4_000
+                    request.useCaches = false
+                    request.setRequestProperty("Accept", "application/json")
+                    val deadline = SystemClock.elapsedRealtime() + 12_000
+                    check(request.responseCode == 200)
+                    val output = ByteArrayOutputStream()
+                    request.inputStream.use { input ->
+                        val buffer = ByteArray(1024)
+                        while (true) {
+                            check(SystemClock.elapsedRealtime() < deadline)
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            check(output.size() + count <= 16_384)
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                    JSObject().put("installedCode", code).put("manifest", output.toString("UTF-8"))
+                } finally {
+                    request.disconnect()
+                }
+            }
+            checkingUpdate.set(false)
+            result.fold({ invoke.resolve(it) }, { invoke.reject("无法读取官方更新清单，请稍后重试。") })
+        }, "stringnote-update-check").start()
+    }
+
+    @Command
+    fun openUpdate(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenUpdateArgs::class.java)
+        val version = args.version
+        if (!Regex("""(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})""").matches(version)) {
+            invoke.reject("Android 版本无效。")
+            return
+        }
+        val tag = if (args.androidOnly) "android-v$version" else "v$version"
+        val url = "https://github.com/li-songbai/StringNote/releases/download/$tag/StringNote-Android-$version-arm64.apk"
+        host.runOnUiThread {
+            runCatching { host.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                .fold({ invoke.resolve() }, { invoke.reject("无法打开下载，请在浏览器打开弦笺官网。") })
+        }
+    }
 
     private fun signal(kind: String) { events?.send(JSObject().put("kind", kind)) }
 

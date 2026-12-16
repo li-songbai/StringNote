@@ -8,6 +8,13 @@
 2. PR 执行前端测试与生产构建、Rust 测试与 Clippy；触及移动端时运行 [Android ARM64 verification](../.github/workflows/android-core.yml)。分别记录源码、CI、实际产包和真机验收结果。
 3. 合并后确认发布标签的最终提交与待发安装包一致，避免快捷推送所有本地标签。正式发行的标签和资产不要事后替换；若未公开草稿需要重打标签，先确认旧草稿、旧流水线与旧资产不会混入。
 
+### 变更范围与版本编号
+
+- 纯文档、官网和更新清单：只跑静态链接、版本、渠道和清单校验。Windows 必须检查的状态仍会出现，但不消耗 Windows 编译资源。
+- 明确属于单端的平台适配：只跑对应平台的构建和测试，多个端取并集。Core、共用前端、共用依赖、无法识别的路径或无法比对的提交，按三端处理。正式发布仍依据拟发布平台的完整签名和真实产物验收，不把 PR 的快速检查当发布验收。
+- 公开版本统一采用三段号。若只修 Android，可发 `android-v2.0.4`，Windows 与 Mac 继续 2.0.3；只修 Mac 的 Beta 可发 `macos-v2.0.4`。三端同发使用 `v2.0.4`（如任一平台已公开同版本补丁，则不发送另一份冲突的同平台同版本安装包，选择新三端版本）。官网在分端版本不同时逐端显示版本，不宣称统一升级。
+- Android 内部 `versionCode` 必须递增。未公开候选包重打可沿用对外版本并增加构建号；已公开包的修复升对应平台补丁版本，不能换同名资产。Windows 的正式版本号和签名更新清单仍按原规则推进。
+
 ## 二、Windows x64
 
 [Release StringNote](../.github/workflows/release.yml) 可由 `v*` 标签触发，也可在 GitHub Actions 手动选已确认的版本标签运行。版本号含预发布后缀时应标成预发布，不应成为稳定版更新入口。
@@ -31,7 +38,7 @@ npm --prefix app/Xianpu.Tauri run tauri -- android build --apk --target aarch64 
 - 查构建日志确认实际 APK 输出路径。未配置签名的 release 包不能直接发布。使用维护者保管的正式 Android 签名，先做 ZIP 对齐，再签名；证书私钥、密码及临时签名材料不得写进源码、日志、GitHub 资产或聊天。
 - 生成 `StringNote-Android-<版本>-arm64.apk`，附同名 `.sha256`。用 `apksigner verify --verbose --print-certs` 对证书指纹，用 `zipalign -c -P 16 4` 检查 APK，并用 NDK `llvm-readelf -lW` 检查本机库各 LOAD 段的 16 KiB 对齐。
 - 干净构建时确认同一次 Tauri 工具链生成了 `TauriActivity.kt` **以及** `app/proguard-tauri.pro`。若复用 Cargo 缓存后目录缺件，重新生成完整桥接并复核。仅有 Kotlin 源文件但缺 R8 保留规则，会让 release 包编译、安装都成功，却在启动时找不到 JNI 需要的 `getPluginManager()`。
-- 用最终签名包在真机验证冷启动、关于页版本、同签名覆盖升级、口令/文件导入；要宣称后台续播、音频焦点与具体设备兼容已通过，须分别测试。Android ARM64 CI 是原生编译链接与 16 KiB 检查，不生成正式签名 APK。
+- 用最终签名包在真机验证冷启动、关于页版本、同签名覆盖升级、口令/文件导入；要宣称后台续播、音频焦点与具体设备兼容已通过，须分别测试。Android ARM64 CI 生成调试 APK，覆盖 Kotlin 桥接、原生链接和 16 KiB ELF 检查，不生成正式签名 APK。
 - 调试签名与正式签名不能互相覆盖。提示持有测试版的用户先导出整库 ZIP 到应用外并确认可读，再卸载安装正式版。
 
 ## 四、一起发布与复核
@@ -49,15 +56,53 @@ Windows 稳定构建先留 GitHub 草稿；双端同发时，Android 由维护�
 
 Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开时明确关闭“设为最新版本”（CLI 创建或编辑用 `--latest=false`）。Android/Mac/Windows Beta 还要标为预发布（`--prerelease`）；不能推进 Windows 稳定通道。独立移动端或 Mac 发布之后，都应无登录检查 [仓库 Latest](https://github.com/li-songbai/StringNote/releases/latest) 仍是含有效 Windows 更新资产的正式版本。不要把已有公开正式标签或安装包重新指向另一版本。
 
+## 五、公开后的渠道验收与提速
+
+### 发布完成清单
+
+1. 核对已公开 GitHub Release 的 tag、合并源码树、Windows 安装包与更新签名、Android 签名与构建号、macOS 两架构 Beta 说明和校验和。不把 tag 页的源码压缩包当安装包。
+2. 更新官网 `docs/index.html`、`docs/download.html` 的版本标识、本次发布适用的下载入口和对应静态应用更新清单，走同一个文档 PR。PR 创建前核对所有文件名在公开 Release 的资产清单；合并后等 Pages 部署，**以无登录浏览实际线上页面为准**。不要只验仓库文件。未部署时直接发已公开 Release，标明「官网同步中」。
+3. 从 `main` 运行 Windows 稳定更新通道，比较公开 Latest 内的 `latest.json` 与独立通道的版本、签名及下载 URL。首次需初始化 `windows-update-channel` 分支，不能手写清单替代校验工作流。失败要记录；404 时客户端仍可走 GitHub Latest 的既定回退，不宣称独立通道已就绪。
+4. 记录每端产物/验签、页面上线时间和渠道状态。官网链接、旧客户端更新、新通道验收不要互相替代。后续自动化优先生成静态官网版本数据/文档 PR；不要让用户每次打开下载页都必须请求 GitHub API 才看得见版本。
+
+### 2.0.3 实测瓶颈及优化顺序
+
+- [Windows 发布流水线](https://github.com/li-songbai/StringNote/actions/runs/49791531850)：Windows runner 从启动到结束约 **18 分 36 秒**。Rust 缓存未命中：正式发布内重新检查约 **7 分钟**；NSIS 及更新签名构建约 **9 分钟**，其中 Rust Release 编译约 **8 分钟**。旧版 Velopack 桥接仅约 25 秒，不是主要瓶颈。
+- Windows PR 的两个 workflow 重复了 npm 测试/构建及 Rust 检查。先取消同一 PR 的过期任务，并缓存现有重复检查；核实分支规则与历史触发范围后再合并两组重复步骤。课程、谱面、媒体与跨平台检查不降级。
+- 优先在可信 `main` 预热 Windows Release 编译缓存，约束目标架构、工具链、锁文件和 profile，正式标签仍校验确切源码与签名。之后再考虑把精确标签的测试与签名构建并行，**都通过后才组装公开发布**。不用不可信 PR 的成品代替正式签名包。
+- Mac CI 的通过产物应尽量在 GitHub 执行端取回并汇总草稿，核对 run、架构及产物摘要；Android 目前由本机按正式证书签名，可与其他平台构建并行。2.0.3 的 Intel 包经本地中转下载超时，后经云端完整取回并验 SHA-256。下一版记录缓存命中、关键步骤用时及草稿组装耗时，再判断节省了多少。
+
+### 官网下载与应用内更新
+
+- GitHub 是正式发行及签名产物的源头。官网首页链接统一进入下载页；下载页按操作系统与架构显示两条路，经核验的 Gitee 放前面，GitHub 原包放第二。便携 ZIP 当前只走 GitHub。
+- 发布前在草稿核对标签、包内版本、Android 构建号、签名和渠道；公开后逐一复核官网展示、下载、当前版说明和 Windows 自动更新清单。任一入口没核验，标记待同步；只补跑失败步骤，不重打已通过的包。不把 Android 的官网覆盖安装说成应用内自动更新。
+- Windows 保持 GitHub 签名更新通道。加入新入口的 Android 将读取 `docs/updates/android.json`，以系统安装的 `versionCode` 判断新旧；Mac Beta 将读取 `docs/updates/macos.json`，匹配当前运行的架构，按三段号比较。两端都只在「关于与更新」手动检查，发现新版本才显示下载按钮，由浏览器下载并按系统提示安装，不后台更新、不跳过系统检查。已经安装的 2.0.3 不会因官网上线清单而出现新按钮，仍需先手动覆盖安装一次有该入口的新版。
+- 更新清单只记录已公开且验收完成的对应平台包。先从无登录环境下载源包并比对 GitHub 记录的 SHA-256。Android 另读取实际签名 APK 的 ID 和构建号、确认同签名覆盖升级；Mac 检查两个架构实际对应且保留 Beta 说明。再用下面的脚本生成候选数据，检查 diff 后同官网一起走 PR。同版重跑必须得到相同 URL 与摘要，不允许降级或同版本替换。
+
+```sh
+# 示例：把 v2.0.4 换成实际公开标签，构建号换成从已验签 APK 读取的值。
+gh api repos/li-songbai/StringNote/releases/tags/v2.0.4 > release.json
+node scripts/prepare-app-update-manifest.mjs android release.json 2000400 > android-next.json
+node scripts/prepare-app-update-manifest.mjs macos release.json > macos-next.json
+```
+
+生成物验过再覆盖对应的 `docs/updates/*.json`；单端发版只更新对应平台。合并部署后从公开 Pages 地址重新请求 JSON，走应用内「有更新 / 已最新 / 网络错误」，确认版本正确并能打开对应安装包。Gitee 继续作为官网手动下载首选，不承担应用内更新清单。
+
+### Gitee 国内镜像
+
+- 使用 [StringNote Gitee 镜像](https://gitee.com/li-songbai/stringnote)。同步代码或 tag 不等于复制 Release 附件。上传同一版原文件及对应校验值，不重新打包、不重签，不镜像应用更新清单。
+- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。2.0.3 的 Windows x64 安装器、Android ARM64 APK、macOS Apple 芯片和 Intel Beta DMG 均已通过完整下载与 SHA-256 比对。
+- [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G，以仓库实有额度为准。不自动删除历史，不把自动化凭据写进源码或聊天。
+
 ## 本地构建空间
 
 先用 `cargo metadata --offline --format-version 1 --no-deps` 查看实际 `target_directory`。可以把 Windows 与 Android 的 `CARGO_TARGET_DIR` 分开，放在有余量的磁盘。只有确认目标目录、没有活动构建并已保留所需安装包后，清理可重建的旧 debug 或历史打包目录。不要把 SDK、NDK、Cargo 下载缓存、曲库或签名当作临时编译文件清掉。
 
-## macOS 候选包（尚未公开发布）
+## macOS 双架构 Beta 与正式发布条件
 
 - macOS 独立配置以 macOS 13 为候选最低版本；在 macOS 主机从应用目录运行 `npm ci` 和 `npm run tauri -- build --target aarch64-apple-darwin --bundles app,dmg -- --locked`。Intel 环境对应 `x86_64-apple-darwin`。不复用 Windows 更新清单和托盘；访达只关联专用的 .xianpu / .xianpupack，旧复合后缀仍可从应用内导入，不接管系统 JSON/ZIP。
 - [macOS CI](../.github/workflows/macos-ci.yml) 在两种架构上运行 Rust 及前端检查、检查包内麦克风说明与 Mach-O 架构，并用临时曲库验证候选程序启动。Actions 里的 QA DMG **不是公开安装包**，不替代签名、Apple 公证或实际 Mac 验收。
-- 官网外部分发前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
+- 升级为 macOS 正式版前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
 - 实机逐项确认：首次启动、关闭后重开、Dock 唤回最小化窗口、访达打开展示确认、⌘O 选谱或练琴包、练琴全屏与退出、谱面保存和恢复、Finder 打开曲库、吉他示范与伴奏循环、首次授权和拒绝麦克风后的调音器行为。桌面应用包能启动不代表麦克风和播放通过；完成前不把 macOS 状态改成正式发布。
 
 正式候选包可在 Mac 上运行 `bash scripts/verify-macos-release.sh /path/StringNote.dmg arm64`（Intel 改为 `x86_64`）。它验原样 DMG、公证票据、包内架构、Developer ID、Hardened Runtime 和录音权限，不代替真实调音或快进、变速、循环的体验验收。

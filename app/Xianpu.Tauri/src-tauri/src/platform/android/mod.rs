@@ -48,6 +48,14 @@ fn call<T: DeserializeOwned>(app: &AppHandle, command: &str, args: impl Serializ
     app.state::<PluginHandle<Wry>>().run_mobile_plugin(command, args).map_err(|error| error.to_string())
 }
 
+pub(super) fn update_manifest(app: &AppHandle) -> Result<serde_json::Value, String> {
+    call(app, "updateManifest", json!({}))
+}
+
+pub(super) fn open_update(app: &AppHandle, version: String, android_only: bool) -> Result<(), String> {
+    call(app, "openUpdate", json!({ "version": version, "androidOnly": android_only }))
+}
+
 pub(crate) fn attach_bridge(app: &AppHandle) -> Result<(), String> {
     let target = app.clone();
     let handler = Channel::<serde_json::Value>::new(move |message| {
