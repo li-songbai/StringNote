@@ -1259,6 +1259,8 @@ pub fn run() {
             lan_commands::lan_decide,
             platform::android_read_clipboard,
             platform::android_audio_focus,
+            platform::android_update_manifest,
+            platform::open_android_update,
             platform::android_set_system_bars,
             import_score,
             platform::file_open::pending_platform_open,

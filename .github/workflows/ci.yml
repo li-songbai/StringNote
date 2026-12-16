@@ -24,26 +24,9 @@ jobs:
 
       - name: Choose verification scope
         id: scope
-        shell: pwsh
         env:
           BEFORE: ${{ github.event.before }}
-        run: |
-          # Fail closed to the full suite if this isn't the expected merge/push shape.
-          $full = $true
-          $parents = (git rev-list --parents -n 1 HEAD) -split ' '
-          if ($LASTEXITCODE -eq 0 -and $parents.Count -ge 2) {
-            $parent = $parents[1]
-            $canCompare = ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and $parents.Count -eq 3) -or
-              ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:BEFORE -eq $parent)
-            if ($canCompare) {
-              $changed = @(git diff --name-only $parent HEAD --)
-              if ($LASTEXITCODE -eq 0 -and $changed.Count -gt 0) {
-                $safe = @('docs/index.html','docs/download.html','docs/ENGINEERING-STANDARDS.md','docs/RELEASING.md')
-                $full = @($changed | Where-Object { $_ -cnotin $safe }).Count -gt 0
-              }
-            }
-          }
-          "full=$($full.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+        run: node scripts/ci-release-scope.mjs
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -55,34 +38,35 @@ jobs:
       - name: Verify official download links and versions
         run: |
           node scripts/check-site-release.mjs
-          node --test scripts/check-site-release.test.mjs
+          node scripts/check-app-update-manifests.mjs
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs
 
       - name: Setup Rust stable
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
 
       - name: Rust cache
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         uses: Swatinem/rust-cache@v2
 
       - name: Install frontend dependencies
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         working-directory: app/Xianpu.Tauri
         run: npm ci
 
       - name: Frontend typecheck, test and build
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         working-directory: app/Xianpu.Tauri
         run: |
           npm test
           npm run build
 
       - name: Rust Clippy (zero warnings)
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Rust workspace unit tests
-        if: steps.scope.outputs.full != 'false'
+        if: steps.scope.outputs.windows != 'false'
         run: cargo test --locked --workspace

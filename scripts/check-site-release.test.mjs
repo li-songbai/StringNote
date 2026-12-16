@@ -39,3 +39,16 @@ test('rejects a stale or misordered Gitee mirror', () => {
   assert.throws(() => verifySiteRelease(home, fallbackFirst), /Gitee mirror/);
   assert.throws(() => verifySiteRelease(home, download.replace(mirrorAndroid, mirrorAndroid.replace('/v' + version + '/', '/v' + stale + '/'))), /Gitee mirror/);
 });
+
+test('supports an independent Android hotfix without advancing Windows or Mac', () => {
+  const android = '9.0.0';
+  const summary = 'Windows v' + version + ' · Android v' + android + ' · macOS v' + version + ' Beta';
+  const splitHome = home.replace(/(id="platform-summary">)[^<]+/, '$1' + summary);
+  const splitDownload = download.replace('<h1>下载弦笺 ' + version + '</h1>', '<h1>下载弦笺</h1>')
+    .replace('Windows、Android 与 macOS 统一至 ' + version + '。', '')
+    .replace(/<article class="platform-card" id="android">[\s\S]*?<\/article>/, (card) => card
+      .replaceAll('/v' + version, '/android-v' + android)
+      .replaceAll(version, android));
+  assert.equal(verifySiteRelease(splitHome, splitDownload), summary);
+  assert.throws(() => verifySiteRelease(home, splitDownload), /split platform release/);
+});

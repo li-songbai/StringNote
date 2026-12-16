@@ -6,6 +6,7 @@ import { installAndroidOverlayViewport } from "./platform/android-overlay";
 export type PlatformCapabilities = {
   windowsShell: boolean;
   macosShell: boolean;
+  macosUpdateArch: "arm64" | "x86_64" | null;
   desktopUpdates: boolean;
   legacyWpf: boolean;
   androidPractice: boolean;
@@ -13,7 +14,7 @@ export type PlatformCapabilities = {
 
 function provisionalCapabilities(userAgent: string): PlatformCapabilities {
   const windows = /Windows/i.test(userAgent) && !/Android/i.test(userAgent);
-  return { windowsShell: windows, macosShell: false, desktopUpdates: windows, legacyWpf: windows,
+  return { windowsShell: windows, macosShell: false, macosUpdateArch: null, desktopUpdates: windows, legacyWpf: windows,
     androidPractice: /Android/i.test(userAgent) };
 }
 
