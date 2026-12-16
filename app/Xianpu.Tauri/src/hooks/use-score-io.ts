@@ -122,8 +122,13 @@ export function useScoreIo({
         }
       } else {
         if (/\.json$/i.test(file.name)) {
-          const document: unknown = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
-          if (document && typeof document === "object" && ("Songs" in document || "songs" in document)) {
+          let document: unknown;
+          try {
+            document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+          } catch {
+            // Let the shared importer report the same format error as a native file open.
+          }
+          if (document && typeof document === "object" && (Object.hasOwn(document, "Songs") || Object.hasOwn(document, "songs"))) {
             await importLegacyBytes(bytes);
             return;
           }

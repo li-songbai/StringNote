@@ -17,9 +17,11 @@ let delayedGrant;
 let delayNextGrant = false;
 let delayedVisibility;
 let delayVisibility = false;
+let tabGeneration = 0;
 
 const mock = async (command, args) => {
   calls.push({ command, args });
+  if (command === "begin_tab_preview") return ++tabGeneration;
   if (command === "android_pause_for_background") {
     if (delayVisibility) { delayVisibility = false; return new Promise(resolve => { delayedVisibility = resolve; }); }
     return visibilityResult;
@@ -48,6 +50,8 @@ const dispose = android.installAndroidLifecycle();
 const interruptions = [];
 let tunerStops = 0;
 let transientStops = 0;
+let webStops = 0;
+const unsubscribeWeb = android.subscribeAndroidWebAudioPause(() => webStops++);
 android.subscribeAndroidAudioPause(position => interruptions.push(position));
 android.subscribeAndroidBeforePause(() => transientStops++);
 android.subscribeAndroidInterruption(() => tunerStops++);
@@ -58,6 +62,8 @@ await android.acquireAndroidAudio("drill");
 doc.visibilityState = "hidden";
 visibilityResult = { position: null, keepBacking: true };
 doc.dispatchEvent(new Event("visibilitychange"));
+assert.equal(webStops, 1, "WebView audio pauses immediately even if IPC is pending");
+assert.equal(android.androidWebAudioMayStart(), false);
 await turn();
 assert.deepEqual(interruptions, []);
 assert.equal(tunerStops, 1);
@@ -68,6 +74,7 @@ await turn();
 assert.equal(audio().length, before, "stopping transient audio must retain the backing lease");
 
 doc.visibilityState = "visible";
+assert.equal(android.androidWebAudioMayStart(), true);
 await android.acquireAndroidAudio("paper-tab");
 android.releaseAndroidAudio("backing");
 await turn();
@@ -95,6 +102,28 @@ delayedGrant(true);
 await rejected;
 assert.equal(audio().at(-1).args.acquire, false);
 
+// A native interruption while the preview IPC is in flight must not send an
+// unconditional stop when the old reply arrives: that could stop a new preview.
+let completeTab;
+const slowTab = android.playAndroidTabPreview("paper-tab", "A", generation => {
+  assert.equal(generation, 1);
+  return new Promise(resolve => { completeTab = resolve; });
+});
+const cancelledTab = assert.rejects(slowTab, /试听已被系统中断/);
+await turn();
+emit({ position: null, keepBacking: false });
+await android.playAndroidTabPreview("paper-tab", "A", async generation => { assert.equal(generation, 2); });
+completeTab();
+await cancelledTab;
+assert.equal(calls.filter(row => row.command === "stop_tab_preview").length, 0);
+assert.equal(audio().at(-1).args.acquire, true, "a stale preview must not release the newer preview's focus");
+android.releaseAndroidAudio("paper-tab");
+await turn();
+
+unsubscribeWeb();
+const webStopsBeforeUnsubscribe = webStops;
+emit({ position: null, keepBacking: false });
+assert.equal(webStops, webStopsBeforeUnsubscribe);
 grant = false;
 await assert.rejects(android.acquireAndroidAudio("backing", "被拒绝"), /无法启动后台续播/);
 dispose();

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 const beforePause = new Set<() => void>();
+const webAudioPause = new Set<() => void>();
 const tunerPause = new Set<() => void>();
 const afterPause = new Set<(seconds: number | null) => void>();
 
@@ -60,22 +61,28 @@ export function releaseAndroidAudio(owner: AudioOwner) {
   }).catch(console.error);
 }
 
-export async function playAndroidTabPreview(owner: TabAudioOwner, start: () => Promise<void>): Promise<void> {
-  if (!isAndroidUi()) return start();
-  const generation = interruption;
+const tabRequests = new Map<TabAudioOwner, symbol>();
+
+export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: string, start: (generation: number) => Promise<void>): Promise<void> {
+  const interruptedAt = interruption;
+  const generationPending = invoke<number>("begin_tab_preview", { scoreId });
+  if (!isAndroidUi()) return start(await generationPending);
+  const request = Symbol();
+  tabRequests.set(owner, request);
   try {
+    const generation = await generationPending;
+    if (interruptedAt !== interruption) throw new Error("试听已被系统中断。");
     await acquireAndroidAudio(owner);
-    if (generation !== interruption || document.visibilityState === "hidden") {
+    if (interruptedAt !== interruption || document.visibilityState === "hidden") {
       throw new Error("试听已被系统中断。");
     }
-    await start();
-    if (generation !== interruption) {
-      await invoke("stop_tab_preview");
-      throw new Error("试听已被系统中断。");
-    }
+    await start(generation);
+    if (interruptedAt !== interruption) throw new Error("试听已被系统中断。");
   } catch (error) {
-    releaseAndroidAudio(owner);
+    if (tabRequests.get(owner) === request) releaseAndroidAudio(owner);
     throw error;
+  } finally {
+    if (tabRequests.get(owner) === request) tabRequests.delete(owner);
   }
 }
 
@@ -92,6 +99,16 @@ function clearAudioFocus(keepBacking: boolean) {
 
 export function requestAndroidMicrophone(): Promise<boolean> {
   return isAndroidUi() ? invoke<boolean>("android_microphone") : Promise.resolve(true);
+}
+
+export function androidWebAudioMayStart() {
+  return !isAndroidUi() || document.visibilityState !== "hidden";
+}
+
+/** WebView-owned audio can stop immediately, without waiting for the bridge. */
+export function subscribeAndroidWebAudioPause(callback: () => void): () => void {
+  webAudioPause.add(callback);
+  return () => { webAudioPause.delete(callback); };
 }
 
 export function subscribeAndroidBeforePause(callback: () => void): () => void {
@@ -117,12 +134,14 @@ export function installAndroidLifecycle(): () => void {
   const notifyPause = ({ position, keepBacking }: AndroidAudioPause) => {
     clearAudioFocus(keepBacking);
     beforePause.forEach((callback) => callback());
+    webAudioPause.forEach((callback) => callback());
     // A system permission dialog may pause the Activity before capture begins.
     tunerPause.forEach((callback) => callback());
     if (!keepBacking) afterPause.forEach((callback) => callback(position));
   };
   const onVisibility = () => {
     if (document.visibilityState !== "hidden") return;
+    webAudioPause.forEach((callback) => callback());
     const previous = nativePause;
     void invoke<AndroidAudioPause>("android_pause_for_background").then((state) => {
       // Prefer the native focus/lifecycle event, which may have arrived while this was queued.

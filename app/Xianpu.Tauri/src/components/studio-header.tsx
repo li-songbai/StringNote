@@ -12,7 +12,7 @@ import type { LibraryAction } from "@/components/library-row-menu";
 import { printScore } from "@/print";
 import type { ScoreLayout } from "@/score";
 import type { Message, OpenScore } from "@/session";
-import { encodeShareToken } from "@/share-code";
+import { encodeShareToken, writeShareClipboard } from "@/share-code";
 import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
 
 export interface StudioHeaderProps {
@@ -114,7 +114,7 @@ export function StudioHeader({
               onSelect={() => {
                 setMenu("none");
                 void perform(async () => {
-                  await navigator.clipboard.writeText(await encodeShareToken(current.score));
+                  await writeShareClipboard(() => encodeShareToken(current.score), macosShell);
                   message("已复制纯文本备用口令。");
                 });
               }}>复制纯文本备用口令</DropdownMenu.Item>

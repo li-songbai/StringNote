@@ -57,6 +57,19 @@ jobs:
             $conf = Get-Content app/Xianpu.Tauri/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
             $ver = $conf.version
           }
+          if ($ver -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$') {
+            throw "Invalid Windows release version: $ver"
+          }
+          $tauriConfig = Get-Content app/Xianpu.Tauri/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $cargoInfo = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $appPackage = $cargoInfo.packages | Where-Object { $_.name -eq "stringnote-tauri" }
+          if ($tauriConfig.version -cne $ver -or $appPackage.version -cne $ver) {
+            throw "Requested $ver does not match tauri.conf.json and Cargo.toml"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$ver") {
+            throw "Windows release tags must be exactly v$ver"
+          }
           $isPre = $ver.Contains('-')
           $bridge = if ($env:GITHUB_REF_TYPE -eq 'tag') { $ver.StartsWith('2.0.') } else { $env:INCLUDE_BRIDGE -ne 'false' }
           "version=$ver" >> $env:GITHUB_OUTPUT
@@ -78,6 +91,8 @@ jobs:
           npm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
+          node --test scripts/check-windows-update-manifest.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --workspace --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --workspace
@@ -124,7 +139,7 @@ jobs:
             throw "Built executable not found at $exePath"
           }
 
-          # 1. Stage NSIS installer (+ optional updater signature & latest.json)
+          # 1. Stage the installer and its matching Tauri updater signature.
           $nsisDir = Join-Path $releaseDir "bundle\nsis"
           $nsisExe = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $nsisExe) {
@@ -133,28 +148,31 @@ jobs:
           $setupName = "StringNote-Setup-$ver-x64.exe"
           Copy-Item -Path $nsisExe.FullName -Destination (Join-Path "dist" $setupName) -Force
 
-          $sigFile = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
-          if ($sigFile) {
-            Copy-Item -Path $sigFile.FullName -Destination (Join-Path "dist" "$setupName.sig") -Force
-            $sigText = (Get-Content -Path $sigFile.FullName -Raw).Trim()
-            $notesText = if ($env:RELEASE_NOTES_PATH -and (Test-Path $env:RELEASE_NOTES_PATH)) {
-              (Get-Content -Path $env:RELEASE_NOTES_PATH -Raw).Trim()
-            } else {
-              "StringNote v$ver"
-            }
-            $manifest = [ordered]@{
-              version   = $ver
-              notes     = $notesText
-              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-              platforms = [ordered]@{
-                "windows-x86_64" = [ordered]@{
-                  signature = $sigText
-                  url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/v$ver/$setupName"
-                }
+          $sigPath = "$($nsisExe.FullName).sig"
+          if (-not (Test-Path -LiteralPath $sigPath -PathType Leaf)) {
+            throw "Missing updater signature for $($nsisExe.Name); don't publish unsigned Windows updates"
+          }
+          Copy-Item -LiteralPath $sigPath -Destination (Join-Path "dist" "$setupName.sig") -Force
+          $sigText = (Get-Content -LiteralPath $sigPath -Raw).Trim()
+          $notesText = if ($env:RELEASE_NOTES_PATH -and (Test-Path $env:RELEASE_NOTES_PATH)) {
+            (Get-Content -Path $env:RELEASE_NOTES_PATH -Raw).Trim()
+          } else {
+            "StringNote v$ver"
+          }
+          $manifest = [ordered]@{
+            version   = $ver
+            notes     = $notesText
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $sigText
+                url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/v$ver/$setupName"
               }
             }
-            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "dist\latest.json" -Encoding UTF8
           }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "dist\latest.json" -Encoding UTF8
+          node scripts/check-windows-update-manifest.mjs $ver $env:GITHUB_REPOSITORY dist stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # 2. Stage Portable ZIP
           $portableStage = "portable-win-x64"
@@ -208,6 +226,21 @@ jobs:
           Get-ChildItem -Path $vpkOut -Filter "releases.*.json" | ForEach-Object { Copy-Item $_.FullName -Destination "dist\" -Force }
           Get-ChildItem -Path $vpkOut -Filter "StringNote-*.nupkg" | ForEach-Object { Copy-Item $_.FullName -Destination "dist\" -Force }
 
+      - name: Check that the destination release is absent or still a draft
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/v$($env:RELEASE_VERSION)"
+          $headers = @{ Authorization = "Bearer $($env:GH_TOKEN)"; Accept = "application/vnd.github+json" }
+          $release = Invoke-WebRequest -Uri $uri -Headers $headers -SkipHttpErrorCheck
+          if ($release.StatusCode -eq 404) { exit 0 }
+          if ($release.StatusCode -ne 200) { throw "Could not verify release state (HTTP $($release.StatusCode))" }
+          if (($release.Content | ConvertFrom-Json).draft -ne $true) {
+            throw "Refusing to modify a published release. Create a new version for public changes."
+          }
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -216,6 +249,8 @@ jobs:
           # Keep stable releases as drafts until both Windows and signed Android APK artifacts are verified.
           draft: ${{ steps.version.outputs.prerelease != 'true' }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          # Promote the verified Windows stable release explicitly after publishing.
+          make_latest: 'false'
           body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
           files: |

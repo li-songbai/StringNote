@@ -1,7 +1,6 @@
 use crate::Score;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 mod ascii;
@@ -230,6 +229,10 @@ pub enum TabEdit {
         section: usize,
         bar: usize,
         source: TabBar,
+    },
+    ClearBar {
+        section: usize,
+        bar: usize,
     },
     RemoveBar {
         section: usize,
@@ -481,6 +484,13 @@ impl Score {
                 }
                 let mut imported: TabSection = serde_json::from_value(document)
                     .map_err(|_| "六线谱片段的小节格式无效。")?;
+                // Legacy fragments omit this key. New exports write null for "follow the song's capo".
+                let fragment_capo = imported.other.remove("CapoFretOverride");
+                if fragment_capo.as_ref().is_some_and(|value| {
+                    !value.is_null() && value.as_u64().is_none_or(|fret| fret > 12)
+                }) {
+                    return Err("六线谱片段的变调夹须在 0–12。");
+                }
                 imported.columns_per_bar = if imported.columns_per_bar > 0 {
                     imported.columns_per_bar.clamp(4, MAX_COLUMNS)
                 } else {
@@ -492,11 +502,19 @@ impl Score {
                 let track = self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?;
                 track.bars = imported.bars;
                 track.columns_per_bar = imported.columns_per_bar;
-                for key in ["TimeSignature", "OpenStringMidi", "ShowRhythmStems"] {
+                // Replace the fragment's musical settings, not the receiving section's identity or placement.
+                for key in ["TimeSignature", "OpenStringMidi", "ShowRhythmStems", "GpPlaybackOrder", "GpRouteBarCount"] {
                     if let Some(value) = imported.other.remove(key) {
                         track.other.insert(key.to_owned(), value);
                     } else {
                         track.other.remove(key);
+                    }
+                }
+                if let Some(capo) = fragment_capo {
+                    if capo.is_null() {
+                        track.other.remove("CapoFretOverride");
+                    } else {
+                        track.other.insert("CapoFretOverride".into(), capo);
                     }
                 }
             }
@@ -609,8 +627,14 @@ impl Score {
             }
             TabEdit::PasteBar { section, bar, source } => {
                 let section = self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?;
-                let target_columns = section.columns_for(section.bars.get(bar).ok_or("小节不存在。")?);
-                section.bars[bar].paste_from(source, target_columns)?;
+                section.bars.get_mut(bar).ok_or("小节不存在。")?.paste_from(source)?;
+            }
+            TabEdit::ClearBar { section, bar } => {
+                let bar = self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?
+                    .bars.get_mut(bar).ok_or("小节不存在。")?;
+                bar.notes.clear();
+                bar.column_metas.clear();
+                bar.other.remove("ChordMarks");
             }
             TabEdit::RemoveBar { section, bar } => {
                 let section = self
@@ -1031,35 +1055,34 @@ impl TabBar {
         &mut self.column_metas[index]
     }
 
-    fn paste_from(&mut self, source: Self, target_columns: i32) -> Result<(), &'static str> {
-        let source_columns = source.column_count.clamp(1, MAX_COLUMNS);
-        let map_column = |column: i32| {
-            (f64::from(column) * f64::from(target_columns) / f64::from(source_columns))
-                .round_ties_even()
-                .clamp(0.0, f64::from(target_columns - 1)) as i32
-        };
-        let mut chords = BTreeMap::new();
-        if let Some(value) = source.other.get("ChordMarks").filter(|value| !value.is_null()) {
-            for mut mark in value.as_array().ok_or("复制的小节和弦标记格式无效。")?.iter().cloned() {
-                let column = mark.get("Column").and_then(Value::as_i64)
-                    .and_then(|column| i32::try_from(column).ok())
-                    .ok_or("复制的小节和弦字位无效。")?;
-                let column = map_column(column);
-                mark["Column"] = column.into();
-                chords.insert(column, mark);
-            }
+    fn paste_from(&mut self, source: Self) -> Result<(), &'static str> {
+        let columns = source.column_count;
+        if !(1..=MAX_COLUMNS).contains(&columns) {
+            return Err("复制的小节格数须在 1–64。");
         }
-        self.notes = source.notes.into_iter().map(|mut note| {
-            note.column = map_column(note.column);
-            ((note.column, note.string_index), note)
-        }).collect::<BTreeMap<_, _>>().into_values().collect();
-        self.column_metas = source.column_metas.into_iter().map(|mut meta| {
-            meta.column = map_column(meta.column);
-            (meta.column, meta)
-        }).collect::<BTreeMap<_, _>>().into_values().collect();
-        self.other.insert("ChordMarks".into(), Value::Array(chords.into_values().collect()));
-        self.other.remove("GpRouteOrdinal");
-        for key in ["TimeSignature", "PickupTicks", "Marker", "RepeatStart", "RepeatEnd", "RepeatCount", "AlternateEnding", "AlternateEndingMask"] {
+        let valid_column = |column| (0..columns).contains(&column);
+        if source.notes.iter().any(|note| !valid_column(note.column))
+            || source.column_metas.iter().any(|meta| !valid_column(meta.column))
+        {
+            return Err("复制的小节包含超出网格的音符或时值。");
+        }
+        if let Some(marks) = source.other.get("ChordMarks").filter(|value| !value.is_null())
+            && marks.as_array().ok_or("复制的小节和弦标记格式无效。")?.iter().any(|mark| {
+                !mark.get("Column").and_then(Value::as_i64)
+                    .is_some_and(|column| (0..i64::from(columns)).contains(&column))
+            })
+        {
+            return Err("复制的小节和弦字位无效。");
+        }
+        // Keep positions at the copied resolution: rounding onto a coarser grid can collapse distinct notes.
+        self.column_count = columns;
+        self.notes = source.notes;
+        self.column_metas = source.column_metas;
+        let repeat_keys = ["RepeatStart", "RepeatEnd", "RepeatCount", "AlternateEnding", "AlternateEndingMask"];
+        if repeat_keys.iter().any(|&key| self.other.get(key) != source.other.get(key)) {
+            self.other.remove("GpRouteOrdinal");
+        }
+        for key in ["ChordMarks", "TimeSignature", "PickupTicks", "Marker"].into_iter().chain(repeat_keys) {
             if let Some(value) = source.other.get(key) {
                 self.other.insert(key.into(), value.clone());
             } else {

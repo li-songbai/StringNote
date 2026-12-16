@@ -12,7 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
 import { guitarTones, practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
-import { checkGithubReleaseUpdate, checkNativeUpdater, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
+import { resolveDesktopUpdate, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
 
@@ -52,6 +52,7 @@ export interface SettingsPanelProps {
   desktopTray?: DesktopTrayState;
   setDesktopTray: (next: DesktopTrayState) => void;
   perform: <T>(task: () => Promise<T>) => Promise<T | undefined>;
+  withDesktopSave: (task: () => Promise<void>) => Promise<void>;
   message: Message;
   scheduleLibraryDirectory: (action: "choose" | "default" | "cancel") => void;
   cleanupUnusedAudio: () => void;
@@ -84,6 +85,7 @@ export function SettingsPanel({
   desktopTray,
   setDesktopTray,
   perform,
+  withDesktopSave,
   message,
   scheduleLibraryDirectory,
   cleanupUnusedAudio,
@@ -135,11 +137,9 @@ export function SettingsPanel({
     try {
       const ver = await getAppVersion();
       setAppVersion(ver);
-      const [nativeHandle, info] = await Promise.all([
-        checkNativeUpdater(),
-        checkGithubReleaseUpdate(ver, { includePrerelease: ver.includes("-") }),
-      ]);
+      const { nativeUpdate: nativeHandle, info } = await resolveDesktopUpdate(ver);
       setNativeUpdate(nativeHandle);
+      setInstallReady(false);
       setUpdateInfo(info);
       onReleaseInfo?.(info);
       message(
@@ -156,15 +156,15 @@ export function SettingsPanel({
     }
   }, [message, onReleaseInfo]);
 
-  const installNativeUpdate = useCallback(async () => {
+  const downloadNativeUpdate = useCallback(async () => {
     if (!nativeUpdate || installingUpdate) return;
     setInstallingUpdate(true);
     setInstallProgress(0);
     setUpdateError("");
     try {
-      await nativeUpdate.downloadAndInstall((pct) => setInstallProgress(pct));
+      await nativeUpdate.download(setInstallProgress);
       setInstallReady(true);
-      message(`v${nativeUpdate.version} 已下载并校验完成，点击重启即可生效。`);
+      message(`v${nativeUpdate.version} 已下载并校验，点击「保存并安装」继续。`);
     } catch (error) {
       const text = `自动更新下载失败：${String(error)}（可点击「前往 GitHub 下载」手动安装）`;
       setUpdateError(text);
@@ -173,6 +173,22 @@ export function SettingsPanel({
       setInstallingUpdate(false);
     }
   }, [installingUpdate, message, nativeUpdate]);
+
+  const installNativeUpdate = useCallback(async () => {
+    if (!nativeUpdate || !installReady || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError("");
+    try {
+      // On Windows the updater exits the application as soon as the installer is launched.
+      await withDesktopSave(() => nativeUpdate.install());
+    } catch (error) {
+      const text = `未完成安装：${String(error)}。窗口未关闭，可以重试。`;
+      setUpdateError(text);
+      message(text, true);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [installReady, installingUpdate, message, nativeUpdate, withDesktopSave]);
 
   useEffect(() => {
     if (!jumpToUpdate || !platform.desktopUpdates) return;
@@ -453,11 +469,15 @@ export function SettingsPanel({
               {libraryLocation?.nativeDirectoryControls && (
                 <div className="space-y-2.5">
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3 py-2.5 font-mono text-xs break-all text-foreground">
-                    {libraryLocation.current}
+                    {libraryLocation.readOnly ? "只读旧副本：" : ""}{libraryLocation.current}
                   </div>
                   {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
                   {libraryLocation.pendingParent && (
-                    <p className="break-all text-xs text-primary">下次启动时迁移至：{libraryLocation.pendingParent} 下的新文件夹</p>
+                    <p className="break-all text-xs text-primary">
+                      {libraryLocation.pendingRecovery ? "若原曲库仍不可用，下次启动时从旧副本恢复至："
+                        : libraryLocation.readOnly ? "原曲库重新可用后才会迁移至：" : "下次启动时迁移至："}
+                      {libraryLocation.pendingParent} 下的新文件夹
+                    </p>
                   )}
                   {libraryLocation.lockedByEnv && <p className="text-xs">当前使用隔离曲库目录（环境变量指定），不能从这里切换。</p>}
                   <div className="flex flex-wrap gap-2">
@@ -466,13 +486,13 @@ export function SettingsPanel({
                       <FolderOpen className="size-3.5" />打开目录
                     </Button>
                     <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}
-                      onClick={() => scheduleLibraryDirectory("choose")}>更改目录…</Button>
-                    <Button type="button" size="sm" variant="outline"
+                      onClick={() => scheduleLibraryDirectory("choose")}>{libraryLocation.readOnly ? "从旧副本恢复到新目录…" : "更改目录…"}</Button>
+                    {!libraryLocation.readOnly && <Button type="button" size="sm" variant="outline"
                       disabled={busy || libraryLocation.lockedByEnv || libraryLocation.current === libraryLocation.defaultPath}
-                      onClick={() => scheduleLibraryDirectory("default")}>迁回默认位置</Button>
+                      onClick={() => scheduleLibraryDirectory("default")}>迁回默认位置</Button>}
                     {libraryLocation.pendingParent && (
                       <Button type="button" size="sm" variant="ghost" disabled={busy}
-                        onClick={() => scheduleLibraryDirectory("cancel")}>取消待迁移</Button>
+                        onClick={() => scheduleLibraryDirectory("cancel")}>取消待执行安排</Button>
                     )}
                   </div>
                 </div>
@@ -569,7 +589,7 @@ export function SettingsPanel({
                     <p className="mt-0.5">吉他制谱与练琴工具</p>
                   </div>
                 </div>
-                {platform.desktopUpdates && <Button type="button" size="sm" variant="outline" disabled={checkingUpdate} onClick={() => void runUpdateCheck()}>
+                {platform.desktopUpdates && <Button type="button" size="sm" variant="outline" disabled={checkingUpdate || installingUpdate || installReady} onClick={() => void runUpdateCheck()}>
                   <Sparkles className="size-3.5 text-primary" />
                   {checkingUpdate ? "正在检查…" : "检查新版本"}
                 </Button>}
@@ -602,16 +622,16 @@ export function SettingsPanel({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {nativeUpdate && !installReady && (
-                      <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void installNativeUpdate()}>
+                      <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void downloadNativeUpdate()}>
                         <Download className="size-3.5" />
                         {installingUpdate
                           ? (installProgress !== null ? `下载更新中 ${installProgress}%…` : "下载更新中…")
-                          : `立即下载并更新 (v${nativeUpdate.version})`}
+                          : `下载更新 (v${nativeUpdate.version})`}
                       </Button>
                     )}
                     {nativeUpdate && installReady && (
-                      <Button type="button" size="sm" onClick={() => void nativeUpdate.relaunch()}>
-                        <RefreshCw className="size-3.5" />立即重启完成升级
+                      <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void installNativeUpdate()}>
+                        <RefreshCw className="size-3.5" />{installingUpdate ? "正在保存并启动安装…" : "保存并安装"}
                       </Button>
                     )}
                     <Button type="button" size="sm" variant={nativeUpdate ? "outline" : "default"} onClick={() => openReleasePage(updateInfo.htmlUrl)}>
@@ -625,7 +645,7 @@ export function SettingsPanel({
                     </Button>
                   </div>
                 </div>
-                {installingUpdate && (
+                {installingUpdate && !installReady && (
                   <div className="h-2 w-full overflow-hidden rounded-full bg-border">
                     <div
                       className="h-full rounded-full bg-primary transition-all"

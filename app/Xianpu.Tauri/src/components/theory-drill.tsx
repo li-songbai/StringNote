@@ -5,6 +5,7 @@ import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from 
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes } from "@/audio-output-clock";
+import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -246,6 +247,11 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     setWorkout(null);
   });
   useEffect(() => subscribeAndroidBeforePause(() => stopForAndroidBackground()), []);
+  useEffect(() => {
+    const beforeSave = () => stopForAndroidBackground();
+    window.addEventListener(desktopBeforeSave, beforeSave);
+    return () => window.removeEventListener(desktopBeforeSave, beforeSave);
+  }, []);
 
   useEffect(() => {
     setPreparingAudio(false);
@@ -288,7 +294,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     const first = segment ? segment[0] * perBar : 0;
     const sequence = segment ? full.slice(first, (segment[1] + 1) * perBar) : full;
     const repeating = shouldLoop || !!segment || ladder;
-    if (player.current) return;
+    if (player.current || desktopSaveInProgress()) return;
     if (!Number.isInteger(activeBpm) || activeBpm < 30 || activeBpm > 240 || !sequence.length) {
       if (station) {
         setWorkout(null);
@@ -455,7 +461,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
   useEffect(() => {
     transition.current = () => {
-      if (!workout) return;
+      if (!workout || desktopSaveInProgress()) return;
       if (workout.phase === "rest") launchStation(workout.index);
       else nextStation();
     };

@@ -1,0 +1,80 @@
+name: Advance Windows stable update channel
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Verified public Windows release version, e.g. 2.1.0 (no v prefix)'
+        required: true
+        type: string
+      confirm_public:
+        description: 'I verified the Windows installer and marked this release as repository Latest'
+        default: false
+        required: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-update-channel
+  cancel-in-progress: false
+
+jobs:
+  advance:
+    if: github.repository == 'li-songbai/StringNote' && github.ref == 'refs/heads/main' && github.actor == 'li-songbai' && github.triggering_actor == 'li-songbai' && inputs.confirm_public
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+      - name: Verify the public release and advance the channel
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          tag="v$VERSION"
+          branch=windows-update-channel
+          setup="StringNote-Setup-$VERSION-x64.exe"
+          stage="$(mktemp -d)"
+          # First ensure that existing v2.0.x clients see this same Windows release.
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$stage/release.json"
+          jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' "$stage/release.json" > /dev/null
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$stage" \
+            --pattern "$setup" --pattern "$setup.sig" --pattern latest.json
+          node scripts/check-windows-update-manifest.mjs "$VERSION" "$GITHUB_REPOSITORY" "$stage" channel "$stage/release.json"
+          # Verify the actual NSIS bytes with the same public key that ships in the app.
+          minisign -Vm "$stage/$setup" -x "$stage/setup.minisig" -p "$stage/tauri.pub" -q
+
+          # This branch must be provisioned intentionally by the repository maintainer.
+          git fetch --no-tags origin "refs/heads/$branch"
+          old_sha="$(git ls-tree FETCH_HEAD -- latest.json | awk '{print $3}')"
+          expected=()
+          if [[ -n "$old_sha" ]]; then
+            git show FETCH_HEAD:latest.json > "$stage/previous.json"
+            previous="$(jq -er '.version' "$stage/previous.json")"
+            node --input-type=module -e 'import {stableVersionAtLeast} from "./scripts/check-windows-update-manifest.mjs"; if (!stableVersionAtLeast(process.argv[1], process.argv[2])) throw new Error("Windows stable downgrade refused")' "$VERSION" "$previous"
+            if [[ "$previous" == "$VERSION" ]]; then
+              cmp "$stage/previous.json" "$stage/latest.json"
+              echo "Windows stable already points to $tag"
+              exit 0
+            fi
+            expected=(-f "sha=$old_sha")
+          fi
+          # Recheck immediately before the write; a draft or mobile-only release
+          # never becomes the source even if the maintainer selected the wrong tag.
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$tag" ]]
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/latest.json" \
+            -f "branch=$branch" -f "message=Windows stable: $tag" \
+            -f "content=$(base64 -w0 "$stage/latest.json")" "${expected[@]}" --jq .commit.sha

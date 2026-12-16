@@ -1,4 +1,5 @@
 import { webAudioOutput } from "@/web-audio-output";
+import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Play, Radio } from "lucide-react";
@@ -82,6 +83,7 @@ export function EarTrainer({
   const [droneOn, setDroneOn] = useState(false);
   const audioRef = useRef<AudioContext | null>(null);
   const droneRef = useRef<{ osc: OscillatorNode; gain: GainNode } | null>(null);
+  const droneRequest = useRef(0);
 
   // Cancel both pending sample loads and already scheduled notes on question changes.
   const playback = useRef<{ output?: GainNode } | null>(null);
@@ -91,6 +93,7 @@ export function EarTrainer({
   }, []);
 
   const stopDrone = useCallback(() => {
+    droneRequest.current++;
     const active = droneRef.current;
     droneRef.current = null;
     if (active) {
@@ -107,6 +110,11 @@ export function EarTrainer({
     if (ctx) void ctx.close().catch(() => {});
   }, [stopDrone, stopQuestionAudio]);
 
+  useEffect(() => subscribeAndroidWebAudioPause(() => {
+    stopQuestionAudio();
+    stopDrone();
+  }), [stopDrone, stopQuestionAudio]);
+
   const ensureAudio = useCallback(async () => {
     const ctx = audioRef.current ?? new AudioContext();
     audioRef.current = ctx;
@@ -115,14 +123,15 @@ export function EarTrainer({
   }, []);
 
   const playGroups = useCallback(async (groups: number[][], stepSec = 0.62) => {
+    if (!androidWebAudioMayStart()) return;
     stopQuestionAudio();
     const request: { output?: GainNode } = {};
     playback.current = request;
     try {
       const ctx = await ensureAudio();
-      if (playback.current !== request) return;
+      if (playback.current !== request || !androidWebAudioMayStart()) return;
       const sampleMap = await loadGuitarSamples(ctx, groups.flat(), tone);
-      if (playback.current !== request) return;
+      if (playback.current !== request || !androidWebAudioMayStart()) return;
       request.output = ctx.createGain();
       request.output.connect(webAudioOutput(ctx));
       let destination: AudioNode = request.output;
@@ -163,8 +172,11 @@ export function EarTrainer({
 
   const toggleDrone = useCallback(async () => {
     if (droneOn) { stopDrone(); return; }
+    if (!androidWebAudioMayStart()) return;
+    const request = ++droneRequest.current;
     try {
       const ctx = await ensureAudio();
+      if (request !== droneRequest.current || !androidWebAudioMayStart()) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
@@ -175,7 +187,7 @@ export function EarTrainer({
       droneRef.current = { osc, gain };
       setDroneOn(true);
     } catch (error) {
-      message(`持续音启动失败：${String(error)}`, true);
+      if (request === droneRequest.current) message(`持续音启动失败：${String(error)}`, true);
     }
   }, [droneOn, ensureAudio, message, root, stopDrone]);
 

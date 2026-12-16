@@ -3,6 +3,7 @@ mod platform;
 mod library_location;
 mod print_pdf;
 mod soundfont_slots;
+mod share_gzip;
 
 use backing::{BackingInfo, BackingState, TabPreviewRequest};
 use serde::{Deserialize, Serialize};
@@ -197,7 +198,11 @@ fn import_score(
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
-    store_import(decode_imported_score(&bytes)?, &library, &state)
+    import_score_bytes(&bytes, &library, &state)
+}
+
+fn import_score_bytes(bytes: &[u8], library: &Mutex<Library>, backing: &BackingState) -> Result<ImportedScore, String> {
+    store_import(decode_imported_score(bytes)?, library, backing)
 }
 
 fn decode_imported_score(bytes: &[u8]) -> Result<PracticePack, String> {
@@ -233,7 +238,40 @@ fn import_platform_open(
     if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
         return Err("文件内容与曲谱或练琴包的后缀不一致。".into());
     }
-    store_import(decode_imported_score(&bytes)?, &library, &backing)
+    import_score_bytes(&bytes, &library, &backing)
+}
+
+#[cfg(test)]
+mod score_import_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_score_file_never_creates_a_library_entry() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("stringnote-import-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        struct TemporaryLibrary(PathBuf);
+        impl Drop for TemporaryLibrary {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let directory = TemporaryLibrary(path);
+        let library = Mutex::new(Library::open(&directory.0).unwrap());
+        let backing = BackingState::default();
+        let opened = import_score_bytes(br#"{"Title":"Existing","Lines":[]}"#, &library, &backing).unwrap();
+        for (file, hint) in [
+            (br#"{"mode":"vocal","parts":[{"lines":[{"main":"lyric"}]}]}"#.as_slice(), "AI 识谱与编排"),
+            (br#"{"Title":"Not a score","other":true}"#, "不是弦笺单曲谱"),
+            (br#"{"Songs":[]}"#, "导入旧版曲库"),
+        ] {
+            let error = import_score_bytes(file, &library, &backing).err().unwrap();
+            assert!(error.contains(hint), "{error}");
+            let library = library.lock().unwrap();
+            assert_eq!(library.song_count().unwrap(), 1);
+            let existing = library.score_meta(&opened.id).unwrap();
+            assert_eq!(existing.title, "Existing");
+            assert_eq!(existing.revision, opened.revision);
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -665,9 +703,8 @@ fn start_tab_preview(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     request: StartTabPreviewRequest,
+    generation: u32,
 ) -> Result<(), String> {
-    #[cfg(target_os = "android")]
-    let started_at = state.tab_preview_epoch();
     let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
     let json = library
         .lock()
@@ -697,7 +734,7 @@ fn start_tab_preview(
         follow_columns: from_editor,
         editor_session: request.editor_session,
         click,
-    }, #[cfg(target_os = "android")] started_at)
+    }, generation)
 }
 
 #[tauri::command(async)]
@@ -1109,7 +1146,7 @@ pub fn run() {
             let (library, location) = library_location::LibraryLocation::start(
                 app.path().app_data_dir()?, override_path,
             ).map_err(std::io::Error::other)?;
-            app.manage(soundfont_slots::SoundFontSlots::load(location.current_path()));
+            app.manage(soundfont_slots::SoundFontSlots::load(location.current_path(), location.is_read_only()));
             app.manage(location);
             app.manage(Mutex::new(library));
             app.manage(platform::tray::DesktopTray::load(app.path().app_config_dir()?));
@@ -1138,6 +1175,8 @@ pub fn run() {
             import_platform_open,
             decode_share_v1,
             decode_share_v2,
+            share_gzip::compress_share_gzip,
+            share_gzip::decompress_share_gzip,
             append_ai_score,
             ai_arrangement_source,
             theory_chord_shapes,
@@ -1177,11 +1216,14 @@ pub fn run() {
             preview_lyric_structure,
             align_stacked_lyrics,
             edit_tab,
+            backing::begin_tab_preview,
             start_tab_preview,
             tab_midi_steps,
             backing::stop_tab_preview,
             backing::tab_preview_status,
             backing::update_tab_editor_loop,
+            platform::pending_windows_exit,
+            platform::finish_windows_exit,
             platform::tray::desktop_tray_status,
             platform::set_practice_fullscreen,
             platform::open_external_url,
@@ -1235,6 +1277,7 @@ pub fn run() {
             export_library_backup,
             restore_library_backup,
             print_pdf::render_pdf,
+            backing::begin_backing,
             backing::start_backing,
             backing::set_backing_volume,
             backing::set_backing_click_gain,

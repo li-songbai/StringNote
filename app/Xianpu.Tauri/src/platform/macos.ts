@@ -9,6 +9,14 @@ export function scoreExportExtension(format: ScoreExportFormat, macosShell: bool
   return { suffix: format, filter: format === "xianpu.json" ? "json" : "zip" };
 }
 
-export function isMacOpenShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">) {
+type ShortcutKeys = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
+export function scoreClipboardShortcut(event: ShortcutKeys, macosShell: boolean): "c" | "v" | "d" | undefined {
+  if (event.altKey || event.shiftKey || event.ctrlKey === event.metaKey || (event.metaKey && !macosShell)) return;
+  const key = event.key.toLowerCase();
+  return key === "c" || key === "v" || key === "d" ? key : undefined;
+}
+
+export function isMacOpenShortcut(event: ShortcutKeys) {
   return event.key.toLowerCase() === "o" && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }

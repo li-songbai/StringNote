@@ -1,4 +1,5 @@
 import { usePlatform } from "@/platform";
+import { scoreClipboardShortcut } from "@/platform/macos";
 import { releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, Play, Settings2, SlidersHorizontal, Square } from "lucide-react";
@@ -80,7 +81,8 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   initialSection?: number;
   initialTone?: GuitarTone;
 }) {
-  const { androidPractice } = usePlatform();
+  const { androidPractice, macosShell } = usePlatform();
+  const shortcutKey = macosShell ? "⌘" : "Ctrl";
   const [section, setSection] = useState(initialSection);
   const [bar, setBar] = useState(0);
   const [copiedBar, setCopiedBar] = useState<{ source: TabBar; number: number }>();
@@ -465,7 +467,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
       const bytes = midi
         ? exportTabMidi(fragmentTitle, effectiveBpm, track.TimeSignature || "4/4", previewTone,
           await loadMidiSteps(selectedSection), track.Bars)
-        : new TextEncoder().encode(JSON.stringify({ ...track, Title: fragmentTitle }, null, 2));
+        : new TextEncoder().encode(JSON.stringify({ ...track, Title: fragmentTitle, CapoFretOverride: track.CapoFretOverride ?? null }, null, 2));
       if (!mounted.current) return;
       const path = await save({ defaultPath: `${name || "六线谱片段"}.${midi ? "mid" : "xianputab.json"}`,
         filters: [{ name: midi ? "标准 MIDI" : "六线谱片段", extensions: [midi ? "mid" : "json"] }] });
@@ -925,12 +927,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             disabled={busy || (!measure.Notes.length && !measure.ColumnMetas.length && !(measure.ChordMarks?.length))}
             title="清空当前小节的所有品位、时值与和弦标记（可撤销）"
             onClick={() => {
-              void editTab({
-                kind: "pasteBar",
-                section: selectedSection,
-                bar: selectedBar,
-                source: { ...measure, Notes: [], ColumnMetas: [], ChordMarks: [] },
-              });
+              void editTab({ kind: "clearBar", section: selectedSection, bar: selectedBar });
             }}>清空小节</Button>
           <Button type="button" size="xs" variant={narrowInspectorOpen ? "secondary" : "outline"}
             className="ml-auto lg:hidden" aria-expanded={narrowInspectorOpen}
@@ -941,14 +938,25 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
         </div>
         <ContextMenu.Root>
         <ContextMenu.Trigger asChild disabled={busy}>
-        <div className="tab-grid-editor grid min-w-0 gap-2" onContextMenu={(event) => {
+        <div className="tab-grid-editor grid min-w-0 gap-2" data-score-shortcut-scope onContextMenu={(event) => {
           if (!(event.target instanceof Element) ||
             !event.target.closest("[data-cell], [data-tab-staff]")) event.preventDefault();
         }}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) resetGridInput(); }}
             onKeyDown={(event) => {
-              if (previewing || (pending && !gridWrites.current) || event.altKey || event.metaKey || event.nativeEvent.isComposing
+              if (event.defaultPrevented || previewing || (pending && !gridWrites.current) || event.altKey || event.nativeEvent.isComposing
                 || (event.target !== staffPreview.current && !(event.target instanceof HTMLButtonElement))) return;
+              const clipboard = scoreClipboardShortcut(event, macosShell);
+              if (clipboard) {
+                if (busy) return;
+                event.preventDefault();
+                if (event.repeat) return;
+                if (clipboard === "c") copyBar();
+                if (clipboard === "v") void pasteBar();
+                if (clipboard === "d") void duplicateBar();
+                return;
+              }
+              if (event.metaKey) return;
               if (!event.ctrlKey && /^[0-9x]$/i.test(event.key)) {
                 event.preventDefault();
                 if (!event.repeat) typeFret(event.key.toLowerCase());
@@ -994,17 +1002,6 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
                 return;
               }
               if (busy) return;
-              if (event.ctrlKey && !event.shiftKey) {
-                const shortcut = event.key.toLowerCase();
-                if (shortcut === "c" || shortcut === "v" || shortcut === "d") {
-                  event.preventDefault();
-                  if (event.repeat) return;
-                  if (shortcut === "c") copyBar();
-                  if (shortcut === "v") void pasteBar();
-                  if (shortcut === "d") void duplicateBar();
-                  return;
-                }
-              }
               if ((event.key === "Insert" && !event.ctrlKey) ||
                 (event.key === "Delete" && event.shiftKey && !event.ctrlKey) ||
                 (event.key === "Backspace" && event.ctrlKey)) {
@@ -1215,11 +1212,11 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
           <Button type="button" size="xs" variant="outline" disabled={busy} title="Shift+Delete，后续内容跨小节左移"
             onClick={() => shiftSlot(false)}>删除本格</Button>
           <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void insertBar()}>后插小节</Button>
-          <Button type="button" size="xs" variant="outline" disabled={busy} title="Ctrl+C" onClick={copyBar}>复制小节</Button>
+          <Button type="button" size="xs" variant="outline" disabled={busy} title={`${shortcutKey}+C`} onClick={copyBar}>复制小节</Button>
           <Button type="button" size="xs" variant="outline" disabled={busy || !copiedBar}
-            title={copiedBar ? `将复制的第 ${copiedBar.number} 小节覆盖到当前小节（Ctrl+V）` : "先复制小节"}
+            title={copiedBar ? `用第 ${copiedBar.number} 小节覆盖当前小节，保留源网格（${shortcutKey}+V）` : "先复制小节"}
             onClick={() => void pasteBar()}>粘贴小节</Button>
-          <Button type="button" size="xs" variant="outline" disabled={busy} title="Ctrl+D"
+          <Button type="button" size="xs" variant="outline" disabled={busy} title={`${shortcutKey}+D`}
             onClick={() => void duplicateBar()}>复制并追加</Button>
           <Button type="button" size="xs" variant="outline" disabled={busy || barCount <= 1} onClick={() => void removeBar()}>删除本节</Button>
         </div>

@@ -273,6 +273,7 @@ impl Library {
         default_wpf_dir: Option<&Path>,
         duration_for: impl Fn(&[u8]) -> Option<f64>,
     ) -> Result<LegacyMigrationReport> {
+        self.ensure_writable()?;
         if !source_dir.is_dir() {
             return Err("所选旧版曲库目录不存在。".into());
         }

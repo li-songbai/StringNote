@@ -1,10 +1,12 @@
 import "./ear-trainer";
 import "./macos-platform";
+import { testDesktopSave } from "./desktop-save";
 import { chordAlternatives } from "../src/chord-diagram";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { exporter, importer, model } from "@coderline/alphatab/core";
 import { convertGuitarPro, legacyGpEncoding, loadGuitarPro } from "../src/guitar-pro";
-import { brotliCompressSync, crc32 } from "node:zlib";
+import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
@@ -24,14 +26,14 @@ import {
   suggestChordReharmonizations,
   suggestProgressionUpgrades,
 } from "../src/theory-coaches";
-import { compareSemver } from "../src/update-check";
+import { checkGithubReleaseUpdate, compareSemver, pickWindowsRelease, resolveDesktopUpdate } from "../src/update-check";
 import { confirmedDeckKey, deckLoopFromDrag } from "../src/real-song-deck";
 import { checkLessonQuiz, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
 import { analyzeSongHarmony, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
 import QRCode from "qrcode";
 import { exportScoreMidi, exportTabMidi } from "../src/midi-export";
-import { decodeShareInput, embedScoreInPng, encodeShareToken, encodeStealthMessage, extractScoreFromPng, looksLikeShareInput } from "../src/share-code";
-import { decodeQrFromRgba } from "../src/share-card";
+import { decodeShareInput, embedScoreInPng, encodeShareToken, encodeStealthMessage, extractScoreFromPng, looksLikeShareInput, prepareShare, writeShareClipboard } from "../src/share-code";
+import { chatQrOptions, decodeQrFromRgba, MAX_QR_TOKEN_LENGTH } from "../src/share-card";
 import { drawScore, editableScoreLayout, hitTestScore, layoutScore, nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, scorePageForLine, scorePageForTabPosition, tabPreviewBoxes, type Score } from "../src/score";
 import { hitTabStaff, layoutTabRows, tabColumnOffset, tabRhythmGroups, tabRhythmMarks, type TabSection } from "../src/tab";
 import { planWrittenLyricsCompaction } from "../src/ai-lyrics";
@@ -958,6 +960,17 @@ async function runAsyncChecks() {
   const decodedStealth = await decodeShareInput(stealth);
   assert.ok(looksLikeShareInput(stealth));
   assert.equal(decodedStealth.Title, midiSong.Title);
+  const preview = await prepareShare(midiSong);
+  assert.equal(preview.tokenLength, token.length);
+  assert.equal(preview.stealthLength, stealth.length);
+  assert.equal(preview.token(), token);
+  assert.equal(preview.stealth(), stealth);
+  for (const n of [2331, 2332, MAX_QR_TOKEN_LENGTH]) {
+    const { data, options } = chatQrOptions("a".repeat(n));
+    assert.equal(options.errorCorrectionLevel, n <= 2331 ? "M" : "L");
+    assert.ok(QRCode.create(data, options).version <= 40);
+  }
+  assert.throws(() => chatQrOptions("a".repeat(MAX_QR_TOKEN_LENGTH + 1)), /曲谱文件/);
 
   // Minimal valid PNG (8-byte sig + 12-byte IEND)
   const minimalPng = new Uint8Array([
@@ -974,15 +987,16 @@ async function runAsyncChecks() {
 
   // Real QR matrix -> RGBA -> jsQR -> decodeShareInput roundtrip
   const readQr = (payload: string) => {
-    const qr = QRCode.create(payload, { errorCorrectionLevel: "L" });
+    const { data, options } = chatQrOptions(payload);
+    const qr = QRCode.create(data, options);
     const mod = qr.modules.size;
     const scale = 4;
-    const pad = 4;
+    const pad = options.margin;
     const dim = (mod + pad * 2) * scale;
     const rgba = new Uint8ClampedArray(dim * dim * 4).fill(255);
     for (let y = 0; y < mod; y++) {
       for (let x = 0; x < mod; x++) {
-        if (!qr.modules.get(x, y)) continue;
+        if (!qr.modules.get(y, x)) continue;
         for (let dy = 0; dy < scale; dy++) {
           for (let dx = 0; dx < scale; dx++) {
             const px = ((y + pad) * scale + dy) * dim + ((x + pad) * scale + dx);
@@ -998,6 +1012,8 @@ async function runAsyncChecks() {
   const decodedQr = await readQr(token);
   assert.ok(decodedQr);
   assert.equal(decodedQr!.Title, midiSong.Title);
+  assert.deepEqual(decodedQr, decodedToken);
+  results.chatQrChecks = 9;
   const envelopeData = Buffer.concat([Buffer.from([0x58, 0x50, 5]),
     brotliCompressSync(Buffer.from([0, 1, 65, 0, 1, 67, 0, 0, 0]))]);
   const checksum = Buffer.alloc(4);
@@ -1035,6 +1051,115 @@ async function runAsyncChecks() {
     else Reflect.deleteProperty(globalThis, "window");
   }
   results.shareRoundtrips = 7;
+
+  // Simulate a WebKit without gzip streams, with native IPC backed here by zlib
+  // independently of the Web Streams implementation. The Rust codec is tested
+  // in share_gzip.rs.
+  const globals = ["CompressionStream", "DecompressionStream", "isTauri", "window"] as const;
+  const restore = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+  const gzipCalls: string[] = [];
+  try {
+    for (const key of globals.slice(0, 2)) Object.defineProperty(globalThis, key, { configurable: true, value: undefined });
+    Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
+      async invoke(command: string, bytes: Uint8Array) {
+        gzipCalls.push(command);
+        const input = Buffer.from(bytes);
+        const converted = command === "compress_share_gzip" ? gzipSync(input) : gunzipSync(input);
+        return Uint8Array.from(converted).buffer;
+      },
+    } } });
+    const score = { ...midiSong, Title: "松风晴日 🎸", Artist: "StringNote" };
+    const fallbackToken = await encodeShareToken(score);
+    assert.deepEqual(await decodeShareInput(fallbackToken), score);
+    assert.deepEqual(await decodeShareInput(await encodeStealthMessage(score)), score);
+    const fallbackPng = await embedScoreInPng(minimalPng, score);
+    assert.deepEqual(await extractScoreFromPng(fallbackPng), score);
+    assert.deepEqual(await decodeShareInput(token), midiSong);
+    assert.deepEqual(await extractScoreFromPng(embedded), midiSong);
+    Object.defineProperty(globalThis, "isTauri", { configurable: true, value: false });
+    await assert.rejects(encodeShareToken(score), /浏览器不支持 gzip/);
+    assert.deepEqual(gzipCalls, [
+      "compress_share_gzip", "decompress_share_gzip",
+      "compress_share_gzip", "decompress_share_gzip",
+      "compress_share_gzip", "decompress_share_gzip",
+      "decompress_share_gzip", "decompress_share_gzip",
+    ]);
+    // Restore the standard reader while keeping the fallback-generated data.
+    Object.defineProperty(globalThis, "DecompressionStream", restore[1]!);
+    assert.deepEqual(await decodeShareInput(fallbackToken), score);
+    assert.deepEqual(await extractScoreFromPng(fallbackPng), score);
+  } finally {
+    globals.forEach((key, index) => {
+      if (restore[index]) Object.defineProperty(globalThis, key, restore[index]!);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  results.shareGzipFallbackChecks = 8;
+
+  const denseFile = "docs/samples/wo-bu-nan-guo-li-ronghao-share.txt";
+  const denseToken = readFileSync(existsSync(denseFile) ? denseFile : "../../" + denseFile, "utf8").trim();
+  const denseScore = await decodeShareInput(denseToken);
+  const tauriFlag = Object.getOwnPropertyDescriptor(globalThis, "isTauri");
+  let compactCalls = 0;
+  try {
+    Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
+      async invoke(command: string, input: Uint8Array, options: { headers: Record<string, string> }) {
+        assert.equal(command, "compress_share_gzip");
+        assert.equal(options.headers["x-stringnote-compact"], "1");
+        compactCalls++;
+        return Uint8Array.from(gzipSync(input, { level: 9 })).buffer;
+      },
+    } } });
+    assert.ok(denseToken.length > MAX_QR_TOKEN_LENGTH);
+    const shortQr = await prepareShare(denseScore, MAX_QR_TOKEN_LENGTH);
+    assert.ok(shortQr.tokenLength <= MAX_QR_TOKEN_LENGTH);
+    assert.equal(shortQr.tokenLength, shortQr.token().length);
+    assert.deepEqual(await readQr(shortQr.token()), denseScore);
+    assert.deepEqual(await extractScoreFromPng(await embedScoreInPng(minimalPng, denseScore, shortQr.token())), denseScore);
+    await prepareShare(midiSong, MAX_QR_TOKEN_LENGTH);
+    assert.equal(compactCalls, 1, "small scores never need the native compact retry");
+  } finally {
+    if (tauriFlag) Object.defineProperty(globalThis, "isTauri", tauriFlag);
+    else Reflect.deleteProperty(globalThis, "isTauri");
+    if (windowProperty) Object.defineProperty(globalThis, "window", windowProperty);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+  results.compactChatShareChecks = 6;
+
+  const itemDescriptor = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  class ClipboardItemFixture {
+    constructor(readonly data: Record<string, Promise<Blob>>) {}
+  }
+  const copied: string[] = [];
+  let writeStarted = false;
+  try {
+    Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: ClipboardItemFixture });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async write([item]: ClipboardItemFixture[]) {
+        writeStarted = true;
+        copied.push(await (await item.data["text/plain"]).text());
+      },
+      async writeText(text: string) { copied.push(text); },
+    } });
+    let complete!: (text: string) => void;
+    const delayed = new Promise<string>((resolve) => { complete = resolve; });
+    const pendingCopy = writeShareClipboard(() => delayed, true);
+    assert.equal(writeStarted, true, "WebKit clipboard call starts while the click is still active");
+    assert.deepEqual(copied, []);
+    complete("已编码曲谱");
+    await pendingCopy;
+    Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: undefined });
+    await writeShareClipboard(async () => "兼容复制", true);
+    assert.deepEqual(copied, ["已编码曲谱", "兼容复制"]);
+  } finally {
+    if (itemDescriptor) Object.defineProperty(globalThis, "ClipboardItem", itemDescriptor);
+    else Reflect.deleteProperty(globalThis, "ClipboardItem");
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 
   // B1: Theory coaches (triads, shells, voice leading, reharmonization, upgrades, jam targeting)
   const triads123 = computeCloseVoiceTriads("C", std, 0, "123");
@@ -1113,7 +1238,40 @@ async function runAsyncChecks() {
   assert.ok(compareSemver("v1.6.7", "1.6.6") > 0);
   assert.ok(compareSemver("1.6.7", "1.6.7-beta.1") > 0);
   assert.equal(compareSemver("v2.0.0", "2.0.0"), 0);
-  results.sectionBChecks = 20;
+  {
+    const release = (tag_name: string, assets: string[], flags: { prerelease?: boolean; draft?: boolean } = {}) =>
+      ({ tag_name, assets: assets.map((name) => ({ name, state: "uploaded" })), ...flags });
+    const list = [
+      release("android-v9.0.0", ["StringNote-Android-9.0.0-arm64.apk"]),
+      release("v8.0.0", ["StringNote-macos-8.0.0-arm64.dmg"]),
+      release("v7.0.0", ["StringNote-Setup-7.0.0-x64.exe"], { draft: true }),
+      release("v2.0.1", ["StringNote-Setup-2.0.1-x64.exe"]),
+      release("v2.0.4-beta.1", ["StringNote-Setup-2.0.4-beta.1-x64.exe"], { prerelease: true }),
+      release("v2.0.3", ["StringNote-Setup-2.0.3-x64.exe"]),
+      release("v2.1.0", ["StringNote-Setup-2.0.2-x64.exe"]),
+    ];
+    assert.equal(pickWindowsRelease(list)?.tag_name, "v2.0.3");
+    assert.equal(pickWindowsRelease(list, true)?.tag_name, "v2.0.4-beta.1");
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify(list));
+    try {
+      const manual = await resolveDesktopUpdate("2.0.2", async () => { throw new Error("Android-only latest.json"); });
+      assert.equal(manual.nativeUpdate, null);
+      assert.equal(manual.info.latestVersion, "2.0.3");
+      assert.equal((await checkGithubReleaseUpdate("2.0.3")).hasUpdate, false);
+      const native = { version: "2.0.4", download: async () => {}, install: async () => {} };
+      const result = await resolveDesktopUpdate("2.0.3", async () => native, async () => {
+        assert.fail("A native update does not need the GitHub API");
+      });
+      assert.equal(result.nativeUpdate, native);
+      assert.equal(result.info.latestVersion, "2.0.4");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+  results.sectionBChecks = 27;
+  await testDesktopSave();
+  results.desktopSaveChecks = 1;
 
   // Native prewarm and playback reuse the same pending request; a failed or stale
   // response must not replace samples from the currently selected SoundFont.

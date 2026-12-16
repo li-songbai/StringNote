@@ -638,3 +638,66 @@ html[data-platform="android"] .android-board-settings-dialog { --android-dialog-
   .theory-studio[data-android-landscape-learning] .theory-fretboard[data-caged] { padding-top: 0; }
   .theory-studio[data-android-landscape-learning] .fretboard-caged-mark { display: none; }
 }
+
+/* Short landscape stays a two-column card; text input is optional, not the first action. */
+html[data-platform="android"] .custom-chord-text[data-compact-closed] { display: none; }
+@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
+  html[data-platform="android"] dialog.custom-chord-dialog { --android-dialog-width: 680px; }
+  .custom-chord-dialog .studio-editor-dialog-header { padding-block: 6px; }
+  .custom-chord-dialog .studio-dialog-heading p { display: none; }
+  .custom-chord-dialog .custom-chord-form {
+    grid-template-columns: minmax(0, 1fr) minmax(138px, 30%);
+    grid-template-rows: auto auto 1fr auto;
+    gap: 4px 10px;
+    padding: 8px 10px 0;
+    align-items: start;
+  }
+  .custom-chord-dialog .custom-chord-visual { display: contents; }
+  .custom-chord-dialog .custom-chord-fields { grid-area: 1 / 2; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .custom-chord-dialog .custom-chord-frets { grid-area: 1 / 1 / 4; padding: 6px; }
+  .custom-chord-dialog .custom-chord-frets button { min-height: 26px; }
+  .custom-chord-dialog .custom-chord-frets button[aria-pressed] { height: clamp(26px, 7dvh, 32px); }
+  .custom-chord-dialog .custom-chord-preview { grid-area: 2 / 2; gap: 4px; }
+  .custom-chord-dialog .custom-chord-preview > div { padding: 4px; }
+  .custom-chord-dialog .custom-chord-preview > div > svg { width: auto; height: clamp(55px, 19dvh, 92px); }
+  .custom-chord-dialog .custom-chord-advanced { grid-area: 3 / 2; }
+  .custom-chord-dialog .custom-chord-error { grid-column: 1 / -1; }
+  .custom-chord-dialog .custom-chord-actions { grid-column: 1 / -1; margin-inline: -10px; padding-block: 4px; }
+  .custom-chord-advanced-toggle { min-height: 32px; color: var(--brand); }
+}
+
+
+@media (orientation: portrait) {
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-form { padding: 10px; gap: 10px; }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-fields {
+    grid-template-columns: minmax(0, 1fr) auto; gap: 6px;
+  }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-preview > div { padding: 4px 6px; }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-preview > div > svg { width: 74px; height: auto; }
+}
+@media (orientation: portrait) and (min-width: 375px) {
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-visual {
+    grid-template-columns: minmax(0, 1fr) 80px; gap: 6px; align-items: start;
+  }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-frets { padding: 4px; }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-frets > div:first-child span { display: none; }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-preview button {
+    font-size: 11px; padding-inline: 4px; white-space: normal;
+  }
+  html[data-platform="android"] .custom-chord-dialog .custom-chord-preview > div span { overflow-wrap: anywhere; text-align: center; }
+}
+@media (orientation: landscape) and (max-height: 479.98px) and (min-width: 620px) {
+  html[data-platform="android"] dialog.custom-chord-dialog { --android-dialog-ratio: .88; }
+  .custom-chord-dialog .custom-chord-fields { grid-template-columns: minmax(0, 1fr) auto; }
+  .custom-chord-dialog .custom-chord-fields label { gap: 2px; }
+  .custom-chord-dialog .custom-chord-fields input { min-width: 0; }
+  .custom-chord-dialog .custom-chord-frets > div:first-child { margin-bottom: 2px; }
+  .custom-chord-dialog .custom-chord-frets > div:first-child span { display: none; }
+  .custom-chord-dialog .custom-chord-frets button { height: 25px; min-height: 25px; }
+  .custom-chord-dialog .custom-chord-frets button[aria-pressed] { height: 25px; }
+  .custom-chord-dialog .custom-chord-frets > div:nth-last-child(2) { gap: 2px; padding: 3px; }
+  .custom-chord-dialog .custom-chord-frets > div:last-child { margin-top: 3px; }
+  .custom-chord-dialog .custom-chord-preview > div { padding: 3px; }
+  .custom-chord-dialog .custom-chord-preview > div > svg { height: clamp(46px, 16dvh, 76px); }
+  .custom-chord-dialog .custom-chord-preview button { min-height: 29px; }
+}

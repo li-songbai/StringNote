@@ -2,7 +2,8 @@ pub(super) mod tray;
 pub(super) mod file_open;
 
 pub(crate) fn desktop_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.plugin(tauri_plugin_process::init())
+    builder.manage(tray::DesktopExit::default())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
 }
 

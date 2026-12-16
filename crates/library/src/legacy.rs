@@ -308,6 +308,7 @@ fn extract_legacy_db_custom_chords(legacy: &Connection) -> Result<Vec<LibraryCus
 
 impl Library {
     pub fn import_legacy_json(&mut self, bytes: &[u8]) -> Result<LegacyImport> {
+        self.ensure_writable()?;
         let document: serde_json::Value = decode_json(bytes)?;
         let songs = document
             .get("Songs")
@@ -358,6 +359,7 @@ impl Library {
 
     /// Accept the standalone .db produced by the WPF online backup, never the active database.
     pub fn import_legacy_snapshot(&mut self, snapshot: &[u8]) -> Result<LegacyImport> {
+        self.ensure_writable()?;
         let parent = self.assets.parent().expect("assets have a library directory");
         let (_file, legacy) = readonly_legacy_snapshot(snapshot, Some(parent))?;
         let has_audio: bool = legacy.query_row(

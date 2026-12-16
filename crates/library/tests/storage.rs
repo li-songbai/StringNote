@@ -591,7 +591,15 @@ fn imports_legacy_tab_fragment_and_preserves_destination_identity() {
     assert!(store.edit(&song.id, edited.revision, |score| score.edit_tab(TabEdit::ImportFragment {
         section: 0, text: r#"{"Title":"whole score","Lines":[]}"#.into()
     })).is_err());
-    let undone = store.move_history(&song.id, edited.revision, HistoryAction::Undo).unwrap();
+    let inherited = store.edit(&song.id, edited.revision, |score| score.edit_tab(TabEdit::ImportFragment {
+        section: 0, text: r#"{"CapoFretOverride":null,"Bars":[{"Notes":[{"Fret":"0"}]}]}"#.into(),
+    })).unwrap();
+    let inherited_section = serde_json::to_value(&inherited.score.tab_sections[0]).unwrap();
+    assert!(inherited_section.get("CapoFretOverride").is_none());
+    assert_eq!(inherited_section["Id"], "destination");
+    let restored_override = store.move_history(&song.id, inherited.revision, HistoryAction::Undo).unwrap();
+    assert_eq!(restored_override.score, edited.score);
+    let undone = store.move_history(&song.id, restored_override.revision, HistoryAction::Undo).unwrap();
     assert_eq!(undone.score, song.pack.score);
 }
 
@@ -661,7 +669,7 @@ fn shifts_tab_slots_across_measures_and_undoes_the_added_measure() {
 }
 
 #[test]
-fn pastes_tab_bar_using_destination_grid_and_preserves_history() {
+fn pastes_tab_bar_using_source_grid_and_preserves_history() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = Library::open(temp.path()).unwrap();
     let mut input = pack();
@@ -678,24 +686,27 @@ fn pastes_tab_bar_using_destination_grid_and_preserves_history() {
     let bars = &pasted.score.tab_sections[0].bars;
     assert_eq!(bars[0], song.pack.score.tab_sections[0].bars[0]);
     let target = serde_json::to_value(&bars[1]).unwrap();
-    assert_eq!(target["ColumnCount"], 4);
+    assert_eq!(target["ColumnCount"], 8);
     assert_eq!(target["Marker"], "A");
     assert_eq!(target["TimeSignature"], "6/8");
     assert_eq!(target["PickupTicks"], 480);
     assert_eq!(target["RepeatEnd"], true);
     assert!(target.get("RepeatStart").is_none());
-    assert_eq!(target["Notes"].as_array().unwrap().len(), 3);
+    assert_eq!(target["Notes"].as_array().unwrap().len(), 4);
     assert_eq!(target["Notes"][0]["Column"], 0);
-    assert_eq!(target["Notes"][0]["Fret"], "5");
+    assert_eq!(target["Notes"][0]["Fret"], "3");
     assert_eq!(target["Notes"][1]["Column"], 1);
-    assert_eq!(target["Notes"][1]["GraceFret"], "5");
+    assert_eq!(target["Notes"][1]["Fret"], "5");
     assert_eq!(target["Notes"][2]["Column"], 2);
+    assert_eq!(target["Notes"][2]["GraceFret"], "5");
+    assert_eq!(target["Notes"][3]["Column"], 3);
     assert_eq!(target["ColumnMetas"][0]["TupletGroup"], 3);
-    assert_eq!(target["ChordMarks"][0]["Column"], 1);
+    assert_eq!(target["ChordMarks"][0]["Column"], 2);
     assert_eq!(target["ChordMarks"][0]["Text"], "Dm");
     drop(store);
     let mut store = Library::open(temp.path()).unwrap();
     let undone = store.move_history(&song.id, pasted.revision, HistoryAction::Undo).unwrap();
+    assert_eq!(undone.score.tab_sections[0].bars[1].column_count, 4);
     assert_eq!(undone.score, song.pack.score);
     let redone = store.move_history(&song.id, undone.revision, HistoryAction::Redo).unwrap();
     assert_eq!(redone.score, pasted.score);
@@ -1816,4 +1827,22 @@ fn rejects_corrupted_backup_without_modifying_existing_library() {
 
     let loaded = library.load(&imported.id).unwrap();
     assert_eq!(loaded.pack.score.title, pack().score.title);
+}
+
+#[test]
+fn reimport_refuses_a_damaged_same_hash_audio_file_without_overwriting_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let original = library.import(pack()).unwrap();
+    let path = original.audio_path.unwrap();
+    let source_audio = pack().audio.unwrap();
+    assert_eq!(fs::read(&path).unwrap(), source_audio);
+
+    let mut corrupt = source_audio;
+    *corrupt.last_mut().unwrap() ^= 1;
+    fs::write(&path, &corrupt).unwrap();
+    let error = library.import(pack()).err().unwrap();
+    assert!(error.to_string().contains("音频资源，但内容已损坏"), "{error}");
+    assert_eq!(library.song_count().unwrap(), 1);
+    assert_eq!(fs::read(path).unwrap(), corrupt);
 }

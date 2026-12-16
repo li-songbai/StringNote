@@ -52,6 +52,7 @@ impl Library {
         audio: Vec<u8>,
         settings: DeckBackingSettings,
     ) -> Result<Entry> {
+        self.ensure_writable()?;
         let key = settings.key()?;
         let Some((id, revision)) = target else {
             let safe_name = filename.rsplit(['/', '\\']).next().unwrap_or_default();

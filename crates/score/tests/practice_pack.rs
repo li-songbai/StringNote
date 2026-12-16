@@ -59,6 +59,36 @@ fn rejects_missing_score_and_invalid_backing_path() {
 }
 
 #[test]
+fn practice_archive_requires_the_same_score_structure_as_a_single_file() {
+    let invalid = br#"{"mode":"electric_tab","title":"AI draft","sections":[{"bars":[{}]}]}"#;
+    let error = PracticePack::read(archive(&[("song.xianpu.json", invalid)])).unwrap_err();
+    assert!(error.to_string().contains("AI 识谱与编排"));
+    let score_only = PracticePack::read(archive(&[("song.xianpu.json", SCORE.as_bytes())])).unwrap();
+    assert_eq!(score_only.score.lines[0].text, "春🎸风");
+    assert!(score_only.backing.is_none() && score_only.audio.is_none());
+}
+
+#[test]
+fn declared_backing_must_be_present_and_non_empty_but_score_only_archive_is_valid() {
+    let mut entries = vec![
+        ("song.xianpu.json", SCORE.as_bytes()),
+        ("backing.json", br#"{"AudioEntry":"audio/track.wav","BaseBpm":80}"#.as_slice()),
+    ];
+    for audio in [None, Some(b"".as_slice())] {
+        if let Some(audio) = audio {
+            entries.push(("audio/track.wav", audio));
+        }
+        let error = PracticePack::read(archive(&entries)).unwrap_err().to_string();
+        assert!(error.contains("音频缺失或为空"), "{error}");
+    }
+    for metadata in [b"null".as_slice(), br#"{"AudioEntry":"","BaseBpm":80}"#] {
+        let score_only = PracticePack::read(archive(&[
+            ("song.xianpu.json", SCORE.as_bytes()), ("backing.json", metadata),
+        ])).unwrap();
+        assert!(score_only.backing.is_none() && score_only.audio.is_none());
+    }
+}
+#[test]
 fn rejects_too_many_pack_entries() {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..33 {

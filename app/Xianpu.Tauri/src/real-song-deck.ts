@@ -1,5 +1,6 @@
 import { invokeBinary } from "./platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopSaveInProgress } from "./desktop-save";
 import type { AudioKeyResult } from "@/ear-trainer";
 
 export type DeckTrack = {
@@ -100,10 +101,13 @@ export const readDeckTracks = () => writeSerial(async () => {
   await migrateDeck();
   return invoke<DeckTrack[]>("list_real_song_tracks");
 });
-export const addDeckTrack = (file: File) => writeSerial(async () => {
-  await migrateDeck();
-  return nativeAdd(file);
-});
+export const addDeckTrack = (file: File) => {
+  if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未开始导入这首歌。"));
+  return writeSerial(async () => {
+    await migrateDeck();
+    return nativeAdd(file);
+  });
+};
 export const readDeckFile = async (track: DeckTrack): Promise<File> => {
   const audio = await invoke<ArrayBuffer>("read_real_song_audio", { id: track.id });
   return new File([audio], track.name, { type: track.mime });
@@ -115,10 +119,12 @@ async function flushTrack(id: string) {
   if (pendingSettings.get(id) === track) pendingSettings.delete(id);
 }
 export const writeDeckTrack = (track: DeckTrack) => {
+  if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未接收新改动。"));
   pendingSettings.set(track.id, track);
   return writeSerial(() => flushTrack(track.id));
 };
 export function saveDeckKey(id: string, key: DeckKeyChoice, latest: () => DeckTrack | undefined) {
+  if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未接收新调号。"));
   return writeSerial(async () => {
     const track = latest();
     if (!track) return false;
@@ -131,10 +137,19 @@ export function saveDeckKey(id: string, key: DeckKeyChoice, latest: () => DeckTr
   });
 }
 
-export const removeDeckTrack = (id: string) => writeSerial(async () => {
-  await invoke<void>("remove_real_song_track", { id });
-  pendingSettings.delete(id);
-});
+export const removeDeckTrack = (id: string) => {
+  if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未移除此歌曲。"));
+  return writeSerial(async () => {
+    await invoke<void>("remove_real_song_track", { id });
+    pendingSettings.delete(id);
+  });
+};
+
+export function settleRealSongDeck() {
+  return writeSerial(async () => {
+    for (const id of pendingSettings.keys()) await flushTrack(id);
+  });
+}
 
 export function maintainRealSongDeck<T>(operation: () => Promise<T>, reload = false) {
   return writeSerial(async () => {

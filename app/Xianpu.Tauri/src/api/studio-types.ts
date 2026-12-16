@@ -30,10 +30,17 @@ export type StudioMode = "compose" | "practice" | "drill" | "theory";
 export type ComposeTab = "none" | "score" | "details";
 export type OverlayDrawer = "none" | "ai" | "tuner" | "harmony" | "share" | "settings";
 
-export type LibraryEditModal = {
+export type ScoreRevision = { id: string; revision: number };
+
+export type LibraryEditModal = ScoreRevision & {
   kind: "rename" | "category" | "lyrics";
+  title: string;
   text: string;
 };
+
+export function isSameScoreRevision(expected: ScoreRevision, current: ScoreRevision | null): boolean {
+  return current?.id === expected.id && current.revision === expected.revision;
+}
 
 export type LibraryLocation = {
   current: string;
@@ -41,6 +48,8 @@ export type LibraryLocation = {
   nativeDirectoryControls: boolean;
   revealInFinder: boolean;
   pendingParent?: string | null;
+  pendingRecovery?: boolean;
+  readOnly?: boolean;
   lockedByEnv: boolean;
   warning?: string | null;
 };

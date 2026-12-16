@@ -28,10 +28,12 @@ impl Library {
     }
 
     pub fn save_theory_notebook(&mut self, cards: &[NotebookCard]) -> Result<()> {
+        self.ensure_writable()?;
         write_notebook(&self.conn, cards)
     }
 
     pub fn merge_theory_notebook(&mut self, incoming: Vec<NotebookCard>) -> Result<Vec<NotebookCard>> {
+        self.ensure_writable()?;
         let tx = self.conn.transaction()?;
         let cards = merge_notebooks(read_notebook(&tx)?, incoming);
         write_notebook(&tx, &cards)?;

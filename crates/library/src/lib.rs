@@ -26,13 +26,13 @@ pub use notebook::NotebookCard;
 pub use media_cleanup::{MediaCleanupPreview, MediaCleanupResult};
 pub use snapshots::LibrarySnapshot;
 pub use real_song::{MAX_DECK_AUDIO_BYTES, RealSongSettings, RealSongTrack};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     error::Error,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use stringnote_score::{BackingMetadata, PracticePack, Score, decode_json};
@@ -50,6 +50,7 @@ pub struct Library {
     directory: PathBuf,
     conn: Connection,
     assets: PathBuf,
+    read_only: bool,
 }
 
 #[derive(Serialize)]
@@ -125,9 +126,62 @@ END;";
 
 impl Library {
     pub fn open(directory: &Path) -> Result<Self> {
+        Self::open_writable(directory, true)
+    }
+
+    /// Open a routed library without creating a replacement database on a missing drive.
+    pub fn open_existing(directory: &Path) -> Result<Self> {
+        Self::open_writable(directory, false)
+    }
+
+    /// Browse an old copy without initializing/migrating its schema or writing contents.
+    pub fn open_read_only(directory: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            directory.join("stringnote.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let version: String = conn.query_row(
+            "SELECT value FROM schema_meta WHERE key = 'version'",
+            [],
+            |row| row.get(0),
+        )?;
+        if version != "3" {
+            return Err("旧曲库副本的格式不支持只读浏览。".into());
+        }
+        Ok(Self {
+            directory: directory.to_path_buf(),
+            conn,
+            assets: directory.join("assets"),
+            read_only: true,
+        })
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    fn ensure_writable(&self) -> Result<()> {
+        if self.read_only {
+            return Err("当前是只读旧曲库副本，未保存更改。请重新连接原曲库并重启，或在设置中从旧副本恢复到新目录。".into());
+        }
+        Ok(())
+    }
+
+    fn open_writable(directory: &Path, allow_create: bool) -> Result<Self> {
+        if allow_create {
+            fs::create_dir_all(directory)?;
+        }
+        let db_path = directory.join("stringnote.db");
+        let mut conn = if allow_create {
+            Connection::open(db_path)?
+        } else {
+            Connection::open_with_flags(
+                db_path,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?
+        };
         let assets = directory.join("assets");
         fs::create_dir_all(&assets)?;
-        let mut conn = Connection::open(directory.join("stringnote.db"))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let exists: bool = tx.query_row(
@@ -143,6 +197,9 @@ impl Library {
             )?;
             version
         } else {
+            if !allow_create {
+                return Err("原曲库数据库缺少有效结构，未重新初始化。".into());
+            }
             tx.execute_batch(SCHEMA)?;
             "1".to_owned()
         };
@@ -165,10 +222,12 @@ impl Library {
             directory: directory.to_path_buf(),
             conn,
             assets,
+            read_only: false,
         })
     }
 
     pub fn import(&mut self, mut pack: PracticePack) -> Result<Entry> {
+        self.ensure_writable()?;
         let id = Uuid::new_v4().simple().to_string();
         pack.score.set_id(&id);
         let tx = self
@@ -203,6 +262,7 @@ impl Library {
     }
 
     pub fn duplicate_score(&mut self, source_id: &str, revision: i64) -> Result<Entry> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -221,6 +281,7 @@ impl Library {
     }
 
     pub fn delete_score(&mut self, id: &str, revision: i64) -> Result<()> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -247,6 +308,7 @@ impl Library {
         filename: &str,
         audio: Vec<u8>,
     ) -> Result<Entry> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -274,6 +336,7 @@ impl Library {
     }
 
     pub fn detach_backing(&mut self, id: &str, revision: i64) -> Result<Entry> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -300,6 +363,7 @@ impl Library {
         range: Option<(f64, f64)>,
         speed_ratio: Option<f64>,
     ) -> Result<(i64, BackingMetadata)> {
+        self.ensure_writable()?;
         if speed_ratio.is_some_and(|speed| !(0.5..=1.5).contains(&speed)) {
             return Err("伴奏倍率须在 0.50x 至 1.50x 之间。".into());
         }
@@ -461,6 +525,7 @@ impl Library {
     }
 
     pub fn create_category(&mut self, label: &str) -> Result<()> {
+        self.ensure_writable()?;
         let label = label.trim();
         if label.is_empty() || label.chars().any(char::is_control) {
             return Err("请输入单行分类名称。".into());
@@ -485,6 +550,7 @@ impl Library {
         rename_to: Option<&str>,
         current_id: Option<&str>,
     ) -> Result<CategoryChange> {
+        self.ensure_writable()?;
         let protected = |name: &str| {
             PROTECTED_CATEGORIES
                 .iter()
@@ -635,11 +701,33 @@ fn store_audio(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<Stri
 fn store_asset_bytes(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<String> {
     let hash = hex_digest(bytes);
     let path = assets.join(&hash);
-    if !path.is_file() {
-        let mut staged = NamedTempFile::new_in(assets)?;
-        staged.write_all(bytes)?;
-        staged.as_file().sync_all()?;
-        staged.persist_noclobber(path)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            // A hash in the filename is not proof that a previously saved resource is still valid.
+            // Compare against the new bytes with a small buffer; do not rewrite an existing asset.
+            let damaged = || format!("本地已有同名摘要的音频资源，但内容已损坏（{hash}）。请用完整曲库备份恢复。");
+            if !metadata.is_file() || metadata.len() != bytes.len() as u64 {
+                return Err(damaged().into());
+            }
+            let mut file = fs::File::open(&path)?;
+            let mut buffer = [0u8; 64 * 1024];
+            for chunk in bytes.chunks(buffer.len()) {
+                let buffer = &mut buffer[..chunk.len()];
+                if file.read_exact(buffer).is_err() || buffer != chunk {
+                    return Err(damaged().into());
+                }
+            }
+            if file.read(&mut buffer[..1])? != 0 {
+                return Err(damaged().into());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut staged = NamedTempFile::new_in(assets)?;
+            staged.write_all(bytes)?;
+            staged.as_file().sync_all()?;
+            staged.persist_noclobber(path)?;
+        }
+        Err(error) => return Err(error.into()),
     }
     tx.execute(
         "INSERT INTO media_assets VALUES (?1, ?2) ON CONFLICT(sha256) DO NOTHING",

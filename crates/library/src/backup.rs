@@ -1,4 +1,7 @@
 use crate::{Library, Result, drill_progress, hex_digest, notebook, real_song};
+use crate::snapshots::{
+    MAX_SNAPSHOT_DB_BYTES, copy_bounded_snapshot_db, ensure_snapshot_db_pages, ensure_snapshot_db_size,
+};
 use rusqlite::{
     Connection,
     backup::{Backup, StepResult},
@@ -54,15 +57,14 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?;
         drop(stmt);
 
-        let snapshot = NamedTempFile::new_in(&self.directory)?;
-        let snapshot_path = snapshot.into_temp_path();
+        let temp_dir = tempfile::tempdir()?;
+        let snapshot_path = temp_dir.path().join("stringnote.db");
         let path_str = snapshot_path.to_str().ok_or("无法生成临时曲库备份路径。")?;
-        // VACUUM INTO requires the target file not to exist yet.
-        fs::remove_file(&snapshot_path)?;
+        // VACUUM INTO writes a separate snapshot; the source database may be read-only.
         self.conn
             .execute("VACUUM INTO ?1", rusqlite::params![path_str])?;
+        ensure_snapshot_db_size(fs::metadata(&snapshot_path)?.len(), MAX_SNAPSHOT_DB_BYTES)?;
         let db_bytes = fs::read(&snapshot_path)?;
-        let _ = snapshot_path.close();
 
         let notebook_cards = notebook::read_notebook(&self.conn)?.len();
         let manifest = serde_json::to_vec_pretty(&BackupManifest {
@@ -116,6 +118,11 @@ impl Library {
     }
 
     pub fn restore_backup(&mut self, bytes: &[u8]) -> Result<BackupSummary> {
+        self.restore_backup_with_db_limit(bytes, MAX_SNAPSHOT_DB_BYTES)
+    }
+
+    fn restore_backup_with_db_limit(&mut self, bytes: &[u8], db_limit: u64) -> Result<BackupSummary> {
+        self.ensure_writable()?;
         let mut archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|_| "无法读取曲库备份文件，请确认它是有效的 .zip 备份包。")?;
         if archive.len() > MAX_ENTRIES
@@ -143,10 +150,11 @@ impl Library {
 
         let mut staged_db = NamedTempFile::new_in(&self.directory)?;
         {
-            let mut db_file = archive
+            let db_file = archive
                 .by_name("stringnote.db")
                 .map_err(|_| "曲库备份缺少 stringnote.db。")?;
-            std::io::copy(&mut db_file, &mut staged_db)?;
+            ensure_snapshot_db_size(db_file.size(), db_limit)?;
+            copy_bounded_snapshot_db(db_file, &mut staged_db, db_limit)?;
             staged_db.flush()?;
         }
 
@@ -228,6 +236,9 @@ impl Library {
             return Err("备份真歌数量与清单不一致。".into());
         }
         let real_songs = self.merge_local_real_songs(&mut check, &expected_hashes)?;
+        // Migrations and merges may expand the DB. Verify the state we would actually
+        // publish can still be saved as a future safety snapshot, before writing any assets.
+        ensure_snapshot_db_pages(&check, db_limit)?;
 
         let mut extracted_assets: Vec<(String, Vec<u8>)> =
             Vec::with_capacity(expected_hashes.len());
@@ -278,4 +289,54 @@ impl Library {
 
 fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stringnote_score::{BackingMetadata, PracticePack, Score};
+
+    #[test]
+    fn rejects_oversize_archive_database_and_post_merge_growth_before_commit() {
+        let source_dir = tempfile::tempdir().unwrap();
+        let target_dir = tempfile::tempdir().unwrap();
+        let mut source = Library::open(source_dir.path()).unwrap();
+        let mut target = Library::open(target_dir.path()).unwrap();
+        let card = |id: &str| crate::NotebookCard {
+            id: id.into(),
+            title: id.into(),
+            tag: String::new(),
+            body: "a".repeat(512 * 1024),
+            summary: String::new(),
+            snapshot: serde_json::json!({}),
+        };
+        source.save_theory_notebook(&[card("archive")]).unwrap();
+        target.save_theory_notebook(&[card("local")]).unwrap();
+        source.import(PracticePack {
+            score: Score::new_lyric_score(),
+            backing: Some(BackingMetadata::default()),
+            audio: Some(b"RIFF\0\0\0\0WAVEfixture".to_vec()),
+        }).unwrap();
+        let existing = target.import(PracticePack {
+            score: Score::new_lyric_score(), backing: None, audio: None,
+        }).unwrap();
+
+        let backup = source.export_backup().unwrap();
+        let archive_db_size = ZipArchive::new(Cursor::new(&backup)).unwrap()
+            .by_name("stringnote.db").unwrap().size();
+        // Small budgets exercise both branches without hundreds of MiB of CI disk I/O.
+        // The larger one permits the source DB but not the merged notebook.
+        for limit in [archive_db_size - 1, archive_db_size + 256 * 1024] {
+            let error = target.restore_backup_with_db_limit(&backup, limit).unwrap_err();
+            assert!(error.to_string().contains("安全快照上限"), "{error}");
+            assert!(target.load(&existing.id).is_ok());
+            assert_eq!(target.theory_notebook().unwrap()[0].id, "local");
+            assert!(target.list_snapshots().unwrap().is_empty());
+            assert_eq!(fs::read_dir(&target.assets).unwrap().count(), 0);
+        }
+        let restored = target.restore_backup(&backup).unwrap();
+        assert_eq!(restored.notebook_cards, 2);
+        assert_eq!(restored.assets, 1);
+        assert!(target.create_snapshot(true).is_ok());
+    }
 }

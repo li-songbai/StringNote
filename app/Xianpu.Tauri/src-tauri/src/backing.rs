@@ -8,21 +8,24 @@ use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
 use tauri::{AppHandle, Emitter, State};
 
-pub struct BackingState(
-    Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>,
-    #[cfg(target_os = "android")] AndroidPreviewEpoch,
-    #[cfg(target_os = "android")] AndroidPreviewEpoch,
-);
+pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>);
 
-#[cfg(any(target_os = "android", test))]
+// A request reserves its generation before any asynchronous preparation. Cancellation
+// and final publication both happen under the Backing lock on every platform.
 #[derive(Default)]
-struct AndroidPreviewEpoch(AtomicU32);
+struct PlaybackGeneration(u32);
 
-#[cfg(any(target_os = "android", test))]
-impl AndroidPreviewEpoch {
-    fn current(&self) -> u32 { self.0.load(Ordering::Acquire) }
-    fn cancel(&self) { self.0.fetch_add(1, Ordering::AcqRel); }
-    fn accepts(&self, before: u32) -> bool { self.current() == before }
+const PLAYBACK_CANCELLED: &str = "播放操作已取消，请重新播放。";
+
+impl PlaybackGeneration {
+    fn advance(&mut self) -> u32 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+
+    fn check(&self, generation: u32) -> Result<(), String> {
+        if self.0 == generation { Ok(()) } else { Err(PLAYBACK_CANCELLED.into()) }
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -32,16 +35,10 @@ impl BackingState {
     }
 
     pub(crate) fn pause_for_background(&self, app: &AppHandle, keep_backing: bool) -> Result<Option<f64>, String> {
-        self.4.cancel();
-        if !keep_backing { self.5.cancel(); }
         let (position, status) = {
             let mut state = self.0.lock().map_err(|error| error.to_string())?;
-            state.tab_preview = None;
+            let position = state.interrupt(keep_backing);
             state.metronome = None;
-            let position = state.playback.as_ref().filter(|_| !keep_backing).map(|player| {
-                player.set_paused(true);
-                player.position()
-            });
             (position, state.metro_status())
         };
         *self.2.lock().map_err(|error| error.to_string())? = None;
@@ -52,9 +49,7 @@ impl BackingState {
 
 impl Default for BackingState {
     fn default() -> Self {
-        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())),
-            #[cfg(target_os = "android")] AndroidPreviewEpoch::default(),
-            #[cfg(target_os = "android")] AndroidPreviewEpoch::default())
+        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())))
     }
 }
 
@@ -188,6 +183,9 @@ pub fn audition_score_progression(
 
 #[derive(Default)]
 struct Backing {
+    backing_generation: PlaybackGeneration,
+    backing_owner: Option<String>,
+    tab_generation: PlaybackGeneration,
     score_id: Option<String>,
     audio: Option<Arc<PathBuf>>,
     track: Option<Arc<Track>>,
@@ -219,12 +217,57 @@ impl Backing {
         self.playback.as_ref().is_some_and(|playback| !playback.finished())
     }
 
+    fn ensure_score(&self, score_id: &str) -> Result<(), String> {
+        if self.score_id.as_deref() == Some(score_id) { Ok(()) } else { Err(PLAYBACK_CANCELLED.into()) }
+    }
+
+    fn stop_tab_preview(&mut self) {
+        self.tab_generation.advance();
+        self.tab_preview = None;
+    }
+
+    fn ensure_backing_owner(&self, score_id: &str, owner: &str) -> Result<(), String> {
+        self.ensure_score(score_id)?;
+        if self.backing_owner.as_deref() == Some(owner) { Ok(()) } else { Err(PLAYBACK_CANCELLED.into()) }
+    }
+
+    fn claim_backing(&mut self, score_id: &str, owner: &str, expected_generation: Option<u32>) -> Result<u32, String> {
+        self.ensure_score(score_id)?;
+        if let Some(generation) = expected_generation {
+            self.ensure_backing_owner(score_id, owner)?;
+            self.backing_generation.check(generation)?;
+        }
+        self.backing_owner = Some(owner.into());
+        Ok(self.backing_generation.advance())
+    }
+
+    fn stop_backing_if_owner(&mut self, score_id: &str, owner: &str) {
+        if self.ensure_backing_owner(score_id, owner).is_ok() {
+            self.backing_generation.advance();
+            self.backing_owner = None;
+            self.playback = None;
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn interrupt(&mut self, keep_backing: bool) -> Option<f64> {
+        self.stop_tab_preview();
+        if keep_backing { return None; }
+        self.backing_generation.advance();
+        self.playback.as_ref().map(|player| {
+            player.set_paused(true);
+            player.position()
+        })
+    }
+
     fn reset_for(&mut self, score_id: Option<String>, audio: Option<PathBuf>) {
         let metro_prefs = self.metro_prefs;
         let metro_from_tray = self.metro_from_tray;
         let metro_preset_by_tray = self.metro_preset_by_tray;
         let metronome = if metro_from_tray { self.metronome.take() } else { None };
         *self = Backing {
+            backing_generation: PlaybackGeneration(self.backing_generation.advance()),
+            tab_generation: PlaybackGeneration(self.tab_generation.advance()),
             score_id,
             audio: audio.map(Arc::new),
             metro_prefs,
@@ -311,12 +354,8 @@ pub struct TabPreviewRequest {
 }
 
 impl BackingState {
-    #[cfg(target_os = "android")]
-    pub(crate) fn tab_preview_epoch(&self) -> u32 { self.4.current() }
-
-    pub fn start_tab_preview(&self, request: TabPreviewRequest,
-        #[cfg(target_os = "android")] started_at: u32,
-    ) -> Result<(), String> {
+    pub fn start_tab_preview(&self, request: TabPreviewRequest, generation: u32) -> Result<(), String> {
+        self.0.lock().map_err(|error| error.to_string())?.tab_generation.check(generation)?;
         let TabPreviewRequest {
             steps,
             bpm,
@@ -340,15 +379,9 @@ impl BackingState {
             meters, guitar_gain: Arc::clone(&self.3), click_gain: Arc::new(AtomicU32::new(click_gain.to_bits())),
         }));
         let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
-        #[cfg(target_os = "android")]
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
-        #[cfg(target_os = "android")]
-        if !self.4.accepts(started_at) {
-            return Err("试听已被系统中断。".into());
-        }
+        backing.tab_generation.check(generation)?;
         let playback = Playback::start_prepared_tab(&self.1, prepared, bpm, looping, count_in, editor_loop.is_some())?;
-        #[cfg(not(target_os = "android"))]
-        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         playback.set_volume(if click.is_some() { 1.0 } else { guitar_gain })?;
         backing.tab_preview = Some(TabPreview { playback, timeline, follow_columns, click,
             count_in_beats: count_in.map(|(beats, _)| beats).filter(|beats| *beats > 0),
@@ -515,12 +548,15 @@ pub fn set_metronome_volume(state: State<'_, BackingState>, volume: f32) -> Resu
 }
 
 #[tauri::command]
+pub fn begin_tab_preview(state: State<'_, BackingState>, score_id: &str) -> Result<u32, String> {
+    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+    backing.ensure_score(score_id)?;
+    Ok(backing.tab_generation.advance())
+}
+
+#[tauri::command]
 pub fn stop_tab_preview(state: State<'_, BackingState>) -> Result<(), String> {
-    state
-        .0
-        .lock()
-        .map_err(|error| error.to_string())?
-        .tab_preview = None;
+    state.0.lock().map_err(|error| error.to_string())?.stop_tab_preview();
     Ok(())
 }
 
@@ -597,6 +633,7 @@ pub struct SyncRequest {
 #[serde(rename_all = "camelCase")]
 pub struct BackingStart {
     duration: f64,
+    position: f64,
     guide_visits: Vec<GuideVisit>,
     guide_first_note: Option<f64>,
 }
@@ -721,20 +758,33 @@ impl SyncRequest {
     }
 }
 
+#[tauri::command]
+pub fn begin_backing(state: State<'_, BackingState>, score_id: &str, owner: &str, expected_generation: Option<u32>) -> Result<u32, String> {
+    state.0.lock().map_err(|error| error.to_string())?.claim_backing(score_id, owner, expected_generation)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackingRequest {
+    generation: u32,
+    speed: f32,
+    loop_range: Option<(f64, f64)>,
+    volume: f32,
+    sync: Option<SyncRequest>,
+    paused: bool,
+    position: Option<f64>,
+}
+
 #[tauri::command(async)]
 pub fn start_backing(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
-    speed: f32,
-    loop_range: Option<(f64, f64)>,
-    volume: Option<f32>,
-    sync: Option<SyncRequest>,
-    paused: Option<bool>,
+    request: BackingRequest,
 ) -> Result<BackingStart, String> {
-    #[cfg(target_os = "android")]
-    let epoch = state.5.current();
+    let BackingRequest { generation, speed, loop_range, volume, sync, paused, position } = request;
     let (audio, cached) = {
         let backing = state.0.lock().map_err(|error| error.to_string())?;
+        backing.backing_generation.check(generation)?;
         (
             backing.audio.clone().ok_or("当前谱面没有伴奏。")?,
             backing.track.clone(),
@@ -751,36 +801,40 @@ pub fn start_backing(
         }
         None => (None, Vec::new(), None),
     };
+    state.0.lock().map_err(|error| error.to_string())?.backing_generation.check(generation)?;
     let playback = Playback::start_backing(
         &state.1,
         &track,
         speed,
         loop_range,
-        volume.unwrap_or(1.0),
+        volume,
         sync,
         true,
     )?;
+    let duration = track.duration();
+    let (start, end) = loop_range.unwrap_or((0.0, duration));
+    let position = if let Some(seconds) = position {
+        if !seconds.is_finite() { return Err("跳转位置无效。".into()); }
+        let seconds = seconds.clamp(start, (end - 0.001_f64.min((end - start) / 2.0)).max(start));
+        playback.seek(seconds)?;
+        seconds
+    } else {
+        start
+    };
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
-    if !backing
-        .audio
-        .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(current, &audio))
-    {
-        return Err("伴奏已更换。".into());
-    }
-    #[cfg(target_os = "android")]
-    if !state.5.accepts(epoch) { return Err("伴奏已被系统中断，请回到弦笺后重新播放。".into()); }
-    // Commit the new source while paused. Drop the old sources before unpausing it.
+    backing.backing_generation.check(generation)?;
+    // Commit the new source and its initial position as one operation. A focus
+    // loss between preparation and commit invalidates the request under this lock.
     backing.metronome = None;
     backing.metro_from_tray = false;
-    backing.tab_preview = None;
+    backing.stop_tab_preview();
     backing.playback = None;
-    if !paused.unwrap_or(false) { playback.set_paused(false); }
+    if !paused { playback.set_paused(false); }
     backing.playback = Some(playback);
-    let duration = track.duration();
     backing.track = Some(track);
     Ok(BackingStart {
         duration,
+        position,
         guide_visits,
         guide_first_note,
     })
@@ -802,22 +856,24 @@ pub fn set_backing_volume(state: State<'_, BackingState>, volume: f32) -> Result
 }
 
 #[tauri::command]
-pub fn pause_backing(state: State<'_, BackingState>, paused: bool) -> Result<(), String> {
+pub fn pause_backing(state: State<'_, BackingState>, paused: bool, generation: u32) -> Result<(), String> {
     let backing = state.0.lock().map_err(|error| error.to_string())?;
+    backing.backing_generation.check(generation)?;
     let playback = backing.playback.as_ref().ok_or("伴奏尚未开始播放。")?;
     playback.set_paused(paused);
     Ok(())
 }
 
 #[tauri::command]
-pub fn stop_backing(state: State<'_, BackingState>) -> Result<(), String> {
-    state.0.lock().map_err(|error| error.to_string())?.playback = None;
+pub fn stop_backing(state: State<'_, BackingState>, score_id: &str, owner: &str) -> Result<(), String> {
+    state.0.lock().map_err(|error| error.to_string())?.stop_backing_if_owner(score_id, owner);
     Ok(())
 }
 
 #[tauri::command(async)]
-pub fn seek_backing(state: State<'_, BackingState>, seconds: f64) -> Result<(), String> {
+pub fn seek_backing(state: State<'_, BackingState>, score_id: &str, owner: &str, seconds: f64) -> Result<(), String> {
     let backing = state.0.lock().map_err(|error| error.to_string())?;
+    backing.ensure_backing_owner(score_id, owner)?;
     backing
         .playback
         .as_ref()
@@ -1074,19 +1130,59 @@ mod backing_ownership_tests {
 }
 
 #[cfg(test)]
-mod android_preview_tests {
-    use super::AndroidPreviewEpoch;
+mod playback_generation_tests {
+    use super::Backing;
 
     #[test]
-    fn interruption_discards_slow_preview_from_previous_foreground() {
-        let epoch = AndroidPreviewEpoch::default();
-        let slow_preview = epoch.current();
-        assert!(epoch.accepts(slow_preview));
-        epoch.cancel();
-        assert!(!epoch.accepts(slow_preview));
-        let next = epoch.current();
-        assert!(epoch.accepts(next));
-        epoch.cancel();
-        assert!(!epoch.accepts(next));
+    fn stop_or_new_request_invalidates_slow_preparations() {
+        let mut state = Backing::default();
+        let old_tab = state.tab_generation.advance();
+        let newer_tab = state.tab_generation.advance();
+        assert!(state.tab_generation.check(old_tab).is_err());
+        assert!(state.tab_generation.check(newer_tab).is_ok());
+        state.stop_tab_preview();
+        assert!(state.tab_generation.check(newer_tab).is_err());
+
+        state.reset_for(Some("A".into()), None);
+        let old_backing = state.claim_backing("A", "old-component", None).unwrap();
+        let newer_backing = state.claim_backing("A", "new-component", None).unwrap();
+        assert!(state.backing_generation.check(old_backing).is_err());
+        state.stop_backing_if_owner("A", "old-component");
+        assert!(state.backing_generation.check(newer_backing).is_ok(), "cleanup of the old component must not stop the new player of the same song");
+        state.stop_backing_if_owner("A", "new-component");
+        assert!(state.backing_generation.check(newer_backing).is_err());
+    }
+
+    #[test]
+    fn changing_score_cancels_both_pending_players_even_when_switching_back() {
+        let mut state = Backing::default();
+        state.reset_for(Some("A".into()), None);
+        let a_tab = state.tab_generation.advance();
+        let a_backing = state.backing_generation.advance();
+        state.reset_for(Some("B".into()), None);
+        assert!(state.ensure_score("A").is_err());
+        state.reset_for(Some("A".into()), None);
+        assert!(state.tab_generation.check(a_tab).is_err());
+        assert!(state.backing_generation.check(a_backing).is_err());
+    }
+
+    #[test]
+    fn focus_loss_cancels_a_delayed_reconfiguration_or_resume() {
+        let mut state = Backing::default();
+        state.reset_for(Some("A".into()), None);
+        let tab = state.tab_generation.advance();
+        let playing = state.claim_backing("A", "widget", None).unwrap();
+        state.interrupt(true);
+        assert!(state.tab_generation.check(tab).is_err());
+        assert!(state.backing_generation.check(playing).is_ok(), "explicit background playback survives Home");
+
+        let reconfiguring = state.claim_backing("A", "widget", Some(playing)).unwrap();
+        state.interrupt(false);
+        assert!(state.backing_generation.check(reconfiguring).is_err());
+        assert!(state.backing_generation.check(playing).is_err());
+
+        assert!(state.claim_backing("A", "widget", Some(reconfiguring)).is_err());
+        let explicit_resume = state.claim_backing("A", "widget", None).unwrap();
+        assert!(state.backing_generation.check(explicit_resume).is_ok());
     }
 }

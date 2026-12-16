@@ -137,6 +137,22 @@ mod windows;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[tauri::command]
+pub(crate) fn pending_windows_exit(app: tauri::AppHandle) -> Result<Option<u32>, String> {
+    #[cfg(target_os = "windows")]
+    { windows::tray::pending_exit(&app) }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = app; Ok(None) }
+}
+
+#[tauri::command]
+pub(crate) fn finish_windows_exit(app: tauri::AppHandle, token: u32, saved: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    { windows::tray::finish_exit(&app, token, saved) }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = (app, token, saved); Err("此关闭协议仅适用于 Windows。".into()) }
+}
+
 pub(crate) fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "windows")]
     { windows::tray::setup(app) }

@@ -100,6 +100,7 @@ impl Library {
         song_id: Option<&str>,
         duration_for: impl Fn(&[u8]) -> Option<f64>,
     ) -> Result<LegacyBackingImport> {
+        self.ensure_writable()?;
         let source_root = source_directory.canonicalize()?;
         let root = source_root.join("assets").join("audio").canonicalize()
             .map_err(|_| "请选择旧版曲库根目录（里面应有 assets/audio）。")?;

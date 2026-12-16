@@ -359,21 +359,21 @@ impl PracticePack {
         };
         let score_bytes =
             read_entry("song.xianpu.json")?.ok_or_else(|| invalid("missing song.xianpu.json"))?;
-        let score = decode_json(&score_bytes)?;
-        let backing: Option<BackingMetadata> = read_entry("backing.json")?
-            .map(|bytes| decode_json(&bytes))
+        let score = decode_score_file(&score_bytes)?;
+        let backing = read_entry("backing.json")?
+            .map(|bytes| decode_json::<Option<BackingMetadata>>(&bytes))
             .transpose()?
-            .flatten();
-        let mut audio = None;
-        if let Some(metadata) = &backing {
+            .flatten()
+            .filter(|metadata| !metadata.audio_entry.trim().is_empty());
+        let audio = backing.as_ref().map(|metadata| {
             let name = normalized_entry(&metadata.audio_entry);
             if name.contains("..") {
-                return Err(invalid("invalid backing audio path"));
+                return Err(invalid("伴奏练琴包内包含非法的音频路径。"));
             }
-            if !name.trim().is_empty() {
-                audio = read_entry(&name)?.filter(|bytes| !bytes.is_empty());
-            }
-        }
+            read_entry(&name)?.filter(|bytes| !bytes.is_empty()).ok_or_else(|| {
+                invalid("练琴包声明了伴奏，但音频缺失或为空。请选择完整练琴包，或单独导入 .xianpu.json 曲谱。")
+            })
+        }).transpose()?;
         Ok(Self {
             score,
             backing,
@@ -388,15 +388,58 @@ pub fn decode_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> io::Result<T
 }
 
 pub fn decode_score_file(bytes: &[u8]) -> io::Result<Score> {
-    let document: Value = decode_json(bytes)?;
-    if document
-        .get("Songs")
-        .or_else(|| document.get("songs"))
-        .is_some()
-    {
+    let document: Value = decode_json(bytes)
+        .map_err(|error| invalid(format!("JSON 格式有误，请检查文件是否完整：{error}")))?;
+    let not_score = || invalid("这不是弦笺单曲谱 JSON。请选择弦笺导出的 .xianpu.json 文件。");
+    let object = document.as_object().ok_or_else(not_score)?;
+    if object.contains_key("Songs") || object.contains_key("songs") {
         return Err(invalid("这是旧版整库备份，请从「导入旧版曲库」打开。"));
     }
-    serde_json::from_value(document).map_err(invalid)
+
+    // The model's defaults and flattened extension map are important for old saved
+    // scores, but are not enough to identify a new external file as a score.
+    // Explicit empty collections are valid, including for a new blank score.
+    let native_collection = |value: Option<&Value>, fields: &[&str]| {
+        value.and_then(Value::as_array).is_some_and(|items| {
+            items.is_empty() || items.iter().any(|item| {
+                item.as_object().is_some_and(|item| {
+                    fields.iter().any(|field| item.contains_key(*field))
+                })
+            })
+        })
+    };
+    let native_lyrics = native_collection(object.get("Lines"), &["Text", "AltLyrics", "Chords", "PartTitle", "IsReferenceLine"]);
+    let native_tab = native_collection(object.get("TabSections").or_else(|| object.get("tabSections")), &["Bars", "bars"]);
+    if native_lyrics || native_tab {
+        return serde_json::from_value(document)
+            .map_err(|error| invalid(format!("弦笺曲谱字段有误：{error}")));
+    }
+
+    let ai_draft = object.iter().any(|(key, value)| {
+        if key.eq_ignore_ascii_case("mode") {
+            return value.as_str().is_some_and(|mode| {
+                ["vocal", "fingerstyle", "electric_tab", "electric_solo"]
+                    .iter().any(|known| mode.trim().eq_ignore_ascii_case(known))
+            });
+        }
+        let child = if key.eq_ignore_ascii_case("parts") {
+            "lines"
+        } else if key.eq_ignore_ascii_case("tabs") || key.eq_ignore_ascii_case("sections") {
+            "bars"
+        } else {
+            return false;
+        };
+        value.as_array().is_some_and(|items| items.iter().any(|item| {
+            item.as_object().is_some_and(|item| item.keys().any(|key| key.eq_ignore_ascii_case(child)))
+        }))
+    });
+    if ai_draft {
+        return Err(invalid("这是 AI 识谱结果。请打开「AI 识谱与编排」，将 JSON 粘贴到识谱导入框。"));
+    }
+    if object.get("Bars").or_else(|| object.get("bars")).is_some_and(Value::is_array) {
+        return Err(invalid("这是六线谱片段，请从「六线谱编辑器 → 导入/导出 → 导入六线谱片段」打开。"));
+    }
+    Err(not_score())
 }
 
 fn normalized_entry(name: &str) -> String {

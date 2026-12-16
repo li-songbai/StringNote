@@ -78,6 +78,7 @@ impl Library {
     }
 
     pub fn cleanup_unused_media(&mut self, token: &str) -> Result<MediaCleanupResult> {
+        self.ensure_writable()?;
         let candidates = self.cleanup_candidates()?;
         if token != Self::describe_cleanup(&candidates)?.token { return Err("曲库资源已变化，请重新预览清理范围。".into()); }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

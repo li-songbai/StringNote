@@ -19,7 +19,7 @@ export interface LibraryDialogsProps {
   libraryEdit?: LibraryEditModal;
   setLibraryEdit: (value: LibraryEditModal | undefined) => void;
   onSubmitEdit: (edit: LibraryEditModal) => Promise<boolean>;
-  onQuickMoveCategory: (label: string, value: string) => Promise<boolean>;
+  onQuickMoveCategory: (edit: LibraryEditModal, label: string, value: string) => Promise<boolean>;
 }
 
 export function LibraryDialogs({
@@ -74,7 +74,7 @@ export function LibraryDialogs({
         </StudioDialog>
       )}
 
-      {libraryEdit && current && (
+      {libraryEdit && (
         <StudioDialog close={() => setLibraryEdit(undefined)} editor={{ busy, feedback: status }}
           label={libraryEdit.kind === "rename" ? "重命名曲谱" : libraryEdit.kind === "category" ? "移动到分类" : "批量编辑歌词"}>
           <form className="grid gap-3 p-4" onSubmit={async (event) => {
@@ -83,7 +83,7 @@ export function LibraryDialogs({
           }}>
             {libraryEdit.kind === "lyrics" ? (
               <>
-                <p className="text-sm font-medium">《{current.score.Title}》</p>
+                <p className="text-sm font-medium">《{libraryEdit.title || "未命名曲谱"}》</p>
                 <label htmlFor="library-edit">歌词（每句一行，可用 [主歌] 分段或粘贴 LRC）</label>
                 <textarea autoFocus id="library-edit" rows={14} disabled={busy}
                   className="w-full min-h-32 max-h-[50vh] resize-y rounded-md border border-border bg-background p-3 leading-relaxed text-foreground"
@@ -92,19 +92,19 @@ export function LibraryDialogs({
             ) : (
               <>
                 {libraryEdit.kind === "category" && (
-                  <p className="text-sm">《{current.score.Title}》 · 当前分类 {current.score.Category || "未分类"}</p>
+                  <p className="text-sm">《{libraryEdit.title || "未命名曲谱"}》 · 当前分类 {current?.id === libraryEdit.id ? current.score.Category || "未分类" : "已切换曲谱"}</p>
                 )}
                 {libraryEdit.kind === "category" && (
                   <div className="grid max-h-60 gap-1 overflow-auto" aria-label="已有分类">
                     {["未分类", ...categories.filter((item) => item !== "未分类")].map((item) => {
                       const value = item === "未分类" ? "" : item;
-                      const currentCategory = (current.score.Category || "未分类") === item;
+                      const currentCategory = current?.id === libraryEdit.id && (current.score.Category || "未分类") === item;
                       const count = categoryCounts.find((cat) => cat.label === item)?.songs ?? 0;
                       return (
                         <Button key={item} type="button" size="sm" disabled={busy} className="justify-between"
                           variant={currentCategory ? "default" : "outline"} aria-pressed={currentCategory}
                           onClick={async () => {
-                            if (await onQuickMoveCategory(item, value)) setLibraryEdit(undefined);
+                            if (await onQuickMoveCategory(libraryEdit, item, value)) setLibraryEdit(undefined);
                           }}>
                           <span>{item}</span>
                           <span>{currentCategory ? "当前 · " : ""}{count} 首</span>

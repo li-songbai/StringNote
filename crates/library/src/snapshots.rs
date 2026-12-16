@@ -6,7 +6,29 @@ use tempfile::NamedTempFile;
 
 const AUTO_KEEP: usize = 5;
 const SAFETY_KEEP: usize = 15;
-const MAX_DB: u64 = 128 * 1024 * 1024;
+pub(super) const MAX_SNAPSHOT_DB_BYTES: u64 = 128 * 1024 * 1024;
+
+pub(super) fn ensure_snapshot_db_size(bytes: u64, limit: u64) -> Result<()> {
+    if bytes > limit {
+        let label = if limit.is_multiple_of(1024 * 1024) {
+            format!("{} MiB", limit / (1024 * 1024))
+        } else {
+            format!("{limit} 字节")
+        };
+        return Err(format!("曲库数据库超过安全快照上限（{label}）。").into());
+    }
+    Ok(())
+}
+
+pub(super) fn copy_bounded_snapshot_db(source: impl Read, destination: &mut impl Write, limit: u64) -> Result<()> {
+    ensure_snapshot_db_size(io::copy(&mut source.take(limit + 1), destination)?, limit)
+}
+
+pub(super) fn ensure_snapshot_db_pages(db: &Connection, limit: u64) -> Result<()> {
+    let pages: u32 = db.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    let page_size: u32 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    ensure_snapshot_db_size(u64::from(pages) * u64::from(page_size), limit)
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +58,9 @@ pub(super) fn copy_database(source: &Connection, destination: &mut Connection) -
 impl Library {
     pub(super) fn snapshots_dir(&self) -> Result<PathBuf> {
         let path = self.directory.join("snapshots");
-        fs::create_dir_all(&path)?;
+        if !self.is_read_only() {
+            fs::create_dir_all(&path)?;
+        }
         let canonical = path.canonicalize()?;
         if canonical.parent() != Some(self.directory.canonicalize()?.as_path())
             || canonical.file_name().and_then(|name| name.to_str()) != Some("snapshots")
@@ -49,6 +73,13 @@ impl Library {
 
     pub fn list_snapshots(&self) -> Result<Vec<LibrarySnapshot>> {
         let mut out = Vec::new();
+        if self.is_read_only() {
+            match fs::symlink_metadata(self.directory.join("snapshots")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+                Err(error) => return Err(error.into()),
+                Ok(_) => {}
+            }
+        }
         for entry in fs::read_dir(self.snapshots_dir()?)? {
             let entry = entry?;
             if !entry.file_type()?.is_file() { continue; }
@@ -71,6 +102,8 @@ impl Library {
     }
 
     fn create_snapshot_inner(&self, kind: &str) -> Result<LibrarySnapshot> {
+        self.ensure_writable()?;
+        ensure_snapshot_db_pages(&self.conn, MAX_SNAPSHOT_DB_BYTES)?;
         let directory = self.snapshots_dir()?;
         let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let id = format!("{kind}-{millis:013}-{}.db", uuid::Uuid::new_v4().simple());
@@ -81,7 +114,7 @@ impl Library {
             destination.pragma_update(None, "journal_mode", "DELETE")?;
             copy_database(&self.conn, &mut destination)?;
         }
-        if tmp.as_file().metadata()?.len() > MAX_DB { return Err("曲库快照超过 128 MiB。".into()); }
+        ensure_snapshot_db_size(tmp.as_file().metadata()?.len(), MAX_SNAPSHOT_DB_BYTES)?;
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(directory.join(&id))?;
         let mut auto = (kind == "auto") as usize;
@@ -99,6 +132,7 @@ impl Library {
     }
 
     pub fn restore_snapshot(&mut self, id: &str) -> Result<()> {
+        self.ensure_writable()?;
         parse_snapshot(id).ok_or("历史快照编号无效。")?;
         let directory = self.snapshots_dir()?;
         let source = directory.join(id);
@@ -107,9 +141,8 @@ impl Library {
         }
         let source = fs::File::open(source)?;
         let mut stage = NamedTempFile::new_in(&self.directory)?;
-        if io::copy(&mut source.take(MAX_DB + 1), &mut stage)? > MAX_DB {
-            return Err("历史快照超过 128 MiB。".into());
-        }
+        ensure_snapshot_db_size(source.metadata()?.len(), MAX_SNAPSHOT_DB_BYTES)?;
+        copy_bounded_snapshot_db(source, &mut stage, MAX_SNAPSHOT_DB_BYTES)?;
         stage.flush()?;
         let mut check = Connection::open_with_flags(stage.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         check.pragma_update(None, "trusted_schema", false)?;
@@ -169,6 +202,8 @@ impl Library {
         let drills = drill_progress::merge_drill_progress(drill_progress::read_drill_progress(&self.conn)?, drill_progress::read_drill_progress(&check)?)?;
         drill_progress::write_drill_progress(&check, &drills)?;
         self.merge_local_real_songs(&mut check, &hashes)?;
+        // Keeping local collections can grow the restored database past the copy's original size.
+        ensure_snapshot_db_pages(&check, MAX_SNAPSHOT_DB_BYTES)?;
 
         self.create_safety_snapshot()?;
         copy_database(&check, &mut self.conn)
@@ -179,6 +214,18 @@ impl Library {
 mod tests {
     use super::*;
     use stringnote_score::{PracticePack, decode_json};
+
+    #[test]
+    fn snapshot_limit_is_inclusive_and_the_copy_stops_at_the_first_excess_byte() {
+        assert!(ensure_snapshot_db_size(MAX_SNAPSHOT_DB_BYTES, MAX_SNAPSHOT_DB_BYTES).is_ok());
+        assert!(ensure_snapshot_db_size(MAX_SNAPSHOT_DB_BYTES + 1, MAX_SNAPSHOT_DB_BYTES).is_err());
+        let mut exact = Vec::new();
+        copy_bounded_snapshot_db(&[1u8; 8][..], &mut exact, 8).unwrap();
+        assert_eq!(exact.len(), 8);
+        let mut excessive = Vec::new();
+        assert!(copy_bounded_snapshot_db(&[1u8; 32][..], &mut excessive, 8).is_err());
+        assert_eq!(excessive.len(), 9);
+    }
     #[test]
     fn rolls_automatic_snapshots_and_saves_current_library_before_restore() {
         let temp = tempfile::tempdir().unwrap();

@@ -1,4 +1,6 @@
 import { webAudioOutput } from "@/web-audio-output";
+import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
+import { useForegroundWebPreviews } from "@/platform/web-audio-previews";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Target, X } from "lucide-react";
@@ -55,6 +57,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
   const [coachTab, setCoachTab] = useState<GrooveCoachTab>("none");
   const [jamMode, setJamMode] = useState(false);
   const player = useRef<Running | null>(null);
+  const previews = useForegroundWebPreviews();
   const addedId = useRef(0);
   const importedId = useRef(0);
   const diatonic = useMemo(() => diatonicChords(root, minor), [root, minor]);
@@ -83,8 +86,10 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
 
   function previewChordSequence(chords: string[]) {
     void (async () => {
+      let audio: AudioContext | null = null;
       try {
-        const audio = new AudioContext();
+        audio = previews.open();
+        if (!audio) return;
         await audio.resume();
         const chordMidis: number[][] = [];
         for (const name of chords) {
@@ -101,18 +106,23 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
               : [60, 64, 67],
           );
         }
+        if (!previews.active(audio)) return;
         const samples = await loadGuitarSamples(audio, chordMidis.flat(), tone);
+        if (!previews.active(audio)) return;
+        const currentAudio = audio;
         const output = webAudioOutput(audio);
         let offset = 0.04;
         for (const midis of chordMidis) {
           const vol = 0.78 / Math.max(1, Math.sqrt(midis.length));
           midis.forEach((midi, idx) => {
-            playGuitarSample(audio, output, samples.get(midi), midi, audio.currentTime + offset + idx * 0.024, vol, 0.78);
+            playGuitarSample(currentAudio, output, samples.get(midi), midi, currentAudio.currentTime + offset + idx * 0.024, vol, 0.78);
           });
           offset += 0.8;
         }
-        window.setTimeout(() => { void audio.close().catch(() => {}); }, Math.ceil((offset + 0.5) * 1000));
+        previews.closeAfter(audio, Math.ceil((offset + 0.5) * 1000));
       } catch (err) {
+        if (audio && !previews.active(audio)) return;
+        if (audio) previews.close(audio);
         message(String(err), true);
       }
     })();
@@ -120,14 +130,18 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
 
   function playSinglePitchClass(pc: number) {
     void (async () => {
+      let audio: AudioContext | null = null;
       try {
-        const audio = new AudioContext();
+        audio = previews.open();
+        if (!audio) return;
         await audio.resume();
+        if (!previews.active(audio)) return;
         const midi = 60 + ((pc % 12) + 12) % 12;
         const samples = await loadGuitarSamples(audio, [midi], tone);
+        if (!previews.active(audio)) return;
         playGuitarSample(audio, webAudioOutput(audio), samples.get(midi), midi, audio.currentTime + 0.02, 0.82, 0.72);
-        window.setTimeout(() => { void audio.close().catch(() => {}); }, 900);
-      } catch { /* ignore */ }
+        previews.closeAfter(audio, 900);
+      } catch { if (audio) previews.close(audio); }
     })();
   }
 
@@ -178,6 +192,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
   }, [onShape]);
 
   const suspend = useEffectEvent(stop);
+  useEffect(() => subscribeAndroidWebAudioPause(() => suspend()), []);
   useEffect(() => { if (!active && player.current) suspend(); }, [active]);
   useEffect(() => {
     if (!addedChord || addedChord.id <= addedId.current) return;
@@ -187,7 +202,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
   }, [addedChord]);
 
   async function start() {
-    if (!validBpm || !steps.length) return;
+    if (!validBpm || !steps.length || !androidWebAudioMayStart()) return;
     stop();
     let active: Running | undefined;
     try {
@@ -197,10 +212,12 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
       setRunning(true);
       await audio.resume();
       if (player.current !== active) return;
+      if (!androidWebAudioMayStart()) { stop(); return; }
 
       const events = groovePlaybackSteps(preset, steps, shapes, tuning, bpm);
       const sampleMap = await loadGuitarSamples(audio, events.flatMap((item) => item.midi), tone);
       if (player.current !== active) return;
+      if (!androidWebAudioMayStart()) { stop(); return; }
 
       const stepSec = preset.timeSignature === "6/8"
         ? 60 / bpm / 2

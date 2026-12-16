@@ -1,8 +1,64 @@
 use super::super::tray::DesktopTray;
-use tauri::{AppHandle, WindowEvent};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+const EXIT_REQUEST: &str = "stringnote-windows-exit-request";
+
+#[derive(Default)]
+struct ExitRequest {
+    generation: u32,
+    pending: Option<u32>,
+}
+
+impl ExitRequest {
+    fn request(&mut self) -> u32 {
+        if let Some(token) = self.pending {
+            return token;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = Some(self.generation);
+        self.generation
+    }
+
+    fn finish(&mut self, token: u32) -> bool {
+        if self.pending != Some(token) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+
+#[derive(Default)]
+pub(in crate::platform) struct DesktopExit(Mutex<ExitRequest>);
+
+fn request_exit(app: &AppHandle) {
+    reveal(app);
+    let state = app.state::<DesktopExit>();
+    let token = match state.0.lock() {
+        Ok(mut request) => request.request(),
+        Err(error) => {
+            let _ = app.emit("stringnote-tray-error", format!("无法安全退出：{error}"));
+            return;
+        }
+    };
+    // If the WebView has not subscribed yet, it reads this pending token after subscribing.
+    let _ = app.emit(EXIT_REQUEST, token);
+}
+
+pub(in crate::platform) fn pending_exit(app: &AppHandle) -> Result<Option<u32>, String> {
+    app.state::<DesktopExit>().0.lock().map(|request| request.pending).map_err(|error| error.to_string())
+}
+
+pub(in crate::platform) fn finish_exit(app: &AppHandle, token: u32, saved: bool) -> Result<(), String> {
+    let accepted = app.state::<DesktopExit>().0.lock().map_err(|error| error.to_string())?.finish(token);
+    if accepted && saved {
+        app.exit(0);
+    }
+    Ok(())
+}
 
 pub(super) fn reveal(app: &AppHandle) {
-    use tauri::Manager;
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -12,7 +68,6 @@ pub(super) fn reveal(app: &AppHandle) {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{
-        Emitter, Manager,
         menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     };
@@ -106,7 +161,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                     let _ = app.emit("stringnote-tray-error", error);
                 }
             }
-            "tray-quit" => app.exit(0),
+            "tray-quit" => request_exit(app),
             id => {
                 if let Some(mode) = id.strip_prefix("tray-workspace-") {
                     reveal(app);
@@ -135,7 +190,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     // Tauri registers the icon in its manager; keep our own handle for the process lifetime, too.
     let tray = builder.build(app)?;
     app.manage(tray);
-    app.state::<DesktopTray>().mark_available();
+    let state = app.state::<DesktopTray>();
+    state.mark_available();
+    update_close_label(app, state.hides_on_close());
     Ok(())
 }
 
@@ -153,12 +210,33 @@ pub(in crate::platform) fn update_close_label(app: &AppHandle, enabled: bool) {
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
-    use tauri::Manager;
     if window.label() != "main" { return; }
-    if let WindowEvent::CloseRequested { api, .. } = event
-        && window.try_state::<DesktopTray>().is_some_and(|state| state.hides_on_close())
-        && window.hide().is_ok()
-    {
+    if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
+        if window.try_state::<DesktopTray>().is_some_and(|state| state.hides_on_close())
+            && window.hide().is_ok()
+        {
+            return;
+        }
+        request_exit(window.app_handle());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExitRequest;
+
+    #[test]
+    fn keeps_one_pending_token_and_refuses_stale_confirmations() {
+        let mut requests = ExitRequest::default();
+        let first = requests.request();
+        assert_eq!(requests.request(), first);
+        assert!(!requests.finish(first.wrapping_add(1)));
+        assert!(requests.finish(first));
+        assert!(!requests.finish(first));
+        let retry = requests.request();
+        assert_ne!(retry, first);
+        assert!(!requests.finish(first));
+        assert!(requests.finish(retry));
     }
 }

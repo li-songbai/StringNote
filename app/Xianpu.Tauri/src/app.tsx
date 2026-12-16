@@ -50,9 +50,10 @@ import { applyTheme, loadThemeMode, saveThemeMode, type ThemeMode } from "@/them
 import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
+import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferences } from "@/platform/library-layout";
 import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
-import { revealLibraryRow, type ComposeTab, type OverlayDrawer, type StudioMode } from "@/api/studio-types";
+import { isSameScoreRevision, revealLibraryRow, type ComposeTab, type OverlayDrawer, type ScoreRevision, type StudioMode } from "@/api/studio-types";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
 import { useLibraryAdmin } from "@/hooks/use-library-admin";
 import { useScoreIo } from "@/hooks/use-score-io";
@@ -104,9 +105,21 @@ export function App() {
   const phoneNav = androidLayout === "phone";
   const mobileTask = phoneNav || androidLayout === "short";
   const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
-  const [sidebarOpen, setSidebarOpen] = useState(!singlePane);
+  const [libraryPreferences, setLibraryPreferences] = useState<LibraryLayoutPreferences>({
+    compact: false, wideCompose: true, wideOther: false,
+  });
+  const librarySlot = librarySlotForLayout(singlePane, mode);
+  const sidebarOpen = isLibraryOpenInLayout(libraryPreferences, singlePane, mode);
+  const setSidebarOpen = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
+    setLibraryPreferences((previous) => ({
+      ...previous,
+      [librarySlot]: typeof value === "function" ? value(previous[librarySlot]) : value,
+    }));
+  }, [librarySlot]);
+  useLayoutEffect(() => {
+    if (!singlePane) setLibraryPreferences((previous) => previous.compact ? { ...previous, compact: false } : previous);
+  }, [singlePane]);
   const [libraryWidth, setLibraryWidth] = useState(244);
-  const libraryBeforePractice = useRef(!singlePane);
   const libraryResults = useRef<HTMLUListElement>(null);
   const libraryScroll = useRef({ element: null as HTMLUListElement | null, top: 0, filter: "", revealed: -1 });
   const [recentSongs, setRecentSongs] = useState(readRecentLibrary);
@@ -282,15 +295,14 @@ export function App() {
     if (platform.androidPractice) setDrawer((prev) => prev === "settings" ? "none" : prev);
     if (next !== "theory") setSongGroove(undefined);
     if (next === mode) return;
-    if (mode === "compose") libraryBeforePractice.current = sidebarOpen;
     setMode(next);
     if (next === "drill" || next === "theory") setDrawer((prev) => prev === "harmony" ? "none" : prev);
     setMenu("none");
     setComposeTab("none");
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
-    setSidebarOpen(next === "compose" && libraryBeforePractice.current);
-  }, [mode, sidebarOpen, platform.androidPractice]);
+    setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
+  }, [mode, platform.androidPractice]);
 
   const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">) => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
@@ -308,11 +320,17 @@ export function App() {
     finally { busyRef.current = false; setBusy(false); }
   }, [message]);
 
-  const mutateState = useCallback((command: string, args: Record<string, unknown>, feedback: string | ((edited: ScoreState) => string)) => {
+  const mutateState = useCallback((command: string, args: Record<string, unknown> | ((selected: OpenScore) => Record<string, unknown>),
+    feedback: string | ((edited: ScoreState) => string), expected?: ScoreRevision) => {
     return perform(async () => {
       const selected = useSession.getState().current;
+      if (expected && !isSameScoreRevision(expected, selected)) {
+        message("曲谱或版本已变更，未保存。可复制草稿，再重新打开原曲编辑。", true);
+        return;
+      }
       if (!selected) return;
-      const edited = await invoke<ScoreState>(command, { id: selected.id, revision: selected.revision, ...args });
+      const payload = typeof args === "function" ? args(selected) : args;
+      const edited = await invoke<ScoreState>(command, { ...payload, id: selected.id, revision: selected.revision });
       useSession.getState().acceptEdit(selected.id, edited);
       message(typeof feedback === "string" ? feedback : feedback(edited));
       setLibraryVersion((version) => version + 1);
@@ -506,7 +524,8 @@ export function App() {
       }
       setChosenSection(section);
       const bpm = selected.score.Bpm ?? 0;
-      await playAndroidTabPreview("paper-tab", () => invoke("start_tab_preview", {
+      await playAndroidTabPreview("paper-tab", selected.id, (generation) => invoke("start_tab_preview", {
+        generation,
         request: {
           id: selected.id, revision: selected.revision, section, tone: composeTone,
           bpm: bpm >= 24 && bpm <= 240 ? bpm : 80,
@@ -566,11 +585,13 @@ export function App() {
   }, [currentSongIndex, libraryAdmin]);
 
   // 4. Desktop bridge (tray, file open, global shortcuts, paste)
-  const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen } = useDesktopBridge({
+  const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen, withDesktopSave } = useDesktopBridge({
     mode,
     busy,
     busyRef,
     current,
+    libraryEditOpen: Boolean(libraryAdmin.libraryEdit),
+    hasLibraryEdit: libraryAdmin.hasLibraryEdit,
     drawer,
     menu,
     practiceMixerOpen,
@@ -650,11 +671,14 @@ export function App() {
   }, [libraryFilterKey, current?.id, openedVersion, libraryAdmin.rows, sidebarOpen, practiceFullscreen, mode]);
 
   useEffect(() => {
-    if (autoOpenedRef.current || current || !libraryAdmin.rows.length) return;
-    autoOpenedRef.current = true;
+    if (autoOpenedRef.current || busy || current || !libraryAdmin.rows.length) return;
     const fallback = libraryAdmin.rows[0].id;
     const recent = recentSongs[0]?.id;
-    void (async () => {
+    // Opening a score changes native playback before IPC resolves; serialize startup
+    // with the same transaction as Finder / Explorer imports and manual opens.
+    void perform(async () => {
+      if (autoOpenedRef.current || useSession.getState().current) return;
+      autoOpenedRef.current = true;
       let opened: OpenScore;
       try {
         opened = await invoke<OpenScore>("open_library_score", { id: recent ?? fallback });
@@ -667,8 +691,8 @@ export function App() {
       setViewportPage(0);
       setOpenedVersion((v) => v + 1);
       useSession.getState().open(opened);
-    })().catch(() => {});
-  }, [libraryAdmin.rows, current, recentSongs, setViewportPage]);
+    });
+  }, [busy, libraryAdmin.rows, current, perform, recentSongs, setViewportPage]);
 
   const practiceOptions = (
             <div className="practice-footer-controls">
@@ -716,6 +740,7 @@ export function App() {
         toneSources={libraryAdmin.toneSources}
         desktopTray={desktopTray}
         setDesktopTray={setDesktopTray}
+        withDesktopSave={withDesktopSave}
         perform={perform}
         message={message}
         scheduleLibraryDirectory={libraryAdmin.scheduleLibraryDirectory}
@@ -1167,21 +1192,20 @@ export function App() {
         libraryEdit={libraryAdmin.libraryEdit}
         setLibraryEdit={libraryAdmin.setLibraryEdit}
         onSubmitEdit={async (edit) => {
-          if (!current) return false;
           const updated = edit.kind === "lyrics"
-            ? await mutate("edit_lyric_structure", { edit: { kind: "replaceAllLyrics", text: edit.text } }, "已保存歌词。")
-            : await mutate("edit_score_details", { details: {
-              title: edit.kind === "rename" ? edit.text : current.score.Title,
-              artist: current.score.Artist ?? "",
-              category: edit.kind === "category" ? edit.text : current.score.Category ?? "",
-            } }, edit.kind === "rename" ? "已重命名曲谱。" : "已更新曲谱分类。");
+            ? await mutate("edit_lyric_structure", { edit: { kind: "replaceAllLyrics", text: edit.text } }, "已保存歌词。", edit)
+            : await mutate("edit_score_details", ({ score }) => ({ details: {
+              title: edit.kind === "rename" ? edit.text : score.Title,
+              artist: score.Artist ?? "",
+              category: edit.kind === "category" ? edit.text : score.Category ?? "",
+            } }), edit.kind === "rename" ? "已重命名曲谱。" : "已更新曲谱分类。", edit);
           return Boolean(updated);
         }}
-        onQuickMoveCategory={async (item, value) => {
-          if (!current) return false;
-          const updated = await mutate("edit_score_details", { details: {
-            title: current.score.Title, artist: current.score.Artist ?? "", category: value,
-          } }, `已移动到「${item}」。`);
+        onQuickMoveCategory={async (edit, item, value) => {
+          if (edit.kind !== "category") return false;
+          const updated = await mutate("edit_score_details", ({ score }) => ({ details: {
+            title: score.Title, artist: score.Artist ?? "", category: value,
+          } }), `已移动到「${item}」。`, edit);
           return Boolean(updated);
         }}
       />
@@ -1280,7 +1304,8 @@ export function App() {
             score={current.score} busy={busy} message={message} close={() => setTabTarget(null)}
             loadMidiSteps={(section) => invoke("tab_midi_steps", { id: current.id, revision: current.revision, section })}
             startPreview={(options) => perform(async () => {
-              await playAndroidTabPreview("editor-tab", () => invoke("start_tab_preview", {
+              await playAndroidTabPreview("editor-tab", current.id, (generation) => invoke("start_tab_preview", {
+                generation,
                 request: {
                   id: current.id, revision: current.revision, fromEditor: true, ...options,
                   clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
@@ -1313,6 +1338,7 @@ export function App() {
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
               <SharePanel score={current?.score} busy={busy} close={() => setDrawer("none")} message={message}
+                onExportScore={() => scoreIo.exportFile("xianpu.json")}
                 onImport={async (incoming) => !!await perform(async () => {
                   const bytes = new TextEncoder().encode(JSON.stringify(incoming));
                   open(await invokeBinary<OpenScore>("import_score", bytes));

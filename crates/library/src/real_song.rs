@@ -126,6 +126,7 @@ impl Library {
     pub fn add_real_song_track(
         &mut self, filename: &str, mime: &str, added: i64, settings: RealSongSettings, audio: &[u8],
     ) -> Result<(String, bool)> {
+        self.ensure_writable()?;
         if audio.is_empty() || audio.len() > MAX_DECK_AUDIO_BYTES { return Err("请选择 64 MiB 以内的非空音频。".into()); }
         let name = filename.rsplit(['/', '\\']).next().unwrap_or_default().trim();
         if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
@@ -146,6 +147,7 @@ impl Library {
     }
 
     pub fn store_real_song_settings(&mut self, id: &str, settings: RealSongSettings) -> Result<()> {
+        self.ensure_writable()?;
         check_settings(&settings)?;
         let changed = self.conn.execute(
             "UPDATE real_song_tracks SET settings_json = ?2 WHERE sha256 = ?1",
@@ -156,6 +158,7 @@ impl Library {
     }
 
     pub fn remove_real_song_track(&mut self, id: &str) -> Result<()> {
+        self.ensure_writable()?;
         self.conn.execute("DELETE FROM real_song_tracks WHERE sha256 = ?1", [id])?;
         Ok(())
     }
