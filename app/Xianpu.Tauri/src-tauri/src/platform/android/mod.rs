@@ -15,7 +15,22 @@ fn pause_for_background(app: &AppHandle, keep_backing: bool) -> Result<AndroidAu
     Ok(AndroidAudioPause { position, keep_backing })
 }
 
+fn stop_lan_on_background(app: &AppHandle) {
+    let handle = app.clone();
+    // Stopping advertisement may wait briefly for a multicast goodbye. Never
+    // wait for that on Android's native lifecycle callback thread.
+    drop(tauri::async_runtime::spawn_blocking(move || {
+        if let Some(nearby) = handle.try_state::<crate::lan_nearby_commands::NearbyCommands>() {
+            nearby.stop();
+        }
+        if let Some(lan) = handle.try_state::<crate::lan_commands::LanCommands>() {
+            lan.stop();
+        }
+    }));
+}
+
 pub(super) fn visibility_pause(app: &AppHandle) -> Result<AndroidAudioPause, String> {
+    stop_lan_on_background(app);
     let keep_backing = granted(app, "backgroundActive").unwrap_or(false);
     pause_for_background(app, keep_backing)
 }
@@ -40,6 +55,7 @@ pub(crate) fn attach_bridge(app: &AppHandle) -> Result<(), String> {
         match value.get("kind").and_then(|v| v.as_str()) {
             Some("incoming") => { let _ = target.emit("stringnote-android-incoming", ()); }
             Some(kind @ ("interrupted" | "background" | "background-keep")) => {
+                if kind != "interrupted" { stop_lan_on_background(&target); }
                 if let Ok(state) = pause_for_background(&target, kind == "background-keep") {
                     let _ = target.emit("stringnote-android-audio-paused", state);
                 }
@@ -114,6 +130,18 @@ pub(crate) fn granted(app: &AppHandle, command: &str) -> Result<bool, String> {
     #[derive(Deserialize)]
     struct ResultValue { granted: bool }
     call::<ResultValue>(app, command, json!({})).map(|r| r.granted)
+}
+
+pub(super) fn scan_code(app: &AppHandle, command: &str) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct Response { code: Option<String> }
+    call::<Response>(app, command, json!({})).map(|r| r.code)
+}
+
+pub(super) fn set_multicast(app: &AppHandle, active: bool) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct ResultValue { granted: bool }
+    call::<ResultValue>(app, "localMulticast", json!({ "active": active })).map(|r| r.granted)
 }
 
 pub(super) fn acquire_audio(app: &AppHandle, title: Option<String>) -> Result<bool, String> {

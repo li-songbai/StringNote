@@ -1,10 +1,11 @@
+import { invoke } from "@tauri-apps/api/core";
 import { usePlatform } from "@/platform";
 import { readAndroidClipboard } from "@/platform/android";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { Copy, FileUp, Image, QrCode, X } from "lucide-react";
+import { Copy, FileUp, Image, QrCode, ScanLine, X } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,14 +13,18 @@ import { decodeShareInput, prepareShare, writeShareClipboard } from "@/share-cod
 import { decodeScoreFromImageBytes, MAX_QR_TOKEN_LENGTH, renderChatQrPng, renderShareCardPng } from "@/share-card";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
+import { LanSharePanel } from "@/components/lan-share-panel";
+import { NearbyTransferSurface, type NearbySource } from "@/components/nearby-foreground";
 
-export function SharePanel({ score, initialTab = "export", busy, onImport, onImportFile, onExportScore, close, message }: {
+export function SharePanel({ score, initialTab = "export", busy, onImport, onImportFile, onExportScore, onLanImported, close, message, nearbyScore }: {
   score?: Score;
+  nearbyScore?: NearbySource;
   initialTab?: "export" | "import";
   busy: boolean;
   onImport: (incoming: Score) => Promise<boolean>;
   onImportFile: (file: File) => void;
   onExportScore: () => void;
+  onLanImported?: () => void;
   close: () => void;
   message: Message;
 }) {
@@ -29,9 +34,19 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
   const [working, setWorking] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<"export" | "import">(score ? initialTab : "import");
-  const view = score ? tab : "import";
-  const disabled = working || busy;
+  const [tab, setTab] = useState<"export" | "import" | "lan">(score ? initialTab : "import");
+  const view = !score && tab === "export" ? "import" : tab;
+  const [scanning, setScanning] = useState(false);
+  const [cameraScore, setCameraScore] = useState<Score>();
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  const cameraEpoch = useRef(0);
+  const disabled = working || busy || scanning;
+  useLayoutEffect(() => {
+    setScanning(false);
+    setCameraScore(undefined);
+    if (view !== "lan") setFallbackOpen(false);
+    return () => { ++cameraEpoch.current; };
+  }, [view]);
 
   const [preview, setPreview] = useState<{
     score: Score; data?: Awaited<ReturnType<typeof prepareShare>>; error?: string;
@@ -120,7 +135,7 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
   }
 
   const handlePasteImage = useEffectEvent((event: ClipboardEvent) => {
-    if (disabled || event.defaultPrevented) return;
+    if (view === "lan" || disabled || event.defaultPrevented) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
@@ -139,6 +154,44 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
     window.addEventListener("paste", handlePasteImage);
     return () => window.removeEventListener("paste", handlePasteImage);
   }, []);
+
+  async function scanScore() {
+    if (!androidPractice || disabled || view !== "import") return;
+    const generation = ++cameraEpoch.current;
+    setScanning(true);
+    setImportError("");
+    try {
+      const code = await invoke<string | null>("android_scan_share_code");
+      if (code === null || cameraEpoch.current !== generation) return;
+      if (typeof code !== "string" || code.length > MAX_QR_TOKEN_LENGTH || !/^XIANPU:\/\/(?:gz|v[12])\/[A-Za-z0-9_-]+$/.test(code)) {
+        setImportError("这不是弦笺曲谱二维码。局域网连接二维码请到「局域网互传」里扫。");
+        return;
+      }
+      const parsed = await decodeShareInput(code);
+      if (cameraEpoch.current === generation) setCameraScore(parsed);
+    } catch {
+      if (cameraEpoch.current === generation) setImportError("没能识别曲谱。检查相机权限，或改用选图和口令。");
+    } finally {
+      if (cameraEpoch.current === generation) setScanning(false);
+    }
+  }
+
+  async function acceptScannedScore() {
+    if (!cameraScore || disabled) return;
+    const generation = cameraEpoch.current;
+    setWorking(true);
+    setImportError("");
+    try {
+      const accepted = await onImport(cameraScore);
+      if (cameraEpoch.current !== generation) return;
+      if (accepted) close();
+      else setImportError("曲谱未能写入曲库，可以重试。");
+    } catch {
+      if (cameraEpoch.current === generation) setImportError("曲谱未能写入曲库，可以重试。");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   async function submitImport(fromClipboard = false) {
     if ((!fromClipboard && !input.trim()) || working || busy) return;
@@ -174,11 +227,12 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
         </Button>
       </div>
 
-      <Tabs.Root value={view} onValueChange={(value) => setTab(value === "import" ? "import" : "export")}
+      <Tabs.Root value={view} onValueChange={(value) => setTab(value === "lan" || value === "import" ? value : "export")}
         className="flex min-h-0 flex-col gap-2 bg-secondary/50 px-3 py-2">
-        <Tabs.List aria-label="分享方式" className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1">
+        <Tabs.List aria-label="分享方式" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
           <Tabs.Trigger value="export" disabled={!score} className={`${tabTrigger} disabled:opacity-40`}>分享曲谱</Tabs.Trigger>
           <Tabs.Trigger value="import" className={tabTrigger}>导入好友分享</Tabs.Trigger>
+          <Tabs.Trigger value="lan" className={tabTrigger}>局域网互传</Tabs.Trigger>
         </Tabs.List>
         {score && (
           <Tabs.Content value="export" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-3 focus-visible:outline-ring">
@@ -225,6 +279,17 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
           </Tabs.Content>
         )}
 
+        <Tabs.Content value="lan" className="min-h-0 space-y-2 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
+          {view === "lan" && <>
+            <NearbyTransferSurface score={score} source={nearbyScore} message={message} />
+            <details className="rounded-lg border border-border p-2 text-xs"
+              onToggle={(event) => setFallbackOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-medium text-foreground">发现不到设备？用连接二维码或连接口令</summary>
+              {fallbackOpen && <div className="pt-2"><LanSharePanel score={score} message={message} onImported={onLanImported} /></div>}
+            </details>
+          </>}
+        </Tabs.Content>
+
         <Tabs.Content value="import" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
           <div className="grid min-w-0 gap-2 text-xs">
             <Textarea className="min-h-14 resize-none text-xs" rows={2} value={input}
@@ -232,16 +297,29 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
                 setInput(event.target.value);
                 setImportError("");
               }} />
-            <div className="grid grid-cols-2 gap-2">
-              <Button type="button" className="min-w-0 px-2 text-xs" disabled={disabled || (!androidPractice && !input.trim())}
+            <div className={androidPractice ? "grid grid-cols-3 gap-1.5" : "grid grid-cols-2 gap-2"}>
+              <Button type="button" className="min-w-0 px-1.5 text-xs" disabled={disabled || (!androidPractice && !input.trim())}
                 onClick={() => void submitImport(androidPractice && !input.trim())}>
-                {androidPractice && !input.trim() ? "粘贴并导入口令" : "导入口令"}
+                {androidPractice && !input.trim() ? "粘贴口令" : "导入口令"}
               </Button>
-              <Button type="button" className="min-w-0 px-2 text-xs" variant="outline" disabled={disabled}
+              {androidPractice && <Button type="button" className="min-w-0 px-1.5 text-xs" variant="outline" disabled={disabled}
+                onClick={() => void scanScore()}>
+                <ScanLine className="size-3.5" aria-hidden="true" />{scanning ? "扫码中…" : "扫一扫"}
+              </Button>}
+              <Button type="button" className="min-w-0 px-1.5 text-xs" variant="outline" aria-label="选择二维码或曲谱图片" disabled={disabled}
                 onClick={() => imgInputRef.current?.click()}>
-                <Image className="size-3.5" aria-hidden="true" />选二维码或图片
+                <Image className="size-3.5" aria-hidden="true" />{androidPractice ? "选图片" : "选二维码或图片"}
               </Button>
             </div>
+            {cameraScore && (
+              <div className="grid gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2 text-accent-foreground">
+                <p role="status" className="m-0 break-words">识别到曲谱：《{cameraScore.Title || "未命名曲谱"}》</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" className="text-xs" disabled={disabled} onClick={() => void acceptScannedScore()}>确认导入</Button>
+                  <Button type="button" size="sm" variant="outline" className="text-xs" disabled={disabled} onClick={() => setCameraScore(undefined)}>取消</Button>
+                </div>
+              </div>
+            )}
             {importError && <p role="alert" className="m-0 text-destructive">{importError}</p>}
             <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void onImageFile(event)} />
             <input ref={fileInputRef} type="file" accept=".xianpu,.json,.xianpupack,.zip" hidden onChange={selectScoreFile} />

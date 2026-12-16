@@ -1,3 +1,4 @@
+import { NearbyIncomingPrompt, NearbyProvider } from "@/components/nearby-foreground";
 import { AndroidSettingsPage, useAndroidSettingsBack } from "@/platform/android-settings-page";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { invokeBinary } from "@/platform/binary-ipc";
@@ -771,6 +772,7 @@ export function App() {
   );
 
   return (
+    <NearbyProvider>
     <div className="flex h-screen flex-col overflow-clip bg-[var(--canvas)] text-foreground"
       data-android-layout={androidLayout}
       data-mobile-task={mobileTask || undefined}
@@ -1348,6 +1350,8 @@ export function App() {
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
               <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy} close={() => setDrawer("none")} message={message}
+                nearbyScore={current ? { id: current.id, revision: current.revision, hasBacking: !!current.backing } : undefined}
+                onLanImported={refreshLibrary}
                 onImportFile={scoreIo.importFile}
                 onExportScore={() => scoreIo.exportFile("xianpu.json")}
                 onImport={async (incoming) => !!await perform(async () => {
@@ -1448,6 +1452,7 @@ export function App() {
           <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </Suspense>
       )}
+      <NearbyIncomingPrompt busy={busy} onImported={refreshLibrary} message={message} />
       <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
 
       <footer data-mobile-quiet={androidSettingsOpen || (mobileTask && mode !== "compose") || undefined} className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
@@ -1460,5 +1465,6 @@ export function App() {
       {phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav bottom
         mode={mode} switchMode={switchMode} openSettings={() => toggleDrawer("settings")} inlineSettings settingsActive={androidSettingsOpen} />}
     </div>
+    </NearbyProvider>
   );
 }
