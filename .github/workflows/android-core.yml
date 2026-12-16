@@ -64,8 +64,8 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -d "$sdk"
-          if [[ ! -f "$sdk/platforms/android-37/android.jar" ]]; then
-            "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37"
+          if [[ ! -f "$sdk/platforms/android-37.0/android.jar" || ! -x "$sdk/build-tools/37.0.0/apksigner" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
           fi
           ndk="$sdk/ndk/$ANDROID_NDK_VERSION"
           if [[ ! -d "$ndk" ]]; then
