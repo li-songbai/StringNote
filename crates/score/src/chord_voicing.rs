@@ -166,6 +166,21 @@ pub fn score_chord_voicings(name: &str) -> Vec<ChordVoicing> {
             }
         }
     }
+    // Preserve previously available generated choices: saved scores may reference them.
+    if symbol.quality == "7" && symbol.bass.is_none() {
+        for (family, open_root, template) in [
+            ("A", 9, [-1_i8, 0, 2, 0, 2, 0]),
+            ("E", 4, [0, 2, 0, 1, 0, 0]),
+        ] {
+            let shift = ((symbol.root + 12 - open_root) % 12) as u8;
+            let frets = template.map(|fret| u8::try_from(fret).ok().map(|fret| fret + shift));
+            if let Some(choice) = choices.iter_mut().find(|choice| choice.frets == frets) {
+                choice.family = Some(family);
+            } else {
+                choices.push(generated_shape(frets, Some(family)));
+            }
+        }
+    }
     // Short, root-position grips. Keep existing shape IDs and defaults intact.
     let easy = match name.trim() {
         "G" => Some(([3, -1, 0, 0, 0, -1], [3, 0, 0, 0, 0, 0])),
@@ -238,6 +253,32 @@ fn standard_triads_have_five_caged_families() {
                 assert_eq!(pitches, expected, "{name} {:?}", shape.family);
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dominant_sevenths_have_movable_a_and_e_shapes() {
+    for root in crate::chord_transpose::SHARPS {
+        let name = format!("{root}7");
+        let symbol = Symbol::read(&name).unwrap();
+        let choices = score_chord_voicings(&name);
+        for family in ["A", "E"] {
+            let shape = choices.iter().find(|shape| shape.family == Some(family)).unwrap();
+            let pitches: HashSet<_> = shape.frets.into_iter().zip(OPEN_MIDI)
+                .filter_map(|(fret, open)| fret.map(|fret| (open + i32::from(fret)) % 12))
+                .collect();
+            let expected = [0, 4, 7, 10].map(|offset| ((symbol.root + offset) % 12) as i32);
+            assert_eq!(pitches, HashSet::from(expected), "{name}: {family}");
+            assert_eq!(saved_chord_fingering(&name, &shape.id), Some(shape.frets));
+        }
+    }
+    let c7 = score_chord_voicings("C7");
+    assert_eq!(c7[0].id, "C7");
+    assert_eq!(c7.iter().find(|shape| shape.family == Some("A")).unwrap().frets,
+        [None, Some(3), Some(5), Some(3), Some(5), Some(3)]);
+    for name in ["C7/E", "Cmaj7", "Cm7"] {
+        assert!(score_chord_voicings(name).iter().all(|shape| shape.family.is_none()));
     }
 }
 
