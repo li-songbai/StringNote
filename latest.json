@@ -1,0 +1,11 @@
+{
+  "version": "2.0.3",
+  "notes": "StringNote 2.0.3",
+  "pub_date": "2026-12-16T12:17:33Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWRLVTBBMlRHR1prZUszWHBIUWZqcGs5eTRGbEN3K25GWGMweGZPL0tqUWNwRXlyYmZCUktjbDU4SnowazgyeE1ERWh6eEsyQ04yNm9acCtKdnBBc2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDIzNDUwCWZpbGU6U3RyaW5nTm90ZV8yLjAuM194NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjMKbWdFRXBUQW8rMW5jQ2VmcUZ3TWM0ZTFHMG85WWcvY3VJZlJ0cCt0RzYyMnBVaHdURFRpVDlJTHl2Rlk1NmFBckhEZmtXYXQvWnRuVUp3WU5jR0pWQWc9PQo=",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.3/StringNote-Setup-2.0.3-x64.exe"
+    }
+  }
+}
