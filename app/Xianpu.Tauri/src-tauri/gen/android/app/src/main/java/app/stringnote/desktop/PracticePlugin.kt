@@ -6,10 +6,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -18,6 +21,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -41,8 +45,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 @InvokeArg internal class BackgroundSessionArgs { var session: Long = 0L; var timedOut: Boolean = false }
 @InvokeArg internal class ShareArgs { lateinit var directory: String; lateinit var filename: String }
 @InvokeArg internal class SystemBarsArgs { var dark: Boolean = false }
+@InvokeArg internal class MulticastArgs { var active: Boolean = false }
 
-@TauriPlugin(permissions = [Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO])])
+@TauriPlugin(permissions = [
+    Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
+    Permission(alias = "localNetwork", strings = [Manifest.permission.ACCESS_LOCAL_NETWORK]),
+    Permission(alias = "lanCamera", strings = [Manifest.permission.CAMERA]),
+])
 class PracticePlugin(private val host: Activity) : Plugin(host) {
     // Queue a URI only for this Activity/task. Android's transient read grant
     // is not persisted; no file contents are opened before confirmation.
@@ -143,6 +152,8 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         disposed = true
+        cancelQrScan()
+        clearLanMulticast()
         incoming.clear()
         nameWorkers.shutdownNow()
     }
@@ -275,6 +286,202 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
         invoke.resolve(JSObject().put("granted", microphoneGranted()))
     }
 
+    private data class QrRequest(val invoke: Invoke, val mode: QrScanMode)
+    private var qrRequest: QrRequest? = null
+    private var qrScanner: LanQrScanner? = null
+
+    private fun cameraGranted() = ContextCompat.checkSelfPermission(
+        host, Manifest.permission.CAMERA,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    private fun activityResumed(): Boolean = !disposed && !host.isFinishing && !host.isDestroyed &&
+        (host as? AppCompatActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+
+    @Command
+    fun scanLanCode(invoke: Invoke) = scanCode(invoke, QrScanMode.LanInvite)
+
+    @Command
+    fun scanShareCode(invoke: Invoke) = scanCode(invoke, QrScanMode.ScoreShare)
+
+    private fun scanCode(invoke: Invoke, mode: QrScanMode) {
+        host.runOnUiThread {
+            when {
+                qrRequest != null -> invoke.reject("已有一个扫码窗口，请先关闭它。")
+                !activityResumed() || !host.hasWindowFocus() -> invoke.reject("请回到弦笺前台后重新扫码。")
+                else -> {
+                    val request = QrRequest(invoke, mode)
+                    qrRequest = request
+                    if (cameraGranted()) openQrScanner(request)
+                    else {
+                        try {
+                            requestPermissionForAlias("lanCamera", invoke, "lanCameraResult")
+                        } catch (_: RuntimeException) {
+                            finishQrScan(request, null, "暂时无法请求相机权限，请在系统设置中开启后重试。")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @PermissionCallback
+    fun lanCameraResult(invoke: Invoke) {
+        val request = qrRequest?.takeIf { it.invoke === invoke } ?: return
+        if (disposed || host.isFinishing || host.isDestroyed) finishQrScan(request, null, null)
+        else if (cameraGranted()) openQrScanner(request)
+        else finishQrScan(request, null, "未允许相机权限；请在系统设置 → 弦笺 → 权限中开启相机，${request.mode.fallback}。")
+    }
+
+    private fun openQrScanner(request: QrRequest, retries: Int = 14) {
+        if (qrRequest !== request) return
+        if (!activityResumed() || !host.hasWindowFocus()) {
+            // The permission panel may still animate out after granting.
+            if (retries > 0 && !disposed && !host.isFinishing && !host.isDestroyed) {
+                mainHandler.postDelayed({ openQrScanner(request, retries - 1) }, 70L)
+            } else finishQrScan(request, null, null)
+            return
+        }
+        try {
+            val scanner = LanQrScanner(host, request.mode) { code, error ->
+                finishQrScan(request, code.takeIf { activityResumed() }, error.takeIf { activityResumed() })
+            }
+            qrScanner = scanner
+            scanner.show()
+        } catch (_: RuntimeException) {
+            finishQrScan(request, null, "无法打开扫码页面，请返回重试，${request.mode.fallback}。")
+        }
+    }
+
+    private fun finishQrScan(request: QrRequest, code: String?, error: String?) {
+        if (qrRequest !== request) return
+        qrRequest = null
+        qrScanner = null
+        if (error != null) request.invoke.reject(error)
+        else request.invoke.resolve(JSObject().apply { if (code != null) put("code", code) })
+    }
+
+    private fun cancelQrScan() {
+        val scanner = qrScanner
+        if (scanner != null) scanner.cancel()
+        else qrRequest?.let { finishQrScan(it, null, null) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        cancelQrScan()
+    }
+
+    private var localNetworkRequestInFlight = false
+
+    private fun localNetworkGranted() = ContextCompat.checkSelfPermission(
+        host, Manifest.permission.ACCESS_LOCAL_NETWORK,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    @Command
+    fun localNetworkStatus(invoke: Invoke) {
+        val required = lanPermissionRequired(Build.VERSION.SDK_INT, host.applicationInfo.targetSdkVersion)
+        invoke.resolve(JSObject().put("granted", !required || localNetworkGranted()))
+    }
+
+    @Command
+    fun localNetwork(invoke: Invoke) {
+        host.runOnUiThread {
+            val required = lanPermissionRequired(Build.VERSION.SDK_INT, host.applicationInfo.targetSdkVersion)
+            val action = localNetworkPermissionAction(
+                required = required,
+                granted = required && localNetworkGranted(),
+                foreground = !disposed && !host.isFinishing && !host.isDestroyed && host.hasWindowFocus(),
+                requestPending = localNetworkRequestInFlight,
+            )
+            when (action) {
+                LanPermissionAction.Allow -> invoke.resolve(JSObject().put("granted", true))
+                LanPermissionAction.NotForeground -> invoke.reject("请回到弦笺前台后，再使用局域网互传。")
+                LanPermissionAction.WaitForRequest -> invoke.reject("请先完成系统的本地网络权限确认。")
+                LanPermissionAction.Request -> {
+                    localNetworkRequestInFlight = true
+                    try {
+                        requestPermissionForAlias("localNetwork", invoke, "localNetworkResult")
+                    } catch (_: RuntimeException) {
+                        localNetworkRequestInFlight = false
+                        invoke.reject("暂时无法请求本地网络权限。请在系统设置中为弦笺开启权限后重试。")
+                    }
+                }
+            }
+        }
+    }
+
+    @PermissionCallback
+    fun localNetworkResult(invoke: Invoke) {
+        localNetworkRequestInFlight = false
+        if (disposed || host.isFinishing || host.isDestroyed) {
+            invoke.reject("请回到弦笺前台后，再使用局域网互传。")
+        } else {
+            invoke.resolve(JSObject().put("granted", localNetworkGranted()))
+        }
+    }
+
+    private var wifiMulticastLock: WifiManager.MulticastLock? = null
+    private val multicastDeadline = Runnable { clearLanMulticast() }
+    private val multicastLease by lazy {
+        LanMulticastLease(
+            acquire = ::takeWifiMulticast,
+            release = ::releaseWifiMulticast,
+            armDeadline = { mainHandler.postDelayed(multicastDeadline, MAX_MULTICAST_HOLD_MS) },
+            disarmDeadline = { mainHandler.removeCallbacks(multicastDeadline) },
+        )
+    }
+
+    private fun takeWifiMulticast(): Boolean {
+        return try {
+            val wifi = host.applicationContext.getSystemService(WifiManager::class.java) ?: return false
+            val lock = wifiMulticastLock ?: wifi.createMulticastLock("StringNote:LAN").also {
+                it.setReferenceCounted(false)
+                wifiMulticastLock = it
+            }
+            if (!lock.isHeld) lock.acquire()
+            lock.isHeld
+        } catch (_: RuntimeException) {
+            if (!releaseWifiMulticast() && !disposed) mainHandler.postDelayed(multicastDeadline, 1_000L)
+            false // Wi-Fi discovery is optional; manual QR/IP stays available.
+        }
+    }
+
+    private fun releaseWifiMulticast(): Boolean {
+        val lock = wifiMulticastLock ?: return true
+        return try {
+            if (lock.isHeld) lock.release()
+            wifiMulticastLock = null
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun clearLanMulticast(): Boolean {
+        // Also retry any platform handle left behind by a failed acquisition.
+        val released = multicastLease.clear() && releaseWifiMulticast()
+        if (!released && !disposed) mainHandler.postDelayed(multicastDeadline, 1_000L)
+        return released
+    }
+
+    @Command
+    fun localMulticast(invoke: Invoke) {
+        val active = invoke.parseArgs(MulticastArgs::class.java).active
+        host.runOnUiThread {
+            val foreground = !disposed && !host.isFinishing && !host.isDestroyed && host.hasWindowFocus() &&
+                (host as? AppCompatActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+            val allowed = foreground && (
+                !lanPermissionRequired(Build.VERSION.SDK_INT, host.applicationInfo.targetSdkVersion) ||
+                    localNetworkGranted()
+            )
+            val granted = when {
+                !active -> clearLanMulticast()
+                !allowed -> { clearLanMulticast(); false }
+                else -> multicastLease.setActive(requested = true, allowed = true)
+            }
+            invoke.resolve(JSObject().put("granted", granted))
+        }
+    }
+
     private fun releaseFocus() {
         val previous = focus
         focus = null
@@ -371,6 +578,8 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     override fun onResume(activity: AppCompatActivity) { resumed = true }
 
     override fun onPause(activity: AppCompatActivity) {
+        qrScanner?.cancel()
+        clearLanMulticast()
         resumed = false
         if (PracticePlaybackService.active()) {
             signal("background-keep")
@@ -384,5 +593,8 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
         private const val PACK_MIME = "application/vnd.stringnote.practice-pack"
         private const val INBOX_CAPACITY = 8
         private const val NAME_TIMEOUT_MS = 2500L
+        // Receiver invitations last 120 s; never leave Wi-Fi packet filtering
+        // disabled indefinitely if the WebView closes or stops acknowledging.
+        private const val MAX_MULTICAST_HOLD_MS = 125_000L
     }
 }

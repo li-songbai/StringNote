@@ -4,6 +4,12 @@ mod library_location;
 mod print_pdf;
 mod soundfont_slots;
 mod share_gzip;
+mod lan_commands;
+mod lan_discovery;
+mod lan_nearby;
+mod lan_nearby_commands;
+mod lan_nearby_files;
+mod lan_share;
 
 use backing::{BackingInfo, BackingState, TabPreviewRequest};
 use serde::{Deserialize, Serialize};
@@ -1169,6 +1175,8 @@ pub fn run() {
     let builder = platform::android_plugins(builder);
     let application = builder
         .manage(BackingState::default())
+        .manage(lan_commands::LanCommands::default())
+        .manage(lan_nearby_commands::NearbyCommands::default())
         .manage(platform::file_open::OpenInbox::default())
         .setup(|app| {
             let override_path = std::env::var_os("XIANPU_TAURI_DATA_DIR").map(PathBuf::from);
@@ -1195,7 +1203,19 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(platform::on_window_event)
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(lan) = window.try_state::<lan_commands::LanCommands>()
+            {
+                lan.stop();
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(nearby) = window.try_state::<lan_nearby_commands::NearbyCommands>()
+            {
+                nearby.stop();
+            }
+            platform::on_window_event(window, event);
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
@@ -1206,6 +1226,27 @@ pub fn run() {
             platform::android_import_incoming,
             platform::android_share_pack,
             platform::android_microphone,
+            platform::android_local_network,
+            platform::android_lan_multicast,
+            platform::android_scan_lan_code,
+            platform::android_scan_share_code,
+            platform::android_local_network_status,
+            lan_nearby_commands::nearby_start,
+            lan_nearby_commands::nearby_rename,
+            lan_nearby_commands::nearby_stop,
+            lan_nearby_commands::nearby_status,
+            lan_nearby_commands::nearby_list,
+            lan_nearby_commands::nearby_send,
+            lan_nearby_commands::nearby_verify,
+            lan_nearby_commands::nearby_decide,
+            lan_nearby_commands::nearby_cancel,
+            lan_commands::lan_interfaces,
+            lan_commands::lan_start,
+            lan_commands::lan_poll,
+            lan_commands::lan_stop,
+            lan_commands::lan_discover,
+            lan_commands::lan_send,
+            lan_commands::lan_decide,
             platform::android_read_clipboard,
             platform::android_audio_focus,
             platform::android_set_system_bars,

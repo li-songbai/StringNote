@@ -70,6 +70,48 @@ pub(crate) fn android_microphone(app: tauri::AppHandle) -> Result<bool, String> 
     { let _ = app; Ok(true) }
 }
 
+/// Called only from the explicit local-network send/receive actions.
+#[tauri::command(async)]
+pub(crate) fn android_local_network(app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android::granted(&app, "localNetwork") }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(true) }
+}
+
+/// Read-only permission gate for an opted-in foreground observation; never prompts.
+#[tauri::command(async)]
+pub(crate) fn android_local_network_status(app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android::granted(&app, "localNetworkStatus") }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(true) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_scan_lan_code(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    { android::scan_code(&app, "scanLanCode") }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(None) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_scan_share_code(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    { android::scan_code(&app, "scanShareCode") }
+    #[cfg(not(target_os = "android"))]
+    { let _ = app; Ok(None) }
+}
+
+#[tauri::command(async)]
+pub(crate) fn android_lan_multicast(app: tauri::AppHandle, active: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    { android::set_multicast(&app, active) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = (app, active); Ok(true) }
+}
+
 #[tauri::command(async)]
 pub(crate) fn android_audio_focus(app: tauri::AppHandle, acquire: bool, background_title: Option<String>, background_only: Option<bool>) -> Result<bool, String> {
     #[cfg(target_os = "android")]
