@@ -49,6 +49,28 @@ Windows 稳定构建先留 GitHub 草稿；双端同发时，Android 由维护�
 
 Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开时明确关闭“设为最新版本”（CLI 创建或编辑用 `--latest=false`）。Android/Mac/Windows Beta 还要标为预发布（`--prerelease`）；不能推进 Windows 稳定通道。独立移动端或 Mac 发布之后，都应无登录检查 [仓库 Latest](https://github.com/li-songbai/StringNote/releases/latest) 仍是含有效 Windows 更新资产的正式版本。不要把已有公开正式标签或安装包重新指向另一版本。
 
+## 五、公开后的渠道验收与提速
+
+### 发布完成清单
+
+1. 核对已公开 GitHub Release 的 tag、合并源码树、Windows 安装包与更新签名、Android 签名与构建号、macOS 两架构 Beta 说明和校验和。不把 tag 页的源码压缩包当安装包。
+2. 更新官网 `docs/index.html`、`docs/download.html` 的版本标识及本次发布适用的五个下载入口，走同一个文档 PR。PR 创建前核对所有文件名在公开 Release 的资产清单；合并后等 Pages 部署，**以无登录浏览实际线上页面为准**。不要只验仓库文件。未部署时直接发已公开 Release，标明「官网同步中」。
+3. 从 `main` 运行 Windows 稳定更新通道，比较公开 Latest 内的 `latest.json` 与独立通道的版本、签名及下载 URL。首次需初始化 `windows-update-channel` 分支，不能手写清单替代校验工作流。失败要记录；404 时客户端仍可走 GitHub Latest 的既定回退，不宣称独立通道已就绪。
+4. 记录每端产物/验签、页面上线时间和渠道状态。官网链接、旧客户端更新、新通道验收不要互相替代。后续自动化优先生成静态官网版本数据/文档 PR；不要让用户每次打开下载页都必须请求 GitHub API 才看得见版本。
+
+### 2.0.3 实测瓶颈及优化顺序
+
+- [Windows 发布流水线](https://github.com/li-songbai/StringNote/actions/runs/49791531850)：Windows runner 从启动到结束约 **18 分 36 秒**。Rust 缓存未命中：正式发布内重新检查约 **7 分钟**；NSIS 及更新签名构建约 **9 分钟**，其中 Rust Release 编译约 **8 分钟**。旧版 Velopack 桥接仅约 25 秒，不是主要瓶颈。
+- Windows PR 的两个 workflow 重复了 npm 测试/构建及 Rust 检查。先取消同一 PR 的过期任务，并缓存现有重复检查；核实分支规则与历史触发范围后再合并两组重复步骤。课程、谱面、媒体与跨平台检查不降级。
+- 优先在可信 `main` 预热 Windows Release 编译缓存，约束目标架构、工具链、锁文件和 profile，正式标签仍校验确切源码与签名。之后再考虑把精确标签的测试与签名构建并行，**都通过后才组装公开发布**。不用不可信 PR 的成品代替正式签名包。
+- Mac CI 的通过产物应尽量在 GitHub 执行端取回并汇总草稿，核对 run、架构及产物摘要；Android 目前由本机按正式证书签名，可与其他平台构建并行。2.0.3 的 Intel 包经本地中转下载超时，后经云端完整取回并验 SHA-256。下一版记录缓存命中、关键步骤用时及草稿组装耗时，再判断节省了多少。
+
+### Gitee 国内镜像（可选，未启用）
+
+- GitHub 继续负责代码、构建、正式签名和自动更新。Gitee 只增加**同一版本的安装包与 SHA-256 下载**；同步 Git 代码或 tag 不是同步 Release 附件。不改变 GitHub Latest 的语义。
+- [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G；[官方 SDK](https://gitee.com/sdk/typescript-sdk-v5/releases)提供发布附件上传、列出与下载接口。2.0.3 五个用户可见安装件合计约 185 MB，最大 APK 约 60.7 MB，普通额度约可容纳五套；实际以仓库配额为准，**不自动删除历史**。
+- 上线条件：由项目负责人确认官方 Gitee 仓库、公开可用状态和写入权限，自动化凭据按最小权限存在受控 Secrets，不传聊天、不写源码。按 GitHub 的版本名上传原文件及校验文件，不镜像 Windows 更新清单。每个镜像文件须在未登录网络完整下载、逐一对比 GitHub SHA-256，再给官网加「Gitee 国内镜像」按钮。镜像未同步或需要登录时隐藏该入口，并保留 GitHub 主下载。
+
 ## 本地构建空间
 
 先用 `cargo metadata --offline --format-version 1 --no-deps` 查看实际 `target_directory`。可以把 Windows 与 Android 的 `CARGO_TARGET_DIR` 分开，放在有余量的磁盘。只有确认目标目录、没有活动构建并已保留所需安装包后，清理可重建的旧 debug 或历史打包目录。不要把 SDK、NDK、Cargo 下载缓存、曲库或签名当作临时编译文件清掉。

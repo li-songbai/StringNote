@@ -7,13 +7,16 @@ on:
   pull_request:
     branches:
       - codex/tauri-spike
-      - main
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
       - "app/Xianpu.Tauri/**"
       - ".github/workflows/tauri-ci.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust-and-tauri-windows:
