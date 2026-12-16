@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="写自己的吉他谱。导入、换和弦和把位、转调，再跟着谱练琴。">
+<meta name="description" content="弦笺是吉他记谱与练琴工具：写弹唱谱和六线谱，带伴奏循环跟练，或在同一局域网内互传曲谱。">
 <meta name="theme-color" content="#f6f3ec">
 <meta property="og:title" content="弦笺 StringNote · 曲谱是写给吉他的情书">
-<meta property="og:description" content="导入一首喜欢的歌，换成顺手的和弦，转到适合自己唱的调，再慢慢练。">
+<meta property="og:description" content="写一张顺手的弹唱谱，或带着伴奏把电吉他难段慢慢练熟。">
 <meta property="og:image" content="https://li-songbai.github.io/StringNote/logo.png">
 <title>弦笺 StringNote · 吉他记谱与练琴</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./home-refresh.css">
 <script defer src="./site.js"></script>
 <script defer src="./score-demo.js"></script>
 </head>
@@ -23,14 +24,15 @@
 <main id="main">
 <section class="wrap hero">
 <div class="hero-copy">
+<p class="home-kicker">吉他记谱与练琴</p>
 <h1>曲谱是写给<br class="desktop-br">吉他的情书<span>。</span></h1>
-<p class="lead">导入一首喜欢的歌，换成顺手的和弦，转到适合自己唱的调，再慢慢练。</p>
+<p class="lead">写一张顺手的弹唱谱，或带着伴奏把电吉他难段慢慢练熟。</p>
 <div class="actions">
 <a id="primary-download" class="button primary" href="./download.html">下载弦笺 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8.5M4.5 7.75 8 11.25l3.5-3.5M3 13.5h10"/></svg></a>
 <a class="button quiet" href="./resources.html">逛曲谱资源 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg></a>
 </div>
 <div class="hero-meta">
-<p class="micro" id="platform-summary">v2.0.3 · Windows 与 Android 正式版 · macOS Beta</p>
+<p class="micro" id="platform-summary">Windows v2.0.3 · Android v2.0.4 · macOS v2.0.3 Beta</p>
 <a class="demo-anchor" href="#try-score">试试回原调 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l6 6M11 6v5H6"/></svg></a>
 </div>
 </div>
@@ -48,17 +50,26 @@
 <noscript><p>上方为静态示例，启用 JavaScript 可切换谱面。</p></noscript>
 </figure>
 </section>
-<section class="wrap workflow" aria-labelledby="workflow">
-<div class="section-head"><h2 id="workflow">把一首歌，弹成自己的版本。</h2><a class="arrow-link" href="./start.html">快速上手 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg></a></div>
-<ol class="steps">
-<li><span>01 / 导入</span><h3>把喜欢的歌带进来</h3><p>打开本地曲谱，或从分享口令导入。也可以用 AI 提示词整理素材，再核对后导入。</p></li>
-<li><span>02 / 编排</span><h3>换个更顺手的按法</h3><p>换和弦、试试不同把位，或转到适合自己唱的调。</p></li>
-<li><span>03 / 练习</span><h3>难的一句，多弹一遍</h3><p>加上伴奏，把最想练的两小节圈成 A–B 循环，慢下来弹。</p></li>
-</ol>
+<section class="wrap workflow home-workflows" aria-labelledby="workflow">
+<div class="home-section-head"><div><p class="home-kicker">弦笺工作台</p><h2 id="workflow">你今天想弹什么？</h2></div><a class="arrow-link" href="./explore.html">查看全部功能 <span aria-hidden="true">→</span></a></div>
+<ul class="home-paths">
+<li><a class="home-path" href="./explore.html#write"><span class="home-path-mark" aria-hidden="true">01</span><div><h3>写谱编排</h3><p>导入口令或本地曲谱，换和弦、转调，六线谱还能成段复制。</p></div><span class="home-path-arrow" aria-hidden="true">↗</span></a></li>
+<li><a class="home-path" href="./explore.html#practice"><span class="home-path-mark" aria-hidden="true">02</span><div><h3>跟谱练琴</h3><p>圈出最难的一句，A–B 循环慢练，分别调伴奏、MIDI 和节拍器的音量。</p></div><span class="home-path-arrow" aria-hidden="true">↗</span></a></li>
+<li><a class="home-path" href="./explore.html#learn"><span class="home-path-mark" aria-hidden="true">03</span><div><h3>指板与乐理</h3><p>在指板上看音阶与和弦，也能用练耳和每日练功把它们弹熟。</p></div><span class="home-path-arrow" aria-hidden="true">↗</span></a></li>
+<li><a class="home-path" href="./explore.html#share"><span class="home-path-mark" aria-hidden="true">04</span><div><h3>分享与迁移</h3><p>用口令分享谱，或在同一可互访的局域网内直传带伴奏的练琴包。</p></div><span class="home-path-arrow" aria-hidden="true">↗</span></a></li>
+</ul>
 </section>
-<section class="wrap more">
-<div><h2>从一首歌，走到整块指板。</h2><p>指板、乐理课、日常练功和练耳，想往下钻时都在。</p></div>
-<a class="button quiet" href="./explore.html">功能总览与历史截图 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg></a>
+<section class="wrap home-workbench" aria-labelledby="workbench">
+<div class="home-workbench-copy">
+<p class="home-kicker">上手试一首</p>
+<h2 id="workbench">先弹一首，<br>再改成自己的版本。</h2>
+<p>从曲谱资源挑一份弹唱谱或电吉他谱。想听着伴奏练，直接下载带伴奏的练琴包。</p>
+<div class="actions"><a class="button primary" href="./resources.html">挑一首曲谱 <span aria-hidden="true">→</span></a><a class="button quiet" href="./start.html">看导入步骤</a></div>
+</div>
+<figure class="home-workbench-shot">
+<img src="./images/current/macos-2.0.3-workspace.png" width="1024" height="681" loading="lazy" decoding="async" alt="弦笺桌面写谱工作台的初始界面，显示导入曲谱和新建曲谱入口">
+<figcaption>首次打开弦笺的界面 · macOS 2.0.3 Beta</figcaption>
+</figure>
 </section>
 </main>
 <footer class="wrap foot">

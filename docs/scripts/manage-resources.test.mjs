@@ -16,6 +16,11 @@ test("adds a song with valid production tokens and leaves seed unchanged",()=>{
   assert.equal(next.songs[1].id,"wo-bu-nan-guo");
   assert.equal(initial.songs.length,1);
 });
+test("recognizes a separate fingerstyle card and requires tablature",()=>{
+  const next=applyChange(initial,{...input,vocal_code:"",electric_code:"",fingerstyle_code:electric});
+  assert.deepEqual(next.songs[0].items.map(x=>[x.kind,x.title]),[["fingerstyle","指弹谱"]]);
+  assert.throws(()=>applyChange(initial,{...input,fingerstyle_code:vocal}),/六线谱/);
+});
 test("updates by ID and preserves blank fields; explicit dash removes one format",()=>{
   const next=applyChange(initial,input);
   const changed=applyChange(next,{...input,title:"新标题",vocal_code:"",electric_code:"-"});

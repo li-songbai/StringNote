@@ -8,6 +8,7 @@
 <title>弦笺 StringNote · 曲谱资源</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./catalog.css">
 <script defer src="./site.js"></script><script defer src="./resources.js"></script>
 </head>
 <body data-page="resources">
@@ -16,7 +17,13 @@
 <a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
 <nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html">快速上手</a><a href="./resources.html" aria-current="page">曲谱资源</a><a href="./explore.html">功能</a></nav>
 </div></header>
-<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">挑一首，导入弦笺，弹成自己的版本。</p><div id="resource-catalog" data-catalog="./resources-catalog.json"><section id="song-examples" class="song-examples" aria-labelledby="song-examples-title">
+<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">挑一首，导入弦笺，弹成自己的版本。</p><div id="catalog-controls" class="catalog-controls" hidden>
+<label for="catalog-search" class="catalog-search-label">搜索曲谱</label>
+<div class="catalog-search-row"><input id="catalog-search" type="search" placeholder="输入歌名或歌手" autocomplete="off"><button id="catalog-clear" type="button" class="catalog-filter" hidden>清除</button></div>
+<div id="catalog-filters" class="catalog-filters" role="group" aria-label="按谱型筛选"></div>
+<p id="catalog-count" class="catalog-count" role="status"></p>
+</div>
+<div id="resource-catalog" data-catalog="./resources-catalog.json"><section id="song-examples" class="song-examples" aria-labelledby="song-examples-title">
 <h2 id="song-examples-title">《我不难过》</h2>
 <p>两个版本，三个入口。只要谱就复制口令；要连伴奏一起练，就选整合练琴包。</p>
 <div class="song-grid">
