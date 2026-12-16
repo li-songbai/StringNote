@@ -28,6 +28,7 @@ base64 = "0.23"
 
 [dev-dependencies]
 base64 = "0.23"
+stringnote-audio = { path = "../../../crates/audio", features = ["test-support"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-process = "2"

@@ -1,11 +1,13 @@
 use crate::{Library, Result, drill_progress, hex_digest, notebook, real_song};
-use rusqlite::{Connection, OpenFlags, backup::{Backup, StepResult}};
+use rusqlite::{Connection, OpenFlags, backup::{Backup, StepResult}, types::ValueRef};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::{self, Read, Write}, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 use tempfile::NamedTempFile;
 
 const AUTO_KEEP: usize = 5;
 const SAFETY_KEEP: usize = 15;
+const AUTO_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 pub(super) const MAX_SNAPSHOT_DB_BYTES: u64 = 128 * 1024 * 1024;
 
 pub(super) fn ensure_snapshot_db_size(bytes: u64, limit: u64) -> Result<()> {
@@ -55,6 +57,67 @@ pub(super) fn copy_database(source: &Connection, destination: &mut Connection) -
     Ok(())
 }
 
+// Compare persisted musical data rather than SQLite file bytes, which can change
+// on checkpoint, reopen, or a no-op update even if the library contents do not.
+fn snapshot_fingerprint(db: &Connection) -> Result<([u8; 32], bool)> {
+    let mut digest = Sha256::new();
+    let mut has_content = false;
+    for (table, query) in [
+        ("songs", "SELECT id, title, artist, category, content_json, audio_sha256, backing_json, legacy_id, history_step FROM songs ORDER BY id"),
+        ("song_history", "SELECT * FROM song_history ORDER BY song_id, step"),
+        ("library_categories", "SELECT label FROM library_categories ORDER BY label COLLATE BINARY"),
+        ("media_assets", "SELECT * FROM media_assets ORDER BY sha256"),
+        ("real_song_tracks", "SELECT * FROM real_song_tracks ORDER BY sha256"),
+        ("theory_notebook", "SELECT cards_json FROM theory_notebook WHERE trim(cards_json) <> '[]'"),
+        ("library_custom_chords", "SELECT entries_json FROM library_custom_chords WHERE trim(entries_json) <> '[]'"),
+        ("drill_progress", "SELECT log_json FROM drill_progress"),
+    ] {
+        digest.update(table.as_bytes());
+        digest.update([0]);
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+            [table], |row| row.get(0),
+        )?;
+        // Older snapshots may omit optional collections. Absence and an empty
+        // initialized collection represent the same state.
+        if exists && (table != "drill_progress" || drill_progress::read_drill_progress(db)?.len() > 0) {
+            let mut statement = db.prepare(query)?;
+            let columns = statement.column_count();
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                has_content = true;
+                digest.update([1]);
+                for index in 0..columns {
+                    match row.get_ref(index)? {
+                        ValueRef::Null => digest.update([0]),
+                        ValueRef::Integer(value) => {
+                            digest.update([1]);
+                            digest.update(value.to_le_bytes());
+                        }
+                        ValueRef::Real(value) => {
+                            digest.update([2]);
+                            digest.update(value.to_bits().to_le_bytes());
+                        }
+                        value @ (ValueRef::Text(bytes) | ValueRef::Blob(bytes)) => {
+                            digest.update([if matches!(value, ValueRef::Text(_)) { 3 } else { 4 }]);
+                            digest.update((bytes.len() as u64).to_le_bytes());
+                            digest.update(bytes);
+                        }
+                    }
+                }
+            }
+        }
+        digest.update([0]);
+    }
+    let mut hash = [0; 32];
+    hash.copy_from_slice(&digest.finalize());
+    Ok((hash, has_content))
+}
+
+fn snapshot_time() -> Result<u64> {
+    Ok(u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?)
+}
+
 impl Library {
     pub(super) fn snapshots_dir(&self) -> Result<PathBuf> {
         let path = self.directory.join("snapshots");
@@ -91,21 +154,55 @@ impl Library {
         Ok(out)
     }
 
-    pub fn create_snapshot(&self, manual: bool) -> Result<LibrarySnapshot> {
-        self.create_snapshot_inner(if manual { "manual" } else { "auto" })
+    pub fn create_manual_snapshot(&self) -> Result<LibrarySnapshot> {
+        self.create_snapshot_inner("manual", snapshot_time()?)
+    }
+
+    pub fn maybe_create_auto_snapshot(&self) -> Result<Option<LibrarySnapshot>> {
+        self.maybe_create_auto_snapshot_at(snapshot_time()?)
+    }
+
+    fn maybe_create_auto_snapshot_at(&self, now: u64) -> Result<Option<LibrarySnapshot>> {
+        if self.is_read_only() {
+            return Ok(None);
+        }
+        let snapshots = self.list_snapshots()?;
+        if snapshots.iter().find(|snapshot| snapshot.kind == "auto")
+            .is_some_and(|last| now.saturating_sub(last.created_at) < AUTO_INTERVAL_MS)
+        {
+            return Ok(None);
+        }
+        ensure_snapshot_db_pages(&self.conn, MAX_SNAPSHOT_DB_BYTES)?;
+        let (current, has_content) = snapshot_fingerprint(&self.conn)?;
+        if let Some(last) = snapshots.first() {
+            let path = self.snapshots_dir()?.join(&last.id);
+            let old = (|| -> Result<_> {
+                let metadata = fs::symlink_metadata(&path)?;
+                if !metadata.is_file() { return Err("历史快照不是普通文件。".into()); }
+                ensure_snapshot_db_size(metadata.len(), MAX_SNAPSHOT_DB_BYTES)?;
+                let previous = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                previous.pragma_update(None, "trusted_schema", false)?;
+                snapshot_fingerprint(&previous)
+            })();
+            if old.is_ok_and(|(hash, _)| hash == current) {
+                return Ok(None);
+            }
+        } else if !has_content {
+            return Ok(None);
+        }
+        self.create_snapshot_inner("auto", now).map(Some)
     }
 
     pub(super) fn create_safety_snapshot(&self) -> Result<()> {
-        self.create_snapshot_inner("safety")
+        self.create_snapshot_inner("safety", snapshot_time()?)
             .map(|_| ())
             .map_err(|error| format!("无法保存恢复前的安全快照，已取消恢复：{error}").into())
     }
 
-    fn create_snapshot_inner(&self, kind: &str) -> Result<LibrarySnapshot> {
+    fn create_snapshot_inner(&self, kind: &str, millis: u64) -> Result<LibrarySnapshot> {
         self.ensure_writable()?;
         ensure_snapshot_db_pages(&self.conn, MAX_SNAPSHOT_DB_BYTES)?;
         let directory = self.snapshots_dir()?;
-        let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let id = format!("{kind}-{millis:013}-{}.db", uuid::Uuid::new_v4().simple());
         let snapshot = parse_snapshot(&id).ok_or("无法生成历史快照编号。")?;
         let tmp = NamedTempFile::new_in(&directory)?;
@@ -117,16 +214,13 @@ impl Library {
         ensure_snapshot_db_size(tmp.as_file().metadata()?.len(), MAX_SNAPSHOT_DB_BYTES)?;
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(directory.join(&id))?;
-        let mut auto = (kind == "auto") as usize;
-        let mut safety = (kind != "auto") as usize;
-        for old in self.list_snapshots()?.into_iter().filter(|old| old.id != id) {
-            let (total, max) = if old.kind == "auto" { (&mut auto, AUTO_KEEP) }
-                else { (&mut safety, SAFETY_KEEP) };
-            if *total >= max {
-                let _ = fs::remove_file(directory.join(old.id));
-            } else {
-                *total += 1;
-            }
+        let auto = kind == "auto";
+        let keep = if auto { AUTO_KEEP } else { SAFETY_KEEP };
+        for old in self.list_snapshots()?.into_iter()
+            .filter(|old| old.id != id && (old.kind == "auto") == auto)
+            .skip(keep - 1)
+        {
+            let _ = fs::remove_file(directory.join(old.id));
         }
         Ok(snapshot)
     }
@@ -236,9 +330,17 @@ mod tests {
                 score: decode_json(json.to_string().as_bytes()).unwrap(), backing: None, audio: None,
             }).unwrap()
         };
-        add(&mut library, "snapshot score");
-        let manual = library.create_snapshot(true).unwrap();
-        for _ in 0..(AUTO_KEEP + 2) { library.create_snapshot(false).unwrap(); }
+        let entry = add(&mut library, "snapshot score");
+        let manual = library.create_manual_snapshot().unwrap();
+        let start = 1_800_000_000_000;
+        let mut revision = entry.revision;
+        for day in 0..(AUTO_KEEP as u64 + 2) {
+            revision = library.edit(&entry.id, revision, |score| {
+                score.title = format!("snapshot score {day}");
+                Ok(())
+            }).unwrap().revision;
+            assert!(library.maybe_create_auto_snapshot_at(start + day * AUTO_INTERVAL_MS).unwrap().is_some());
+        }
         let list = library.list_snapshots().unwrap();
         assert_eq!(list.iter().filter(|item| item.kind == "auto").count(), AUTO_KEEP);
         assert!(list.iter().any(|item| item.id == manual.id));
@@ -250,5 +352,49 @@ mod tests {
         let before = library.list_snapshots().unwrap().into_iter().find(|item| item.kind == "safety").unwrap();
         library.restore_snapshot(&before.id).unwrap();
         assert_eq!(library.search("").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn automatic_snapshots_require_changes_and_a_full_day_even_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut library = Library::open(temp.path()).unwrap();
+        let start = 1_800_000_000_000;
+        assert!(library.maybe_create_auto_snapshot_at(start).unwrap().is_none());
+        library.create_category("initial").unwrap();
+        let first = library.maybe_create_auto_snapshot_at(start).unwrap().unwrap();
+        library.create_category("modified").unwrap();
+        assert!(library.maybe_create_auto_snapshot_at(start + 1_000).unwrap().is_none());
+        drop(library);
+
+        let library = Library::open(temp.path()).unwrap();
+        assert!(library.maybe_create_auto_snapshot_at(start + AUTO_INTERVAL_MS - 1).unwrap().is_none());
+        assert!(library.maybe_create_auto_snapshot_at(start + AUTO_INTERVAL_MS).unwrap().is_some());
+        let snapshots = library.list_snapshots().unwrap();
+        assert_eq!(snapshots.len(), 2);
+        assert!(snapshots.iter().any(|item| item.id == first.id));
+        drop(library);
+
+        let library = Library::open(temp.path()).unwrap();
+        assert!(library.maybe_create_auto_snapshot_at(start + 2 * AUTO_INTERVAL_MS).unwrap().is_none());
+        assert_eq!(library.list_snapshots().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn explicit_snapshots_bypass_the_cooldown_without_creating_duplicate_auto_snapshots() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut library = Library::open(temp.path()).unwrap();
+        library.create_category("initial").unwrap();
+        let start = 1_800_000_000_000;
+        let manual = library.create_snapshot_inner("manual", start).unwrap();
+        assert!(library.maybe_create_auto_snapshot_at(start + 1).unwrap().is_none());
+        library.create_category("modified").unwrap();
+        let auto = library.maybe_create_auto_snapshot_at(start + 2).unwrap().unwrap();
+        let safety = library.create_snapshot_inner("safety", start + 3).unwrap();
+        assert!(library.maybe_create_auto_snapshot_at(start + AUTO_INTERVAL_MS + 2).unwrap().is_none());
+        let snapshots = library.list_snapshots().unwrap();
+        assert_eq!(snapshots.len(), 3);
+        for retained in [manual, auto, safety] {
+            assert!(snapshots.iter().any(|item| item.id == retained.id));
+        }
     }
 }

@@ -536,7 +536,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>本机历史快照</h3>
-                <p className="mt-0.5">用于快速回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态（自动保留最近 5 份，不复制原音频文件）。</p>
+                <p className="mt-0.5">用于回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态。不复制音频文件；有变更时，自动快照至少隔 24 小时，最多保留 5 份。平时编辑照常保存；手动和恢复前快照不占自动名额。</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StudioSelect label="历史快照" className="min-w-[min(100%,230px)] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}

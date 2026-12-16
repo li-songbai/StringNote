@@ -85,6 +85,7 @@ export function App() {
   // Core workspace & filter state
   const [mode, setMode] = useState<StudioMode>("compose");
   const [drawer, setDrawer] = useState<OverlayDrawer>("none");
+  const [shareInitialTab, setShareInitialTab] = useState<"export" | "import">("export");
   const [menu, setMenu] = useState<"none" | "import" | "export">("none");
   const [composeTab, setComposeTab] = useState<ComposeTab>("none");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -280,6 +281,7 @@ export function App() {
     return () => { active = false; };
   }, [voicingRequest, message]);
   useEffect(() => { if (drawer !== "ai") setFretboardSolo(undefined); }, [drawer]);
+  useEffect(() => { if (drawer !== "share") setShareInitialTab("export"); }, [drawer]);
 
   const clearPaperTabPreview = useCallback(() => {
     setPreviewedTab(null);
@@ -304,8 +306,9 @@ export function App() {
     setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
   }, [mode, platform.androidPractice]);
 
-  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">) => {
+  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" = "export") => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
+    if (target === "share") setShareInitialTab(shareTab);
     setMenu("none");
     setDrawer((prev) => prev === target ? "none" : target);
   }, [mode]);
@@ -554,19 +557,14 @@ export function App() {
     });
   }, [mutate]);
 
-  const setSnapshotVersion = libraryAdmin.setSnapshotVersion;
   const saveCurrentScore = useCallback(() => void perform(async () => {
     const active = useSession.getState().current;
     if (!active) return;
+    // Edits are stored immediately. Explicit Save verifies the current
+    // revision without rotating full-library backup points.
     await invoke("export_score", { id: active.id, revision: active.revision });
-    try {
-      await invoke("create_library_snapshot", { manual: false });
-      setSnapshotVersion((version) => version + 1);
-      message("当前曲谱已保存，已创建历史快照。");
-    } catch (error) {
-      message("当前曲谱已保存，但未创建历史快照：" + String(error), true);
-    }
-  }), [message, perform, setSnapshotVersion]);
+    message("当前曲谱已保存。");
+  }), [message, perform]);
 
   const currentSongIndex = useMemo(
     () => (current ? libraryAdmin.rows.findIndex((row) => row.id === current.id) : -1),
@@ -746,7 +744,7 @@ export function App() {
         scheduleLibraryDirectory={libraryAdmin.scheduleLibraryDirectory}
         cleanupUnusedAudio={libraryAdmin.cleanupUnusedAudio}
         exportLibraryBackup={libraryAdmin.exportLibraryBackup}
-        triggerRestoreZip={() => restoreZipRef.current?.click()}
+        triggerRestoreZip={() => platform.androidPractice ? restoreZipRef.current?.click() : libraryAdmin.pickDesktopLibraryBackup()}
         createManualSnapshot={libraryAdmin.createManualSnapshot}
         restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
         importLegacyBacking={libraryAdmin.importLegacyBacking}
@@ -821,14 +819,12 @@ export function App() {
         onHistory={(action) => void history(action)}
         onSaveCurrent={saveCurrentScore}
         perform={perform}
-        onLibraryAction={(id, action) => void libraryAdmin.libraryAction(id, action)}
         layout={layout}
         printLayout={printLayout}
         diagramsPending={diagramsPending}
         onExportFile={(ext) => scoreIo.exportFile(ext)}
         canStepSong={canStepSong}
         onStepSong={stepSong}
-        message={message}
       />
 
       <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden" data-settings-page={androidSettingsOpen || undefined}>
@@ -1337,7 +1333,8 @@ export function App() {
           )}
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
-              <SharePanel score={current?.score} busy={busy} close={() => setDrawer("none")} message={message}
+              <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy} close={() => setDrawer("none")} message={message}
+                onImportFile={scoreIo.importFile}
                 onExportScore={() => scoreIo.exportFile("xianpu.json")}
                 onImport={async (incoming) => !!await perform(async () => {
                   const bytes = new TextEncoder().encode(JSON.stringify(incoming));

@@ -68,7 +68,11 @@ pub struct Playback {
 }
 
 #[derive(Default)]
-pub struct AudioOutput(Mutex<Option<MixerDeviceSink>>, Arc<AtomicBool>);
+pub struct AudioOutput(
+    Mutex<Option<MixerDeviceSink>>,
+    Arc<AtomicBool>,
+    #[cfg(feature = "test-support")] Option<std::sync::mpsc::Sender<rodio::queue::SourcesQueueOutput>>,
+);
 
 pub struct Metronome(Player);
 
@@ -81,7 +85,21 @@ impl Metronome {
 }
 
 impl AudioOutput {
+    /// An audio output driven by the test consuming samples rather than by an OS device.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn in_memory() -> (Self, std::sync::mpsc::Receiver<rodio::queue::SourcesQueueOutput>) {
+        let (outputs, samples) = std::sync::mpsc::channel();
+        (Self(Mutex::default(), Arc::default(), Some(outputs)), samples)
+    }
+
     fn player(&self) -> Result<Player, String> {
+        #[cfg(feature = "test-support")]
+        if let Some(outputs) = &self.2 {
+            let (player, samples) = Player::new();
+            outputs.send(samples).map_err(|error| error.to_string())?;
+            return Ok(player);
+        }
         let mut output = self.0.lock().map_err(|error| error.to_string())?;
         if output.is_none() {
             *output =

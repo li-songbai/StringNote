@@ -1081,8 +1081,11 @@ fn list_library_snapshots(library: State<'_, Mutex<Library>>) -> Result<Vec<stri
 }
 
 #[tauri::command(async)]
-fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> Result<stringnote_library::LibrarySnapshot, String> {
-    library.lock().map_err(|error| error.to_string())?.create_snapshot(manual).map_err(|error| error.to_string())
+fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> Result<Option<stringnote_library::LibrarySnapshot>, String> {
+    let library = library.lock().map_err(|error| error.to_string())?;
+    let snapshot = if manual { library.create_manual_snapshot().map(Some) }
+        else { library.maybe_create_auto_snapshot() };
+    snapshot.map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -1116,6 +1119,43 @@ fn restore_library_backup(
         .map_err(|error| error.to_string())?
         .restore_backup(&bytes)
         .map_err(|error| error.to_string())?;
+    let _ = state.replace(None, None, None);
+    Ok(summary)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn check_backup_dialog_path(window: &tauri::WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+    use tauri_plugin_fs::FsExt;
+    if window.try_fs_scope().is_some_and(|scope| scope.is_allowed(path)) {
+        Ok(())
+    } else {
+        Err("请先通过系统文件选择器选择备份文件。".into())
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command(async)]
+fn export_library_backup_to_path(
+    window: tauri::WebviewWindow,
+    library: State<'_, Mutex<Library>>,
+    path: PathBuf,
+) -> Result<(), String> {
+    check_backup_dialog_path(&window, &path)?;
+    library.lock().map_err(|error| error.to_string())?
+        .export_backup_to_path(&path).map_err(|error| error.to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command(async)]
+fn restore_library_backup_from_path(
+    window: tauri::WebviewWindow,
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    path: PathBuf,
+) -> Result<BackupSummary, String> {
+    check_backup_dialog_path(&window, &path)?;
+    let summary = library.lock().map_err(|error| error.to_string())?
+        .restore_backup_from_path(&path).map_err(|error| error.to_string())?;
     let _ = state.replace(None, None, None);
     Ok(summary)
 }
@@ -1276,6 +1316,10 @@ pub fn run() {
             restore_library_snapshot,
             export_library_backup,
             restore_library_backup,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            export_library_backup_to_path,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            restore_library_backup_from_path,
             print_pdf::render_pdf,
             backing::begin_backing,
             backing::start_backing,

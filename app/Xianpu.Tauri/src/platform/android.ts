@@ -161,27 +161,75 @@ export function installAndroidLifecycle(): () => void {
   };
 }
 
-export function useAndroidIncoming(enabled: boolean, busy: boolean,
-  accept: (token: string, name: string) => Promise<unknown>) {
-  const reading = useRef(false);
-  const drain = useEffectEvent(async () => {
-    if (busy || !enabled || reading.current) return;
-    reading.current = true;
-    try {
-      const item = await invoke<{ token?: string; name?: string }>("android_incoming");
-      if (item?.token && item.name) await accept(item.token, item.name);
-    } catch (error) { console.error(error); }
-    finally { reading.current = false; }
-  });
+type IncomingPack = { token?: string; name?: string };
+type AcceptPack = (token: string, name: string) => Promise<boolean>;
+
+/** Coalesce wakeups during lookups and prompts without treating them as consent. */
+export function createAndroidInboxDrain(
+  ready: () => boolean,
+  peek: () => Promise<IncomingPack>,
+  accept: AcceptPack,
+  onError: (error: unknown) => void,
+) {
+  let inFlight = false;
+  let pending = false;
+  let disposed = false;
+  let processedToken: string | undefined;
+  return {
+    async wake() {
+      pending = true;
+      if (inFlight || disposed) return;
+      inFlight = true;
+      try {
+        while (pending && !disposed && ready()) {
+          pending = false;
+          let item: IncomingPack;
+          try { item = await peek(); }
+          catch (error) { if (!disposed) onError(error); continue; }
+          if (disposed) return;
+          if (!ready()) { pending = true; break; }
+          if (!item?.token || !item.name || item.token === processedToken) continue;
+          try {
+            if (!await accept(item.token, item.name)) break; // a different app operation took the UI lock
+          } catch (error) {
+            if (!disposed) onError(error);
+          }
+          processedToken = item.token;
+          pending = true; // a cancellation or failed import need not emit another event
+        }
+      } finally {
+        inFlight = false;
+      }
+    },
+    dispose() { disposed = true; },
+  };
+}
+
+export function useAndroidIncoming(enabled: boolean, busy: boolean, accept: AcceptPack) {
+  const ready = useEffectEvent(() => enabled && !busy && document.visibilityState !== "hidden");
+  const acceptCurrent = useEffectEvent(accept);
+  const wakeOnIdle = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
-    const wake = () => { void drain(); };
+    const drain = createAndroidInboxDrain(
+      ready,
+      () => invoke<IncomingPack>("android_incoming"),
+      acceptCurrent,
+      (error) => console.error("Could not read Android share inbox", error),
+    );
+    const wake = () => { void drain.wake(); };
+    wakeOnIdle.current = wake;
     const off = listen("stringnote-android-incoming", wake);
     window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    void off.then(wake).catch(console.error);
     return () => {
+      drain.dispose();
+      wakeOnIdle.current = () => {};
       window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
       void off.then((remove) => remove()).catch(() => {});
     };
   }, [enabled]);
-  useEffect(() => { if (enabled && !busy) void drain(); }, [enabled, busy]);
+  useEffect(() => { if (enabled && !busy) wakeOnIdle.current(); }, [enabled, busy]);
 }

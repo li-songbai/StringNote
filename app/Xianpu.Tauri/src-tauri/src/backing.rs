@@ -781,6 +781,14 @@ pub fn start_backing(
     library: State<'_, Mutex<Library>>,
     request: BackingRequest,
 ) -> Result<BackingStart, String> {
+    start_backing_for_state(&state, &library, request)
+}
+
+fn start_backing_for_state(
+    state: &BackingState,
+    library: &Mutex<Library>,
+    request: BackingRequest,
+) -> Result<BackingStart, String> {
     let BackingRequest { generation, speed, loop_range, volume, sync, paused, position } = request;
     let (audio, cached) = {
         let backing = state.0.lock().map_err(|error| error.to_string())?;
@@ -796,7 +804,7 @@ pub fn start_backing(
     };
     let (sync, guide_visits, guide_first_note) = match sync {
         Some(request) => {
-            let (sync, visits, first_note) = request.prepare(&library, Arc::clone(&state.3))?;
+            let (sync, visits, first_note) = request.prepare(library, Arc::clone(&state.3))?;
             (Some(sync), visits, first_note)
         }
         None => (None, Vec::new(), None),
@@ -912,9 +920,13 @@ mod backing_ownership_tests {
         }
     }
 
-    fn make_pcm_wav(seconds: f32, freq_hz: f32) -> Vec<u8> {
-        let sample_rate: u32 = 22_050;
-        let frames = (sample_rate as f32 * seconds) as u32;
+    const SAMPLE_RATE: u32 = 16_000;
+    const LOOP_START: u32 = SAMPLE_RATE / 5;
+    const LOOP_END: u32 = SAMPLE_RATE * 4 / 5;
+
+    fn make_pcm_wav(sample_at: impl Fn(u32) -> i16) -> Vec<u8> {
+        let sample_rate = SAMPLE_RATE;
+        let frames = SAMPLE_RATE * 2;
         let data_bytes = frames * 2;
         let mut wav = Vec::with_capacity(44 + data_bytes as usize);
         wav.extend_from_slice(b"RIFF");
@@ -931,9 +943,7 @@ mod backing_ownership_tests {
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&data_bytes.to_le_bytes());
         for i in 0..frames {
-            let t = i as f32 / sample_rate as f32;
-            let sample = (t * freq_hz * std::f32::consts::TAU).sin() * 0.15;
-            wav.extend_from_slice(&((sample * i16::MAX as f32) as i16).to_le_bytes());
+            wav.extend_from_slice(&sample_at(i).to_le_bytes());
         }
         wav
     }
@@ -1006,126 +1016,142 @@ mod backing_ownership_tests {
     }
 
     #[test]
-    fn isolated_library_non_active_ops_preserve_native_loop_and_deleting_active_stops_cleanly() {
+    fn isolated_library_edits_preserve_playing_loop_until_the_active_score_is_deleted() {
         let dir = IsolatedDir::new("backing-regression");
         let mut library = Library::open(&dir.0).expect("open isolated library");
-        let make_entry = |lib: &mut Library, title: &str, freq: f32| {
+        let make_entry = |lib: &mut Library, title: &str, wav: Vec<u8>| {
             let mut score = Score::new_lyric_score();
             score.title = title.into();
-            let wav = make_pcm_wav(2.5, freq);
             lib.import(stringnote_score::PracticePack {
                 score,
                 audio: Some(wav),
                 backing: Some(sample_meta(&format!("{title}.wav"))),
             })
-            .expect("import song")
+            .expect("import synthetic WAV")
         };
 
-        let song_a = make_entry(&mut library, "松风晴日", 220.0);
-        let song_b = make_entry(&mut library, "海边灯塔", 330.0);
-        let song_c = make_entry(&mut library, "深夜星轨", 440.0);
-
-        let state = BackingState::default();
-        let entry_a = library.load_for_playback(&song_a.id).expect("load A");
-        let audio_a = entry_a.audio_path.clone();
-        state
-            .replace(Some(entry_a.id), entry_a.audio_path, entry_a.pack.backing)
-            .expect("activate A");
-
-        let track_a = Arc::new(Track::open(audio_a.as_ref().unwrap()).expect("decode WAV A"));
-        let loop_range = Some((0.2, 0.8));
-        let playback = match Playback::start_backing(&state.1, &track_a, 1.0, loop_range, 0.01, None, false) {
-            Ok(player) => player,
-            Err(error) => {
-                // Headless CI runners without an audio output device skip only the live audio stream assertions.
-                eprintln!("SKIP_LIVE_AUDIO_DEVICE: {error}");
-                return;
+        // Mark both ends of A's loop and give both outside regions a third value.
+        // Reading past the marker at B must return to A's positive prefix, not
+        // keep playing the underlying file or report a clock-only wrap.
+        let midpoint = (LOOP_START + LOOP_END) / 2;
+        let song_a = make_entry(&mut library, "松风晴日", make_pcm_wav(|frame| {
+            if !(LOOP_START..LOOP_END).contains(&frame) {
+                24_000
+            } else if frame < midpoint {
+                6_000
+            } else {
+                -9_000
             }
-        };
-        {
-            let mut guard = state.0.lock().unwrap();
-            guard.track = Some(track_a);
-            guard.playback = Some(playback);
-        }
+        }));
+        let song_b = make_entry(&mut library, "海边灯塔", make_pcm_wav(|_| -18_000));
+        let song_c = make_entry(&mut library, "深夜星轨", make_pcm_wav(|_| 2_000));
+        let library = Mutex::new(library);
 
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        let pos_init = {
-            let guard = state.0.lock().unwrap();
-            let p = guard.playback.as_ref().expect("A playing");
-            assert!(!p.finished());
-            p.position()
-        };
-        assert!((0.2..0.85).contains(&pos_init), "expected A inside loop [0.2, 0.8], got {pos_init}");
-
-        // 1. Delete B -> Cancel: peek_library_score_meta only (read-only)
-        let meta_b = library.score_meta(&song_b.id).expect("peek B");
-        assert_eq!(meta_b.title, "海边灯塔");
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let pos_after_peek = {
-            let guard = state.0.lock().unwrap();
-            assert_eq!(guard.score_id.as_deref(), Some(song_a.id.as_str()));
-            let p = guard.playback.as_ref().expect("A still playing after B delete-cancel");
-            assert!(!p.finished());
-            p.position()
-        };
-        assert!((0.2..0.85).contains(&pos_after_peek));
-
-        // 2. Favorite B without activating B
-        let edited_b = library
-            .edit(&meta_b.id, meta_b.revision, |s| {
-                s.set_favorite(true);
-                Ok(())
-            })
-            .expect("favorite B");
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let pos_after_fav = {
-            let guard = state.0.lock().unwrap();
-            assert_eq!(guard.score_id.as_deref(), Some(song_a.id.as_str()));
-            let p = guard.playback.as_ref().expect("A still playing after B favorite");
-            assert!(!p.finished());
-            p.position()
-        };
-        assert!((0.2..0.85).contains(&pos_after_fav));
-
-        // 3. Actually delete B: clear_if_score(B) must return false and leave A playing in loop
-        library.delete_score(&meta_b.id, edited_b.revision).expect("delete B");
-        assert!(!state.clear_if_score(&meta_b.id).expect("clear_if_score(B)"));
-        assert!(library.score_meta(&meta_b.id).is_err(), "B must be deleted");
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let pos_after_del_b = {
-            let guard = state.0.lock().unwrap();
-            assert_eq!(guard.score_id.as_deref(), Some(song_a.id.as_str()));
-            let p = guard.playback.as_ref().expect("A still playing after deleting B");
-            assert!(!p.finished());
-            p.position()
-        };
-        assert!((0.2..0.85).contains(&pos_after_del_b));
-        assert!(pos_after_del_b != pos_init, "A playback clock must keep advancing");
-
-        // 4. Actually delete playing A -> old backing stops immediately; switching to C has zero bleed
-        library.delete_score(&song_a.id, song_a.revision).expect("delete A");
-        assert!(state.clear_if_score(&song_a.id).expect("clear_if_score(A)"));
-        {
-            let guard = state.0.lock().unwrap();
-            assert_eq!(guard.score_id, None);
-            assert!(guard.playback.is_none(), "A playback must stop immediately when A is deleted");
-            assert!(guard.audio.is_none());
-        }
-
-        let entry_c = library.load_for_playback(&song_c.id).expect("load C");
-        let audio_c = entry_c.audio_path.clone();
-        state
-            .replace(Some(entry_c.id), entry_c.audio_path, entry_c.pack.backing)
-            .expect("activate C");
-        {
-            let guard = state.0.lock().unwrap();
-            assert_eq!(guard.score_id.as_deref(), Some(song_c.id.as_str()));
-            assert!(guard.playback.is_none(), "switching to C must not carry over A's playback");
-            assert_eq!(guard.audio.as_deref(), audio_c.as_ref());
-        }
-        eprintln!(
-            "NATIVE_LOOP_REGRESSION_PASS pos_init={pos_init:.3}s after_peek={pos_after_peek:.3}s after_fav={pos_after_fav:.3}s after_del_b={pos_after_del_b:.3}s"
+        let (audio, outputs) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.78_f32.to_bits())),
         );
+        let activate_song = |id: &str| {
+            let entry = library.lock().unwrap().load_for_playback(id).expect("read song and backing");
+            crate::activate(entry, &state).expect("activate song")
+        };
+        let start_song = |id: &str| {
+            let imported = activate_song(id);
+            let settings = imported.backing.expect("song has backing");
+            let generation = state.0.lock().unwrap().claim_backing(id, "practice-view", None).unwrap();
+            let started = start_backing_for_state(&state, &library, BackingRequest {
+                generation,
+                speed: settings.speed_ratio.unwrap_or(1.0) as f32,
+                loop_range: settings.loop_a.zip(settings.loop_b),
+                volume: 1.0,
+                sync: None,
+                paused: false,
+                position: None,
+            })
+            .expect("decode and play with the in-memory Rodio player");
+            assert_eq!(started.position, 0.2);
+            generation
+        };
+
+        let generation_a = start_song(&song_a.id);
+        let mut samples = outputs.try_recv().expect("created A's sample stream");
+        let decoded_a = state.0.lock().unwrap().track.clone().expect("cached A");
+        let a_position = || {
+            let guard = state.0.lock().unwrap();
+            guard.ensure_backing_owner(&song_a.id, "practice-view").unwrap();
+            guard.backing_generation.check(generation_a).unwrap();
+            assert!(Arc::ptr_eq(guard.track.as_ref().expect("still have track A"), &decoded_a));
+            let playback = guard.playback.as_ref().expect("A still playing");
+            assert!(!playback.finished());
+            playback.position()
+        };
+        let mut rendered = Vec::new();
+        let rate = SAMPLE_RATE as usize;
+        let loop_frames = (LOOP_END - LOOP_START) as usize;
+        let mut render_until = |end: usize| {
+            let frames = end - rendered.len();
+            rendered.extend(samples.by_ref().take(frames));
+            assert_eq!(rendered.len(), end, "playback stopped before requested sample");
+        };
+        render_until(rate / 10);
+        let initial = a_position();
+        // Rodio polls its displayed position in blocks.
+        // Treat it as a cursor with tolerance; the PCM boundary checks below are exact.
+        assert!((0.275..0.325).contains(&initial), "expected A at 0.3 s, got {initial}");
+
+        // Delete dialog opens and cancels: only read B metadata, never activate B.
+        let meta_b = library.lock().unwrap().score_meta(&song_b.id).expect("peek B");
+        assert_eq!(meta_b.title, "海边灯塔");
+        assert_eq!(a_position(), initial, "opening/cancelling B must not touch A's clock");
+        render_until(rate * 28 / 100);
+        let after_peek = a_position();
+        assert!((0.455..0.505).contains(&after_peek), "A must continue playing, got {after_peek}");
+
+        // Favorite a non-active song and continue pulling from the same A mixer.
+        let edited_b = library.lock().unwrap().edit(&meta_b.id, meta_b.revision, |score| {
+            score.set_favorite(true);
+            Ok(())
+        }).expect("favorite B");
+        assert!(library.lock().unwrap().score_meta(&song_b.id).unwrap().favorite);
+        assert_eq!(a_position(), after_peek);
+        render_until(rate * 55 / 100);
+        let before_wrap = a_position();
+        assert!((0.725..0.775).contains(&before_wrap), "A must approach B=0.8, got {before_wrap}");
+
+        library.lock().unwrap().delete_score(&meta_b.id, edited_b.revision).expect("delete B");
+        assert!(!state.clear_if_score(&meta_b.id).expect("do not clear A on B delete"));
+        assert!(library.lock().unwrap().score_meta(&meta_b.id).is_err(), "B must be deleted");
+        assert_eq!(a_position(), before_wrap);
+        render_until(loop_frames + rate / 20);
+        let after_wrap = a_position();
+        assert!((0.225..0.275).contains(&after_wrap), "A must wrap from 0.8 to 0.2, got {after_wrap}");
+        render_until(loop_frames * 2);
+        assert!((0.18..0.19).contains(&rendered[0]),
+            "start at A marker, not outside-loop marker: {}", rendered[0]);
+        assert!(rendered[loop_frames - 1] < -0.27, "reach the last sample before B=0.8");
+        assert_eq!(rendered[loop_frames], rendered[0], "first sample after B repeats A");
+        assert_eq!(&rendered[..loop_frames], &rendered[loop_frames..], "A must play two identical full passes");
+
+        library.lock().unwrap().delete_score(&song_a.id, song_a.revision).expect("delete A");
+        assert!(state.clear_if_score(&song_a.id).expect("clear A"));
+        {
+            let guard = state.0.lock().unwrap();
+            assert!(guard.score_id.is_none() && guard.backing_owner.is_none());
+            assert!(guard.audio.is_none() && guard.track.is_none() && guard.playback.is_none());
+            assert!(guard.backing_generation.check(generation_a).is_err(), "a stale A request cannot recover");
+        }
+        assert!(samples.by_ref().take(rate / 10).count() < rate / 10, "deleted A must stop producing samples");
+        let generation_c = start_song(&song_c.id);
+        assert_ne!(generation_a, generation_c);
+        let mut samples = outputs.try_recv().expect("created C's sample stream");
+        for _ in 0..rate / 20 {
+            let sample = samples.next().expect("C produces new audio");
+            assert!((0.060..0.063).contains(&sample), "only C's samples may be played, got {sample}");
+        }
+        eprintln!("IN_MEMORY_LOOP_REGRESSION_PASS before_wrap={before_wrap:.3}s after_wrap={after_wrap:.3}s");
     }
 }
 

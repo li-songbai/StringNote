@@ -116,7 +116,7 @@ mod tests {
             audio: Some(bytes.to_vec()), backing: None,
         }).unwrap();
         let keep = add(&mut library, b"RIFF\x00\x00\x00\x00WAVE");
-        let snapshot = library.create_snapshot(true).unwrap();
+        let snapshot = library.create_manual_snapshot().unwrap();
         library.detach_backing(&keep.id, keep.revision).unwrap();
         let remove = add(&mut library, b"RIFF\x00\x00\x00\x00WAVEanother");
         library.detach_backing(&remove.id, remove.revision).unwrap();

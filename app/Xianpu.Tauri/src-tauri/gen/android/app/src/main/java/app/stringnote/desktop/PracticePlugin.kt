@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -28,6 +29,11 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @InvokeArg internal class BridgeArgs { lateinit var handler: Channel }
 @InvokeArg internal class IncomingArgs { lateinit var token: String; var accept: Boolean = false }
@@ -38,8 +44,16 @@ import java.util.UUID
 
 @TauriPlugin(permissions = [Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO])])
 class PracticePlugin(private val host: Activity) : Plugin(host) {
-    private data class Incoming(val token: String, val uri: Uri, val name: String)
-    private var incoming: Incoming? = null
+    // Queue a URI only for this Activity/task. Android's transient read grant
+    // is not persisted; no file contents are opened before confirmation.
+    private val incoming = ShareInbox<Uri>(INBOX_CAPACITY)
+    private var initialIntentTaken = false
+    private var disposed = false
+    // Content providers can block in Binder. Deadline/fallback handling lives
+    // on the main loop and never waits on these workers (or on cancellation).
+    private val nameWorkers = ThreadPoolExecutor(
+        2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(INBOX_CAPACITY),
+    ).apply { allowCoreThreadTimeOut(true) }
     private var events: Channel? = null
     private val audio by lazy { host.getSystemService(AudioManager::class.java) }
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,36 +63,97 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
 
     private fun signal(kind: String) { events?.send(JSObject().put("kind", kind)) }
 
+    private fun notifyIncoming() {
+        if (incoming.peek() != null) signal("incoming")
+    }
+
+    private fun shareNotice(message: String) {
+        if (!disposed && !host.isFinishing) Toast.makeText(host, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun packName(raw: String?): String? {
+        val name = raw?.substringAfterLast('/')?.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }?.trim()
+        return name?.takeIf { it.endsWith(".xianpu.zip", true) || it.endsWith(".xianpupack", true) }?.take(160)
+    }
+
     @Suppress("DEPRECATION")
     private fun receive(intent: Intent) {
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> runCatching { intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri }.getOrNull()
-            else -> null
+            else -> return
         }
-        if (uri?.scheme != "content") return
-        val name = runCatching {
-            host.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
+        if (disposed || host.isFinishing) return
+        if (uri?.scheme != "content") {
+            shareNotice("请在原应用重新分享弦笺练琴包。")
+            return
+        }
+        val token = UUID.randomUUID().toString()
+        if (!incoming.offer(token, uri)) {
+            shareNotice("待处理练琴包已满，请先处理当前队列后再分享。")
+            return
+        }
+        val fallback = packName(uri.lastPathSegment) ?: if (intent.type == PACK_MIME) "弦笺练琴包.xianpu.zip" else null
+        val settled = AtomicBoolean()
+        fun complete(name: String?) {
+            if (!settled.compareAndSet(false, true) || disposed || !incoming.resolve(token, name)) return
+            if (name == null) shareNotice("无法识别练琴包，请重新分享 .xianpu.zip 或 .xianpupack 文件。")
+            notifyIncoming()
+        }
+        val timeout = Runnable { complete(fallback) }
+        mainHandler.postDelayed(timeout, NAME_TIMEOUT_MS)
+        try {
+            nameWorkers.execute {
+                if (!settled.get()) {
+                    val name = runCatching {
+                        host.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        }
+                    }.getOrNull()
+                    mainHandler.post {
+                        mainHandler.removeCallbacks(timeout)
+                        complete(if (name.isNullOrBlank()) fallback else packName(name))
+                    }
+                }
             }
-        }.getOrNull() ?: if (intent.type == PACK_MIME) "弦笺练琴包.xianpu.zip" else return
-        if (!name.endsWith(".xianpu.zip", true) && !name.endsWith(".xianpupack", true)) return
-        incoming = Incoming(UUID.randomUUID().toString(), uri, name.take(160))
-        signal("incoming")
+        } catch (_: RejectedExecutionException) {
+            mainHandler.removeCallbacks(timeout)
+            complete(fallback)
+        }
     }
 
-    override fun onNewIntent(intent: Intent) { receive(intent) }
+    private fun takeInitialIntent(): Intent? {
+        if (initialIntentTaken) return null
+        initialIntentTaken = true
+        val initial = host.intent ?: return null
+        if (initial.action == Intent.ACTION_VIEW || initial.action == Intent.ACTION_SEND) {
+            receive(initial)
+            // Clear the delivered launch intent, not the system's Activity URI grant.
+            host.setIntent(Intent(Intent.ACTION_MAIN))
+        }
+        return initial
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        host.runOnUiThread {
+            // Preserve the cold-start share if B arrives before the WebView bridge is ready.
+            if (takeInitialIntent() !== intent) receive(intent)
+        }
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        disposed = true
+        incoming.clear()
+        nameWorkers.shutdownNow()
+    }
 
     @Command
     fun bridge(invoke: Invoke) {
         val handler = invoke.parseArgs(BridgeArgs::class.java).handler
         host.runOnUiThread {
             events = handler
-            if (incoming == null) host.intent?.let { intent ->
-                receive(intent)
-                if (incoming != null) host.setIntent(Intent(Intent.ACTION_MAIN))
-            }
-            if (incoming != null) signal("incoming")
+            takeInitialIntent()
+            notifyIncoming()
             invoke.resolve()
         }
     }
@@ -86,7 +161,7 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     @Command
     fun peek(invoke: Invoke) {
         host.runOnUiThread {
-            val item = incoming
+            val item = incoming.peek()
             invoke.resolve(JSObject().apply {
                 if (item != null) { put("token", item.token); put("name", item.name) }
             })
@@ -97,16 +172,20 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     fun consume(invoke: Invoke) {
         val args = invoke.parseArgs(IncomingArgs::class.java)
         host.runOnUiThread {
-            val item = incoming?.takeIf { it.token == args.token }
-            if (item == null) { invoke.reject("练琴包已更换或已处理。"); return@runOnUiThread }
-            incoming = null
-            if (!args.accept) { invoke.resolve(JSObject()); return@runOnUiThread }
+            val item = incoming.claim(args.token)
+            if (item == null) { invoke.reject("该练琴包已处理，或尚未轮到。"); return@runOnUiThread }
+            if (!args.accept) {
+                incoming.finish(item.token)
+                invoke.resolve(JSObject())
+                notifyIncoming()
+                return@runOnUiThread
+            }
             Thread {
                 val dir = File(host.cacheDir, "stringnote-import")
                 val file = File(dir, item.token)
                 try {
                     dir.mkdirs()
-                    val input = host.contentResolver.openInputStream(item.uri) ?: error("无法读取此文件。")
+                    val input = host.contentResolver.openInputStream(item.payload) ?: error("无法读取此文件。")
                     input.use { stream ->
                         file.outputStream().use { out ->
                             val buffer = ByteArray(65536)
@@ -121,10 +200,24 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
                             if (total == 0L) error("练琴包为空。")
                         }
                     }
-                    invoke.resolve(JSObject().put("file", item.token))
+                    mainHandler.post {
+                        incoming.finish(item.token)
+                        if (disposed) {
+                            file.delete()
+                            invoke.reject("应用已关闭，请重新分享该练琴包。")
+                        } else {
+                            invoke.resolve(JSObject().put("file", item.token))
+                            notifyIncoming()
+                        }
+                    }
                 } catch (e: Exception) {
                     file.delete()
-                    invoke.reject(e.message ?: "无法读取练琴包。")
+                    mainHandler.post {
+                        incoming.finish(item.token)
+                        invoke.reject(if (e is SecurityException) "分享读取权限已失效，请从原应用重新分享。"
+                            else e.message ?: "无法读取练琴包。")
+                        notifyIncoming()
+                    }
                 }
             }.start()
         }
@@ -287,5 +380,9 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
-    companion object { private const val PACK_MIME = "application/vnd.stringnote.practice-pack" }
+    companion object {
+        private const val PACK_MIME = "application/vnd.stringnote.practice-pack"
+        private const val INBOX_CAPACITY = 8
+        private const val NAME_TIMEOUT_MS = 2500L
+    }
 }

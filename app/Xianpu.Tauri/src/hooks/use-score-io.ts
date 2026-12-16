@@ -284,17 +284,26 @@ export function useScoreIo({
     });
   }
 
-  function acceptAndroidPack(token: string, name: string) {
-    return perform(async () => {
-      const accepted = await confirm(`导入练琴包「${name}」？`, { title: "打开弦笺练琴包" });
-      const opened = await invoke<OpenScore | null>("android_import_incoming", { token, accept: accepted });
-      if (!opened) return;
-      setGuitarPro(undefined);
-      if (opened.backing && openPracticePack) openPracticePack(opened);
-      else open(opened);
-      refreshLibrary();
-      message("已导入练琴包。");
-    });
+  async function acceptAndroidPack(token: string, name: string): Promise<boolean> {
+    return (await perform(async () => {
+      try {
+        const accepted = await confirm(`导入练琴包「${name}」？`, { title: "打开弦笺练琴包" });
+        const opened = await invoke<OpenScore | null>("android_import_incoming", { token, accept: accepted });
+        if (opened) {
+          setGuitarPro(undefined);
+          if (opened.backing && openPracticePack) openPracticePack(opened);
+          else open(opened);
+          refreshLibrary();
+          message("已导入练琴包。");
+        }
+      } catch (error) {
+        // Most import errors already consume the native head. If confirmation
+        // failed before sending a decision, discard only this token without import.
+        await invoke("android_import_incoming", { token, accept: false }).catch(() => {});
+        message(String(error), true);
+      }
+      return true;
+    })) ?? false;
   }
 
   return {

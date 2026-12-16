@@ -20,7 +20,8 @@ fn old_copy_is_readable_and_exportable_but_cannot_be_mutated() {
     assert_eq!(copy.load_for_playback(&entry.id).unwrap().revision, 0);
     assert!(copy.list_snapshots().unwrap().is_empty());
     assert!(!source.path().join("snapshots").exists());
-    assert!(copy.create_snapshot(true).unwrap_err().to_string().contains("只读"));
+    assert!(copy.create_manual_snapshot().unwrap_err().to_string().contains("只读"));
+    assert!(copy.maybe_create_auto_snapshot().unwrap().is_none());
     assert!(copy.delete_score(&entry.id, 0).unwrap_err().to_string().contains("只读"));
     assert!(copy.create_category("不可写").unwrap_err().to_string().contains("只读"));
     assert!(copy.cleanup_unused_media("fake").err().unwrap().to_string().contains("只读"));

@@ -128,6 +128,89 @@ grant = false;
 await assert.rejects(android.acquireAndroidAudio("backing", "被拒绝"), /无法启动后台续播/);
 dispose();
 await turn();
+
+// Notifications can race the native peek reply, and should not turn into
+// duplicate confirmations or be lost while an explicit choice is pending.
+{
+  const queue = [];
+  const prompts = [];
+  const errors = [];
+  let deliverInitialPeek;
+  let finishFirst;
+  let firstRead = true;
+  const drain = android.createAndroidInboxDrain(
+    () => true,
+    async () => {
+      if (!firstRead) return queue[0] ?? {};
+      firstRead = false;
+      return new Promise(resolve => { deliverInitialPeek = resolve; });
+    },
+    async (token) => {
+      prompts.push(token);
+      if (token === "a") await new Promise(resolve => { finishFirst = resolve; });
+      assert.equal(queue.shift()?.token, token);
+      if (token === "b") throw new Error("the provider revoked B");
+      return true; // user explicitly canceled A or finished C
+    },
+    error => errors.push(String(error)),
+  );
+  const draining = drain.wake();
+  queue.push({ token: "a", name: "A.xianpu.zip" });
+  await drain.wake(); // arrives while the stale empty native peek is still queued
+  deliverInitialPeek({});
+  await turn();
+  assert.deepEqual(prompts, ["a"]);
+  queue.push({ token: "b", name: "B.xianpu.zip" }, { token: "c", name: "C.xianpu.zip" });
+  await drain.wake();
+  await drain.wake();
+  assert.deepEqual(prompts, ["a"], "B cannot displace an open A confirmation");
+  finishFirst();
+  await draining;
+  assert.deepEqual(prompts, ["a", "b", "c"], "cancel and failed import must both advance the queue");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /revoked B/);
+  drain.dispose();
+}
+
+{
+  let ready = false;
+  let locked = true;
+  let accepted = 0;
+  const item = { token: "token", name: "Valid.xianpu.zip" };
+  const drain = android.createAndroidInboxDrain(
+    () => ready,
+    async () => item, // same snapshot appears once more after acknowledgement
+    async () => { if (locked) return false; accepted++; return true; },
+    error => { throw error; },
+  );
+  await drain.wake();
+  assert.equal(accepted, 0);
+  ready = true;
+  await drain.wake();
+  assert.equal(accepted, 0, "a concurrent busy action must not be silently skipped");
+  locked = false;
+  await drain.wake();
+  await drain.wake();
+  assert.equal(accepted, 1, "a lingering native read must not prompt for the same token twice");
+  drain.dispose();
+}
+{
+  let finishPeek;
+  let prompted = false;
+  const drain = android.createAndroidInboxDrain(
+    () => true,
+    () => new Promise(resolve => { finishPeek = resolve; }),
+    async () => { prompted = true; return true; },
+    error => { throw error; },
+  );
+  const waking = drain.wake();
+  drain.dispose();
+  finishPeek({ token: "after-close", name: "Closed.xianpu.zip" });
+  await waking;
+  await drain.wake();
+  assert.equal(prompted, false, "disposing while lookup is pending cannot open a confirmation");
+}
+console.log("ANDROID_SHARE_INBOX_PASS");
 assert.equal(listeners.size, 0);
 const board = esbuild.buildSync({ entryPoints: ["src/platform/android-fretboard.ts"], bundle: true,
   platform: "node", format: "cjs", write: false });
