@@ -192,7 +192,7 @@ fn automatic_prefers_one_real_network_without_guessing_between_multiple() {
     let wifi = choice([192, 168, 10, 3], true);
     let lan = choice([192, 168, 100, 3], true);
     assert!(select_automatic(&[], true).is_none());
-    assert!(select_automatic(&[tunnel.clone()], true).is_some());
+    assert!(select_automatic(std::slice::from_ref(&tunnel), true).is_some());
     assert_eq!(
         select_automatic(&[tunnel.clone(), wifi.clone()], true).map(|entry| entry.ip),
         Some(wifi.interface.ip)
