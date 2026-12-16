@@ -26,6 +26,17 @@ export function verifySiteRelease(home, download) {
   if (releaseLinks.length !== files.length || files.some((file) => !releaseLinks.includes(prefix + file))) {
     throw new Error('Expected exactly five platform downloads for v' + version);
   }
+  const mirrorRepo = 'https://gitee.com/li-songbai/stringnote/releases/download/';
+  const mirrorPrefix = mirrorRepo + 'v' + version + '/';
+  const mirrorLinks = links.filter((link) => link.startsWith(mirrorRepo));
+  const eligible = new Set(files.filter((file) => !file.endsWith('.zip')));
+  if (new Set(mirrorLinks).size !== mirrorLinks.length || mirrorLinks.some((link) => {
+    const file = link.slice(mirrorPrefix.length);
+    return !link.startsWith(mirrorPrefix) || !eligible.has(file) ||
+      links.indexOf(link) > links.indexOf(prefix + file);
+  })) {
+    throw new Error('Gitee mirror entries must be unique, match the version and architecture, and precede the corresponding GitHub fallback');
+  }
   const tags = links.filter((link) => link.startsWith(repo + '/tag/'));
   if (tags.length < 3 || tags.some((link) => link !== repo + '/tag/v' + version)) {
     throw new Error('Release notes links must match the download version');

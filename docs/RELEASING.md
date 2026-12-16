@@ -65,21 +65,27 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 - 优先在可信 `main` 预热 Windows Release 编译缓存，约束目标架构、工具链、锁文件和 profile，正式标签仍校验确切源码与签名。之后再考虑把精确标签的测试与签名构建并行，**都通过后才组装公开发布**。不用不可信 PR 的成品代替正式签名包。
 - Mac CI 的通过产物应尽量在 GitHub 执行端取回并汇总草稿，核对 run、架构及产物摘要；Android 目前由本机按正式证书签名，可与其他平台构建并行。2.0.3 的 Intel 包经本地中转下载超时，后经云端完整取回并验 SHA-256。下一版记录缓存命中、关键步骤用时及草稿组装耗时，再判断节省了多少。
 
-### Gitee 国内镜像（可选，未启用）
+### 官网下载与应用内更新
 
-- GitHub 继续负责代码、构建、正式签名和自动更新。Gitee 只增加**同一版本的安装包与 SHA-256 下载**；同步 Git 代码或 tag 不是同步 Release 附件。不改变 GitHub Latest 的语义。
-- [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G；[官方 SDK](https://gitee.com/sdk/typescript-sdk-v5/releases)提供发布附件上传、列出与下载接口。2.0.3 五个用户可见安装件合计约 185 MB，最大 APK 约 60.7 MB，普通额度约可容纳五套；实际以仓库配额为准，**不自动删除历史**。
-- 上线条件：由项目负责人确认官方 Gitee 仓库、公开可用状态和写入权限，自动化凭据按最小权限存在受控 Secrets，不传聊天、不写源码。按 GitHub 的版本名上传原文件及校验文件，不镜像 Windows 更新清单。每个镜像文件须在未登录网络完整下载、逐一对比 GitHub SHA-256，再给官网加「Gitee 国内镜像」按钮。镜像未同步或需要登录时隐藏该入口，并保留 GitHub 主下载。
+- GitHub 是正式发行及签名产物的源头。官网首页链接统一进入下载页；下载页按操作系统与架构显示两条路，经核验的 Gitee 放前面，GitHub 原包放第二。便携 ZIP 当前只走 GitHub。
+- 发布前在草稿核对标签、包内版本、Android 构建号、签名和渠道；公开后逐一复核官网展示、下载、当前版说明和 Windows 自动更新清单。任一入口没核验，标记待同步；只补跑失败步骤，不重打已通过的包。不把 Android 的官网覆盖安装说成应用内自动更新。
+- Windows 保持 GitHub 签名更新通道，Gitee 只供手动下载。Android 2.0.3 没有应用内检查更新；后续若增加，读取官方 Android 正式渠道清单，以系统构建号判断新旧，交给用户通过系统确认安装。macOS 两个架构仍明确标 Beta，不宣称正式自动更新。
+
+### Gitee 国内镜像
+
+- 使用 [StringNote Gitee 镜像](https://gitee.com/li-songbai/stringnote)。同步代码或 tag 不等于复制 Release 附件。上传同一版原文件及对应校验值，不重新打包、不重签，不镜像应用更新清单。
+- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。2.0.3 的 Windows x64 安装器、Android ARM64 APK、macOS Apple 芯片和 Intel Beta DMG 均已通过完整下载与 SHA-256 比对。
+- [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G，以仓库实有额度为准。不自动删除历史，不把自动化凭据写进源码或聊天。
 
 ## 本地构建空间
 
 先用 `cargo metadata --offline --format-version 1 --no-deps` 查看实际 `target_directory`。可以把 Windows 与 Android 的 `CARGO_TARGET_DIR` 分开，放在有余量的磁盘。只有确认目标目录、没有活动构建并已保留所需安装包后，清理可重建的旧 debug 或历史打包目录。不要把 SDK、NDK、Cargo 下载缓存、曲库或签名当作临时编译文件清掉。
 
-## macOS 候选包（尚未公开发布）
+## macOS 双架构 Beta 与正式发布条件
 
 - macOS 独立配置以 macOS 13 为候选最低版本；在 macOS 主机从应用目录运行 `npm ci` 和 `npm run tauri -- build --target aarch64-apple-darwin --bundles app,dmg -- --locked`。Intel 环境对应 `x86_64-apple-darwin`。不复用 Windows 更新清单和托盘；访达只关联专用的 .xianpu / .xianpupack，旧复合后缀仍可从应用内导入，不接管系统 JSON/ZIP。
 - [macOS CI](../.github/workflows/macos-ci.yml) 在两种架构上运行 Rust 及前端检查、检查包内麦克风说明与 Mach-O 架构，并用临时曲库验证候选程序启动。Actions 里的 QA DMG **不是公开安装包**，不替代签名、Apple 公证或实际 Mac 验收。
-- 官网外部分发前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
+- 升级为 macOS 正式版前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
 - 实机逐项确认：首次启动、关闭后重开、Dock 唤回最小化窗口、访达打开展示确认、⌘O 选谱或练琴包、练琴全屏与退出、谱面保存和恢复、Finder 打开曲库、吉他示范与伴奏循环、首次授权和拒绝麦克风后的调音器行为。桌面应用包能启动不代表麦克风和播放通过；完成前不把 macOS 状态改成正式发布。
 
 正式候选包可在 Mac 上运行 `bash scripts/verify-macos-release.sh /path/StringNote.dmg arm64`（Intel 改为 `x86_64`）。它验原样 DMG、公证票据、包内架构、Developer ID、Hardened Runtime 和录音权限，不代替真实调音或快进、变速、循环的体验验收。

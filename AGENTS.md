@@ -37,6 +37,11 @@
 - Rust：`cargo test --locked --workspace`，`cargo clippy --locked --workspace --all-targets -- -D warnings`。
 - Windows：在实际应用中走查改动入口、窄窗口、键盘与二级弹窗；迁移/更新类变更用独立存储，不操作日常安装。PR 确认 Windows CI 与 Tauri/Rust CI（如该路径触发）通过。
 - Android：涉及平台层时额外运行 [ARM64 CI](.github/workflows/android-core.yml)，核对前台、后台及宽窄窗口；发版另验正式签名 APK，不能用 debug APK 代替。验证最小权限、签名、覆盖升级、16 KiB 对齐及 release 模式冷启动。
-- 发布按[发布手册](docs/RELEASING.md)执行。Windows 自动生成签名更新资产，Android 当前需单独签名上传；先在草稿核对两端，再公开。已公开标签及安装包不能随意替换。
+
+## 发布与更新
+
+- 改版本、官网下载或应用更新前先读[发布手册](docs/RELEASING.md)。校验标签、包内版本、签名、官网和当前版本文档；正式包、公开入口与更新通道分别验收，不以 CI 绿灯代替线上检查。
+- 官网手动下载优先已核验的同版本 Gitee 附件，保留 GitHub 备用；未通过匿名下载及 SHA-256 校验时只展示 GitHub。镜像不改变应用内更新来源。
+- 不为提速跳过签名、版本或发布验收；不随意替换已公开标签和安装包。
 
 功能有用户可见变化时，更新 [README](README.md)、[功能与平台一览](docs/FEATURES.md) 或对应使用指南；构建和发布变化同步[发布手册](docs/RELEASING.md)。保留历史资料并标明时间与适用版本，不把旧截图或迁移清单写成现行说明。
