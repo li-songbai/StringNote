@@ -260,7 +260,7 @@ fn parse_fingerprint(text: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut fingerprint = [0; 32];
-    for (byte, pair) in fingerprint.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
+    for (byte, pair) in fingerprint.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
         *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
     }
     Some(fingerprint)
