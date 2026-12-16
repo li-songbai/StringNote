@@ -212,7 +212,10 @@ impl BackingMix {
             if elapsed < 0.0 {
                 return 0.0;
             }
-            let index = elapsed * f64::from(guide.sample_rate.get());
+            let rate = f64::from(guide.sample_rate.get());
+            let origin = (guide.start_seconds * rate).round();
+            let index = elapsed * rate - origin;
+            if index < 0.0 { return 0.0; }
             let frame = index as usize;
             let fraction = index.fract() as f32;
             let width = usize::from(guide.channels.get());

@@ -8,11 +8,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
-import type { LibraryAction } from "@/components/library-row-menu";
 import { printScore } from "@/print";
 import type { ScoreLayout } from "@/score";
-import type { Message, OpenScore } from "@/session";
-import { encodeShareToken } from "@/share-code";
+import type { OpenScore } from "@/session";
 import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
 
 export interface StudioHeaderProps {
@@ -31,7 +29,7 @@ export interface StudioHeaderProps {
   isDark: boolean;
   toggleTheme: () => void;
 
-  toggleDrawer: (target: Exclude<OverlayDrawer, "none">) => void;
+  toggleDrawer: (target: Exclude<OverlayDrawer, "none">, shareTab?: "export" | "import") => void;
   onOpenCommandPalette: () => void;
   onTriggerImportFile: () => void;
   onTriggerLegacyDb: () => void;
@@ -40,14 +38,12 @@ export interface StudioHeaderProps {
   onHistory: (action: "undo" | "redo") => void;
   onSaveCurrent: () => void;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  onLibraryAction: (id: string, action: LibraryAction) => void;
   layout?: ScoreLayout;
   printLayout?: ScoreLayout;
   diagramsPending: boolean;
   onExportFile: (extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid") => void;
   canStepSong?: { prev: boolean; next: boolean };
   onStepSong?: (delta: -1 | 1) => void;
-  message: Message;
 }
 
 export function StudioHeader({
@@ -74,14 +70,12 @@ export function StudioHeader({
   onHistory,
   onSaveCurrent,
   perform,
-  onLibraryAction,
   layout,
   printLayout,
   diagramsPending,
   onExportFile,
   canStepSong,
   onStepSong,
-  message,
 }: StudioHeaderProps) {
   const { androidPractice, macosShell } = usePlatform();
   const modKey = macosShell ? "⌘" : "Ctrl ";
@@ -104,22 +98,10 @@ export function StudioHeader({
   }
   const exportItems = current && (
       <>
-        {mode === "compose" && (
-          <>
-            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-              onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCode"); }}>复制隐形分享口令</DropdownMenu.Item>
-            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-              onSelect={() => { setMenu("none"); onLibraryAction(current.id, "shareCard"); }}>生成二维码名片卡</DropdownMenu.Item>
-            <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-              onSelect={() => {
-                setMenu("none");
-                void perform(async () => {
-                  await navigator.clipboard.writeText(await encodeShareToken(current.score));
-                  message("已复制纯文本备用口令。");
-                });
-              }}>复制纯文本备用口令</DropdownMenu.Item>
-          </>
-        )}
+        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
+          onSelect={() => toggleDrawer("share", "export")}>
+          <Share2 className="size-3.5 text-primary" aria-hidden="true" />分享曲谱
+        </DropdownMenu.Item>
         <DropdownMenu.Item id="save-png" className="library-menu-item studio-file-menu-item"
           disabled={!layout?.fitsPng || diagramsPending} onSelect={() => onExportFile("png")}>导出高清 PNG</DropdownMenu.Item>
         <DropdownMenu.Item id="save-pdf" className="library-menu-item studio-file-menu-item"
@@ -140,8 +122,6 @@ export function StudioHeader({
           <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
             onSelect={() => onExportFile("xianpu.zip")}>{androidPractice ? "分享练琴包 (.zip)" : macosShell ? "导出练琴包 (.xianpupack)" : "导出练琴包 (.zip)"}</DropdownMenu.Item>
         )}
-        <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-          onSelect={() => toggleDrawer("share")}>口令 / 二维码名片卡</DropdownMenu.Item>
       </>
     );
 
@@ -200,8 +180,8 @@ export function StudioHeader({
                     <Sparkles className="size-3.5 text-primary" aria-hidden="true" />AI 识谱与编排
                   </DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-                    onSelect={() => toggleDrawer("share")}>
-                    <Share2 className="size-3.5 text-primary" aria-hidden="true" />{androidPractice ? "粘贴分享口令 / 扫名片" : "口令 / 二维码名片卡"}
+                    onSelect={() => toggleDrawer("share", "import")}>
+                    <Share2 className="size-3.5 text-primary" aria-hidden="true" />导入好友分享
                   </DropdownMenu.Item>
                   {!compactAndroid && <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
                     onSelect={() => { setMenu("none"); onTriggerLegacyDb(); }}>

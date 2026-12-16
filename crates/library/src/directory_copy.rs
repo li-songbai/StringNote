@@ -123,7 +123,7 @@ mod tests {
             score: decode_json(r#"{"Title":"搬库测试","Lines":[{"Text":"test"}]}"#.as_bytes()).unwrap(),
             backing: None, audio: Some(b"RIFF\x00\x00\x00\x00WAVE".to_vec()),
         }).unwrap();
-        library.create_snapshot(true).unwrap();
+        library.create_manual_snapshot().unwrap();
         assert!(library.copy_to_new_directory(&source_path).is_err());
         let target = library.copy_to_new_directory(&parent).unwrap();
         let copy = Library::open(&target).unwrap();

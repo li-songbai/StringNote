@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 const beforePause = new Set<() => void>();
+const webAudioPause = new Set<() => void>();
 const tunerPause = new Set<() => void>();
 const afterPause = new Set<(seconds: number | null) => void>();
 
@@ -60,22 +61,28 @@ export function releaseAndroidAudio(owner: AudioOwner) {
   }).catch(console.error);
 }
 
-export async function playAndroidTabPreview(owner: TabAudioOwner, start: () => Promise<void>): Promise<void> {
-  if (!isAndroidUi()) return start();
-  const generation = interruption;
+const tabRequests = new Map<TabAudioOwner, symbol>();
+
+export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: string, start: (generation: number) => Promise<void>): Promise<void> {
+  const interruptedAt = interruption;
+  const generationPending = invoke<number>("begin_tab_preview", { scoreId });
+  if (!isAndroidUi()) return start(await generationPending);
+  const request = Symbol();
+  tabRequests.set(owner, request);
   try {
+    const generation = await generationPending;
+    if (interruptedAt !== interruption) throw new Error("试听已被系统中断。");
     await acquireAndroidAudio(owner);
-    if (generation !== interruption || document.visibilityState === "hidden") {
+    if (interruptedAt !== interruption || document.visibilityState === "hidden") {
       throw new Error("试听已被系统中断。");
     }
-    await start();
-    if (generation !== interruption) {
-      await invoke("stop_tab_preview");
-      throw new Error("试听已被系统中断。");
-    }
+    await start(generation);
+    if (interruptedAt !== interruption) throw new Error("试听已被系统中断。");
   } catch (error) {
-    releaseAndroidAudio(owner);
+    if (tabRequests.get(owner) === request) releaseAndroidAudio(owner);
     throw error;
+  } finally {
+    if (tabRequests.get(owner) === request) tabRequests.delete(owner);
   }
 }
 
@@ -92,6 +99,16 @@ function clearAudioFocus(keepBacking: boolean) {
 
 export function requestAndroidMicrophone(): Promise<boolean> {
   return isAndroidUi() ? invoke<boolean>("android_microphone") : Promise.resolve(true);
+}
+
+export function androidWebAudioMayStart() {
+  return !isAndroidUi() || document.visibilityState !== "hidden";
+}
+
+/** WebView-owned audio can stop immediately, without waiting for the bridge. */
+export function subscribeAndroidWebAudioPause(callback: () => void): () => void {
+  webAudioPause.add(callback);
+  return () => { webAudioPause.delete(callback); };
 }
 
 export function subscribeAndroidBeforePause(callback: () => void): () => void {
@@ -117,12 +134,14 @@ export function installAndroidLifecycle(): () => void {
   const notifyPause = ({ position, keepBacking }: AndroidAudioPause) => {
     clearAudioFocus(keepBacking);
     beforePause.forEach((callback) => callback());
+    webAudioPause.forEach((callback) => callback());
     // A system permission dialog may pause the Activity before capture begins.
     tunerPause.forEach((callback) => callback());
     if (!keepBacking) afterPause.forEach((callback) => callback(position));
   };
   const onVisibility = () => {
     if (document.visibilityState !== "hidden") return;
+    webAudioPause.forEach((callback) => callback());
     const previous = nativePause;
     void invoke<AndroidAudioPause>("android_pause_for_background").then((state) => {
       // Prefer the native focus/lifecycle event, which may have arrived while this was queued.
@@ -142,27 +161,75 @@ export function installAndroidLifecycle(): () => void {
   };
 }
 
-export function useAndroidIncoming(enabled: boolean, busy: boolean,
-  accept: (token: string, name: string) => Promise<unknown>) {
-  const reading = useRef(false);
-  const drain = useEffectEvent(async () => {
-    if (busy || !enabled || reading.current) return;
-    reading.current = true;
-    try {
-      const item = await invoke<{ token?: string; name?: string }>("android_incoming");
-      if (item?.token && item.name) await accept(item.token, item.name);
-    } catch (error) { console.error(error); }
-    finally { reading.current = false; }
-  });
+type IncomingPack = { token?: string; name?: string };
+type AcceptPack = (token: string, name: string) => Promise<boolean>;
+
+/** Coalesce wakeups during lookups and prompts without treating them as consent. */
+export function createAndroidInboxDrain(
+  ready: () => boolean,
+  peek: () => Promise<IncomingPack>,
+  accept: AcceptPack,
+  onError: (error: unknown) => void,
+) {
+  let inFlight = false;
+  let pending = false;
+  let disposed = false;
+  let processedToken: string | undefined;
+  return {
+    async wake() {
+      pending = true;
+      if (inFlight || disposed) return;
+      inFlight = true;
+      try {
+        while (pending && !disposed && ready()) {
+          pending = false;
+          let item: IncomingPack;
+          try { item = await peek(); }
+          catch (error) { if (!disposed) onError(error); continue; }
+          if (disposed) return;
+          if (!ready()) { pending = true; break; }
+          if (!item?.token || !item.name || item.token === processedToken) continue;
+          try {
+            if (!await accept(item.token, item.name)) break; // a different app operation took the UI lock
+          } catch (error) {
+            if (!disposed) onError(error);
+          }
+          processedToken = item.token;
+          pending = true; // a cancellation or failed import need not emit another event
+        }
+      } finally {
+        inFlight = false;
+      }
+    },
+    dispose() { disposed = true; },
+  };
+}
+
+export function useAndroidIncoming(enabled: boolean, busy: boolean, accept: AcceptPack) {
+  const ready = useEffectEvent(() => enabled && !busy && document.visibilityState !== "hidden");
+  const acceptCurrent = useEffectEvent(accept);
+  const wakeOnIdle = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
-    const wake = () => { void drain(); };
+    const drain = createAndroidInboxDrain(
+      ready,
+      () => invoke<IncomingPack>("android_incoming"),
+      acceptCurrent,
+      (error) => console.error("Could not read Android share inbox", error),
+    );
+    const wake = () => { void drain.wake(); };
+    wakeOnIdle.current = wake;
     const off = listen("stringnote-android-incoming", wake);
     window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    void off.then(wake).catch(console.error);
     return () => {
+      drain.dispose();
+      wakeOnIdle.current = () => {};
       window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
       void off.then((remove) => remove()).catch(() => {});
     };
   }, [enabled]);
-  useEffect(() => { if (enabled && !busy) void drain(); }, [enabled, busy]);
+  useEffect(() => { if (enabled && !busy) wakeOnIdle.current(); }, [enabled, busy]);
 }

@@ -4,7 +4,8 @@ import { confirm, open as selectPath } from "@tauri-apps/plugin-dialog";
 import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { isAndroidUi } from "@/platform/android";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { desktopSaveInProgress } from "@/desktop-save";
 import type { ChangeEvent, Dispatch, DragEvent, MutableRefObject, SetStateAction } from "react";
 import { planWrittenLyricsCompaction } from "@/ai-lyrics";
 import type { LibraryAction } from "@/components/library-row-menu";
@@ -14,7 +15,8 @@ import { maintainNotebook } from "@/notebook-store";
 import { maintainRealSongDeck } from "@/real-song-deck";
 import type { Score } from "@/score";
 import { guitarTones, useSession, type GuitarTone, type Message, type OpenScore, type ScoreState } from "@/session";
-import { encodeStealthMessage } from "@/share-code";
+import { encodeStealthMessage, writeShareClipboard } from "@/share-code";
+import { usePlatform } from "@/platform";
 import {
   librarySongDrag,
   namedUpload,
@@ -82,6 +84,7 @@ export function useLibraryAdmin({
   exportFile,
   message,
 }: UseLibraryAdminOptions) {
+  const { macosShell } = usePlatform();
   const [libraryLocation, setLibraryLocation] = useState<LibraryLocation>();
   const [studioTone, setStudioTone] = useState<boolean>();
   const [toneSources, setToneSources] = useState<ToneSource[]>([]);
@@ -91,7 +94,13 @@ export function useLibraryAdmin({
   const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
   const [rows, setRows] = useState<LibrarySummary[]>([]);
   const [newCategory, setNewCategory] = useState<string>();
-  const [libraryEdit, setLibraryEdit] = useState<LibraryEditModal>();
+  const [libraryEdit, setLibraryEditState] = useState<LibraryEditModal>();
+  const libraryEditRef = useRef<LibraryEditModal | undefined>(undefined);
+  const setLibraryEdit = useCallback((draft: LibraryEditModal | undefined) => {
+    libraryEditRef.current = draft;
+    setLibraryEditState(draft);
+  }, []);
+  const hasLibraryEdit = useCallback(() => Boolean(libraryEditRef.current), []);
   const [libraryDelete, setLibraryDelete] = useState<LibraryScoreMeta>();
 
   const categories = categoryCounts.map((item) => item.label);
@@ -125,14 +134,35 @@ export function useLibraryAdmin({
     return () => { cancelled = true; };
   }, [drawer, message]);
 
+  const automaticSnapshotInFlight = useRef(false);
+  const automaticSnapshotError = useRef<string | undefined>(undefined);
+  const automaticSnapshotCheck = useEffectEvent(async () => {
+    if (busy || desktopSaveInProgress() || document.visibilityState === "hidden" || automaticSnapshotInFlight.current) return;
+    automaticSnapshotInFlight.current = true;
+    try {
+      const snapshot = await invoke<LibrarySnapshot | null>("create_library_snapshot", { manual: false });
+      automaticSnapshotError.current = undefined;
+      if (snapshot) setSnapshotVersion((version) => version + 1);
+    } catch (error) {
+      const detail = String(error);
+      if (automaticSnapshotError.current !== detail) {
+        automaticSnapshotError.current = detail;
+        message("曲库保存不受影响，但自动历史快照未能创建：" + detail, true);
+      }
+    } finally {
+      automaticSnapshotInFlight.current = false;
+    }
+  });
+  // Give editing bursts time to settle. The backend decides whether any data
+  // changed and persists the interval across app restarts and window sessions.
   useEffect(() => {
-    if (!libraryVersion) return;
-    const timer = setTimeout(() => {
-      void invoke("create_library_snapshot", { manual: false }).then(() => setSnapshotVersion((version) => version + 1))
-        .catch((error) => message("曲库已保存，自动快照未能创建：" + String(error), true));
-    }, 8000);
-    return () => clearTimeout(timer);
-  }, [libraryVersion, message]);
+    const timer = window.setTimeout(() => void automaticSnapshotCheck(), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [libraryVersion]);
+  useEffect(() => {
+    const timer = window.setInterval(() => void automaticSnapshotCheck(), 30 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (drawer !== "settings") return;
@@ -193,16 +223,21 @@ export function useLibraryAdmin({
       }
       if (action !== "cancel") {
         const destination = parent ?? libraryLocation?.defaultPath ?? "默认应用目录";
+        const recovering = libraryLocation?.readOnly;
         if (!await confirm(
-          `下次启动时，把当前曲库复制到「${destination}」下新建的独立文件夹。校验通过才切换，原目录和目标已有文件都不动。继续？`,
-          { title: "安排曲库目录迁移", kind: "warning" },
+          recovering
+            ? `旧副本可能缺少迁移后的编辑。下次启动时，仅在原曲库仍不可用的情况下，才把旧副本复制到「${destination}」下的新文件夹。校验通过才切换，不覆盖原曲库。继续？`
+            : `下次启动时，把当前曲库复制到「${destination}」下新建的独立文件夹。校验通过才切换，原目录和目标已有文件都不动。继续？`,
+          { title: recovering ? "从旧副本恢复曲库" : "安排曲库目录迁移", kind: "warning" },
         )) return;
       }
       const result = await invoke<LibraryLocation>("schedule_library_directory", {
         parent, toDefault: action === "default",
       });
       setLibraryLocation(result);
-      message(action === "cancel" ? "已取消待迁移安排。" : "已安排迁移。重启弦笺时才会复制和切换。");
+      message(action === "cancel" ? "已取消待执行的安排。"
+        : result.readOnly ? "已安排从旧副本恢复。重启时先尝试使用原曲库。"
+        : "已安排迁移。重启弦笺时才会复制和切换。");
     });
   }
 
@@ -338,33 +373,52 @@ export function useLibraryAdmin({
         filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
       });
       if (!path) return;
-      const archive = await maintainRealSongDeck(() =>
-        maintainDrillProgress(() => maintainNotebook(() => invoke<ArrayBuffer>("export_library_backup"))));
-      await writeFile(path, new Uint8Array(archive));
+      await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(async () => {
+        if (isAndroidUi()) {
+          // Android's picker returns a content URI, not a desktop filesystem path.
+          const archive = await invoke<ArrayBuffer>("export_library_backup");
+          await writeFile(path, new Uint8Array(archive));
+        } else {
+          await invoke("export_library_backup_to_path", { path });
+        }
+      })));
       message("已导出整库备份，包含收集本、练功历史和真歌库。");
+    });
+  }
+
+  type BackupSummary = { songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number };
+
+  async function confirmAndRestoreBackup(load: () => Promise<BackupSummary>) {
+    if (!await confirm(
+      "恢复前会先保存本机安全快照，再替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
+      { title: "恢复整库备份", kind: "warning" },
+    )) return;
+    const result = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(load, true), true), true);
+    useSession.getState().clear();
+    setOpenedVersion((version) => version + 1);
+    setPage(0);
+    setSnapshotVersion((version) => version + 1);
+    message(`已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
+    refreshLibrary();
+  }
+
+  function pickDesktopLibraryBackup() {
+    void perform(async () => {
+      const path = await selectPath({
+        title: "选择弦笺整库备份",
+        multiple: false,
+        filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
+      });
+      if (typeof path !== "string") return;
+      await confirmAndRestoreBackup(() => invoke<BackupSummary>("restore_library_backup_from_path", { path }));
     });
   }
 
   function restoreLibraryBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
     if (!file) return;
-    void perform(async () => {
-      if (!await confirm(
-        "恢复前会先保存本机安全快照，再替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
-        { title: "恢复整库备份", kind: "warning" },
-      )) return;
-      const bytes = await upload(file, 512);
-      const result = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
-        () => invokeBinary<{ songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number }>("restore_library_backup", bytes),
-        true,
-      ), true), true);
-      useSession.getState().clear();
-      setOpenedVersion((version) => version + 1);
-      setPage(0);
-      setSnapshotVersion((version) => version + 1);
-      message(`已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
-      refreshLibrary();
-    });
+    void perform(() => confirmAndRestoreBackup(async () =>
+      invokeBinary<BackupSummary>("restore_library_backup", await upload(file, 512))));
   }
 
   function openLibraryScore(id: string) {
@@ -474,6 +528,18 @@ export function useLibraryAdmin({
       });
       return;
     }
+    if (action === "shareCode") {
+      await perform(async () => {
+        await writeShareClipboard(async () => {
+          if (active?.id === id) return encodeStealthMessage(active.score);
+          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+          const json = await invoke<string>("export_score", { id: target.id, revision: target.revision });
+          return encodeStealthMessage(JSON.parse(json) as Score);
+        }, macosShell);
+        message("已复制两行隐形口令。");
+      });
+      return;
+    }
     const target = active?.id === id ? active : await perform(async () => {
       const selected = await invoke<OpenScore>("open_library_score", { id });
       open(selected);
@@ -482,6 +548,9 @@ export function useLibraryAdmin({
     if (!target) return;
     if (action === "rename" || action === "category" || action === "lyrics") {
       setLibraryEdit({
+        id: target.id,
+        revision: target.revision,
+        title: target.score.Title,
         kind: action,
         text: action === "rename" ? target.score.Title
           : action === "category" ? target.score.Category ?? "" : target.score.Lines.map((line) =>
@@ -502,9 +571,6 @@ export function useLibraryAdmin({
           open(await invoke<OpenScore>("duplicate_library_score", args));
           refreshLibrary();
           message("已创建曲谱副本。");
-        } else if (action === "shareCode") {
-          await navigator.clipboard.writeText(await encodeStealthMessage(target.score));
-          message("已复制两行隐形口令。");
         }
       });
     }
@@ -528,6 +594,7 @@ export function useLibraryAdmin({
     setNewCategory,
     libraryEdit,
     setLibraryEdit,
+    hasLibraryEdit,
     libraryDelete,
     setLibraryDelete,
     createBlankScore,
@@ -540,6 +607,7 @@ export function useLibraryAdmin({
     restoreSelectedSnapshot,
     importLegacyBacking,
     exportLibraryBackup,
+    pickDesktopLibraryBackup,
     restoreLibraryBackup,
     openLibraryScore,
     compactSongLyrics,

@@ -3,6 +3,13 @@ mod platform;
 mod library_location;
 mod print_pdf;
 mod soundfont_slots;
+mod share_gzip;
+mod lan_commands;
+mod lan_discovery;
+mod lan_nearby;
+mod lan_nearby_commands;
+mod lan_nearby_files;
+mod lan_share;
 
 use backing::{BackingInfo, BackingState, TabPreviewRequest};
 use serde::{Deserialize, Serialize};
@@ -197,7 +204,11 @@ fn import_score(
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
-    store_import(decode_imported_score(&bytes)?, &library, &state)
+    import_score_bytes(&bytes, &library, &state)
+}
+
+fn import_score_bytes(bytes: &[u8], library: &Mutex<Library>, backing: &BackingState) -> Result<ImportedScore, String> {
+    store_import(decode_imported_score(bytes)?, library, backing)
 }
 
 fn decode_imported_score(bytes: &[u8]) -> Result<PracticePack, String> {
@@ -233,7 +244,40 @@ fn import_platform_open(
     if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
         return Err("文件内容与曲谱或练琴包的后缀不一致。".into());
     }
-    store_import(decode_imported_score(&bytes)?, &library, &backing)
+    import_score_bytes(&bytes, &library, &backing)
+}
+
+#[cfg(test)]
+mod score_import_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_score_file_never_creates_a_library_entry() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("stringnote-import-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        struct TemporaryLibrary(PathBuf);
+        impl Drop for TemporaryLibrary {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let directory = TemporaryLibrary(path);
+        let library = Mutex::new(Library::open(&directory.0).unwrap());
+        let backing = BackingState::default();
+        let opened = import_score_bytes(br#"{"Title":"Existing","Lines":[]}"#, &library, &backing).unwrap();
+        for (file, hint) in [
+            (br#"{"mode":"vocal","parts":[{"lines":[{"main":"lyric"}]}]}"#.as_slice(), "AI 识谱与编排"),
+            (br#"{"Title":"Not a score","other":true}"#, "不是弦笺单曲谱"),
+            (br#"{"Songs":[]}"#, "导入旧版曲库"),
+        ] {
+            let error = import_score_bytes(file, &library, &backing).err().unwrap();
+            assert!(error.contains(hint), "{error}");
+            let library = library.lock().unwrap();
+            assert_eq!(library.song_count().unwrap(), 1);
+            let existing = library.score_meta(&opened.id).unwrap();
+            assert_eq!(existing.title, "Existing");
+            assert_eq!(existing.revision, opened.revision);
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -665,9 +709,8 @@ fn start_tab_preview(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     request: StartTabPreviewRequest,
+    generation: u32,
 ) -> Result<(), String> {
-    #[cfg(target_os = "android")]
-    let started_at = state.tab_preview_epoch();
     let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
     let json = library
         .lock()
@@ -697,7 +740,7 @@ fn start_tab_preview(
         follow_columns: from_editor,
         editor_session: request.editor_session,
         click,
-    }, #[cfg(target_os = "android")] started_at)
+    }, generation)
 }
 
 #[tauri::command(async)]
@@ -891,6 +934,16 @@ fn peek_library_score_meta(
 }
 
 #[tauri::command(async)]
+fn rehearsal_song_titles(
+    library: State<'_, Mutex<Library>>,
+    ids: Vec<String>,
+) -> Result<Vec<(String, String)>, String> {
+    library.lock().map_err(|error| error.to_string())?
+        .rehearsal_song_titles(&ids)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
 fn open_library_score(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
@@ -1044,8 +1097,11 @@ fn list_library_snapshots(library: State<'_, Mutex<Library>>) -> Result<Vec<stri
 }
 
 #[tauri::command(async)]
-fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> Result<stringnote_library::LibrarySnapshot, String> {
-    library.lock().map_err(|error| error.to_string())?.create_snapshot(manual).map_err(|error| error.to_string())
+fn create_library_snapshot(library: State<'_, Mutex<Library>>, manual: bool) -> Result<Option<stringnote_library::LibrarySnapshot>, String> {
+    let library = library.lock().map_err(|error| error.to_string())?;
+    let snapshot = if manual { library.create_manual_snapshot().map(Some) }
+        else { library.maybe_create_auto_snapshot() };
+    snapshot.map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -1083,6 +1139,43 @@ fn restore_library_backup(
     Ok(summary)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn check_backup_dialog_path(window: &tauri::WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+    use tauri_plugin_fs::FsExt;
+    if window.try_fs_scope().is_some_and(|scope| scope.is_allowed(path)) {
+        Ok(())
+    } else {
+        Err("请先通过系统文件选择器选择备份文件。".into())
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command(async)]
+fn export_library_backup_to_path(
+    window: tauri::WebviewWindow,
+    library: State<'_, Mutex<Library>>,
+    path: PathBuf,
+) -> Result<(), String> {
+    check_backup_dialog_path(&window, &path)?;
+    library.lock().map_err(|error| error.to_string())?
+        .export_backup_to_path(&path).map_err(|error| error.to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command(async)]
+fn restore_library_backup_from_path(
+    window: tauri::WebviewWindow,
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    path: PathBuf,
+) -> Result<BackupSummary, String> {
+    check_backup_dialog_path(&window, &path)?;
+    let summary = library.lock().map_err(|error| error.to_string())?
+        .restore_backup_from_path(&path).map_err(|error| error.to_string())?;
+    let _ = state.replace(None, None, None);
+    Ok(summary)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -1092,6 +1185,8 @@ pub fn run() {
     let builder = platform::android_plugins(builder);
     let application = builder
         .manage(BackingState::default())
+        .manage(lan_commands::LanCommands::default())
+        .manage(lan_nearby_commands::NearbyCommands::default())
         .manage(platform::file_open::OpenInbox::default())
         .setup(|app| {
             let override_path = std::env::var_os("XIANPU_TAURI_DATA_DIR").map(PathBuf::from);
@@ -1109,7 +1204,7 @@ pub fn run() {
             let (library, location) = library_location::LibraryLocation::start(
                 app.path().app_data_dir()?, override_path,
             ).map_err(std::io::Error::other)?;
-            app.manage(soundfont_slots::SoundFontSlots::load(location.current_path()));
+            app.manage(soundfont_slots::SoundFontSlots::load(location.current_path(), location.is_read_only()));
             app.manage(location);
             app.manage(Mutex::new(library));
             app.manage(platform::tray::DesktopTray::load(app.path().app_config_dir()?));
@@ -1118,7 +1213,19 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(platform::on_window_event)
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(lan) = window.try_state::<lan_commands::LanCommands>()
+            {
+                lan.stop();
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(nearby) = window.try_state::<lan_nearby_commands::NearbyCommands>()
+            {
+                nearby.stop();
+            }
+            platform::on_window_event(window, event);
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
@@ -1129,6 +1236,27 @@ pub fn run() {
             platform::android_import_incoming,
             platform::android_share_pack,
             platform::android_microphone,
+            platform::android_local_network,
+            platform::android_lan_multicast,
+            platform::android_scan_lan_code,
+            platform::android_scan_share_code,
+            platform::android_local_network_status,
+            lan_nearby_commands::nearby_start,
+            lan_nearby_commands::nearby_rename,
+            lan_nearby_commands::nearby_stop,
+            lan_nearby_commands::nearby_status,
+            lan_nearby_commands::nearby_list,
+            lan_nearby_commands::nearby_send,
+            lan_nearby_commands::nearby_verify,
+            lan_nearby_commands::nearby_decide,
+            lan_nearby_commands::nearby_cancel,
+            lan_commands::lan_interfaces,
+            lan_commands::lan_start,
+            lan_commands::lan_poll,
+            lan_commands::lan_stop,
+            lan_commands::lan_discover,
+            lan_commands::lan_send,
+            lan_commands::lan_decide,
             platform::android_read_clipboard,
             platform::android_audio_focus,
             platform::android_set_system_bars,
@@ -1138,6 +1266,8 @@ pub fn run() {
             import_platform_open,
             decode_share_v1,
             decode_share_v2,
+            share_gzip::compress_share_gzip,
+            share_gzip::decompress_share_gzip,
             append_ai_score,
             ai_arrangement_source,
             theory_chord_shapes,
@@ -1177,11 +1307,14 @@ pub fn run() {
             preview_lyric_structure,
             align_stacked_lyrics,
             edit_tab,
+            backing::begin_tab_preview,
             start_tab_preview,
             tab_midi_steps,
             backing::stop_tab_preview,
             backing::tab_preview_status,
             backing::update_tab_editor_loop,
+            platform::pending_windows_exit,
+            platform::finish_windows_exit,
             platform::tray::desktop_tray_status,
             platform::set_practice_fullscreen,
             platform::open_external_url,
@@ -1203,6 +1336,7 @@ pub fn run() {
             set_score_favorite,
             open_library_score,
             peek_library_score_meta,
+            rehearsal_song_titles,
             peek_library_scores,
             import_legacy_library,
             import_legacy_backing,
@@ -1234,7 +1368,12 @@ pub fn run() {
             restore_library_snapshot,
             export_library_backup,
             restore_library_backup,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            export_library_backup_to_path,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            restore_library_backup_from_path,
             print_pdf::render_pdf,
+            backing::begin_backing,
             backing::start_backing,
             backing::set_backing_volume,
             backing::set_backing_click_gain,

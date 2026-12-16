@@ -70,48 +70,87 @@ type GithubReleasePayload = {
   published_at?: string;
   prerelease?: boolean;
   draft?: boolean;
+  assets?: { name?: string; state?: string }[];
 };
 
 export type NativeUpdateHandle = {
   version: string;
   body?: string;
   date?: string;
-  downloadAndInstall: (onProgress?: (percent: number | null) => void) => Promise<void>;
-  relaunch: () => Promise<void>;
+  download: (onProgress?: (percent: number | null) => void) => Promise<void>;
+  install: () => Promise<void>;
 };
 
 export async function checkNativeUpdater(): Promise<NativeUpdateHandle | null> {
-  try {
-    const [{ check }, { relaunch }] = await Promise.all([
-      import("@tauri-apps/plugin-updater"),
-      import("@tauri-apps/plugin-process"),
-    ]);
-    const update = await check();
-    if (!update) return null;
-    return {
-      version: update.version,
-      body: update.body ?? undefined,
-      date: update.date ?? undefined,
-      async downloadAndInstall(onProgress) {
-        let total = 0;
-        let downloaded = 0;
-        await update.downloadAndInstall((event) => {
-          if (event.event === "Started") {
-            total = event.data.contentLength ?? 0;
-            onProgress?.(0);
-          } else if (event.event === "Progress") {
-            downloaded += event.data.chunkLength;
-            onProgress?.(total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : null);
-          } else if (event.event === "Finished") {
-            onProgress?.(100);
-          }
-        });
-      },
-      relaunch: async () => { await relaunch(); },
-    };
-  } catch {
-    return null;
+  const { check } = await import("@tauri-apps/plugin-updater");
+  const update = await check();
+  if (!update) return null;
+  return {
+    version: update.version,
+    body: update.body ?? undefined,
+    date: update.date ?? undefined,
+    async download(onProgress) {
+      let total = 0;
+      let downloaded = 0;
+      await update.download((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+          onProgress?.(0);
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          onProgress?.(total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : null);
+        } else if (event.event === "Finished") {
+          onProgress?.(100);
+        }
+      });
+    },
+    install: () => update.install(),
+  };
+}
+
+const windowsTag = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)$/i;
+const releasePage = `https://github.com/${GITHUB_RELEASES_OWNER}/${GITHUB_RELEASES_REPO}/releases`;
+
+export function pickWindowsRelease(
+  releases: GithubReleasePayload[],
+  includePrerelease = false,
+): GithubReleasePayload | undefined {
+  let best: GithubReleasePayload | undefined;
+  for (const release of releases) {
+    const version = windowsTag.exec(release.tag_name ?? "")?.[1];
+    if (!version || release.draft || (!includePrerelease && (release.prerelease || version.includes("-")))) continue;
+    if (!release.assets?.some((asset) => asset.name === `StringNote-Setup-${version}-x64.exe`
+      && (asset.state === undefined || asset.state === "uploaded"))) continue;
+    if (!best || compareSemver(version, best.tag_name!) > 0) best = release;
   }
+  return best;
+}
+
+export async function resolveDesktopUpdate(
+  currentVersion: string,
+  nativeCheck: () => Promise<NativeUpdateHandle | null> = checkNativeUpdater,
+  githubCheck: () => Promise<ReleaseUpdateInfo> = () => checkGithubReleaseUpdate(currentVersion, { includePrerelease: currentVersion.includes("-") }),
+): Promise<{ nativeUpdate: NativeUpdateHandle | null; info: ReleaseUpdateInfo }> {
+  // A native updater result takes precedence and does not depend on GitHub API quota.
+  // The installer signature is checked by Tauri at installation, not at this step.
+  const update = await nativeCheck().catch(() => null);
+  if (update) {
+    const latestVersion = update.version.replace(/^v/i, "");
+    return {
+      nativeUpdate: update,
+      info: {
+        hasUpdate: true,
+        currentVersion: currentVersion.replace(/^v/i, ""),
+        latestVersion,
+        releaseName: "弦笺",
+        releaseNotes: update.body?.trim() ?? "",
+        htmlUrl: windowsTag.test(latestVersion) ? `${releasePage}/tag/v${latestVersion}` : releasePage,
+        publishedAt: update.date ?? "",
+        prerelease: latestVersion.includes("-"),
+      },
+    };
+  }
+  return { nativeUpdate: null, info: await githubCheck() };
 }
 
 export async function checkGithubReleaseUpdate(
@@ -120,36 +159,29 @@ export async function checkGithubReleaseUpdate(
 ): Promise<ReleaseUpdateInfo> {
   const headers = { Accept: "application/vnd.github+json" };
   const base = `https://api.github.com/repos/${GITHUB_RELEASES_OWNER}/${GITHUB_RELEASES_REPO}`;
+  // A global latest release may contain only an Android APK or a Mac beta.
+  // Consult releases with Windows installers rather than interpreting the global tag.
   let release: GithubReleasePayload | undefined;
-
-  if (!options?.includePrerelease) {
-    const res = await fetch(`${base}/releases/latest`, { headers, signal: options?.signal });
-    if (res.ok) {
-      release = (await res.json()) as GithubReleasePayload;
-    } else if (res.status !== 404) {
-      throw new Error(`GitHub API 返回 HTTP ${res.status}`);
-    }
-  }
-
-  if (!release) {
-    const res = await fetch(`${base}/releases?per_page=10`, { headers, signal: options?.signal });
+  for (let page = 1; page <= 3 && !release; page++) {
+    const res = await fetch(`${base}/releases?per_page=30&page=${page}`, { headers, signal: options?.signal });
     if (!res.ok) throw new Error(`GitHub API 返回 HTTP ${res.status}`);
-    const list = (await res.json()) as GithubReleasePayload[];
-    release = list.find((item) => !item.draft && (options?.includePrerelease || !item.prerelease));
+    const list: GithubReleasePayload[] = await res.json();
+    release = pickWindowsRelease(list, options?.includePrerelease);
+    if (list.length < 30) break;
   }
 
   if (!release?.tag_name) {
-    throw new Error("未找到可用的 GitHub Release 发布记录。");
+    throw new Error("未找到带 Windows x64 安装包的发布记录。");
   }
 
   const latestVersion = release.tag_name.replace(/^v/i, "");
   return {
-    hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
+    hasUpdate: parseSemver(currentVersion) !== null && compareSemver(latestVersion, currentVersion) > 0,
     currentVersion: currentVersion.replace(/^v/i, ""),
     latestVersion,
     releaseName: release.name || release.tag_name,
     releaseNotes: (release.body || "").trim(),
-    htmlUrl: release.html_url || `https://github.com/${GITHUB_RELEASES_OWNER}/${GITHUB_RELEASES_REPO}/releases`,
+    htmlUrl: release.html_url || `${releasePage}/tag/${release.tag_name}`,
     publishedAt: release.published_at || "",
     prerelease: Boolean(release.prerelease),
   };

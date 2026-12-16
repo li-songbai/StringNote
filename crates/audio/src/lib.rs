@@ -68,7 +68,11 @@ pub struct Playback {
 }
 
 #[derive(Default)]
-pub struct AudioOutput(Mutex<Option<MixerDeviceSink>>, Arc<AtomicBool>);
+pub struct AudioOutput(
+    Mutex<Option<MixerDeviceSink>>,
+    Arc<AtomicBool>,
+    #[cfg(feature = "test-support")] Option<std::sync::mpsc::Sender<rodio::queue::SourcesQueueOutput>>,
+);
 
 pub struct Metronome(Player);
 
@@ -81,7 +85,21 @@ impl Metronome {
 }
 
 impl AudioOutput {
+    /// An audio output driven by the test consuming samples rather than by an OS device.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn in_memory() -> (Self, std::sync::mpsc::Receiver<rodio::queue::SourcesQueueOutput>) {
+        let (outputs, samples) = std::sync::mpsc::channel();
+        (Self(Mutex::default(), Arc::default(), Some(outputs)), samples)
+    }
+
     fn player(&self) -> Result<Player, String> {
+        #[cfg(feature = "test-support")]
+        if let Some(outputs) = &self.2 {
+            let (player, samples) = Player::new();
+            outputs.send(samples).map_err(|error| error.to_string())?;
+            return Ok(player);
+        }
         let mut output = self.0.lock().map_err(|error| error.to_string())?;
         if output.is_none() {
             *output =
@@ -135,6 +153,26 @@ pub struct BackingSync {
     pub guide: Option<(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, Arc<AtomicU32>)>,
 }
 
+fn render_backing_guide(
+    steps: Vec<stringnote_score::TabPlaybackStep>,
+    bpm: i32,
+    offset: f64,
+    speed: f32,
+    clock: PlaybackClock,
+    tone: GuitarTone,
+) -> Result<Option<PreparedTrack>, String> {
+    if !steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
+        return Ok(None);
+    }
+    let speed = f64::from(speed);
+    let bpm = f64::from(bpm) * speed;
+    if clock.looping {
+        soundfont::render_tab_window(steps, bpm, tone, (clock.start - offset) / speed, (clock.end - offset) / speed)
+    } else {
+        soundfont::render_tab_preview(steps, bpm, tone).map(Some)
+    }
+}
+
 impl Playback {
     pub fn start_backing(
         output: &AudioOutput,
@@ -174,10 +212,8 @@ impl Playback {
             }
             if let Some((steps, tone, gain)) = sync.guide {
                 validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
-                let effective_bpm = f64::from(sync.bpm) * f64::from(speed);
-                if steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
-                    mix.guide = Some((soundfont::render_tab_preview(steps, effective_bpm, tone)?, gain));
-                }
+                mix.guide = render_backing_guide(steps, sync.bpm, sync.offset, speed, clock, tone)?
+                    .map(|guide| (guide, gain));
             }
         }
         source.set_mix(mix);
@@ -501,7 +537,7 @@ mod tests {
         let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":1,"Fret":"8"}]}]}]}"#).unwrap();
         let steps = score.tab_editor_preview(0, None).unwrap();
         let track = tone();
-        for speed in [1.0, 0.75, 1.25] {
+        for speed in [1.0, 0.5, 0.75, 1.25] {
             let gain = Arc::new(AtomicU32::new(0.7f32.to_bits()));
             let make = |backing_gain: f32, click: bool, guitar: bool| {
                 let mut stream = track.prepare(speed, Some((0.25, 1.25))).unwrap();
@@ -511,7 +547,10 @@ mod tests {
                     sync_offset: 0.5,
                     bpm: 120,
                     click: click.then(|| (practice_mix::ClickTrack::new(rate, 4, 1.0), Arc::clone(&gain))),
-                    guide: guitar.then(|| (soundfont::render_tab_preview(steps.clone(), 120.0 * f64::from(speed), GuitarTone::Electric).unwrap(), Arc::new(AtomicU32::new(0.7f32.to_bits())))),
+                    guide: guitar.then(|| (
+                        render_backing_guide(steps.clone(), 120, 0.5, speed, stream.clock(), GuitarTone::Electric).unwrap().unwrap(),
+                        Arc::new(AtomicU32::new(0.7f32.to_bits())),
+                    )),
                 });
                 stream
             };
@@ -539,6 +578,48 @@ mod tests {
             gain.store(0.0f32.to_bits(), Ordering::Relaxed);
             let after_seek: Vec<_> = muted.take(450).collect();
             assert_eq!(after_seek, only_guitar[lead..lead + 450]);
+        }
+    }
+
+    #[test]
+    fn backing_window_matches_full_guide_with_signed_offsets_and_two_wraps() {
+        let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":1,"Fret":"8"}],"ColumnMetas":[{"Column":0,"Duration":"Half","LetRing":true}]}]}]}"#).unwrap();
+        let steps = score.tab_editor_preview(0, None).unwrap();
+        for speed in [0.5, 0.75] {
+            for offset in [-0.37, 0.15] {
+                let make = |window: bool| {
+                    let mut stream = tone().prepare(speed, Some((0.42, 0.77))).unwrap();
+                    let guide = if window {
+                        render_backing_guide(steps.clone(), 120, offset, speed, stream.clock(), GuitarTone::Electric).unwrap().unwrap()
+                    } else {
+                        soundfont::render_tab_preview(steps.clone(), 120.0 * f64::from(speed), GuitarTone::Electric).unwrap()
+                    };
+                    stream.set_mix(practice_mix::BackingMix {
+                        backing_gain: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+                        sync_offset: offset,
+                        bpm: 120,
+                        click: None,
+                        guide: Some((guide, Arc::new(AtomicU32::new(0.7f32.to_bits())))),
+                    });
+                    stream
+                };
+                let stream = make(true);
+                let frames = (stream.clock().output_duration * f64::from(stream.sample_rate().get())).round() as usize;
+                let actual: Vec<_> = stream.take(frames * 3).collect();
+                let expected: Vec<_> = make(false).take(frames).collect();
+                assert!(expected[..200].iter().any(|sample| sample.abs() > 0.001));
+                for pass in actual.chunks_exact(frames) {
+                    for (value, reference) in pass.iter().zip(&expected) {
+                        assert!((value - reference).abs() < 0.000_01, "{speed}× offset {offset}");
+                    }
+                }
+                let mut seek = make(true);
+                let frame = frames / 3;
+                seek.try_seek(Duration::from_secs_f64(frame as f64 / f64::from(seek.sample_rate().get()))).unwrap();
+                for (value, reference) in seek.take(200).zip(&expected[frame..frame + 200]) {
+                    assert!((value - reference).abs() < 0.000_01, "seek at {speed}× offset {offset}");
+                }
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
+import { desktopSaveInProgress } from "@/desktop-save";
 import { checkedLegacyDrillLog, legacyDrillStorageKey, loadLegacyDrillLog, mergeLegacyDrillLog, type LegacyDrillLog } from "@/legacy-drill-log";
 import { drillStorageKey, loadDrillLog, type DrillRecord } from "@/theory-drill-log";
 
@@ -45,6 +46,11 @@ async function flush() {
 export function initializeDrillProgress() { return serial(initialize); }
 export function flushDrillProgress() { return serial(flush); }
 
+export function settleDrillProgress() {
+  // No need to initialize an unused store on quit. Any previous job is ahead of this fence.
+  return serial(async () => { if (pending.length) await flush(); });
+}
+
 export function recordDrillEvent(event: DrillRecord): Promise<boolean> {
   if (event.kind === "stamp" && [...useDrillProgress.getState().sessions, ...pending].some((item) =>
     item.kind === "stamp" && item.date === event.date && item.presetId === event.presetId && item.bpm === event.bpm)) return Promise.resolve(false);
@@ -54,6 +60,7 @@ export function recordDrillEvent(event: DrillRecord): Promise<boolean> {
 }
 
 export function mergeOldDrillProgress(incoming: LegacyDrillLog): Promise<number> {
+  if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未合并旧练功记录。"));
   return serial(async () => {
     await flush();
     const { changes } = mergeLegacyDrillLog(useDrillProgress.getState().legacy, incoming);

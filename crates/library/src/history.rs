@@ -46,6 +46,7 @@ impl Library {
         revision: i64,
         apply: impl FnOnce(&mut Score) -> std::result::Result<(), &'static str>,
     ) -> Result<ScoreState> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -94,6 +95,7 @@ impl Library {
         revision: i64,
         action: HistoryAction,
     ) -> Result<ScoreState> {
+        self.ensure_writable()?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

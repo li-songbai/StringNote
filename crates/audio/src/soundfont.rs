@@ -168,6 +168,34 @@ pub(super) fn render_tab_preview(
     bpm: f64,
     tone: GuitarTone,
 ) -> Result<PreparedTrack, String> {
+    render_tab(steps, bpm, tone, None)?.ok_or_else(|| "当前谱段没有可试听的音符。".into())
+}
+
+/// The window lies on the effective-tempo synthesis timeline, not the audio file's.
+/// Retain only that slice plus a short cabinet/room warmup. Voices and pitch state
+/// before the retained samples still advance so a tie can cross the loop in-point.
+pub(super) fn render_tab_window(
+    steps: impl IntoIterator<Item = TabPlaybackStep>,
+    bpm: f64,
+    tone: GuitarTone,
+    start: f64,
+    end: f64,
+) -> Result<Option<PreparedTrack>, String> {
+    if end <= 0.0 { return Ok(None); }
+    let rate = f64::from(SAMPLE_RATE);
+    // Include both endpoints needed by the mixer's linear interpolation even
+    // when the source/sample clock rounds the boundary to a neighboring frame.
+    let first = ((start.max(0.0) * rate).floor() as usize).saturating_sub(1);
+    let end = ((end * rate).ceil() as usize).saturating_add(1);
+    render_tab(steps, bpm, tone, Some(first..end))
+}
+
+fn render_tab(
+    steps: impl IntoIterator<Item = TabPlaybackStep>,
+    bpm: f64,
+    tone: GuitarTone,
+    window: Option<std::ops::Range<usize>>,
+) -> Result<Option<PreparedTrack>, String> {
     if !(12.0..=360.0).contains(&bpm) {
         return Err("六线谱试听速度超出范围。".into());
     }
@@ -199,23 +227,48 @@ pub(super) fn render_tab_preview(
     let mut left = [0.0; 1024];
     let mut right = [0.0; 1024];
     let mut elapsed = 0.0;
+    let mut timeline = 0;
     let mut has_notes = false;
+    let mut synth_started = false;
+    let mut clipped_end = false;
     let mut strikes = Vec::new();
+    let first = window.as_ref().map_or(0, |range| range.start);
+    let last = window.as_ref().map_or(usize::MAX, |range| range.end);
+    let retained_start = first.saturating_sub(SAMPLE_RATE as usize * 3);
     for step in steps {
+        if timeline >= last {
+            clipped_end = true;
+            break;
+        }
         let beats = step.quarter_beats;
         elapsed += beats * 60.0 / bpm;
-        if !beats.is_finite() || beats <= 0.0 || elapsed > 600.0 {
-            return Err("六线谱试听时值无效或总长超过 10 分钟。".into());
+        if !beats.is_finite() || beats <= 0.0 || !elapsed.is_finite() {
+            return Err("六线谱试听时值无效。".into());
         }
-        let end = (elapsed * f64::from(SAMPLE_RATE)).round() as usize;
-        let frames = end - pcm.len() / 2;
-        if frames == 0 {
-            continue;
+        let step_start = timeline;
+        timeline = (elapsed * f64::from(SAMPLE_RATE)).round() as usize;
+        let step_end = timeline.min(last);
+        if (window.is_none() && elapsed > 600.0) || step_end.saturating_sub(first) > SAMPLE_RATE as usize * 600 {
+            return Err("六线谱试听时段超过 10 分钟。".into());
         }
-        if step.strike != TabStrike::None {
-            strikes.push((pcm.len() / 2, step.strike));
+        let frames = timeline - step_start;
+        if frames == 0 { continue; }
+        if step.strike != TabStrike::None && step_start.saturating_add(SAMPLE_RATE as usize / 10) > retained_start {
+            strikes.push((step_start, step.strike));
         }
         has_notes |= !step.notes.is_empty() || step.strike != TabStrike::None;
+        if window.is_some() && !synth_started {
+            if step.notes.is_empty() {
+                // No voices or synth history yet. Remember the silent beat space
+                // without spending minutes rendering an empty intro at half speed.
+                pcm.resize(pcm.len() + 2 * step_end.saturating_sub(step_start.max(retained_start)), 0.0);
+                continue;
+            }
+            // Preserve alignment of MIDI events to the synth's internal blocks.
+            let phase = step_start % settings.block_size;
+            synth.render(&mut left[..phase], &mut right[..phase]);
+            synth_started = true;
+        }
         for (string, voice) in voices.iter_mut().enumerate() {
             let hard_stop = step.is_rest
                 || step.strike == TabStrike::Mute
@@ -235,6 +288,7 @@ pub(super) fn render_tab_preview(
             } else {
                 left.len()
             };
+            let end = end.min(step_end - step_start);
             while frame < end {
                 for motion in motions.iter_mut().flatten() {
                     let pitch = motion.1.at(frame);
@@ -245,10 +299,11 @@ pub(super) fn render_tab_preview(
                 }
                 let chunk = (end - frame).min(block);
                 synth.render(&mut left[..chunk], &mut right[..chunk]);
+                let skip = retained_start.saturating_sub(step_start + frame).min(chunk);
                 pcm.extend(
-                    left[..chunk]
+                    left[skip..chunk]
                         .iter()
-                        .zip(&right[..chunk])
+                        .zip(&right[skip..chunk])
                         .flat_map(|(&l, &r)| [l, r]),
                 );
                 frame += chunk;
@@ -367,33 +422,38 @@ pub(super) fn render_tab_preview(
             render(&mut synth, &mut motions, gate, frames);
         }
     }
-    if !has_notes || pcm.is_empty() {
-        return Err("当前谱段没有可试听的音符。".into());
+    clipped_end |= timeline > last;
+    let trim = (first - retained_start) * 2;
+    if !has_notes || pcm.len() <= trim {
+        return Ok(None);
     }
     crate::tone_shape::shape(&mut pcm, SAMPLE_RATE, tone, custom, crate::tone_shape::studio_tone());
-    // Keep tablature body strikes and mute cues dry; room/cabinet processing applies to guitar notes.
+    // Keep tablature body strikes and mute cues dry; include any tail crossing
+    // the retained start, with the original strike time as the noise seed.
     for (frame, strike) in strikes {
-        mix_strike(&mut pcm, frame, SAMPLE_RATE, strike);
+        mix_strike(&mut pcm, retained_start, frame, SAMPLE_RATE, strike);
     }
-    let peak = pcm
-        .iter()
-        .fold(1.0_f32, |max, sample| max.max(sample.abs()));
+    let peak = pcm[trim..].iter().fold(1.0_f32, |max, sample| max.max(sample.abs()));
     if peak > 1.0 {
         pcm.iter_mut().for_each(|sample| *sample /= peak);
     }
-    let fade = pcm.len().min(SAMPLE_RATE as usize / 50);
-    for (index, sample) in pcm.rchunks_exact_mut(2).take(fade / 2).enumerate() {
-        let gain = (index * 2) as f32 / fade as f32;
-        sample.iter_mut().for_each(|value| *value *= gain);
+    // Only fade at the true score end, never at an artificial A–B cut.
+    if !clipped_end {
+        let fade = pcm.len().min(SAMPLE_RATE as usize / 50);
+        for (index, sample) in pcm.rchunks_exact_mut(2).take(fade / 2).enumerate() {
+            let gain = (index * 2) as f32 / fade as f32;
+            sample.iter_mut().for_each(|value| *value *= gain);
+        }
     }
-    Ok(PreparedTrack {
+    if trim > 0 { pcm.drain(..trim); }
+    Ok(Some(PreparedTrack {
         tab_mix: None,
         channels: NonZeroU16::new(2).unwrap(),
         sample_rate: NonZeroU32::new(SAMPLE_RATE).unwrap(),
         samples: pcm,
-        start_seconds: 0.0,
-        end_seconds: elapsed,
-    })
+        start_seconds: first as f64 / f64::from(SAMPLE_RATE),
+        end_seconds: if clipped_end { last as f64 / f64::from(SAMPLE_RATE) } else { elapsed },
+    }))
 }
 
 /// Renders a batch of individual guitar note samples (mono i16 PCM) using the selected SoundFont
@@ -485,6 +545,46 @@ pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_window_keeps_tie_and_strike_tails_already_sounding_at_a() {
+        let mut first = step(2.0, &[64]);
+        first.notes[0].link_to_next = TabPlaybackLink::Tie;
+        first.strike = TabStrike::Slap;
+        let next = step(2.0, &[64]);
+        let steps = [first, next, step(2.0, &[67])];
+        let tone = GuitarTone::Electric;
+        let full = render_tab_preview(steps.clone(), 90.0, tone).unwrap();
+
+        for (a, b) in [(0.023, 0.13), (1.28, 1.43), (1.56, 2.2)] {
+            let window = render_tab_window(steps.clone(), 90.0, tone, a, b).unwrap().unwrap();
+            let origin = (window.start_seconds * f64::from(SAMPLE_RATE)).round() as usize * 2;
+            let expected = &full.samples[origin..origin + window.samples.len()];
+            assert!(expected.iter().any(|value| value.abs() > 0.001), "fixture must sound in the window");
+            for (value, reference) in window.samples.iter().zip(expected) {
+                assert!((value - reference).abs() < 0.000_01, "same attack, tie and dry strike phase as full guide");
+            }
+        }
+    }
+
+    #[test]
+    fn short_loop_late_in_long_score_has_small_pcm_at_half_and_three_quarter_speed() {
+        let mut long_rest = step(3400.0, &[]);
+        long_rest.is_rest = true;
+        let steps = [long_rest, step(3.0, &[64]), step(3400.0, &[67])];
+        for speed in [0.5, 0.75] {
+            let bpm = 120.0 * speed;
+            let score_attack = 3400.0 * 60.0 / bpm;
+            assert!(score_attack > 600.0);
+            let a = score_attack + 0.25;
+            let b = a + 0.40;
+            let window = render_tab_window(steps.clone(), bpm, GuitarTone::Electric, a, b).unwrap().unwrap();
+            assert!(window.start_seconds <= a && a - window.start_seconds <= 2.0 / f64::from(SAMPLE_RATE));
+            assert!(window.end_seconds >= b);
+            assert!(window.samples.len() <= (0.401 * f64::from(SAMPLE_RATE) * 2.0) as usize);
+            assert!(window.samples[..512].iter().any(|sample| sample.abs() > 0.001), "note started before A");
+        }
+    }
 
     #[test]
     fn validates_custom_banks_before_installing_them() {

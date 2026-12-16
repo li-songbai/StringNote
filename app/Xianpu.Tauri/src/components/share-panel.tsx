@@ -1,37 +1,77 @@
+import { invoke } from "@tauri-apps/api/core";
 import { usePlatform } from "@/platform";
 import { readAndroidClipboard } from "@/platform/android";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { QrCode, X } from "lucide-react";
+import { Copy, FileUp, Image, QrCode, ScanLine, X } from "lucide-react";
+import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { decodeShareInput, encodeShareToken, encodeStealthMessage } from "@/share-code";
-import { decodeScoreFromImageBytes, renderShareCardPng } from "@/share-card";
+import { decodeShareInput, prepareShare, writeShareClipboard } from "@/share-code";
+import { decodeScoreFromImageBytes, MAX_QR_TOKEN_LENGTH, renderChatQrPng, renderShareCardPng } from "@/share-card";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
+import { LanSharePanel } from "@/components/lan-share-panel";
+import { NearbyTransferSurface, type NearbySource } from "@/components/nearby-foreground";
 
-export function SharePanel({ score, busy, onImport, close, message }: {
+export function SharePanel({ score, initialTab = "export", busy, onImport, onImportFile, onExportScore, onLanImported, close, message, nearbyScore }: {
   score?: Score;
+  nearbyScore?: NearbySource;
+  initialTab?: "export" | "import";
   busy: boolean;
   onImport: (incoming: Score) => Promise<boolean>;
+  onImportFile: (file: File) => void;
+  onExportScore: () => void;
+  onLanImported?: () => void;
   close: () => void;
   message: Message;
 }) {
-  const { androidPractice } = usePlatform();
+  const { androidPractice, macosShell } = usePlatform();
   const [input, setInput] = useState("");
   const [importError, setImportError] = useState("");
   const [working, setWorking] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<"export" | "import" | "lan">(score ? initialTab : "import");
+  const view = !score && tab === "export" ? "import" : tab;
+  const [scanning, setScanning] = useState(false);
+  const [cameraScore, setCameraScore] = useState<Score>();
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  const cameraEpoch = useRef(0);
+  const disabled = working || busy || scanning;
+  useLayoutEffect(() => {
+    setScanning(false);
+    setCameraScore(undefined);
+    if (view !== "lan") setFallbackOpen(false);
+    return () => { ++cameraEpoch.current; };
+  }, [view]);
+
+  const [preview, setPreview] = useState<{
+    score: Score; data?: Awaited<ReturnType<typeof prepareShare>>; error?: string;
+  }>();
+  useEffect(() => {
+    if (!score || view !== "export") return;
+    let stale = false;
+    void prepareShare(score, MAX_QR_TOKEN_LENGTH).then(
+      (data) => { if (!stale) setPreview({ score, data }); },
+      (error: unknown) => { if (!stale) setPreview({ score, error: String(error) }); },
+    );
+    return () => { stale = true; };
+  }, [score, view]);
+  const share = preview?.score === score ? preview : undefined;
+  const data = share?.data;
+  const tooLarge = !!data && data.tokenLength > MAX_QR_TOKEN_LENGTH;
+  const useFile = tooLarge || !!share?.error;
+  const tabTrigger = "min-h-9 rounded-lg px-2 py-1.5 text-xs font-semibold text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-accent data-[state=active]:text-accent-foreground";
 
   async function copy(kind: "stealth" | "token") {
-    if (!score || working) return;
+    if (!data || disabled) return;
     setWorking(true);
     try {
-      const text = kind === "stealth" ? await encodeStealthMessage(score) : await encodeShareToken(score);
-      await navigator.clipboard.writeText(text);
-      message(kind === "stealth" ? "已复制 2 行隐形分享口令（可直接发微信/QQ）。" : "已复制 XIANPU:// 紧凑分享口令。");
+      await writeShareClipboard(async () => data[kind](), macosShell);
+      message(kind === "stealth" ? "已复制隐形口令，请发送完整消息。" : "已复制 XIANPU:// 纯文本口令。");
     } catch (error) {
       message(`复制分享口令失败：${String(error)}`, true);
     } finally {
@@ -39,37 +79,40 @@ export function SharePanel({ score, busy, onImport, close, message }: {
     }
   }
 
-  async function exportCard() {
-    if (!score || working) return;
+  async function exportCard(kind: "chat" | "ticket") {
+    if (!score || !data || tooLarge || disabled) return;
+    const label = kind === "chat" ? "高清二维码" : "名片卡";
     setWorking(true);
     try {
-      const safeTitle = (score.Title || "弦笺名片卡").trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+      const safeTitle = (score.Title?.trim() || "弦笺曲谱").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
       const path = await saveDialog({
-        title: "导出弦笺演出票根二维码名片卡",
-        defaultPath: `${safeTitle}-名片卡.png`,
-        filters: [{ name: "PNG 名片卡", extensions: ["png"] }],
+        title: `导出弦笺${label}`,
+        defaultPath: `${safeTitle}-${label}.png`,
+        filters: [{ name: `PNG ${label}`, extensions: ["png"] }],
       });
       if (!path) return;
-      const bytes = await renderShareCardPng(score);
+      const bytes = kind === "chat" ? await renderChatQrPng(data.token(), score) : await renderShareCardPng(score, data.token());
       await writeFile(path, bytes);
-      message("已导出 1080×540 二维码曲谱名片卡（支持微信免原图发送）。");
+      message(`已导出${label}。对方保存图片后，可在弦笺「导入好友分享」里选图识别。`);
     } catch (error) {
-      message(`导出名片卡失败：${String(error)}`, true);
+      message(`导出${label}失败：${String(error)}`, true);
     } finally {
       setWorking(false);
     }
   }
 
   async function importImageBlob(blob: Blob) {
-    if (working || busy) return;
+    if (disabled) return;
+    setImportError("");
     setWorking(true);
     try {
+      if (blob.size > 32 * 1024 * 1024) throw new Error("图片超过 32 MiB，请改用曲谱文件或较小的二维码图片。");
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const parsed = await decodeScoreFromImageBytes(bytes, blob.type || "image/png");
       if (await onImport(parsed)) close();
       else setImportError("识别到了曲谱，但没能写入曲库。可返回查看错误后重试。");
     } catch (error) {
-      message(String(error), true);
+      setImportError(error instanceof Error ? error.message : String(error));
     } finally {
       setWorking(false);
     }
@@ -82,8 +125,17 @@ export function SharePanel({ score, busy, onImport, close, message }: {
     await importImageBlob(file);
   }
 
-  const [tab, setTab] = useState<"export" | "import">(score ? "export" : "import");
+  function selectScoreFile(event: ChangeEvent<HTMLInputElement>) {
+    const field = event.currentTarget;
+    const file = field.files?.item(0);
+    field.value = "";
+    if (!file || disabled) return;
+    close();
+    onImportFile(file);
+  }
+
   const handlePasteImage = useEffectEvent((event: ClipboardEvent) => {
+    if (view === "lan" || disabled || event.defaultPrevented) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
@@ -102,6 +154,44 @@ export function SharePanel({ score, busy, onImport, close, message }: {
     window.addEventListener("paste", handlePasteImage);
     return () => window.removeEventListener("paste", handlePasteImage);
   }, []);
+
+  async function scanScore() {
+    if (!androidPractice || disabled || view !== "import") return;
+    const generation = ++cameraEpoch.current;
+    setScanning(true);
+    setImportError("");
+    try {
+      const code = await invoke<string | null>("android_scan_share_code");
+      if (code === null || cameraEpoch.current !== generation) return;
+      if (typeof code !== "string" || code.length > MAX_QR_TOKEN_LENGTH || !/^XIANPU:\/\/(?:gz|v[12])\/[A-Za-z0-9_-]+$/.test(code)) {
+        setImportError("这不是弦笺曲谱二维码。局域网连接二维码请到「局域网互传」里扫。");
+        return;
+      }
+      const parsed = await decodeShareInput(code);
+      if (cameraEpoch.current === generation) setCameraScore(parsed);
+    } catch {
+      if (cameraEpoch.current === generation) setImportError("没能识别曲谱。检查相机权限，或改用选图和口令。");
+    } finally {
+      if (cameraEpoch.current === generation) setScanning(false);
+    }
+  }
+
+  async function acceptScannedScore() {
+    if (!cameraScore || disabled) return;
+    const generation = cameraEpoch.current;
+    setWorking(true);
+    setImportError("");
+    try {
+      const accepted = await onImport(cameraScore);
+      if (cameraEpoch.current !== generation) return;
+      if (accepted) close();
+      else setImportError("曲谱未能写入曲库，可以重试。");
+    } catch {
+      if (cameraEpoch.current === generation) setImportError("曲谱未能写入曲库，可以重试。");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   async function submitImport(fromClipboard = false) {
     if ((!fromClipboard && !input.trim()) || working || busy) return;
@@ -124,72 +214,122 @@ export function SharePanel({ score, busy, onImport, close, message }: {
   }
 
   return (
-    <section className="flex max-h-[85vh] flex-col overflow-hidden bg-card" aria-label="口令与名片卡分享">
-      <div className="tool-dialog-head">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
-            <QrCode className="size-4" />
+    <section className="flex max-h-[85dvh] flex-col overflow-hidden bg-card" aria-label="分享与导入曲谱">
+      <div className="tool-dialog-head shrink-0">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--tint-border)] bg-accent text-accent-foreground">
+            <QrCode className="size-4" aria-hidden="true" />
           </div>
-          <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">分享与导入曲谱</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{androidPractice ? "粘贴弦笺口令，或选择相册里的曲谱名片。" : "生成名片卡或复制分享口令。收到曲谱图片后，按 Ctrl + V 导入。"}</p>
-          </div>
+          <h2 className="m-0 text-sm font-bold text-foreground">分享与导入曲谱</h2>
         </div>
-        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={close}>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="关闭弹窗" className="text-muted-foreground" onClick={close}>
           <X className="size-4" />
         </Button>
       </div>
 
-      <div className="space-y-3 overflow-y-auto bg-secondary/50 p-4">
+      <Tabs.Root value={view} onValueChange={(value) => setTab(value === "lan" || value === "import" ? value : "export")}
+        className="flex min-h-0 flex-col gap-2 bg-secondary/50 px-3 py-2">
+        <Tabs.List aria-label="分享方式" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
+          <Tabs.Trigger value="export" disabled={!score} className={`${tabTrigger} disabled:opacity-40`}>分享曲谱</Tabs.Trigger>
+          <Tabs.Trigger value="import" className={tabTrigger}>导入好友分享</Tabs.Trigger>
+          <Tabs.Trigger value="lan" className={tabTrigger}>局域网互传</Tabs.Trigger>
+        </Tabs.List>
         {score && (
-          <div role="tablist" aria-label="分享或导入" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1">
-            <button type="button" role="tab" aria-selected={tab === "export"}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${tab === "export" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
-              onClick={() => setTab("export")}>分享当前曲谱</button>
-            <button type="button" role="tab" aria-selected={tab === "import"}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${tab === "import" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
-              onClick={() => setTab("import")}>导入好友分享</button>
-          </div>
-        )}
-
-        {score && tab === "export" && (
-          <div className="grid gap-2.5 rounded-xl border border-border bg-card p-4">
-            <div className="text-xs font-bold text-foreground">分享当前曲谱：《{score.Title || "未命名曲谱"}》</div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" className="rounded-lg"
-                disabled={working} onClick={() => void exportCard()}>导出 1080×540 二维码名片卡</Button>
-              <Button type="button" size="sm" variant="outline" disabled={working} onClick={() => void copy("stealth")}>复制 2 行隐形口令</Button>
-              <Button type="button" size="sm" variant="outline" disabled={working} onClick={() => void copy("token")}>复制 XIANPU:// 口令</Button>
+          <Tabs.Content value="export" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-3 focus-visible:outline-ring">
+            <div className="grid min-w-0 gap-2.5 text-xs">
+              <div className="truncate text-sm font-semibold text-foreground" title={score.Title}>{score.Title || "未命名曲谱"}</div>
+              <div className="grid grid-cols-2 gap-2">
+                {useFile ? (
+                  <Button type="button" className="min-w-0 px-2 text-xs" disabled={disabled} onClick={onExportScore}>
+                    导出曲谱文件
+                  </Button>
+                ) : (
+                  <Button type="button" className="min-w-0 px-2 text-xs" disabled={!data || disabled} onClick={() => void exportCard("chat")}>
+                    <QrCode className="size-3.5" aria-hidden="true" />导出高清二维码
+                  </Button>
+                )}
+                <Button type="button" className="min-w-0 px-2 text-xs" variant="outline" disabled={!data || disabled} onClick={() => void copy("token")}>
+                  <Copy className="size-3.5" aria-hidden="true" />复制纯文本口令
+                </Button>
+              </div>
+              <p role="status" className="m-0 text-muted-foreground">
+                {share?.error ? "无法生成分享口令，请导出曲谱文件。"
+                  : !data ? "正在生成分享口令…"
+                    : tooLarge ? "单个二维码装不下这首谱。建议直接发曲谱文件。"
+                      : "聊天提示口令太长时，可以发送二维码图。"}
+              </p>
+              <details className="border-t border-border pt-1.5">
+                <summary className="cursor-pointer rounded-md py-1 font-medium text-foreground focus-visible:outline-ring">更多方式</summary>
+                <div className="grid gap-2 pt-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button type="button" size="sm" className="text-xs" variant="outline" disabled={!data || disabled}
+                      onClick={() => void copy("stealth")}>复制隐形口令</Button>
+                    <Button type="button" size="sm" className="text-xs" variant="outline" disabled={!data || tooLarge || disabled}
+                      onClick={() => void exportCard("ticket")}>导出名片卡</Button>
+                    {!useFile && <Button type="button" size="sm" className="text-xs" variant="outline" disabled={disabled}
+                      onClick={onExportScore}>导出曲谱文件</Button>}
+                  </div>
+                  {data && <p className="m-0 text-muted-foreground">
+                    隐形字符也占长度。隐形 {data.stealthLength}，纯文本 {data.tokenLength}（按 UTF-16 计）。
+                  </p>}
+                  <p className="m-0 text-muted-foreground">口令、二维码和曲谱文件不含伴奏。带伴奏请从「导出与分享」发练琴包。</p>
+                </div>
+              </details>
             </div>
-          </div>
+          </Tabs.Content>
         )}
 
-        {(!score || tab === "import") && (
-          <div className="grid gap-2.5 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-foreground">从口令或图片导入</span>
-              <Button type="button" size="sm" variant="outline" disabled={working || busy} onClick={() => imgInputRef.current?.click()}>
-                选图识别名片卡
+        <Tabs.Content value="lan" className="min-h-0 space-y-2 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
+          {view === "lan" && <>
+            <NearbyTransferSurface score={score} source={nearbyScore} message={message} />
+            <details className="rounded-lg border border-border p-2 text-xs"
+              onToggle={(event) => setFallbackOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-medium text-foreground">发现不到设备？用连接二维码或连接口令</summary>
+              {fallbackOpen && <div className="pt-2"><LanSharePanel score={score} message={message} onImported={onLanImported} /></div>}
+            </details>
+          </>}
+        </Tabs.Content>
+
+        <Tabs.Content value="import" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
+          <div className="grid min-w-0 gap-2 text-xs">
+            <Textarea className="min-h-14 resize-none text-xs" rows={2} value={input}
+              aria-label="粘贴口令" placeholder="粘贴好友发来的完整口令" onChange={(event) => {
+                setInput(event.target.value);
+                setImportError("");
+              }} />
+            <div className={androidPractice ? "grid grid-cols-3 gap-1.5" : "grid grid-cols-2 gap-2"}>
+              <Button type="button" className="min-w-0 px-1.5 text-xs" disabled={disabled || (!androidPractice && !input.trim())}
+                onClick={() => void submitImport(androidPractice && !input.trim())}>
+                {androidPractice && !input.trim() ? "粘贴口令" : "导入口令"}
               </Button>
-              <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void onImageFile(event)} />
+              {androidPractice && <Button type="button" className="min-w-0 px-1.5 text-xs" variant="outline" disabled={disabled}
+                onClick={() => void scanScore()}>
+                <ScanLine className="size-3.5" aria-hidden="true" />{scanning ? "扫码中…" : "扫一扫"}
+              </Button>}
+              <Button type="button" className="min-w-0 px-1.5 text-xs" variant="outline" aria-label="选择二维码或曲谱图片" disabled={disabled}
+                onClick={() => imgInputRef.current?.click()}>
+                <Image className="size-3.5" aria-hidden="true" />{androidPractice ? "选图片" : "选二维码或图片"}
+              </Button>
             </div>
-            <p className="m-0 text-xs text-muted-foreground">{androidPractice ? "复制整条分享消息，隐形字符也要一起复制。" : "可按 Ctrl+V 直接粘贴名片卡截图，识别二维码或 PNG 隐形曲谱。"}</p>
-            <Textarea className="ai-import-text min-h-20 text-xs" rows={3} value={input}
-              placeholder="或在此粘贴好友发来的 2 行隐形分享消息 / XIANPU://gz/... 口令"
-              onChange={(event) => setInput(event.target.value)} />
-            {importError && <p role="alert" className="m-0 text-sm text-destructive">{importError}</p>}
-            <div className="flex flex-wrap gap-2">
-              {androidPractice && <Button type="button" size="sm" variant="outline" disabled={working || busy}
-                onClick={() => void submitImport(true)}>从剪贴板导入</Button>}
-              <Button type="button" size="sm" disabled={working || busy || !input.trim()} onClick={() => void submitImport()}>解析并导入曲库</Button>
-            </div>
+            {cameraScore && (
+              <div className="grid gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2 text-accent-foreground">
+                <p role="status" className="m-0 break-words">识别到曲谱：《{cameraScore.Title || "未命名曲谱"}》</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" className="text-xs" disabled={disabled} onClick={() => void acceptScannedScore()}>确认导入</Button>
+                  <Button type="button" size="sm" variant="outline" className="text-xs" disabled={disabled} onClick={() => setCameraScore(undefined)}>取消</Button>
+                </div>
+              </div>
+            )}
+            {importError && <p role="alert" className="m-0 text-destructive">{importError}</p>}
+            <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void onImageFile(event)} />
+            <input ref={fileInputRef} type="file" accept=".xianpu,.json,.xianpupack,.zip" hidden onChange={selectScoreFile} />
+            <button type="button" disabled={disabled} className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md px-1 font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              onClick={() => fileInputRef.current?.click()}>
+              <FileUp className="size-3.5" aria-hidden="true" />导入曲谱文件 / 练琴包
+            </button>
           </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-end border-t border-border bg-card px-5 py-3">
-        <Button type="button" size="sm" variant="outline" className="rounded-lg px-4" onClick={close}>关闭</Button>
-      </div>
+        </Tabs.Content>
+      </Tabs.Root>
     </section>
   );
 }

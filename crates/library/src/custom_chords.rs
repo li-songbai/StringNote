@@ -65,6 +65,7 @@ impl Library {
     }
 
     pub fn upsert_custom_chord(&mut self, entry: LibraryCustomChord) -> Result<Vec<LibraryCustomChord>> {
+        self.ensure_writable()?;
         let entry = sanitize(entry)?;
         let tx = self.conn.transaction()?;
         let mut entries = read_custom_chords(&tx)?;
@@ -80,6 +81,7 @@ impl Library {
     }
 
     pub fn remove_custom_chord(&mut self, key: &str, name: &str) -> Result<Vec<LibraryCustomChord>> {
+        self.ensure_writable()?;
         let target = (
             normalized_key(key).to_ascii_lowercase(),
             normalized_name(name).to_ascii_lowercase(),

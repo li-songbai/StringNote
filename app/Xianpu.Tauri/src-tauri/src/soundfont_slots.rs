@@ -15,6 +15,7 @@ pub struct ToneSource {
 
 pub struct SoundFontSlots {
     directory: PathBuf,
+    read_only: bool,
     sources: Mutex<[ToneSource; 4]>,
 }
 
@@ -42,7 +43,7 @@ fn read_slot(path: &Path) -> Result<(ToneSource, CustomSoundFont), String> {
 fn slot_path(directory: &Path, tone: &str) -> PathBuf { directory.join(format!("{tone}.tone")) }
 
 impl SoundFontSlots {
-    pub fn load(directory: &Path) -> Self {
+    pub fn load(directory: &Path, read_only: bool) -> Self {
         let directory = directory.join("soundfonts");
         let enabled = !fs::read(directory.join("tone-shaping")).is_ok_and(|bytes| bytes == b"0");
         stringnote_audio::set_studio_tone(enabled);
@@ -58,7 +59,12 @@ impl SoundFontSlots {
                 Err(problem) => ToneSource { source: None, problem: Some(problem) },
             }
         });
-        Self { directory, sources: Mutex::new(sources) }
+        Self { directory, read_only, sources: Mutex::new(sources) }
+    }
+
+    fn ensure_writable(&self) -> Result<(), String> {
+        if self.read_only { return Err("当前是只读旧曲库副本，未修改音色。".into()); }
+        Ok(())
     }
 }
 
@@ -71,6 +77,7 @@ pub fn studio_tone_status() -> bool { stringnote_audio::studio_tone() }
 
 #[tauri::command(async)]
 pub fn set_studio_tone(state: State<'_, SoundFontSlots>, enabled: bool) -> Result<bool, String> {
+    state.ensure_writable()?;
     let _guard = state.sources.lock().map_err(|error| error.to_string())?;
     fs::create_dir_all(&state.directory).map_err(|error| error.to_string())?;
     fs::write(state.directory.join("tone-shaping"), if enabled { b"1" } else { b"0" })
@@ -117,6 +124,7 @@ pub fn import_soundfont_upload(state: State<'_, SoundFontSlots>, request: Reques
 }
 
 fn install_soundfont(state: &SoundFontSlots, tone: &str, filename: &str, bytes: &[u8]) -> Result<ToneSource, String> {
+    state.ensure_writable()?;
     let index = slot_index(tone)?;
     let guitar = guitar_tone(tone)?;
     if filename.contains(['/', '\\']) || !Path::new(filename).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sf2")) {
@@ -151,6 +159,7 @@ fn install_soundfont(state: &SoundFontSlots, tone: &str, filename: &str, bytes: 
 
 #[tauri::command(async)]
 pub fn reset_soundfont(state: State<'_, SoundFontSlots>, tone: &str) -> Result<ToneSource, String> {
+    state.ensure_writable()?;
     let index = slot_index(tone)?;
     let guitar = guitar_tone(tone)?;
     let mut sources = state.sources.lock().map_err(|error| error.to_string())?;
@@ -186,7 +195,7 @@ mod tests {
         struct Cleanup(PathBuf);
         impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
         let cleanup = Cleanup(directory);
-        let state = SoundFontSlots { directory: cleanup.0.clone(), sources: Mutex::default() };
+        let state = SoundFontSlots { directory: cleanup.0.clone(), read_only: false, sources: Mutex::default() };
         let existing = slot_path(&state.directory, "steel");
         fs::write(&existing, b"old slot").unwrap();
         assert!(install_soundfont(&state, "steel", "古典吉他.sf2", b"not a soundfont").is_err());

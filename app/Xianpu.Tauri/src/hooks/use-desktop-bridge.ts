@@ -1,4 +1,8 @@
 import { invokeBinary } from "@/platform/binary-ipc";
+import { freezeForDesktopAction, persistBeforeDesktopAction } from "@/desktop-save";
+import { flushNotebook, useNotebook } from "@/notebook-store";
+import { settleDrillProgress } from "@/drill-progress-store";
+import { settleRealSongDeck } from "@/real-song-deck";
 import { usePlatform } from "@/platform";
 import { isMacOpenShortcut } from "@/platform/macos";
 import { invoke } from "@tauri-apps/api/core";
@@ -24,6 +28,8 @@ export interface UseDesktopBridgeOptions {
   busy: boolean;
   busyRef: MutableRefObject<boolean>;
   current: OpenScore | null;
+  libraryEditOpen: boolean;
+  hasLibraryEdit: () => boolean;
   drawer: OverlayDrawer;
   menu: "none" | "import" | "export";
   practiceMixerOpen: boolean;
@@ -63,6 +69,8 @@ export function useDesktopBridge({
   busy,
   busyRef,
   current,
+  libraryEditOpen,
+  hasLibraryEdit,
   drawer,
   menu,
   practiceMixerOpen,
@@ -130,6 +138,60 @@ export function useDesktopBridge({
     if (mode !== "practice" && practiceFullscreen) changePracticeFullscreen(false);
   }, [mode, practiceFullscreen, changePracticeFullscreen]);
 
+  const withDesktopSave = useCallback(async (action: () => Promise<void>, quitting = false) => {
+    if (!windowsShell) throw new Error("此操作仅适用于 Windows。");
+    if (busyRef.current || useNotebook.getState().locked) {
+      throw new Error("当前操作还在进行，请稍后重试。");
+    }
+    if (hasLibraryEdit() || (quitting && document.querySelector('dialog[open]:not([data-appearance="settings"])'))) {
+      throw new Error("请先保存或关闭当前弹窗，再退出。");
+    }
+    busyRef.current = true;
+    useNotebook.setState({ locked: true });
+    try {
+      await freezeForDesktopAction(() => persistBeforeDesktopAction([
+        { name: "收集本", save: flushNotebook },
+        { name: "练功历史", save: settleDrillProgress },
+        { name: "真歌库设置", save: settleRealSongDeck },
+      ], action));
+    } finally {
+      useNotebook.setState({ locked: false });
+      busyRef.current = false;
+    }
+  }, [busyRef, hasLibraryEdit, windowsShell]);
+
+  const handledExit = useRef<number | null>(null);
+  const onExitRequest = useEffectEvent(async (token: number) => {
+    if (handledExit.current === token) return;
+    handledExit.current = token;
+    try {
+      await withDesktopSave(() => invoke("finish_windows_exit", { token, saved: true }), true);
+    } catch (error) {
+      await invoke("finish_windows_exit", { token, saved: false }).catch(() => {
+        // If IPC failed too, the native token may still be pending. Let the user retry it.
+        if (handledExit.current === token) handledExit.current = null;
+      });
+      message(`未退出弦笺：${String(error)}。数据仍保留在当前窗口。`, true);
+    }
+  });
+
+  useEffect(() => {
+    if (!windowsShell) return;
+    let active = true;
+    let dispose: (() => void) | undefined;
+    void listen<number>("stringnote-windows-exit-request", ({ payload }) => {
+      if (active) void onExitRequest(payload);
+    }).then(async (unlisten) => {
+      if (!active) { unlisten(); return; }
+      dispose = unlisten;
+      const token = await invoke<number | null>("pending_windows_exit");
+      if (active && token !== null) void onExitRequest(token);
+    }).catch((error) => {
+      if (active) message("无法连接安全退出功能：" + String(error), true);
+    });
+    return () => { active = false; dispose?.(); };
+  }, [message, windowsShell]);
+
   // System tray events
   useEffect(() => {
     if (!windowsShell) return;
@@ -190,11 +252,21 @@ export function useDesktopBridge({
   const [externalOpenVersion, setExternalOpenVersion] = useState(0);
   const externalOpenInFlight = useRef(false);
   const externalOpenNeedsRescan = useRef(false);
+  const externalOpenLastAttempt = useRef<number | null>(null);
+  const externalOpenDialogObserver = useRef<MutationObserver | null>(null);
+
+  useEffect(() => () => {
+    externalOpenDialogObserver.current?.disconnect();
+    externalOpenDialogObserver.current = null;
+  }, []);
   useEffect(() => {
     if (!platformFileOpen) return;
     let cancelled = false;
     let dispose: (() => void) | undefined;
-    void listen("stringnote-platform-open", () => setExternalOpenVersion((version) => version + 1)).then((unlisten) => {
+    void listen("stringnote-platform-open", () => {
+      externalOpenLastAttempt.current = null;
+      setExternalOpenVersion((version) => version + 1);
+    }).then((unlisten) => {
       if (cancelled) unlisten();
       else {
         dispose = unlisten;
@@ -204,6 +276,24 @@ export function useDesktopBridge({
     return () => { cancelled = true; dispose?.(); };
   }, [platformFileOpen]);
 
+  const deferExternalOpen = useEffectEvent(() => {
+    // This also covers a draft whose owner is no longer the visible score.
+    if (hasLibraryEdit()) return true;
+    if (!document.querySelector("dialog[open]")) return false;
+    if (!externalOpenDialogObserver.current) {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector("dialog[open]")) return;
+        observer.disconnect();
+        externalOpenDialogObserver.current = null;
+        setExternalOpenVersion((version) => version + 1);
+      });
+      externalOpenDialogObserver.current = observer;
+      // StudioDialog removes the element on unmount rather than signaling through React here.
+      observer.observe(document.body, { attributes: true, attributeFilter: ["open"], childList: true, subtree: true });
+    }
+    return true;
+  });
+
   const processExternalOpen = useEffectEvent(async () => {
     if (busyRef.current) return;
     if (externalOpenInFlight.current) {
@@ -211,10 +301,15 @@ export function useDesktopBridge({
       return;
     }
     externalOpenInFlight.current = true;
+    let attempted = false;
     try {
       const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
-      if (!ticket) return;
+      // The user can start editing while the native inbox probe is in flight.
+      // Leave the ticket in the inbox until dialogs (including the draft) are closed.
+      if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || deferExternalOpen()) return;
       await perform(async () => {
+        attempted = true;
+        externalOpenLastAttempt.current = ticket.id;
         if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱" })) {
           await invoke("dismiss_platform_open", { id: ticket.id });
           return;
@@ -227,7 +322,9 @@ export function useDesktopBridge({
       });
     } finally {
       externalOpenInFlight.current = false;
-      if (externalOpenNeedsRescan.current) {
+      // Parsing can fail after native code removes the ticket. Scan for the next
+      // one even then, but don't repeatedly prompt for the same unresolved id.
+      if (attempted || externalOpenNeedsRescan.current) {
         externalOpenNeedsRescan.current = false;
         setExternalOpenVersion((version) => version + 1);
       }
@@ -235,9 +332,9 @@ export function useDesktopBridge({
   });
 
   useEffect(() => {
-    if (!platformFileOpen || busy) return;
+    if (!platformFileOpen || busy || libraryEditOpen) return;
     void processExternalOpen().catch((error) => message(String(error), true));
-  }, [busy, externalOpenVersion, message, platformFileOpen]);
+  }, [busy, externalOpenVersion, libraryEditOpen, message, platformFileOpen]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -387,8 +484,10 @@ export function useDesktopBridge({
   // Compose mode clipboard paste (share token / QR card image)
   const handleClipboardPaste = useEffectEvent((event: ClipboardEvent) => {
     if (mode !== "compose") return;
+    const localPasteScope = "input, textarea, select, [contenteditable], [role=menu], [data-score-shortcut-scope]";
     if (event.defaultPrevented || busyRef.current || document.querySelector("dialog[open]") ||
-      (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=menu]"))) return;
+      (event.target instanceof Element && event.target.closest(localPasteScope)) ||
+      document.activeElement?.closest(localPasteScope)) return;
     const clipboard = event.clipboardData;
     if (!clipboard) return;
     const text = clipboard.getData("text/plain");
@@ -420,5 +519,6 @@ export function useDesktopBridge({
     practiceFullscreen,
     canPracticeFullscreen,
     changePracticeFullscreen,
+    withDesktopSave,
   };
 }

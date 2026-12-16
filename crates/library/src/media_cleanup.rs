@@ -78,6 +78,7 @@ impl Library {
     }
 
     pub fn cleanup_unused_media(&mut self, token: &str) -> Result<MediaCleanupResult> {
+        self.ensure_writable()?;
         let candidates = self.cleanup_candidates()?;
         if token != Self::describe_cleanup(&candidates)?.token { return Err("曲库资源已变化，请重新预览清理范围。".into()); }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -115,7 +116,7 @@ mod tests {
             audio: Some(bytes.to_vec()), backing: None,
         }).unwrap();
         let keep = add(&mut library, b"RIFF\x00\x00\x00\x00WAVE");
-        let snapshot = library.create_snapshot(true).unwrap();
+        let snapshot = library.create_manual_snapshot().unwrap();
         library.detach_backing(&keep.id, keep.revision).unwrap();
         let remove = add(&mut library, b"RIFF\x00\x00\x00\x00WAVEanother");
         library.detach_backing(&remove.id, remove.revision).unwrap();

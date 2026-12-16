@@ -1,4 +1,5 @@
 import { usePlatform } from "@/platform";
+import { scoreClipboardShortcut } from "@/platform/macos";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
@@ -94,7 +95,8 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
   const alternateRows = useMemo(() => scoreEditRows(layout, page, true).filter((row) => row.verse), [layout, page]);
   const editor = useRef<HTMLDivElement>(null);
-  const { androidPractice } = usePlatform();
+  const { androidPractice, macosShell } = usePlatform();
+  const shortcutKey = macosShell ? "⌘" : "Ctrl";
   const pickerForm = useRef<HTMLFormElement>(null);
   const pickerFeedback = useRef(feedback);
   const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
@@ -161,6 +163,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const sameChordCount = menuChord ? score.Lines.reduce((count, row) =>
     count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(menuChord.Name)).length, 0) : 0;
   const [copiedLine, setCopiedLine] = useState<Score["Lines"][number]>();
+  const [copyNextConfirm, setCopyNextConfirm] = useState<{ from: number; to: number; score: Score }>();
   function showVoicingDialog(line: number, index: number, anchor: HTMLElement) {
     const chord = score.Lines[line]?.Chords[index];
     if (busy || !chord) return;
@@ -213,7 +216,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   function copyLineChords(index: number) {
     if (busy || !canCopyLine(index)) return;
     setCopiedLine(score.Lines[index]);
-    message("已复制本句和弦。可在目标句右键粘贴，或按 Ctrl+V。");
+    message(`已复制本句和弦。可在目标句右键粘贴，或按 ${shortcutKey}+V。`);
   }
 
   async function pasteLineChords(index: number, source = copiedLine, wholePart = false) {
@@ -232,9 +235,22 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     void pasteLineChords(next, source);
   }
 
+  const quickCopyTarget = activeLine === undefined || lyricTool || stamp || !canCopyLine(activeLine)
+    ? -1 : nextEditableLine(activeLine);
+  const showQuickCopy = quickCopyTarget >= 0 && activeLine !== undefined;
+
+  function requestCopyNext() {
+    if (busy || !showQuickCopy || activeLine === undefined) return;
+    if (score.Lines[quickCopyTarget].Chords.length) {
+      setCopyNextConfirm({ from: activeLine, to: quickCopyTarget, score });
+    } else {
+      copyToNextLine(activeLine);
+    }
+  }
+
   function handleLineChordShortcut(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
-    if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing || busy) return false;
-    const key = event.key.toLowerCase();
+    if (event.defaultPrevented || event.nativeEvent.isComposing || busy) return false;
+    const key = scoreClipboardShortcut(event, macosShell);
     if (key === "c" && canCopyLine(index)) {
       if (!event.repeat) copyLineChords(index);
     } else if (key === "v" && copiedLine && !score.Lines[index]?.IsReferenceLine) {
@@ -472,7 +488,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     {rows.map((row, rowIndex) => <div key={`${row.line}-${row.slots[0]?.position}`}>
       {row.chords.map(({ index, x, width, top, height }) => {
         const chord = score.Lines[row.line].Chords[index];
-        return <button key={`${index}-${height}`} type="button" data-paper-control
+        return <button key={`${index}-${height}`} type="button" data-paper-control data-score-shortcut-scope
           data-chord-line={row.line} data-chord-index={index}
           tabIndex={height === row.chordHeight ? 0 : -1}
           className="paper-slot cursor-grab" style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
@@ -490,7 +506,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         const line = score.Lines[row.line];
         const label = Array.from(line.Text.slice(position))[0]?.trim() || (position >= line.Text.length ? "行末" : "空格");
         const slot = { line: row.line, position };
-        return <button key={position} type="button" data-paper-control data-lyric-slot
+        return <button key={position} type="button" data-paper-control data-lyric-slot data-score-shortcut-scope
           data-row={rowIndex} data-slot={index} data-line={row.line} data-position={position}
           tabIndex={rowIndex === 0 && index === 0 ? 0 : -1}
           aria-label={`第 ${row.line + 1} 行 ${label}，填和弦，F2 改词`}
@@ -640,14 +656,14 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       </div>
     </form></PaperPickerSurface>, document.body)}
     </div></ContextMenu.Trigger>
-    {chordToolbar && createPortal(<DropdownMenu.Root>
+    {chordToolbar && createPortal(<div className="inline-flex flex-wrap items-center gap-1.5"><DropdownMenu.Root>
       <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦<ChevronDown className="size-3.5 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="library-menu" align="start" collisionPadding={8}>
           <DropdownMenu.Item className="library-menu-item" disabled={activeLine === undefined || !canCopyLine(activeLine)}
-            onSelect={() => { if (activeLine !== undefined) copyLineChords(activeLine); }}>复制当前句和弦（Ctrl+C）</DropdownMenu.Item>
+            onSelect={() => { if (activeLine !== undefined) copyLineChords(activeLine); }}>复制当前句和弦（{shortcutKey}+C）</DropdownMenu.Item>
           <DropdownMenu.Item className="library-menu-item" disabled={!copiedLine || activeLine === undefined || !score.Lines[activeLine] || score.Lines[activeLine].IsReferenceLine}
-            onSelect={() => { if (activeLine !== undefined) void pasteLineChords(activeLine); }}>粘贴句和弦（Ctrl+V）</DropdownMenu.Item>
+            onSelect={() => { if (activeLine !== undefined) void pasteLineChords(activeLine); }}>粘贴句和弦（{shortcutKey}+V）</DropdownMenu.Item>
           <DropdownMenu.Separator className="library-menu-separator" />
           <DropdownMenu.Item className="library-menu-item" disabled={firstChordLine < 0}
             onSelect={optimizeVoicings}>智能顺畅编配全曲把位</DropdownMenu.Item>
@@ -659,7 +675,28 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             onSelect={() => setClearChords(true)}>清空整首歌词全部和弦…</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
-    </DropdownMenu.Root>, chordToolbar)}
+    </DropdownMenu.Root>
+      {showQuickCopy && <Button type="button" size="sm" variant="outline" disabled={busy}
+        title={`将第 ${activeLine + 1} 句的和弦复制到第 ${quickCopyTarget + 1} 句，不修改歌词`}
+        onClick={requestCopyNext}>复制到下一句</Button>}
+    </div>, chordToolbar)}
+    {copyNextConfirm && <StudioDialog label="替换下一句和弦" className="android-tool-dialog" editor={{ busy, feedback }}
+      close={() => { if (!busy) setCopyNextConfirm(undefined); }}>
+      <section className="grid gap-2 p-3">
+        <h3 className="m-0 text-sm font-semibold">第 {copyNextConfirm.to + 1} 句已有和弦</h3>
+        <p className="m-0 text-xs text-muted-foreground">用第 {copyNextConfirm.from + 1} 句的和弦替换，不改歌词，可撤销。</p>
+        {copyNextConfirm.score !== score && <p className="m-0 text-xs text-destructive">曲谱已变化，请关闭后重新选句。</p>}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <Button autoFocus type="button" size="sm" variant="ghost" disabled={busy}
+            onClick={() => setCopyNextConfirm(undefined)}>取消</Button>
+          <Button type="button" size="sm" disabled={busy || copyNextConfirm.score !== score} onClick={() => {
+            const action = copyNextConfirm;
+            setCopyNextConfirm(undefined);
+            copyToNextLine(action.from);
+          }}>替换下一句和弦</Button>
+        </div>
+      </section>
+    </StudioDialog>}
     {clearChords && <StudioDialog label="清空和弦" editor={{ busy, feedback }} close={() => setClearChords(false)}>
       <div className="grid gap-3 p-4">
         <p>清空整首歌词上的 {score.Lines.reduce((count, line) => count + line.Chords.length, 0)} 处和弦标记？歌词和六线谱会保留。</p>
@@ -783,7 +820,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           </ContextMenu.Item>
           {nextEditableLine(contextChord.line) >= 0 && <ContextMenu.Item className="library-menu-item"
             disabled={!canCopyLine(contextChord.line)} onSelect={() => copyToNextLine(contextChord.line)}>
-            复制本句和弦到下一句（Ctrl+D）
+            复制本句和弦到下一句（{shortcutKey}+D）
           </ContextMenu.Item>}
         </>}
         {contextLine !== undefined && <>

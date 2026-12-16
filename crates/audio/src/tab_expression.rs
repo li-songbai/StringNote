@@ -20,7 +20,7 @@ pub(super) fn pitch_at(effect: &TabPitchEffect, position: f64, seconds: f64) -> 
     bend + vibrato
 }
 
-pub(super) fn mix_strike(pcm: &mut [f32], start: usize, rate: u32, strike: TabStrike) {
+pub(super) fn mix_strike(pcm: &mut [f32], origin: usize, start: usize, rate: u32, strike: TabStrike) {
     let (length_ms, thump, wire) = match strike {
         TabStrike::None => return,
         TabStrike::DeadString => (35, 0.13, 0.30),
@@ -29,13 +29,9 @@ pub(super) fn mix_strike(pcm: &mut [f32], start: usize, rate: u32, strike: TabSt
     };
     let mut random = (1741_u32).wrapping_add(start as u32);
     let mut low_pass = 0.0_f64;
-    for (index, frame) in pcm[start * 2..]
-        .as_chunks_mut::<2>()
-        .0
-        .iter_mut()
-        .take((rate * length_ms / 1000) as usize)
-        .enumerate()
-    {
+    for index in 0..(rate * length_ms / 1000) as usize {
+        let frame = start + index;
+        if frame >= origin + pcm.len() / 2 { break; }
         let seconds = index as f64 / f64::from(rate);
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let noise = f64::from(random) * (2.0 / f64::from(u32::MAX)) - 1.0;
@@ -43,7 +39,9 @@ pub(super) fn mix_strike(pcm: &mut [f32], start: usize, rate: u32, strike: TabSt
         let body =
             (std::f64::consts::TAU * 138.0 * seconds).sin() * (-seconds * 95.0).exp() * thump;
         let sample = (body + low_pass * (-seconds * 170.0).exp() * wire) as f32;
-        frame[0] += sample;
-        frame[1] += sample;
+        if let Some(frame) = frame.checked_sub(origin) {
+            pcm[frame * 2] += sample;
+            pcm[frame * 2 + 1] += sample;
+        }
     }
 }

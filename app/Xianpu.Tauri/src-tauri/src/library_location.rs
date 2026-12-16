@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::Write, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+#[cfg(not(target_os = "android"))]
+use std::io::Read;
 use stringnote_library::Library;
 use tauri::State;
 
@@ -9,6 +11,7 @@ struct Route {
     active: Option<PathBuf>,
     previous: Option<PathBuf>,
     pending_parent: Option<PathBuf>,
+    pending_recovery_source: Option<PathBuf>,
 }
 
 pub struct LibraryLocation {
@@ -17,6 +20,7 @@ pub struct LibraryLocation {
     route: Mutex<Route>,
     warning: Option<String>,
     locked_by_env: bool,
+    read_only: bool,
     _instance_guard: Option<fs::File>,
 }
 
@@ -28,6 +32,8 @@ pub struct LocationInfo {
     native_directory_controls: bool,
     reveal_in_finder: bool,
     pending_parent: Option<String>,
+    pending_recovery: bool,
+    read_only: bool,
     locked_by_env: bool,
     warning: Option<String>,
 }
@@ -53,6 +59,7 @@ fn persist(directory: &Path, route: &Route) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn read_route(directory: &Path) -> Result<Route, String> {
     let file = match fs::File::open(directory.join("library-location.json")) {
         Ok(file) => file,
@@ -63,7 +70,7 @@ fn read_route(directory: &Path) -> Result<Route, String> {
     file.take(32_769).read_to_end(&mut data).map_err(|error| error.to_string())?;
     if data.len() > 32_768 { return Err("曲库目录配置无效。".into()); }
     let route: Route = serde_json::from_slice(&data).map_err(|_| "曲库目录配置已损坏，未创建空曲库。")?;
-    if [&route.active, &route.previous, &route.pending_parent].into_iter().flatten().any(|path| !path.is_absolute()) {
+    if [&route.active, &route.previous, &route.pending_parent, &route.pending_recovery_source].into_iter().flatten().any(|path| !path.is_absolute()) {
         return Err("曲库目录配置包含无效路径。".into());
     }
     Ok(route)
@@ -77,7 +84,7 @@ impl LibraryLocation {
         let library = Library::open(&directory).map_err(|error| error.to_string())?;
         Ok((library, Self {
             default: directory.clone(), actual: directory, route: Mutex::new(Route::default()),
-            warning: None, locked_by_env: false, _instance_guard: None,
+            warning: None, locked_by_env: false, read_only: false, _instance_guard: None,
         }))
     }
 
@@ -87,7 +94,7 @@ impl LibraryLocation {
             let library = Library::open(&directory).map_err(|error| error.to_string())?;
             return Ok((library, Self {
                 default, actual: directory, route: Mutex::new(Route::default()),
-                warning: None, locked_by_env: true, _instance_guard: None,
+                warning: None, locked_by_env: true, read_only: false, _instance_guard: None,
             }));
         }
         fs::create_dir_all(&default).map_err(|error| error.to_string())?;
@@ -100,37 +107,73 @@ impl LibraryLocation {
         let mut route = read_route(&default)?;
         let mut warning = None;
         let mut actual = route.active.clone().unwrap_or_else(|| default.clone());
-        if route.active.is_some() && !actual.join("stringnote.db").is_file() {
-            actual = route.previous.as_ref().filter(|path| path.join("stringnote.db").is_file()).cloned()
-                .or_else(|| default.join("stringnote.db").is_file().then(|| default.clone()))
-                .ok_or("当前曲库目录不可用，也没有可回退的旧库。未创建空曲库。")?;
-            warning = Some("新目录不可用，暂用原曲库副本；原目录配置未被修改。".into());
-        }
-        let mut library = Library::open(&actual).map_err(|error| error.to_string())?;
+        let unavailable = route.active.is_some() && !actual.join("stringnote.db").is_file();
+        let mut library = if unavailable {
+            let configured = pretty(&actual);
+            let mut fallback = None;
+            for path in route.previous.iter().chain(std::iter::once(&default)) {
+                if let Ok(copy) = Library::open_read_only(path) {
+                    fallback = Some((path.clone(), copy));
+                    break;
+                }
+            }
+            let (path, copy) = fallback
+                .ok_or("当前曲库目录不可用，也没有可读的旧库。未创建空曲库。")?;
+            actual = path;
+            warning = Some(format!("原曲库「{configured}」不可用，当前仅打开旧副本（只读）。连接原目录后重启，即可继续使用原曲库。"));
+            copy
+        } else if route.active.is_some() {
+            Library::open_existing(&actual).map_err(|error| error.to_string())?
+        } else {
+            Library::open(&actual).map_err(|error| error.to_string())?
+        };
 
-        if warning.is_none() && let Some(parent) = route.pending_parent.clone() {
+        let recovery = library.is_read_only() && route.pending_recovery_source.as_ref() == Some(&actual);
+        if !library.is_read_only() && route.pending_recovery_source.is_some() {
+            let mut next = route.clone();
+            next.pending_parent = None;
+            next.pending_recovery_source = None;
+            if persist(&default, &next).is_ok() { route = next; }
+            warning = Some("已重新找到原曲库，未从旧副本恢复。".into());
+        } else if (recovery || (warning.is_none() && route.pending_recovery_source.is_none()))
+            && let Some(parent) = route.pending_parent.clone()
+        {
             let outcome = (|| {
                 let target = library.copy_to_new_directory(&parent).map_err(|error| error.to_string())?;
-                let replacement = Library::open(&target).map_err(|error| error.to_string())?;
-                let next = Route { active: Some(target.clone()), previous: Some(actual.clone()), pending_parent: None };
+                let replacement = Library::open_existing(&target).map_err(|error| error.to_string())?;
+                if recovery && route.active.as_ref().is_some_and(|path| path.join("stringnote.db").is_file()) {
+                    return Err("原曲库重新可用，已保留两个目录，不切换；请重启使用原曲库。".into());
+                }
+                let next = Route { active: Some(target.clone()), previous: Some(actual.clone()), ..Route::default() };
                 persist(&default, &next)?;
                 Ok::<_, String>((target, replacement, next))
             })();
             match outcome {
-                Ok((target, replacement, next)) => { actual = target; library = replacement; route = next; }
+                Ok((target, replacement, next)) => {
+                    actual = target; library = replacement; route = next;
+                    warning = recovery.then(|| "已从旧副本恢复到新曲库，原目录没有被覆盖。".into());
+                }
                 Err(error) => {
                     let mut next = route.clone();
                     next.pending_parent = None;
+                    next.pending_recovery_source = None;
                     if persist(&default, &next).is_ok() { route = next; }
-                    warning = Some(format!("目录迁移未切换，继续使用原曲库：{error}"));
+                    warning = Some(if recovery {
+                        format!("未从旧副本恢复，当前仍为只读：{error}")
+                    } else {
+                        format!("目录迁移未切换，继续使用原曲库：{error}")
+                    });
                 }
             }
         }
 
-        Ok((library, Self { default, actual, route: Mutex::new(route), warning, locked_by_env: false, _instance_guard: Some(guard) }))
+        let read_only = library.is_read_only();
+        Ok((library, Self { default, actual, route: Mutex::new(route), warning, locked_by_env: false, read_only, _instance_guard: Some(guard) }))
     }
 
     pub fn current_path(&self) -> &Path { &self.actual }
+
+    pub fn is_read_only(&self) -> bool { self.read_only }
 
     fn info(&self, route: &Route) -> LocationInfo {
         LocationInfo {
@@ -138,6 +181,8 @@ impl LibraryLocation {
             native_directory_controls: cfg!(target_os = "windows"),
             reveal_in_finder: cfg!(target_os = "macos"),
             pending_parent: route.pending_parent.as_deref().map(pretty),
+            pending_recovery: route.pending_recovery_source.is_some(),
+            read_only: self.read_only,
             locked_by_env: self.locked_by_env, warning: self.warning.clone(),
         }
     }
@@ -160,9 +205,7 @@ impl LibraryLocation {
         }).transpose()?;
         let mut route = self.route.lock().map_err(|error| error.to_string())?;
         let mut next = route.clone();
-        if self.warning.is_some() && parent.is_some() {
-            next.active = Some(self.actual.clone());
-        }
+        next.pending_recovery_source = (self.read_only && parent.is_some()).then(|| self.actual.clone());
         next.pending_parent = parent;
         persist(&self.default, &next)?;
         *route = next;
@@ -232,6 +275,61 @@ pub fn library_storage_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn offline_location_is_read_only_and_reconnect_or_explicit_recovery_preserves_both_libraries() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let workspace = std::env::temp_dir().join(format!("stringnote-location-{}-{stamp}", std::process::id()));
+        fs::create_dir(&workspace).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+        let cleanup = Cleanup(workspace);
+        let original = cleanup.0.join("external");
+        let disconnected = cleanup.0.join("disconnected");
+        let old = cleanup.0.join("old");
+        let recovered = cleanup.0.join("recovered");
+        fs::create_dir(&recovered).unwrap();
+        Library::open(&old).unwrap().create_category("旧副本").unwrap();
+        Library::open(&original).unwrap().create_category("原曲库新编辑").unwrap();
+        persist(&old, &Route { active: Some(original.clone()), previous: Some(old.clone()), ..Route::default() }).unwrap();
+
+        fs::rename(&original, &disconnected).unwrap();
+        let (mut copy, location) = LibraryLocation::start(old.clone(), None).unwrap();
+        assert!(location.is_read_only());
+        assert!(copy.create_category("不会创建").is_err());
+        assert!(!original.exists());
+        assert_eq!(read_route(&old).unwrap().active, Some(original.clone()));
+        location.schedule(Some(recovered.clone()), false).unwrap();
+        assert_eq!(read_route(&old).unwrap().active, Some(original.clone()));
+        drop((copy, location));
+
+        fs::rename(&disconnected, &original).unwrap();
+        let (library, location) = LibraryLocation::start(old.clone(), None).unwrap();
+        assert!(!location.is_read_only());
+        assert!(library.categories().unwrap().iter().any(|name| name == "原曲库新编辑"));
+        assert!(read_route(&old).unwrap().pending_recovery_source.is_none());
+        assert_eq!(fs::read_dir(&recovered).unwrap().count(), 0);
+        drop((library, location));
+
+        fs::rename(&original, &disconnected).unwrap();
+        let (copy, location) = LibraryLocation::start(old.clone(), None).unwrap();
+        assert!(location.is_read_only());
+        location.schedule(Some(recovered.clone()), false).unwrap();
+        drop((copy, location));
+        let (mut replacement, location) = LibraryLocation::start(old.clone(), None).unwrap();
+        assert!(!location.is_read_only());
+        assert!(location.current_path().starts_with(recovered.canonicalize().unwrap()));
+        assert!(replacement.categories().unwrap().iter().any(|name| name == "旧副本"));
+        replacement.create_category("恢复后编辑").unwrap();
+        drop((replacement, location));
+
+        fs::rename(&disconnected, &original).unwrap();
+        let original = Library::open_existing(&original).unwrap();
+        assert!(original.categories().unwrap().iter().any(|name| name == "原曲库新编辑"));
+        let old = Library::open_read_only(&old).unwrap();
+        assert!(!old.categories().unwrap().iter().any(|name| name == "恢复后编辑"));
+    }
 
     #[test]
     fn android_start_reopens_existing_library_without_touching_desktop_lock() {

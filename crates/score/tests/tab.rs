@@ -23,6 +23,112 @@ fn pitches(step: &TabPlaybackStep) -> Vec<u8> {
     step.notes.iter().map(|note| note.pitch).collect()
 }
 
+fn bar_visits(score: &Score) -> Vec<usize> {
+    score.tab_preview(0).unwrap()
+        .chunk_by(|a, b| a.visit == b.visit)
+        .map(|steps| steps[0].bar)
+        .collect()
+}
+
+#[test]
+fn pasting_into_a_coarser_grid_preserves_source_positions_and_metadata() {
+    for columns in [16, 64] {
+        let mut score: Score = serde_json::from_value(serde_json::json!({"TabSections":[{"Bars":[
+            {"ColumnCount":columns, "TimeSignature":"6/8", "Notes":[
+                {"Column":0, "StringIndex":0, "Fret":"3"},
+                {"Column":1, "StringIndex":0, "Fret":"5", "Technique":"Vibrato"},
+                {"Column":1, "StringIndex":1, "Fret":"2"},
+                {"Column":columns-1, "StringIndex":0, "Fret":"7"}
+            ], "ColumnMetas":[{"Column":0, "Accent":true},{"Column":1, "Dotted":true}],
+            "ChordMarks":[{"Column":0, "Text":"G"},{"Column":1, "Text":"D"}]},
+            {"ColumnCount":8, "Notes":[{"Column":7, "StringIndex":0, "Fret":"12"}]}
+        ]}]})).unwrap();
+        let source = score.tab_sections[0].bars[0].clone();
+        score.edit_tab(TabEdit::PasteBar { section: 0, bar: 1, source: source.clone() }).unwrap();
+        assert_eq!(score.tab_sections[0].bars[1], source);
+
+        let mut invalid = source;
+        invalid.notes[0].column = columns;
+        let before = score.clone();
+        assert!(score.edit_tab(TabEdit::PasteBar { section: 0, bar: 1, source: invalid }).is_err());
+        assert_eq!(score, before);
+
+        let round_trip: Score = decode_json(&serde_json::to_vec(&score).unwrap()).unwrap();
+        assert_eq!(round_trip.tab_sections[0].bars[1], score.tab_sections[0].bars[0]);
+    }
+}
+
+#[test]
+fn clearing_bar_content_preserves_its_grid_meter_and_imported_playback_route() {
+    let mut score: Score = decode_json(br#"{"TabSections":[
+      {"GpPlaybackOrder":[0,2,1,2],"GpRouteBarCount":3,"Bars":[
+        {"GpRouteOrdinal":0,"Notes":[{"Fret":"0"}]},
+        {"GpRouteOrdinal":1,"ColumnCount":16,"TimeSignature":"3/4","PickupTicks":960,"Marker":"B",
+          "Notes":[{"Fret":"2"}],"ColumnMetas":[{"Column":0,"Accent":true}],
+          "ChordMarks":[{"Column":0,"Text":"D"}]},
+        {"GpRouteOrdinal":2,"Notes":[{"Fret":"4"}]}
+      ]}]}"#).unwrap();
+    assert_eq!(bar_visits(&score), [0, 2, 1, 2]);
+    // This also verifies the spelling of the command sent by the editor.
+    let clear: TabEdit = decode_json(br#"{"kind":"clearBar","section":0,"bar":1}"#).unwrap();
+    score.edit_tab(clear).unwrap();
+    let bar = serde_json::to_value(&score.tab_sections[0].bars[1]).unwrap();
+    for (field, value) in [
+        ("GpRouteOrdinal", serde_json::json!(1)),
+        ("ColumnCount", serde_json::json!(16)),
+        ("TimeSignature", serde_json::json!("3/4")),
+        ("PickupTicks", serde_json::json!(960)),
+        ("Marker", serde_json::json!("B")),
+        ("Notes", serde_json::json!([])),
+        ("ColumnMetas", serde_json::json!([])),
+    ] {
+        assert_eq!(bar[field], value, "{field}");
+    }
+    assert!(bar.get("ChordMarks").is_none());
+    assert_eq!(bar_visits(&score), [0, 2, 1, 2]);
+}
+
+#[test]
+fn importing_fragment_replaces_route_and_capo_without_moving_receiving_section() {
+    let mut score: Score = decode_json(br#"{"Capo":"3","Lines":[{"Text":"verse"}],"TabSections":[
+      {"Id":"target","Title":"target section","Kind":"Interlude","InsertAfterLineIndex":0,
+        "GpPlaybackOrder":[0,1,2,0,1],"GpRouteBarCount":3,"CapoFretOverride":1,
+        "Bars":[{"GpRouteOrdinal":0},{"GpRouteOrdinal":1},{"GpRouteOrdinal":2}]}
+    ]}"#).unwrap();
+    let source: stringnote_score::TabSection = decode_json(br#"{
+      "Id":"source","Title":"source section","Kind":"Outro","InsertAfterLineIndex":1,
+      "GpPlaybackOrder":[0,2,0,1],"GpRouteBarCount":3,"CapoFretOverride":5,
+      "Bars":[{"GpRouteOrdinal":0,"Notes":[{"Fret":"0"}]},
+        {"GpRouteOrdinal":1,"Notes":[{"Fret":"1"}]},{"GpRouteOrdinal":2,"Notes":[{"Fret":"2"}]}]
+    }"#).unwrap();
+    score.edit_tab(TabEdit::ImportFragment { section: 0, text: serde_json::to_string(&source).unwrap() }).unwrap();
+    assert_eq!(bar_visits(&score), [0, 2, 0, 1]);
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [69]);
+    let section = serde_json::to_value(&score.tab_sections[0]).unwrap();
+    assert_eq!(section["Id"], "target");
+    assert_eq!(section["Title"], "target section");
+    assert_eq!(section["Kind"], "Interlude");
+    assert_eq!(section["InsertAfterLineIndex"], 0);
+
+    // Legacy fragments without a capo setting preserve the destination's override but never its old route.
+    score.edit_tab(TabEdit::ImportFragment { section: 0, text:
+        r#"{"Bars":[{"Notes":[{"Fret":"0"}]}, {}, {}]}"#.into()
+    }).unwrap();
+    let section = serde_json::to_value(&score.tab_sections[0]).unwrap();
+    for field in ["GpPlaybackOrder", "GpRouteBarCount"] {
+        assert!(section.get(field).is_none(), "{field}");
+    }
+    assert_eq!(bar_visits(&score), [0, 1, 2]);
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [69]);
+
+    // Newly exported fragments can explicitly clear the override and follow the receiving song.
+    score.edit_tab(TabEdit::ImportFragment { section: 0, text:
+        r#"{"CapoFretOverride":null,"Bars":[{"Notes":[{"Fret":"0"}]}]}"#.into()
+    }).unwrap();
+    assert!(serde_json::to_value(&score.tab_sections[0]).unwrap().get("CapoFretOverride").is_none());
+    assert_eq!(pitches(&score.tab_preview(0).unwrap()[0]), [67]);
+}
+
 #[test]
 fn chord_audition_strums_selected_frets_low_to_high_with_capo() {
     let frets = [None, Some(3), Some(2), Some(0), Some(1), Some(0)];
@@ -590,4 +696,43 @@ fn duplicates_tab_section_with_new_identity_and_same_placement() {
     original["Id"] = copied["Id"].clone();
     original["Title"] = copied["Title"].clone();
     assert_eq!(original, copied);
+}
+
+#[test]
+fn duplicates_tab_block_between_bars_preserving_music_and_neighboring_repeats() {
+    let mut score: Score = decode_json(br#"{"TabSections":[{"Bars":[
+      {"ColumnCount":16,"TimeSignature":"6/8","Notes":[{"Column":0,"Fret":"3","LinkToNext":"HammerOn"},{"Column":3,"Fret":"5"}],
+       "ColumnMetas":[{"Column":0,"Duration":8,"Dotted":true}],"ChordMarks":[{"Column":0,"Text":"G"}]},
+      {"ColumnCount":12,"TimeSignature":"3/4","Notes":[{"Column":0,"Fret":"7","Technique":"Vibrato"}]},
+      {"RepeatStart":true},{"RepeatEnd":true,"RepeatCount":2},{"Marker":"End"}
+    ]}]}"#).unwrap();
+    let old = score.tab_sections[0].bars.clone();
+    score.edit_tab(TabEdit::DuplicateBarBlock { section: 0, start_bar: 0, end_bar: 1, after_bar: 3 }).unwrap();
+    let bars = &score.tab_sections[0].bars;
+    assert_eq!(&bars[..4], &old[..4]);
+    assert_eq!(&bars[4..6], &old[..2]);
+    assert_eq!(bars[6], old[4]);
+    assert_eq!(bar_visits(&score), vec![0, 1, 2, 3, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn tab_block_guards_fail_without_changing_score() {
+    let cases = [
+        (r#"{"Bars":[{},{},{},{}]}"#, 2, 1, 3),
+        (r#"{"Bars":[{},{},{},{}]}"#, 0, 1, 8),
+        (r#"{"Bars":[{},{},{},{}]}"#, 1, 1, 3),
+        (r#"{"Bars":[{"RepeatStart":true},{},{"RepeatEnd":true},{}]}"#, 1, 2, 3),
+        (r#"{"Bars":[{"RepeatStart":true},{},{"RepeatEnd":true},{},{}]}"#, 3, 4, 1),
+        (r#"{"Bars":[{"Notes":[{"Column":4,"Fret":"3","LinkToNext":4}]},{"Notes":[{"Column":0,"Fret":"3"}]},{},{}]}"#, 1, 2, 3),
+        (r#"{"Bars":[{},{"Notes":[{"Column":4,"Fret":"3","LinkToNext":3}]},{"Notes":[{"Column":0,"Fret":"5"}]},{}]}"#, 0, 1, 3),
+        (r#"{"Bars":[{},{},{"Notes":[{"Column":4,"Fret":"3","LinkToNext":3}]},{"Notes":[{"Column":0,"Fret":"5"}]}]}"#, 0, 1, 2),
+        (r#"{"GpPlaybackOrder":[0,2,1],"GpRouteBarCount":3,"Bars":[{"GpRouteOrdinal":0},{"GpRouteOrdinal":1},{"GpRouteOrdinal":2}]}"#, 0, 1, 2),
+    ];
+    for (section, start_bar, end_bar, after_bar) in cases {
+        let mut score: Score = decode_json(format!(r#"{{"TabSections":[{section}]}}"#).as_bytes()).unwrap();
+        let before = score.clone();
+        assert!(score.edit_tab(TabEdit::DuplicateBarBlock { section: 0, start_bar, end_bar, after_bar }).is_err(),
+            "unexpectedly accepted {section}: {start_bar}..{end_bar} after {after_bar}");
+        assert_eq!(score, before);
+    }
 }

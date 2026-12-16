@@ -19,11 +19,41 @@ export async function decodeQrFromRgba(
   return decodeShareInput(hit.data);
 }
 
-export async function renderShareCardPng(score: Score): Promise<Uint8Array> {
-  const token = await encodeShareToken(score);
-  if (token.length > 2900) {
-    throw new Error("曲谱数据超过二维码容量上限，请改用「导出 PNG」或「复制 2 行隐形口令」。");
-  }
+// Version 40, single byte-mode segment. Our XIANPU://gz/ tokens are ASCII,
+// so their character count is also their byte count. No chunked fallbacks.
+export const MAX_QR_TOKEN_LENGTH = 2953;
+const MAX_MEDIUM_QR_TOKEN_LENGTH = 2331;
+const QR_CAPACITY_ERROR = "曲谱超出单个二维码容量，请发送曲谱文件，或将导出的高清 PNG 当作原文件发送。";
+
+function qrData(token: string): QRCode.QRCodeByteSegment[] {
+  if (token.length > MAX_QR_TOKEN_LENGTH) throw new Error(QR_CAPACITY_ERROR);
+  return [{ mode: "byte", data: new TextEncoder().encode(token) }];
+}
+
+export function chatQrOptions(token: string) {
+  return {
+    data: qrData(token),
+    options: {
+      width: 1440,
+      margin: 4,
+      errorCorrectionLevel: token.length <= MAX_MEDIUM_QR_TOKEN_LENGTH ? "M" : "L",
+      color: { dark: "#000000", light: "#FFFFFF" },
+    } as const,
+  };
+}
+
+// The pixels alone carry the standard token, even if chat apps discard PNG
+// metadata. Keep a full quiet zone and leave branding on the separate ticket.
+export async function renderChatQrPng(token: string, score: Score): Promise<Uint8Array> {
+  const { data, options } = chatQrOptions(token);
+  const canvas = document.createElement("canvas");
+  await QRCode.toCanvas(canvas, data, options);
+  return embedScoreInPng(new Uint8Array(await (await canvasPng(canvas)).arrayBuffer()), score, token);
+}
+
+export async function renderShareCardPng(score: Score, preparedToken?: string): Promise<Uint8Array> {
+  const token = preparedToken ?? await encodeShareToken(score);
+  const data = qrData(token);
 
   const canvas = document.createElement("canvas");
   canvas.width = CARD_W;
@@ -142,12 +172,12 @@ export async function renderShareCardPng(score: Score): Promise<Uint8Array> {
   // Footer hint
   ctx.fillStyle = "#71717A";
   ctx.font = `400 14px ${FONT}`;
-  ctx.fillText("打开弦笺 → 口令分享 → Ctrl+V 贴图或选图，即可无损还原可编辑曲谱", 64, CARD_H - 58);
+  ctx.fillText("打开弦笺 → 分享与导入曲谱 → 导入好友分享 → 选图识别", 64, CARD_H - 58);
 
   // QR Code on right stub
   const qrSize = 316;
   const qrCanvas = document.createElement("canvas");
-  await QRCode.toCanvas(qrCanvas, token, {
+  await QRCode.toCanvas(qrCanvas, data, {
     width: qrSize,
     margin: 2,
     errorCorrectionLevel: "L",
@@ -160,10 +190,10 @@ export async function renderShareCardPng(score: Score): Promise<Uint8Array> {
   ctx.fillStyle = "#3F3F46";
   ctx.font = `600 15px ${FONT}`;
   ctx.textAlign = "center";
-  ctx.fillText("微信免原图 · 扫码 / 贴图直导", stubX + (CARD_W - 24 - stubX) / 2, qrY + qrSize + 36);
+  ctx.fillText("弦笺 · 选图识别曲谱", stubX + (CARD_W - 24 - stubX) / 2, qrY + qrSize + 36);
 
   const rawPng = new Uint8Array(await (await canvasPng(canvas)).arrayBuffer());
-  return embedScoreInPng(rawPng, score);
+  return embedScoreInPng(rawPng, score, token);
 }
 
 export async function decodeScoreFromImageBytes(bytes: Uint8Array, mime = "image/png"): Promise<Score> {
@@ -175,7 +205,7 @@ export async function decodeScoreFromImageBytes(bytes: Uint8Array, mime = "image
     metadataError = error;
   }
 
-  // Fallback path: scan QR code via jsQR (survives WeChat / QQ image compression)
+  // Fall back to QR pixels when image metadata is absent or stripped.
   const blob = new Blob([new Uint8Array(bytes)], { type: mime });
   const bitmap = await createImageBitmap(blob).catch((error: unknown) => { throw metadataError ?? error; });
   try {
@@ -199,9 +229,21 @@ export async function decodeScoreFromImageBytes(bytes: Uint8Array, mime = "image
       const hitRight = await decodeQrFromRgba(right.data, right.width, right.height);
       if (hitRight) return hitRight;
     }
+
+    // Dense square codes can alias against jsQR's sampling grid. Retry from
+    // the original bitmap (not the previous resize), only on failed scans.
+    if (bitmap.width === bitmap.height && bitmap.width >= 256) {
+      for (const side of [1080, 800]) {
+        if (side === bitmap.width) continue;
+        canvas.width = canvas.height = side;
+        ctx.drawImage(bitmap, 0, 0, side, side);
+        const hit = await decodeQrFromRgba(ctx.getImageData(0, 0, side, side).data, side, side);
+        if (hit) return hit;
+      }
+    }
   } finally {
     bitmap.close();
   }
 
-  throw metadataError ?? new Error("未能从图片中识别到弦笺隐形曲谱或有效二维码。");
+  throw metadataError ?? new Error("未识别到曲谱，请选择完整的高清二维码、未经压缩的曲谱原图，或改用曲谱文件。");
 }

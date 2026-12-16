@@ -24,10 +24,18 @@ function formatTime(value: number) {
 function seekableTime(seconds: number, duration: number, loopRange: [number, number] | null) {
   const min = loopRange?.[0] ?? 0;
   const end = loopRange?.[1] ?? duration;
-  // The audio clock treats the upper bound as exclusive.
   const max = Math.max(min, end - Math.min(0.001, (end - min) / 2));
   return Math.max(min, Math.min(seconds, max));
 }
+
+type StartOptions = {
+  paused?: boolean;
+  position?: number;
+  offset?: number;
+  speed?: number;
+  bpm?: number;
+  follow?: BackingFollow;
+};
 
 function Progress({ canSeek, seek, loopRange, restrictLoop }: {
   canSeek: boolean;
@@ -128,8 +136,10 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   const [busy, setBusy] = useState(false);
   const [speed, setSpeed] = useState(() => info.speedRatio ?? 1);
   const [speedDraft, setSpeedDraft] = useState(() => String(info.speedRatio ?? 1));
-  const changing = useRef(false);
+  const changing = useRef<number | null>(null);
+  const transportOwner = useId();
   const transportRevision = useRef(0);
+  const playbackGeneration = useRef<number | null>(null);
   const offsetButton = useRef<HTMLButtonElement>(null);
   const clickVolume = usePracticeVolumes(value => value.metronome);
   const volume = usePracticeVolumes((value) => value.backing);
@@ -175,6 +185,8 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     : null;
   const segmentKey = segment && practiceSegmentKey(segmentScope, segment.range);
   const savedSegment = practiceSegments.find(row => row.key === segmentKey);
+  const segmentButtonLabel = segment && baseIsValid && effectiveBpm !== null && !savedSegment
+    ? "保存练习段" : "分段练习";
   const goalMin = Math.ceil(baseBpm * 0.5);
   const goalMax = Math.floor(baseBpm * 1.5);
   const playLabel = playing ? "暂停" : status === "paused" || hasCued ? "继续播放" : "播放";
@@ -205,6 +217,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     return () => {
       cancelled = true;
       mounted.current = false;
+      transportRevision.current += 1;
       const latest = usePlaybackClock.getState().seconds;
       const pos = statusRef.current !== "stopped" ? (latest ?? cuedPosition.current) : cuedPosition.current;
       if (pos !== null && Number.isFinite(pos) && pos > 0) {
@@ -212,19 +225,21 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       } else {
         rememberedCueByScore.delete(scoreId);
       }
-      void invoke("stop_backing").catch(() => undefined).finally(() => releaseAndroidAudio("backing"));
+      void invoke("stop_backing", { scoreId, owner: transportOwner }).catch(() => undefined);
+      releaseAndroidAudio("backing");
       usePlaybackClock.setState({ guide: null, guideAction: null });
     };
-  }, [scoreId]);
+  }, [scoreId, transportOwner]);
 
   useEffect(() => {
     if (!playing && !busy) releaseAndroidAudio("backing");
   }, [playing, busy]);
 
   useEffect(() => subscribeAndroidAudioPause((position) => {
-    if (position === null || statusRef.current !== "playing") return;
     transportRevision.current += 1;
+    if (position === null) return;
     usePlaybackClock.setState({ seconds: position });
+    statusRef.current = "paused";
     setStatus("paused");
   }), []);
 
@@ -261,23 +276,47 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     return () => { cancelled = true; clearTimeout(timer); };
   }, [playing, busy, message]);
 
-  async function change(action: () => Promise<void>) {
-    if (changing.current) return;
-    changing.current = true;
-    transportRevision.current += 1;
+  function stillCurrent(operation: number) {
+    return mounted.current && operation === transportRevision.current;
+  }
+
+  function requireCurrent(operation: number) {
+    if (!stillCurrent(operation)) throw new Error("播放操作已取消。");
+  }
+
+  async function change(action: (operation: number) => Promise<void>, supersede = false) {
+    if (changing.current !== null && !supersede) return;
+    const operation = ++transportRevision.current;
+    changing.current = operation;
     setBusy(true);
     try {
-      await action();
+      await action(operation);
     } catch (error) {
-      if (mounted.current) message(String(error), true);
+      if (stillCurrent(operation)) message(String(error), true);
     } finally {
-      changing.current = false;
-      if (mounted.current) setBusy(false);
+      if (changing.current === operation) {
+        changing.current = null;
+        if (mounted.current) setBusy(false);
+      }
     }
   }
 
-  async function startPlayback(loopRange: [number, number] | null, paused = false, offsetOverride?: number, speedOverride = speed, bpmOverride = Number(bpm), config = follow) {
+  async function claimPlayback(operation: number, continuePlaying: boolean) {
+    requireCurrent(operation);
+    const expectedGeneration = continuePlaying ? playbackGeneration.current : null;
+    if (continuePlaying && expectedGeneration === null) throw new Error("伴奏尚未开始播放。");
+    const generation = await invoke<number>("begin_backing", { scoreId, owner: transportOwner, expectedGeneration });
+    requireCurrent(operation);
+    playbackGeneration.current = generation;
+    return generation;
+  }
+
+  async function startPlayback(operation: number, loopRange: [number, number] | null, options: StartOptions = {}) {
+    const { paused = false, position, offset: offsetOverride, speed: speedOverride = speed,
+      bpm: bpmOverride = Number(bpm), follow: config = follow } = options;
+    const generation = await claimPlayback(operation, status === "playing");
     if (!paused) await acquireAndroidAudio("backing", backgroundTitle);
+    requireCurrent(operation);
     const offsetValue = offsetOverride ?? Number(offset);
     const canSync = Number.isInteger(bpmOverride) && bpmOverride >= 24 && bpmOverride <= 240
       && (offsetOverride !== undefined || offset.trim() !== "") && Number.isFinite(offsetValue) && offsetValue >= -600 && offsetValue <= 36_000;
@@ -294,20 +333,18 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       } : null,
     } : null;
     if (!canSync && (wantsGuide || wantsClick)) message("伴奏仍可播放；请设置有效 BPM 和对齐偏移以启用联动。", true);
-    const started = await invoke<{ duration: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
-      "start_backing", { speed: speedOverride, loopRange, volume: volume / 100, sync, paused });
-    if (!mounted.current) {
-      void invoke("stop_backing").catch(() => undefined);
-      return;
-    }
+    const started = await invoke<{ duration: number; position: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
+      "start_backing", { request: { generation, speed: speedOverride, loopRange, volume: volume / 100, sync, paused, position } });
+    requireCurrent(operation);
     setDuration(started.duration);
     setGuideFirstNote(started.guideFirstNote);
     setActiveLoop(loopRange);
     usePlaybackClock.setState({
-      duration: started.duration, seconds: loopRange?.[0] ?? 0,
+      duration: started.duration, seconds: started.position,
       guide: started.guideVisits.length ? { visits: started.guideVisits, loop: loopRange } : null,
     });
-    setStatus(paused ? "paused" : "playing");
+    statusRef.current = paused ? "paused" : "playing";
+    setStatus(statusRef.current);
   }
 
   const previewRef = useRef<{ key: string; visits: GuideVisit[]; firstNote: number | null } | null>(null);
@@ -355,7 +392,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     usePlaybackClock.setState({ guideAction: null });
     if (busy || exportDisabled || !duration) return;
     const stopped = status === "stopped";
-    void change(async () => {
+    void change(async (operation) => {
       if (guideAction.kind === "seek") {
         const seconds = Math.max(0, guideAction.seconds);
         const [min, max] = (stopped ? storedLoop : activeLoop) ?? [0, duration];
@@ -364,8 +401,8 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           cuedPosition.current = seconds > 0 ? seconds : null;
           setHasCued(seconds > 0);
         }
-        else await invoke("seek_backing", { seconds });
-        if (mounted.current) usePlaybackClock.setState({ seconds });
+        else await invoke("seek_backing", { scoreId, owner: transportOwner, seconds });
+        if (stillCurrent(operation)) usePlaybackClock.setState({ seconds });
       } else {
         const range: [number, number] = [
           Math.max(0, guideAction.range[0]), Math.min(duration, guideAction.range[1]),
@@ -378,7 +415,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
             seconds: range[0], guide: guide ? { ...guide, loop: range } : null,
           }));
         } else {
-          await startPlayback(range, status === "paused");
+          await startPlayback(operation, range, { paused: status === "paused" });
         }
         if (!mounted.current) return;
         setStart(String(range[0]));
@@ -446,27 +483,24 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   }
 
   function togglePlayback() {
-    void change(async () => {
-      if (!playing) await acquireAndroidAudio("backing", backgroundTitle);
+    void change(async (operation) => {
       if (status === "stopped") {
         const loopRange = settingsRange();
         const from = cuedPosition.current;
-        await startPlayback(loopRange, from !== null);
-        if (!mounted.current || from === null) return;
-        const trackLength = usePlaybackClock.getState().duration;
-        const seconds = loopRange && (from < loopRange[0] || from >= loopRange[1])
-          ? loopRange[0] : seekableTime(from, trackLength, loopRange);
-        await invoke("seek_backing", { seconds });
-        await invoke("pause_backing", { paused: false });
-        if (mounted.current) {
-          cuedPosition.current = null;
-          setHasCued(false);
-          usePlaybackClock.setState({ seconds });
-          setStatus("playing");
-        }
+        const position = from !== null && loopRange && (from < loopRange[0] || from >= loopRange[1])
+          ? loopRange[0] : from ?? undefined;
+        await startPlayback(operation, loopRange, { position });
+        cuedPosition.current = null;
+        setHasCued(false);
       } else {
-        await invoke("pause_backing", { paused: playing });
-        if (mounted.current) setStatus(playing ? "paused" : "playing");
+        const generation = playing ? playbackGeneration.current : await claimPlayback(operation, false);
+        if (!playing) await acquireAndroidAudio("backing", backgroundTitle);
+        requireCurrent(operation);
+        if (generation === null) return;
+        await invoke("pause_backing", { paused: playing, generation });
+        requireCurrent(operation);
+        statusRef.current = playing ? "paused" : "playing";
+        setStatus(statusRef.current);
       }
     });
   }
@@ -478,7 +512,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   }
 
   function markLoopPoint(point: "A" | "B") {
-    void change(async () => {
+    void change(async (operation) => {
       if (status === "stopped") {
         if (!duration) return;
         const cue = cuedPosition.current ?? usePlaybackClock.getState().seconds ?? storedLoop?.[0] ?? 0;
@@ -519,14 +553,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
         const keepB = Number.isFinite(previousB) && previousB > here + 0.4;
         const range: [number, number] | null = keepB ? [here, previousB] : null;
         if (range || activeLoop) {
-          await startPlayback(range, true);
-          if (!mounted.current) return;
-          const target = Math.min(here, Math.max(0, (duration ?? here + 0.01) - 0.01));
-          await invoke("seek_backing", { seconds: target });
-          if (!paused) await invoke("pause_backing", { paused: false });
-          if (!mounted.current) return;
-          usePlaybackClock.setState({ seconds: target });
-          setStatus(paused ? "paused" : "playing");
+          await startPlayback(operation, range, { paused, position: here });
         }
         setStart(String(here));
         if (!keepB) setEnd("");
@@ -540,7 +567,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       if (b < 0.1) throw new Error("伴奏太短，无法设置循环。");
       const a = Number.isFinite(previousA) && b > previousA + 0.4 ? previousA : Math.max(0, b - 8);
       const range: [number, number] = [a, b];
-      await startPlayback(range, paused);
+      await startPlayback(operation, range, { paused });
       if (!mounted.current) return;
       setStart(String(a));
       setEnd(String(b));
@@ -561,16 +588,9 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     return [Number(start), Number(end)];
   }
 
-  async function resumeAt(position: number, nextOffset: number, nextSpeed: number, nextBpm = Number(bpm), config = follow) {
-    const wasPlaying = status === "playing";
-    await startPlayback(activeLoop, true, nextOffset, nextSpeed, nextBpm, config);
-    if (!mounted.current) return;
-    const target = seekableTime(position, usePlaybackClock.getState().duration, activeLoop);
-    await invoke("seek_backing", { seconds: target });
-    if (wasPlaying) await invoke("pause_backing", { paused: false });
-    if (!mounted.current) return;
-    usePlaybackClock.setState({ seconds: target });
-    setStatus(wasPlaying ? "playing" : "paused");
+  async function resumeAt(operation: number, position: number, nextOffset: number, nextSpeed: number, nextBpm = Number(bpm), config = follow) {
+    await startPlayback(operation, activeLoop, { paused: status === "paused", position, offset: nextOffset,
+      speed: nextSpeed, bpm: nextBpm, follow: config });
   }
 
   function updateFollow(patch: Partial<BackingFollow>) {
@@ -586,10 +606,10 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
         return;
       }
     }
-    void change(async () => {
+    void change(async (operation) => {
       if (status !== "stopped" && (following || nextActive || patch.meter !== undefined)) {
         const { position } = await invoke<{ position: number }>("backing_position");
-        await resumeAt(position, Number(offset), speed, baseBpm, next);
+        await resumeAt(operation, position, Number(offset), speed, baseBpm, next);
       }
       if (!mounted.current) return;
       setFollow(next);
@@ -622,7 +642,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
 
   function applySpeed(value: number, nextBpm = baseBpm) {
     if (busy || exportDisabled) return;
-    void change(async () => {
+    void change(async (operation) => {
       if (!Number.isFinite(value) || value < 0.5 || value > 1.5) throw new Error("伴奏倍率须在 0.50x 至 1.50x 之间。");
       if (!Number.isInteger(nextBpm) || nextBpm < 24 || nextBpm > 240) throw new Error("原速须在 24 至 240 BPM 之间。");
       const next = Math.round(value * 1000) / 1000;
@@ -630,7 +650,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       const range = settingsRange();
       if (status !== "stopped" && (next !== speed || nextBpm !== baseBpm)) {
         const { position } = await invoke<{ position: number }>("backing_position");
-        await resumeAt(position, Number(offset), next, nextBpm);
+        await resumeAt(operation, position, Number(offset), next, nextBpm);
       }
       if (!mounted.current) return;
       setSpeed(next);
@@ -646,14 +666,14 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
 
   function updateOffset(value: number, firstNote?: boolean) {
     if (busy || exportDisabled) return;
-    void change(async () => {
+    void change(async (operation) => {
       const position = status === "stopped" ? null
         : (await invoke<{ position: number }>("backing_position")).position;
       if (firstNote !== undefined && position === null) return;
       const next = Math.round((firstNote === undefined ? value : (position ?? 0) - (firstNote ? guideFirstNote ?? 0 : 0)) * 1000) / 1000;
       if (!Number.isFinite(next) || next < -600 || next > 36_000) throw new Error("对齐偏移超出支持范围。");
       const range = settingsRange();
-      if (position !== null && (following || autoClick)) await resumeAt(position, next, speed);
+      if (position !== null && (following || autoClick)) await resumeAt(operation, position, next, speed);
       if (!mounted.current) return;
       setOffset(String(next));
       await saveSettings(Number(bpm), next, range);
@@ -701,9 +721,9 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       return;
     }
     const target = activeLoop?.[0] ?? 0;
-    void change(async () => {
-      await invoke("seek_backing", { seconds: target });
-      if (mounted.current) usePlaybackClock.setState({ seconds: target });
+    void change(async (operation) => {
+      await invoke("seek_backing", { scoreId, owner: transportOwner, seconds: target });
+      if (stillCurrent(operation)) usePlaybackClock.setState({ seconds: target });
     });
   });
 
@@ -772,30 +792,23 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
 
   function stopPlayback() {
     void change(async () => {
-      await invoke("stop_backing");
+      playbackGeneration.current = null;
+      await invoke("stop_backing", { scoreId, owner: transportOwner });
       if (!mounted.current) return;
       cuedPosition.current = null;
       setHasCued(false);
       rememberedCueByScore.delete(scoreId);
+      statusRef.current = "stopped";
       setStatus("stopped");
       usePlaybackClock.setState({ seconds: storedLoop?.[0] ?? 0, guide: null, guideAction: null });
-    });
+    }, true);
   }
 
   function clearLoop() {
-    void change(async () => {
+    void change(async (operation) => {
       if (status !== "stopped" && activeLoop) {
         const { position } = await invoke<{ position: number }>("backing_position");
-        const remainPaused = status === "paused";
-        await startPlayback(null, true);
-        if (!mounted.current) return;
-        const seconds = seekableTime(position, usePlaybackClock.getState().duration, null);
-        await invoke("seek_backing", { seconds });
-        if (!remainPaused) await invoke("pause_backing", { paused: false });
-        if (mounted.current) {
-          usePlaybackClock.setState({ seconds });
-          setStatus(remainPaused ? "paused" : "playing");
-        }
+        await startPlayback(operation, null, { paused: status === "paused", position });
       }
       if (!mounted.current) return;
       setLoop(false);
@@ -896,27 +909,36 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
           {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{status === "stopped" ? (hasCued ? "继续" : "播放") : playLabel}
         </Button>
-          <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={busy || (status === "stopped" && !hasCued)}
+          <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
         title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><Square aria-hidden="true" /></Button>
         </div>
         <span className="practice-backing-name" title={trackLabel}>{trackLabel}</span>
       <Progress canSeek={!busy && !exportDisabled}
         loopRange={shownLoop} restrictLoop={status !== "stopped"}
-        seek={(seconds) => change(async () => {
+        seek={(seconds) => change(async (operation) => {
           if (status === "stopped") {
             cuedPosition.current = seconds > 0 ? seconds : null;
             setHasCued(seconds > 0);
-          } else await invoke("seek_backing", { seconds });
-          if (mounted.current) usePlaybackClock.setState({ seconds });
+          } else await invoke("seek_backing", { scoreId, owner: transportOwner, seconds });
+          if (stillCurrent(operation)) usePlaybackClock.setState({ seconds });
         })} />
       </div>
-      {compactAndroid && <Button type="button" size="xs" variant="outline" className="android-backing-more"
-        aria-expanded={compactOptionsOpen} onClick={() => { onCompactOptionsChange?.(!compactOptionsOpen); setOptions(null); }}>伴奏设置</Button>}
+      {compactAndroid && <div className="flex shrink-0 items-center gap-1">
+        {!compactOptionsOpen && segmentButtonLabel === "保存练习段" &&
+          <Button type="button" size="xs" variant="outline" className="android-backing-more whitespace-nowrap"
+            disabled={busy || exportDisabled} aria-controls={segmentsPanelId} onClick={() => {
+              setSegmentTarget("");
+              onCompactOptionsChange?.(true);
+              setOptions("segments");
+            }}>保存练习段</Button>}
+        <Button type="button" size="xs" variant="outline" className="android-backing-more whitespace-nowrap"
+          aria-expanded={compactOptionsOpen} onClick={() => { onCompactOptionsChange?.(!compactOptionsOpen); setOptions(null); }}>伴奏设置</Button>
+      </div>}
       <div className="practice-backing-actions" hidden={compactAndroid && !compactOptionsOpen} aria-label="速度、循环与联动">
         {compactAndroid && <div className="flex flex-wrap gap-1">
           <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
             onClick={restartLoopHotkey}><SkipBack aria-hidden="true" />回到起点</Button>
-          <Button type="button" size="xs" variant="outline" disabled={busy || (status === "stopped" && !hasCued)}
+          <Button type="button" size="xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
             onClick={stopPlayback}><Square aria-hidden="true" />停止伴奏</Button>
         </div>}
       <div ref={speedRef} className="practice-backing-pair">
@@ -992,8 +1014,9 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
         </ButtonGroup>
         {guideSections.length > 0 && <Button size="xs" variant="outline" type="button"
           aria-expanded={options === "segments"} aria-controls={segmentsPanelId}
+          title={segmentButtonLabel === "保存练习段" ? "保存当前完整小节范围，并设置目标 BPM" : "查看和续练已保存的小节"}
           onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
-          分段练习
+          {segmentButtonLabel}
         </Button>}
         {options === "segments" && <section id={segmentsPanelId} data-dock-popover="" aria-label="分段练习"
           className="practice-segment-panel absolute bottom-full right-0 z-30 mb-2 grid w-80 max-w-[85vw] max-h-[min(55vh,360px)] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">

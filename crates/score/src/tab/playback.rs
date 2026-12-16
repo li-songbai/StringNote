@@ -43,7 +43,7 @@ pub struct TabPlaybackNote {
     pub grace: Option<(u8, TabPlaybackLink)>,
 }
 
-fn legacy_link(value: Option<&Value>) -> TabPlaybackLink {
+pub(super) fn legacy_link(value: Option<&Value>) -> TabPlaybackLink {
     match value {
         Some(value) if value == 1 || value == "HammerOn" => TabPlaybackLink::HammerOn,
         Some(value) if value == 2 || value == "PullOff" => TabPlaybackLink::PullOff,
@@ -166,7 +166,7 @@ impl Score {
 }
 
 impl TabSection {
-    fn original_imported_route(&self) -> Option<Vec<usize>> {
+    pub(super) fn original_imported_route(&self) -> Option<Vec<usize>> {
         let route = self.other.get("GpPlaybackOrder")?.as_array()?;
         let original_count = self.other.get("GpRouteBarCount")?.as_u64()?;
         if route.is_empty() || route.len() > 4096 || original_count != self.bars.len() as u64 || self.bars.iter().enumerate().any(|(index, bar)| {
@@ -537,11 +537,11 @@ fn duration(meta: &TabColumnMeta) -> Option<f64> {
     Some(4.0 / denominator as f64 * dot * scale)
 }
 
-fn flag(fields: &serde_json::Map<String, Value>, key: &str) -> bool {
+pub(super) fn flag(fields: &serde_json::Map<String, Value>, key: &str) -> bool {
     fields.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-fn ending_mask(bar: &TabBar) -> u64 {
+pub(super) fn ending_mask(bar: &TabBar) -> u64 {
     if let Some(mask) = bar.other.get("AlternateEndingMask").and_then(Value::as_u64)
         .filter(|mask| (1..=0xff).contains(mask))
     {
@@ -554,7 +554,7 @@ fn ending_mask(bar: &TabBar) -> u64 {
     }
 }
 
-fn playback_order(bars: &[TabBar]) -> Result<Vec<usize>, &'static str> {
+pub(super) fn playback_order(bars: &[TabBar]) -> Result<Vec<usize>, &'static str> {
     let mut order = Vec::new();
     let mut visited = HashSet::new();
     let (mut index, mut start, mut pass) = (0, 0, 1);

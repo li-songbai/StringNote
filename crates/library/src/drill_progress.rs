@@ -49,6 +49,7 @@ impl Library {
     }
 
     pub fn merge_drill_progress(&mut self, incoming: DrillProgress) -> Result<DrillProgress> {
+        self.ensure_writable()?;
         let tx = self.conn.transaction()?;
         let progress = merge_drill_progress(read_drill_progress(&tx)?, incoming)?;
         write_drill_progress(&tx, &progress)?;

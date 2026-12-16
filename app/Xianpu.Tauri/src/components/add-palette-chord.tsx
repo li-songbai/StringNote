@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
 import { parsePaletteFrets, type CustomPaletteChord } from "@/chord-diagram";
 import type { GuitarTone } from "@/session";
+import { usePlatform } from "@/platform";
+import { useAndroidLayout } from "@/platform/android-layout";
 
 const stringNames = ["6E", "5A", "4D", "3G", "2B", "1e"];
 const visibleRows = 5;
@@ -99,6 +101,9 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
   const [baseFret, setBaseFret] = useState(() => initialBaseFret(initial?.frets ?? []));
   const [textDraft, setTextDraft] = useState(() => initial?.frets ? fretsToText(initial.frets) : "");
   const [error, setError] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const { androidPractice } = usePlatform();
+  const compact = useAndroidLayout() === "short";
 
   const hasSoundingString = useMemo(() => frets.some((fret) => fret !== null), [frets]);
 
@@ -137,9 +142,10 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
       description={`将同步保存到本地整库「${keyName}」调常用和弦，换歌自动复用。`}
       close={close}
       editor={{ busy, feedback }}
+      className="custom-chord-dialog"
     >
       <form
-        className="grid gap-4 p-5"
+        className="custom-chord-form grid gap-4 p-5"
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || !name.trim()) return;
@@ -160,11 +166,11 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
           }
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="custom-chord-fields grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <label className="grid gap-1.5 text-xs">
             <span className="font-semibold text-foreground">和弦名称</span>
             <Input
-              autoFocus={!initial}
+              autoFocus={!initial && !androidPractice}
               readOnly={!!initial}
               required
               maxLength={32}
@@ -187,8 +193,8 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
         </div>
 
         {/* Visual Interactive 6-String Editor + Live SVG Preview */}
-        <div className="grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_168px]">
-          <div className="rounded-xl border border-border bg-card p-3">
+        <div className="custom-chord-visual grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_168px]">
+          <div className="custom-chord-frets rounded-xl border border-border bg-card p-3">
             <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
               <span>点击指板点按品位 · 顶部切空弦/静音</span>
               <Button type="button" size="xs" variant="ghost" className="h-6 px-2 text-[11px]"
@@ -302,7 +308,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
             </div>
           </div>
 
-          <div className="flex flex-col gap-2">
+          <div className="custom-chord-preview flex flex-col gap-2">
             <ChordPreviewSvg name={name} frets={frets} fingers={fingers} baseFret={baseFret} />
             <Button
               type="button"
@@ -318,7 +324,10 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
         </div>
 
         {/* Power-user quick text entry synced with visual grid */}
-        <label className="grid gap-1 text-xs">
+        <div className="custom-chord-advanced">
+          {compact && <button type="button" className="custom-chord-advanced-toggle text-sm" aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((previous) => !previous)}>快捷品位文本</button>}
+          <label className="custom-chord-text grid gap-1 text-xs" data-compact-closed={compact && !advancedOpen || undefined}>
           <span className="text-muted-foreground">快捷品位文本（六弦到一弦，静音用 x，留空则只保存和弦名）</span>
           <Input
             placeholder="例如 x 3 2 0 3 3"
@@ -345,11 +354,12 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               }
             }}
           />
-        </label>
+          </label>
+        </div>
 
-        {error && <p role="alert" className="m-0 text-xs text-destructive">{error}</p>}
+        {error && <p role="alert" className="custom-chord-error m-0 text-xs text-destructive">{error}</p>}
 
-        <div className="studio-dialog-actions sticky bottom-0 -mx-4 border-t border-border bg-card/95 px-4 py-2.5 backdrop-blur-xs">
+        <div className="custom-chord-actions studio-dialog-actions sticky bottom-0 -mx-4 border-t border-border bg-card/95 px-4 py-2.5 backdrop-blur-xs">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
           <Button type="submit" disabled={busy || !name.trim()}>保存到整库与当前谱</Button>
         </div>

@@ -1,3 +1,4 @@
+import { NearbyIncomingPrompt, NearbyProvider } from "@/components/nearby-foreground";
 import { AndroidSettingsPage, useAndroidSettingsBack } from "@/platform/android-settings-page";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { invokeBinary } from "@/platform/binary-ipc";
@@ -19,6 +20,8 @@ import {
 import { LibraryDialogs } from "@/components/library-dialogs";
 import { LibrarySidebar } from "@/components/library-sidebar";
 import { PracticeDock } from "@/components/practice-dock";
+import { RehearsalSetlistDialog, RehearsalTransport } from "@/components/rehearsal-setlist";
+import { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import { StudioDialog } from "@/components/studio-dialog";
 import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
@@ -50,9 +53,10 @@ import { applyTheme, loadThemeMode, saveThemeMode, type ThemeMode } from "@/them
 import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
+import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferences } from "@/platform/library-layout";
 import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
-import { revealLibraryRow, type ComposeTab, type OverlayDrawer, type StudioMode } from "@/api/studio-types";
+import { isSameScoreRevision, revealLibraryRow, type ComposeTab, type OverlayDrawer, type ScoreRevision, type StudioMode } from "@/api/studio-types";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
 import { useLibraryAdmin } from "@/hooks/use-library-admin";
 import { useScoreIo } from "@/hooks/use-score-io";
@@ -84,6 +88,7 @@ export function App() {
   // Core workspace & filter state
   const [mode, setMode] = useState<StudioMode>("compose");
   const [drawer, setDrawer] = useState<OverlayDrawer>("none");
+  const [shareInitialTab, setShareInitialTab] = useState<"export" | "import">("export");
   const [menu, setMenu] = useState<"none" | "import" | "export">("none");
   const [composeTab, setComposeTab] = useState<ComposeTab>("none");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -104,9 +109,21 @@ export function App() {
   const phoneNav = androidLayout === "phone";
   const mobileTask = phoneNav || androidLayout === "short";
   const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
-  const [sidebarOpen, setSidebarOpen] = useState(!singlePane);
+  const [libraryPreferences, setLibraryPreferences] = useState<LibraryLayoutPreferences>({
+    compact: false, wideCompose: true, wideOther: false,
+  });
+  const librarySlot = librarySlotForLayout(singlePane, mode);
+  const sidebarOpen = isLibraryOpenInLayout(libraryPreferences, singlePane, mode);
+  const setSidebarOpen = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
+    setLibraryPreferences((previous) => ({
+      ...previous,
+      [librarySlot]: typeof value === "function" ? value(previous[librarySlot]) : value,
+    }));
+  }, [librarySlot]);
+  useLayoutEffect(() => {
+    if (!singlePane) setLibraryPreferences((previous) => previous.compact ? { ...previous, compact: false } : previous);
+  }, [singlePane]);
   const [libraryWidth, setLibraryWidth] = useState(244);
-  const libraryBeforePractice = useRef(!singlePane);
   const libraryResults = useRef<HTMLUListElement>(null);
   const libraryScroll = useRef({ element: null as HTMLUListElement | null, top: 0, filter: "", revealed: -1 });
   const [recentSongs, setRecentSongs] = useState(readRecentLibrary);
@@ -267,6 +284,7 @@ export function App() {
     return () => { active = false; };
   }, [voicingRequest, message]);
   useEffect(() => { if (drawer !== "ai") setFretboardSolo(undefined); }, [drawer]);
+  useEffect(() => { if (drawer !== "share") setShareInitialTab("export"); }, [drawer]);
 
   const clearPaperTabPreview = useCallback(() => {
     setPreviewedTab(null);
@@ -282,18 +300,18 @@ export function App() {
     if (platform.androidPractice) setDrawer((prev) => prev === "settings" ? "none" : prev);
     if (next !== "theory") setSongGroove(undefined);
     if (next === mode) return;
-    if (mode === "compose") libraryBeforePractice.current = sidebarOpen;
     setMode(next);
     if (next === "drill" || next === "theory") setDrawer((prev) => prev === "harmony" ? "none" : prev);
     setMenu("none");
     setComposeTab("none");
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
-    setSidebarOpen(next === "compose" && libraryBeforePractice.current);
-  }, [mode, sidebarOpen, platform.androidPractice]);
+    setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
+  }, [mode, platform.androidPractice]);
 
-  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">) => {
+  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" = "export") => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
+    if (target === "share") setShareInitialTab(shareTab);
     setMenu("none");
     setDrawer((prev) => prev === target ? "none" : target);
   }, [mode]);
@@ -308,11 +326,17 @@ export function App() {
     finally { busyRef.current = false; setBusy(false); }
   }, [message]);
 
-  const mutateState = useCallback((command: string, args: Record<string, unknown>, feedback: string | ((edited: ScoreState) => string)) => {
+  const mutateState = useCallback((command: string, args: Record<string, unknown> | ((selected: OpenScore) => Record<string, unknown>),
+    feedback: string | ((edited: ScoreState) => string), expected?: ScoreRevision) => {
     return perform(async () => {
       const selected = useSession.getState().current;
+      if (expected && !isSameScoreRevision(expected, selected)) {
+        message("曲谱或版本已变更，未保存。可复制草稿，再重新打开原曲编辑。", true);
+        return;
+      }
       if (!selected) return;
-      const edited = await invoke<ScoreState>(command, { id: selected.id, revision: selected.revision, ...args });
+      const payload = typeof args === "function" ? args(selected) : args;
+      const edited = await invoke<ScoreState>(command, { ...payload, id: selected.id, revision: selected.revision });
       useSession.getState().acceptEdit(selected.id, edited);
       message(typeof feedback === "string" ? feedback : feedback(edited));
       setLibraryVersion((version) => version + 1);
@@ -506,7 +530,8 @@ export function App() {
       }
       setChosenSection(section);
       const bpm = selected.score.Bpm ?? 0;
-      await playAndroidTabPreview("paper-tab", () => invoke("start_tab_preview", {
+      await playAndroidTabPreview("paper-tab", selected.id, (generation) => invoke("start_tab_preview", {
+        generation,
         request: {
           id: selected.id, revision: selected.revision, section, tone: composeTone,
           bpm: bpm >= 24 && bpm <= 240 ? bpm : 80,
@@ -535,42 +560,46 @@ export function App() {
     });
   }, [mutate]);
 
-  const setSnapshotVersion = libraryAdmin.setSnapshotVersion;
   const saveCurrentScore = useCallback(() => void perform(async () => {
     const active = useSession.getState().current;
     if (!active) return;
+    // Edits are stored immediately. Explicit Save verifies the current
+    // revision without rotating full-library backup points.
     await invoke("export_score", { id: active.id, revision: active.revision });
-    try {
-      await invoke("create_library_snapshot", { manual: false });
-      setSnapshotVersion((version) => version + 1);
-      message("当前曲谱已保存，已创建历史快照。");
-    } catch (error) {
-      message("当前曲谱已保存，但未创建历史快照：" + String(error), true);
-    }
-  }), [message, perform, setSnapshotVersion]);
+    message("当前曲谱已保存。");
+  }), [message, perform]);
 
   const currentSongIndex = useMemo(
     () => (current ? libraryAdmin.rows.findIndex((row) => row.id === current.id) : -1),
     [current, libraryAdmin.rows],
   );
-  const canStepSong = useMemo(
-    () => ({
-      prev: currentSongIndex > 0,
-      next: currentSongIndex >= 0 && currentSongIndex + 1 < libraryAdmin.rows.length,
-    }),
-    [currentSongIndex, libraryAdmin.rows.length],
-  );
+  const rehearsal = useRehearsalSetlist(current?.id, libraryVersion, mode === "practice", message);
+  const rehearsalPrev = rehearsal.neighbors.prev;
+  const rehearsalNext = rehearsal.neighbors.next;
+  const rehearsalActive = rehearsal.active;
+  const canStepSong = rehearsalActive ? { prev: !!rehearsalPrev, next: !!rehearsalNext } : {
+    prev: currentSongIndex > 0,
+    next: currentSongIndex >= 0 && currentSongIndex + 1 < libraryAdmin.rows.length,
+  };
   const stepSong = useCallback((delta: -1 | 1) => {
+    if (rehearsalActive) {
+      const id = delta === -1 ? rehearsalPrev : rehearsalNext;
+      if (id) void libraryAdmin.openLibraryScore(id);
+      return;
+    }
+    if (currentSongIndex < 0) return;
     const target = libraryAdmin.rows[currentSongIndex + delta];
-    if (target) libraryAdmin.openLibraryScore(target.id);
-  }, [currentSongIndex, libraryAdmin]);
+    if (target) void libraryAdmin.openLibraryScore(target.id);
+  }, [currentSongIndex, libraryAdmin, rehearsalActive, rehearsalPrev, rehearsalNext]);
 
   // 4. Desktop bridge (tray, file open, global shortcuts, paste)
-  const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen } = useDesktopBridge({
+  const { desktopTray, setDesktopTray, practiceFullscreen, canPracticeFullscreen, changePracticeFullscreen, withDesktopSave } = useDesktopBridge({
     mode,
     busy,
     busyRef,
     current,
+    libraryEditOpen: Boolean(libraryAdmin.libraryEdit),
+    hasLibraryEdit: libraryAdmin.hasLibraryEdit,
     drawer,
     menu,
     practiceMixerOpen,
@@ -650,11 +679,14 @@ export function App() {
   }, [libraryFilterKey, current?.id, openedVersion, libraryAdmin.rows, sidebarOpen, practiceFullscreen, mode]);
 
   useEffect(() => {
-    if (autoOpenedRef.current || current || !libraryAdmin.rows.length) return;
-    autoOpenedRef.current = true;
+    if (autoOpenedRef.current || busy || current || !libraryAdmin.rows.length) return;
     const fallback = libraryAdmin.rows[0].id;
     const recent = recentSongs[0]?.id;
-    void (async () => {
+    // Opening a score changes native playback before IPC resolves; serialize startup
+    // with the same transaction as Finder / Explorer imports and manual opens.
+    void perform(async () => {
+      if (autoOpenedRef.current || useSession.getState().current) return;
+      autoOpenedRef.current = true;
       let opened: OpenScore;
       try {
         opened = await invoke<OpenScore>("open_library_score", { id: recent ?? fallback });
@@ -667,8 +699,8 @@ export function App() {
       setViewportPage(0);
       setOpenedVersion((v) => v + 1);
       useSession.getState().open(opened);
-    })().catch(() => {});
-  }, [libraryAdmin.rows, current, recentSongs, setViewportPage]);
+    });
+  }, [busy, libraryAdmin.rows, current, perform, recentSongs, setViewportPage]);
 
   const practiceOptions = (
             <div className="practice-footer-controls">
@@ -716,12 +748,13 @@ export function App() {
         toneSources={libraryAdmin.toneSources}
         desktopTray={desktopTray}
         setDesktopTray={setDesktopTray}
+        withDesktopSave={withDesktopSave}
         perform={perform}
         message={message}
         scheduleLibraryDirectory={libraryAdmin.scheduleLibraryDirectory}
         cleanupUnusedAudio={libraryAdmin.cleanupUnusedAudio}
         exportLibraryBackup={libraryAdmin.exportLibraryBackup}
-        triggerRestoreZip={() => restoreZipRef.current?.click()}
+        triggerRestoreZip={() => platform.androidPractice ? restoreZipRef.current?.click() : libraryAdmin.pickDesktopLibraryBackup()}
         createManualSnapshot={libraryAdmin.createManualSnapshot}
         restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
         importLegacyBacking={libraryAdmin.importLegacyBacking}
@@ -739,6 +772,7 @@ export function App() {
   );
 
   return (
+    <NearbyProvider>
     <div className="flex h-screen flex-col overflow-clip bg-[var(--canvas)] text-foreground"
       data-android-layout={androidLayout}
       data-mobile-task={mobileTask || undefined}
@@ -796,14 +830,12 @@ export function App() {
         onHistory={(action) => void history(action)}
         onSaveCurrent={saveCurrentScore}
         perform={perform}
-        onLibraryAction={(id, action) => void libraryAdmin.libraryAction(id, action)}
         layout={layout}
         printLayout={printLayout}
         diagramsPending={diagramsPending}
         onExportFile={(ext) => scoreIo.exportFile(ext)}
         canStepSong={canStepSong}
         onStepSong={stepSong}
-        message={message}
       />
 
       <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden" data-settings-page={androidSettingsOpen || undefined}>
@@ -1112,6 +1144,7 @@ export function App() {
           {mode === "practice" && (
             <PracticeDock
               compactAndroid={mobileTask}
+              rehearsalControls={<RehearsalTransport setlist={rehearsal} currentId={current?.id} busy={busy} step={stepSong} />}
               extraControls={mobileTask ? <>{practiceOptions}<div className="android-practice-zoom">{zoomControls}</div></> : undefined}
               tabSection={tabSection}
               selectSection={setChosenSection}
@@ -1145,6 +1178,10 @@ export function App() {
       </div>
 
       {/* Modals & Workbenches */}
+      {mode === "practice" && rehearsal.open && (
+        <RehearsalSetlistDialog setlist={rehearsal} currentId={current?.id}
+          busy={busy} openSong={libraryAdmin.openLibraryScore} />
+      )}
       <LibraryDialogs
         busy={busy}
         status={status}
@@ -1167,21 +1204,20 @@ export function App() {
         libraryEdit={libraryAdmin.libraryEdit}
         setLibraryEdit={libraryAdmin.setLibraryEdit}
         onSubmitEdit={async (edit) => {
-          if (!current) return false;
           const updated = edit.kind === "lyrics"
-            ? await mutate("edit_lyric_structure", { edit: { kind: "replaceAllLyrics", text: edit.text } }, "已保存歌词。")
-            : await mutate("edit_score_details", { details: {
-              title: edit.kind === "rename" ? edit.text : current.score.Title,
-              artist: current.score.Artist ?? "",
-              category: edit.kind === "category" ? edit.text : current.score.Category ?? "",
-            } }, edit.kind === "rename" ? "已重命名曲谱。" : "已更新曲谱分类。");
+            ? await mutate("edit_lyric_structure", { edit: { kind: "replaceAllLyrics", text: edit.text } }, "已保存歌词。", edit)
+            : await mutate("edit_score_details", ({ score }) => ({ details: {
+              title: edit.kind === "rename" ? edit.text : score.Title,
+              artist: score.Artist ?? "",
+              category: edit.kind === "category" ? edit.text : score.Category ?? "",
+            } }), edit.kind === "rename" ? "已重命名曲谱。" : "已更新曲谱分类。", edit);
           return Boolean(updated);
         }}
-        onQuickMoveCategory={async (item, value) => {
-          if (!current) return false;
-          const updated = await mutate("edit_score_details", { details: {
-            title: current.score.Title, artist: current.score.Artist ?? "", category: value,
-          } }, `已移动到「${item}」。`);
+        onQuickMoveCategory={async (edit, item, value) => {
+          if (edit.kind !== "category") return false;
+          const updated = await mutate("edit_score_details", ({ score }) => ({ details: {
+            title: score.Title, artist: score.Artist ?? "", category: value,
+          } }), `已移动到「${item}」。`, edit);
           return Boolean(updated);
         }}
       />
@@ -1274,13 +1310,14 @@ export function App() {
 
       {tabTarget !== null && current && (
         <Suspense fallback={lazyFallback}>
-          <TabWorkbench key={openedVersion} initialSection={tabTarget} initialTone={composeTone}
+          <TabWorkbench key={openedVersion} initialSection={tabTarget} initialTone={composeTone} hasBacking={!!current.backing}
             feedback={mode === "compose" ? status : undefined}
             history={current.history} moveHistory={history}
             score={current.score} busy={busy} message={message} close={() => setTabTarget(null)}
             loadMidiSteps={(section) => invoke("tab_midi_steps", { id: current.id, revision: current.revision, section })}
             startPreview={(options) => perform(async () => {
-              await playAndroidTabPreview("editor-tab", () => invoke("start_tab_preview", {
+              await playAndroidTabPreview("editor-tab", current.id, (generation) => invoke("start_tab_preview", {
+                generation,
                 request: {
                   id: current.id, revision: current.revision, fromEditor: true, ...options,
                   clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
@@ -1312,7 +1349,11 @@ export function App() {
           )}
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
-              <SharePanel score={current?.score} busy={busy} close={() => setDrawer("none")} message={message}
+              <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy} close={() => setDrawer("none")} message={message}
+                nearbyScore={current ? { id: current.id, revision: current.revision, hasBacking: !!current.backing } : undefined}
+                onLanImported={refreshLibrary}
+                onImportFile={scoreIo.importFile}
+                onExportScore={() => scoreIo.exportFile("xianpu.json")}
                 onImport={async (incoming) => !!await perform(async () => {
                   const bytes = new TextEncoder().encode(JSON.stringify(incoming));
                   open(await invokeBinary<OpenScore>("import_score", bytes));
@@ -1359,23 +1400,26 @@ export function App() {
             <Suspense fallback={lazyFallback}>
               <AiImport key={JSON.stringify([arrangeCurrentSong, fretboardSolo])}
                 arrangeCurrentSong={arrangeCurrentSong} initialArrangement={fretboardSolo}
-                busy={busy} scoreId={current?.id} revision={current?.revision} close={() => setDrawer("none")}
-                message={message} importScore={async (incoming, append, preserveIntro, summary) => {
-                  if (append) {
-                    const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`);
+                busy={busy} scoreId={current?.id} revision={current?.revision} currentTitle={current?.score.Title}
+                close={() => setDrawer("none")}
+                message={message} importScore={async (incoming, target, preserveIntro, summary) => {
+                  if (target) {
+                    const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`, target);
                     if (edited) {
                       if (mode === "compose" && incoming.TabSections.length) {
                         setRevealTab(edited.TabSections.length - incoming.TabSections.length);
                       }
                       setDrawer("none");
                     }
+                    return !!edited;
                   } else {
-                    await perform(async () => {
+                    return !!await perform(async () => {
                       const bytes = new TextEncoder().encode(JSON.stringify(incoming));
                       open(await invokeBinary<OpenScore>("import_score", bytes));
                       refreshLibrary();
                       setDrawer("none");
                       message(`已导入 AI 识谱结果，并存入曲库。 ${summary}`);
+                      return true;
                     });
                   }
                 }} />
@@ -1408,6 +1452,7 @@ export function App() {
           <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </Suspense>
       )}
+      <NearbyIncomingPrompt busy={busy} onImported={refreshLibrary} message={message} />
       <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
 
       <footer data-mobile-quiet={androidSettingsOpen || (mobileTask && mode !== "compose") || undefined} className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
@@ -1420,5 +1465,6 @@ export function App() {
       {phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav bottom
         mode={mode} switchMode={switchMode} openSettings={() => toggleDrawer("settings")} inlineSettings settingsActive={androidSettingsOpen} />}
     </div>
+    </NearbyProvider>
   );
 }

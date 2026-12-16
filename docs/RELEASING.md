@@ -13,7 +13,7 @@
 [Release StringNote](../.github/workflows/release.yml) 可由 `v*` 标签触发，也可在 GitHub Actions 手动选已确认的版本标签运行。版本号含预发布后缀时应标成预发布，不应成为稳定版更新入口。
 
 - Windows NSIS 主资产：`StringNote-Setup-<版本>-x64.exe`；便携版：`StringNote-Portable-win-x64-<版本>.zip`。
-- Tauri 更新用安装包、对应 `.sig` 和 `latest.json`。核对 manifest 中的版本、Windows x64 下载链接和签名。更新签名不是 Windows Authenticode 签名，不应混称。
+- Tauri 更新用安装包、同名 `.sig` 和 `latest.json`。Windows 工作流要求三者配套，版本与构建配置一致，且签名绑定目标版本和应用公钥。更新签名不是 Windows Authenticode 签名，不应混称。
 - 2.0.x 过渡发布可按工作流生成旧 .NET Velopack 桥接资产。稳定版使用 `releases.win.json`，桥接安装程序为 `StringNote-Install-<版本>.exe`（生成时）。不要把它与新安装使用的 NSIS EXE 混为一谈。
 - Windows 本机打包：`npm --prefix app/Xianpu.Tauri run tauri -- build --bundles nsis`。没有正式更新签名时，仅做隔离验收，不将其作为对外更新包。
 
@@ -36,11 +36,18 @@ npm --prefix app/Xianpu.Tauri run tauri -- android build --apk --target aarch64 
 
 ## 四、一起发布与复核
 
-2.0.0 的 Windows 工作流先生成 GitHub 草稿，Android 由维护者签名后手动附到同一份草稿。当前工作流对后续版本不一定自动留草稿：双端同发前先确认草稿模式，勿任由 Windows 工件提前开公。发布前核对：
+Windows 稳定构建先留 GitHub 草稿；双端同发时，Android 由维护者签名后手动附到同一份草稿。发布前核对草稿标签、Windows 安装包和更新签名、Android APK 与 SHA-256、两端适用范围和测试版迁移提醒。仅有公开的 Git 标签或源码压缩包不等于已发布。
 
-- 草稿标签、Windows 下载与更新资产、安卓 APK 与 SHA-256、两端适用范围、测试版迁移提醒都正确。
-- 公开后匿名访问 [最新正式版](https://github.com/li-songbai/StringNote/releases/latest)，检查两个真实安装包和 Windows 更新文件可见，再核对官网按钮。仅有公开的 Git 标签或源码压缩包不等于已发布，旧版检查更新不会发现草稿。
-- Windows 更新入口核对资产可用以内测或隔离安装验证，不在维护者日常安装上直接运行覆盖升级。
+### Windows 稳定更新与旧客户端
+
+1. 验证 Windows 安装包、更新签名和版本（双端同发时也验 Android），然后**只把这份已验的 Windows 稳定发布**公开并选为仓库 Latest。CLI 对已有草稿可用 `gh release edit vX.Y.Z --draft=false --prerelease=false --latest`。已经发布的 2.0.x 用户仍访问 `releases/latest/download/latest.json`，不能靠新配置替他们改地址。
+2. 新 Windows 客户端优先读取 `https://raw.githubusercontent.com/li-songbai/StringNote/windows-update-channel/latest.json`，保留原全仓 Latest 地址为第二端点。独立地址未初始化（404）或网络失败时仍可尝试旧地址。**已存在、格式正确但落后的清单不会自动回退**，所以 Windows 稳定发布后应紧接着同步独立通道；遇到缓存延迟，先查两个地址实际读到的版本。
+3. 首次由维护者建立 `windows-update-channel` 分支（不要在 `main` 或该分支手写未经校验的 `latest.json`）。每次 Windows 稳定版公开并成为 Latest 后，从 `main` 显式运行 [Advance Windows stable update channel](../.github/workflows/advance-windows-stable-update.yml)，填正式版本和确认。它仅校验已有公开资产，下载并用应用公钥验证安装包签名，匹配后才把同一份清单写到数据分支，拒绝倒退。不改 Release 资产、不另发安装包、也不需要私钥。独立通道要求签名中绑定版本；如果旧正式包的签名未写入版本，等下一个合格稳定版再启用，继续走原地址。新服务未初始化前，不能把待启用地址当成线上已可用。
+4. 复核两个清单及官网下载链接：两条清单预期同版本、同签名、同一个 Windows 安装包；用隔离 Windows 环境走一次上一正式版检查更新、下载和覆盖安装。不在维护者日常安装直接测试覆盖升级。如果独立通道同步失败，先保留当前可用通道、检查错误并补跑，不发布无签名替代清单。
+
+### Android 单端与各端 Beta
+
+Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开时明确关闭“设为最新版本”（CLI 创建或编辑用 `--latest=false`）。Android/Mac/Windows Beta 还要标为预发布（`--prerelease`）；不能推进 Windows 稳定通道。独立移动端或 Mac 发布之后，都应无登录检查 [仓库 Latest](https://github.com/li-songbai/StringNote/releases/latest) 仍是含有效 Windows 更新资产的正式版本。不要把已有公开正式标签或安装包重新指向另一版本。
 
 ## 本地构建空间
 

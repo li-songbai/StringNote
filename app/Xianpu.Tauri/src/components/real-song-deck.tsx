@@ -10,6 +10,8 @@ import { Slider } from "@/components/ui/slider";
 import { detectKeyFromPcm } from "@/ear-trainer";
 import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
 import { webAudioOutput } from "@/web-audio-output";
+import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
+import { useForegroundWebPreviews } from "@/platform/web-audio-previews";
 import { pitchNames } from "@/theory";
 import type { GuitarTone, Message } from "@/session";
 import { addDeckTrack, confirmedDeckKey, deckLoopFromB, deckLoopFromDrag, deckRestoredEvent, isDeckLoop, readDeckFile, readDeckTracks, removeDeckTrack, saveDeckKey, waveformPath, writeDeckTrack } from "@/real-song-deck";
@@ -246,22 +248,28 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
   const pickedMinor = selectedKey?.minor ?? track.minor ?? minor;
   const usableKey = savingKey ? undefined : confirmedDeckKey(track, draft);
   const keyName = (choice: DeckKeyChoice) => pitchNames[choice.root] + (choice.minor ? " 小调" : " 大调");
+  const previews = useForegroundWebPreviews();
   const auditionTonic = (keyRoot: number, isMinor: boolean) => {
     void (async () => {
+      let audio: AudioContext | null = null;
       try {
-        const audio = new AudioContext();
+        audio = previews.open();
+        if (!audio) return;
         await audio.resume();
+        if (!previews.active(audio)) return;
         const third = isMinor ? 3 : 4;
         const base = 48 + ((keyRoot % 12) + 12) % 12;
         const midis = [base, base + third, base + 7, base + 12];
         const samples = await loadGuitarSamples(audio, midis, tone);
+        if (!previews.active(audio)) return;
+        const currentAudio = audio;
         const output = webAudioOutput(audio);
         const now = audio.currentTime + 0.02;
         midis.forEach((midi, idx) => {
-          playGuitarSample(audio, output, samples.get(midi), midi, now + idx * 0.028, 0.42, 0.95);
+          playGuitarSample(currentAudio, output, samples.get(midi), midi, now + idx * 0.028, 0.42, 0.95);
         });
-        window.setTimeout(() => { void audio.close().catch(() => {}); }, 1250);
-      } catch { /* ignore */ }
+        previews.closeAfter(audio, 1250);
+      } catch { if (audio) previews.close(audio); }
     })();
   };
 
@@ -346,13 +354,20 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
     setPosition(time);
   }
 
+  useEffect(() => subscribeAndroidWebAudioPause(() => media.current?.pause()), []);
+
   async function playPause() {
     const element = media.current;
-    if (!element) return;
+    if (!element || !androidWebAudioMayStart()) return;
     if (!element.paused) { element.pause(); return; }
     if (loop && (element.currentTime < loop.a || element.currentTime >= loop.b)) seek(loop.a);
     try { await element.play(); }
-    catch (failure) { if (media.current === element) setPlayError("播放失败：" + String(failure)); }
+    catch (failure) {
+      if (media.current === element && androidWebAudioMayStart()
+        && !(failure instanceof DOMException && failure.name === "AbortError")) {
+        setPlayError("播放失败：" + String(failure));
+      }
+    }
   }
 
   function markB() {
