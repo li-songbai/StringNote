@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "channel": "stable",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "packageId": "app.stringnote.desktop",
-  "versionCode": 2000400,
+  "versionCode": 2000500,
   "architecture": "arm64",
-  "url": "https://github.com/li-songbai/StringNote/releases/download/android-v2.0.4/StringNote-Android-2.0.4-arm64.apk",
-  "sha256": "ac517f634007ac39b719eb3b7fb1fd8a1565af3efdd7050762d27197f7bff210"
+  "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.5/StringNote-Android-2.0.5-arm64.apk",
+  "sha256": "c025b1c2d7e4295673479205c19629fce343c2c34c127298b93776aeee58284b"
 }

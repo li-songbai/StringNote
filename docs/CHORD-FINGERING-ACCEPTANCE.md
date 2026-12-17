@@ -1,6 +1,6 @@
 # 写谱补指法图：Windows / Android 2.0.5 验收
 
-用于复测 Windows / Android 2.0.5 新入口。以下为通过标准，不代表 Android 真机或所有机型已经实测；macOS 2.0.3 Beta 不适用。
+用于复测 Windows / Android 2.0.5 新入口。以下为通过标准，不代表 Android 真机或所有机型已经实测；macOS 2.0.3 Beta 不适用。其他 Core 修复、实际安装升级及渠道验收见 [2.0.5 发布验收记录](RELEASE-2.0.5-QA.md)。
 
 ## 标准调弦：从指型到名称
 
