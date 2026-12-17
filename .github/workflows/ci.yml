@@ -39,7 +39,7 @@ jobs:
         run: |
           node scripts/check-site-release.mjs
           node scripts/check-app-update-manifests.mjs
-          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs docs/scripts/site-clipboard.test.mjs
 
       - name: Setup Rust stable
         if: steps.scope.outputs.windows != 'false'

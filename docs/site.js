@@ -37,15 +37,31 @@
     for(const event of ['pointerenter','focus'])button.addEventListener(event,()=>void get().then(v=>{token=v;}).catch(()=>{}),{once:true});
     if(location.protocol!=='file:')void get().then(value=>{token=value;}).catch(()=>{});
     button.addEventListener('click',async()=>{
+      const ready=get().then(value=>{token=value;return value;});
       try {
-        token??=await get();
         if(!navigator.clipboard||!window.isSecureContext)throw Error('clipboard unavailable');
-        await navigator.clipboard.writeText(token);
+        if(token){
+          await navigator.clipboard.writeText(token);
+        } else if(typeof ClipboardItem==='function'&&typeof navigator.clipboard.write==='function'){
+          // Register the clipboard write inside the gesture, even on a cold cache.
+          const content=ready.then(value=>new Blob([value],{type:'text/plain'}));
+          content.catch(()=>{});
+          await navigator.clipboard.write([new ClipboardItem({'text/plain':content})]);
+        } else {
+          throw Error('clipboard requires a second gesture');
+        }
         status.textContent='已复制，回到弦笺粘贴导入即可。';
       } catch {
-        status.textContent=token?'浏览器没允许复制，请长按选中的文本复制。':'口令暂时加载不到，请打开下方的纯文本口令。';
         manual.open=true;
-        if(token){field.value=token;field.hidden=false;field.focus();field.select();}
+        status.textContent=token?'未能自动复制，已展开手动复制。':'正在加载口令，也可打开下方的纯文本口令。';
+        try {
+          field.value=await ready;
+          field.hidden=false;
+          status.textContent='请手动复制下方整条口令。';
+          if(document.activeElement===button){field.focus();field.select();}
+        } catch {
+          status.textContent='口令暂时加载不到，请打开下方的纯文本口令。';
+        }
       }
     });
   }  }
