@@ -25,6 +25,13 @@
 - 2.0.x 过渡发布可按工作流生成旧 .NET Velopack 桥接资产。稳定版使用 `releases.win.json`，桥接安装程序为 `StringNote-Install-<版本>.exe`（生成时）。不要把它与新安装使用的 NSIS EXE 混为一谈。
 - Windows 本机打包：`npm --prefix app/Xianpu.Tauri run tauri -- build --bundles nsis`。没有正式更新签名时，仅做隔离验收，不将其作为对外更新包。
 
+### Windows 安装后从哪里启动
+
+- Windows 包内更新带 `/UPDATE`。旧 Velopack 过渡安装可能还留有指向 `%LOCALAPPDATA%\StringNote\current\StringNote.exe` 的入口，而 Tauri NSIS 在根目录安装新版，且更新时不重建普通快捷方式。版本检查不能只看更新后自动启动的那一次。
+- 安装钩子只处理默认当前用户安装目录下的新 `StringNote.exe` 已存在、且当前用户「桌面」或「开始菜单 → 程序」根目录里的 `StringNote.lnk` 仍确切指向上述旧路径的情况。不删除旧程序、不新建快捷方式、不改任务栏或自定义入口；跳过 `/NS`、非默认安装位置及经过重解析点的路径。手动覆盖安装若仍保留符合条件的旧入口，也走同一钩子；安装器原有的创建和卸载选项不变。
+- 发布工作流在 NSIS 构建后运行 `./scripts/Test-WindowsUpgradeShortcuts.ps1`（使用 Tauri 缓存的 NSIS 3.13，或用 `-MakeNsis` 指定）。它用一次性目录和两个版本的标记程序，实际从桌面、开始菜单模拟目录的 `.lnk` 打开，检查进程路径、版本、参数和工作目录。不安装或运行正式软件。
+- 发版前在一次性虚拟机或测试用户中留出两份旧入口，从上一正式版通过应用内更新走一遍，再退出所有弦笺进程，分别从桌面、开始菜单启动，核对进程路径和「关于与更新」版本、隔离曲库仍能读写。另测手动覆盖且不勾选新建桌面快捷方式。标记程序回归和打包通过都不能替代这两项正式包验收。
+
 ## 三、Android ARM64
 
 Android 工程已在仓库中。使用合适的 JDK、SDK/NDK 与 Rust `aarch64-linux-android` target；以 [Gradle 配置](../app/Xianpu.Tauri/src-tauri/gen/android/app/build.gradle.kts)与 [Android CI](../.github/workflows/android-core.yml) 为准。目前最低 API 26，编译及目标 API 37，CI 的 NDK 为 r27c。

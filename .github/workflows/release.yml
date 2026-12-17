@@ -108,6 +108,10 @@ jobs:
           npm run tauri -- build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify Windows shortcut migration in isolated fixtures
+        shell: pwsh
+        run: ./scripts/Test-WindowsUpgradeShortcuts.ps1
+
       - name: Extract tag release notes
         id: notes
         shell: pwsh
