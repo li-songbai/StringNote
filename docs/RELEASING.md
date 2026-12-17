@@ -109,7 +109,7 @@ node scripts/prepare-app-update-manifest.mjs macos release.json > macos-next.jso
 ### Gitee 国内镜像
 
 - 使用 [StringNote Gitee 镜像](https://gitee.com/li-songbai/stringnote)。同步代码或 tag 不等于复制 Release 附件。上传同一版原文件及对应校验值，不重新打包、不重签，不镜像应用更新清单。
-- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。当前例子：Windows 2.0.3 安装器和 macOS 2.0.3 双架构 DMG 有已核验的 Gitee 同版包；Android 2.0.4 标签到位不代表附件已同步，未核验同版附件前从 GitHub 下。不要以 Gitee 仍有旧版 APK 作为当前版本已镜像的依据。
+- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。例如 v2.0.3 的 Windows 安装器和双架构 macOS Beta DMG 曾有核验同版包；Android 专用标签与随后 Windows/Android 统一标签都要按**每个实际附件**重新核验。不要以 Gitee 仍有旧版 APK 作为当前版本已镜像的依据。
 - [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G，以仓库实有额度为准。不自动删除历史，不把自动化凭据写进源码或聊天。
 
 ## 本地构建空间

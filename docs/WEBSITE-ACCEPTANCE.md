@@ -1,6 +1,6 @@
 # 弦笺官网验收清单
 
-验收从[官网](https://li-songbai.github.io/StringNote/)开始。当前公开基线：Windows 2.0.3、Android 2.0.4、macOS 2.0.3 Beta。下列勾选以实际结果为准，浏览器模拟和格式校验不能代替设备安装或声音检查。
+验收从[官网](https://li-songbai.github.io/StringNote/)开始。当前公开基线：Windows 2.0.5、Android 2.0.5、macOS 2.0.3 Beta。下列勾选以实际结果为准，浏览器模拟和格式校验不能代替设备安装或声音检查。
 
 ## 发布前后由维护者核对
 
@@ -56,6 +56,12 @@
 - 安卓：用户按手机流程实测后反馈「手机端没问题」。没有逐项录屏，不能据此确认所有聊天客户端、读屏或不同机型。
 - Windows：Gitee 与 GitHub 安装包完整下载且 SHA-256 一致；官方 2.0.3 便携版在隔离曲库启动，并识别公开练琴包。测试窗口可读但未成功激活点击，导入落库与伴奏循环仍未复测。Mac 真机未测。
 - GitHub/Gitee 官网改版所对应的主线和用户文档已对齐。Android 2.0.4 只有标签同步，Gitee APK 附件未镜像，下载仍走 GitHub。
+
+## Windows / Android 2.0.5 下载与写谱补验
+
+- [ ] GitHub v2.0.5 的 Windows 安装器、便携 ZIP、Android ARM64 APK 公开可下载；核对包内版本与签名。macOS 2.0.3 Beta 的两个 DMG 不迁到 v2.0.5。
+- [ ] Gitee 同步源码和标签后，核对实际附件。只有匿名下载完成且 SHA-256 一致的才列为首选；否则官网继续走 GitHub。Android 的应用内更新清单和 Windows 的签名更新另验。
+- [ ] 用测试谱检查「补指法图」：只改当前和弦、关闭再打开仍保留。分别验 Android 触屏和 Windows 键盘；自动化与平台实测单独记录。
 
 ## 跨版本复验明细
 
