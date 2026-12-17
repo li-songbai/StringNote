@@ -1,26 +1,29 @@
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { useAndroidLayout } from "@/platform/android-layout";
-import { useEffect, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { AudioLines, ArrowRight, Play } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  checkLessonQuiz, loadCompletedLessons, normalizeScaleId, saveCompletedLessons, theoryLessons,
-  type LessonCompare, type LessonFocus, type LessonStep, type LessonTier,
+  gradeLessonPick, lessonView, loadCompletedLessons, saveCompletedLessons, theoryLessons,
+  type LessonPick, type LessonProgression, type LessonTier,
 } from "@/theory-lessons";
-import type { ScaleId } from "@/theory";
 
-export type LessonSync = {
-  root: number;
-  scale: ScaleId;
-  chord?: string;
-  caged?: string;
-  threeNps?: boolean;
-  threeNpsPos?: number;
-  tuningId?: string;
-  focus?: LessonFocus;
-};
+export type LessonSync = ReturnType<typeof lessonView> & { stepKey: string };
+
+// The course JSON supports emphasis and short fret/chord tokens, not HTML.
+function LessonText({ text }: { text: string }) {
+  return <>{text.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g).map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={index}><LessonText text={part.slice(2, -2)} /></strong>;
+    }
+    if (part.charCodeAt(0) === 96 && part.charCodeAt(part.length - 1) === 96 && part.length > 2) {
+      return <code key={index} className="font-mono">{part.slice(1, -1)}</code>;
+    }
+    return part;
+  })}</>;
+}
 
 const tierTabs: { id: LessonTier | "all"; label: string }[] = [
   { id: "all", label: "全部" },
@@ -30,12 +33,13 @@ const tierTabs: { id: LessonTier | "all"; label: string }[] = [
   { id: "master", label: "高级" },
 ];
 
-export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayChord, onOpenTuner }: {
+export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayChord, onPlayProgression, onOpenTuner }: {
   tuning: number[];
-  lastClick?: { string: number; fret: number; seq: number };
+  lastClick?: LessonPick;
   onSync: (sync: LessonSync) => void;
   onPlayScale?: () => void;
   onPlayChord?: () => void;
+  onPlayProgression?: (progression: LessonProgression) => void;
   onOpenTuner?: () => void;
 }) {
   const [tier, setTier] = useState<LessonTier | "all">("all");
@@ -44,48 +48,23 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
   const lesson = visible.find((item) => item.id === lessonId) ?? visible[0];
   const [stepIndex, setStepIndex] = useState(0);
   const [compareIdx, setCompareIdx] = useState<number | null>(null);
-  const [quizState, setQuizState] = useState<"idle" | "pass" | "miss">("idle");
   const [completed, setCompleted] = useState<string[]>(() => loadCompletedLessons());
+  const [visit, setVisit] = useState(0);
+  const mountedId = useId();
+  const step = lesson.steps[stepIndex] ?? lesson.steps[0];
+  const compare = compareIdx === null ? undefined : step.compare?.[compareIdx];
+  const stepKey = mountedId + ":" + lesson.id + ":" + stepIndex + ":" + visit;
+  const view = useMemo(() => lessonView(step, compare), [step, compare]);
+  const quizState = gradeLessonPick(stepKey, step.quiz, lastClick, tuning);
+  useLayoutEffect(() => { onSync({ ...view, stepKey }); }, [view, stepKey, onSync]);
 
-  const step: LessonStep = lesson.steps[Math.min(stepIndex, lesson.steps.length - 1)] ?? lesson.steps[0];
-
-  useEffect(() => {
-    setStepIndex(0);
+  function goTo(id: string, index = 0) {
+    if (id === lesson.id && index === stepIndex) return;
+    setLessonId(id);
+    setStepIndex(index);
     setCompareIdx(null);
-    setQuizState("idle");
-  }, [lesson.id]);
-
-  useEffect(() => {
-    setCompareIdx(null);
-    setQuizState("idle");
-    onSync({
-      root: step.root,
-      scale: normalizeScaleId(step.scale),
-      chord: step.highlightChord || undefined,
-      caged: step.showCaged ? (step.cagedFilter || "ALL") : undefined,
-      threeNps: step.showThreeNps || undefined,
-      threeNpsPos: step.showThreeNps ? step.threeNpsPos : undefined,
-      tuningId: step.tuningId || undefined,
-      focus: step.focus,
-    });
-  }, [step, onSync]);
-
-  useEffect(() => {
-    if (!lastClick || !step.quiz) return;
-    const hit = checkLessonQuiz(step.quiz, lastClick.string, lastClick.fret, tuning);
-    setQuizState(hit ? "pass" : "miss");
-  }, [lastClick, step.quiz, tuning]);
-
-  function applyCompare(item: LessonCompare, index: number) {
-    setCompareIdx(index);
-    onSync({
-      root: item.root ?? step.root,
-      scale: normalizeScaleId(item.scale || step.scale),
-      chord: item.chord || undefined,
-      focus: step.focus,
-    });
+    setVisit(n => n + 1);
   }
-
   function toggleCompleted() {
     setCompleted((prev) => {
       const next = prev.includes(lesson.id) ? prev.filter((id) => id !== lesson.id) : [...prev, lesson.id];
@@ -113,7 +92,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
               if (!next) return;
               setTier(next.id);
               const list = next.id === "all" ? theoryLessons : theoryLessons.filter((lesson) => lesson.tier === next.id);
-              if (list[0]) setLessonId(list[0].id);
+              if (list[0]) goTo(list[0].id);
             }}>
             {tierTabs.map((item) => <ToggleGroupItem key={item.id} value={item.id} className="flex-1">{item.label}</ToggleGroupItem>)}
           </ToggleGroup>
@@ -127,7 +106,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             const active = item.id === lesson.id;
             const isDone = completed.includes(item.id);
             return (
-              <button key={item.id} type="button" aria-current={active ? "true" : undefined} onClick={() => setLessonId(item.id)}
+              <button key={item.id} type="button" aria-current={active ? "true" : undefined} onClick={() => goTo(item.id)}
                 className={`flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] transition ${
                   active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
                 }`}>
@@ -168,7 +147,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           </div>}
           <div className="theory-lesson-steps" hidden={compactAndroid} role="group" aria-label="课程步骤">
             {lesson.steps.map((s, idx) => (
-              <button key={s.title} type="button" onClick={() => setStepIndex(idx)} aria-current={idx === stepIndex ? "step" : undefined} title={s.title}
+              <button key={s.title} type="button" onClick={() => goTo(lesson.id, idx)} aria-current={idx === stepIndex ? "step" : undefined} title={s.title}
                 className={`theory-lesson-step cursor-pointer border-b-2 text-[13px] ${
                   idx === stepIndex
                     ? "border-primary font-semibold text-primary"
@@ -189,13 +168,13 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
 
           <div className="max-w-[68ch] space-y-2.5 text-[14.5px] leading-7 text-foreground/90" style={{ whiteSpace: "pre-line" }}>
             <h4 className="m-0 text-base font-bold text-foreground">{stepIndex + 1}. {step.title}</h4>
-            <p className="m-0">{step.body}</p>
+            <p className="m-0"><LessonText text={step.body} /></p>
           </div>
 
           {step.keyFormula && (
             <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3 text-[13px]">
               <div className="font-semibold text-accent-foreground">核心口诀与推导公式</div>
-              <div className="mt-1.5 font-medium leading-relaxed text-foreground">{step.keyFormula}</div>
+              <div className="mt-1.5 font-medium leading-relaxed text-foreground"><LessonText text={step.keyFormula} /></div>
             </div>
           )}
 
@@ -209,18 +188,26 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
                 {step.compare.map((item, idx) => (
                   <Button key={item.label} type="button" size="sm"
                     variant={compareIdx === idx ? "default" : "outline"}
-                    onClick={() => applyCompare(item, idx)}>
+                    aria-pressed={compareIdx === idx}
+                    onClick={() => setCompareIdx(idx)}>
                     {item.label}
                   </Button>
                 ))}
               </div>
+              {compare && <Button type="button" size="sm" variant="outline" onClick={() => setCompareIdx(null)}>回到本步指板</Button>}
               {compareIdx !== null && step.compare[compareIdx] && (
                 <div className="rounded-lg border border-[var(--tint-border)] bg-card px-3.5 py-2.5 text-[13px] leading-relaxed text-foreground">
                   <strong className="mr-1.5 text-primary">{step.compare[compareIdx].label}：</strong>
-                  {step.compare[compareIdx].hint}
+                  <LessonText text={step.compare[compareIdx].hint} />
                 </div>
               )}
             </div>
+          )}
+
+          {onPlayProgression && (compare?.progression ?? step.progression) && (
+            <Button type="button" size="sm" variant="outline" onClick={() => onPlayProgression((compare?.progression ?? step.progression)!)}>
+              <AudioLines aria-hidden="true" />{(compare?.progression ?? step.progression)?.label}
+            </Button>
           )}
 
           {step.quiz && (
@@ -246,13 +233,13 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           </div>
           <div className="theory-lesson-pages">
             <Button type="button" size="sm" variant="outline" disabled={stepIndex <= 0}
-              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}>← 上一步</Button>
+              onClick={() => goTo(lesson.id, stepIndex - 1)}>← 上一步</Button>
             {stepIndex < lesson.steps.length - 1 ? (
               <Button type="button" size="sm" className="rounded-full px-4"
-                onClick={() => setStepIndex((i) => Math.min(lesson.steps.length - 1, i + 1))}>下一步 →</Button>
+                onClick={() => goTo(lesson.id, stepIndex + 1)}>下一步 →</Button>
             ) : nextLesson ? (
               <Button type="button" size="sm" className="rounded-full px-4"
-                onClick={() => setLessonId(nextLesson.id)}>下一课：{nextLesson.code} →</Button>
+                onClick={() => goTo(nextLesson.id)}>下一课：{nextLesson.code} →</Button>
             ) : (
               <Button type="button" size="sm" variant="outline" disabled>已达末步</Button>
             )}

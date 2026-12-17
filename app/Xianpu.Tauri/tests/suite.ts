@@ -1,3 +1,4 @@
+import "./practice-recipes";
 import "./android-update";
 import { prepareAiImport } from "../src/ai-import-preview";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
@@ -16,7 +17,7 @@ import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
-import { cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
+import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
 import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
@@ -33,7 +34,9 @@ import {
 } from "../src/theory-coaches";
 import { checkGithubReleaseUpdate, compareSemver, pickWindowsRelease, resolveDesktopUpdate } from "../src/update-check";
 import { confirmedDeckKey, deckLoopFromDrag } from "../src/real-song-deck";
-import { checkLessonQuiz, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
+import { checkLessonQuiz, gradeLessonPick, lessonQuizWindow, lessonView, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
+import { guitarTunings } from "../src/tunings";
+import { androidLearningFretWindow } from "../src/platform/android-fretboard";
 import { analyzeSongHarmony, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
 import QRCode from "qrcode";
 import { exportScoreMidi, exportTabMidi } from "../src/midi-export";
@@ -56,6 +59,20 @@ const std = [40, 45, 50, 55, 59, 64];
 assert.deepEqual(cagedPositionBands("C:0")?.[0], [0, 3]);
 assert.deepEqual(cagedPositionBands("C:12")?.[0], [12, 15]);
 assert.equal(cagedPositionBands("ALL"), undefined);
+// Spider drills train each finger permutation in both directions on every string.
+for (const [id, frets] of [["u1_spider_1234", [5, 6, 7, 8]], ["u1_spider_1324", [5, 7, 6, 8]]] as const) {
+  const preset = drillPresets.find((p) => p.id === id)!;
+  const steps = generateDrill(preset, 0, std);
+  assert.equal(steps.length, 48, id + ": all six strings play four notes in each direction");
+  const ascending = std.flatMap((midi, string) => frets.map((fret) => ({ string, fret, midi: midi + fret })));
+  assert.deepEqual(steps.flatMap((s) => s.notes), [...ascending, ...ascending.slice().reverse()]);
+  const bars = drillScore(preset, 0, std, preset.bpm, steps).TabSections![0].Bars;
+  assert.deepEqual(bars.map((bar) => bar.Notes.length), [16, 16, 16]);
+  assert.deepEqual(bars[1].Notes.slice(8, 12).map((note) => [note.StringIndex, note.Fret]),
+    frets.slice().reverse().map((fret) => [0, String(fret)]));
+  const moved = generateDrill(preset, 0, std, "", undefined, { fixedWindowStartFret: 7 });
+  assert.deepEqual(moved.slice(24, 28).map((s) => s.notes[0].fret), frets.slice().reverse().map((fret) => fret + 2));
+}
 const spider = drillPresets.find((preset) => preset.id === "u1_spider_1324")!;
 const firstSpiderNotes = (id: string, window?: readonly [number, number]) =>
   generateDrill({ ...spider, position: defaultDrillPosition }, 0, std, id, window).slice(0, 4).map((step) => step.notes[0].fret);
@@ -834,6 +851,66 @@ const quiz1 = theoryLessons[0].steps[2].quiz!;
 assert.equal(checkLessonQuiz(quiz1, 1, 3, std), true);
 assert.equal(checkLessonQuiz(quiz1, 1, 2, std), false);
 results.lessons = theoryLessons.length;
+
+// Check the full course catalog, including intentional local capo and quiz reachability.
+const courseIds = new Set<string>();
+let courseSteps = 0, courseQuizzes = 0, courseComparisons = 0;
+for (const lesson of theoryLessons) {
+  assert.ok(!courseIds.has(lesson.id), "unique course progress key: " + lesson.id);
+  courseIds.add(lesson.id);
+  for (const [index, step] of lesson.steps.entries()) {
+    courseSteps++;
+    const name = lesson.code + "." + (index + 1);
+    assert.ok(Object.hasOwn(scales, step.scale), name + " known scale");
+    assert.ok(Object.hasOwn(guitarTunings, step.tuningId), name + " known tuning");
+    for (const [choice, compare] of [undefined, ...(step.compare ?? [])].entries()) {
+      if (compare) courseComparisons++;
+      if (compare?.scale) assert.ok(Object.hasOwn(scales, compare.scale), name + " known alternate scale");
+      const view = lessonView(step, compare);
+      const tuning = guitarTunings[view.tuningId].midi.map(n => n + view.capo);
+      const shape = view.frets;
+      assert.ok(view.capo >= 0 && view.capo <= 12, name + " valid capo");
+      if (shape) assert.ok(shape.length === 6 && shape.every(f => f === null || Number.isInteger(f) && f >= 0 && f <= MAX_FRET), name + " full shape");
+      const progression = compare?.progression ?? step.progression;
+      if (progression) {
+        assert.equal(view.tuningId, "standard", name + " progression uses capo-aware standard tuning renderer");
+        assert.ok(progression.frets.length > 1, name + " progression must have multiple chord events");
+        assert.ok(progression.frets.every(frets => frets.length === 6 && frets.filter(f => f !== null).length > 2
+          && frets.every(f => f === null || Number.isInteger(f) && f >= 0 && f <= MAX_FRET)), name + " playable progression shapes");
+      }
+      if (!view.quiz || choice > 0) continue;
+      courseQuizzes++;
+      const focus = view.focus?.minFret !== undefined || view.focus?.maxFret !== undefined
+        ? [view.focus.minFret ?? 0, view.focus.maxFret ?? MAX_FRET] : undefined;
+      const window = androidLearningFretWindow("auto", lessonQuizWindow(view.quiz, tuning, focus), undefined, MAX_FRET);
+      const hits = tuning.flatMap((_, string) => Array.from({ length: MAX_FRET + 1 }, (_, fret) =>
+        checkLessonQuiz(view.quiz!, string, fret, tuning) ? { string, fret } : null).filter(point => !!point));
+      assert.ok(hits.some(p => p.fret >= window[0] && p.fret <= window[1]), name + " target reachable on compact board");
+      assert.equal(gradeLessonPick(name, view.quiz, { ...hits[0], stepKey: name }, tuning), "pass");
+      assert.equal(gradeLessonPick(name, view.quiz, { ...hits[0], stepKey: "previous-step" }, tuning), "idle");
+    }
+  }
+}
+assert.deepEqual([courseSteps,courseQuizzes,courseComparisons], [88,25,70]);
+const lessonStep = (lesson: number, step: number) => theoryLessons[lesson - 1].steps[step - 1];
+const capoQuiz = lessonView(lessonStep(5,3));
+assert.equal(capoQuiz.capo, 3);
+assert.equal(gradeLessonPick("5.3", capoQuiz.quiz, { string: 1, fret: 3, stepKey: "5.3" }, std.map(n => n + capoQuiz.capo)), "pass");
+assert.equal(lessonView(lessonStep(1,3)).capo, 0);
+assert.deepEqual(lessonStep(19,2).compare?.map(compare => lessonView(lessonStep(19,2), compare).frets),
+  [[null,0,2,2,1,0],[5,7,7,5,5,5]]);
+assert.equal(lessonView(lessonStep(18,1)).mode, "caged");
+assert.equal(lessonView(lessonStep(18,1)).chord, "C");
+assert.deepEqual([lessonView(lessonStep(26,4)).mode, lessonView(lessonStep(26,4)).scale], ["scale","lydian"]);
+const cadences = lessonStep(21,2).compare?.map(compare => compare.progression?.frets);
+assert.deepEqual(cadences, [[[3,2,0,0,0,1],[null,3,2,0,1,0]],[[3,2,0,0,0,1],[null,0,2,2,1,0]]]);
+const borrowedNote = { string: 0, fret: 4, stepKey: "24.3.last-visit" };
+assert.equal(gradeLessonPick("24.3.last-visit", lessonStep(24,3).quiz, borrowedNote, std), "pass");
+assert.equal(gradeLessonPick("25.3.current-visit", lessonStep(25,3).quiz, borrowedNote, std), "idle");
+assert.equal(gradeLessonPick("25.3.current-visit", lessonStep(25,3).quiz, { ...borrowedNote, stepKey: "25.3.current-visit" }, std), "pass");
+results.courseSteps = courseSteps;
+results.courseQuizzes = courseQuizzes;
+results.courseComparisons = courseComparisons;
 
 // 7. Harmony analyzer & zero-barre capo advisor
 const bbSong: Score = {

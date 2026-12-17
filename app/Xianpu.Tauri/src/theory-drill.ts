@@ -1,11 +1,26 @@
 import catalog from "./theory-drill-presets.json";
-import { cagedPositions, MAX_FRET, pitchClass, pitchNames, scalePitches, threeNotePositions, type ScaleId } from "./theory";
+import { cagedPositions, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "./theory";
 import type { Score } from "./score";
 import type { TabBar } from "./tab";
 
 type Preset = Omit<(typeof catalog)[number], "scale"> & { scale: ScaleId };
 export const drillPresets = catalog as Preset[];
 export const defaultDrillPosition = "FollowCaged";
+export type DrillRecipe = Partial<Pick<Preset, "position" | "subdivision" | "accent">>;
+
+// The catalogue defines the teaching default. A deliberate UI override is shared
+// by the realtime drill and printable workbook rather than re-created there.
+export function resolveDrillPreset(preset: Preset, recipe?: DrillRecipe): Preset {
+  return { ...preset, ...recipe };
+}
+
+export function usesDrillPosition(preset: Preset) {
+  return !/^(?:Slide|DoubleStop)/.test(preset.pattern);
+}
+
+export function supportsDrill3nps(preset: Preset) {
+  return usesDrillPosition(preset) && !/^(?:Circle|Spider)/.test(preset.pattern) && scales[preset.scale].intervals.length === 7;
+}
 
 export function normalizeDrillBpm(value: number, fallback: number) {
   return Math.min(240, Math.max(30, Math.round(Number.isFinite(value) ? value : fallback)));
@@ -47,20 +62,48 @@ function fixedBounds(options?: DrillOptions): DrillPositionBounds {
   return [low, Math.min(MAX_FRET, low + 3)];
 }
 
-function positionNotes(preset: Preset, root: number, tuning: number[], positionId: string, options?: DrillOptions) {
-  if (preset.position === "FixedWindow5To8") {
-    const [low, high] = fixedBounds(options);
-    return ordered(windowNotes(root, preset.scale, tuning, low, high));
-  }
-  const positions = preset.position === "ThreeNotesPerString" || (preset.position === defaultDrillPosition && /^\d+$/.test(positionId))
+function requestedBounds(bounds: DrillPositionBounds | undefined, options?: DrillOptions): DrillPositionBounds {
+  if (!bounds || !bounds.every(Number.isFinite)) return fixedBounds(options);
+  const low = Math.max(0, Math.min(MAX_FRET, Math.round(Math.min(...bounds))));
+  const high = Math.max(low, Math.min(MAX_FRET, Math.round(Math.max(...bounds))));
+  return [low, high];
+}
+
+function positionNotes(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions) {
+  const inWindow = ([low, high]: DrillPositionBounds) => windowNotes(root, preset.scale, tuning, low, high);
+  if (preset.position === "FixedWindow5To8") return inWindow(fixedBounds(options));
+
+  const explicit3nps = preset.position === "ThreeNotesPerString";
+  const follows3nps = preset.position === defaultDrillPosition && /^\d+$/.test(positionId);
+  // The Theory board may show a seven-tone substitute for a non-seven-tone
+  // scale. In a drill that would change the notes being taught.
+  if (explicit3nps && !supportsDrill3nps(preset)) return [];
+  if (follows3nps && !supportsDrill3nps(preset)) return inWindow(requestedBounds(bounds, options));
+
+  const positions = explicit3nps || follows3nps
     ? threeNotePositions(root, preset.scale, tuning)
     : cagedPositions(root, preset.scale, tuning);
-  const position = positions.find((item) => item.id === positionId) ?? positions[0];
-  if (!position) {
-    const [low, high] = fixedBounds(options);
-    return ordered(windowNotes(root, preset.scale, tuning, low, high));
+  const exact = positions.find((item) => item.id === positionId);
+  const [low, high] = requestedBounds(bounds, options);
+  if (!explicit3nps && bounds && (!exact || exact.frets.some((row) => row.some((fret) => fret < low || fret > high)))) {
+    // IDs can differ when the selected board and exercise use different scales.
+    // Keep the region the player chose and filter by the exercise scale.
+    return inWindow([low, high]);
   }
-  return ordered(position.frets.flatMap((row, string) => row.map((fret) => spot(tuning, string, fret))));
+  const position = exact ?? positions[0];
+  if (!position) return explicit3nps ? [] : inWindow([low, high]);
+  return position.frets.flatMap((row, string) => row.map((fret) => spot(tuning, string, fret)));
+}
+
+function rollingFourths(notes: DrillNote[]) {
+  const positions = new Map(notes.map((note) => [note.string * (MAX_FRET + 1) + note.fret, note]));
+  const pairs = [...notes].sort((a, b) => a.string - b.string || a.fret - b.fret).flatMap((note) => {
+    // Open strings cannot be fretted with a rolling finger. The B/G pair
+    // also is not a fourth at the same fret in standard tuning.
+    const next = positions.get((note.string + 1) * (MAX_FRET + 1) + note.fret);
+    return note.fret > 0 && next && next.midi - note.midi === 5 ? [[note, next]] : [];
+  });
+  return [...pairs, ...pairs.slice(0, -1).reverse().map(([low, high]) => [high, low])].flat();
 }
 
 function doubleStops(pattern: string, root: number, scale: ScaleId, tuning: number[]) {
@@ -123,20 +166,22 @@ function patterned(notes: DrillNote[], pattern: string) {
   }
   if (pattern.startsWith("Arp")) {
     const intervals = pattern.includes("7th") ? [0, 2, 4, 6] : [0, 2, 4];
-    return notes.flatMap((_, index) => {
-      if (index + intervals[intervals.length - 1] >= notes.length) return [];
-      const chord = intervals.map((step) => notes[index + step]);
-      return pattern.includes("Alt") ? (index % 2 === Number(pattern.endsWith("Up")) ? chord.reverse() : chord)
-        : pattern.endsWith("Down") ? chord.reverse() : chord;
+    const chords = notes.flatMap((_, index) => index + intervals[intervals.length - 1] < notes.length
+      ? [intervals.map((step) => notes[index + step])] : []);
+    const descending = pattern.endsWith("Down");
+    if (descending) chords.reverse();
+    return chords.flatMap((chord, index) => {
+      const reverse = pattern.includes("Alt") ? index % 2 === (descending ? 0 : 1) : descending;
+      return reverse ? chord.reverse() : chord;
     });
   }
   return upDown(notes);
 }
 
-function drillWindow(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions): DrillPositionBounds {
+export function drillWindow(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions): DrillPositionBounds {
   if (preset.position === "FixedWindow5To8") return fixedBounds(options);
   if (preset.position !== defaultDrillPosition || !positionId) return fixedBounds(options);
-  const frets = bounds ?? positionNotes(preset, root, tuning, positionId, options).map((note) => note.fret);
+  const frets = bounds ?? positionNotes(preset, root, tuning, positionId, bounds, options).map((note) => note.fret);
   if (!frets.length) return fixedBounds(options);
   return [Math.max(0, Math.min(MAX_FRET - 3, Math.min(...frets))),
     Math.min(MAX_FRET, Math.max(...frets))];
@@ -148,7 +193,7 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
     const [start] = drillWindow(preset, root, tuning, positionId, bounds, options);
     const frets = (preset.pattern.endsWith("1324") ? [0, 2, 1, 3] : [0, 1, 2, 3]).map((fret) => start + fret);
     const ascending = tuning.flatMap((_, string) => frets.map((fret) => spot(tuning, string, fret)));
-    groups = single([...ascending, ...ascending.slice(0, -4).reverse()]);
+    groups = single([...ascending, ...ascending.slice().reverse()]);
   } else if (preset.pattern.startsWith("Slide")) {
     groups = slideHighway(preset, root, tuning);
   } else if (preset.pattern.startsWith("DoubleStop")) {
@@ -169,9 +214,11 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
       }));
     }).flat();
   } else {
-    const notes = positionNotes(preset, root, tuning, positionId, options);
-    const sequence = patterned(notes, preset.pattern);
-    groups = single(sequence.length ? sequence : notes);
+    const spots = positionNotes(preset, root, tuning, positionId, bounds, options);
+    const notes = ordered(spots);
+    const rolling = preset.pattern === "Skip4thParallel";
+    const sequence = rolling ? rollingFourths(spots) : patterned(notes, preset.pattern);
+    groups = single(sequence);
   }
   return groups.map((group, index) => {
     const beat = index % preset.subdivision === 0;
@@ -183,10 +230,28 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
   });
 }
 
+// Play and save the same 4/4 bars. Missing cells in the final bar are
+// explicit rests, not a short loop that advances the downbeat.
+export function drillTimeline(preset: Preset, steps: DrillStep[]): DrillStep[] {
+  const columns = 4 * preset.subdivision;
+  const missing = (columns - steps.length % columns) % columns;
+  if (!missing) return steps;
+  return [...steps, ...Array.from({ length: missing }, (_, index): DrillStep => ({
+    notes: [], accent: false, beat: (steps.length + index) % preset.subdivision === 0,
+  }))];
+}
+
+export function drillPlaybackRange(preset: Preset, steps: DrillStep[], range?: readonly [number, number] | null) {
+  const timeline = drillTimeline(preset, steps);
+  const perBar = 4 * preset.subdivision;
+  const first = range ? range[0] * perBar : 0;
+  return { first, perBar, sequence: range ? timeline.slice(first, (range[1] + 1) * perBar) : timeline };
+}
+
 export function drillScore(preset: Preset, root: number, tuning: number[], bpm: number, steps: DrillStep[]): Score {
   const columns = 4 * preset.subdivision;
   const bars: TabBar[] = [];
-  for (const [index, event] of steps.entries()) {
+  for (const [index, event] of drillTimeline(preset, steps).entries()) {
     const column = index % columns;
     if (column === 0) bars.push({
       ColumnCount: columns, Notes: [], ColumnMetas: [], Marker: event.key === undefined ? undefined : pitchNames[event.key],
@@ -195,7 +260,7 @@ export function drillScore(preset: Preset, root: number, tuning: number[], bpm: 
     for (const note of event.notes) {
       bar.Notes.push({ StringIndex: 5 - note.string, Column: column, Fret: String(note.fret), LinkToNext: event.slide ? "Slide" : undefined });
     }
-    bar.ColumnMetas.push({ Column: column, IsRest: false, Accent: event.accent,
+    bar.ColumnMetas.push({ Column: column, IsRest: !event.notes.length, Accent: event.accent,
       Duration: preset.subdivision === 4 ? 16 : 8, TupletGroup: preset.subdivision === 3 ? 3 : undefined });
   }
   return {

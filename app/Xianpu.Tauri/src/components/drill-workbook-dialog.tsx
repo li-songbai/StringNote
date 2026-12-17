@@ -5,7 +5,7 @@ import { BookOpenCheck, FileDown, ImageDown, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StudioDialog } from "@/components/studio-dialog";
 import { drillPresets, type DrillOptions } from "@/theory-drill";
-import { buildWorkbookScore } from "@/theory-drill-log";
+import { buildWorkbookScore, type DrillWorkbookContext } from "@/theory-drill-log";
 import { drawScore, layoutScore } from "@/score";
 import { canvasPng, printScore, renderPdf } from "@/print";
 import { pitchNames } from "@/theory";
@@ -28,6 +28,8 @@ export function DrillWorkbookDialog({
   tuning,
   position,
   drillOptions,
+  context,
+  activeSpeed,
   bestBpms,
   selectedIds,
   onChangeSelectedIds,
@@ -39,6 +41,8 @@ export function DrillWorkbookDialog({
   tuning: number[];
   position: string;
   drillOptions?: DrillOptions;
+  context?: DrillWorkbookContext;
+  activeSpeed?: { id: string; bpm: number };
   bestBpms: Record<string, number>;
   selectedIds: string[];
   onChangeSelectedIds: (ids: string[]) => void;
@@ -68,10 +72,12 @@ export function DrillWorkbookDialog({
     for (const id of orderedIds) {
       if (bestBpms[id] && bestBpms[id] >= 30) overrides[id] = bestBpms[id];
     }
-    return {
-      count: orderedIds.length,
-      score: buildWorkbookScore(orderedIds, root, tuning, position, overrides, drillOptions),
-    };
+    if (activeSpeed) overrides[activeSpeed.id] = activeSpeed.bpm;
+    const score = buildWorkbookScore(orderedIds, root, tuning, position, overrides, drillOptions, context);
+    const count = score.TabSections.length;
+    if (!count) { message("这些课在当前配方下没有可打印的练习音。", true); return null; }
+    if (count < orderedIds.length) { message("练习册略过了当前配方中没有练习音的课程。"); }
+    return { count, score };
   }
 
   function handleVectorPrint() {

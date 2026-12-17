@@ -2,7 +2,7 @@ import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { StudioDialog } from "@/components/studio-dialog";
 import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { usePlatform } from "@/platform";
-import { activeDrillFrets, activeShapeFrets, androidFretWindow, androidLearningFretWindow } from "@/platform/android-fretboard";
+import { activeShapeFrets, androidFretWindow, androidLearningFretWindow, drillPreferredFrets } from "@/platform/android-fretboard";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +29,7 @@ import { EarTrainer } from "@/components/ear-trainer";
 import { RealSongDeck } from "@/components/real-song-deck";
 import type { DeckBridge, DeckKeyChoice } from "@/real-song-deck";
 import { TheoryLessons, type LessonSync } from "@/components/theory-lessons";
-import type { LessonFocus } from "@/theory-lessons";
+import { lessonQuizWindow, type LessonProgression } from "@/theory-lessons";
 import type { JamTargetPitchClasses } from "@/theory-coaches";
 import type { DrillPositionBounds, DrillStep } from "@/theory-drill";
 import { chordDegreeName, parseKeyName } from "@/harmony";
@@ -107,13 +107,13 @@ export function TheoryStudio({
   onSoloFromFretboard?: (context: FretboardSoloContext) => void;
   deckBridge?: DeckBridge;
 }) {
-  const [tuningId, setTuning] = useState<Tuning>("standard");
-  const [root, setRoot] = useState(songGroove?.root ?? 0);
-  const [scale, setScale] = useState<ScaleId>(songGroove?.minor ? "natural_minor" : "major");
-  const [layer, setLayer] = useState<Layer>("scale");
-  const [positionId, setPositionId] = useState("");
+  const [freeTuningId, setTuning] = useState<Tuning>("standard");
+  const [freeRoot, setRoot] = useState(songGroove?.root ?? 0);
+  const [freeScale, setScale] = useState<ScaleId>(songGroove?.minor ? "natural_minor" : "major");
+  const [freeLayer, setLayer] = useState<Layer>("scale");
+  const [freePosition, setPositionId] = useState("");
   const [labels, setLabels] = useState<LabelMode>("degree");
-  const [capo, setCapo] = useState(0);
+  const [freeCapo, setCapo] = useState(0);
   const [capsules, setCapsules] = useState(false);
   const [importingNotes, setImportingNotes] = useState(false);
   const notesImport = useRef(false);
@@ -133,8 +133,8 @@ export function TheoryStudio({
   const timers = useRef<number[]>([]);
   const pendingShape = useRef(0);
   const [wood, setWood] = useState<"maple" | "rosewood">("maple");
-  const [selected, setSelected] = useState<{ string: number; fret: number; seq: number }>();
-  const [chord, setChord] = useState(initialChord || "C");
+  const [selected, setSelected] = useState<{ string: number; fret: number; seq: number; stepKey?: string }>();
+  const [freeChord, setChord] = useState(initialChord || "C");
   const [fetchedShapes, setShapes] = useState<Shape[]>([]);
   const [shapeKey, setShapeKey] = useState("");
   const [shapeIndex, setShapeIndex] = useState(0);
@@ -149,7 +149,19 @@ export function TheoryStudio({
   const [addedChord, setAddedChord] = useState<{ id: number; step: ProgressionStep }>();
   const [importedGrooveChords, setImportedGrooveChords] = useState<{ id: number; steps: ProgressionStep[] }>();
   const [jamTarget, setJamTarget] = useState<JamTargetPitchClasses | null>(null);
-  const [lessonFocus, setLessonFocus] = useState<LessonFocus | null>(null);
+  const [lessonBoard, setLessonBoard] = useState<LessonSync | null>(null);
+  const currentLesson = panel === "lessons" ? lessonBoard : null;
+  const tuningId = currentLesson?.tuningId ?? freeTuningId;
+  const capo = currentLesson?.capo ?? freeCapo;
+  const root = currentLesson?.root ?? freeRoot;
+  const scale = currentLesson?.scale ?? freeScale;
+  const layer = currentLesson?.mode ?? freeLayer;
+  const positionId = currentLesson?.position ?? freePosition;
+  const chord = currentLesson?.chord ?? freeChord;
+  const setBoardPosition = (position: string) => {
+    if (currentLesson) setLessonBoard(current => current ? { ...current, position } : current);
+    else setPositionId(position);
+  };
   const [earFretPick, setEarFretPick] = useState<{ pc: number; seq: number }>();
   const [hoveredCell, setHoveredCell] = useState<{ string: number; fret: number; midi: number } | null>(null);
   const draggingRef = useRef(false);
@@ -223,16 +235,30 @@ export function TheoryStudio({
   const focusFrets = focusedCoordinate && active
     ? (boardLayer === "caged" ? (active.bands ?? cagedPositionBands(active.id))?.flat() ?? active.frets.flat() : active.frets.flat())
     : undefined;
-  const activeLessonFocus = panel === "lessons" ? lessonFocus : null;
+  const queryKey = `${chord}:${tuning.join(",")}`;
+  const shapes = shapeKey === queryKey ? fetchedShapes : [];
+  const lessonShape = currentLesson?.chord ? currentLesson.frets ?? shapes[0] : undefined;
+  const activeShape = grooveShape ?? (
+    boardLayer === "chord"
+      ? (currentLesson ? lessonShape : panel === "anatomy" && customAnatomyShape ? customAnatomyShape : shapes[shapeIndex])
+      : boardLayer === "identify" ? picked : undefined
+  );
+  const lessonChordPitches = currentLesson?.showChordTones && lessonShape
+    ? new Set(lessonShape.flatMap((fret, string) => fret === null ? [] : [pitchClass(tuning[string] + fret)])) : undefined;
+  const activeLessonFocus = currentLesson?.focus;
   const lessonFretRange = activeLessonFocus?.minFret !== undefined || activeLessonFocus?.maxFret !== undefined
     ? [activeLessonFocus.minFret ?? 0, activeLessonFocus.maxFret ?? MAX_FRET] : undefined;
   const usesOpenStrings = compactAndroid && androidBoardChoice === "auto" && lessonFretRange?.[0] === 0 && lessonFretRange?.[1] === 0;
+  const drillFocusFrets = panel === "drill" ? drillPreferredFrets(focusFrets, drillStep, drillNext) : undefined;
+  const lessonWindow = currentLesson ? lessonQuizWindow(currentLesson.quiz, tuning, lessonFretRange ?? focusFrets ?? activeShapeFrets(lessonShape)) : undefined;
+  const boardFocusFrets = currentLesson ? lessonWindow : drillFocusFrets ?? focusFrets;
   const [firstFret, lastFret] = compactAndroid
-    ? androidLearningFretWindow(androidBoardChoice, focusFrets ?? lessonFretRange ?? activeDrillFrets(drillStep, drillNext),
-      activeShapeFrets(panel === "anatomy" ? (customAnatomyShape ?? (shapeKey === chord + ":" + tuning.join(",") ? fetchedShapes[shapeIndex] : undefined)) : grooveShape), MAX_FRET)
-    : androidFretWindow(androidPractice ? focusFrets : undefined, MAX_FRET);
+    ? androidLearningFretWindow(androidBoardChoice, boardFocusFrets,
+      activeShapeFrets(panel === "anatomy" ? (customAnatomyShape ?? shapes[shapeIndex]) : grooveShape), MAX_FRET)
+    : androidFretWindow(androidPractice ? boardFocusFrets : undefined, MAX_FRET);
   const fittedFrets = androidPractice ? fretNumbers.slice(firstFret, lastFret + 1) : fretNumbers;
   const fittedFocus = androidPractice && (firstFret > 0 || lastFret < MAX_FRET);
+  const selectFretWindow = compactAndroid && !fittedFocus && !currentLesson?.quiz;
   const xStart = androidPractice ? fretLeft(firstFret) : 0;
   const xWidth = androidPractice ? fretRight(lastFret) - xStart : totalFretWeight;
   const boardViewBox = [xStart, 0, xWidth, 60].join(" ");
@@ -243,9 +269,10 @@ export function TheoryStudio({
     const letter = cagedLetter(position.id);
     const isNps = boardLayer === "3nps";
     if (isNps ? (active && position.id !== active.id) : (!letter || (cagedFocus && letter !== cagedFocus))) return [];
-    if (fittedFocus && active?.id !== position.id) return [];
+    if (fittedFocus && active?.id !== position.id && (active || !currentLesson)) return [];
     const bands = isNps ? position.frets.map((frets) => [frets[0], frets[frets.length - 1]] as const) : (position.bands ?? cagedPositionBands(position.id));
     if (!bands) return [];
+    if (!bands.some(([low, high]) => high >= firstFret && low <= lastFret)) return [];
     const topDown = [...bands].reverse();
     const rightEdge = topDown.flatMap(([, last], row) => [[fretRight(last) - 0.35, row * 10 + 0.5], [fretRight(last) - 0.35, row * 10 + 9.5]]);
     const leftEdge = topDown.flatMap(([first], row) => [[fretLeft(first) + 0.35, row * 10 + 0.5], [fretLeft(first) + 0.35, row * 10 + 9.5]]).reverse();
@@ -254,7 +281,7 @@ export function TheoryStudio({
     const color = isNps ? npsColors[Number(position.id)] : cagedColors[letter!];
     const label = isNps ? `第 ${Number(position.id) + 1} 把 · ${position.label}` : position.label;
     return [{ position, marker, label, color, path: [...rightEdge, ...leftEdge].map((pair) => pair.join(",")).join(" "),
-      center: (((fretLeft(low) + fretRight(high)) / 2 - xStart) / xWidth) * 100 }];
+      center: Math.max(4, Math.min(96, (((fretLeft(low) + fretRight(high)) / 2 - xStart) / xWidth) * 100)) }];
   }) : [];
   const practiceFrets = panel === "drill" ? active?.frets.flat() : undefined;
   const practiceLow = practiceFrets?.length ? Math.min(...practiceFrets) : undefined;
@@ -262,13 +289,6 @@ export function TheoryStudio({
   const practiceBounds = useMemo<DrillPositionBounds | undefined>(() => practiceLow === undefined || practiceHigh === undefined
     ? undefined : [practiceLow, practiceHigh], [practiceLow, practiceHigh]);
   const allowed = scalePitches(boardRoot, boardScale);
-  const queryKey = `${chord}:${tuning.join(",")}`;
-  const shapes = shapeKey === queryKey ? fetchedShapes : [];
-  const activeShape = grooveShape ?? (
-    boardLayer === "chord"
-      ? (panel === "anatomy" && customAnatomyShape ? customAnatomyShape : shapes[shapeIndex])
-      : boardLayer === "identify" ? picked : undefined
-  );
   const activeJam = panel === "groove" ? jamTarget : null;
   const drillTrajectory = useMemo(() => {
     if (panel !== "drill" || !drillStep?.notes[0] || !drillNext?.notes[0]) return null;
@@ -402,7 +422,7 @@ export function TheoryStudio({
     setDrillNext(null);
     setGrooveShape(null);
     setCustomAnatomyShape(null);
-    if (target !== "lessons") setLessonFocus(null);
+    if (target !== "lessons") setLessonBoard(null);
     if (target !== "groove") setJamTarget(null);
     if (target !== "ear") requestWarmup(0);
     if (target === "groove") setGrooveMounted(true);
@@ -424,38 +444,18 @@ export function TheoryStudio({
     void audition(points.map(({ string, fret }) => tuning[string] + fret), style === "strum" ? .018 : style === "arpeggio" ? .16 : 0, points);
   }
 
-  const syncFromLesson = useCallback((sync: LessonSync) => {
-    setRoot(sync.root);
-    setScale(sync.scale);
-    if (sync.tuningId && sync.tuningId in guitarTunings) {
-      setTuning(sync.tuningId as Tuning);
-    }
-    setLessonFocus(sync.focus ?? null); setAndroidBoardChoice("auto");
-    if (sync.chord) {
-      setLayer("chord");
-      setChord(sync.chord);
-      setCustomAnatomyShape(null);
-      setPositionId("");
-    } else if (sync.threeNps) {
-      setLayer("3nps");
-      setPositionId(sync.threeNpsPos && sync.threeNpsPos > 0 ? String(sync.threeNpsPos - 1) : "");
-    } else if (sync.caged) {
-      setLayer("caged");
-      setPositionId(sync.caged !== "ALL" ? sync.caged : "");
-    } else {
-      setLayer("scale");
-      setPositionId("");
-    }
-  }, []);
+  const syncFromLesson = useCallback((sync: LessonSync) => { setLessonBoard(sync); }, []);
+  const requestedChord = currentLesson ? currentLesson.chord : layer === "chord" ? chord : undefined;
+  const pinnedLessonShape = currentLesson?.frets;
 
   useEffect(() => {
-    if (layer !== "chord") return;
+    if (!requestedChord || pinnedLessonShape) return;
     let mounted = true;
     setShapes([]);
     setShapeIndex(0);
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void invoke<Shape[]>("theory_chord_shapes", { name: chord, tuning })
+      void invoke<Shape[]>("theory_chord_shapes", { name: requestedChord, tuning })
         .then((result) => { if (mounted) {
           setShapes(result);
           setShapeKey(queryKey);
@@ -466,7 +466,7 @@ export function TheoryStudio({
         .finally(() => { if (mounted) setLoading(false); });
     }, 140);
     return () => { mounted = false; window.clearTimeout(timer); };
-  }, [layer, chord, queryKey, tuning, message]);
+  }, [requestedChord, pinnedLessonShape, queryKey, tuning, message]);
 
   useEffect(() => {
     if (layer !== "identify") return;
@@ -568,10 +568,30 @@ export function TheoryStudio({
   }
 
   function playTriad() {
-    const points = activeShape?.flatMap((fret, string) => fret === null ? [] : [{ fret, string }]);
+    if (currentLesson?.chord && !lessonShape) {
+      message("指法尚未准备好，请稍后再试听。", true);
+      return;
+    }
+    const points = (lessonShape ?? activeShape)?.flatMap((fret, string) => fret === null ? [] : [{ fret, string }]);
     if (points?.length) { void audition(points.map((point) => tuning[point.string] + point.fret), .035, points); return; }
     void audition([0, scales[boardScale].minor ? 3 : 4, 7].map((step) => 48 + boardRoot + step), .035);
   }
+
+  // The lesson currently supplies standard-tuning shapes. Use the existing
+  // native grouped playback; a cadence is not one strum of flattened notes.
+  function playLessonProgression(progression: LessonProgression) {
+    if (!currentLesson || muted) return;
+    if (currentLesson.tuningId !== "standard") {
+      message("这段进行只提供标准调弦按法。", true);
+      return;
+    }
+    cancelAudition();
+    void invoke("audition_score_progression", { frets: progression.frets, capo: String(capo), tone, bpm: 100 })
+      .catch(error => message("和弦进行试听失败：" + String(error), true));
+  }
+  useEffect(() => {
+    if (currentLesson) cancelAudition();
+  }, [currentLesson?.stepKey, currentLesson?.chord, pinnedLessonShape]);
 
   const workbenchId = useId();
   const tabs = mode === "drill"
@@ -604,12 +624,12 @@ export function TheoryStudio({
       </div>
       <div className="grid grid-cols-2 gap-2">
         <label className="grid gap-1 text-muted-foreground">调弦
-          <StudioSelect label="指板调弦" value={tuningId} onChange={(value) => {
+          <StudioSelect label="指板调弦" value={tuningId} disabled={!!currentLesson} onChange={(value) => {
             setTuning(value as Tuning); setPositionId(""); setSelected(undefined);
           }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} />
         </label>
         <label className="grid gap-1 text-muted-foreground">变调夹 (Capo)
-          <StudioSelect label="指板变调夹" value={capo}
+          <StudioSelect label="指板变调夹" value={capo} disabled={!!currentLesson}
             onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
             options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} />
         </label>
@@ -619,7 +639,7 @@ export function TheoryStudio({
           <Button type="button" size="xs" variant={capsules ? "secondary" : "outline"}
             aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>
         )}
-        <Button type="button" size="xs" variant="outline" disabled={!songContext?.key} onClick={syncScore}>
+        <Button type="button" size="xs" variant="outline" disabled={!songContext?.key || !!currentLesson} onClick={syncScore}>
           <RefreshCw className="size-3.5" aria-hidden="true" />同步曲谱调号
         </Button>
         <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
@@ -698,33 +718,33 @@ export function TheoryStudio({
   const boardControls = (
 <div className="theory-controls border-t border-border/80 pt-1.5">
           {boardKey ? <span className="text-xs text-muted-foreground">指板跟随真歌选调</span> : <>
-          <label>调号 <StudioSelect label="指板调号" value={root}
+          <label>调号 <StudioSelect label="指板调号" value={root} disabled={!!currentLesson}
             options={pitchNames.map((name, index) => [index, name])}
             onChange={(value) => { setRoot(Number(value)); setPositionId(""); }} /></label>
-          <StudioSelect label="音阶" value={scale}
+          <StudioSelect label="音阶" value={scale} disabled={!!currentLesson}
             options={Object.entries(scales).map(([id, value]) => [id, value.label])}
             onChange={(value) => { setScale(value as ScaleId); setPositionId(""); }} /></>}
           <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"]]} />
-          <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"}>
+          <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"} disabled={!!currentLesson}>
             <ToggleGroupItem value="caged" className="h-7 text-[11px]" title="显示 CAGED 五把位"
               onClick={() => { if (boardLayer !== "caged") { setLayer("caged"); setPositionId(""); setGrooveShape(null); } }}>CAGED</ToggleGroupItem>
             <ToggleGroupItem value="3nps" className="h-7 text-[11px]" title="显示每弦三音把位"
               onClick={() => { if (boardLayer !== "3nps") { setLayer("3nps"); setPositionId(""); setGrooveShape(null); setCapsules(false); } }}>3NPS</ToggleGroupItem>
           </ToggleGroup>
-          {boardLayer !== "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-caged-controls" aria-label="CAGED 把位"
+          {boardLayer !== "3nps" && (!currentLesson || boardLayer === "caged") && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-caged-controls" aria-label="CAGED 把位"
             value={cagedControl} onValueChange={(next) => {
               if (!next) return;
-              setLayer(next === "off" ? "scale" : "caged");
-              setPositionId(next === "off" || next === "all" ? "" : next); setAndroidBoardChoice("auto");
+              if (!currentLesson) setLayer(next === "off" ? "scale" : "caged");
+              setBoardPosition(next === "off" || next === "all" ? "" : next); if (!currentLesson) setAndroidBoardChoice("auto");
               setGrooveShape(null);
             }}>
-            <ToggleGroupItem value="off" title="隐藏 CAGED 把位框">关</ToggleGroupItem>
+            <ToggleGroupItem value="off" title="隐藏 CAGED 把位框" disabled={!!currentLesson}>关</ToggleGroupItem>
             <ToggleGroupItem value="all" title="显示全指板的 CAGED 把位">全</ToggleGroupItem>
             {cagedLetters.map((letter) => <ToggleGroupItem value={letter} title={`聚焦 ${letter} 形`} key={letter}
               style={{ color: cagedControl === letter ? "#fff" : cagedColors[letter], backgroundColor: cagedControl === letter ? cagedColors[letter] : undefined }}>{letter}</ToggleGroupItem>)}
           </ToggleGroup>}
           {boardLayer === "3nps" && <ToggleGroup type="single" size="sm" className="studio-segmented fretboard-nps-controls" aria-label="3NPS 把位"
-            value={active?.id ?? "all"} onValueChange={(next) => { if (next) { setPositionId(next === "all" ? "" : next); setAndroidBoardChoice("auto"); } }}>
+            value={active?.id ?? "all"} onValueChange={(next) => { if (next) { setBoardPosition(next === "all" ? "" : next); if (!currentLesson) setAndroidBoardChoice("auto"); } }}>
             <ToggleGroupItem value="all" title="显示全指板的 3NPS 把位">全</ToggleGroupItem>
             {npsColors.map((color, index) => {
               const id = String(index), option = positions.find((position) => position.id === id);
@@ -734,12 +754,12 @@ export function TheoryStudio({
             })}
           </ToggleGroup>}
           {compactAndroid && <>
-            <label>调弦 <StudioSelect label="指板调弦" value={tuningId} onChange={(value) => {
+            <label>调弦 <StudioSelect label="指板调弦" value={tuningId} disabled={!!currentLesson} onChange={(value) => {
               setTuning(value as Tuning); setPositionId(""); setSelected(undefined);
             }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} /></label>
             {layer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
               aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>}
-            <label>Capo <StudioSelect label="指板变调夹" value={capo}
+            <label>Capo <StudioSelect label="指板变调夹" value={capo} disabled={!!currentLesson}
               onChange={(value) => { setCapo(Number(value)); setPositionId(""); }}
               options={Array.from({ length: 13 }, (_, index) => [index, index === 0 ? "不夹" : index + " 品"] as const)} /></label>
           </>}
@@ -762,6 +782,10 @@ export function TheoryStudio({
             <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
               {pitchNames[boardRoot]} · {scales[boardScale].label}
             </h2>
+            {currentLesson && lessonShape && boardLayer !== "chord" && <span className="text-xs font-medium text-muted-foreground">
+              {currentLesson.chord} · {lessonChordPitches ? "内音" : "指型"}有外圈
+            </span>}
+            {currentLesson && capo > 0 && <span className="text-xs font-medium text-muted-foreground">变调夹 {capo} 品 · 显示相对品位</span>}
             {boardLayer === "caged" && <span className="fretboard-caged-focus" style={{ color: cagedFocus ? cagedColors[cagedFocus] : undefined }}>
               {cagedFocus ? `聚焦 ${active?.label ?? cagedFocus + " 形"}` : "CAGED 全指板"}
             </span>}
@@ -822,12 +846,13 @@ export function TheoryStudio({
               onClick={() => setAndroidBoardChoice(!fittedFocus ? 0 : "all")}>
               {!fittedFocus ? "全览地图" : "返回全览"}
             </button>
-            {focusedCoordinate && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
+            {currentLesson && androidBoardChoice !== "auto" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随课程</button>}
+            {!currentLesson && focusedCoordinate && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
           </div>
         )}
         {compactAndroid && !boardIsCollapsed && !usesOpenStrings && !fittedFocus && (
           <p className="text-[11.5px] text-muted-foreground" role="status">
-            全览把位地图：点击任意品位区间进入 6 品清晰窗口试听，随时可一键返回全览。
+            {currentLesson?.quiz ? "全览答题：可直接点音；如果格子太小，用上方品位按钮放大。" : "全览把位地图：点击任意品位区间进入 6 品清晰窗口试听，随时可一键返回全览。"}
           </p>
         )}
         {compactAndroid && usesOpenStrings && !boardIsCollapsed && (
@@ -838,7 +863,7 @@ export function TheoryStudio({
                 aria-label={(6 - string) + " 弦空弦 " + noteName(midi)}
                 aria-pressed={selected?.string === string && selected.fret === 0}
                 onClick={() => {
-                  setSelected((prev) => ({ string, fret: 0, seq: (prev?.seq ?? 0) + 1 }));
+                  setSelected((prev) => ({ string, fret: 0, seq: (prev?.seq ?? 0) + 1, stepKey: currentLesson?.stepKey }));
                   void audition([midi]);
                 }}><span>{6 - string} 弦</span><strong>{noteName(midi)}</strong></button>)}
             </div>
@@ -860,7 +885,7 @@ export function TheoryStudio({
               {coordinateOutlines.map(({ position, marker, color, label, center }) => <button key={position.id} type="button" className="fretboard-caged-mark"
                 title={label} aria-label={label} aria-pressed={positionId === position.id}
                 style={{ left: center + "%", backgroundColor: color }}
-                onClick={() => setPositionId(positionId === position.id ? "" : position.id)}>{marker}</button>)}
+                onClick={() => setBoardPosition(positionId === position.id ? "" : position.id)}>{marker}</button>)}
             </div>}
             {lessonSpotlightRect && (
               <div className="fretboard-trajectory-overlay" aria-hidden="true">
@@ -920,12 +945,13 @@ export function TheoryStudio({
                     spansHere.every(([, right]) => fret === right) ? "end" : "",
                   ].filter(Boolean).join(" ") || "inside" : undefined;
                   const pc = pitchClass(midi);
-                  const visible = activeJam
+                  const lessonVoicing = !!lessonShape && boardLayer !== "chord" && (lessonChordPitches ? lessonChordPitches.has(pc) : lessonShape[string] === fret);
+                  const visible = lessonVoicing || (activeJam
                     ? (activeJam.roots.includes(pc) || activeJam.chordTones.includes(pc) || activeJam.colorTones.includes(pc) || allowed.has(pc))
                     : activeShape ? activeShape[string] === fret
                       : boardLayer === "chord" ? false : allowed.has(pc) ||
-                        (boardLayer === "3nps" && coordinateOutlines.some(({ position }) => position.frets[string].includes(fret)));
-                  const focusedFret = !focusedCoordinate || !coordinateOutlines.length ||
+                        (boardLayer === "3nps" && coordinateOutlines.some(({ position }) => position.frets[string].includes(fret))));
+                  const focusedFret = lessonVoicing || !focusedCoordinate || !coordinateOutlines.length ||
                     coordinateOutlines.some(({ position }) => position.frets[string].includes(fret));
                   const chordName = boardLayer === "chord" ? chord : boardLayer === "identify" ? identified[0] : undefined;
                   const displayRoot = drillStep?.key ?? (chordName ? parseKeyName(chordName).root : boardRoot);
@@ -950,12 +976,12 @@ export function TheoryStudio({
                     data-string-row={index} data-last-fret={fret === MAX_FRET || undefined}
                     data-inlay={(fret === 12 ? index === 1 || index === 3 : fretMarkers.has(fret) && index === 2) || undefined}
                     data-caged-context={!activeShape && !focusedFret || undefined}
-                    data-lesson-dim={lessonDim || undefined}
+                    data-lesson-dim={lessonDim || undefined} data-lesson-voicing={lessonVoicing || undefined}
                     data-practice={playing || undefined} data-practice-accent={playing && drillStep?.accent ? "" : undefined}
                     data-practice-next={nextUp || undefined} data-caged-capsule={capsuleEdge}
                     data-anatomy-voicing={panel === "anatomy" && activeShape && visible ? "" : undefined}
                     onPointerDown={(event) => {
-                      if (compactAndroid && !fittedFocus) return;
+                      if (selectFretWindow) return;
                       if (event.button !== 0 || boardLayer === "identify") return;
                       if (event.pointerType !== "touch") {
                         draggingRef.current = true;
@@ -973,7 +999,7 @@ export function TheoryStudio({
                       setHoveredCell((prev) => prev && prev.string === string && prev.fret === fret ? null : prev);
                     }}
                     onClick={() => {
-                      if (compactAndroid && !fittedFocus) {
+                      if (selectFretWindow) {
                         const zone = fret <= 5 ? 0 : fret <= 11 ? 6 : 12;
                         setAndroidBoardChoice(zone);
                         return;
@@ -982,7 +1008,7 @@ export function TheoryStudio({
                         setPicked((previous) => previous.map((value, row) => row === string ? value === fret ? null : fret : value));
                         void audition([midi]);
                       } else {
-                        setSelected((prev) => ({ string, fret, seq: (prev?.seq ?? 0) + 1 }));
+                        setSelected((prev) => ({ string, fret, seq: (prev?.seq ?? 0) + 1, stepKey: currentLesson?.stepKey }));
                         if (!lastDragKey.current) void audition([midi]);
                       }
                       if (panel === "deck") setDeckFretPick({ pc });
@@ -1091,7 +1117,7 @@ export function TheoryStudio({
         onChange={(patch) => { changeNotebook((cards) => cards.map((item) => item.id === note?.id ? { ...item, ...patch } : item), message); }} />
         : <Button type="button" variant="outline" onClick={() => void loadNotebook()}>读取收集本 / 重试</Button>)}
       {panel === "lessons" && <TheoryLessons tuning={tuning} lastClick={selected} onSync={syncFromLesson}
-        onPlayScale={() => playShape(true)} onPlayChord={playTriad} onOpenTuner={onOpenTuner} />}
+        onPlayScale={() => playShape(true)} onPlayChord={playTriad} onPlayProgression={playLessonProgression} onOpenTuner={onOpenTuner} />}
       </div>
     </section>
   );

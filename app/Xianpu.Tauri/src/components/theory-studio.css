@@ -184,7 +184,8 @@
 .daily-gym-select-measure:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 
 .studio-groove-pane[hidden] { display: none; }
-.theory-cell[data-anatomy-voicing] span { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px #79a28a; }
+.theory-cell[data-anatomy-voicing] span,
+.theory-cell[data-lesson-voicing] span { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px #79a28a; }
 
 /* Studio controls: keep the transport and score in place, with visible groups rather than a row of equal buttons. */
 .studio-control-menu[data-slot="select-content"] {
