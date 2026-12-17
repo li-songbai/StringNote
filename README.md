@@ -35,7 +35,7 @@
 
 | 我想了解 | 文档 |
 | --- | --- |
-| 安装、编辑曲谱、练琴、换机 | [2.x 使用指南](docs/USER_GUIDE.md) |
+| 安装、编辑曲谱、练琴、换机 | [使用文档（网页）](https://li-songbai.github.io/StringNote/manual.html) · [Markdown 原文](docs/USER_GUIDE.md) |
 | Android 的触屏操作、权限和后台播放 | [Android 使用和验收](docs/ANDROID-PRACTICE-MVP.md) |
 | 源码目录、贡献约定、日常验证 | [AGENTS.md](AGENTS.md) · [工程规范](docs/ENGINEERING-STANDARDS.md) |
 | 三端构建、签名和发布 | [发布手册](docs/RELEASING.md) |

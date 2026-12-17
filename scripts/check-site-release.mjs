@@ -1,3 +1,4 @@
+import { renderManual } from '../docs/scripts/build-user-manual.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -94,8 +95,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const home = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
   const download = readFileSync(new URL('../docs/download.html', import.meta.url), 'utf8');
   console.log('Official site release links agree: ' + verifySiteRelease(home, download));
-  const paths = ['README.md', 'docs/FEATURES.md', 'docs/USER_GUIDE.md'];
+  const paths = ['README.md', 'docs/FEATURES.md', 'docs/USER_GUIDE.md', 'docs/manual.html'];
   verifyPublicDocs(download, Object.fromEntries(paths.map(path =>
     [path, readFileSync(new URL('../' + path, import.meta.url), 'utf8')])));
-  console.log('Public README, feature matrix and usage guide match the download versions.');
+  const manual = readFileSync(new URL('../docs/manual.html', import.meta.url), 'utf8').replace(/\r/g,'');
+  if (manual !== renderManual()) throw new Error('Stale website manual: run node docs/scripts/build-user-manual.mjs');
+  console.log('Public README, feature matrix and both manual formats match the download versions.');
 }

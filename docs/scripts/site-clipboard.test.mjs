@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { renderManual } from './build-user-manual.mjs';
 import { createHash } from 'node:crypto';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { stripTypeScriptTypes } from 'node:module';
@@ -195,4 +196,28 @@ test('key switch starts from the published first vocal line, not sample placehol
   assert.deepEqual(firstLine, ['Gadd9','Bm','Em7','Am7','Am7','D']);
   const explore = readFileSync(new URL('../explore.html', import.meta.url), 'utf8');
   assert.ok(explore.includes(firstLine.map(name => '<span>' + name + '</span>').join('')));
+});
+
+test('website documentation is generated from the public guide and is readable without scripting', () => {
+  const html = readFileSync(new URL('../manual.html', import.meta.url), 'utf8').replace(/\r/g, '');
+  assert.equal(html, renderManual());
+  const chapters = [...html.matchAll(/<section class="guide-chapter" id="([a-z-]+)"[^>]*>/g)];
+  assert.deepEqual(chapters.map(m => m[1]), ['first', 'install', 'compose', 'practice', 'learn', 'share', 'troubleshoot']);
+  assert.ok(chapters.every(m => !/\bhidden\b/.test(m[0])));
+  assert.equal([...html.matchAll(/class="guide-section"/g)].length, 21);
+  for (const [, hash] of html.matchAll(/\shref="#([a-z-]+)"/g)) assert.ok(html.includes('id="' + hash + '"'), hash);
+  assert.ok(html.includes('id="manual-index" open'));
+  assert.ok(html.includes('Windows 2.0.3、Android 2.0.4、macOS 2.0.3 Beta'));
+});
+
+test('home and function walkthrough provide stable anchors to the relevant application operations', () => {
+  const explore = readFileSync(new URL('../explore.html', import.meta.url), 'utf8');
+  for (const section of ['transpose','loop','fretboard','lan']) {
+    assert.ok(explore.includes('href="./manual.html#' + section + '"'), section);
+  }
+  assert.ok(home.includes('class="read-manual" href="./manual.html#workspaces"'));
+  for (const n of ['index','explore','start','download','resources','manual']) {
+    const html = readFileSync(new URL('../' + n + '.html', import.meta.url), 'utf8');
+    assert.match(html, /<nav aria-label="主导航">[^]*?href="\.\/manual\.html"/);
+  }
 });

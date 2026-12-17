@@ -131,3 +131,7 @@ button[aria-pressed="true"] { background: var(--green); color: white; }
   .headline .actions { gap: 14px; }
   .wide { display: none; }
 }
+
+.headline .read-manual { display: inline-block; color: var(--cream); margin-top: 22px; font-size: .9rem; text-underline-offset: 4px; } .headline .read-manual:hover { color: #ffd28d; }
+.headline #platform-summary { margin-top: 7px; }
+.routes-title a { font-size: .9em; margin-inline-start: .35em; }

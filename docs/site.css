@@ -114,3 +114,7 @@ button, a, summary { touch-action: manipulation; }
 .frets { font: 700 17px var(--mono); fill: #102c23; stroke: var(--white); stroke-width: 4.5; paint-order: stroke; text-anchor: middle; dominant-baseline: central; }
 .ties { stroke: #2d5144; stroke-width: 1.3; }
 @media(max-width: 700px) { .sheet { grid-template-columns: minmax(0,1fr); } }
+
+.nav-short { display: none; }
+@media(max-width: 700px) { .nav-long { display: none; } .nav-short { display: inline; } }
+@media(max-width: 365px) { .nav nav { gap: 8px; } }

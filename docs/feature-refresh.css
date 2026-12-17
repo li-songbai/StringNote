@@ -104,3 +104,6 @@ kbd { font-family: var(--mono); font-size: .85rem; padding: 3px 5px; border: 1px
 #practice-first .sheet { background: var(--white); border: 1px solid var(--hairline); margin-block: 22px; padding: 20px 12px 12px; }
 .fingering { padding-inline-start: 15px; border-inline-start: 3px solid var(--accent); }
 .fingering strong { color: var(--accent); }
+
+.chapter .manual-deep-link { display: inline-block; margin-inline-start: 14px; }
+.page-title p a { margin-inline-start: .5em; font-size: .9em; }
