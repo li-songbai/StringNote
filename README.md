@@ -2,9 +2,9 @@
 
 弦笺是一款本地吉他记谱与练琴工具。把歌词、和弦和六线谱排在同一张谱上，也能配上伴奏，圈住几小节慢慢练。
 
-**当前正式版：Windows 2.0.0 · Android 2.0.1。**
+**当前公开版本：Windows 2.0.3 正式版 · Android 2.0.4 正式版 · macOS 2.0.3 Beta。**
 
-[下载 Windows](https://github.com/li-songbai/StringNote/releases/latest) · [下载 Android APK](https://github.com/li-songbai/StringNote/releases/download/android-v2.0.1/StringNote-Android-2.0.1-arm64.apk) · [2.0.0 更新说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.0) · [项目官网](https://li-songbai.github.io/StringNote/) · [2.x 使用指南](docs/USER_GUIDE.md)
+[官网下载](https://li-songbai.github.io/StringNote/download.html) · [快速上手](https://li-songbai.github.io/StringNote/start.html) · [曲谱资源](https://li-songbai.github.io/StringNote/resources.html) · [GitHub 发行](https://github.com/li-songbai/StringNote/releases) · [Gitee 镜像](https://gitee.com/li-songbai/stringnote)
 
 ## 安装与升级
 
@@ -12,10 +12,14 @@
 | --- | --- | --- |
 | Windows | Windows 10 / 11，x64 | 日常安装用 `StringNote-Setup-<版本>-x64.exe`；免安装用便携 ZIP，完整解压后运行 `StringNote.exe` |
 | Android | Android 8.0（API 26）及以上，ARM64 | `StringNote-Android-<版本>-arm64.apk`，手机、平板共用一个包，支持横竖屏 |
+| macOS Beta | Apple 芯片（ARM64）或 Intel（x64） | 按芯片选 DMG；预览版，未获 Apple 公证 |
 
 - **Windows 从 1.6.x 升级**：先备份曲库。已有旧版安装可先用应用内「检查更新」；需要手动沿用旧版安装通道时，使用发布页的 `StringNote-Install-<版本>.exe`（如该版提供）。首次打开 2.x，可在迁移提示中选择旧曲库，或在设置中手动选目录。迁移只读旧库，不覆盖旧目录。
 - **Android 从早期测试 APK 升级**：调试签名与正式签名不同，不能覆盖安装。先在「设置 → 备份 → 导出整库备份」，确认 ZIP 已保存在应用外且能读取，再卸载测试版，安装正式版并恢复。后续同签名的正式 APK 可覆盖升级。
-- 两端各用本地曲库。可手工传递曲谱、分享口令或练琴包，**不会自动同步**，也没有局域网快传。macOS 和 iOS/iPadOS 暂未发布。
+- **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装。macOS 2.0.3 Beta 请从官网选对应架构手动下载。
+- 设备各用本地曲库，**不会自动同步**。Windows 与 Android 可在同一可互访的局域网内互传曲谱或带伴奏的练琴包。没有 iOS/iPadOS 客户端。
+
+官网下载按平台区分版本及 Beta 状态；同版本、同文件的 Gitee 包核验后优先显示，GitHub 原包作为备用。
 
 ## 能做什么
 
@@ -32,7 +36,8 @@
 | 安装、编辑曲谱、练琴、换机 | [2.x 使用指南](docs/USER_GUIDE.md) |
 | Android 的触屏操作、权限和后台播放 | [Android 使用和验收](docs/ANDROID-PRACTICE-MVP.md) |
 | 源码目录、贡献约定、日常验证 | [AGENTS.md](AGENTS.md) · [工程规范](docs/ENGINEERING-STANDARDS.md) |
-| Windows / Android 签名、打包和发版 | [发布手册](docs/RELEASING.md) |
+| 三端构建、签名和发布 | [发布手册](docs/RELEASING.md) |
+| 官网流程和设备验收 | [官网验收清单](docs/WEBSITE-ACCEPTANCE.md) |
 | 尚未交付的多端计划 | [多端路线图](docs/MULTIPLATFORM-ROADMAP.md) |
 | 查阅 1.x 旧版资料 | [历史源码与文档](https://github.com/li-songbai/StringNote/tree/dotnet) |
 

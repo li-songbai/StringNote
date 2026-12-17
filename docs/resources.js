@@ -18,7 +18,7 @@
           Object.hasOwn(typeNames,item?.kind)&&safeString(item.title,1,120)&&safeString(item.note??"",0,300)&&
           (item.kind==="pack"?(localPack.test(item.url)||publicPack.test(item.url)):(tokenPattern.test(item.token)||localToken.test(item.tokenPath)))));
   }
-  function itemCard(item){
+  function itemCard(item,songTitle){
     const card=text("article","","catalog-item");
     const header=text("div","","platform-title");
     header.append(text("h3",item.title),text("span",item.kind==="pack"?"ZIP":typeNames[item.kind],"badge"));
@@ -32,7 +32,9 @@
       actions.append(link);card.append(actions);return card;
     }
     card.dataset.tokenCard="";
-    const btn=text("button","复制"+typeNames[item.kind]+"口令","button primary");btn.type="button";
+    const btn=text("button","复制两行隐形口令","button primary");btn.type="button";
+    btn.dataset.stealthCaption=songTitle+" · "+item.title;
+    btn.setAttribute("aria-label",item.title+"：复制两行隐形口令");
     if(item.token)btn.dataset.tokenInline=item.token;
     if(item.tokenPath)btn.dataset.copyToken=item.tokenPath;
     actions.append(btn);card.append(actions);
@@ -95,7 +97,7 @@
         }
         if(song.artist)section.append(text("p",song.artist,"catalog-artist"));
         if(song.description)section.append(text("p",song.description,"catalog-description"));
-        const list=text("div","","catalog-items");list.append(...eligible.map(itemCard));
+        const list=text("div","","catalog-items");list.append(...eligible.map(item=>itemCard(item,song.title)));
         section.append(list);f.append(section);matches++;
       }
       if(!matches)f.append(text("p",data.songs.length?"没有找到符合条件的曲谱。试试其他关键词或切回「全部」。":"暂无曲谱资源。可到快速上手查看《我不难过》的导入步骤。","catalog-empty"));

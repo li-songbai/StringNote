@@ -1,12 +1,12 @@
 # 弦笺 · StringNote 2.x 使用指南
 
-适用于弦笺 2.0.0 起的 Windows x64 和 Android ARM64。
+适用于当前公开版本：Windows 2.0.3、Android 2.0.4，及 macOS 2.0.3 Beta 的通用操作。Mac 不适用 Windows 专属入口。
 
 ## 第一次用：导入一首歌，再练一遍
 
 | 你手上有什么 | 打开后的下一步 |
 | --- | --- |
-| 朋友发来的整条口令 | 复制整条消息，回到弦笺确认；没出提示就手动走口令入口 |
+| 朋友发来的整条口令 | 复制整条消息（两行都要），回到弦笺确认；没出提示就走「写谱 → 导入 → 导入好友分享」 |
 | 下载的弦笺曲谱、练琴包或 Guitar Pro 文件 | 「写谱 → 导入」，用系统选择器选文件，不用手输路径 |
 | 想整理的歌词、图片或一份纸谱 | 「导入 → AI 识谱与编排」，按提示用外部 AI 生成 JSON；先预览和校对，再导入 |
 
@@ -14,9 +14,11 @@
 
 ## 1. 安装与第一次启动
 
-1. 打开 [GitHub Releases](https://github.com/li-songbai/StringNote/releases/latest)。Windows 选 x64 安装 EXE（或解压便携包后运行 `StringNote.exe`）；Android 8.0 及以上的 ARM64 手机或平板选 APK。
+1. 打开[官网下载页](https://li-songbai.github.io/StringNote/download.html)。Windows 选 x64 安装 EXE（或解压便携包后运行 `StringNote.exe`）；Android 8.0 及以上的 ARM64 手机或平板选 APK；Mac Beta 根据「关于本机」显示的芯片选择 Apple 芯片或 Intel DMG。已核验的同版本 Gitee 包优先，有 GitHub 备用。
 2. Windows 从 1.6.x 升级，先备份，再走旧版的应用内检查更新或使用发布页的旧版升级入口。打开 2.x 后按提示迁移；没出现提示，可在「设置 → 备份与迁移」里选旧目录。旧库只读，原文件保留。
 3. Android 若原先安装的是调试签名测试包，正式版无法覆盖。先从应用内导出整库 ZIP 到「下载」等应用外位置并确认能读取，再卸载换装；同签名正式版此后可覆盖升级。
+
+Android 2.0.4 起可在「设置 → 关于与更新」手动检查新版本，不在后台自动安装；2.0.3 及更早须先用官网下载的同签名正式 APK 覆盖。macOS 2.0.3 Beta 暂从官网手动更新。
 
 桌面显示四个工作区。安卓手机窄竖屏从底部「写谱 / 练琴 / 练功 / 指板 / 设置」切换；宽屏布局会随窗口空间改变。
 
@@ -90,4 +92,4 @@ Windows 快捷入口：`Ctrl+1` 写谱、`Ctrl+2` / `F5` 练琴、`Ctrl+3` / `F7
 - **谱面跟伴奏对不上**：先把伴奏与谱面的第一拍对齐，再选循环段；换版本或换伴奏后也要重新核对。Android 默认退到后台暂停；想继续听，在练琴的伴奏控制中先启用「后台续播」。
 - **换机后曲库是空的**：安装包不会附带你旧设备的曲库。回旧设备导出整库备份，再到新设备的设置里导入；如果只需要一首，用曲谱文件或练琴包传递。
 
-详见 [Android 专页](ANDROID-PRACTICE-MVP.md) · [两端功能一览](FEATURES.md) · [历史 WPF 资料](https://github.com/li-songbai/StringNote/tree/dotnet)。
+详见 [Android 专页](ANDROID-PRACTICE-MVP.md) · [各平台功能一览](FEATURES.md) · [历史 WPF 资料](https://github.com/li-songbai/StringNote/tree/dotnet)。
