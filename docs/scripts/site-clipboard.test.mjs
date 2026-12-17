@@ -215,20 +215,20 @@ test('website documentation is generated from the public guide and is readable w
   const chapters = [...html.matchAll(/<section class="guide-chapter" id="([a-z-]+)"[^>]*>/g)];
   assert.deepEqual(chapters.map(m => m[1]), ['first', 'install', 'compose', 'tab', 'exchange', 'practice', 'learn', 'listening', 'share', 'troubleshoot']);
   assert.ok(chapters.every(m => !/\bhidden\b/.test(m[0])));
-  assert.equal([...html.matchAll(/class="guide-section"/g)].length, 41);
+  assert.equal([...html.matchAll(/class="guide-section"/g)].length, 42);
   assert.doesNotMatch(html, /href="[^"]+\.md(?:#|")/);
   assert.equal([...html.matchAll(/data-guide-nav href=/g)].length, chapters.length);
-  for (const id of ['web-demo', 'capo', 'alignment', 'tab-first', 'key-detect', 'snapshot', 'platform']) {
+  for (const id of ['web-demo', 'capo', 'chord-fingering', 'alignment', 'tab-first', 'key-detect', 'snapshot', 'platform']) {
     assert.ok(html.includes('id="' + id + '"'));
   }
   for (const [, hash] of html.matchAll(/\shref="#([a-z-]+)"/g)) assert.ok(html.includes('id="' + hash + '"'), hash);
   assert.ok(html.includes('id="manual-index" open'));
-  assert.ok(html.includes('Windows 2.0.3、Android 2.0.4、macOS 2.0.3 Beta'));
+  assert.ok(html.includes('Windows 2.0.5、Android 2.0.5、macOS 2.0.3 Beta'));
 });
 
 test('home and function walkthrough provide stable anchors to the relevant application operations', () => {
   const explore = readFileSync(new URL('../explore.html', import.meta.url), 'utf8');
-  for (const section of ['transpose','loop','fretboard','lan']) {
+  for (const section of ['transpose','chord-fingering','loop','fretboard','lan']) {
     assert.ok(explore.includes('href="./manual.html#' + section + '"'), section);
   }
   assert.ok(home.includes('class="read-manual" href="./manual.html#workspaces"'));
