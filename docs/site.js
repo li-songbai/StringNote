@@ -8,6 +8,16 @@
     if (legacy.includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
   }
   if (document.body.dataset.page === 'explore' && ['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'].includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
+  if (document.body.dataset.page === 'start') {
+    const openLanHelp = () => {
+      if (location.hash === '#lan-share') {
+        const help = document.querySelector('details#lan-share');
+        if (help) help.open = true;
+      }
+    };
+    openLanHelp();
+    window.addEventListener('hashchange', openLanHelp);
+  }
   const agent=navigator.userAgent;
   const isIPad=/Macintosh/i.test(agent)&&navigator.maxTouchPoints>1;
   const platform=/Android/i.test(agent)?['android','Android']:/Windows/i.test(agent)?['windows','Windows']:!isIPad&&/Macintosh/i.test(agent)?['macos','macOS']:null;

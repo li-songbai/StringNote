@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { gunzipSync } from 'node:zlib';
 import { stripTypeScriptTypes } from 'node:module';
 
 const source = readFileSync(new URL('../site.js', import.meta.url), 'utf8');
@@ -107,4 +108,20 @@ test('both published arrangements round-trip through the app decoder; caption ca
     assert.match(value.split('\n')[0], /《我不难过》 版本$/);
     assert.deepEqual(await decodeShareInput(value), await decodeShareInput(raw));
   }
+});
+test('homepage A/B excerpt matches the fret positions in the published electric score', () => {
+  const rawScore = JSON.parse(gunzipSync(Buffer.from(token.split('/').at(-1), 'base64url')));
+  const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const guide = readFileSync(new URL('../start.html', import.meta.url), 'utf8');
+  const excerpts = [...home.matchAll(/data-bar="(\d+)">([\s\S]*?)<\/svg>/g)];
+  assert.deepEqual(excerpts.map(match => Number(match[1])), [2, 3]);
+  for (const [, number, svg] of excerpts) {
+    const expected = rawScore.TabSections[0].Bars[Number(number) - 1].Notes
+      .map(note => [note.Column, note.StringIndex, note.Fret]);
+    const actual = [...svg.matchAll(/data-note="(\d+),(\d+),(\d+)"/g)]
+      .map(([, column, stringIndex, fret]) => [Number(column), Number(stringIndex), fret]);
+    assert.deepEqual(actual, expected);
+  }
+  assert.ok(home.includes('href="./start.html#sample"'));
+  assert.match(guide, /id="sample"[\s\S]*?href="\.\/samples\/wo-bu-nan-guo-li-ronghao\.xianpu\.zip" download/);
 });

@@ -5,7 +5,7 @@
 <meta name="description" content="看看弦笺如何写吉他谱、跟伴奏循环练琴、认识指板，以及不用云端把谱传到另一台设备。">
 <meta name="theme-color" content="#f6f3ec">
 <title>功能 · 弦笺 StringNote</title>
-<link rel="icon" href="./favicon.png"><link rel="stylesheet" href="./site.css"><link rel="stylesheet" href="./feature-refresh.css">
+<link rel="icon" href="./favicon.png"><link rel="stylesheet" href="./site.css"><link rel="stylesheet" href="./home-refresh.css">
 <script defer src="./site.js"></script>
 </head>
 <body data-page="explore">
@@ -14,60 +14,36 @@
 <a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
 <nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html">快速上手</a><a href="./resources.html">曲谱资源</a><a href="./explore.html" aria-current="page">功能</a></nav>
 </div></header>
-<main id="main">
-<div class="wrap feature-lead">
-<div>
-<p class="feature-eyebrow">STRINGNOTE / 功能导览</p>
-<h1>写自己的谱，<br>练想弹的歌<span>。</span></h1>
-<p class="lead">整理谱、找顺手的按法、把卡住的小节反复弹。想换台设备接着练，也不用搬整座曲库。</p>
-<div class="actions"><a class="button primary" href="./download.html">下载弦笺 ↓</a><a class="button quiet" href="./start.html">用样谱试一次</a></div>
-</div>
-<figure class="real-product" id="current-screenshots"><img src="./images/current/macos-2.0.3-workspace.png" width="1024" height="681" alt="弦笺 macOS 2.0.3 工作台：左侧有本地曲库与写谱、练琴、练功、指板入口，中央可导入或新建曲谱"><figcaption>macOS 2.0.3 Beta · Apple 芯片原生实拍</figcaption></figure>
-</div>
-<div class="wrap feature-directory">
-<nav aria-label="页内功能">
-<a href="#write"><span>01</span> 写谱编排</a><a href="#practice"><span>02</span> 跟谱练琴</a><a href="#learn"><span>03</span> 指板与练耳</a><a href="#share"><span>04</span> 分享与备份</a>
-</nav>
-</div>
-<div class="wrap feature-chapters" id="features">
-<section class="feature-chapter" id="write">
-<div class="feature-numeral" aria-hidden="true">01</div><div class="chapter-intro"><p class="feature-eyebrow">写谱编排</p><h2>谱不是图片，<br>随手就能改。</h2><p>从弹唱谱到六线谱，在同一张纸面上处理。没有现成文件时，也可以用内置提示词整理素材，核对结果再导入。</p><a class="arrow-link" href="./start.html">从第一份谱开始 →</a></div>
-<ul class="feature-points">
-<li><strong>调换成你能唱的调</strong><span>在和弦名、级数和指法图之间切换，需要时回到原调。</span></li>
-<li><strong>把最别手的和弦换掉</strong><span>比较不同把位，试听后只替换这一处，或替换全曲同名和弦。属七和弦可以试试 A7、E7 指型。</span></li>
-<li><strong>重复的小节不用重录</strong><span>选中连续的六线谱小节一起复制，节奏、和弦标记和演奏技巧都会带过去。</span></li>
-</ul>
+<main id="main" class="wrap inner editorial-features">
+<h1>弦笺能做什么</h1>
+<p class="lead">谱还没写好、难句弹不顺、想把伴奏连谱发给别人。先看你现在遇到的是哪件事。</p>
+<nav class="editorial-jumps" aria-label="页内功能"><a href="#write">写谱</a><a href="#practice">练琴</a><a href="#share">传谱</a><a href="#learn">指板与练功</a></nav>
+<div id="features">
+<section class="feature-story" id="write">
+<div><h2>把谱改成自己的版本</h2><p>副歌唱不上去，就移调；换完调不顺手，再挑把位。需要改一段前奏时，可以复制连续小节，不必逐个品位重打。</p><a href="./start.html#write-first">写第一份弹唱谱 →</a></div>
+<dl class="feature-notes"><div><dt>唱不上去</dt><dd>移到合适的调，再用和弦名、级数或指法图查看；也能回到原调。</dd></div><div><dt>手够不着</dt><dd>同一个和弦可以换把位。比如 C7 可试 A7 或 E7 的可移指型。</dd></div><div><dt>一段重复太多</dt><dd>成段复制六线谱小节，保留原来的节奏和技法；需要时可以撤销。</dd></div></dl>
 </section>
-<section class="feature-chapter" id="practice">
-<div class="feature-numeral" aria-hidden="true">02</div><div class="chapter-intro"><p class="feature-eyebrow">跟谱练琴</p><h2>卡住的两小节，<br>单独慢慢弹。</h2><p>把伴奏和谱放在一起，先听清原速，再放慢最难的一句。不必每一遍都从头来。</p><a class="arrow-link" href="./resources.html">找一份谱跟练 →</a></div>
-<ul class="feature-points">
-<li><strong>把音量分开调</strong><span>吉他示范、伴奏和节拍器分别调音量。想只听鼓点，或把吉他示范压低一点，都可以。</span></li>
-<li><strong>从选中的小节练</strong><span>选好 A–B 区间，设速度和预备拍，准备好了再播放。</span></li>
-<li><strong>难句留给下一次</strong><span>把常练的区间另存成练习段；要连着弹几首时，可先排好歌单。</span></li>
-</ul>
+<section class="feature-story" id="practice">
+<div><h2>卡住哪句，就练哪句</h2><p>拿《我不难过》李荣浩版试：圈住第 2–3 小节，放慢后再播放。不用每次从前奏开始。</p><a href="./start.html#practice-first">看怎么选 A–B →</a></div>
+<dl class="feature-notes"><div><dt>听不清自己的琴</dt><dd>把示范音压低，只留伴奏或节拍器。三路音量分别调。</dd></div><div><dt>一开头就跟丢</dt><dd>先选好小节，再设速度和预备拍；选段不会自动播放。</dd></div><div><dt>明天还要练</dt><dd>把刚才的范围存成练习段，下次直接打开。</dd></div></dl>
 </section>
-<section class="feature-chapter" id="learn">
-<div class="feature-numeral" aria-hidden="true">03</div><div class="chapter-intro"><p class="feature-eyebrow">指板与练耳</p><h2>不只记按法，<br>也听清为什么。</h2><p>从六根空弦开始，到换把、和声、扒谱。课上的指型能直接点着听，练功时可以用节拍器跟六线谱走。</p><a class="arrow-link" href="./start.html#faq">看看怎么开始 →</a></div>
-<ul class="feature-points">
-<li><strong>把指板当地图</strong><span>在 Android 窄屏里可以从全览选品位，放大查看一段指板，不用左右拖着找。</span></li>
-<li><strong>用固定把位练换调</strong><span>练习爬格子、双音和音阶，用预备拍、分段循环和阶梯提速安排节奏。</span></li>
-<li><strong>试着自己扒一段</strong><span>用练耳和真歌定调工具找主音、辨音程，或循环播放一小段慢慢听。</span></li>
-</ul>
+<section class="feature-story" id="share">
+<div><h2>把一首谱连伴奏带走</h2><p>不用注册账号，也不必迁移整座曲库。想传一首歌，就按要不要伴奏来选。</p><a href="./start.html#lan-share">看同一网络怎么传 →</a></div>
+<dl class="feature-notes"><div><dt>只传曲谱</dt><dd>发两行口令或谱文件。对方确认后再导入。</dd></div><div><dt>谱和伴奏一起传</dt><dd>发练琴包；同一可互访的局域网内，也可以用附近互传。</dd></div><div><dt>整库换设备</dt><dd>在旧设备导出备份 ZIP，再在新设备恢复。曲库不会自动同步。</dd></div></dl>
 </section>
-<section class="feature-chapter" id="share">
-<div class="feature-numeral" aria-hidden="true">04</div><div class="chapter-intro"><p class="feature-eyebrow">分享与备份</p><h2>传一首歌，<br>不用搬整个曲库。</h2><p>弦笺不需要注册账号。曲谱、伴奏和练习记录保留在设备上；你决定何时、用哪种方式分享。</p><a class="arrow-link" href="./start.html#lan-share">看同网互传步骤 →</a></div>
-<ul class="feature-points">
-<li><strong>同一个局域网</strong><span>在可互访的网络上开启附近发现，选设备、核对配对码，确认后发送。带伴奏时选练琴包。</span></li>
-<li><strong>不在同一个网络</strong><span>只传谱可以用口令或可编辑文件；要带伴奏和练琴设置，用练琴包文件。</span></li>
-<li><strong>换设备，搬整座曲库</strong><span>先导出备份，再到新设备恢复；分享单首不会同步或覆盖整个曲库。</span></li>
-</ul>
-</section>
-</div>
-<section class="wrap feature-android" id="android-screenshots"><p class="feature-eyebrow">手机实拍 · Android 2.0.4</p><h2>琴架旁，也能随手打开。</h2><div class="feature-android-grid">
-<figure><img src="./images/current/android-2.0.4-mixer.png" width="1440" height="3168" loading="lazy" alt="安卓版设置中的独立混音台：吉他、伴奏音频、节拍器分别调节"><figcaption>设置 → 声音：分别听清吉他、伴奏和节拍器</figcaption></figure>
-<figure><img src="./images/current/android-2.0.4-fretboard.png" width="1440" height="3168" loading="lazy" alt="安卓版指板工作区：六根可试听的空弦和内置乐理课程目录"><figcaption>指板 → 乐理课：把课上看到的音直接听一遍</figcaption></figure>
-</div></section>
-<div class="wrap archive-note" id="screenshots"><div><p class="feature-eyebrow">历史资料</p><h2>想看旧版界面？</h2><p>Windows 1.x 实景、旧功能清单和早期网页演示另存为档案，不代表 2.x 现在的操作路径。</p></div><a class="button quiet" href="./explore-archive.html#screenshots">查看 1.x 历史档案 ↗</a></div>
-</main>
-<footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><p>为吉他写谱，也为自己留一份弹得下来的谱。</p><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
-</body></html>
+<section class="feature-story" id="learn">
+<div><h2>想弄懂这几个音</h2><p>用指板试听找音，从空弦、音阶和和弦开始。想练手指就进练功；想分辨录音里的音，就把这一句放慢反复听。</p><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">查完整手册 ↗</a></div>
+<div class="feature-notes"><h3>已经有 AI 整理的谱？</h3><p>可以按弦笺的格式粘贴，在导入前先看曲名、和弦和小节，核对无误再写进曲库。</p></div>
+</section></div>
+<section class="feature-evidence" id="current-screenshots">
+<div id="android-screenshots">
+<h2>手机界面实拍</h2><p>Android 2.0.4。左图是三路音量，右图是指板与乐理课入口。</p>
+<div class="evidence-pair">
+<figure><a href="./images/current/android-2.0.4-mixer.png"><img src="./images/current/android-2.0.4-mixer.png" width="1440" height="3168" loading="lazy" alt="Android 2.0.4 独立混音台：吉他、伴奏、节拍器三个调节项"></a><figcaption>独立混音 · 点图放大</figcaption></figure>
+<figure><a href="./images/current/android-2.0.4-fretboard.png"><img src="./images/current/android-2.0.4-fretboard.png" width="1440" height="3168" loading="lazy" alt="Android 2.0.4 指板页：六根空弦和内置乐理课目录"></a><figcaption>指板与乐理课 · 点图放大</figcaption></figure>
+</div></div>
+<p id="screenshots"><a href="./images/current/macos-2.0.3-workspace.png">macOS 2.0.3 Beta 工作台实拍</a> · <a href="./explore-archive.html#screenshots">Windows 1.x 历史截图</a></p>
+</section></main>
+<footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">使用手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
+</body>
+</html>

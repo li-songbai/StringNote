@@ -9,6 +9,7 @@
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
 <link rel="stylesheet" href="./catalog.css">
+<link rel="stylesheet" href="./home-refresh.css">
 <script defer src="./site.js"></script><script defer src="./resources.js"></script>
 </head>
 <body data-page="resources">
@@ -17,9 +18,9 @@
 <a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
 <nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html">快速上手</a><a href="./resources.html" aria-current="page">曲谱资源</a><a href="./explore.html">功能</a></nav>
 </div></header>
-<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">导入一份可编辑的弦笺曲谱，或者到发布平台找更多编配。</p>
-<nav class="actions" aria-label="曲谱资源分区"><a class="button quiet" href="#importable-scores">弦笺可导入</a><a class="button quiet" href="#external-scores">站外曲谱</a></nav>
-<section id="importable-scores" aria-labelledby="importable-title"><h2 id="importable-title">弦笺可导入</h2><p class="micro">分享时请转发完整两行。若聊天软件丢掉了不可见字符，改用纯文本口令。</p><div id="catalog-controls" class="catalog-controls" hidden>
+<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">先找歌，再选弹唱、电吉他，或带伴奏的练琴包。</p>
+<nav class="editorial-jumps" aria-label="曲谱资源分区"><a href="#importable-scores">弦笺可导入</a><a href="#external-scores">去原发布页找指弹谱</a></nav>
+<section id="importable-scores" aria-labelledby="importable-title"><h2 id="importable-title">弦笺可导入</h2><p class="micro">只要谱就复制口令；想跟伴奏练，下载 ZIP。</p><div id="catalog-controls" class="catalog-controls" hidden>
 <label for="catalog-search" class="catalog-search-label">搜索曲谱</label>
 <div class="catalog-search-row"><input id="catalog-search" type="search" placeholder="输入歌名或歌手" autocomplete="off"><button id="catalog-clear" type="button" class="catalog-filter" hidden>清除</button></div>
 <div id="catalog-filters" class="catalog-filters" role="group" aria-label="按谱型筛选"></div>
@@ -27,7 +28,7 @@
 </div>
 <div id="resource-catalog" data-catalog="./resources-catalog.json"><section id="song-examples" class="song-examples" aria-labelledby="song-examples-title">
 <h2 id="song-examples-title">《我不难过》</h2>
-<p>两个版本，三个入口。只要谱就复制两行隐形口令；要连伴奏一起练，就选整合练琴包。</p>
+<p>孙燕姿版适合弹唱；李荣浩版有六线谱，也可连伴奏一起下载。</p>
 <div class="song-grid">
 <article class="platform-card token-card" data-token-card><div class="platform-title"><h3>孙燕姿版 · 弹唱谱</h3><span class="badge">口令</span></div>
 <p>G 调指法 · 原调 E♭ · 变调夹 4 品。适合看歌词、换和弦练弹唱。</p>
@@ -47,7 +48,7 @@
 </section></div></section>
 <section class="sample-card" id="external-scores" aria-labelledby="external-scores-title">
 <h2 id="external-scores-title">站外曲谱</h2>
-<p>这些是制谱者在平台发布的二次编配，不是弦笺曲谱文件。可到原发布页预览；这三份的完整版需要在站外登录购买，不能从这里直接导入。</p>
+<p>以下都是原发布页链接，不是弦笺谱件，不能直接导入。原页可预览，完整版需要站外登录购买。</p>
 <div class="song-grid">
 <article class="platform-card"><div class="platform-title"><h3>《知足》</h3><span class="badge">指弹</span></div>
 <p>五月天 · 老弦吉他 制谱</p><p><a class="arrow-link" href="https://www.guitarworld.com.cn/pu/q178078">查看《知足》发布页（吉他世界） ↗</a></p></article>
@@ -57,5 +58,5 @@
 <p>李健 · 陈一制谱</p><p><a class="arrow-link" href="https://www.guitarworld.com.cn/pu/q60586">查看《贝加尔湖畔》发布页（吉他世界） ↗</a></p></article>
 </div>
 </section>
-<aside class="resource-alternate"><h2>第一次导入？</h2><p>用上面这首歌，就能走一遍导入、慢速练习和小节循环。</p><a class="arrow-link" href="./start.html#sample">跟《我不难过》走一遍 →</a></aside></div></main><footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><p>为吉他写谱，也为自己留一份弹得下来的谱。</p><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
+<aside class="resource-alternate"><h2>第一次导入？</h2><p>用上面这首歌，就能走一遍导入、慢速练习和小节循环。</p><a class="arrow-link" href="./start.html#sample">跟《我不难过》走一遍 →</a></aside></div></main><footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
 </body></html>
