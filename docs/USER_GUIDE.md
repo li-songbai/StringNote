@@ -63,7 +63,7 @@ PDF、普通谱图只能作为对照材料。需要可编辑的音符，先找�
 - **Android**：Android 8.0 及以上、ARM64。
 - **macOS**：Mac 13 及以上，按「关于本机」选 Apple 芯片或 Intel 的 DMG。当前是未获 Apple 公证的 Beta，不要关闭系统全局安全设置来尝试安装。
 
-官网有同版、同文件且通过核验的 Gitee 镜像时，优先用它；失败再换 GitHub 原包。某个平台没有已核验的 Gitee 链接时，从 GitHub 下载。
+Windows 2.0.5 安装器和 Android 2.0.5 APK 在下载页默认走经核验的 Gitee 镜像；下载不畅时点「GitHub 备用」。Windows 便携 ZIP 仍走 GitHub。macOS 2.0.3 Beta 原有下载不变。
 
 ### 检查新版本
 <!-- section: update | 自动更新, 应用内更新, APK覆盖, 安装失败, 签名冲突 -->

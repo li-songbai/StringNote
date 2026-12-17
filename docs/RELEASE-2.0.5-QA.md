@@ -9,7 +9,7 @@
 | Windows x64 | 正式安装器的更新签名通过密码学校验。官方 2.0.3 和 2.0.5 便携版先后用同一隔离曲库启动。 | 未用系统 NSIS 对日常安装做覆盖测试。独立 Windows 稳定更新通道须在推广动作完成后，从公开通道另验。 |
 | Android ARM64 | OPPO 上用同签名的正式 APK 从 2.0.4 覆盖到 2.0.5（2000500）。原有 11 首曲谱仍在，旧曲绑定的伴奏可播放。APK SHA-256 为 c025b1c2d7e4295673479205c19629fce343c2c34c127298b93776aeee58284b。 | 不是全机型、全部新增入口或后台功能通过。 |
 | macOS | 无本次发版，官网下载仍为 2.0.3 Beta 与原双架构 DMG。 | 本次没有 Mac 真机测试。 |
-| Gitee | 同步了发版时对应的主线和 v2.0.5 标签。 | 源码及标签同步不代表安装附件已核验。Windows / Android 没有通过匿名下载与 SHA-256 对照的镜像项仍用 GitHub。 |
+| Gitee | 已同步发版主线与 v2.0.5 标签。[Gitee v2.0.5](https://gitee.com/li-songbai/stringnote/releases/tag/v2.0.5) 的 Windows 安装器和 Android APK 已匿名完整下载，SHA-256 与 GitHub 正式包一致；对应校验文件也已核对。 | Windows 便携 ZIP 仍从 GitHub 下载。应用内更新通道不切换到镜像；部署后另从实际官网复核按钮。 |
 
 ## 用同一签名正式包复验功能
 
