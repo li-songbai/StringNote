@@ -74,7 +74,7 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 
 ### 大功能变更与官网内容验收
 
-各页面的分工、截图取舍和验收路径见[官网维护说明](WEBSITE.md)。
+各页面的分工、截图取舍和验收路径见[官网维护说明](WEBSITE.md)与[官网验收清单](WEBSITE-ACCEPTANCE.md)。文档按[文档索引](README.md)检查，源码与附件分别核验镜像。
 
 - 触发条件：新增、移除或重做面向用户的功能，改变菜单、按钮或默认操作路径，或改变支持平台、发布渠道与安装方式。内部重构无需同步，但 PR 应写明原因。
 - 功能 PR 列出受影响的页面、平台和版本：`docs/index.html`（价值主张与关键入口）、`docs/explore.html`（功能清单、演示和截图）、`docs/start.html`（上手步骤与常见问题）、`docs/USER_GUIDE.md`（实际菜单路径）。涉及下载或分享时再查 `docs/download.html`、更新清单、`docs/resources.html`；沿实际用户路径检视，不必每次改所有页面。
@@ -85,7 +85,7 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 
 - GitHub 是正式发行及签名产物的源头。官网首页链接统一进入下载页；下载页按操作系统与架构显示两条路，经核验的 Gitee 放前面，GitHub 原包放第二。便携 ZIP 当前只走 GitHub。
 - 发布前在草稿核对标签、包内版本、Android 构建号、签名和渠道；公开后逐一复核官网展示、下载、当前版说明和 Windows 自动更新清单。任一入口没核验，标记待同步；只补跑失败步骤，不重打已通过的包。不把 Android 的官网覆盖安装说成应用内自动更新。
-- Windows 保持 GitHub 签名更新通道。加入新入口的 Android 将读取 `docs/updates/android.json`，以系统安装的 `versionCode` 判断新旧；Mac Beta 将读取 `docs/updates/macos.json`，匹配当前运行的架构，按三段号比较。两端都只在「关于与更新」手动检查，发现新版本才显示下载按钮，由浏览器下载并按系统提示安装，不后台更新、不跳过系统检查。已经安装的 2.0.3 不会因官网上线清单而出现新按钮，仍需先手动覆盖安装一次有该入口的新版。
+- Windows 保持 GitHub 签名更新通道。Android 2.0.4 起读取 `docs/updates/android.json` 并以系统 `versionCode` 判断新旧；主线 Mac Beta 更新模块读取 `docs/updates/macos.json`，匹配运行架构并按三段号比较。公开的 macOS 2.0.3 Beta 尚未包含该入口。两端都只在「关于与更新」手动检查，发现新版本才显示下载按钮，由浏览器下载并按系统提示安装，不后台更新、不跳过系统检查。已经安装的 2.0.3 不会因官网上线清单而出现新按钮，仍需先手动覆盖安装一次有该入口的新版。
 - 更新清单只记录已公开且验收完成的对应平台包。先从无登录环境下载源包并比对 GitHub 记录的 SHA-256。Android 另读取实际签名 APK 的 ID 和构建号、确认同签名覆盖升级；Mac 检查两个架构实际对应且保留 Beta 说明。再用下面的脚本生成候选数据，检查 diff 后同官网一起走 PR。同版重跑必须得到相同 URL 与摘要，不允许降级或同版本替换。
 
 ```sh
@@ -100,7 +100,7 @@ node scripts/prepare-app-update-manifest.mjs macos release.json > macos-next.jso
 ### Gitee 国内镜像
 
 - 使用 [StringNote Gitee 镜像](https://gitee.com/li-songbai/stringnote)。同步代码或 tag 不等于复制 Release 附件。上传同一版原文件及对应校验值，不重新打包、不重签，不镜像应用更新清单。
-- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。2.0.3 的 Windows x64 安装器、Android ARM64 APK、macOS Apple 芯片和 Intel Beta DMG 均已通过完整下载与 SHA-256 比对。
+- 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。当前例子：Windows 2.0.3 安装器和 macOS 2.0.3 双架构 DMG 有已核验的 Gitee 同版包；Android 2.0.4 标签到位不代表附件已同步，未核验同版附件前从 GitHub 下。不要以 Gitee 仍有旧版 APK 作为当前版本已镜像的依据。
 - [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G，以仓库实有额度为准。不自动删除历史，不把自动化凭据写进源码或聊天。
 
 ## 本地构建空间
