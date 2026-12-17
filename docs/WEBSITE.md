@@ -4,7 +4,7 @@
 
 | 页面 | 回答一个问题 | 维护要求 |
 | --- | --- | --- |
-| [首页](index.html) | 弦笺能帮我把一首歌做成什么样？ | 首屏用已公开的《我不难过》李荣浩版第 2–3 小节串起上手页。用户按播放才从现有练琴包试听伴奏。保留下载、导入和无脚本入口，明确为网页试听。 |
+| [首页](index.html) | 弦笺能帮我把一首歌做成什么样？ | 首屏用公开《我不难过》李荣浩版开头六小节。手动播放，MIDI 吉他、伴奏、节拍器独立开关及调音量。保留下载、导入和无脚本入口，明确为网页试听。 |
 | [使用文档](manual.html) | 软件里具体从哪点？ | 左侧是工作区与任务分组，中间是操作指引，宽屏右侧是本章链接。手机用展开目录。正文由使用指南生成，不能独立编辑。 |
 | [功能](explore.html) | 我要写谱、跟谱练、学指板或传谱，能怎么做？ | 按写谱、练琴、传谱的具体问题组织；实拍注明平台、版本和场景，不能用别端或空白工作台代替功能证据。历史图放到[旧版档案](explore-archive.html)。 |
 | [快速上手](start.html) | 我现在先点哪里？ | 将导入、选段、降速播放串成一条路线，分别写明 Windows／macOS 与 Android 的选段方式。测试样谱不作为公开演示。网页复制默认两行隐形口令，纯文本与 ZIP 仍为备用。版本变更要查旧版升级提示。 |
@@ -13,13 +13,27 @@
 
 发布后设备检查按[官网验收清单](WEBSITE-ACCEPTANCE.md)执行，未验证项目不计为通过。
 
-## 两小节试听与谱例
+## 六小节试听与谱例
 
-- 首屏插画是原创矢量图（images/studio-guitar.svg）。试听是独立的网页示例，不是弦笺原生实录。首页和上手页的品位、连音与三弦 5 → 8 品滑音来自同一份公开电吉他谱；不以摘录代替完整谱的节奏、技法。功能页用孙燕姿版第一行的六个和弦做平移，示例只改和弦名，不表示已校准原曲录音音高或变调夹。
-- 只在点击播放后读取本站已有的 [李荣浩版练琴包](samples/wo-bu-nan-guo-li-ronghao.xianpu.zip)。不读取访问者文件，不启用麦克风，不请求第三方音频，不在仓库另存音频切片。更换公开内容前，另核对编配与网页试听的授权范围。
-- 时轴按包内 backing.json 和客户端 backing.rs 的 guide_timeline 核对。64 BPM，偏移 +1.94 s，前三小节各 4 拍。第二小节从 5.690 s 开始，第三小节从 9.440 s 开始，截止 13.190 s，总长 7.50 s。0.75× 为 48 BPM，每轮 10 秒。A/B 是网页选择，不是包里预存的循环点。
-- practice-player.js 只接受已锁定摘要的原包和指定未压缩 MP3 条目，浏览器本地解码为两小节临时音频，由媒体时钟控制播放、变速和循环。离开页面暂停。需 HTTPS 或 localhost 支持 Web Crypto 和 Web Audio；禁用脚本、浏览器不支持、断网、摘要不符时仍可下载练琴包。浏览器拦截异步播放时按页面提示再点一次。不用静音自动播放绕过手势。
-- 更换样谱时，同步检查公开许可、SHA-256、ZIP 存储方式与位置、拍号/拍速/偏移、音符及技法、文字和备用入口。不可只改摘要放宽校验。运行 node --test docs/scripts/site-clipboard.test.mjs、node scripts/check-site-release.mjs 和 node scripts/check-app-update-manifests.mjs，再走[验收清单](WEBSITE-ACCEPTANCE.md)。普通 file:// 直开源码不等价于服务器；独立离线预览只在交付包中嵌入既有样谱和口令，不进入生产 HTML。
+- 首页以能操作的谱例代替吉他插图。第 1–6 小节共 49 个记谱音，用一条连续滚动的六线谱显示；六根弦贯穿全谱，每个相邻小节只有一条共同小节线。小节下方的拍点用于定位，细线显示各音符与休止所占的拍值。品位和部分连线取自公开电吉他谱，不代替完整谱。上手页继续教用户在应用里单独选第 2–3 小节，这不是网页循环范围。弹唱示例按孙燕姿版第一行的六个和弦切换指法调，不假定原调、夹位等标注彼此一致。
+- 正式站只在点播放后读取本站已有的[李荣浩版练琴包](samples/wo-bu-nan-guo-li-ronghao.xianpu.zip)和所选速度的 MIDI 吉他示范。两个文件分别校验 SHA-256，伴奏只读取原包内指定的未压缩 MP3；不另存伴奏或读取用户文件。节拍器按 Core practice_mix.rs 木鱼声的双频、包络和强拍规则生成。需 HTTPS 或 localhost、Web Audio 和 Web Crypto。无脚本或加载失败可改走练琴包，切到后台即暂停。
+- 按包内 backing.json、客户端 backing.rs 的 guide_timeline 和 Core 的 tab_practice_sections 核对。第 1–6 小节都是 4/4、64 BPM，原音起止 [1.940, 24.440) 秒；吉他在第 1 小节最后一个十六分音符进入。按网页时钟是 3.515625 秒，0.75× 时是 4.6875 秒，不要把首音对齐到第 1 拍。
+- 三轨共享一个 AudioContext，按同一时间和位置启动；每路等长，原速 1,080,000 帧，慢速 1,440,000 帧（48 kHz）。慢速吉他按 48 BPM 重新合成，伴奏在浏览器做双声道同步的 WSOLA 保调伸缩。节拍器每轮 24 拍，首拍加重。页面按同一时钟更新游标和横向滚动位置，不驱动节拍或循环。手动滑动暂时关闭跟随，不改变播放位置；点「跟随播放」或小节号恢复。减少动态效果时只按小节定位，不做平滑追踪。无脚本时整段仍可横滑阅读。应用和网页不是同一套播放器，不把网页称作原生录屏。
+- 官网手册只链接本站相应章节，不把操作推给仓库 Markdown。安装下载、反馈、源码和镜像仍保留各自入口。本地验收包可以内嵌音轨、口令和练琴包，不能将内嵌版直接部署。
+
+### 复核和重新生成电吉他示范
+
+[scripts/render-practice.rs](scripts/render-practice.rs) 是独立离线工具，不是应用构建步骤。使用原本内置的 FreePats Electric Guitar FSBS Clean（CC0，见[音色说明](../assets/SoundFonts/LICENSE-SoundFonts.txt)）。这份许可只涉及音色，不替代编配、歌曲和录音的授权。更换样例前重新确认相应权利。
+
+1. 在仓库外建临时 Rust 2024 二进制项目，用此脚本做 src/main.rs。依赖 stringnote-score 和 stringnote-audio 分别指向本仓库 crates/score、crates/audio；后者开 test-support。另用已有依赖 rodio 0.23、serde_json 1；复制仓库的 Cargo.lock 到临时目录，离线运行。入参为公开练琴 ZIP 的路径和空白输出目录。
+2. 对照 steps.json 的拍值、弦号、音高和连接关系，确认六小节分别 1、11、7、8、12、10 个记谱音。导出的 clean-64.f32 和 clean-48.f32 是原生 Electric 立体声 48 kHz PCM；本地验证完不要提交原始 PCM 或完整谱中间文件。
+3. 分别用 FFmpeg 8.1 编码。以下以原速为例，慢速将两个 64 换成 48。比较音频时长、首音、左右混音峰值和两档回环，核对哈希后更新 practice-player.js 中对应摘要。
+
+```sh
+ffmpeg -f f32le -ar 48000 -ac 2 -i clean-64.f32 -ac 1 -af volume=4 -c:a libmp3lame -b:a 112k -map_metadata -1 guide-64.mp3
+```
+
+更换样谱时，复核 ZIP 内部条目、摘要、拍号、偏移、谱例、配套说明和备用入口，不能仅改摘要放宽校验。运行 `node --test docs/scripts/site-clipboard.test.mjs`、`node scripts/check-site-release.mjs` 和 `node scripts/check-app-update-manifests.mjs`，再走[验收清单](WEBSITE-ACCEPTANCE.md)。
 
 ## 维护使用文档
 

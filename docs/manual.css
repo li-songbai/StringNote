@@ -123,3 +123,16 @@
 @media(prefers-reduced-motion: reduce) {
  .manual-layout *, .manual-toolbar * { scroll-behavior: auto; }
 }
+
+@media (min-width:846px) { .guide-side, .guide-aside { max-height:100vh; overflow:auto; } }
+@media print {
+  .mast, .manual-toolbar, .guide-side, .guide-aside, .guide-pager, .foot, .section-anchor { display:none!important; }
+  .manual-layout { display:block; width:100%; }
+  .guide-chapter[hidden] { display:block!important; }
+  .guide-chapter + .guide-chapter { break-before:page; }
+  .guide-evidence, tr, .guide-note { break-inside:avoid; }
+  h2, h3 { break-after:avoid; }
+}
+
+/* Chapter changes can hide the old scroll target while smooth scrolling. */
+html:has(body[data-page="manual"]) { scroll-behavior:auto; }

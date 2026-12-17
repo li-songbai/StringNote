@@ -52,7 +52,7 @@
       jumpFrame = requestAnimationFrame(() => {
         const heading = target.querySelector(':scope > h2, :scope > h3');
         if (focus && heading) heading.focus({preventScroll:true});
-        target.scrollIntoView({block:'start'});
+        target.scrollIntoView({block:'start', behavior:'instant'});
       });
     } else if (scroll && !id) window.scrollTo(0, 0);
     lastAnchor = id;

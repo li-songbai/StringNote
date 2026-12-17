@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#10382e">
-<meta name="description" content="写弹唱谱和六线谱，跟伴奏慢练。先听《我不难过》李荣浩版的两小节，再把 17 小节练琴包带进弦笺。">
+<meta name="description" content="写弹唱谱和六线谱，跟伴奏慢练。先听《我不难过》李荣浩版开头六小节的吉他、伴奏和节拍器，再把 17 小节练琴包带进弦笺。">
 <meta property="og:title" content="弦笺 StringNote · 吉他制谱与练琴">
-<meta property="og:description" content="写弹唱谱和六线谱，跟伴奏慢练。先听《我不难过》李荣浩版的两小节，再把 17 小节练琴包带进弦笺。">
+<meta property="og:description" content="写弹唱谱和六线谱，跟伴奏慢练。先听《我不难过》李荣浩版开头六小节的吉他、伴奏和节拍器，再把 17 小节练琴包带进弦笺。">
 <meta property="og:image" content="https://li-songbai.github.io/StringNote/logo.png">
 <link rel="canonical" href="https://li-songbai.github.io/StringNote/">
 <title>弦笺 StringNote · 吉他制谱与练琴</title>
@@ -25,49 +25,96 @@
 <div class="wrap cover-inner">
 <div class="headline">
 <h1>写吉他谱，<br>跟伴奏练琴。</h1>
-<p>把和弦标在歌词上，把前奏记成六线谱。<br class="wide">碰到弹不顺的那一句，就圈起来慢慢练。</p>
-<div class="actions"><a href="./download.html" id="primary-download" class="button primary">下载弦笺<svg class="icon " aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a><a href="#try-score" class="listen-link">先听两小节</a></div>
-<a class="read-manual" href="./manual.html#workspaces">查看软件功能与操作 <span aria-hidden="true">↗</span></a>
+<p>把和弦标在歌词上，把前奏写成六线谱。<br class="wide">跟不上，就放慢到 0.75 倍。<br class="wide">跟得上了，关掉示范，自己弹。</p>
+<div class="actions"><a href="./download.html" id="primary-download" class="button primary">下载弦笺<svg class="icon " aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a><a href="#try-score" class="listen-link">听开头六小节 ↓</a></div>
+<a class="read-manual" href="./manual.html#workspaces">读使用手册 <span aria-hidden="true">↗</span></a>
 <p id="platform-summary">Windows v2.0.3 · Android v2.0.4 · macOS v2.0.3 Beta</p>
 </div>
-<div class="cover-art" aria-hidden="true"><img width="945" height="515" src="./images/studio-guitar.svg" fetchpriority="high" alt=""></div>
+<section class="desk" id="try-score" aria-labelledby="piece-title" data-player data-pack="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip">
+<div class="piece-info"><div><p class="eyebrow">电吉他　/　开头 6 小节</p>
+<h2 id="piece-title">我不难过</h2>
+<p>李荣浩版　·　蓝莓教吉他 编配</p></div>
+<div class="tempo"><b>4/4</b> ♩ = 64</div></div>
+<div class="transport" data-enhance hidden><div class="play-line"><button type="button" id="play" aria-label="播放六小节"><svg class="icon play-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.6Q6 3 7.5 4L20 11q1.6 1 0 2L7.5 20q-1.5.9-1.5-.6Z" fill="currentColor" stroke="none"/></svg><svg class="icon pause-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg></button>
+<div><span class="now" id="now">播放六小节</span><span class="time" id="time">0:00 / 0:22.5</span></div></div>
+<div class="switches">
+<div class="rates" role="group" aria-label="练琴速度"><button type="button" data-rate=".75" aria-pressed="false">0.75×</button><button type="button" data-rate="1" aria-pressed="true">原速</button></div>
+<button type="button" class="loop" id="cycle" aria-label="循环第 1–6 小节" title="循环第 1–6 小节" aria-pressed="true"><svg class="icon " aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V8q0-3 3-3h12m-3-3 3 3-3 3M20 14v2q0 3-3 3H5m3 3-3-3 3-3"/></svg></button></div>
+</div>
+<div class="mix" role="group" aria-label="分轨开关与音量" data-enhance hidden><div data-track="guitar"><button type="button" aria-label="MIDI 吉他" aria-pressed="true">MIDI 吉他 <span class="toggle-word" aria-hidden="true">开</span></button><div><input type="range" id="vol-guitar" aria-label="MIDI 吉他音量" min="0" max="100" value="85" data-scale="1.02"><output for="vol-guitar">85%</output></div></div>
+<div data-track="backing"><button type="button" aria-label="伴奏" aria-pressed="true">伴奏 <span class="toggle-word" aria-hidden="true">开</span></button><div><input type="range" id="vol-backing" aria-label="伴奏音量" min="0" max="100" value="65" data-scale="0.46"><output for="vol-backing">65%</output></div></div>
+<div data-track="click"><button type="button" aria-label="节拍器" aria-pressed="true">节拍器 <span class="toggle-word" aria-hidden="true">开</span></button><div><input type="range" id="vol-click" aria-label="节拍器音量" min="0" max="100" value="45" data-scale="0.61"><output for="vol-click">45%</output></div></div></div>
+<p id="muted-warning" role="status" hidden>三路声音都关了，点上方任一声部就能恢复。</p>
+<p id="player-status" role="status"></p>
+<noscript><p>分轨试听需要 JavaScript。<a href="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip" download>下载练琴包</a>后可在弦笺里听。</p></noscript>
+<div class="seek" role="group" aria-label="跳到小节" data-enhance hidden><button type="button" data-seek="1" aria-label="跳到第 1 小节">1</button><button type="button" data-seek="2" aria-label="跳到第 2 小节">2</button><button type="button" data-seek="3" aria-label="跳到第 3 小节">3</button><button type="button" data-seek="4" aria-label="跳到第 4 小节">4</button><button type="button" data-seek="5" aria-label="跳到第 5 小节">5</button><button type="button" data-seek="6" aria-label="跳到第 6 小节">6</button></div>
+<div class="score-tools">
+<p id="score-instructions">横滑看谱<span class="score-key"> · 鼠标可拖，或用左右键</span></p>
+<button type="button" id="follow-score" aria-controls="score-window" aria-pressed="true" data-enhance hidden>跟随播放</button>
+</div>
+<div class="score-window" id="score-window" tabindex="0" role="region" aria-label="连续六线谱，第 1 至 6 小节" aria-describedby="score-instructions">
+<div class="score-reel"><svg class="score-strip" viewBox="0 0 2192 164" width="2192" height="164" role="img" aria-labelledby="strip-title strip-desc">
+<title id="strip-title">《我不难过》李荣浩版开头六小节，4/4 拍，64 BPM</title>
+<desc id="strip-desc">第 1 小节六线谱，4弦6品，第 1 小节末进吉他。第 2 小节六线谱，3弦5品、3弦8品、3弦8品、3弦8品、4弦8品、4弦6品、4弦6品、4弦6品、4弦5品、4弦6品、3弦10品，滑音 5 → 8。第 3 小节六线谱，3弦8品、4弦5品、4弦5品、4弦5品、4弦5品、3弦10品、3弦8品，延音。第 4 小节六线谱，3弦8品、3弦10品、3弦8品、5弦8品、3弦10品、3弦6品、3弦6品、3弦6品，换把。第 5 小节六线谱，3弦6品、3弦6品、3弦6品、3弦6品、3弦6品、5弦8品、3弦6品、3弦8品、3弦8品、3弦8品、3弦6品、3弦6品，击弦。第 6 小节六线谱，3弦6品、3弦6品、5弦7品、3弦6品、3弦8品、3弦8品、3弦6品、4弦6品、4弦8品、4弦6品，击弦与勾弦。</desc>
+<g class="bar-highlights" aria-hidden="true"><rect class="paper-0" x="10" y="3" width="362" height="149"/><rect class="paper-1" x="372" y="3" width="362" height="149"/><rect class="paper-2" x="734" y="3" width="362" height="149"/><rect class="paper-3" x="1096" y="3" width="362" height="149"/><rect class="paper-4" x="1458" y="3" width="362" height="149"/><rect class="paper-5" x="1820" y="3" width="362" height="149"/></g>
+<g class="staff-rails"><path d="M10 44H2182"/><path d="M10 60H2182"/><path d="M10 76H2182"/><path d="M10 92H2182"/><path d="M10 108H2182"/><path d="M10 124H2182"/><path class="bar-lines" d="M10 44v80 M372 44v80 M734 44v80 M1096 44v80 M1458 44v80 M1820 44v80 M2182 44v80"/></g>
+
+<g class="measure" data-measure="1" data-bar="1" transform="translate(0 21)">
+<text class="strip-no" x="22" y="-2">01</text>
+<text class="strip-label" x="56" y="-2">第 1 小节末进吉他</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="pause-rest" transform="translate(55 63)"><path d="M-3-17L5-6 -1 2 5 10Q-8 4-2 17Q-14 2 0 5L-6-2 0-10Z"/></g><g class="pause-rest" transform="translate(143 63)"><path d="M-3-17L5-6 -1 2 5 10Q-8 4-2 17Q-14 2 0 5L-6-2 0-10Z"/></g><g class="pause-rest" transform="translate(231 63)"><path d="M-3-17L5-6 -1 2 5 10Q-8 4-2 17Q-14 2 0 5L-6-2 0-10Z"/></g><g class="pause-rest" transform="translate(307 63)"><circle cx="-4" cy="-5" r="3.4"/><path d="M-7-5Q-3 0 5-8L-1 10H-4L2-4Q-5 1-7-5"/><circle cx="11" cy="-1" r="2"/></g><g class="frets"><text data-note="15,3,6" x="352" y="71">6</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="1" class="duration duration-rest" d="M22 128H107.5"><title>休止，1 拍</title></path><path data-column="4" data-quarter-beats="1" class="duration duration-rest" d="M112.5 128H198"><title>休止，1 拍</title></path><path data-column="8" data-quarter-beats="1" class="duration duration-rest" d="M203 128H288.5"><title>休止，1 拍</title></path><path data-column="12" data-quarter-beats="0.75" class="duration duration-rest" d="M293.5 128H356.375"><title>休止，0.75 拍</title></path><path data-column="15" data-quarter-beats="0.25" class="duration" d="M361.375 128H379"><title>音符，0.25 拍</title></path>
+</g><!-- /measure -->
+<g class="measure" data-measure="2" data-bar="2" transform="translate(362 21)">
+<text class="strip-no" x="22" y="-2">02</text>
+<text class="strip-label" x="56" y="-2">滑音 5 → 8</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="frets"><text data-note="0,2,5" x="22" y="55">5</text><path class="ties" d="M28 60L38 50"/><text data-note="1,2,8" x="44" y="55">8</text><path class="ties" d="M47 47 Q55 38 63 47"/><text data-note="2,2,8" x="66" y="55">8</text><path class="ties" d="M69 47 Q110 38 151 47"/><text data-note="6,2,8" x="154" y="55">8</text><text data-note="6,3,8" x="154" y="71">8</text><text data-note="7,3,6" x="176" y="71">6</text><path class="ties" d="M179 63 Q187 54 195 63"/><text data-note="8,3,6" x="198" y="71">6</text><text data-note="12,3,6" x="286" y="71">6</text><text data-note="13,3,5" x="308" y="71">5</text><text data-note="14,3,6" x="330" y="71">6</text><text data-note="15,2,10" x="352" y="55">10</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="0.25" class="duration" d="M22 128H39.625"><title>音符，0.25 拍</title></path><path data-column="1" data-quarter-beats="0.25" class="duration" d="M44.625 128H62.25"><title>音符，0.25 拍</title></path><path data-column="2" data-quarter-beats="1" class="duration" d="M67.25 128H152.75"><title>音符，1 拍</title></path><path data-column="6" data-quarter-beats="0.25" class="duration" d="M157.75 128H175.375"><title>音符，0.25 拍</title></path><path data-column="7" data-quarter-beats="0.25" class="duration" d="M180.375 128H198"><title>音符，0.25 拍</title></path><path data-column="8" data-quarter-beats="1" class="duration" d="M203 128H288.5"><title>音符，1 拍</title></path><path data-column="12" data-quarter-beats="0.25" class="duration" d="M293.5 128H311.125"><title>音符，0.25 拍</title></path><path data-column="13" data-quarter-beats="0.25" class="duration" d="M316.125 128H333.75"><title>音符，0.25 拍</title></path><path data-column="14" data-quarter-beats="0.25" class="duration" d="M338.75 128H356.375"><title>音符，0.25 拍</title></path><path data-column="15" data-quarter-beats="0.25" class="duration" d="M361.375 128H379"><title>音符，0.25 拍</title></path>
+</g><!-- /measure -->
+<g class="measure" data-measure="3" data-bar="3" transform="translate(724 21)">
+<text class="strip-no" x="22" y="-2">03</text>
+<text class="strip-label" x="56" y="-2">延音</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="frets"><text data-note="0,2,8" x="22" y="55">8</text><text data-note="6,3,5" x="154" y="71">5</text><text data-note="7,3,5" x="176" y="71">5</text><path class="ties" d="M179 63 Q187 54 195 63"/><text data-note="8,3,5" x="198" y="71">5</text><path class="ties" d="M201 63 Q242 54 283 63"/><text data-note="12,3,5" x="286" y="71">5</text><text data-note="14,2,10" x="330" y="55">10</text><text data-note="15,2,8" x="352" y="55">8</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="1.5" class="duration" d="M22 128H152.75"><title>音符，1.5 拍</title></path><path data-column="6" data-quarter-beats="0.25" class="duration" d="M157.75 128H175.375"><title>音符，0.25 拍</title></path><path data-column="7" data-quarter-beats="0.25" class="duration" d="M180.375 128H198"><title>音符，0.25 拍</title></path><path data-column="8" data-quarter-beats="1" class="duration" d="M203 128H288.5"><title>音符，1 拍</title></path><path data-column="12" data-quarter-beats="0.5" class="duration" d="M293.5 128H333.75"><title>音符，0.5 拍</title></path><path data-column="14" data-quarter-beats="0.25" class="duration" d="M338.75 128H356.375"><title>音符，0.25 拍</title></path><path data-column="15" data-quarter-beats="0.25" class="duration" d="M361.375 128H379"><title>音符，0.25 拍</title></path>
+</g><!-- /measure -->
+<g class="measure" data-measure="4" data-bar="4" transform="translate(1086 21)">
+<text class="strip-no" x="22" y="-2">04</text>
+<text class="strip-label" x="56" y="-2">换把</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="pause-rest" transform="translate(219 63)"><circle cx="-4" cy="-5" r="3.4"/><path d="M-7-5Q-3 0 5-8L-1 10H-4L2-4Q-5 1-7-5"/><circle cx="11" cy="-1" r="2"/></g><g class="frets"><text data-note="0,2,8" x="22" y="55">8</text><text data-note="6,2,10" x="154" y="55">10</text><text data-note="7,2,8" x="176" y="55">8</text><text data-note="11,4,8" x="264" y="87">8</text><text data-note="12,2,10" x="286" y="55">10</text><path class="ties" d="M296 50L302 60"/><text data-note="13,2,6" x="308" y="55">6</text><text data-note="14,2,6" x="330" y="55">6</text><text data-note="15,2,6" x="352" y="55">6</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="1.5" class="duration" d="M22 128H152.75"><title>音符，1.5 拍</title></path><path data-column="6" data-quarter-beats="0.25" class="duration" d="M157.75 128H175.375"><title>音符，0.25 拍</title></path><path data-column="7" data-quarter-beats="0.25" class="duration" d="M180.375 128H198"><title>音符，0.25 拍</title></path><path data-column="8" data-quarter-beats="0.75" class="duration duration-rest" d="M203 128H265.875"><title>休止，0.75 拍</title></path><path data-column="11" data-quarter-beats="0.25" class="duration" d="M270.875 128H288.5"><title>音符，0.25 拍</title></path><path data-column="12" data-quarter-beats="0.25" class="duration" d="M293.5 128H311.125"><title>音符，0.25 拍</title></path><path data-column="13" data-quarter-beats="0.25" class="duration" d="M316.125 128H333.75"><title>音符，0.25 拍</title></path><path data-column="14" data-quarter-beats="0.25" class="duration" d="M338.75 128H356.375"><title>音符，0.25 拍</title></path><path data-column="15" data-quarter-beats="0.25" class="duration" d="M361.375 128H379"><title>音符，0.25 拍</title></path>
+</g><!-- /measure -->
+<g class="measure" data-measure="5" data-bar="5" transform="translate(1448 21)">
+<text class="strip-no" x="22" y="-2">05</text>
+<text class="strip-label" x="56" y="-2">击弦</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="frets"><text data-note="0,2,6" x="22" y="55">6</text><text data-note="2,2,6" x="44" y="55">6</text><text data-note="4,2,6" x="66" y="55">6</text><text data-note="6,2,6" x="88" y="55">6</text><text data-note="8,2,6" x="110" y="55">6</text><text data-note="12,4,8" x="154" y="87">8</text><text data-note="14,2,6" x="176" y="55">6</text><path class="ties" d="M179 47 Q181.5 38 184 47"/><text class="articulation" x="181.5" y="34">H</text><text data-note="15,2,8" x="187" y="55">8</text><path class="ties" d="M190 47 Q192.5 38 195 47"/><text data-note="16,2,8" x="198" y="55">8</text><text data-note="18,2,8" x="220" y="55">8</text><text data-note="20,2,6" x="242" y="55">6</text><path class="ties" d="M245 47 Q264 38 283 47"/><text data-note="24,2,6" x="286" y="55">6</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="0.25" class="duration" d="M22 128H39.625"><title>音符，0.25 拍</title></path><path data-column="2" data-quarter-beats="0.25" class="duration" d="M44.625 128H62.25"><title>音符，0.25 拍</title></path><path data-column="4" data-quarter-beats="0.25" class="duration" d="M67.25 128H84.875"><title>音符，0.25 拍</title></path><path data-column="6" data-quarter-beats="0.25" class="duration" d="M89.875 128H107.5"><title>音符，0.25 拍</title></path><path data-column="8" data-quarter-beats="0.5" class="duration" d="M112.5 128H152.75"><title>音符，0.5 拍</title></path><path data-column="12" data-quarter-beats="0.25" class="duration" d="M157.75 128H175.375"><title>音符，0.25 拍</title></path><path data-column="14" data-quarter-beats="0.125" class="duration" d="M180.375 128H186.6875"><title>音符，0.125 拍</title></path><path data-column="15" data-quarter-beats="0.125" class="duration" d="M191.6875 128H198"><title>音符，0.125 拍</title></path><path data-column="16" data-quarter-beats="0.25" class="duration" d="M203 128H220.625"><title>音符，0.25 拍</title></path><path data-column="18" data-quarter-beats="0.25" class="duration" d="M225.625 128H243.25"><title>音符，0.25 拍</title></path><path data-column="20" data-quarter-beats="0.5" class="duration" d="M248.25 128H288.5"><title>音符，0.5 拍</title></path><path data-column="24" data-quarter-beats="1" class="duration" d="M293.5 128H379"><title>音符，1 拍</title></path>
+</g><!-- /measure -->
+<g class="measure" data-measure="6" data-bar="6" transform="translate(1810 21)">
+<text class="strip-no" x="22" y="-2">06</text>
+<text class="strip-label" x="56" y="-2">击弦与勾弦</text>
+<path class="beat-guides" d="M110 23v88M198 23v88M286 23v88"/>
+<g transform="translate(-.625 0) scale(1.028409 1)"><g class="pause-rest" transform="translate(33 63)"><circle cx="-4" cy="-5" r="3.4"/><path d="M-7-5Q-3 0 5-8L-1 10H-4L2-4Q-5 1-7-5"/></g><g class="frets"><text data-note="4,2,6" x="66" y="55">6</text><text data-note="8,2,6" x="110" y="55">6</text><text data-note="12,4,7" x="154" y="87">7</text><text data-note="14,2,6" x="176" y="55">6</text><path class="ties" d="M179 47 Q181.5 38 184 47"/><text class="articulation" x="181.5" y="34">H</text><text data-note="15,2,8" x="187" y="55">8</text><path class="ties" d="M190 47 Q192.5 38 195 47"/><text data-note="16,2,8" x="198" y="55">8</text><text data-note="20,2,6" x="242" y="55">6</text><text data-note="24,3,6" x="286" y="71">6</text><text data-note="28,3,8" x="330" y="71">8</text><path class="ties" d="M333 63 Q341 54 349 63"/><text class="articulation" x="341" y="50">P</text><text data-note="30,3,6" x="352" y="71">6</text></g></g>
+<text class="beat-label" x="22" y="121">1</text><text class="beat-label" x="112.5" y="121">2</text><text class="beat-label" x="203" y="121">3</text><text class="beat-label" x="293.5" y="121">4</text>
+<path data-column="0" data-quarter-beats="0.5" class="duration duration-rest" d="M22 128H62.25"><title>休止，0.5 拍</title></path><path data-column="4" data-quarter-beats="0.5" class="duration" d="M67.25 128H107.5"><title>音符，0.5 拍</title></path><path data-column="8" data-quarter-beats="0.5" class="duration" d="M112.5 128H152.75"><title>音符，0.5 拍</title></path><path data-column="12" data-quarter-beats="0.25" class="duration" d="M157.75 128H175.375"><title>音符，0.25 拍</title></path><path data-column="14" data-quarter-beats="0.125" class="duration" d="M180.375 128H186.6875"><title>音符，0.125 拍</title></path><path data-column="15" data-quarter-beats="0.125" class="duration" d="M191.6875 128H198"><title>音符，0.125 拍</title></path><path data-column="16" data-quarter-beats="0.5" class="duration" d="M203 128H243.25"><title>音符，0.5 拍</title></path><path data-column="20" data-quarter-beats="0.5" class="duration" d="M248.25 128H288.5"><title>音符，0.5 拍</title></path><path data-column="24" data-quarter-beats="0.5" class="duration" d="M293.5 128H333.75"><title>音符，0.5 拍</title></path><path data-column="28" data-quarter-beats="0.25" class="duration" d="M338.75 128H356.375"><title>音符，0.25 拍</title></path><path data-column="30" data-quarter-beats="0.25" class="duration" d="M361.375 128H379"><title>音符，0.25 拍</title></path>
+</g><!-- /measure -->
+<g class="sustains" aria-hidden="true"><path d="M1092.375 67 Q1094 52 1101 67 M1454.375 67 Q1456 52 1463 67"/></g>
+<g class="needle" visibility="hidden" aria-hidden="true"><rect x="-6" y="38" width="12" height="90" rx="2"/><path d="M0 36v94M-5 34h10l-5 5Z"/></g>
+</svg></div></div>
+<p class="visually-hidden" id="score-spoken" role="status" aria-atomic="true"></p>
+<div class="desk-caption"><p>点数字选小节。第 1 小节末进吉他。<br>弦笺按原谱渲染 MIDI 吉他示范。</p><a href="./start.html#sample">练完整 17 小节 ↗</a></div>
+</section>
 </div>
 </section>
-<div class="paper-stage">
-<section class="wrap desk" id="try-score" aria-labelledby="piece-title" data-player data-pack="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip">
-<div class="piece-info">
-<p class="eyebrow">电吉他谱 <i></i> 网页试听</p>
-<h2 id="piece-title">我不难过</h2>
-<p>李荣浩版 <span>／</span> 蓝莓教吉他 编配</p>
-</div>
-<div class="sheet"><div class="measure" data-measure="2"><div class="bar-code"><b>A</b>第 2 小节</div>
-<svg role="img" aria-label="第 2 小节六线谱品位，按原谱时间位置排列" viewBox="0 10 342 96" width="342" height="96" data-bar="2">
-<g class="strings"><path d="M11 23h320"/><path d="M11 37h320"/><path d="M11 51h320"/><path d="M11 65h320"/><path d="M11 79h320"/><path d="M11 93h320"/><path d="M11 23v70M331 23v70"/></g>
-<g class="frets"><text data-note="0,2,5" x="21" y="51">5</text><text data-note="1,2,8" x="41" y="51">8</text><text data-note="2,2,8" x="61" y="51">8</text><text data-note="6,2,8" x="141" y="51">8</text><text data-note="6,3,8" x="141" y="65">8</text><text data-note="7,3,6" x="161" y="65">6</text><text data-note="8,3,6" x="181" y="65">6</text><text data-note="12,3,6" x="261" y="65">6</text><text data-note="13,3,5" x="281" y="65">5</text><text data-note="14,3,6" x="301" y="65">6</text><text data-note="15,2,10" x="321" y="51">10</text></g>
-<path class="ties" d="M27 55l8-8M47 46q4-5 8 0M67 46q33-10 68 0M167 70q4 6 8 0"/>
-<g class="needle" visibility="hidden"><rect x="-7" y="16" width="14" height="84" rx="3"/><path d="M0 16v84M-4 14h8l-4 4Z"/></g>
-</svg></div>
-<div class="measure" data-measure="3"><div class="bar-code"><b>B</b>第 3 小节</div>
-<svg role="img" aria-label="第 3 小节六线谱品位，按原谱时间位置排列" viewBox="0 10 342 96" width="342" height="96" data-bar="3">
-<g class="strings"><path d="M11 23h320"/><path d="M11 37h320"/><path d="M11 51h320"/><path d="M11 65h320"/><path d="M11 79h320"/><path d="M11 93h320"/><path d="M11 23v70M331 23v70"/></g>
-<g class="frets"><text data-note="0,2,8" x="21" y="51">8</text><text data-note="6,3,5" x="141" y="65">5</text><text data-note="7,3,5" x="161" y="65">5</text><text data-note="8,3,5" x="181" y="65">5</text><text data-note="12,3,5" x="261" y="65">5</text><text data-note="14,2,10" x="301" y="51">10</text><text data-note="15,2,8" x="321" y="51">8</text></g>
-<path class="ties" d="M167 70q4 6 8 0M187 70q33 10 68 0"/>
-<g class="needle" visibility="hidden"><rect x="-7" y="16" width="14" height="84" rx="3"/><path d="M0 16v84M-4 14h8l-4 4Z"/></g>
-</svg></div></div>
-<div class="transport" hidden>
-<div class="play-line"><button type="button" id="play" aria-label="播放伴奏" aria-controls="sample-audio"><svg class="icon play-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.6Q6 3 7.5 4L20 11q1.6 1 0 2L7.5 20q-1.5.9-1.5-.6Z" fill="currentColor" stroke="none"/></svg><svg class="icon pause-symbol" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg></button>
-<div><span class="now" id="now">播放伴奏</span><span class="time" id="time">0:00 / 0:10</span></div></div>
-<div class="switches">
-<div class="rates" role="group" aria-label="伴奏速度"><button type="button" data-rate=".75" aria-pressed="true">0.75×</button><button type="button" data-rate="1" aria-pressed="false">原速</button></div>
-<button type="button" class="loop" id="cycle" aria-label="循环第 2–3 小节" title="循环第 2–3 小节" aria-pressed="true"><svg class="icon " aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V8q0-3 3-3h12m-3-3 3 3-3 3M20 14v2q0 3-3 3H5m3 3-3-3 3-3"/></svg></button></div>
-<audio id="sample-audio" preload="none"></audio>
-</div>
-<noscript><p class="nojs">在线试听需要 JavaScript。<a href="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip" download>下载练琴包</a>也能跟练。</p></noscript>
-<div class="desk-caption">
-<p>第 2–3 小节 · 4/4 · 原速 64 BPM<span class="caption-desktop">　｜　仅示品位，完整谱含节奏和技法。</span></p>
-<a href="./start.html#sample">导入完整练琴包</a></div>
-<p id="player-status" role="status"></p>
-</section></div>
 <section class="wrap routes" aria-labelledby="workflow">
 <div class="routes-title"><h2 id="workflow">接着弹哪一段？</h2><p>这份电吉他谱有 17 小节。<a href="./manual.html#practice">看软件里的练琴步骤</a>。</p></div>
 <div class="row-links">
