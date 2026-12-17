@@ -7,6 +7,10 @@ pub(crate) const CUSTOM_CHORDS_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS library_custom_chords (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     entries_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_chord_suggestions (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    entries_json TEXT NOT NULL
 );";
 
 const MAX_CUSTOM_CHORDS: usize = 512;
@@ -21,6 +25,12 @@ pub struct LibraryCustomChord {
     pub frets: Option<[Option<u8>; 6]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingers: Option<[u8; 6]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub suggestion_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn normalized_key(key: &str) -> String {
@@ -56,6 +66,7 @@ fn sanitize(entry: LibraryCustomChord) -> Result<LibraryCustomChord> {
         name,
         frets: entry.frets,
         fingers,
+        suggestion_only: entry.suggestion_only,
     })
 }
 
@@ -80,6 +91,30 @@ impl Library {
         Ok(entries)
     }
 
+    /// Save a reusable suggestion without replacing an existing library shape.
+    /// Unlike an explicitly edited palette default, it must not affect old diagrams.
+    pub fn add_custom_fingering_suggestion(
+        &mut self,
+        mut entry: LibraryCustomChord,
+    ) -> Result<Vec<LibraryCustomChord>> {
+        self.ensure_writable()?;
+        entry.suggestion_only = true;
+        let entry = sanitize(entry)?;
+        if entry.frets.is_none() {
+            return Err("请选择或填写一组有效指法。".into());
+        }
+        let target = chord_identity(&entry);
+        let tx = self.conn.transaction()?;
+        let mut entries = read_custom_chords(&tx)?;
+        if entries.iter().any(|item| chord_identity(item) == target) {
+            return Err("常用库中已有同名和弦，原指法未修改。".into());
+        }
+        entries.push(entry);
+        write_custom_chords(&tx, &entries)?;
+        tx.commit()?;
+        Ok(entries)
+    }
+
     pub fn remove_custom_chord(&mut self, key: &str, name: &str) -> Result<Vec<LibraryCustomChord>> {
         self.ensure_writable()?;
         let target = (
@@ -95,33 +130,61 @@ impl Library {
     }
 }
 
-pub(super) fn read_custom_chords(conn: &Connection) -> Result<Vec<LibraryCustomChord>> {
-    let mut statement =
-        conn.prepare("SELECT entries_json FROM library_custom_chords WHERE singleton = 1")?;
-    let mut rows = statement.query([])?;
-    let Some(row) = rows.next()? else {
-        return Ok(Vec::new());
+fn read_custom_table(conn: &Connection, table: ChordTable) -> Result<Vec<LibraryCustomChord>> {
+    let (name, query, suggested) = match table {
+        ChordTable::Defaults => ("library_custom_chords", "SELECT entries_json FROM library_custom_chords WHERE singleton = 1", false),
+        ChordTable::Suggestions => ("library_chord_suggestions", "SELECT entries_json FROM library_chord_suggestions WHERE singleton = 1", true),
     };
+    // Read-only old libraries don't have the new table. Older versions in
+    // turn never see new suggestions as legacy defaults after a downgrade.
+    let table_exists = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !table_exists {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(query)?;
+    let mut rows = statement.query([])?;
+    let Some(row) = rows.next()? else { return Ok(Vec::new()); };
     let value: String = row.get(0)?;
     if value.len() > MAX_CUSTOM_CHORDS_BYTES {
         return Err("自定义和弦配置超过 512 KiB。".into());
     }
-    let entries: Vec<LibraryCustomChord> = serde_json::from_str(&value)?;
+    let mut entries: Vec<LibraryCustomChord> = serde_json::from_str(&value)?;
+    for entry in &mut entries { entry.suggestion_only = suggested; }
     Ok(entries)
+}
+
+#[derive(Clone, Copy)]
+enum ChordTable { Defaults, Suggestions }
+
+pub(super) fn read_custom_chords(conn: &Connection) -> Result<Vec<LibraryCustomChord>> {
+    let mut ordinary = read_custom_table(conn, ChordTable::Defaults)?;
+    ordinary.extend(read_custom_table(conn, ChordTable::Suggestions)?);
+    Ok(ordinary)
 }
 
 pub(super) fn write_custom_chords(conn: &Connection, entries: &[LibraryCustomChord]) -> Result<()> {
     if entries.len() > MAX_CUSTOM_CHORDS {
         return Err("自定义和弦数量不能超过 512 个。".into());
     }
-    let payload = serde_json::to_string(entries)?;
-    if payload.len() > MAX_CUSTOM_CHORDS_BYTES {
+    let (suggestions, regular): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.suggestion_only);
+    let regular = serde_json::to_string(&regular)?;
+    let suggestions = serde_json::to_string(&suggestions)?;
+    if regular.len() + suggestions.len() > MAX_CUSTOM_CHORDS_BYTES {
         return Err("自定义和弦配置超过 512 KiB。".into());
     }
     conn.execute(
         "INSERT INTO library_custom_chords VALUES (1, ?1)
          ON CONFLICT(singleton) DO UPDATE SET entries_json = excluded.entries_json",
-        params![payload],
+        params![regular],
+    )?;
+    conn.execute(
+        "INSERT INTO library_chord_suggestions VALUES (1, ?1)
+         ON CONFLICT(singleton) DO UPDATE SET entries_json = excluded.entries_json",
+        params![suggestions],
     )?;
     Ok(())
 }
@@ -156,6 +219,7 @@ mod tests {
                 name: "Cadd9".into(),
                 frets: Some([None, Some(3), Some(2), Some(0), Some(3), Some(3)]),
                 fingers: Some([0, 2, 1, 0, 3, 4]),
+                suggestion_only: false,
             })
             .unwrap();
         assert_eq!(saved.len(), 1);

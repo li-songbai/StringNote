@@ -6,7 +6,7 @@ import "./ear-trainer";
 import "./macos-platform";
 import "./macos-beta-update";
 import { testDesktopSave } from "./desktop-save";
-import { chordAlternatives } from "../src/chord-diagram";
+import { chordAlternatives, chordNotes, hasNonstandardChordTuning, pinnedVoicing } from "../src/chord-diagram";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { exporter, importer, model } from "@coderline/alphatab/core";
@@ -1447,3 +1447,20 @@ for (const [draft, expected, arranging] of [
 const tabOnly = prepareAiImport('{"mode":"tab","tabs":[{"bars":[{"cols":8,"metas":[{"col":0,"rest":true}]}]}]}', {arranging:false});
 if(tabOnly.warnings.length!==1||tabOnly.notes!==0) throw new Error("Missing empty-TAB warning");
 console.log("AI_IMPORT_PREFLIGHT_PASS");
+
+// A reusable candidate alone must never silently become another song's diagram.
+const suggestedCadd9 = { key: "C", name: "Cadd9", frets: [null, 3, 2, 0, 3, 3], suggestionOnly: true };
+const suggestedVoicings = mergeCustomVoicings({}, ["Cadd9"], [suggestedCadd9], "C");
+assert.equal(selectedVoicing(suggestedVoicings.Cadd9), undefined);
+assert.equal(selectedVoicing(suggestedVoicings.Cadd9, "custom:C:Cadd9"), undefined);
+assert.equal(suggestedVoicings.Cadd9[0].id, "suggested:C:Cadd9");
+const localPin = "pinned:x-3-2-0-3-3:021034";
+assert.deepEqual(selectedVoicing(undefined, localPin)?.frets, suggestedCadd9.frets);
+assert.deepEqual(pinnedVoicing(localPin)?.fingers, [0, 2, 1, 0, 3, 4]);
+assert.equal(pinnedVoicing("pinned:x-3-2-0-3-25:021034"), undefined);
+assert.deepEqual(chordNotes([null, 3, 2, 0, 3, 0]), [48, 52, 55, 62, 64]);
+assert.deepEqual(chordNotes([null, 3, 0, 0, 3, 3]), [48, 50, 55, 62, 67]);
+assert.deepEqual(chordNotes([0, 2, 0, 1, 0, 0], [38, 45, 50, 55, 59, 64]), [38, 47, 50, 56, 59, 64]);
+assert.equal(hasNonstandardChordTuning({ TabSections: [{ OpenStringMidi: [38,45,50,55,59,64] }] }), true);
+assert.equal(hasNonstandardChordTuning({ TabSections: [{ OpenStringMidi: [40,45,50,55,59,64] }] }), false);
+assert.equal(hasNonstandardChordTuning({ TabSections: [], Tuning: "drop_d" }), true);

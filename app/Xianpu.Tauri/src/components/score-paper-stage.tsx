@@ -1,3 +1,4 @@
+import type { CustomPaletteChord } from "@/chord-diagram";
 import { useEffect, useState } from "react";
 import { usePlatform } from "@/platform";
 import { usePlaybackClock } from "@/session";
@@ -22,6 +23,7 @@ export interface ScorePaperStageProps {
   busy: boolean;
   status: DialogFeedback;
   openedVersion: number;
+  saveFingeringSuggestion: (entry: CustomPaletteChord) => Promise<void>;
   paged: boolean;
   pageIndex: number;
   setPage: Dispatch<SetStateAction<number>>;
@@ -71,6 +73,7 @@ export function ScorePaperStage({
   busy,
   status,
   openedVersion,
+  saveFingeringSuggestion,
   paged,
   pageIndex,
   setPage,
@@ -261,6 +264,7 @@ export function ScorePaperStage({
               showPage={setPage}
               quickChord={pickedChord} setQuickChord={setPickedChord} palette={palette} stamp={stamp}
               voicings={composeVoicings} message={message} tone={composeTone}
+              saveFingeringSuggestion={saveFingeringSuggestion}
               lyricTool={lyricTool} finishLyricTool={() => setLyricTool(false)}
               insertTabAt={(line) => void onInsertTabSection(line === undefined
                 ? { kind: "intro" } : { kind: "interlude", afterLine: line })}

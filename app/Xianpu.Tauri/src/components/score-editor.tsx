@@ -22,6 +22,7 @@ export type ChordEdit =
   | { kind: "pasteLine"; sourceText: string; chords: Score["Lines"][number]["Chords"]; wholePart?: boolean }
   | { kind: "set"; name: string; position: number; beforeChar: boolean }
   | { kind: "setVoicing"; chordIndex: number; shapeId: string; all: boolean }
+  | { kind: "setLocalFingering"; chordIndex: number; expectedName: string; expectedPosition: number; expectedBeforeChar: boolean; expectedShapeId: string; frets: (number | null)[]; fingers: number[] }
   | { kind: "replaceAll"; chordIndex: number; name: string }
   | { kind: "remove"; chordIndex: number };
 

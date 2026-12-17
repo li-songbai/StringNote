@@ -1,12 +1,13 @@
 import type { ScorePaint } from "./score-paint";
 
-export type Voicing = { id: string; frets: (number | null)[]; fingers: number[]; family?: string };
+export type Voicing = { id: string; frets: (number | null)[]; fingers: number[]; family?: string; suggestionOnly?: boolean };
 export type Voicings = Record<string, Voicing[]>;
 export type CustomPaletteChord = {
   key: string;
   name: string;
   frets: (number | null)[] | null;
   fingers?: number[] | null;
+  suggestionOnly?: boolean;
 };
 
 export function combineCustomChords(
@@ -22,8 +23,9 @@ export function combineCustomChords(
     const existing = merged.get(id);
     merged.set(id, {
       ...entry,
-      frets: entry.frets ?? existing?.frets ?? null,
-      fingers: entry.fingers ?? existing?.fingers ?? null,
+      frets: entry.frets ?? (!existing?.suggestionOnly ? existing?.frets : null) ?? null,
+      fingers: entry.fingers ?? (!existing?.suggestionOnly ? existing?.fingers : null) ?? null,
+      suggestionOnly: false,
     });
   }
   return [...merged.values()];
@@ -40,11 +42,12 @@ export function mergeCustomVoicings(base: Voicings, names: string[], palette: Cu
     const matches = palette.filter((entry) => entry.frets && entry.name.toLowerCase() === name.toLowerCase());
     if (!matches.length) continue;
     const shapes = matches.map((entry) => ({
-      id: `custom:${entry.key}:${entry.name}`,
+      id: (entry.suggestionOnly ? "suggested:" : "custom:") + entry.key + ":" + entry.name,
       frets: entry.frets!,
       fingers: entry.fingers?.length === 6 ? entry.fingers : [],
+      suggestionOnly: entry.suggestionOnly,
     }));
-    const active = matches.findIndex((entry) => entry.key === key);
+    const active = matches.findIndex((entry) => entry.key === key && !entry.suggestionOnly);
     const bundled = Object.hasOwn(base, name) ? base[name] : [];
     result[name] = active < 0
       ? [...bundled, ...shapes] : [shapes[active], ...bundled, ...shapes.filter((_, i) => i !== active)];
@@ -65,9 +68,45 @@ export function parsePaletteFrets(text: string): (number | null)[] | null {
   return frets;
 }
 
+export function pinnedVoicing(id?: string): Voicing | undefined {
+  if (!id) return;
+  const match = /^pinned:((?:x|0|[1-9]\d?)(?:-(?:x|0|[1-9]\d?)){5}):([0-4]{6})$/.exec(id);
+  if (!match) return;
+  const frets = match[1].split("-").map(f => f === "x" ? null : Number(f));
+  if (!frets.some(f => f !== null) || frets.some(f => f !== null && f > 24)) return;
+  return { id, frets, fingers: Array.from(match[2], (f, i) => (frets[i] ?? 0) > 0 ? Number(f) : 0) };
+}
+
+export function validVoicing(shape?: Voicing): shape is Voicing {
+  return !!shape && shape.frets.length === 6 && shape.frets.some(f => f !== null)
+    && shape.frets.every(f => f === null || (Number.isInteger(f) && f >= 0 && f <= 36));
+}
+
 export function selectedVoicing(choices: Voicing[] | undefined, id?: string) {
-  if (!Array.isArray(choices)) return;
-  return choices.find((choice) => choice.id === id) ?? choices[0];
+  const pinned = pinnedVoicing(id);
+  if (pinned || !Array.isArray(choices)) return pinned;
+  return choices.find(shape => shape.id === id && validVoicing(shape))
+    ?? choices?.find(shape => !shape.suggestionOnly && validVoicing(shape));
+}
+
+export const chordOpenMidi = [40, 45, 50, 55, 59, 64] as const;
+
+/** Lyric sheets traditionally have standard-tuned chord diagrams. Don't offer
+ * standard-tuned guesses on sheets with explicit alternative tuning metadata. */
+export function hasNonstandardChordTuning(score: { TabSections: { OpenStringMidi?: number[] | null }[]; Tuning?: unknown }): boolean {
+  const nonstandard = (value: unknown) => Array.isArray(value) &&
+    (value.length !== 6 || value.some((pitch, i) => pitch !== chordOpenMidi[i]));
+  if (typeof score.Tuning === "string" && score.Tuning.trim() && !/^(?:standard|eadgbe)$/i.test(score.Tuning.trim())) return true;
+  return nonstandard(score.Tuning) || score.TabSections.some(section => nonstandard(section.OpenStringMidi));
+}
+
+export function chordNotes(frets: (number | null)[], tuning: readonly number[] = chordOpenMidi): number[] {
+  if (tuning.length !== 6 || frets.length !== 6) return [];
+  return frets.flatMap((fret, i) => {
+    if (fret === null || !Number.isInteger(fret) || fret < 0 || fret > 24) return [];
+    const note = tuning[i] + fret;
+    return Number.isInteger(note) && note >= 0 && note <= 127 ? [note] : [];
+  });
 }
 
 export function drawChordDiagram(ctx: ScorePaint, shape: Voicing, x: number, y: number, unit: number) {

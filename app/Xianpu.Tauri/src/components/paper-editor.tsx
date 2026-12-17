@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, type Chord, type Score, type ScoreLayout } from "@/score";
 import type { GuitarTone, Message } from "@/session";
-import { chordAlternatives, selectedVoicing, type Voicing, type Voicings } from "@/chord-diagram";
+import { chordAlternatives, hasNonstandardChordTuning, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "@/chord-diagram";
 import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
 import { scorePartStarts, type ChordEdit } from "./score-editor";
 import { StudioDialog, type DialogFeedback } from "./studio-dialog";
+import { FingeringAssist } from "./fingering-assist";
 
 export const chordDragType = "application/x-stringnote-chord";
 type DraggedChord = { name: string } | { line: number; index: number };
@@ -62,7 +63,7 @@ function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
 
 export function PaperEditor({ score, layout, page, showPage, busy, quickChord, setQuickChord, palette, stamp, voicings, message, tone, arrangeAt, insertTabAt, feedback,
   lyricTool, finishLyricTool, revealLyricLine, selectLine, editLyric, splitLyric, mergeLyric, editChord, moveChord,
-  activeLine, chordToolbar, optimizeVoicings, editAlternate }: {
+  activeLine, chordToolbar, optimizeVoicings, editAlternate, saveFingeringSuggestion }: {
   score: Score;
   layout: ScoreLayout;
   page?: number;
@@ -90,6 +91,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   splitLyric: (line: number, text: string, position: number) => Promise<Score | undefined>;
   mergeLyric: (first: number) => Promise<Score | undefined>;
   editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  saveFingeringSuggestion: (entry: CustomPaletteChord) => Promise<void>;
   moveChord: (line: number, index: number, position: number, before: boolean, targetLine?: number) => Promise<Score | undefined>;
 }) {
   const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
@@ -117,7 +119,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     ? score.Lines[activeChord.line]?.Chords.findIndex((chord) => chord.Position === activeChord.position && !!chord.BeforeChar === activeChord.before) ?? -1
     : -1;
   const menuChord = contextChord && score.Lines[contextChord.line]?.Chords[contextChord.index];
-  const menuShapes = menuChord && voicings[menuChord.Name];
+  const menuShapes = menuChord && Array.isArray(voicings[menuChord.Name]) ? voicings[menuChord.Name].filter(shape => !shape.suggestionOnly) : undefined;
   const menuShape = selectedVoicing(menuShapes, menuChord?.ShapeId);
   const menuShapeIndex = Math.max(0, menuShapes?.findIndex((shape) => shape.id === menuShape?.id) ?? -1);
   const nextMenuShapeIndex = menuShapes?.length ? (menuShapeIndex + 1) % menuShapes.length : 0;
@@ -125,9 +127,25 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const menuLine = contextChord && score.Lines[contextChord.line];
   const menuLineSummary = menuLine?.Chords.map((chord) => chord.Name).join(" - ");
   const [replacement, setReplacement] = useState<{ line: number; index: number; source: string; name: string; count: number }>();
+  const [assist, setAssist] = useState<{ line: number; index: number; anchor: HTMLElement; name: string; position: number; before: boolean; shapeId: string }>();
+  const assistChord = assist && score.Lines[assist.line]?.Chords[assist.index];
+  function openFingeringAssist(line: number, index: number, anchor: HTMLElement) {
+    const row = score.Lines[line];
+    const chord = row?.Chords[index];
+    if (busy || !chord || row.IsReferenceLine) return;
+    setPicker(undefined);
+    selectLine(line);
+    setAssist({ line, index, anchor, name: chord.Name, position: chord.Position,
+      before: !!chord.BeforeChar, shapeId: chord.ShapeId ?? "" });
+  }
+  function closeFingeringAssist() {
+    if (!assist) return;
+    setAssist(undefined);
+    requestAnimationFrame(() => assist.anchor.focus({ preventScroll: true }));
+  }
   const [voicingDialog, setVoicingDialog] = useState<{ line: number; index: number; anchor: HTMLElement; selectedId: string; all: boolean; alternative?: string }>();
   const dialogChord = voicingDialog && score.Lines[voicingDialog.line]?.Chords[voicingDialog.index];
-  const dialogShapes = dialogChord && voicings[dialogChord.Name];
+  const dialogShapes = dialogChord && Array.isArray(voicings[dialogChord.Name]) ? voicings[dialogChord.Name].filter(shape => !shape.suggestionOnly) : undefined;
   const dialogShape = selectedVoicing(dialogShapes, voicingDialog?.selectedId);
   const neighborPositions = useMemo(() => {
     if (!voicingDialog) return [];
@@ -354,7 +372,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     setPicker(undefined);
     picker.anchor.focus({ preventScroll: true });
   }
-  const shapes = existing && Object.hasOwn(voicings, existing.Name) ? voicings[existing.Name] : undefined;
+  const shapes = existing && Object.hasOwn(voicings, existing.Name) ? voicings[existing.Name]?.filter(shape => !shape.suggestionOnly) : undefined;
   const selected = selectedVoicing(shapes, shapeId);
   const lyricRows = lyric && [...rows, ...alternateRows].filter((row) => row.line === lyric.line);
   const lyricRow = lyric && (lyricRows?.filter((row) => row.verse === (lyric.verse ?? 0) &&
@@ -436,8 +454,8 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
 <Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
           <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
             variant={pickerIsRenaming ? "outline" : "default"} onClick={() => void applyVoicing(false)}>仅替换此处</Button>
-          <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>
+          {!selected.id.startsWith("pinned:") && <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>}
   </> : null;
 
   return <ContextMenu.Root>
@@ -488,17 +506,20 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     {rows.map((row, rowIndex) => <div key={`${row.line}-${row.slots[0]?.position}`}>
       {row.chords.map(({ index, x, width, top, height }) => {
         const chord = score.Lines[row.line].Chords[index];
+        const missing = !score.Lines[row.line].IsReferenceLine && !selectedVoicing(voicings[chord.Name], chord.ShapeId);
         return <button key={`${index}-${height}`} type="button" data-paper-control data-score-shortcut-scope
-          data-chord-line={row.line} data-chord-index={index}
+          data-chord-line={row.line} data-chord-index={index} data-needs-fingering={missing || undefined}
           tabIndex={height === row.chordHeight ? 0 : -1}
           className="paper-slot cursor-grab" style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
-          title={`${chord.Name} · Alt+单击试听，右键打开菜单，拖动换位`} aria-label={`${chord.Name} 左手指法`}
+          title={missing ? chord.Name + " · 点击补指法图" : chord.Name + " · Alt+单击试听，右键打开菜单，拖动换位"}
+          aria-label={chord.Name + (missing ? " · 补指法图" : " 左手指法")}
           draggable={!busy} onDragStart={(event) => dragChord(event, { line: row.line, index })}
           onKeyDown={(event) => {
             if (!handleLineChordShortcut(event, row.line)) removeChordFromKeyboard(event, row.line, index, chord.Position);
           }}
           onClick={(event) => {
-            if (event.altKey) audition(chord);
+            if (missing) openFingeringAssist(row.line, index, event.currentTarget);
+            else if (event.altKey) audition(chord);
             else openChord({ line: row.line, position: chord.Position }, event.currentTarget, index);
           }} />;
       })}
@@ -533,7 +554,12 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
               removeChordFromKeyboard(event, row.line, chordIndex, position);
             } else if ((event.key === "Enter" || event.key === " ") && !lyricTool) {
               event.preventDefault();
-              if (!event.repeat) openChord(slot, event.currentTarget, chordIndex < 0 ? undefined : chordIndex);
+              if (!event.repeat) {
+                const chord = line.Chords[chordIndex];
+                if (chord && !selectedVoicing(voicings[chord.Name], chord.ShapeId) && !line.IsReferenceLine)
+                  openFingeringAssist(row.line, chordIndex, event.currentTarget);
+                else openChord(slot, event.currentTarget, chordIndex < 0 ? undefined : chordIndex);
+              }
             } else if (/^[A-Ga-g]$/.test(event.key)) {
               event.preventDefault();
               openChord(slot, event.currentTarget, undefined, event.key.toUpperCase());
@@ -634,8 +660,14 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             <ChordDiagram name={existing.Name} shape={shape} />
           </button>)}
         </div>
+        {picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
+          <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() =>
+            openFingeringAssist(picker.line, picker.index!, picker.anchor)}>自选或手画指法</Button>}
         {!androidPractice && <div className="flex flex-wrap gap-2">{pickerVoicingActions}</div>}
-      </> : <p className="text-sm text-muted-foreground">暂无可用指法</p> :
+      </> : !score.Lines[picker.line].IsReferenceLine && picker.index !== undefined ?
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() =>
+          openFingeringAssist(picker.line, picker.index!, picker.anchor)}>补指法图</Button> :
+        <p className="text-sm text-muted-foreground">暂无可用指法</p> :
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={before}
           onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
       </div>
@@ -708,6 +740,23 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         </div>
       </div>
     </StudioDialog>}
+    {assist && assistChord?.Name === assist.name && <FingeringAssist
+      key={assist.line + ":" + assist.index + ":" + assist.name}
+      name={assist.name} keyName={paletteKeyName(score.SelectedKey || score.OriginalKey || "C")}
+      cached={Array.isArray(voicings[assist.name]) ? voicings[assist.name] : undefined} existing={selectedVoicing(voicings[assist.name], assistChord.ShapeId)}
+      nonstandard={hasNonstandardChordTuning(score)} capo={String(score.Capo ?? "")}
+      tone={tone} busy={busy} feedback={feedback} close={closeFingeringAssist}
+      preview={shape => <ChordDiagram name={assist.name} shape={shape} />}
+      apply={async (entry, reuse) => {
+        if (!entry.frets || score.Lines[assist.line]?.IsReferenceLine) return false;
+        const fingers = entry.frets.map((fret, i) => (fret ?? 0) > 0 ? (entry.fingers?.[i] ?? 0) : 0);
+        const saved = await editChord(assist.line, { kind: "setLocalFingering", chordIndex: assist.index,
+          expectedName: assist.name, expectedPosition: assist.position,
+          expectedBeforeChar: assist.before, expectedShapeId: assist.shapeId, frets: entry.frets, fingers });
+        if (!saved) return false;
+        if (reuse) await saveFingeringSuggestion({ ...entry, fingers });
+        return true;
+      }} />}
     {voicingDialog && dialogChord && dialogShape && <StudioDialog label={dialogChord.Name + " · 指法与和声"} description="单击试听，双击应用把位。改和弦只影响当前这一处。"
       editor={{ busy, feedback }} close={closeVoicingDialog}>
       <div className="grip-panel">
@@ -795,7 +844,9 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
               line: contextChord.line, index: contextChord.index, source: menuChord.Name,
               name: menuChord.Name, count: sameChordCount,
             })}>批量替换全曲「{menuChord.Name}」（{sameChordCount} 处）…</ContextMenu.Item>}
-          {!!menuShapes?.length && <ContextMenu.Item className="library-menu-item"
+          {!menuShape && <ContextMenu.Item className="library-menu-item" disabled={score.Lines[contextChord.line].IsReferenceLine}
+            onSelect={() => openFingeringAssist(contextChord.line, contextChord.index, contextChord.anchor)}>补指法图…</ContextMenu.Item>}
+          {!!menuShape && !!menuShapes?.length && <ContextMenu.Item className="library-menu-item"
             onSelect={() => showVoicingDialog(contextChord.line, contextChord.index, contextChord.anchor)}>
             选择把位指法图（{menuShapes.length} 种）…
           </ContextMenu.Item>}

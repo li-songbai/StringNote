@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Toaster } from "@/components/ui/sonner";
-import { combineCustomChords, mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
+import { combineCustomChords, hasNonstandardChordTuning, mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { maintainDrillProgress } from "@/drill-progress-store";
 import { maintainNotebook } from "@/notebook-store";
@@ -1061,6 +1061,15 @@ export function App() {
                     </AndroidDisclosure>
                   )}
                   <ScorePaperStage
+                    saveFingeringSuggestion={async (entry) => {
+                      try {
+                        const result = await invoke<CustomPaletteChord[]>("save_library_fingering_suggestion", { entry });
+                        setLibraryCustomChords(result);
+                        message("已应用这一处，并加入常用候选。");
+                      } catch (err) {
+                        message("已应用这一处，常用候选未更新：" + String(err), true);
+                      }
+                    }}
                     compactAndroid={mobileTask}
                     mode={mode}
                     current={current}
@@ -1232,6 +1241,7 @@ export function App() {
 
       {(addingChord || editingPaletteChord) && current && mode === "compose" && (
         <AddPaletteChord key={openedVersion} keyName={customKey} initial={editingPaletteChord} tone={composeTone} busy={busy} feedback={status}
+          nonstandardTuning={hasNonstandardChordTuning(current.score)}
           close={() => { setAddingChord(false); setEditingPaletteChord(undefined); }}
           save={async (entry) => {
             try {

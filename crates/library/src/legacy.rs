@@ -265,7 +265,7 @@ fn extract_legacy_json_custom_chords(document: &serde_json::Value) -> Vec<Librar
             let Some(chords) = list.as_array() else { continue };
             for chord in chords.iter().filter_map(serde_json::Value::as_str) {
                 let (frets, fingers) = shapes.get(&chord.trim().to_ascii_lowercase()).copied().unwrap_or((None, None));
-                out.push(LibraryCustomChord { key: key.clone(), name: chord.to_owned(), frets, fingers });
+                out.push(LibraryCustomChord { key: key.clone(), name: chord.to_owned(), frets, fingers, suggestion_only: false });
             }
         }
     }
@@ -300,7 +300,7 @@ fn extract_legacy_db_custom_chords(legacy: &Connection) -> Result<Vec<LibraryCus
             let key: String = row.get(0)?;
             let name: String = row.get(1)?;
             let (frets, fingers) = shapes.get(&name.trim().to_ascii_lowercase()).copied().unwrap_or((None, None));
-            out.push(LibraryCustomChord { key, name, frets, fingers });
+            out.push(LibraryCustomChord { key, name, frets, fingers, suggestion_only: false });
         }
     }
     Ok(out)

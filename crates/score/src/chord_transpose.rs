@@ -138,7 +138,10 @@ impl Score {
             let shifted = symbol.shifted(amount, flats);
             if chord.name != shifted {
                 chord.name = shifted;
-                chord.shape_id.clear();
+                // A spelling-only change keeps the sounding pitches and the chosen grip.
+                if amount.rem_euclid(12) != 0 || !chord.shape_id.starts_with("pinned:") {
+                    chord.shape_id.clear();
+                }
                 changed = true;
             }
         }

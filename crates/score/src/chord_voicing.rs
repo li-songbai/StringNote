@@ -106,7 +106,48 @@ pub(super) fn default_frets(name: &str) -> Option<[Option<i32>; 6]> {
     catalog().get(&symbol)?.first().map(|shape| shape.frets)
 }
 
+/// A chord placement can carry its own frets and fingers in the existing
+/// ShapeId string, independently of the mutable song and library palettes.
+pub(super) fn pinned_fingering_id(
+    frets: [Option<u8>; 6],
+    fingers: [u8; 6],
+) -> Result<String, &'static str> {
+    if frets.iter().all(Option::is_none) || frets.iter().flatten().any(|&f| f > 24)
+        || fingers.iter().any(|&f| f > 4)
+    {
+        return Err("至少保留一根发声弦，品位须在 0–24，指法编号须在 0–4。");
+    }
+    let fret_spec = frets.map(|f| f.map_or("x".into(), |f| f.to_string())).join("-");
+    let finger_spec: String = frets.into_iter().zip(fingers).map(|(fret, finger)| {
+        char::from(b'0' + if fret.is_some_and(|fret| fret > 0) { finger } else { 0 })
+    }).collect();
+    Ok(format!("pinned:{fret_spec}:{finger_spec}"))
+}
+
+fn pinned_chord_fingering(id: &str) -> Option<[Option<u8>; 6]> {
+    let (frets, fingers) = id.strip_prefix("pinned:")?.split_once(':')?;
+    if fingers.len() != 6 || !fingers.bytes().all(|b| (b'0'..=b'4').contains(&b)) {
+        return None;
+    }
+    let mut parts = frets.split('-');
+    let mut values = [None; 6];
+    for value in &mut values {
+        let part = parts.next()?;
+        if part != "x" {
+            let fret: u8 = part.parse().ok()?;
+            if fret > 24 || fret.to_string() != part {
+                return None;
+            }
+            *value = Some(fret);
+        }
+    }
+    (parts.next().is_none() && values.iter().any(Option::is_some)).then_some(values)
+}
+
 pub fn saved_chord_fingering(name: &str, id: &str) -> Option<[Option<u8>; 6]> {
+    if id.starts_with("pinned:") {
+        return pinned_chord_fingering(id);
+    }
     if id.starts_with("generated:") {
         return score_chord_voicings(name).into_iter().find(|shape| shape.id == id).map(|shape| shape.frets);
     }
@@ -314,7 +355,7 @@ pub(super) fn assign_curated_voicings(lines: &mut [LyricLine]) {
             .sort_by_key(|&index| (line.chords[index].position, !line.chords[index].before_char));
         for index in chord_order {
             let chord = &mut line.chords[index];
-            if chord.shape_id.starts_with("custom:") {
+            if chord.shape_id.starts_with("custom:") || chord.shape_id.starts_with("pinned:") {
                 continue;
             }
             let Some(symbol) = Symbol::read(&chord.name).map(Symbol::catalog_key) else {

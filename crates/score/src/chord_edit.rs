@@ -50,6 +50,15 @@ pub enum ChordEdit {
         #[serde(default)]
         whole_part: bool,
     },
+    SetLocalFingering {
+        chord_index: usize,
+        expected_name: String,
+        expected_position: i32,
+        expected_before_char: bool,
+        expected_shape_id: String,
+        frets: [Option<u8>; 6],
+        fingers: [u8; 6],
+    },
     SetVoicing {
         chord_index: usize,
         shape_id: String,
@@ -283,12 +292,33 @@ impl Score {
                     }
                 }
             }
+            ChordEdit::SetLocalFingering {
+                chord_index,
+                expected_name,
+                expected_position,
+                expected_before_char,
+                expected_shape_id,
+                frets,
+                fingers,
+            } => {
+                let chord = line.chords.get_mut(chord_index).ok_or("和弦不存在。")?;
+                if chord.name != expected_name || chord.position != expected_position
+                    || chord.before_char != expected_before_char || chord.shape_id != expected_shape_id
+                {
+                    return Err("和弦已经改变，请重新打开指法图。");
+                }
+                chord.shape_id = chord_voicing::pinned_fingering_id(frets, fingers)?;
+            }
             ChordEdit::SetVoicing {
                 chord_index,
                 shape_id,
                 all,
             } => {
                 let chord = line.chords.get_mut(chord_index).ok_or("和弦不存在。")?;
+                // The already-pinned local shape is a valid no-op when selected again.
+                if !all && shape_id.starts_with("pinned:") && chord.shape_id == shape_id {
+                    return Ok(());
+                }
                 let name = chord.name.clone();
                 let custom = palette.iter().any(|item| {
                     item.frets.is_some()

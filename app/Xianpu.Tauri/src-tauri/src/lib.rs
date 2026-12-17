@@ -1358,6 +1358,7 @@ pub fn run() {
             merge_theory_notebook,
             list_library_custom_chords,
             save_library_custom_chord,
+            save_library_fingering_suggestion,
             remove_library_custom_chord,
             library_location::library_location,
             library_location::schedule_library_directory,
@@ -1411,6 +1412,18 @@ fn save_library_custom_chord(
         .lock()
         .map_err(|error| error.to_string())?
         .upsert_custom_chord(entry)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn save_library_fingering_suggestion(
+    library: State<'_, Mutex<Library>>,
+    entry: LibraryCustomChord,
+) -> Result<Vec<LibraryCustomChord>, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .add_custom_fingering_suggestion(entry)
         .map_err(|error| error.to_string())
 }
 
