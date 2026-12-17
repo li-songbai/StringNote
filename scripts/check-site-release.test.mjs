@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { verifySiteRelease } from './check-site-release.mjs';
+import { verifySiteRelease, verifyPublicDocs } from './check-site-release.mjs';
 
 const liveHome = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
 const liveDownload = readFileSync(new URL('../docs/download.html', import.meta.url), 'utf8');
@@ -67,4 +67,11 @@ test('supports an independent Android hotfix without advancing Windows or Mac', 
       .replaceAll(version, android));
   assert.equal(verifySiteRelease(splitHome, splitDownload), summary);
   assert.throws(() => verifySiteRelease(home, splitDownload), /split platform release/);
+});
+
+test('public docs reject Android version drift and missing Mac Beta labeling', () => {
+  const same = 'Windows 2.0.3 · Android 2.0.3 · macOS 2.0.3 Beta';
+  assert.doesNotThrow(() => verifyPublicDocs(download, {'README.md': same}));
+  assert.throws(() => verifyPublicDocs(download, {'README.md': same.replace('Android 2.0.3', 'Android 2.0.1')}), /Android/);
+  assert.throws(() => verifyPublicDocs(download, {'README.md': same.replace(' Beta', '')}), /macOS/);
 });

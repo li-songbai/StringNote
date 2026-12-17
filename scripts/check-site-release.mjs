@@ -10,16 +10,21 @@ function platformTag(id, version, tag) {
   return tag === 'v' + version || (id !== 'windows' && tag === id + '-v' + version);
 }
 
-export function verifySiteRelease(home, download) {
-  const versions = {};
-  const approvedUrls = [];
-  for (const id of platforms) {
+function releaseCard(download, id) {
     const card = new RegExp('<article\\b[^>]*\\bid="' + id + '"[^>]*>([\\s\\S]*?)</article>').exec(download)?.[1];
     if (!card) throw new Error('Missing download card: ' + id);
     const version = (id === 'macos'
       ? /<span class="badge badge-beta">(\d+\.\d+\.\d+) Beta<\/span>/
       : /<span class="badge">正式版 · (\d+\.\d+\.\d+)<\/span>/).exec(card)?.[1];
     if (!version) throw new Error(id === 'macos' ? 'macOS must remain marked Beta' : 'Missing platform version: ' + id);
+    return { card, version };
+}
+
+export function verifySiteRelease(home, download) {
+  const versions = {};
+  const approvedUrls = [];
+  for (const id of platforms) {
+    const { card, version } = releaseCard(download, id);
     versions[id] = version;
     const files = {
       windows: ['StringNote-Setup-' + version + '-x64.exe', 'StringNote-Portable-win-x64-' + version + '.zip'],
@@ -69,8 +74,28 @@ export function verifySiteRelease(home, download) {
   return summary;
 }
 
+// Keep the public entry documents tied to the same per-platform download cards.
+export function verifyPublicDocs(download, documents) {
+  const labels = Object.fromEntries(platforms.map(id => {
+    const { version } = releaseCard(download, id);
+    return [id, version];
+  }));
+  for (const [name, contents] of Object.entries(documents)) {
+    for (const [id, label] of [['windows', 'Windows'], ['android', 'Android'], ['macos', 'macOS']]) {
+      const version = labels[id].replaceAll('.', '\\.');
+      if (!new RegExp(label + ' ' + version + (id === 'macos' ? ' Beta' : '(?![0-9.])')).test(contents)) {
+        throw new Error(name + ': stale or missing ' + label + ' public version');
+      }
+    }
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const home = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
   const download = readFileSync(new URL('../docs/download.html', import.meta.url), 'utf8');
   console.log('Official site release links agree: ' + verifySiteRelease(home, download));
+  const paths = ['README.md', 'docs/FEATURES.md', 'docs/USER_GUIDE.md'];
+  verifyPublicDocs(download, Object.fromEntries(paths.map(path =>
+    [path, readFileSync(new URL('../' + path, import.meta.url), 'utf8')])));
+  console.log('Public README, feature matrix and usage guide match the download versions.');
 }
