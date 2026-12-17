@@ -108,6 +108,7 @@ pub(crate) fn import(
     if lan_share::score_title(&pack.score.title) != offer.title {
         return Err("实际曲名与确认接收时看到的不一致。".into());
     }
+    crate::validate_practice_pack_audio(&pack)?;
     let mut library = library.lock().map_err(|error| error.to_string())?;
     // Import generates a fresh score ID. Deliberately do not use activate().
     library
@@ -121,8 +122,7 @@ mod tests {
     use super::*;
 
     fn recording() -> (Vec<u8>, BackingMetadata) {
-        let mut bytes = b"RIFF....WAVEfmt ".to_vec();
-        bytes.extend(vec![0u8; 1024]);
+        let bytes = crate::test_pcm_wav(2);
         let metadata = BackingMetadata {
             audio_entry: "audio/demo.wav".into(),
             original_file_name: "demo.wav".into(),
@@ -134,6 +134,27 @@ mod tests {
             ..BackingMetadata::default()
         };
         (bytes, metadata)
+    }
+
+    #[test]
+    fn nearby_pack_checks_playability_before_persisting() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("library");
+        let library = Mutex::new(Library::open(&root).unwrap());
+        let pack = PracticePack {
+            score: decode_score_file(br#"{"Title":"Pack","Lines":[]}"#).unwrap(),
+            backing: Some(recording().1),
+            audio: Some(crate::test_pcm_wav(4)),
+        }.into_archive().unwrap();
+        let mut staged = tempfile::tempfile().unwrap();
+        staged.write_all(&pack).unwrap();
+        let offer = NearbyOffer {
+            id: "fixture".into(), kind: PayloadKind::PracticePack, title: "Pack".into(),
+            bytes: pack.len() as u64,
+        };
+        assert!(import(&library, &offer, &mut staged).unwrap_err().contains("未导入"));
+        assert_eq!(library.lock().unwrap().song_count().unwrap(), 0);
+        assert_eq!(std::fs::read_dir(root.join("assets")).unwrap().count(), 0);
     }
 
     #[test]

@@ -370,6 +370,8 @@ pub struct TabBarSettings {
     repeat_end: bool,
     repeat_count: i32,
     alternate_ending: i32,
+    #[serde(default)]
+    preserve_imported_ending: bool,
 }
 
 #[derive(Deserialize)]
@@ -665,14 +667,14 @@ impl Score {
                 bar,
                 settings,
             } => {
-                let bar = self
-                    .tab_sections
-                    .get_mut(section)
-                    .ok_or("六线谱段不存在。")?
-                    .bars
-                    .get_mut(bar)
-                    .ok_or("小节不存在。")?;
+                let track = self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?;
+                let bar = track.bars.get_mut(bar).ok_or("小节不存在。")?;
+                let had_imported_ordinal = bar.other.contains_key("GpRouteOrdinal");
                 bar.configure(settings)?;
+                if had_imported_ordinal && !bar.other.contains_key("GpRouteOrdinal") {
+                    track.other.remove("GpPlaybackOrder");
+                    track.other.remove("GpRouteBarCount");
+                }
             }
             TabEdit::ShiftSlot { section, bar, column, insert } => {
                 self.tab_sections.get_mut(section).ok_or("六线谱段不存在。")?
@@ -1114,14 +1116,18 @@ impl TabBar {
         {
             return Err("反复次数或房号无效。");
         }
-        let repeat_changed = self.other.get("RepeatStart").and_then(Value::as_bool).unwrap_or(false) != settings.repeat_start
+        let kept_mask = settings.preserve_imported_ending && settings.alternate_ending == 0
+            && self.other.get("AlternateEndingMask").and_then(Value::as_u64)
+                .is_some_and(|mask| (1..=u8::MAX as u64).contains(&mask));
+        let mask_changed = !kept_mask && self.other.contains_key("AlternateEndingMask");
+        let repeat_changed = mask_changed || self.other.get("RepeatStart").and_then(Value::as_bool).unwrap_or(false) != settings.repeat_start
             || self.other.get("RepeatEnd").and_then(Value::as_bool).unwrap_or(false) != settings.repeat_end
             || self.other.get("RepeatCount").and_then(Value::as_i64).unwrap_or(2) != i64::from(settings.repeat_count)
             || self.other.get("AlternateEnding").and_then(Value::as_i64).unwrap_or(0) != i64::from(settings.alternate_ending);
         if repeat_changed {
             self.other.remove("GpRouteOrdinal");
         }
-        if settings.alternate_ending != 0 {
+        if !kept_mask {
             self.other.remove("AlternateEndingMask");
         }
         for (name, value) in [

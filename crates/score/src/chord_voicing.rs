@@ -112,10 +112,10 @@ pub(super) fn pinned_fingering_id(
     frets: [Option<u8>; 6],
     fingers: [u8; 6],
 ) -> Result<String, &'static str> {
-    if frets.iter().all(Option::is_none) || frets.iter().flatten().any(|&f| f > 24)
+    if frets.iter().all(Option::is_none) || frets.iter().flatten().any(|&f| f > 36)
         || fingers.iter().any(|&f| f > 4)
     {
-        return Err("至少保留一根发声弦，品位须在 0–24，指法编号须在 0–4。");
+        return Err("至少保留一根发声弦，品位须在 0–36，指法编号须在 0–4。");
     }
     let fret_spec = frets.map(|f| f.map_or("x".into(), |f| f.to_string())).join("-");
     let finger_spec: String = frets.into_iter().zip(fingers).map(|(fret, finger)| {
@@ -135,7 +135,7 @@ fn pinned_chord_fingering(id: &str) -> Option<[Option<u8>; 6]> {
         let part = parts.next()?;
         if part != "x" {
             let fret: u8 = part.parse().ok()?;
-            if fret > 24 || fret.to_string() != part {
+            if fret > 36 || fret.to_string() != part {
                 return None;
             }
             *value = Some(fret);

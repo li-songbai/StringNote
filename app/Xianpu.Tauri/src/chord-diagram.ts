@@ -73,7 +73,7 @@ export function pinnedVoicing(id?: string): Voicing | undefined {
   const match = /^pinned:((?:x|0|[1-9]\d?)(?:-(?:x|0|[1-9]\d?)){5}):([0-4]{6})$/.exec(id);
   if (!match) return;
   const frets = match[1].split("-").map(f => f === "x" ? null : Number(f));
-  if (!frets.some(f => f !== null) || frets.some(f => f !== null && f > 24)) return;
+  if (!frets.some(f => f !== null) || frets.some(f => f !== null && f > 36)) return;
   return { id, frets, fingers: Array.from(match[2], (f, i) => (frets[i] ?? 0) > 0 ? Number(f) : 0) };
 }
 

@@ -53,6 +53,8 @@ function barSettings(bar?: TabBar): TabBarSettings {
     repeatStart: bar?.RepeatStart ?? false, repeatEnd: bar?.RepeatEnd ?? false,
     repeatCount: Math.max(2, Math.min(16, bar?.RepeatCount ?? 2)),
     alternateEnding: Math.max(0, Math.min(2, bar?.AlternateEnding ?? 0)),
+    preserveImportedEnding: !bar?.AlternateEnding && Number.isInteger(bar?.AlternateEndingMask)
+      && (bar?.AlternateEndingMask ?? 0) > 0 && (bar?.AlternateEndingMask ?? 0) <= 255,
   };
 }
 
@@ -744,7 +746,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     }
   }
 
-  function updateBarRepeat(change: Partial<Pick<TabBarSettings, "repeatStart" | "repeatEnd" | "repeatCount" | "alternateEnding">>) {
+  function updateBarRepeat(change: Partial<Pick<TabBarSettings, "repeatStart" | "repeatEnd" | "repeatCount" | "alternateEnding" | "preserveImportedEnding">>) {
     if (!measure || busy) return;
     void editTab({ kind: "configureBar", section: selectedSection, bar: selectedBar,
       settings: { ...barSettings(measure), ...change } });
@@ -972,8 +974,13 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               {Array.from({ length: 15 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>×{count}</option>)}
             </NativeSelect>
           )}
-          <NativeSelect size="xs" aria-label="当前小节反复房号" value={barSettings(measure).alternateEnding} disabled={busy}
-            onChange={(event) => updateBarRepeat({ alternateEnding: Number(event.target.value) })}>
+          <NativeSelect size="xs" aria-label="当前小节反复房号"
+            value={barSettings(measure).preserveImportedEnding ? "imported" : barSettings(measure).alternateEnding} disabled={busy}
+            onChange={(event) => updateBarRepeat({ alternateEnding: Number(event.target.value), preserveImportedEnding: false })}>
+            {barSettings(measure).preserveImportedEnding && <option value="imported" disabled>
+              原谱多房号（{Array.from({ length: 8 }, (_, i) => i + 1)
+                .filter(pass => ((measure?.AlternateEndingMask ?? 0) & (1 << (pass - 1))) !== 0).join("、")}）
+            </option>}
             <option value={0}>无跳房</option><option value={1}>一房</option><option value={2}>二房</option>
           </NativeSelect>
           <DropdownMenu.Root>

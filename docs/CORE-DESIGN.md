@@ -1,6 +1,6 @@
 # 弦笺 Core：设计、契约与变更指南
 
-> **这是一份开发契约，不是发版说明。** 本文的源码基线为官网合并后的主线 `1c5e3dd` 与未推送的补指法候选 `1f08c11`。本文将候选新增的行为单独标记。当前公开安装包仍按对应标签核对：Windows、macOS Beta 为 `v2.0.3`；Android 为 `android-v2.0.4`。发现与证据见[本轮走查](CORE-REVIEW-2026-12-17.md)。
+> **这是一份开发契约，不是发版说明。** 本文的源码基线为官网合并后的主线 `1c5e3dd` 与未推送的补指法候选 `1f08c11`。本文将候选新增的补指法及 CORE-01～04 修复单独标记；这些均未随下述版本发布。当前公开安装包仍按对应标签核对：Windows、macOS Beta 为 `v2.0.3`；Android 为 `android-v2.0.4`。发现与证据见[本轮走查](CORE-REVIEW-2026-12-17.md)。
 
 ## 1. 分层与两条主通路
 
@@ -30,7 +30,7 @@
 
 - **结构和上限**：[tab.rs](../crates/score/src/tab.rs) 的段落、列数、`Notes`、`ColumnMetas`、标记分开。64 限制的是**每小节网格列**，不是音符数；同一列可多弦。持久化弦索引从细弦计 0–5；`OpenStringMidi` 和指型数组从粗到细，接入时始终显式转换。谱段调弦、capo 覆盖、拍号以及小节级拍号/弱起有独立语义。
 - **编辑不是重建整小节**：跨不同列数粘贴保留源网格，防止舍入吞音；缩网格的截断则是明确编辑行为，同时清理超界时值/标记。清空内容保留网格、拍号和未动的演奏路径。连续块复制 2–64 小节仅限同谱段，拒绝跨边缘连音、源反复/跳房、无法保留既有实际顺序的插入。维护 [tab/block.rs](../crates/score/src/tab/block.rs) 时先验证候选，再一次提交。
-- **保存的乐谱 vs 演奏记录**：[tab/playback.rs](../crates/score/src/tab/playback.rs) 校验 GP 导入的段落路径和小节序号，符合时复用原路径；结构身份或反复语义改变时从现有标记重算。测试一/二房、共享房号、弱起、前后跳、跨小节连音中断及无效范围。**编辑器显式选 A/B** 按书写小节直走；[练琴联动](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 的访次由实际展开的路径和原伴奏时轴计算。不要按书写小节编号去重访次。
+- **保存的乐谱 vs 演奏记录**：[tab/playback.rs](../crates/score/src/tab/playback.rs) 校验 GP 导入的段落路径和小节序号，符合时复用原路径；结构身份或反复语义改变时从现有标记重算。候选修复将「原谱多房号」与「无跳房 / 一房 / 二房」分开：普通保存或改拍号保留原 mask，明确改房号才移除旧 mask 并令导入路线在受影响段失效，按现有可表示的标记重算。测试一/二房、共享房号、弱起、前后跳、跨小节连音中断及无效范围。**编辑器显式选 A/B** 按书写小节直走；[练琴联动](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 的访次由实际展开的路径和原伴奏时轴计算。不要按书写小节编号去重访次。
 - **同一音乐规则，多种用途**：听音、练琴引导、谱面标记和 MIDI 输出不能随意各自算一遍。复用 Native preview steps，区分被迫的降级路径与预期差异。查看[音频](#5-音频时轴和会话)及下面的导出条目。
 
 ## 4. 导入、分享、导出与曲库
@@ -41,11 +41,11 @@
 | --- | --- |
 | 曲谱 JSON、旧 WPF 库 | [`decode_score_file`](../crates/score/src/lib.rs) 是外部单曲入口：按曲谱集合形状鉴别，区分旧整库、AI 草稿和 TAB 片段，显式的空谱合法。收到分享/OS 文件入口后用同一解码，不允许任意 JSON 混进曲库。旧数据库/伴奏/练功走 [legacy_migrate.rs](../crates/library/src/legacy_migrate.rs)、[legacy.rs](../crates/library/src/legacy.rs)、[legacy_backing.rs](../crates/library/src/legacy_backing.rs)，包含 WAL 校验、只读旧库和可重试迁移，禁止覆盖旧文件。 |
 | 歌词 TXT/LRC | [lyric_import.rs](../crates/score/src/lyric_import.rs) 2 MiB，支持 BOM、UTF-8 与无 BOM 时 GB18030 后备；保留可解释的段落/叠行/和弦锚点，歌词时间标记不是给伴奏自动配拍的承诺。测试中文变体、无时间戳、同次时刻多歌词和原文损坏。 |
-| AI 识谱或编排 | [ai-score.ts](../app/Xianpu.Tauri/src/ai-score.ts) 与 [ai-import-preview.ts](../app/Xianpu.Tauri/src/ai-import-preview.ts) 宽容解析，生成规范 Score 并在写前预览数量/警告；[ai-import.tsx](../app/Xianpu.Tauri/src/components/ai-import.tsx) 把快照绑定曲目 ID/revision，用户分开确认新建或追加。Rust 的 `append_score_content` 追加歌词/TAB 并重新定位间奏，默认不套用源曲标题、调号和全曲设置。预检不能替代核心不变量校验，也不应静默改动原谱或整个库。 |
+| AI 识谱或编排 | [ai-score.ts](../app/Xianpu.Tauri/src/ai-score.ts) 与 [ai-import-preview.ts](../app/Xianpu.Tauri/src/ai-import-preview.ts) 宽容解析，生成规范 Score 并在写前预览数量/警告；[ai-import.tsx](../app/Xianpu.Tauri/src/components/ai-import.tsx) 把快照绑定曲目 ID/revision，用户分开确认新建或追加。Rust 的 `append_score_content` 追加歌词/TAB 并重新定位间奏，默认不套用源曲标题、调号和全曲设置。候选修复先解析追加行引用的旧式曲内指法，固化为逐点自包含 ShapeId（兼容已有 36 品数据），不合并两首歌的指法表。无法在源谱解析的自定义引用不借用目标同名 ID，保留原和弦名。预检不能替代核心不变量校验，也不应静默改动原谱或整个库。 |
 | Guitar Pro / ASCII / 片段 | [guitar-pro.ts](../app/Xianpu.Tauri/src/guitar-pro.ts) 选轨，用 AlphaTab 做 GP 演奏路由，保留调弦、capo、弱起/变拍、常见技巧与推弦；网格放不下拒绝并定位，近似起点/多声部合并/速度变化有提示。[tab/ascii.rs](../crates/score/src/tab/ascii.rs) 导入六行以 `|` 分段的 ASCII；不能把文本对齐当完整节奏。替换**当前谱段**的操作核对接收处位置与新路径/调弦，不能重建整首歌。 |
 | 口令、二维码、曲谱名片 | [share-code.ts](../app/Xianpu.Tauri/src/share-code.ts)、[share-card.ts](../app/Xianpu.Tauri/src/share-card.ts)、[legacy_share.rs](../crates/score/src/legacy_share.rs)、[share_gzip.rs](../app/Xianpu.Tauri/src-tauri/src/share_gzip.rs)。旧编码继续解码；共用 Score，不含伴奏；同一首用口令和文件往返比音符/指法/字位，不能只比标题。隐形两行被聊天裁剪时走纯文本或文件。不能把二维码扫描等同局域网发现。 |
-| `.xianpu.zip` | 定义及限额在 [score/lib.rs](../crates/score/src/lib.rs) / [pack_export.rs](../crates/score/src/pack_export.rs)：单曲 JSON、backing.json、伴奏文件。64 MiB 总量、展开体积及 32 条目受限，声称带伴奏却缺文件或为空要报错。同步偏移、循环、BPM、速度和伴奏属于该曲，导入生成新曲目标识。当前容器校验不等于可解码，见走查。 |
-| PNG / A4 PDF / MIDI | [布局](../app/Xianpu.Tauri/src/score.ts) 与 [导出入口](../app/Xianpu.Tauri/src/hooks/use-score-io.ts) 共用分页绘制，编辑覆盖层不出现在导出。PNG 可带曲谱数据，PDF 是可读成品。MIDI [编码层](../app/Xianpu.Tauri/src/midi-export.ts) 使用 480 TPQN，正常 TAB 导出用 Core 步、保留弱起/反复和表达；歌词和弦轨无原始时值，仅作近似编配素材，不是演唱节奏也不是吉他采样。当前扩展和弦/斜杠低音与谱面不完全一致，见走查。 |
+| `.xianpu.zip` | 定义及限额在 [score/lib.rs](../crates/score/src/lib.rs) / [pack_export.rs](../crates/score/src/pack_export.rs)：单曲 JSON、backing.json、伴奏文件。64 MiB 总量、展开体积及 32 条目受限，声称带伴奏却缺文件或为空要报错。同步偏移、循环、BPM、速度和伴奏属于该曲，导入生成新曲目标识。候选修复在文件、系统打开、Android 接收和附近互传入库前，以与直接绑定相同的音频读取/声道和采样率检查拒绝不支持的伴奏；不在 SQLite 写事务内解码。容器已校验不等于媒体全长已完整试听；旧库有不可读伴奏时保留曲谱，播放时提示更换。 |
+| PNG / A4 PDF / MIDI | [布局](../app/Xianpu.Tauri/src/score.ts) 与 [导出入口](../app/Xianpu.Tauri/src/hooks/use-score-io.ts) 共用分页绘制，编辑覆盖层不出现在导出。PNG 可带曲谱数据，PDF 是可读成品。MIDI [编码层](../app/Xianpu.Tauri/src/midi-export.ts) 使用 480 TPQN，正常 TAB 导出用 Core 步、保留弱起/反复和表达；歌词和弦轨无原始时值，仅作近似编配素材，不是演唱节奏也不是吉他采样。候选修复由 Core 和声公式提供歌词和弦音高（含扩展音、斜杠低音与 capo），TS 只编码时值与事件；未知和弦留空并提示，不猜大三和弦。 |
 
 ### 数据保存边界
 

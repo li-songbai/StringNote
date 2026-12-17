@@ -20,17 +20,61 @@ const QUALITIES: &[(&str, &[u8])] = &[
     ("m7b5", &[0, 3, 6, 10]),
     ("dim7", &[0, 3, 6, 9]),
     ("mmaj7", &[0, 3, 7, 11]),
-    ("add9", &[0, 2, 4, 7]),
-    ("madd9", &[0, 2, 3, 7]),
-    ("9", &[0, 2, 4, 7, 10]),
-    ("maj9", &[0, 2, 4, 7, 11]),
-    ("m9", &[0, 2, 3, 7, 10]),
+    ("add9", &[0, 4, 7, 14]),
+    ("madd9", &[0, 3, 7, 14]),
+    ("9", &[0, 4, 7, 10, 14]),
+    ("maj9", &[0, 4, 7, 11, 14]),
+    ("m9", &[0, 3, 7, 10, 14]),
     ("7sus4", &[0, 5, 7, 10]),
-    ("7b9", &[0, 1, 4, 7, 10]),
-    ("7#9", &[0, 3, 4, 7, 10]),
+    ("7b9", &[0, 4, 7, 10, 13]),
+    ("7#9", &[0, 4, 7, 10, 15]),
     ("7b5", &[0, 4, 6, 10]),
     ("7#5", &[0, 4, 8, 10]),
 ];
+
+impl crate::Score {
+    /// Interpret written lyric chord names through the same interval table as
+    /// fingering search. There are no lyric durations in the Score format.
+    pub fn lyric_midi_pitches(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut result = BTreeMap::new();
+        let capo = self.capo_fret();
+        for chord in self.lines.iter().flat_map(|line| &line.chords) {
+            if !chord.name.trim().is_empty() {
+                result.entry(chord.name.clone())
+                    .or_insert_with(|| lyric_symbol_pitches(&chord.name, capo));
+            }
+        }
+        result
+    }
+}
+
+fn lyric_symbol_pitches(name: &str, capo: u8) -> Vec<u8> {
+    let Some(symbol) = Symbol::read(name).map(Symbol::catalog_key) else { return Vec::new(); };
+    let quality = match symbol.quality.as_str() {
+        "sus" => "sus4",
+        "ø" | "ø7" => "m7b5",
+        "°" => "dim",
+        "°7" => "dim7",
+        other => other,
+    };
+    let Some((_, steps)) = QUALITIES.iter().find(|(q, _)| *q == quality) else {
+        // Parsing a root doesn't establish the harmonic quality. Do not
+        // export a default major triad for annotations or unsupported names.
+        return Vec::new();
+    };
+    let root = 48 + symbol.root as u8 + capo;
+    let slash = symbol.bass.filter(|&bass| bass != symbol.root);
+    let mut pitches = Vec::with_capacity(steps.len() + usize::from(slash.is_some()));
+    if let Some(bass) = slash {
+        let down = (symbol.root + 12 - bass) % 12;
+        pitches.push(root - down as u8);
+    }
+    pitches.extend(steps.iter().filter_map(|&interval| {
+        let same_as_slash = slash.is_some_and(|bass| (symbol.root + interval as usize) % 12 == bass);
+        (!same_as_slash).then_some(root + interval)
+    }));
+    pitches
+}
 
 type Fingering = [Option<u8>; 6];
 fn mask(root: usize, steps: &[u8]) -> u16 {

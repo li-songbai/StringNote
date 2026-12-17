@@ -159,6 +159,39 @@ impl Score {
             .unwrap_or_default()
     }
 
+    /// Appending carries only the requested musical content. Resolve any
+    /// song-local diagram references before that song's palette goes out of scope.
+    pub(super) fn pin_appended_chord_fingerings(&mut self) {
+        let mut source = BTreeMap::new();
+        if let Some(entries) = self.other.get("CustomChordPalette").and_then(serde_json::Value::as_array) {
+            for value in entries {
+                let Ok(entry) = serde_json::from_value::<CustomPaletteChord>(value.clone()) else {
+                    continue;
+                };
+                let Some(frets) = entry.frets else { continue; };
+                let fingers = value.get("fingers")
+                    .and_then(|values| serde_json::from_value::<[u8; 6]>(values.clone()).ok())
+                    .unwrap_or([0; 6]).map(|finger| finger.min(4));
+                if let Ok(id) = chord_voicing::pinned_fingering_id(frets, fingers) {
+                    source.entry(entry.voicing_id()).or_insert((entry.name, id));
+                }
+            }
+        }
+        for chord in self.lines.iter_mut().flat_map(|line| &mut line.chords) {
+            if chord.shape_id.starts_with("custom:") {
+                // A dangling source ID must not start pointing at a different
+                // same-named destination or global shape. Keep the chord label.
+                if let Some((_, id)) = source.get(&chord.shape_id)
+                    .filter(|(name, _)| name.eq_ignore_ascii_case(&chord.name))
+                {
+                    chord.shape_id.clone_from(id);
+                } else {
+                    chord.shape_id.clear();
+                }
+            }
+        }
+    }
+
     pub fn add_palette_chord(&mut self, mut entry: CustomPaletteChord) -> Result<(), &'static str> {
         entry.key = crate::chord_transpose::normalized_key(&entry.key).ok_or("调号无效。")?;
         entry.name = chord_name(&entry.name)?;
@@ -306,6 +339,9 @@ impl Score {
                     || chord.before_char != expected_before_char || chord.shape_id != expected_shape_id
                 {
                     return Err("和弦已经改变，请重新打开指法图。");
+                }
+                if frets.iter().flatten().any(|&fret| fret > 24) {
+                    return Err("手画指法的品位须在 0–24。");
                 }
                 chord.shape_id = chord_voicing::pinned_fingering_id(frets, fingers)?;
             }

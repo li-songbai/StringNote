@@ -1,4 +1,3 @@
-import { pitchClass } from "./theory";
 import { tabColumns, tabDuration, tabEndingMask, tabTitle, type TabBar, type TabSection } from "./tab";
 import type { Score } from "./score";
 import type { GuitarTone } from "./session";
@@ -7,11 +6,6 @@ const TPQN = 480;
 const STANDARD_TUNING = [40, 45, 50, 55, 59, 64]; // 6E -> 1e
 
 type RawEvent = { tick: number; order: number; data: number[] };
-
-const noteOffsets: Record<string, number> = {
-  C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6,
-  G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11,
-};
 
 function vlq(value: number): number[] {
   let v = Math.max(0, Math.floor(value));
@@ -52,29 +46,6 @@ function parseTimeSignature(sig?: string): { num: number; den: number; denPow: n
 function barTicksFor(sig?: string): number {
   const { num, den } = parseTimeSignature(sig);
   return Math.round((num * 4 / den) * TPQN);
-}
-
-function chordToMidis(symbol: string, capo: number): number[] {
-  const clean = symbol.trim().split("/")[0].replace("♯", "#").replace("♭", "b");
-  const m = /^([A-G][#b]?)(.*)$/.exec(clean);
-  if (!m) return [];
-  const root = noteOffsets[m[1]];
-  if (root === undefined) return [];
-  const q = m[2];
-  const isMin = /^m(?!aj)/i.test(q);
-  const isDim = /dim|°/i.test(q);
-  const isSus2 = /sus2/i.test(q);
-  const isSus4 = /sus4/i.test(q);
-  const isMaj7 = /maj7/i.test(q);
-  const is7 = !isMaj7 && /7/.test(q);
-  const intervals = isDim ? [0, 3, 6]
-    : isSus2 ? [0, 2, 7]
-    : isSus4 ? [0, 5, 7]
-    : isMin ? [0, 3, 7] : [0, 4, 7];
-  if (isMaj7) intervals.push(11);
-  else if (is7) intervals.push(10);
-  const base = 48 + pitchClass(root) + capo;
-  return intervals.map((iv) => Math.min(127, Math.max(0, base + iv)));
 }
 
 function expandBarOrder(bars: TabBar[]): number[] {
@@ -148,13 +119,24 @@ function buildConductorTrack(title: string, bpm: number, timeSig: string, minimu
   return encodeTrack([...events, ...meterChanges]);
 }
 
-function buildChordTrack(score: Score, channel: number, capo: number): number[] | null {
+export type LyricMidiPitches = Readonly<Record<string, readonly number[]>>;
+
+function knownLyricPitches(pitches: LyricMidiPitches, name: string): readonly number[] {
+  return Object.hasOwn(pitches, name) ? pitches[name] : [];
+}
+
+export function unrecognizedLyricChords(score: Score, pitches: LyricMidiPitches): string[] {
+  return [...new Set(score.Lines.flatMap(line => line.Chords.map(chord => chord.Name))
+    .filter(name => name.trim() && !knownLyricPitches(pitches, name).length))];
+}
+
+function buildChordTrack(score: Score, channel: number, pitches: LyricMidiPitches): number[] | null {
   const chords: string[] = [];
   for (const line of score.Lines ?? []) {
-    const sorted = [...(line.Chords ?? [])].sort((a, b) => a.Position - b.Position);
-    for (const c of sorted) if (c.Name?.trim()) chords.push(c.Name.trim());
+    const sorted = [...(line.Chords ?? [])].sort((a, b) => a.Position - b.Position || Number(b.BeforeChar) - Number(a.BeforeChar));
+    for (const c of sorted) if (c.Name?.trim()) chords.push(c.Name);
   }
-  if (!chords.length) return null;
+  if (!chords.some(name => knownLyricPitches(pitches, name).length)) return null;
 
   const nameBytes = utf8("Chords");
   const events: RawEvent[] = [
@@ -166,7 +148,7 @@ function buildChordTrack(score: Score, channel: number, capo: number): number[] 
   let tick = 0;
   const barTicks = TPQN * 4;
   for (const symbol of chords) {
-    const midis = chordToMidis(symbol, capo);
+    const midis = knownLyricPitches(pitches, symbol);
     if (midis.length) {
       midis.forEach((midi, idx) => {
         const start = tick + idx * 14;
@@ -177,7 +159,7 @@ function buildChordTrack(score: Score, channel: number, capo: number): number[] 
     }
     tick += barTicks;
   }
-  return encodeTrack(events);
+  return encodeTrack(events, tick);
 }
 
 function buildTabTrack(section: TabSection, channel: number, capo: number): number[] {
@@ -253,7 +235,7 @@ function buildTabTrack(section: TabSection, channel: number, capo: number): numb
   return encodeTrack(events, cursor);
 }
 
-export function exportScoreMidi(score: Score, playback?: readonly TabMidiStep[][]): Uint8Array {
+export function exportScoreMidi(score: Score, playback?: readonly TabMidiStep[][], lyricPitches: LyricMidiPitches = {}): Uint8Array {
   const bpm = score.Bpm && score.Bpm > 0 ? score.Bpm : 88;
   const capo = parseCapo(score.Capo);
   const firstSection = score.TabSections?.findIndex((section) => section.Bars?.length) ?? -1;
@@ -263,7 +245,7 @@ export function exportScoreMidi(score: Score, playback?: readonly TabMidiStep[][
   const { firstMeter, meterChanges } = tabMeterEvents(firstSteps ?? [], first?.Bars ?? [], baseMeter);
   const tracks: number[][] = [buildConductorTrack(score.Title || "StringNote", bpm, firstMeter, 30, meterChanges)];
 
-  const chordTrack = buildChordTrack(score, 0, capo);
+  const chordTrack = buildChordTrack(score, 0, lyricPitches);
   if (chordTrack) tracks.push(chordTrack);
 
   let nextChannel = chordTrack ? 1 : 0;
@@ -282,7 +264,9 @@ export function exportScoreMidi(score: Score, playback?: readonly TabMidiStep[][
   }
 
   if (tracks.length === 1) {
-    throw new Error("当前曲谱尚无和弦或六线谱小节，无法导出 MIDI。");
+    const missing = unrecognizedLyricChords(score, lyricPitches);
+    throw new Error(missing.length ? "没有可导出的音符；未识别的歌词和弦：" + missing.slice(0, 5).join("、")
+      : "当前曲谱尚无和弦或六线谱小节，无法导出 MIDI。");
   }
 
   return midiFile(tracks);
