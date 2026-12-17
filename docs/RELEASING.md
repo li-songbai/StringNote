@@ -112,6 +112,16 @@ node scripts/prepare-app-update-manifest.mjs macos release.json > macos-next.jso
 - 未登录环境完整下载每个候选镜像附件，与 GitHub 正式包比对 SHA-256 后，才将对应文件提升为官网下载首选。尚未同步、不能匿名下载或校验失败的文件只保留 GitHub 链接。镜像失败单独补跑，不阻塞正式发行。例如 v2.0.3 的 Windows 安装器和双架构 macOS Beta DMG 曾有核验同版包；Android 专用标签与随后 Windows/Android 统一标签都要按**每个实际附件**重新核验。不要以 Gitee 仍有旧版 APK 作为当前版本已镜像的依据。
 - [Gitee 官方发版文档](https://help.gitee.com/repository/release/create)列出默认单附件 100M、仓库总附件 1G，以仓库实有额度为准。不自动删除历史，不把自动化凭据写进源码或聊天。
 
+### Gitee 发行版的单向自动镜像
+
+[Mirror verified public releases to Gitee](../.github/workflows/gitee-release-mirror.yml) 只从 `li-songbai/StringNote` 读取已经公开的稳定 `vX.Y.Z` / `android-vX.Y.Z`。GitHub 发版事件可触发；`GITHUB_TOKEN` 发布不会递归触发同仓工作流时，来自本仓库 `main` 的可信「Advance Windows stable update channel」成功后会检查当前 Windows 稳定 Latest 作为兜底。自动发布 Android 单端后若未产生 GitHub 发版事件，维护者从 `main` 手工选实际标签。不会自动镜像独立 macOS Beta、草稿、预发布或仅有标签的版本，也不扫描/补传整个历史仓库。
+
+- 在 **GitHub 的 StringNote 仓库**配置 Actions Secret `GITEE_RELEASE_TOKEN` ；默认使用 Gitee 仓库所有者登录名，使用专用维护账户时以非机密仓库变量 `GITEE_MIRROR_USERNAME` 指定登录名。按 [Gitee OpenAPI v5](https://gitee.com/api/v5/swagger) 与[发行版权限说明](https://help.gitee.com/repository/release/create)，只给 Gitee `projects` 仓库权限，账户需对镜像仓库有创建标签和发行附件权限；若 Gitee 不能把令牌本身限到单仓，优先使用仅对该镜像仓库有写权的专用维护账户。不使用 GitHub 写令牌，不把签名材料或账号密码当令牌，不将令牌填到命令行、工作流输入或日志。
+- 首次先从 Actions 选择 `main`、填标签，保持 `apply` 未勾（只读），比对提交和校验结果。也可在任意可信克隆运行 `node scripts/sync-gitee-release.mjs --tag v2.0.5`；只读运行不需要 Gitee 令牌。只有维护者能在同仓 `main` 手动勾选 `apply`。有冲突时不勾，先查来源。
+- 标签由 GitHub Git 服务按精确引用解析，并确认解引用提交在 GitHub `main` 历史且应用版本一致。已有 Gitee 标签必须指同一提交；冲突立即停，缺失时只推该标签原始对象（含可达提交）。**不写 Gitee main 或其他分支，不 force，不调用全仓镜像。** 独立的主线源码同步仍由维护者快进并核对；发行镜像不依赖官网先改链接。
+- 附件只考虑同标签的 Windows NSIS、Android ARM64 APK、成对的 macOS 两架构 DMG（若一起收录于稳定发行）及其对应 `.sha256`。GitHub 的附件大小与 SHA-256 来自正式公开 API，并对匿名下载逐件重算；上游校验文件必须吻合对应包。有 Windows 安装器但 GitHub 没有其 `.exe.sha256` 时，可从已验证安装器摘要生成校验文本；已有 LF/CRLF 文本只验证、不替换。便携 ZIP、更新签名/清单、Velopack 桥接、源码压缩包不在范围。Mac 若只有一个架构，则停下，不把不完整记录误认为同步成功。
+- 只创建缺失的发行版或附件，发现同名异内容、重复、同标签异提交都不替换/删除。匿名下载验不通过不构成镜像完成，不升为官网优先。单附件超过保守默认的 100 MB 则在写入前停；仓库总额、权限或审核被 Gitee 拒绝时保留 GitHub 下载，不删旧资产。一部分上传成功可以重跑：已验证的不会重复；请求超时先重查，不盲目再发写请求。工作流未借用缓存或上游草稿中的二进制，应用更新清单继续由 GitHub/Pages 管理。
+
 ## 本地构建空间
 
 先用 `cargo metadata --offline --format-version 1 --no-deps` 查看实际 `target_directory`。可以把 Windows 与 Android 的 `CARGO_TARGET_DIR` 分开，放在有余量的磁盘。只有确认目标目录、没有活动构建并已保留所需安装包后，清理可重建的旧 debug 或历史打包目录。不要把 SDK、NDK、Cargo 下载缓存、曲库或签名当作临时编译文件清掉。

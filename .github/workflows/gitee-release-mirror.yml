@@ -1,0 +1,93 @@
+name: Mirror verified public releases to Gitee
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gitee-release-mirror.yml'
+      - 'scripts/sync-gitee-release.mjs'
+      - 'scripts/sync-gitee-release.test.mjs'
+  release:
+    types: [published]
+  # Publications made with GITHUB_TOKEN do not emit a runnable release event.
+  # The existing trusted, explicitly dispatched Windows channel workflow is a fallback.
+  workflow_run:
+    workflows: ['Advance Windows stable update channel']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Exact published tag, e.g. v2.0.5 or android-v2.0.4'
+        required: true
+        type: string
+      apply:
+        description: 'I verified the public GitHub release; write missing Gitee tag and assets'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stringnote-gitee-release-mirror
+  cancel-in-progress: false
+
+jobs:
+  verify-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Test release and mirror safety without credentials
+        run: node --test scripts/sync-gitee-release.test.mjs
+
+  mirror:
+    if: >-
+      github.repository == 'li-songbai/StringNote' &&
+      (
+        (github.event_name == 'release' && !github.event.release.prerelease &&
+          (startsWith(github.event.release.tag_name, 'v') || startsWith(github.event.release.tag_name, 'android-v'))) ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == 'li-songbai/StringNote' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.path == '.github/workflows/advance-windows-stable-update.yml' &&
+          github.event.workflow_run.event == 'workflow_dispatch' &&
+          github.event.workflow_run.actor.login == 'li-songbai') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          (!inputs.apply || (github.actor == 'li-songbai' && github.triggering_actor == 'li-songbai')))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Test release and mirror safety
+        run: node --test scripts/sync-gitee-release.test.mjs
+      - name: Verify the public release and mirror only missing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_RELEASE_TOKEN: ${{ (github.event_name != 'workflow_dispatch' || inputs.apply) && secrets.GITEE_RELEASE_TOKEN || '' }}
+          GITEE_MIRROR_USERNAME: ${{ vars.GITEE_MIRROR_USERNAME }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          CONFIRM_WRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            args=(--latest)
+          else
+            args=(--tag "$RELEASE_TAG")
+          fi
+          if [[ "$CONFIRM_WRITE" == true ]]; then args+=(--apply); fi
+          node scripts/sync-gitee-release.mjs "${args[@]}"
