@@ -1028,7 +1028,8 @@
           "minFret": 0,
           "maxFret": 5,
           "hint": "🎯 聚焦 0–5 品：在 C 调中点击找出 Cadd9 添加的那颗 2/9 音（D）"
-        }
+        },
+        "display": "scale"
       }
     ],
     "glossary": [
@@ -1661,7 +1662,7 @@
         "title": "第 4 步 · 扒前奏和间奏，先检查和弦内音",
         "body": "扒指弹或前奏旋律时千万别大海捞针！先把刚才扒出来的背景和弦按在左手上——原曲绝大多数前奏单音和击勾加花，就乖乖躺在你正按着的和弦指型和邻近两品里！\n可到指板旁的「扒谱」导入本地录音，循环听一小段；也可到「每日练功 → 练耳」练音程。",
         "root": 7,
-        "scale": "major_pent",
+        "scale": "major",
         "showCaged": false,
         "cagedFilter": "",
         "highlightChord": "G",
@@ -1678,7 +1679,8 @@
           "minFret": 0,
           "maxFret": 5,
           "hint": "🎯 聚焦 G 大调 0–5 品：点击找出第 4 级（IV 级）和弦的根音 C"
-        }
+        },
+        "display": "scale"
       }
     ],
     "glossary": [
@@ -2488,12 +2490,12 @@
       },
       {
         "title": "为什么流行与爵士总爱逆时针走（3-6-2-5-1）？",
-        "body": "因为最强的 `V → I` 解决（如 G→C）本身就是在五度圈上逆时针走一格！把链条拉长：**`Em(iii) → Am(vi) → Dm(ii) → G7(V) → C(I)`**，每一步都是向下走纯五度（向上走纯四度），听起来像多米诺骨牌一样丝滑必然！",
-        "root": 0,
+        "body": "从 G 回到 C，可以在五度圈逆时针走一格。把链条拉长：Em → Am → Dm → G7 → C（iii–vi–ii–V–I）。按下方按钮试听 C 调例子；本步指板另外载入 D 大调，做最后一题。",
+        "root": 2,
         "scale": "major",
         "showCaged": false,
         "cagedFilter": "",
-        "highlightChord": "Am",
+        "highlightChord": "",
         "tuningId": "standard",
         "keyFormula": "五度下行黄金链：iii(Em) → vi(Am) → ii(Dm) → V(G7) → I(C)",
         "showThreeNps": false,
@@ -2510,7 +2512,53 @@
           ],
           "minFret": 3,
           "maxFret": 8,
-          "hint": "👀 6/5 弦 3–7 品内走完 Em→Am→Dm→G→C 逆五度链！"
+          "hint": "本题用 D 大调指板，聚焦 6/5 弦 3–8 品。在这里找 D 大调的 5 级 A。"
+        },
+        "display": "scale",
+        "progression": {
+          "label": "试听 Em → Am → Dm → G7 → C",
+          "frets": [
+            [
+              0,
+              2,
+              2,
+              0,
+              0,
+              0
+            ],
+            [
+              null,
+              0,
+              2,
+              2,
+              1,
+              0
+            ],
+            [
+              null,
+              null,
+              0,
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              2,
+              0,
+              0,
+              0,
+              1
+            ],
+            [
+              null,
+              3,
+              2,
+              0,
+              1,
+              0
+            ]
+          ]
         }
       }
     ],
@@ -2617,8 +2665,7 @@
           "minFret": 0,
           "maxFret": 5,
           "hint": "🎯 金色光环标出 C 大调 Blues 的 b3（Eb/D#）：点击找出它！"
-        },
-        "display": "scale"
+        }
       }
     ],
     "glossary": [
