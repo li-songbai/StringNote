@@ -84,6 +84,7 @@ export type TabEdit = { kind: "addSection"; placement?: TabPlacement } | { kind:
 export type TabPlacement = { kind: "intro" | "outro" } | { kind: "interlude"; afterLine: number };
 export type TabBarSettings = {
   marker: string; timeSignature: string; repeatStart: boolean; repeatEnd: boolean; repeatCount: number; alternateEnding: number;
+  preserveImportedEnding?: boolean;
 };
 
 export const useSession = create<{

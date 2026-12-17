@@ -642,8 +642,9 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options?
       return shape ? [{ chord, index, shape }] : [];
     });
     for (const { chord, index, shape } of resolved) {
-      if (!line.IsReferenceLine && !seenOverviewShapes.has(shape.id.toLowerCase())) {
-        seenOverviewShapes.add(shape.id.toLowerCase());
+      const overviewId = shape.id.startsWith("pinned:") ? chord.Name.toLowerCase() + ":" + shape.id : shape.id.toLowerCase();
+      if (!line.IsReferenceLine && !seenOverviewShapes.has(overviewId)) {
+        seenOverviewShapes.add(overviewId);
         overview.push({ line: lineIndex, index, name: chord.Name, shape });
       }
       if (options?.mode === "diagram") diagramShapes.set(index, shape);

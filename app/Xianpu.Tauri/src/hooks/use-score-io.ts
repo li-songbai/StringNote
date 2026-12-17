@@ -7,7 +7,7 @@ import { useState } from "react";
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
 import type { GuitarProImport } from "@/guitar-pro";
 import type { DeckBridgeInput } from "@/real-song-deck";
-import type { TabMidiStep } from "@/midi-export";
+import type { LyricMidiPitches, TabMidiStep } from "@/midi-export";
 import { canvasPng, renderPdf } from "@/print";
 import { drawScore, type ScoreLayout } from "@/score";
 import { useSession, type Message, type OpenScore } from "@/session";
@@ -250,6 +250,7 @@ export function useScoreIo({
       const path = await save({ defaultPath: `${title || "弦笺曲谱"}.${suffix}`, filters: [filters[extension]] });
       if (!path) return;
       let bytes: Uint8Array;
+      let midiWarning = "";
       if (extension === "pdf" && printLayout) {
         bytes = await renderPdf(printLayout, (index) => message(`正在生成第 ${index} / ${printLayout.pages.length} 页…`));
       } else if (extension === "png" && printLayout) {
@@ -264,8 +265,12 @@ export function useScoreIo({
             ? await invoke<TabMidiStep[]>("tab_midi_steps", { id: selected.id, revision: selected.revision, section })
             : [];
         }
-        const { exportScoreMidi } = await import("@/midi-export");
-        bytes = exportScoreMidi(selected.score, playback);
+        const { exportScoreMidi, unrecognizedLyricChords } = await import("@/midi-export");
+        const pitches = await invoke<LyricMidiPitches>("lyric_midi_pitches", { id: selected.id, revision: selected.revision });
+        const missing = unrecognizedLyricChords(selected.score, pitches);
+        if (missing.length) midiWarning = "未识别的歌词和弦已留空：" + missing.slice(0, 5).join("、")
+          + (missing.length > 5 ? "等 " + missing.length + " 种。" : "。");
+        bytes = exportScoreMidi(selected.score, playback, pitches);
       } else if (extension === "xianpu.zip") {
         const archive = await invoke<ArrayBuffer>("export_practice_pack", { id: selected.id, revision: selected.revision });
         bytes = new Uint8Array(archive);
@@ -279,7 +284,7 @@ export function useScoreIo({
         "xianpu.zip": "已导出练琴包。",
         png: "已导出高清 PNG（含隐形曲谱数据）。",
         pdf: "已导出 A4 PDF。",
-        mid: "已导出标准 MIDI 文件。",
+        mid: "已导出标准 MIDI 文件。" + midiWarning,
       }[extension]);
     });
   }

@@ -252,6 +252,34 @@ mod score_import_tests {
     use super::*;
 
     #[test]
+    fn practice_pack_rejects_unplayable_audio_before_any_library_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Mutex::new(Library::open(directory.path()).unwrap());
+        let backing = BackingState::default();
+        let existing = import_score_bytes(
+            br#"{"Title":"Existing","Lines":[]}"#, &library, &backing
+        ).unwrap();
+        let archive = |channels| PracticePack {
+            score: decode_score_file(br#"{"Title":"Practice","Lines":[]}"#).unwrap(),
+            backing: Some(stringnote_score::BackingMetadata {
+                audio_entry: "audio/practice.wav".into(),
+                ..stringnote_score::BackingMetadata::default()
+            }),
+            audio: Some(test_pcm_wav(channels)),
+        }.into_archive().unwrap();
+
+        let error = import_score_bytes(&archive(4), &library, &backing).err().unwrap();
+        assert!(error.contains("未导入") && error.contains("立体声"), "{error}");
+        assert_eq!(library.lock().unwrap().song_count().unwrap(), 1);
+        assert_eq!(library.lock().unwrap().score_meta(&existing.id).unwrap().revision, existing.revision);
+        assert_eq!(std::fs::read_dir(directory.path().join("assets")).unwrap().count(), 0);
+
+        let good = import_score_bytes(&archive(2), &library, &backing).unwrap();
+        assert!(good.backing.is_some());
+        assert_eq!(library.lock().unwrap().song_count().unwrap(), 2);
+    }
+
+    #[test]
     fn invalid_score_file_never_creates_a_library_entry() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("stringnote-import-{}-{stamp}", std::process::id()));
@@ -387,11 +415,47 @@ fn import_lyrics(
     )
 }
 
+fn validate_playable_backing(audio: &[u8]) -> Result<(), String> {
+    stringnote_audio::Track::decode(Arc::from(audio)).map(|_| ())
+}
+
+pub(crate) fn validate_practice_pack_audio(pack: &PracticePack) -> Result<(), String> {
+    match (&pack.backing, &pack.audio) {
+        (None, None) => Ok(()),
+        (Some(_), Some(audio)) => validate_playable_backing(audio)
+            .map_err(|error| format!("练琴包的伴奏无法播放，未导入。{error}")),
+        _ => Err("练琴包的伴奏与设置不完整，未导入。".into()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_pcm_wav(channels: u16) -> Vec<u8> {
+    let rate = 8_000_u32;
+    let alignment = channels * 2;
+    let size = 4 * rate * u32::from(alignment);
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend(1_u16.to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * u32::from(alignment)).to_le_bytes());
+    wav.extend(alignment.to_le_bytes());
+    wav.extend(16_u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.resize((44 + size) as usize, 0);
+    wav
+}
+
 fn store_import(
     pack: PracticePack,
     library: &Mutex<Library>,
     backing: &BackingState,
 ) -> Result<ImportedScore, String> {
+    validate_practice_pack_audio(&pack)?;
     let entry = library
         .lock()
         .map_err(|error| error.to_string())?
@@ -428,7 +492,7 @@ fn attach_backing(
     if audio.is_empty() || audio.len() > MAX_IMPORT_BYTES {
         return Err("请选择 64 MiB 以内的非空音频。".into());
     }
-    stringnote_audio::Track::decode(Arc::from(audio))?;
+    validate_playable_backing(audio)?;
     let mut library = library.lock().map_err(|error| error.to_string())?;
     let entry = library
         .attach_backing(id, revision, filename, audio.to_vec())
@@ -754,6 +818,18 @@ fn tab_midi_steps(
         .export_score(id, revision).map_err(|error| error.to_string())?;
     let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
     score.tab_preview(section).map_err(str::to_owned)
+}
+
+#[tauri::command(async)]
+fn lyric_midi_pitches(
+    library: State<'_, Mutex<Library>>,
+    id: &str,
+    revision: i64,
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+    let json = library.lock().map_err(|error| error.to_string())?
+        .export_score(id, revision).map_err(|error| error.to_string())?;
+    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(score.lyric_midi_pitches())
 }
 
 #[tauri::command(async)]
@@ -1312,6 +1388,7 @@ pub fn run() {
             backing::begin_tab_preview,
             start_tab_preview,
             tab_midi_steps,
+            lyric_midi_pitches,
             backing::stop_tab_preview,
             backing::tab_preview_status,
             backing::update_tab_editor_loop,
@@ -1358,6 +1435,7 @@ pub fn run() {
             merge_theory_notebook,
             list_library_custom_chords,
             save_library_custom_chord,
+            save_library_fingering_suggestion,
             remove_library_custom_chord,
             library_location::library_location,
             library_location::schedule_library_directory,
@@ -1411,6 +1489,18 @@ fn save_library_custom_chord(
         .lock()
         .map_err(|error| error.to_string())?
         .upsert_custom_chord(entry)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn save_library_fingering_suggestion(
+    library: State<'_, Mutex<Library>>,
+    entry: LibraryCustomChord,
+) -> Result<Vec<LibraryCustomChord>, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .add_custom_fingering_suggestion(entry)
         .map_err(|error| error.to_string())
 }
 

@@ -721,6 +721,7 @@ body {
 .library-menu-item[data-disabled] { color: var(--muted); }
 .library-menu-separator { height: 1px; margin: 4px 5px; background: var(--border); }
 .paper-slot { position: absolute; z-index: 1; padding: 0; border: 0; background: transparent; }
+.paper-slot[data-needs-fingering] { cursor: pointer; border-bottom: 1px dashed color-mix(in srgb, var(--brand) 70%, transparent); }
 .paper-slot:hover, .paper-slot:focus-visible, .paper-drop-slot {
   border-radius: 3px;
   outline: 1px solid var(--brand);

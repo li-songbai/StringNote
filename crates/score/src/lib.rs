@@ -169,6 +169,7 @@ impl Score {
         for section in &mut incoming.tab_sections {
             section.place_appended(line_count, incoming_line_count, preserve_intro);
         }
+        incoming.pin_appended_chord_fingerings();
         self.lines.append(&mut incoming.lines);
         self.tab_sections.append(&mut incoming.tab_sections);
         Ok(())

@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
-import { parsePaletteFrets, type CustomPaletteChord } from "@/chord-diagram";
+import { chordNotes, parsePaletteFrets, type CustomPaletteChord } from "@/chord-diagram";
 import type { GuitarTone } from "@/session";
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
@@ -82,14 +82,17 @@ function ChordPreviewSvg({ name, frets, fingers, baseFret }: {
   );
 }
 
-export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close, save, feedback }: {
+export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close, save, feedback, placementOnly, nonstandardTuning = false, capo = "" }: {
   keyName: string;
   initial?: CustomPaletteChord;
+  placementOnly?: boolean;
+  nonstandardTuning?: boolean;
+  capo?: string;
   tone?: GuitarTone;
   busy: boolean;
   feedback: DialogFeedback;
   close: () => void;
-  save: (entry: CustomPaletteChord) => Promise<boolean>;
+  save: (entry: CustomPaletteChord, reuse?: boolean) => Promise<boolean>;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [frets, setFrets] = useState<(number | null)[]>(() =>
@@ -104,6 +107,21 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const { androidPractice } = usePlatform();
   const compact = useAndroidLayout() === "short";
+  const [reuse, setReuse] = useState(false);
+  const [suggested, setSuggested] = useState<{ key: string; names: string[]; failed?: boolean }>();
+  const noteKey = nonstandardTuning ? "" : chordNotes(frets).join(",");
+  useEffect(() => {
+    if (!noteKey.includes(",")) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void invoke<string[]>("theory_identify_chord", { notes: noteKey.split(",").map(Number) })
+        .then(names => { if (active) setSuggested({ key: noteKey, names }); })
+        .catch(() => { if (active) setSuggested({ key: noteKey, names: [], failed: true }); });
+    }, 120);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [noteKey]);
+  const analysis = suggested?.key === noteKey ? suggested : undefined;
+  const chordNames = analysis?.names ?? [];
 
   const hasSoundingString = useMemo(() => frets.some((fret) => fret !== null), [frets]);
 
@@ -132,14 +150,14 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
   }
 
   function auditionCurrent() {
-    if (!hasSoundingString) return;
-    void invoke("audition_score_chord", { frets, capo: "", tone }).catch(() => undefined);
+    if (!hasSoundingString || nonstandardTuning) return;
+    void invoke("audition_score_chord", { frets, capo, tone }).catch(() => undefined);
   }
 
   return (
     <StudioDialog
-      label={initial ? `自定义「${initial.name}」左手按法` : `添加 ${keyName} 调自定义和弦`}
-      description={`将同步保存到本地整库「${keyName}」调常用和弦，换歌自动复用。`}
+      label={placementOnly ? initial?.name + " · 手画指法图" : initial ? `自定义「${initial.name}」左手按法` : `添加 ${keyName} 调自定义和弦`}
+      description={placementOnly ? "只修改选中的一处指法，不改谱上的和弦名称。" : `将同步保存到本地整库「${keyName}」调常用和弦，换歌自动复用。`}
       close={close}
       editor={{ busy, feedback }}
       className="custom-chord-dialog"
@@ -160,7 +178,11 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               frets: parsedFrets,
               fingers: cleanedFingers,
             };
-            if (await save(entry)) close();
+            if (placementOnly && (!parsedFrets || parsedFrets.some(f => (f ?? 0) > 24))) {
+              setError("至少留一根发声弦，品位须在 0–24。");
+              return;
+            }
+            if (await save(entry, reuse)) close();
           } catch (err) {
             setError(String(err instanceof Error ? err.message : err));
           }
@@ -315,7 +337,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               size="sm"
               variant="outline"
               className="w-full"
-              disabled={busy || !hasSoundingString}
+              disabled={busy || !hasSoundingString || nonstandardTuning}
               onClick={auditionCurrent}
             >
               <Volume2 className="size-3.5 text-primary" />试听按法
@@ -324,11 +346,32 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
         </div>
 
         {/* Power-user quick text entry synced with visual grid */}
+        <div className="grid gap-1.5 text-xs" aria-label="按发声音辨认和弦">
+          <p className="text-muted-foreground" role="status">
+            {nonstandardTuning ? "本曲含非标准调弦。这里不按标准调弦猜名称或试听。"
+              : !noteKey.includes(",") ? "先点要发声的弦和品位，即可按标准调弦识别名称。"
+              : !analysis ? "正在辨认和弦…"
+              : analysis.failed ? "暂时无法识别，仍可以手动填写名称。"
+              : !chordNames.length ? "没有精确匹配，仍可以使用自己的和弦名称。"
+              : initial ? "以下是按法可能的名称，谱上的名称不变。"
+              : "选择一个名称。也可以保留自己输入的名字。"}
+          </p>
+          {!!chordNames.length && <div className="flex flex-wrap gap-1.5">
+            {chordNames.map(candidate => initial ? <span key={candidate} className="rounded border border-border px-2 py-1">{candidate}</span> :
+              <Button key={candidate} type="button" size="sm" variant={name === candidate ? "default" : "outline"}
+                aria-pressed={name === candidate} disabled={busy} onClick={() => setName(candidate)}>{candidate}</Button>)}
+          </div>}
+          {placementOnly && !nonstandardTuning && <label className="flex min-h-9 items-center gap-2 text-sm">
+            <input type="checkbox" checked={reuse} disabled={busy} onChange={e => setReuse(e.target.checked)} />
+            同时加入常用候选（不会替换已有指法）
+          </label>}
+        </div>
+
         <div className="custom-chord-advanced">
           {compact && <button type="button" className="custom-chord-advanced-toggle text-sm" aria-expanded={advancedOpen}
             onClick={() => setAdvancedOpen((previous) => !previous)}>快捷品位文本</button>}
           <label className="custom-chord-text grid gap-1 text-xs" data-compact-closed={compact && !advancedOpen || undefined}>
-          <span className="text-muted-foreground">快捷品位文本（六弦到一弦，静音用 x，留空则只保存和弦名）</span>
+          <span className="text-muted-foreground">{placementOnly ? "六弦到一弦，静音用 x；最多 24 品。" : "快捷品位文本（六弦到一弦，静音用 x，留空则只保存和弦名）"}</span>
           <Input
             placeholder="例如 x 3 2 0 3 3"
             disabled={busy}
@@ -361,7 +404,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
 
         <div className="custom-chord-actions studio-dialog-actions sticky bottom-0 -mx-4 border-t border-border bg-card/95 px-4 py-2.5 backdrop-blur-xs">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
-          <Button type="submit" disabled={busy || !name.trim()}>保存到整库与当前谱</Button>
+          <Button type="submit" disabled={busy || !name.trim() || (placementOnly && !hasSoundingString)}>{placementOnly ? "应用到这一处" : "保存到整库与当前谱"}</Button>
         </div>
       </form>
     </StudioDialog>

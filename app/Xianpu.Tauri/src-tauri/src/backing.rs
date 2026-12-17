@@ -438,7 +438,7 @@ impl BackingState {
         };
         let track = match cached {
             Some(track) => track,
-            None => Arc::new(Track::open(audio.as_path())?),
+            None => Arc::new(Track::open(audio.as_path()).map_err(|error| format!("已保存的伴奏无法播放，可更换音频。{error}"))?),
         };
         let duration = track.duration();
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
@@ -800,7 +800,7 @@ fn start_backing_for_state(
     };
     let track = match cached {
         Some(track) => track,
-        None => Arc::new(Track::open(audio.as_path())?),
+        None => Arc::new(Track::open(audio.as_path()).map_err(|error| format!("已保存的伴奏无法播放，可更换音频。{error}"))?),
     };
     let (sync, guide_visits, guide_first_note) = match sync {
         Some(request) => {

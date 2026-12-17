@@ -1,4 +1,4 @@
-use stringnote_score::{Score, TabEdit, TabPlaybackLink, TabPlaybackStep, TabStrike, decode_json};
+use stringnote_score::{Score, TabEdit, TabPlaybackLink, TabPlaybackStep, TabStrike, decode_json, decode_score_file};
 
 #[test]
 fn practice_guides_follow_paper_order_and_keep_section_local_bar_numbers() {
@@ -734,5 +734,45 @@ fn tab_block_guards_fail_without_changing_score() {
         assert!(score.edit_tab(TabEdit::DuplicateBarBlock { section: 0, start_bar, end_bar, after_bar }).is_err(),
             "unexpectedly accepted {section}: {start_bar}..{end_bar} after {after_bar}");
         assert_eq!(score, before);
+    }
+}
+
+
+#[test]
+fn explicitly_clearing_or_choosing_an_ending_drops_only_the_edited_imported_mask() {
+    let score = decode_score_file(br#"{"Title":"Multiple endings","Lines":[],"TabSections":[{
+      "GpPlaybackOrder":[0,1,0,1],"GpRouteBarCount":2,
+      "Bars":[{"GpRouteOrdinal":0,"AlternateEndingMask":7,"Notes":[{"Column":0,"StringIndex":0,"Fret":"1"}]},
+              {"GpRouteOrdinal":1,"ColumnCount":10,"AlternateEnding":0,"AlternateEndingMask":3,"Marker":"bridge",
+               "TimeSignature":"6/8","PickupTicks":480,"Notes":[{"Column":0,"StringIndex":0,"Fret":"0","Technique":"Vibrato"}]}]}]}"#).unwrap();
+    let configure = |alternate, preserve| serde_json::from_value::<TabEdit>(serde_json::json!({
+        "kind": "configureBar", "section": 0, "bar": 1, "settings": {
+            "marker":"bridge", "timeSignature":"6/8", "repeatStart":false, "repeatEnd":false,
+            "repeatCount":2, "alternateEnding":alternate, "preserveImportedEnding":preserve
+        }
+    })).unwrap();
+    let mut untouched = decode_score_file(&serde_json::to_vec(&score).unwrap()).unwrap();
+    untouched.edit_tab(configure(0, true)).unwrap();
+    assert_eq!(bar_visits(&untouched), [0, 1, 0, 1]);
+    assert_eq!(serde_json::to_value(&untouched).unwrap()["TabSections"][0]["Bars"][1]["AlternateEndingMask"], 3);
+
+    for alternate in [0, 1, 2] {
+        let mut edited = score.clone();
+        edited.edit_tab(configure(alternate, false)).unwrap();
+        let saved = serde_json::to_value(&edited).unwrap();
+        let bars = &saved["TabSections"][0]["Bars"];
+        assert_eq!(bars[0]["GpRouteOrdinal"], 0);
+        assert_eq!(bars[0]["AlternateEndingMask"], 7);
+        assert_eq!(bars[1]["AlternateEnding"], alternate);
+        assert!(bars[1].get("AlternateEndingMask").is_none());
+        assert!(bars[1].get("GpRouteOrdinal").is_none());
+        assert!(saved["TabSections"][0].get("GpPlaybackOrder").is_none());
+        assert!(saved["TabSections"][0].get("GpRouteBarCount").is_none());
+        assert_eq!(bars[1]["Notes"][0]["Technique"], "Vibrato");
+        assert_eq!(bars[1]["ColumnCount"], 10);
+        assert_eq!(bars[1]["TimeSignature"], "6/8");
+        assert_eq!(bars[1]["PickupTicks"], 480);
+        if alternate != 2 { assert_eq!(bar_visits(&edited), [0, 1]); }
+        else { assert_eq!(bar_visits(&edited), [0]); }
     }
 }

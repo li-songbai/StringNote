@@ -6,7 +6,7 @@ import "./ear-trainer";
 import "./macos-platform";
 import "./macos-beta-update";
 import { testDesktopSave } from "./desktop-save";
-import { chordAlternatives } from "../src/chord-diagram";
+import { chordAlternatives, chordNotes, hasNonstandardChordTuning, pinnedVoicing } from "../src/chord-diagram";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { exporter, importer, model } from "@coderline/alphatab/core";
@@ -883,7 +883,10 @@ const midiSong: Score = {
     }],
   }],
 };
-const midiBytes = exportScoreMidi(midiSong);
+// Fixture reproduces the Core response for midiSong (including capo 2).
+const sampleChordPitches = { Bb: [60, 64, 67], F: [55, 59, 62], Gm: [57, 60, 64],
+  Eb: [53, 57, 60], D7: [52, 56, 59, 62], Ebm: [53, 56, 60] };
+const midiBytes = exportScoreMidi(midiSong, undefined, sampleChordPitches);
 const tabMidi = Buffer.from(exportTabMidi("Solo", 76.5, "6/8", "nylon", [
   { quarterBeats: 1, strumIntervalMs: 0, accent: true, palmMute: false, isRest: false,
     notes: [{ string: 5, pitch: 38, linkToNext: "Tie", pitchEffect: { curve: [[0, 0], [.5, 1]] } }] },
@@ -950,7 +953,7 @@ const expressiveSong = Buffer.from(exportScoreMidi({
     notes: [{ string: 0, pitch: 65, grace: [63, "HammerOn"], linkToNext: "Tie", pitchEffect: { curve: [[0, 0], [.5, 1]] } }] },
   { bar: 1, quarterBeats: 3, strumIntervalMs: 0, accent: true, palmMute: false, isRest: false,
     notes: [{ string: 0, pitch: 65, linkToNext: "None", pitchEffect: null }] },
-]]));
+]], sampleChordPitches));
 assert.ok(expressiveSong.includes(Buffer.from([0x91, 63, 72])), "整首导出保留倚音");
 assert.ok(expressiveSong.includes(Buffer.from([0xe1, 0, 96])), "整首导出保留推弦");
 assert.equal(expressiveSong.indexOf(Buffer.from([0x91, 65, 112])), expressiveSong.lastIndexOf(Buffer.from([0x91, 65, 112])));
@@ -1447,3 +1450,59 @@ for (const [draft, expected, arranging] of [
 const tabOnly = prepareAiImport('{"mode":"tab","tabs":[{"bars":[{"cols":8,"metas":[{"col":0,"rest":true}]}]}]}', {arranging:false});
 if(tabOnly.warnings.length!==1||tabOnly.notes!==0) throw new Error("Missing empty-TAB warning");
 console.log("AI_IMPORT_PREFLIGHT_PASS");
+
+// A reusable candidate alone must never silently become another song's diagram.
+const suggestedCadd9 = { key: "C", name: "Cadd9", frets: [null, 3, 2, 0, 3, 3], suggestionOnly: true };
+const suggestedVoicings = mergeCustomVoicings({}, ["Cadd9"], [suggestedCadd9], "C");
+assert.equal(selectedVoicing(suggestedVoicings.Cadd9), undefined);
+assert.equal(selectedVoicing(suggestedVoicings.Cadd9, "custom:C:Cadd9"), undefined);
+assert.equal(suggestedVoicings.Cadd9[0].id, "suggested:C:Cadd9");
+const localPin = "pinned:x-3-2-0-3-3:021034";
+assert.deepEqual(selectedVoicing(undefined, localPin)?.frets, suggestedCadd9.frets);
+assert.deepEqual(pinnedVoicing(localPin)?.fingers, [0, 2, 1, 0, 3, 4]);
+assert.equal(pinnedVoicing("pinned:x-3-2-0-3-37:021034"), undefined);
+assert.deepEqual(chordNotes([null, 3, 2, 0, 3, 0]), [48, 52, 55, 62, 64]);
+assert.deepEqual(chordNotes([null, 3, 0, 0, 3, 3]), [48, 50, 55, 62, 67]);
+assert.deepEqual(chordNotes([0, 2, 0, 1, 0, 0], [38, 45, 50, 55, 59, 64]), [38, 47, 50, 56, 59, 64]);
+assert.equal(hasNonstandardChordTuning({ TabSections: [{ OpenStringMidi: [38,45,50,55,59,64] }] }), true);
+assert.equal(hasNonstandardChordTuning({ TabSections: [{ OpenStringMidi: [40,45,50,55,59,64] }] }), false);
+assert.equal(hasNonstandardChordTuning({ TabSections: [], Tuning: "drop_d" }), true);
+
+
+testLyricMidiNativePitches();
+function testLyricMidiNativePitches() {
+  const score: Score = { Title: "MIDI", TabSections: [], Lines: [{ Text: "abcd", AltLyrics: [],
+    Chords: ["Cadd9", "Unknown", "G/B"].map((Name, Position) => ({Name, Position, BeforeChar: false})) }] };
+  const pitchMap = { "Cadd9": [48, 52, 55, 62], "Unknown": [], "G/B": [47, 55, 62] };
+  const midi = Buffer.from(exportScoreMidi(score, [], pitchMap));
+  const track = midi.lastIndexOf(Buffer.from("MTrk")) + 8;
+  const events: [number, number][] = [];
+  let pos = track;
+  let tick = 0;
+  const readV = () => {
+    let value = 0;
+    let byte: number;
+    do { byte = midi[pos++]; value = value * 128 + (byte & 127); } while (byte & 128);
+    return value;
+  };
+  for (;;) {
+    tick += readV();
+    const status = midi[pos++];
+    if (status === 0xff) {
+      const type = midi[pos++];
+      const length = readV();
+      if (type === 0x2f) break;
+      pos += length;
+    } else if (status === 0xc0) {
+      pos++;
+    } else if (status === 0x90 || status === 0x80) {
+      const pitch = midi[pos++], velocity = midi[pos++];
+      if (status === 0x90 && velocity) events.push([tick, pitch]);
+    } else {
+      throw Error("Unexpected MIDI event " + status);
+    }
+  }
+  assert.deepEqual(events, [[0,48],[14,52],[28,55],[42,62],[3840,47],[3854,55],[3868,62]]);
+  assert.equal(tick, 5760, "unrecognized lyric chords retain their empty bar");
+  assert.throws(() => exportScoreMidi(score, [], {}), /未识别的歌词和弦/);
+}
