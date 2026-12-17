@@ -9,6 +9,8 @@
   const play = $('#play'), cycle = $('#cycle'), now = $('#now'), time = $('#time');
   const status = $('#player-status'), reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const bars = all('[data-measure]'), seeks = all('[data-seek]'), rates = all('[data-rate]');
+  const viewport = $("#score-window"), strip = $(".score-strip"), marker = $(".score-strip .needle");
+  const follow = $("#follow-score"), spoken = $("#score-spoken");
   const tracks = all('[data-track]').map(el => ({
     name: el.dataset.track, toggle: el.querySelector('button'), level: el.querySelector('input'),
     output: el.querySelector('output'), channel: null
@@ -243,21 +245,107 @@
     }
   }
 
+  // Reading follows the same clock as all three audio sources; scrolling is
+  // purely visual and never seeks playback. Numbered seeks are explicit.
+  let following = true, repaintScore = true, lastLeft = 0, drag;
+  function setFollow(next) {
+    following = next;
+    set(follow, next);
+    if (next) repaintScore = true;
+  }
+
+  function syncScore(t, bar) {
+    const changed = shown !== bar;
+    if (changed) {
+      shown = bar;
+      strip.dataset.activeBar = String(bar + 1);
+      bars.forEach((el, i) => {
+        el.classList.toggle('in-play', i === bar);
+        if (i === bar) seeks[i].setAttribute('aria-current', 'location');
+        else seeks[i].removeAttribute('aria-current');
+      });
+      // Announce intentional seeks while paused; the live clock is visual.
+      // Repeated announcements at every bar would compete with the audio.
+      if (!playing) spoken.textContent = '第 ' + (bar + 1) + ' 小节';
+    }
+    const x = 22 + t / secondsPerBar * 362;
+    marker.setAttribute('visibility', t < length && (playing || t) && !reduced.matches ? 'visible' : 'hidden');
+    marker.setAttribute('transform', 'translate(' + x + ' 0)');
+    if (!following || !(repaintScore || changed || playing && !reduced.matches)) return;
+    if (playing && !reduced.matches) viewport.classList.add('has-clock');
+    viewport.classList.toggle('step-motion', reduced.matches);
+    repaintScore = false;
+    const px = strip.clientWidth / strip.viewBox.baseVal.width;
+    // The reel has a quiet lead/trail margin during playback, so the orange
+    // line stays at one reading point even at the start and end of the excerpt.
+    const reel = viewport.classList.contains('has-clock') && !reduced.matches;
+    const target = reduced.matches ? (bar * 362 + 2) * px : (x - (reel ? 22 : 0)) * px - (reel ? 0 : viewport.clientWidth * 0.25);
+    viewport.scrollLeft = Math.max(0, target);
+    lastLeft = viewport.scrollLeft;
+  }
+
+  function wireScore() {
+    follow.addEventListener('click', () => {
+      setFollow(!following);
+      render();
+    });
+    viewport.addEventListener('scroll', () => {
+      // The browser may round our own scrollLeft writes to device pixels.
+      if (following && Math.abs(viewport.scrollLeft - lastLeft) > 1) setFollow(false);
+    }, { passive: true });
+    viewport.addEventListener('wheel', e => {
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || (e.shiftKey && e.deltaY)) setFollow(false);
+    }, { passive: true });
+    // Native swipe momentum stays in the scroll region; a vertical swipe
+    // over it still scrolls the page and does not turn following off.
+    let startX = 0, startY = 0;
+    viewport.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      ({ clientX: startX, clientY: startY } = e.touches[0]);
+    }, { passive: true });
+    viewport.addEventListener('touchmove', e => {
+      if (e.touches.length !== 1) return;
+      const { clientX, clientY } = e.touches[0];
+      const dx = Math.abs(clientX - startX);
+      if (dx > 6 && dx > Math.abs(clientY - startY)) setFollow(false);
+    }, { passive: true });
+    viewport.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || e.clientY > strip.getBoundingClientRect().bottom) return;
+      drag = { id: e.pointerId, x: e.clientX, left: viewport.scrollLeft };
+      viewport.setPointerCapture(e.pointerId);
+    });
+    viewport.addEventListener('pointermove', e => {
+      if (!drag || drag.id !== e.pointerId || Math.abs(e.clientX - drag.x) < 4 && !drag.moved) return;
+      drag.moved = true;
+      viewport.classList.add('dragging');
+      setFollow(false);
+      viewport.scrollLeft = drag.left + drag.x - e.clientX;
+    });
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      viewport.addEventListener(event, () => {
+        drag = undefined;
+        viewport.classList.remove('dragging');
+      });
+    }
+    viewport.addEventListener('keydown', e => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const nav = { ArrowLeft: viewport.scrollLeft - 80, ArrowRight: viewport.scrollLeft + 80,
+        Home: 0, End: viewport.scrollWidth };
+      if (!Object.hasOwn(nav, e.key)) return;
+      e.preventDefault();
+      setFollow(false);
+      viewport.scrollLeft = nav[e.key];
+    });
+    const refresh = () => { repaintScore = true; render(); };
+    reduced.addEventListener('change', refresh);
+    if (window.ResizeObserver) new ResizeObserver(refresh).observe(viewport);
+  }
+
+
   function render() {
     cancelAnimationFrame(frame);
     const t = position(), bar = Math.min(5, Math.floor(t / secondsPerBar));
-    if (shown !== bar) {
-      shown = bar;
-      bars.forEach((el, i) => {
-        el.classList.toggle('in-play', i === bar);
-        el.classList.toggle('pair', Math.floor(i / 2) === Math.floor(bar / 2));
-        el.querySelector('.needle').setAttribute('visibility', 'hidden');
-        seeks[i].setAttribute('aria-current', String(i === bar));
-      });
-    }
-    const marker = bars[bar].querySelector('.needle');
-    marker.setAttribute('visibility', t < length && (playing || t) && !reduced.matches ? 'visible' : 'hidden');
-    marker.setAttribute('transform', 'translate(' + (22 + (t / secondsPerBar - bar) * 352) + ' 0)');
+    syncScore(t, bar);
     const clock = v => '0:' + String(Math.floor(v)).padStart(2, '0');
     const elapsed = t === length && rate === 1 ? '0:22.5' : clock(t / rate);
     const display = elapsed + ' / ' + (rate === 1 ? '0:22.5' : '0:30');
@@ -277,7 +365,7 @@
   }
   play.addEventListener('click', () => playing || pending ? pause() : start());
   cycle.addEventListener('click', () => change(() => set(cycle, !pressed(cycle))));
-  seeks.forEach((b, i) => b.addEventListener('click', () => change(() => { offset = i * secondsPerBar; })));
+  seeks.forEach((b, i) => b.addEventListener('click', () => change(() => { offset = i * secondsPerBar; setFollow(true); })));
   rates.forEach(b => b.addEventListener('click', () => {
     if (pressed(b)) return;
     change(() => {
@@ -301,6 +389,7 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   window.addEventListener('pagehide', pause);
+  wireScore();
   if (Context && window.OfflineAudioContext && window.crypto?.subtle) {
     root.classList.add('ready');
     all('[data-enhance]').forEach(el => { el.hidden = false; });

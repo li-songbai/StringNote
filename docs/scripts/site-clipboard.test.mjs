@@ -115,7 +115,7 @@ test('homepage six-bar intro matches the fret positions in the published electri
   const rawScore = JSON.parse(gunzipSync(Buffer.from(token.split('/').at(-1), 'base64url')));
   const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const guide = readFileSync(new URL('../start.html', import.meta.url), 'utf8');
-  const excerpts = [...home.matchAll(/data-bar="(\d+)">([\s\S]*?)<\/svg>/g)];
+  const excerpts = [...home.matchAll(/data-bar="(\d+)"[^>]*>([\s\S]*?)<!-- \/measure -->/g)];
   assert.deepEqual(excerpts.map(match => Number(match[1])), [1, 2, 3, 4, 5, 6]);
   for (const [, number, svg] of excerpts) {
     const expected = rawScore.TabSections[0].Bars[Number(number) - 1].Notes
@@ -280,4 +280,22 @@ test('legacy feature routes retain their archive anchors', () => {
   for (const id of ['studio','catalog','architecture','shortcuts','ai-workflow']) {
     assert.ok(source.includes("'#" + id + "'") && archive.includes('id="' + id + '"'), id);
   }
+});
+
+test('one score strip: unbroken strings, one barline per boundary and exact bar rhythm', () => {
+  const staff = /<g class="staff-rails">([^]*?)<\/g>/.exec(home)[1];
+  const lines = [...staff.matchAll(/<path d="M10 (\d+)H(\d+)"\/>/g)];
+  assert.deepEqual(lines.map(m => Number(m[1])), [44,60,76,92,108,124]);
+  assert.ok(lines.every(m => Number(m[2]) === 2182));
+  const commands = [...staff.matchAll(/M(\d+) 44v80/g)].map(m => Number(m[1]));
+  assert.deepEqual(commands, [10,372,734,1096,1458,1820,2182]);
+  const chunks = [...home.matchAll(/data-bar="(\d+)"[^>]*>([\s\S]*?)<!-- \/measure -->/g)];
+  assert.equal(chunks.length, 6);
+  for (const [, id, content] of chunks) {
+    const part = [...content.matchAll(/data-quarter-beats="([^"]+)"/g)];
+    assert.equal(part.reduce((sum, m) => sum + Number(m[1]), 0), 4, 'bar ' + id);
+  }
+  assert.doesNotMatch(home, /class="sheet"/);
+  assert.doesNotMatch(player, /classList.toggle\('pair'/);
+  assert.match(home, /id="score-window" tabindex="0"/);
 });
