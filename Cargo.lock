@@ -3810,7 +3810,7 @@ dependencies = [
 
 [[package]]
 name = "stringnote-tauri"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "base64 0.23.1",
  "flate2",
