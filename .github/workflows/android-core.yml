@@ -2,16 +2,15 @@ name: Android ARM64 verification
 
 on:
   workflow_dispatch:
+    inputs:
+      cold_cache:
+        description: Skip project cache restore and save for a timing baseline
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
-    paths:
-      - 'app/Xianpu.Tauri/**'
-      - 'assets/**'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/android-core.yml'
-      - 'scripts/ci-release-scope.mjs'
+    # Classify the full PR. A path trigger could hide unknown build inputs
+    # before verification-scope can fail closed; known site-only PRs only run scope.
 
 permissions:
   contents: read
@@ -42,19 +41,25 @@ jobs:
     timeout-minutes: 45
     env:
       ANDROID_NDK_VERSION: '27.2.12479018'
+      ANDROID_SDK_PLATFORM: 'android-37.0'
+      ANDROID_BUILD_TOOLS_VERSION: '37.0.0'
+      ANDROID_RUST_TARGET: aarch64-linux-android
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-android-ci
+      CARGO_INCREMENTAL: '0'
+      # No push/schedule: run on trusted main once when a shared cache is worth priming.
+      SAVE_ANDROID_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.cold_cache }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Install Rust Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ env.ANDROID_RUST_TARGET }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: app/Xianpu.Tauri/package-lock.json
       - uses: actions/setup-java@v4
+        id: java
         with:
           distribution: temurin
           java-version: '21'
@@ -64,8 +69,8 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -d "$sdk"
-          if [[ ! -f "$sdk/platforms/android-37.0/android.jar" || ! -x "$sdk/build-tools/37.0.0/apksigner" ]]; then
-            "$sdk/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
+          if [[ ! -f "$sdk/platforms/$ANDROID_SDK_PLATFORM/android.jar" || ! -x "$sdk/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --channel=3 "platforms;$ANDROID_SDK_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
           fi
           ndk="$sdk/ndk/$ANDROID_NDK_VERSION"
           if [[ ! -d "$ndk" ]]; then
@@ -75,6 +80,8 @@ jobs:
           test -x "$toolchain/aarch64-linux-android26-clang"
           {
             echo "ANDROID_HOME=$sdk"
+            echo "GRADLE_USER_HOME=$RUNNER_TEMP/stringnote-gradle"
+            echo "NPM_CONFIG_CACHE=$RUNNER_TEMP/stringnote-npm"
             echo "ANDROID_NDK_HOME=$ndk"
             echo "ANDROID_NDK_ROOT=$ndk"
             echo "NDK_HOME=$ndk"
@@ -84,6 +91,40 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$toolchain/aarch64-linux-android26-clang"
           } >> "$GITHUB_ENV"
           echo "$toolchain" >> "$GITHUB_PATH"
+      - name: Identify Android toolchain and dependency cache
+        id: cache-inputs
+        shell: bash
+        env:
+          JAVA_TOOLCHAIN: ${{ steps.java.outputs.distribution }}-${{ steps.java.outputs.version }}
+          INPUT_SHA: ${{ hashFiles('Cargo.lock', 'app/Xianpu.Tauri/package-lock.json', 'app/Xianpu.Tauri/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.*', 'app/Xianpu.Tauri/src-tauri/gen/android/**/*.gradle*', 'app/Xianpu.Tauri/src-tauri/gen/android/**/gradle.properties', 'app/Xianpu.Tauri/src-tauri/gen/android/**/gradle.lockfile', 'app/Xianpu.Tauri/src-tauri/gen/android/**/libs.versions.toml') }}
+        run: |
+          set -euo pipefail
+          test -n "$INPUT_SHA"
+          target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -er .target_directory)"
+          test "$target_dir" = "$CARGO_TARGET_DIR"
+          rust="$(rustc -vV | sha256sum | cut -c1-16)"
+          echo "key=$ImageOS-$ANDROID_RUST_TARGET-debug-rust$rust-jdk$JAVA_TOOLCHAIN-ndk$ANDROID_NDK_VERSION-$ANDROID_SDK_PLATFORM-$ANDROID_BUILD_TOOLS_VERSION-$INPUT_SHA" >> "$GITHUB_OUTPUT"
+      - name: Restore Rust Android dependencies
+        id: cargo-cache
+        if: ${{ !inputs.cold_cache }}
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: '. -> target-android-ci'
+          key: android-ci-v1-${{ steps.cache-inputs.outputs.key }}
+          cache-bin: false
+          cache-workspace-crates: false
+          save-if: ${{ env.SAVE_ANDROID_CACHE == 'true' }}
+      - name: Restore Gradle and npm downloads
+        id: downloads-cache
+        if: ${{ !inputs.cold_cache }}
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: android-ci-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-inputs.outputs.key }}
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2/files-2.1
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2/metadata-2.*
+            ${{ env.NPM_CONFIG_CACHE }}/_cacache
       - name: Build a debug ARM64 APK (includes the Kotlin bridge)
         working-directory: app/Xianpu.Tauri
         run: |
@@ -93,6 +134,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test -s "$CARGO_TARGET_DIR/$ANDROID_RUST_TARGET/debug/libstringnote_tauri.so"
           mapfile -t apks < <(find app/Xianpu.Tauri/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk')
           test "${#apks[@]}" -eq 1
           apk="${apks[0]}"
@@ -100,3 +142,26 @@ jobs:
           test -s "$RUNNER_TEMP/stringnote-android.so"
           llvm-readelf -lW "$RUNNER_TEMP/stringnote-android.so" |
             awk '$1 == "LOAD" { found++; if ($NF != "0x4000") bad++ } END { exit !(found && !bad) }'
+      - name: Save Gradle and npm downloads from verified main
+        if: ${{ env.SAVE_ANDROID_CACHE == 'true' && steps.downloads-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: ${{ steps.downloads-cache.outputs.cache-primary-key }}
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2/files-2.1
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2/metadata-2.*
+            ${{ env.NPM_CONFIG_CACHE }}/_cacache
+      - name: Report cache hits
+        if: always()
+        env:
+          COLD: ${{ inputs.cold_cache }}
+          RUST_HIT: ${{ steps.cargo-cache.outputs.cache-hit }}
+          DOWNLOAD_HIT: ${{ steps.downloads-cache.outputs.cache-hit }}
+        run: |
+          {
+            echo '### Android debug dependencies'
+            echo "- Cold baseline: ${COLD:-false}"
+            echo "- Rust exact hit: ${RUST_HIT:-false}"
+            echo "- Gradle/npm exact hit: ${DOWNLOAD_HIT:-false}"
+          } >> "$GITHUB_STEP_SUMMARY"

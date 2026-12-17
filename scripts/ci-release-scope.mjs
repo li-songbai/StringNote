@@ -3,9 +3,32 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const staticFiles = new Set([
-  'docs/index.html', 'docs/download.html', 'docs/start.html', 'docs/faq.html', 'docs/explore.html',
-  'docs/resources.html', 'docs/site.css', 'docs/site.js',
-  'docs/updates/android.json', 'docs/updates/macos.json',
+  // Public Pages output and inputs. No docs/**, .js or .rs catch-all:
+  // docs/scripts/render-practice.rs is an offline site-only renderer, not a Cargo target.
+  'docs/.nojekyll', 'docs/index.html', 'docs/download.html', 'docs/start.html',
+  'docs/faq.html', 'docs/explore.html', 'docs/explore-archive.html', 'docs/manual.html', 'docs/resources.html',
+  'docs/site.css', 'docs/catalog.css', 'docs/home-refresh.css', 'docs/feature-refresh.css', 'docs/manual.css', 'docs/styles.css',
+  'docs/site.js', 'docs/app.js', 'docs/manual.js', 'docs/practice-player.js', 'docs/resources.js', 'docs/score-demo.js',
+  'docs/favicon.png', 'docs/logo.png', 'docs/images/studio-guitar.svg',
+  'docs/images/01-editor-workspace.png', 'docs/images/02-chord-voicing-picker.png',
+  'docs/images/03-harmony-assistant.png', 'docs/images/04-tab-editor.png',
+  'docs/images/05-ai-import-score.png', 'docs/images/06-ai-arrange-solo.png',
+  'docs/images/07-share-card-dialog.png', 'docs/images/07b-share-card-raw.png',
+  'docs/images/08-practice-mode.png', 'docs/images/09-daily-gym-drill.png', 'docs/images/10-daily-gym-ear.png',
+  'docs/images/11-transcribe-audio-deck.png', 'docs/images/12-theory-caged-lessons.png',
+  'docs/images/13-theory-chord-anatomy.png', 'docs/images/14-theory-progression-groove.png',
+  'docs/images/15-tuner-dialog.png', 'docs/images/16-settings-dialog.png',
+  'docs/images/current/android-2.0.4-fretboard.png', 'docs/images/current/android-2.0.4-mixer.png',
+  'docs/images/current/macos-2.0.3-workspace.png',
+  'docs/resources-catalog.json', 'docs/updates/android.json', 'docs/updates/macos.json',
+  'docs/samples/guide-48.mp3', 'docs/samples/guide-64.mp3',
+  'docs/samples/morning-window-share.txt', 'docs/samples/morning-window.xianpu.json',
+  'docs/samples/wo-bu-nan-guo-li-ronghao-share.txt', 'docs/samples/wo-bu-nan-guo-li-ronghao.xianpu.zip',
+  'docs/samples/wo-bu-nan-guo-stefanie-sun-share.txt',
+  'docs/scripts/build-user-manual.mjs', 'docs/scripts/site-clipboard.test.mjs',
+  'docs/scripts/score-demo.ts', 'docs/scripts/build-sample.ts', 'docs/scripts/render-practice.rs',
+  'docs/scripts/manage-resources.mjs', 'docs/scripts/manage-resources.test.mjs',
+  'scripts/check-site-release.mjs', 'scripts/check-site-release.test.mjs',
 ]);
 const platforms = ['windows', 'android', 'macos'];
 const platformOnly = {
@@ -32,7 +55,8 @@ export function releaseScope(paths) {
   if (!Array.isArray(paths) || paths.length === 0) return full;
   const result = { windows: false, android: false, macos: false };
   for (const path of paths) {
-    if (typeof path !== 'string' || path.length === 0 || path.startsWith('/') || path.includes('\\')) return full;
+    if (typeof path !== 'string' || /[\\\u0000-\u001f\u007f]/.test(path) ||
+        path.split('/').some((part) => !part || part === '.' || part === '..')) return full;
     if (staticFiles.has(path) || /^(?:(?:docs\/)[\w./-]+|AGENTS|README|CHANGELOG)\.md$/.test(path)) continue;
     const platform = platforms.find((entry) => platformOnly[entry].some((rule) => rule.test(path)));
     if (!platform) return full;
