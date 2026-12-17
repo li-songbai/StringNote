@@ -1,3 +1,4 @@
+import "./practice-recipes";
 import "./android-update";
 import { prepareAiImport } from "../src/ai-import-preview";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";

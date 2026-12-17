@@ -25,6 +25,16 @@ export function activeDrillFrets(...steps: (null | { notes: { fret: number }[] }
   return [first + 1, Math.max(first + 4, Math.max(...frets) - 1), ...frets];
 }
 
+// Keep the chosen diagram while it contains the sounding and upcoming frets.
+// When the exercise leaves it, the auto window follows the exercise. Explicit
+// Android window choices are still honoured by androidLearningFretWindow.
+export function drillPreferredFrets(focused: readonly number[] | undefined, ...steps: (null | { notes: { fret: number }[] })[]) {
+  const playing = steps.flatMap((step) => step?.notes.map((note) => note.fret) ?? []);
+  if (!playing.length) return focused;
+  if (focused?.length && playing.every((fret) => fret >= Math.min(...focused) - 1 && fret <= Math.max(...focused) + 1)) return focused;
+  return activeDrillFrets(...steps);
+}
+
 export function activeShapeFrets(shape: readonly (number | null)[] | null | undefined) {
   return shape?.filter((fret): fret is number => fret !== null);
 }

@@ -1,4 +1,4 @@
-import { drillPresets, drillScore, generateDrill, type DrillOptions } from "./theory-drill";
+import { drillPresets, drillScore, generateDrill, resolveDrillPreset, type DrillOptions, type DrillPositionBounds, type DrillRecipe } from "./theory-drill";
 import { pitchNames } from "./theory";
 import type { Score } from "./score";
 import type { LegacyDrillLog } from "./legacy-drill-log";
@@ -99,6 +99,12 @@ export function drillStats(records: DrillRecord[], presetId: string, now = new D
     legacyTodayMinutes: legacyDay?.minutes ?? 0, legacyTodayDrills: legacyDay?.completedDrills ?? 0 };
 }
 
+export type DrillWorkbookContext = {
+  positionBounds?: DrillPositionBounds;
+  recipes?: Record<string, DrillRecipe>;
+  optionsByPreset?: Record<string, DrillOptions>;
+};
+
 export function buildWorkbookScore(
   presetIds: string[],
   root: number,
@@ -106,26 +112,26 @@ export function buildWorkbookScore(
   positionId = "",
   bpmOverrides: Record<string, number> = {},
   options?: DrillOptions,
+  context: DrillWorkbookContext = {},
 ): Score {
   const chosen = presetIds
     .map((id) => drillPresets.find((preset) => preset.id === id))
     .filter((preset): preset is (typeof drillPresets)[number] => Boolean(preset));
   const list = chosen.length ? chosen : [drillPresets[0]];
-  const sections = list.flatMap((preset) => {
+  const lessons = list.flatMap((entry) => {
+    const preset = resolveDrillPreset(entry, context.recipes?.[entry.id]);
     const bpm = bpmOverrides[preset.id] ?? preset.bpm;
-    const steps = generateDrill(preset, root, tuning, positionId, undefined, options);
-    const single = drillScore(preset, root, tuning, bpm, steps);
-    return (single.TabSections ?? []).map((section) => ({
-      ...section,
-      Title: `${preset.title} · ${bpm} BPM`,
-    }));
+    const steps = generateDrill(preset, root, tuning, positionId, context.positionBounds, context.optionsByPreset?.[preset.id] ?? options);
+    return drillScore(preset, root, tuning, bpm, steps).TabSections.filter((section) => section.Bars.length > 0)
+      .map((section) => ({ bpm, section: { ...section, Title: preset.title + " · " + bpm + " BPM" } }));
   });
+  const tempos = new Set(lessons.map(({ bpm }) => bpm));
   return {
-    Title: `指板练功练习册 (${pitchNames[root]} 调 · ${list.length} 课)`,
+    Title: "指板练功练习册（" + pitchNames[root] + " 调 · " + lessons.length + " 课）",
     Category: "指弹",
-    Bpm: list[0].bpm,
+    Bpm: tempos.size === 1 ? lessons[0]?.bpm : undefined,
     OriginalKey: pitchNames[root],
     Lines: [],
-    TabSections: sections,
+    TabSections: lessons.map(({ section }) => section),
   };
 }

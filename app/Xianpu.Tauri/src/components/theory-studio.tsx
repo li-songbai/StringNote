@@ -2,7 +2,7 @@ import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { StudioDialog } from "@/components/studio-dialog";
 import { scrollWithinViewport, useAndroidLayout, useAndroidLearningSplit } from "@/platform/android-layout";
 import { usePlatform } from "@/platform";
-import { activeDrillFrets, activeShapeFrets, androidFretWindow, androidLearningFretWindow } from "@/platform/android-fretboard";
+import { activeShapeFrets, androidFretWindow, androidLearningFretWindow, drillPreferredFrets } from "@/platform/android-fretboard";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { webAudioOutput } from "@/web-audio-output";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -227,10 +227,11 @@ export function TheoryStudio({
   const lessonFretRange = activeLessonFocus?.minFret !== undefined || activeLessonFocus?.maxFret !== undefined
     ? [activeLessonFocus.minFret ?? 0, activeLessonFocus.maxFret ?? MAX_FRET] : undefined;
   const usesOpenStrings = compactAndroid && androidBoardChoice === "auto" && lessonFretRange?.[0] === 0 && lessonFretRange?.[1] === 0;
+  const drillFocusFrets = panel === "drill" ? drillPreferredFrets(focusFrets, drillStep, drillNext) : undefined;
   const [firstFret, lastFret] = compactAndroid
-    ? androidLearningFretWindow(androidBoardChoice, focusFrets ?? lessonFretRange ?? activeDrillFrets(drillStep, drillNext),
+    ? androidLearningFretWindow(androidBoardChoice, drillFocusFrets ?? focusFrets ?? lessonFretRange,
       activeShapeFrets(panel === "anatomy" ? (customAnatomyShape ?? (shapeKey === chord + ":" + tuning.join(",") ? fetchedShapes[shapeIndex] : undefined)) : grooveShape), MAX_FRET)
-    : androidFretWindow(androidPractice ? focusFrets : undefined, MAX_FRET);
+    : androidFretWindow(androidPractice ? drillFocusFrets ?? focusFrets : undefined, MAX_FRET);
   const fittedFrets = androidPractice ? fretNumbers.slice(firstFret, lastFret + 1) : fretNumbers;
   const fittedFocus = androidPractice && (firstFret > 0 || lastFret < MAX_FRET);
   const xStart = androidPractice ? fretLeft(firstFret) : 0;
