@@ -32,14 +32,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
+          cache: ${{ steps.scope.outputs.windows != 'false' && 'npm' || '' }}
           cache-dependency-path: app/Xianpu.Tauri/package-lock.json
 
       - name: Verify official download links and versions
         run: |
           node scripts/check-site-release.mjs
           node scripts/check-app-update-manifests.mjs
-          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs docs/scripts/site-clipboard.test.mjs
+          node docs/scripts/build-user-manual.mjs --check
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs docs/scripts/site-clipboard.test.mjs docs/scripts/manage-resources.test.mjs
 
       - name: Setup Rust stable
         if: steps.scope.outputs.windows != 'false'

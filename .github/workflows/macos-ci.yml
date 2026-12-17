@@ -6,15 +6,8 @@ on:
     branches: [feat/macos-release]
   pull_request:
     branches: [main]
-    paths:
-      - 'app/Xianpu.Tauri/**'
-      - 'assets/**'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/macos-ci.yml'
-      - 'scripts/*macos*'
-      - 'scripts/ci-release-scope.mjs'
+    # Classify the full PR. A path trigger could hide unknown build inputs
+    # before verification-scope can fail closed; known site-only PRs only run scope.
 
 permissions:
   contents: read

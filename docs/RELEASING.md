@@ -73,6 +73,14 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 - 优先在可信 `main` 预热 Windows Release 编译缓存，约束目标架构、工具链、锁文件和 profile，正式标签仍校验确切源码与签名。之后再考虑把精确标签的测试与签名构建并行，**都通过后才组装公开发布**。不用不可信 PR 的成品代替正式签名包。
 - Mac CI 的通过产物应尽量在 GitHub 执行端取回并汇总草稿，核对 run、架构及产物摘要；Android 目前由本机按正式证书签名，可与其他平台构建并行。2.0.3 的 Intel 包经本地中转下载超时，后经云端完整取回并验 SHA-256。下一版记录缓存命中、关键步骤用时及草稿组装耗时，再判断节省了多少。
 
+### CI 分流和 Android 编译缓存
+
+- [分流规则](../scripts/ci-release-scope.mjs)以实际 Git 差异为准。已审核的官网页面、截图、样谱、静态检查和独立生成器只走轻量检查（下载和版本、更新清单、手册是否重建、资源及口令回归），不装 Rust、不编译三端。新静态路径先确认不会参与产品构建，再以**准确路径**及用例加入名单；不能将整个 `docs/**`、文件类型、工作流脚本或构建工具排除。官网试听生成器 `docs/scripts/render-practice.rs` 不属于应用 Cargo 工作区；修改它须按官网说明重新产出并验听样例，若同时改 Core 或共用工具仍跑三端。无法确认差异、未知路径以及 Core／共用应用改动，三端照跑；明确的平台改动只跑相应平台。Android/macOS PR 的分流步骤不使用路径触发器过滤，以免漏过未知文件；纯官网 PR 不排 Android APK 或 macOS runner。
+- [Android 验证](../.github/workflows/android-core.yml)原样构建包含 Kotlin 桥的 ARM64 debug APK，随后校验 APK 中 native 库的 16 KiB ELF 对齐。缓存严格区分 runner 镜像/架构、Rust 编译器和 target、JDK、SDK/NDK、Gradle Wrapper/配置和锁文件。Rust 缓存绑定实际 `target-android-ci`，只复用下载和依赖编译产物；Gradle/npm 只保存 Wrapper、依赖下载和元数据。不缓存私密配置、项目 Gradle 状态、APK、调试/发布 keystore 或签名，不使用正式发版缓存。PR 只恢复；只有人工从 `main` 运行并验证成功才能保存缓存；不新增每次 push 或定时编译。
+- **对比方式**：选同一个 `main` SHA，使用工作流的手动入口按顺序运行 `cold_cache=true`（跳过缓存读写）、`false`（预热，含保存）、`false`（计时）。只有最后一次日志/摘要确认精确命中，且 runner 架构、镜像、Rust/JDK/NDK 与前一次相同，才比较 Job 内时间；把排队、依赖恢复/上传、APK 构建和校验分别记下。可用 `gh run view RUN_ID --json jobs` 取 job/step 时间，Actions 日志确认命中和缓存体积；首次或键变化后的未命中不算热缓存测试。临近多条 Android PR 时才值得预热；执行量低或缓存已过期，不额外跑一次只为保存。
+- [原 Android 验证样本](https://github.com/li-songbai/StringNote/actions/runs/50024205699)：执行 Job 约 6 分 13 秒，`npm ci` 和 APK 构建合计约 5 分 39 秒（未使用 Rust/Gradle 项目缓存）。这不是新缓存的提速结果；收益以实际同 SHA 的冷热验证为准。
+- [macOS 参考运行](https://github.com/li-songbai/StringNote/actions/runs/49825110513)：整体约 29 分 36 秒，ARM64 排队约 23 分钟、本体 6 分 35 秒，Intel Job 约 13 分 24 秒。两架构的 QA DMG 生成和校验分别约 10、13 秒；后续验证的是挂载后拷出的应用（含启动、实际窗口截图和 SQLite 检查），不能用直接打开构建目录代替。保留双架构和现有门禁，缓存也不会缩短 GitHub 排队。
+
 ### 大功能变更与官网内容验收
 
 各页面的分工、截图取舍和验收路径见[官网维护说明](WEBSITE.md)与[官网验收清单](WEBSITE-ACCEPTANCE.md)。文档按[文档索引](README.md)检查，源码与附件分别核验镜像。
