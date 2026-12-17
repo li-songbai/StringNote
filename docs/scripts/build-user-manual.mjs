@@ -3,17 +3,16 @@ import { pathToFileURL } from 'node:url';
 
 const docs = new URL('../', import.meta.url);
 const canonical = 'https://li-songbai.github.io/StringNote/';
-const repository = 'https://github.com/li-songbai/StringNote/blob/main/docs/';
 const read = name => readFileSync(new URL(name, docs), 'utf8').replace(/^\uFEFF/, '').replace(/\r/g, '');
 const escape = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const githubId = s => s.toLowerCase().replace(/[^a-z0-9\p{L}\p{N} -]/gu, '').replace(/ /g, '-');
 const friendly = {
-  first: '先导入一份能弹的谱', install: '安装与升级', compose: '写谱', practice: '练琴',
-  learn: '练功与扒谱', share: '分享与换机', troubleshoot: '设置和排错'
+  first: '先导入一份能弹的谱', install: '安装与升级', compose: '弹唱与移调', tab: '六线谱', exchange: '导入与交谱', practice: '伴奏与循环',
+  learn: '练功与指板', listening: '录音扒谱', share: '分享与换机', troubleshoot: '设置和排错'
 };
 const groups = [
   ['入门', ['first','install']],
-  ['工作区', ['compose','practice','learn']],
+  ['工作区', ['compose','tab','exchange','practice','learn','listening']],
   ['曲库与设备', ['share','troubleshoot']]
 ];
 
@@ -59,7 +58,7 @@ function textHtml(source, { aliases, allIds }) {
       return '#' + id;
     }
     if (s.startsWith(canonical)) return './' + (s.slice(canonical.length).startsWith('#') || s === canonical ? 'index.html' : '') + s.slice(canonical.length);
-    if (/^[a-zA-Z0-9_-]+\.md$/.test(s)) return repository + s;
+    if (/^[a-zA-Z0-9_-]+\.md$/.test(s)) throw Error('Use a local manual heading instead of repository Markdown: ' + s);
     if (s.startsWith('https://')) return s;
     throw Error('Unrecognized manual link: ' + s);
   };
