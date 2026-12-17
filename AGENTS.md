@@ -33,6 +33,8 @@
 - Windows 专属托盘、文件关联、旧库探测及更新保持在 Windows 能力边界；Android 文件选择使用系统提供器和内容流，不假设 `content://` 是路径。不申请整盘访问；麦克风和后台服务按用途申请。手机和平板一个 APK，根据窗口空间布局，不改 Windows 工作流。
 - 文档中的资产、导入样本与截图避免含真实用户曲库、付款信息或开发者私密数据。整库恢复、卸载或覆盖数据前明确操作范围及外部备份。
 
+- 涉及 Core 或依赖方契约时，按[核心设计指南](docs/CORE-DESIGN.md)同 PR 同步设计与回归；无行为影响则在 PR 注明依据，不机械改文档。
+
 ## 变更验收
 
 - 前端：`npm --prefix app/Xianpu.Tauri test`，`npm --prefix app/Xianpu.Tauri run build`（含类型检查）。

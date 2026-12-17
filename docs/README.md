@@ -8,6 +8,7 @@
 | Android 的触屏、系统权限和后台行为 | [Android 使用与验收](ANDROID-PRACTICE-MVP.md) |
 | 28 节乐理课、指板联动与课程维护 | [乐理课程](THEORY_CURRICULUM.md) |
 | 源码分层、平台差异和构建 | [多端架构](MULTIPLATFORM-ARCHITECTURE.md)、[工程规范](ENGINEERING-STANDARDS.md)、[协作约定](../AGENTS.md) |
+| Core 设计与变更追溯 | [核心设计与变更指南](CORE-DESIGN.md)、[本轮 Core 走查](CORE-REVIEW-2026-12-17.md) |
 | 设计与功能回归 | [前端设计](REACT-UI-DESIGN.md)、[跨端功能验收](FUNCTIONAL-ACCEPTANCE.md)、[局域网验收](STRINGNOTE-LAN-PRE-CI-CHECKLIST.md) |
 | 正式发包、应用更新与镜像同步 | [发布手册](RELEASING.md) |
 | 官网内容、体验验收及曲谱资源 | [官网维护](WEBSITE.md)、[官网验收](WEBSITE-ACCEPTANCE.md)、[曲谱资源维护](MANAGE-SCORE-RESOURCES.md) |

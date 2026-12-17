@@ -1,0 +1,95 @@
+# 弦笺 Core：设计、契约与变更指南
+
+> **这是一份开发契约，不是发版说明。** 本文的源码基线为官网合并后的主线 `1c5e3dd` 与未推送的补指法候选 `1f08c11`。本文将候选新增的行为单独标记。当前公开安装包仍按对应标签核对：Windows、macOS Beta 为 `v2.0.3`；Android 为 `android-v2.0.4`。发现与证据见[本轮走查](CORE-REVIEW-2026-12-17.md)。
+
+## 1. 分层与两条主通路
+
+| 层 | 拥有什么 | 不拥有 |
+| --- | --- | --- |
+| [`stringnote-score`](../crates/score/) | 歌词、和弦、六线谱的 JSON 模型与编辑语义，转调、指法查找/反查，时值和反复展开，旧口令及单曲练琴包格式 | 曲库目录、UI 坐标、设备和声卡 |
+| [`stringnote-library`](../crates/library/) | SQLite 曲目、历史、全库自定义项、媒体引用、快照/备份、旧库导入与迁移 | 系统打开文件、实际音频解码及输出 |
+| [`stringnote-audio`](../crates/audio/) | 媒体解码、变速、采样合成、节拍、混音、循环与输出时间映射 | 选择曲目、判断小节归属、系统音频焦点 |
+| [Tauri 原生桥](../app/Xianpu.Tauri/src-tauri/src/) | IPC 输入与修订版本、文件与权限、播放会话/归属、包与曲库提交协调、系统平台接口 | 不另写一套谱面编辑或节奏算法 |
+| [共享 TypeScript](../app/Xianpu.Tauri/src/) | 导入交互/AI 草稿与 Guitar Pro 转换、编辑命令模型、谱面布局/命中、MIDI/PNG/PDF、分享交互 | 不把界面临时状态当存档，不用界面定时器替代音频时钟 |
+
+1. **编辑与存档**：界面读取曲目 ID 与 revision → 命令校验输入/目标 → Library 事务拿到现有 Score → 领域编辑返回新数据 → 同事务更新曲目、搜索索引和撤销历史 → 界面以返回的 revision 与 Score 重新渲染。只改显示不应改数据；错误不提交半个 Score。
+2. **从谱到声音**：谱段及小节顺序 → Rust 展开 `TabPlaybackStep`（书写小节、播放第几次经过、列范围、四分音符拍数、MIDI 音高、技巧/击奏）→ 音频核心合成或流式解码伴奏 → 桥返回原伴奏秒数与当前这次经过的小节 → UI 绘制。不让两个谱或两个播放代次共享响应。更多平台边界见[多端架构](MULTIPLATFORM-ARCHITECTURE.md)。
+
+## 2. 记谱、编辑与和弦
+
+| 契约 | 入口与维护要求 |
+| --- | --- |
+| JSON 兼容 | [score/lib.rs](../crates/score/src/lib.rs) 的 `Score` / `LyricLine` / `ChordPlacement` 与 [tab.rs](../crates/score/src/tab.rs) 用 PascalCase、部分别名和默认值，多个层级保留未识别字段。正常编辑保留未动字段；**反序列化成功不代表内容或演奏语义完全有效**。迁移或兼容修正要用旧真谱脱敏 fixture 做往返。 |
+| 歌词和弦绑定 | `Position` 是 UTF-16 代码单元偏移，行末合法，不能落在代理对之间；`BeforeChar` 是同一偏移的字前与字上区别。不要拿 Rust 的字节下标/Unicode 字符数或 UI 的像素坐标入库。用户可见的字形和叠行对齐另做验证，包含补充平面字与组合字，不只测简体字。 |
+| 断句、合并、叠行、引用 | [lyric_edit.rs](../crates/score/src/lyric_edit.rs) 负责字位重映射、段落结构、叠行和间奏锚点；[chord_edit.rs](../crates/score/src/chord_edit.rs) 负责移动、粘贴和弦与把位修改。反复/引用行不是独立可写源；调整段落后还要核对间奏、反复和歌词顺序。复制只应复制指定范围，不能无意将目标和弦或引用清掉。 |
+| 和弦标记与实际声音 | `Name` 是谱面标记，`ShapeId` 是把位标识。原调、选调/指法调、实际音高（含 capo）是三件事。改谱头标签不是整谱移调命令；整谱移调由 [chord_transpose.rs](../crates/score/src/chord_transpose.rs) 平移根音和斜杠低音，并按目标调选升降号。歌词和弦移调不等于把六线谱指型/伴奏一起移调。不可用字符串全局替换。 |
+| 名查图、图反查名 | [chord_catalog.json](../crates/score/src/chord_catalog.json) 与 [chord_voicing.rs](../crates/score/src/chord_voicing.rs) 提供固定、CAGED 与生成把位；[theory_chords.rs](../crates/score/src/theory_chords.rs) 按实际调弦、六弦从粗到细的音高集合/最低音计算名称候选。Cadd9 原已收录；同一指型可能被解释为 Am7 或 C6/A。语法可保留的符号不保证有候选图；空弦和闷弦不能混同，非标准调弦不能套标准图直接猜。 |
+| 补指法候选，尚未发布 | `1f08c11` 在 [fingering-assist.tsx](../app/Xianpu.Tauri/src/components/fingering-assist.tsx) 和 [add-palette-chord.tsx](../app/Xianpu.Tauri/src/components/add-palette-chord.tsx) 将缺图选择、手画、标准调弦名称候选接到写谱。名称和调弦不被自动改变。仅当前点位使用可独立还原的 `pinned:` ShapeId；检查曲目 revision、旧名、字位、字前/字上和旧指法。不拿不匹配的旧指法套给转调后的和弦；撤销可还原本曲修改。常用候选另表、显式加入、同调同名不覆盖、不是旧谱缺图的隐式默认。旧版读到新 ID 时退化为已有图或纯名称，不保证旧编辑器二次改写后仍保持新图。 |
+
+## 3. 六线谱与时序
+
+- **结构和上限**：[tab.rs](../crates/score/src/tab.rs) 的段落、列数、`Notes`、`ColumnMetas`、标记分开。64 限制的是**每小节网格列**，不是音符数；同一列可多弦。持久化弦索引从细弦计 0–5；`OpenStringMidi` 和指型数组从粗到细，接入时始终显式转换。谱段调弦、capo 覆盖、拍号以及小节级拍号/弱起有独立语义。
+- **编辑不是重建整小节**：跨不同列数粘贴保留源网格，防止舍入吞音；缩网格的截断则是明确编辑行为，同时清理超界时值/标记。清空内容保留网格、拍号和未动的演奏路径。连续块复制 2–64 小节仅限同谱段，拒绝跨边缘连音、源反复/跳房、无法保留既有实际顺序的插入。维护 [tab/block.rs](../crates/score/src/tab/block.rs) 时先验证候选，再一次提交。
+- **保存的乐谱 vs 演奏记录**：[tab/playback.rs](../crates/score/src/tab/playback.rs) 校验 GP 导入的段落路径和小节序号，符合时复用原路径；结构身份或反复语义改变时从现有标记重算。测试一/二房、共享房号、弱起、前后跳、跨小节连音中断及无效范围。**编辑器显式选 A/B** 按书写小节直走；[练琴联动](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 的访次由实际展开的路径和原伴奏时轴计算。不要按书写小节编号去重访次。
+- **同一音乐规则，多种用途**：听音、练琴引导、谱面标记和 MIDI 输出不能随意各自算一遍。复用 Native preview steps，区分被迫的降级路径与预期差异。查看[音频](#5-音频时轴和会话)及下面的导出条目。
+
+## 4. 导入、分享、导出与曲库
+
+### 格式的责任和降级
+
+| 用户入口 | 源码以及不得丢失的内容 |
+| --- | --- |
+| 曲谱 JSON、旧 WPF 库 | [`decode_score_file`](../crates/score/src/lib.rs) 是外部单曲入口：按曲谱集合形状鉴别，区分旧整库、AI 草稿和 TAB 片段，显式的空谱合法。收到分享/OS 文件入口后用同一解码，不允许任意 JSON 混进曲库。旧数据库/伴奏/练功走 [legacy_migrate.rs](../crates/library/src/legacy_migrate.rs)、[legacy.rs](../crates/library/src/legacy.rs)、[legacy_backing.rs](../crates/library/src/legacy_backing.rs)，包含 WAL 校验、只读旧库和可重试迁移，禁止覆盖旧文件。 |
+| 歌词 TXT/LRC | [lyric_import.rs](../crates/score/src/lyric_import.rs) 2 MiB，支持 BOM、UTF-8 与无 BOM 时 GB18030 后备；保留可解释的段落/叠行/和弦锚点，歌词时间标记不是给伴奏自动配拍的承诺。测试中文变体、无时间戳、同次时刻多歌词和原文损坏。 |
+| AI 识谱或编排 | [ai-score.ts](../app/Xianpu.Tauri/src/ai-score.ts) 与 [ai-import-preview.ts](../app/Xianpu.Tauri/src/ai-import-preview.ts) 宽容解析，生成规范 Score 并在写前预览数量/警告；[ai-import.tsx](../app/Xianpu.Tauri/src/components/ai-import.tsx) 把快照绑定曲目 ID/revision，用户分开确认新建或追加。Rust 的 `append_score_content` 追加歌词/TAB 并重新定位间奏，默认不套用源曲标题、调号和全曲设置。预检不能替代核心不变量校验，也不应静默改动原谱或整个库。 |
+| Guitar Pro / ASCII / 片段 | [guitar-pro.ts](../app/Xianpu.Tauri/src/guitar-pro.ts) 选轨，用 AlphaTab 做 GP 演奏路由，保留调弦、capo、弱起/变拍、常见技巧与推弦；网格放不下拒绝并定位，近似起点/多声部合并/速度变化有提示。[tab/ascii.rs](../crates/score/src/tab/ascii.rs) 导入六行以 `|` 分段的 ASCII；不能把文本对齐当完整节奏。替换**当前谱段**的操作核对接收处位置与新路径/调弦，不能重建整首歌。 |
+| 口令、二维码、曲谱名片 | [share-code.ts](../app/Xianpu.Tauri/src/share-code.ts)、[share-card.ts](../app/Xianpu.Tauri/src/share-card.ts)、[legacy_share.rs](../crates/score/src/legacy_share.rs)、[share_gzip.rs](../app/Xianpu.Tauri/src-tauri/src/share_gzip.rs)。旧编码继续解码；共用 Score，不含伴奏；同一首用口令和文件往返比音符/指法/字位，不能只比标题。隐形两行被聊天裁剪时走纯文本或文件。不能把二维码扫描等同局域网发现。 |
+| `.xianpu.zip` | 定义及限额在 [score/lib.rs](../crates/score/src/lib.rs) / [pack_export.rs](../crates/score/src/pack_export.rs)：单曲 JSON、backing.json、伴奏文件。64 MiB 总量、展开体积及 32 条目受限，声称带伴奏却缺文件或为空要报错。同步偏移、循环、BPM、速度和伴奏属于该曲，导入生成新曲目标识。当前容器校验不等于可解码，见走查。 |
+| PNG / A4 PDF / MIDI | [布局](../app/Xianpu.Tauri/src/score.ts) 与 [导出入口](../app/Xianpu.Tauri/src/hooks/use-score-io.ts) 共用分页绘制，编辑覆盖层不出现在导出。PNG 可带曲谱数据，PDF 是可读成品。MIDI [编码层](../app/Xianpu.Tauri/src/midi-export.ts) 使用 480 TPQN，正常 TAB 导出用 Core 步、保留弱起/反复和表达；歌词和弦轨无原始时值，仅作近似编配素材，不是演唱节奏也不是吉他采样。当前扩展和弦/斜杠低音与谱面不完全一致，见走查。 |
+
+### 数据保存边界
+
+1. **单曲与文件**：[library/lib.rs](../crates/library/src/lib.rs) 用 UUID 标识曲目、SQLite WAL 管理记录、音频按内容摘要复用；副本/导入不覆盖同名曲。伴奏引用与曲目关联，不因解除一首就删除磁盘音频。失败后未引用的资源由受控清理收尾，不能把文件系统操作说成 SQLite 自动回滚。
+2. **修订与撤销**：[history.rs](../crates/library/src/history.rs) 的立即事务按 ID/revision 读取；快照、曲目、FTS 一起提交；无变化不进历史，单曲最多 50 步撤销，撤销后新编辑剪掉 redo。伴奏、设置、整库候选不是歌词/音符级撤销的同一个域。耗时操作不能只记住曲名或当前 UI 行号。
+3. **历史快照与整库 ZIP**：[snapshots.rs](../crates/library/src/snapshots.rs) 只保 DB 并引用现有媒体，自动快照有变更且至少隔 24h、轮转 5 份，不替代整库 ZIP。[backup.rs](../crates/library/src/backup.rs) 导出一致性 DB 与引用媒体；恢复前验证结构、资源、大小和摘要，先在 staging 校验，留恢复前安全快照后才提交。自定义项、练功、收藏及真歌等有各自合并/留存规则，不等于逐曲合并两台设备。测试失败恢复时原库与媒体内容保持不变。
+4. **清理与迁移**：[media_cleanup.rs](../crates/library/src/media_cleanup.rs) 计算当前库和快照引用，预览及确认范围不同时阻止删除。[directory_copy.rs](../crates/library/src/directory_copy.rs) 与 [library_location.rs](../app/Xianpu.Tauri/src-tauri/src/library_location.rs) 协作处理本地/可移动介质路径；断连退只读，不自动创建两套可写曲库。旧 WPF 路径只读，Windows 专属发现不进 Android。
+
+5. **其他本地数据不是曲谱字段**：[real_song.rs](../crates/library/src/real_song.rs) 管独立真歌、调性与媒体引用；[notebook.rs](../crates/library/src/notebook.rs) 与 [drill_progress.rs](../crates/library/src/drill_progress.rs) 有各自数据及合并规则。前端[练习段](../app/Xianpu.Tauri/src/practice-segments.ts)与[练琴曲单](../app/Xianpu.Tauri/src/rehearsal-setlist.ts)另有本地存储，不要默认进入单曲包或整库 ZIP。若要迁移这两类记录，先约定去重键、缺曲处理和恢复优先级再改格式。
+
+## 5. 音频时轴和会话
+
+- **三种时间单位**：谱面用四分音符时值（GP 弱起的 tick 是 960 每四分音符）；伴奏同步偏移 `SyncOffsetSec`、保存的 A/B 和 seek 使用**原音频秒数**；变速后的采样/播放器时间映射回原秒数，以原秒数驱动 UI。64 BPM / 4 拍小节是 3.75 秒；0.75× 时听 5 秒，但原时间轴仍走 3.75 秒。
+- **对齐与声音**：[桥的 guide_timeline](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 累加 Rust 展开的各步时值后加 offset；没有时值的歌词没有时间轴。不因示范声或节拍器静音改变游标。伴奏、吉他、节拍器分别调增益；伴奏内的跟拍和吉他示范与伴奏流共时钟，不另开漂移的浏览器计时器。[practice_mix.rs](../crates/audio/src/practice_mix.rs) 管混音、预备拍和拍号；[soundfont.rs](../crates/audio/src/soundfont.rs) 管吉他采样和技巧，四个自定义音色槽由原生桥验证，不混入曲谱格式。
+- **循环和变速**：[backing_stream.rs](../crates/audio/src/backing_stream.rs) 流式读、变速不应改音高，速度 0.50–1.50×，A/B 至少 0.1 秒且在音频范围内。[tab_loop.rs](../crates/audio/src/tab_loop.rs) 到循环边界切换最新的预备段，预备拍只走一次。分开验未按播放先选段、原地换速、seek、停/续、重复两轮以及 A 点之前已在响的连音。节拍器结束或辅助轨停不应重置另一轨。
+- **曲目归属和平台生命周期**：[backing.rs](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 同一个锁约束当前曲目、owner 和 generation，耗时准备前后确认仍归同一播放请求；换歌/退后台/失焦的旧回调不能复播，修改 B 不打断 A。Android 休眠、耳机拔出、权限、前台服务由平台层验证，不属于纯 Core 通过；Windows 托盘和 macOS 原生音频设备切换也需要对应实机。
+
+
+
+## 6. 测什么才算改完
+
+| 改动域 | 自动化/源码起点 | 仍须检查的实际行为 |
+| --- | --- | --- |
+| 格式、写谱、和弦 | [lyric_import.rs](../crates/score/tests/lyric_import.rs)、[lyric_structure.rs](../crates/score/tests/lyric_structure.rs)、[transpose.rs](../crates/score/tests/transpose.rs)、[候选指法](../crates/score/tests/chord_assist.rs)、[前端 suite](../app/Xianpu.Tauri/tests/suite.ts) | 至少一份旧谱和新谱往返；字前/字上、行末、叠行/引用与间奏、转位+capo；安卓用触控、桌面用鼠标和键盘。 |
+| TAB、节奏、导入和输出 | [tab.rs](../crates/score/tests/tab.rs)、[score_file.rs](../crates/score/tests/score_file.rs)、[suite.ts](../app/Xianpu.Tauri/tests/suite.ts)、[跨端验收](FUNCTIONAL-ACCEPTANCE.md) | GP 弱起/变拍/共享房号/多次访次、ASCII 与不同网格；耳听并对照游标，PDF/PNG 页面边界及 MIDI 事件，不能只看导出文件存在。 |
+| 分享、练琴包、备份/迁移 | [share.rs](../crates/score/tests/share.rs)、[practice_pack.rs](../crates/score/tests/practice_pack.rs)、[storage.rs](../crates/library/tests/storage.rs)、[read_only.rs](../crates/library/tests/read_only.rs)、[局域网验收](STRINGNOTE-LAN-PRE-CI-CHECKLIST.md) | 用隔离库检验合法/缺损、未确认时不写入、新曲不覆盖同名；尺寸上限与失败恢复、旧库 WAL；系统文件选择器与实际手机剪贴板/分享接收。 |
+| 音频、循环与平台 | [audio/lib.rs](../crates/audio/src/lib.rs)、[soundfont.rs](../crates/audio/src/soundfont.rs)、[backing.rs](../app/Xianpu.Tauri/src-tauri/src/backing.rs)、[Android 实机项](ANDROID-PRACTICE-MVP.md) | 真实音频设备、不同速度下 A/B 与 seek、预备拍、暂停/切歌、两轮循环和峰值内存；Android 音频焦点/退后台与耳机插拔，Windows 托盘/设备切换，Mac Beta 独立核查。 |
+
+本地基础验证（按影响范围执行）：
+
+~~~sh
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+npm --prefix app/Xianpu.Tauri test
+npm --prefix app/Xianpu.Tauri run build
+~~~
+
+Tauri workspace 测试前如缺前端产物，先构建前端；有本机 F 盘构建约定时按[发布手册](RELEASING.md)加载工具链，不将临时数据或产物放进日常项目。涉及共享 Core、通用 IPC 或格式，按现有分流验 Windows、Android 和 macOS，不能用一端的 CI 代替三端实机。涉及媒体性能补量化记录：使用的封装、长度、采样率、速度、区间、首播耗时与中断情况，标注设备；无头/内存测试不证明扬声器、蓝牙或后台行为。
+
+## 7. 核心改动 PR 的文档与验证清单
+
+- **说清影响**：写明用户能看到什么改变、涉及的 crates/桥/前端入口、影响平台和旧数据。纯内部重构如不改契约/外部行为，在 PR 写“不影响”及依据，不硬改正文或新增机械 CI 阻断。
+- **同一个 PR 同步**：变更持久化格式/迁移、撤销或恢复范围、和弦/谱段/反复语义、导入验证或降级、时轴/循环、共享输出或跨端契约时，**必须更新本设计的对应节与测试矩阵**，并把要保留的不变量写成回归测试。已有不一致在走查记录标注修复提交与证据，不把历史观察全部复制回正文。
+- **用户入口另验**：若菜单、支持平台、公开格式、可见操作或版本改变，按[发布手册](RELEASING.md)同步 README、[功能矩阵](FEATURES.md)、[使用说明](USER_GUIDE.md) / 生成的网页版和验收项；未发布变更只写候选说明，不提前改当前公开承诺。
+- **留可复查的证据**：PR 描述写“行为变化或无影响原因 / 测试级别与结果 / 同步的文档或不适用原因 / 仍需真人验的设备”。有格式和行为权衡时，把“为什么这样做、保持了什么、拒绝或降级策略、回滚或兼容方式”记进本设计；测试标注关联问题或契约，下一次不用从聊天记录反推。
+
+历史改动可按 Git 查；快速找当前风险用[走查记录](CORE-REVIEW-2026-12-17.md)。工程原则、分支规则与发布分别以[工程规范](ENGINEERING-STANDARDS.md)、[AGENTS](../AGENTS.md)、[发布手册](RELEASING.md)为准。
