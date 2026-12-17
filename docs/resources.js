@@ -98,7 +98,7 @@
         const list=text("div","","catalog-items");list.append(...eligible.map(itemCard));
         section.append(list);f.append(section);matches++;
       }
-      if(!matches)f.append(text("p",data.songs.length?"没有找到符合条件的曲谱。试试其他关键词或切回「全部」。":"暂无曲谱资源。先到快速上手试试原创练习谱。","catalog-empty"));
+      if(!matches)f.append(text("p",data.songs.length?"没有找到符合条件的曲谱。试试其他关键词或切回「全部」。":"暂无曲谱资源。可到快速上手查看《我不难过》的导入步骤。","catalog-empty"));
       count.textContent=data.songs.length?matches+" 首曲谱":"";
       target.classList.add("catalog-grid");target.replaceChildren(f);
       document.dispatchEvent(new Event("stringnote:resources-ready"));
