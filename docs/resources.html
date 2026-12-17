@@ -8,6 +8,7 @@
 <title>弦笺 StringNote · 曲谱资源</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./catalog.css">
 <script defer src="./site.js"></script><script defer src="./resources.js"></script>
 </head>
 <body data-page="resources">
@@ -16,7 +17,13 @@
 <a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
 <nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html">快速上手</a><a href="./resources.html" aria-current="page">曲谱资源</a><a href="./explore.html">功能</a></nav>
 </div></header>
-<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">挑一首，导入弦笺，弹成自己的版本。</p><div id="resource-catalog" data-catalog="./resources-catalog.json"><section id="song-examples" class="song-examples" aria-labelledby="song-examples-title">
+<main id="main"><div class="wrap inner"><h1>曲谱资源</h1><p class="lead">挑一首，导入弦笺，弹成自己的版本。</p><div id="catalog-controls" class="catalog-controls" hidden>
+<label for="catalog-search" class="catalog-search-label">搜索曲谱</label>
+<div class="catalog-search-row"><input id="catalog-search" type="search" placeholder="输入歌名或歌手" autocomplete="off"><button id="catalog-clear" type="button" class="catalog-filter" hidden>清除</button></div>
+<div id="catalog-filters" class="catalog-filters" role="group" aria-label="按谱型筛选"></div>
+<p id="catalog-count" class="catalog-count" role="status"></p>
+</div>
+<div id="resource-catalog" data-catalog="./resources-catalog.json"><section id="song-examples" class="song-examples" aria-labelledby="song-examples-title">
 <h2 id="song-examples-title">《我不难过》</h2>
 <p>两个版本，三个入口。只要谱就复制口令；要连伴奏一起练，就选整合练琴包。</p>
 <div class="song-grid">
@@ -35,5 +42,5 @@
 <div class="actions"><a class="button primary" download href="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip">下载电吉他练琴包 ↓</a></div></article>
 </div>
 <p class="micro"><strong>口令：</strong>复制后粘贴到弦笺「写谱 → 导入」里的口令入口。<strong>练琴包：</strong>从同一菜单选下载好的 ZIP 文件。</p>
-</section></div><aside class="resource-alternate"><h2>第一次导入？</h2><p>也可以先用四小节原创练习谱，试一下导入和小节循环。</p><a class="arrow-link" href="./start.html#sample">打开《清晨的窗》 →</a></aside></div></main><footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><p>为吉他写谱，也为自己留一份弹得下来的谱。</p><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
+</section></div><aside class="resource-alternate"><h2>第一次导入？</h2><p>用上面这首歌，就能走一遍导入、慢速练习和小节循环。</p><a class="arrow-link" href="./start.html#sample">跟《我不难过》走一遍 →</a></aside></div></main><footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><p>为吉他写谱，也为自己留一份弹得下来的谱。</p><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
 </body></html>

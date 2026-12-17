@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="选择适合 Windows、Android 或 macOS 的弦笺 2.0.3 安装包。">
+<meta name="description" content="按系统和芯片下载弦笺。核对 Windows、Android 正式版与 macOS Beta 的最新包。">
 <meta name="theme-color" content="#f6f3ec">
 <title>下载弦笺 StringNote</title>
 <link rel="icon" href="./favicon.png">
-<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./site.css"><link rel="stylesheet" href="./feature-refresh.css">
 <script defer src="./site.js"></script>
 </head>
 <body data-page="download">
@@ -18,9 +18,9 @@
 </div></header>
 <main id="main">
 <div class="wrap inner">
-<h1>下载弦笺 2.0.3</h1>
-<p class="lead">Windows、Android 与 macOS 统一至 2.0.3。认准你的系统和芯片。国内优先从 Gitee 下载，两处安装包完全相同；如下载不顺，选 GitHub 备用。</p>
-<div id="download-rec" class="callout" hidden></div>
+<h1>下载弦笺</h1>
+<p class="lead">认准你的系统和芯片。已核验的 Gitee 镜像放在前面，保留 GitHub 原包；新包还没同步镜像时，先从 GitHub 下载。</p>
+<div id="download-rec" class="callout" hidden></div><div class="feature-directory download-shortcuts"><nav aria-label="选择平台"><a href="#windows"><span>01</span> Windows</a><a href="#android"><span>02</span> Android</a><a href="#macos"><span>03</span> macOS Beta</a><a href="#install-help"><span>04</span> 安装与升级</a></nav></div>
 <div class="download-grid">
 <article class="platform-card" id="windows">
 <div class="platform-title"><h2>Windows</h2><span class="badge">正式版 · 2.0.3</span></div>
@@ -33,14 +33,13 @@
 <a class="arrow-link" href="https://github.com/li-songbai/StringNote/releases/tag/v2.0.3">查看 2.0.3 发布说明 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg></a>
 </article>
 <article class="platform-card" id="android">
-<div class="platform-title"><h2>Android</h2><span class="badge">正式版 · 2.0.3</span></div>
-<p>Android 8 或更高版本 · ARM64。已安装同签名旧正式版可直接覆盖升级，无需卸载。</p>
+<div class="platform-title"><h2>Android</h2><span class="badge">正式版 · 2.0.4</span></div>
+<p>Android 8 或更高版本 · ARM64。同签名旧正式版可直接覆盖，不需要先卸载。安装 2.0.4 后，可在「设置 → 关于」手动检查新版本。</p>
 <p class="micro">如果在微信或 QQ 里点 APK 没反应，请先用系统浏览器打开本页，再点击下载。</p>
 <div class="actions">
-<a class="button primary" href="https://gitee.com/li-songbai/stringnote/releases/download/v2.0.3/StringNote-Android-2.0.3-arm64.apk">Android ARM64 · Gitee 下载</a>
-<a class="button quiet" href="https://github.com/li-songbai/StringNote/releases/download/v2.0.3/StringNote-Android-2.0.3-arm64.apk" aria-label="Android ARM64 GitHub 备用下载">GitHub 备用</a>
+<a class="button primary" href="https://github.com/li-songbai/StringNote/releases/download/android-v2.0.4/StringNote-Android-2.0.4-arm64.apk">Android ARM64 · GitHub 下载</a>
 </div>
-<a class="arrow-link" href="https://github.com/li-songbai/StringNote/releases/tag/v2.0.3">查看 2.0.3 发布说明与校验 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg></a>
+<a class="arrow-link" href="https://github.com/li-songbai/StringNote/releases/tag/android-v2.0.4">查看 2.0.4 发布说明与校验 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg></a>
 </article>
 <article class="platform-card" id="macos">
 <div class="platform-title"><h2>macOS</h2><span class="badge badge-beta">2.0.3 Beta</span></div>
@@ -56,7 +55,7 @@
 <a class="arrow-link" href="https://github.com/li-songbai/StringNote/releases/tag/v2.0.3">查看 2.0.3 发布说明 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5"/></svg></a>
 </article>
 </div>
-<p class="micro">安装遇到问题？<a href="./start.html#faq">先看常见问题</a>。也可以打开 <a href="https://github.com/li-songbai/StringNote/releases">GitHub 历史版本</a>。</p>
+<section class="platform-card sample-card" id="install-help"><div class="platform-title"><h2>已有旧版？先看升级方式</h2></div><div class="guide-grid"><div><strong>Windows 安装版</strong><p>可以用应用内更新。升级前建议备份曲库；便携版与安装版不是同一种安装方式。</p></div><div><strong>Android</strong><p>下载安装同签名的新版 APK，系统提示更新时直接覆盖，不需要先卸载。</p></div><div><strong>macOS Beta</strong><p>按芯片类型选包。测试包没有 Apple 公证，不把 Beta 标成正式版。</p></div></div></section><p class="micro">安装遇到问题？<a href="./start.html#faq">先看常见问题</a>。也可以打开 <a href="https://github.com/li-songbai/StringNote/releases">GitHub 历史版本</a>。</p>
 </div>
 </main>
 <footer class="wrap foot">

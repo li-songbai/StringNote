@@ -21,6 +21,9 @@ on:
       vocal_code:
         description: 弹唱谱可见口令 XIANPU://gz/…（留空保留；填 - 移除）
         type: string
+      fingerstyle_code:
+        description: 指弹谱可见口令 XIANPU://gz/…（留空保留；填 - 移除）
+        type: string
       electric_code:
         description: 电吉他谱可见口令 XIANPU://gz/…（留空保留；填 - 移除）
         type: string

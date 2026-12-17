@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkUpdateManifest, readPublishedManifest } from './check-app-update-manifests.mjs';
 
-const android = readPublishedManifest('android');
-const macos = readPublishedManifest('macos');
+const publishedAndroid = readPublishedManifest('android');
+const publishedMac = readPublishedManifest('macos');
+const android = generateUpdateManifest('android', releaseFor('v2.0.3', false, ['StringNote-Android-2.0.3-arm64.apk']), 2000300);
+const macos = generateUpdateManifest('macos', releaseFor('macos-v2.0.3', true, ['StringNote-macOS-2.0.3-arm64.dmg', 'StringNote-macOS-2.0.3-x86_64.dmg']));
 test('validates current public Android and macOS manifests', () => {
-  assert.equal(checkUpdateManifest('android', android), android);
-  assert.equal(checkUpdateManifest('macos', macos), macos);
+  assert.equal(checkUpdateManifest('android', publishedAndroid), publishedAndroid);
+  assert.equal(checkUpdateManifest('macos', publishedMac), publishedMac);
 });
 
 test('allows standalone platform tags, but not a cross-version or non-official URL', () => {

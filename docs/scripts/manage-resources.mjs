@@ -6,21 +6,21 @@ export const BRANCH="score-resources-data";
 const REPO="li-songbai/StringNote";
 const PACK=/^https:\/\/github\.com\/li-songbai\/StringNote\/releases\/download\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.xianpu\.zip$/;
 const ID=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const kindOrder=["vocal","electric","pack"];
+const kindOrder=["vocal","fingerstyle","electric","pack"];
 function requireThat(ok, reason){if(!ok)throw Error(reason);}
 function clean(value,limit){
   const s=String(value??"").trim();
   requireThat(s.length<=limit&&!/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(s),"名称或说明过长，或含不支持的字符。");
   return s;
 }
-function checkedToken(token,isElectric){
+function checkedToken(token,kind){
   requireThat(/^XIANPU:\/\/gz\/[A-Za-z0-9_-]{12,48000}$/.test(token),"请从弦笺复制可见的 XIANPU://gz/ 口令。");
   let parsed;
   try{parsed=JSON.parse(gunzipSync(Buffer.from(token.slice(12),"base64url"),{maxOutputLength:8*1024*1024}).toString("utf8"));}
   catch{throw Error("口令无法解码，请重新从弦笺复制。");}
   const bars=Array.isArray(parsed?.TabSections)&&parsed.TabSections.some(t=>Array.isArray(t?.Bars)&&t.Bars.length>0);
   const lines=Array.isArray(parsed?.Lines)&&parsed.Lines.some(l=>typeof l?.Text==="string"&&l.Text.trim());
-  requireThat(typeof parsed?.Title==="string"&&parsed.Title.trim()&&(isElectric?bars:lines),isElectric?"电吉他谱口令应包含六线谱小节。":"弹唱谱口令应包含谱面文字行。");
+  requireThat(typeof parsed?.Title==="string"&&parsed.Title.trim()&&(kind==="vocal"?lines:bars),kind==="vocal"?"弹唱谱口令应包含谱面文字行。":"六线谱口令应包含六线谱小节。");
   return token;
 }
 export function applyChange(old, input){
@@ -40,6 +40,7 @@ export function applyChange(old, input){
   const items=new Map((previous?.items??[]).map(item=>[item.kind,item]));
   for(const [kind, raw, label] of [
     ["vocal",input.vocal_code,"弹唱谱"],
+    ["fingerstyle",input.fingerstyle_code,"指弹谱"],
     ["electric",input.electric_code,"电吉他谱"],
     ["pack",input.pack_url,"整合练琴包"],
   ]){
@@ -50,7 +51,7 @@ export function applyChange(old, input){
       requireThat(PACK.test(value),"ZIP 须是本仓库 GitHub Release 上的 .xianpu.zip 下载地址。");
       items.set(kind,{kind,title:label,note:"不解压，在弦笺中直接导入。",url:value});
     } else {
-      items.set(kind,{kind,title:label,token:checkedToken(value,kind==="electric")});
+      items.set(kind,{kind,title:label,token:checkedToken(value,kind)});
     }
   }
   requireThat(items.size>0,"至少保留一个口令或练琴包；整首下架请用 remove。");

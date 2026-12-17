@@ -1,10 +1,13 @@
 (() => {
   'use strict';
   if (document.body.dataset.page === 'home') {
-    const legacy=['#screenshots','#studio','#features','#catalog','#architecture','#shortcuts','#ai-workflow'];
+    const legacy=['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'];
     if (location.hash==='#download') {location.replace('./download.html');return;}
-    if (legacy.includes(location.hash)) {location.replace('./explore.html'+location.hash);return;}
+    if (location.hash==='#features') {location.replace('./explore.html');return;}
+    if (location.hash==='#screenshots') {location.replace('./explore.html#current-screenshots');return;}
+    if (legacy.includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
   }
+  if (document.body.dataset.page === 'explore' && ['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'].includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
   const agent=navigator.userAgent;
   const isIPad=/Macintosh/i.test(agent)&&navigator.maxTouchPoints>1;
   const platform=/Android/i.test(agent)?['android','Android']:/Windows/i.test(agent)?['windows','Windows']:!isIPad&&/Macintosh/i.test(agent)?['macos','macOS']:null;

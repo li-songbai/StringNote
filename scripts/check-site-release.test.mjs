@@ -3,12 +3,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { verifySiteRelease } from './check-site-release.mjs';
 
-const home = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
-const download = readFileSync(new URL('../docs/download.html', import.meta.url), 'utf8');
-const version = verifySiteRelease(home, download);
+const liveHome = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+const liveDownload = readFileSync(new URL('../docs/download.html', import.meta.url), 'utf8');
+const version = '2.0.3';
+const tag = 'v' + version;
+const release = 'https://github.com/li-songbai/StringNote/releases';
+const mirror = 'https://gitee.com/li-songbai/stringnote/releases/download';
+const link = (url) => '<a href="' + url + '">Package</a>';
+const card = (id, beta, files) => '<article class="platform-card" id="' + id + '">' +
+  (beta ? '<span class="badge badge-beta">' + version + ' Beta</span>' :
+    '<span class="badge">正式版 · ' + version + '</span>') +
+  files.map((name) => (name.endsWith('.zip') ? '' : link(mirror + '/' + tag + '/' + name)) +
+    link(release + '/download/' + tag + '/' + name)).join('') +
+  link(release + '/tag/' + tag) + '</article>';
+const home = '<p class="micro" id="platform-summary">v' + version + ' · Windows &amp; Android · macOS Beta</p>';
+const download = '<h1>下载弦笺 ' + version + '</h1><p>Windows、Android 与 macOS 统一至 ' + version + '。</p>' +
+  card('windows', false, ['StringNote-Setup-' + version + '-x64.exe', 'StringNote-Portable-win-x64-' + version + '.zip']) +
+  card('android', false, ['StringNote-Android-' + version + '-arm64.apk']) +
+  card('macos', true, ['StringNote-macOS-' + version + '-arm64.dmg', 'StringNote-macOS-' + version + '-x86_64.dmg']);
 const stale = '0.0.1';
 
-test('accepts the shipped set of all platform links', () => {
+test('validates deployed page markup and a stable unified fixture', () => {
+  assert.ok(verifySiteRelease(liveHome, liveDownload));
   assert.equal(verifySiteRelease(home, download), version);
 });
 
@@ -30,7 +46,7 @@ const mirrorAndroid = 'https://gitee.com/li-songbai/stringnote/releases/download
 const githubAndroid = mirrorAndroid.replace('gitee.com/li-songbai/stringnote', 'github.com/li-songbai/StringNote');
 
 test('Gitee is optional per asset, with GitHub always available', () => {
-  const cleanFallback = download.split('\n').filter((line) => !line.includes(mirrorAndroid)).join('\n');
+  const cleanFallback = download.replace(link(mirrorAndroid), '');
   assert.equal(verifySiteRelease(home, cleanFallback), version);
 });
 

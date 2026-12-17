@@ -1,0 +1,66 @@
+/* StringNote home: shared paper/pine tokens; leave the score demo and other pages unchanged. */
+[data-page="home"] .hero { position: relative; }
+.home-kicker { color: var(--green); font-size: 13px; font-weight: 750; letter-spacing: .12em; margin: 0 0 .55rem; }
+.home-section-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1.5rem; margin-bottom: 1.4rem; }
+.home-section-head h2, .home-workbench h2 { margin: 0; }
+.home-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0; gap: 12px; list-style: none; }
+.home-path { height: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: clamp(10px, 2vw, 20px); padding: clamp(14px, 2.1vw, 24px); border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--paper); text-decoration: none; }
+.home-path:hover, .home-path:focus-visible { border-color: var(--green); background: var(--bg-elevated); }
+.home-path-mark { display: grid; place-items: center; font-weight: 720; font-size: .78rem; font-variant-numeric: tabular-nums; width: 2rem; height: 2rem; border: 1px solid var(--pale-strong); border-radius: 50%; background: var(--pale); color: var(--green); }
+.home-path h3 { margin: .02em 0 .15em; font-weight: 750; font-size: 1.14rem; }
+.home-path p { margin: 0; color: var(--muted); font-size: .94rem; line-height: 1.65; text-wrap: pretty; }
+.home-path-arrow { color: var(--green); font-size: 1.05rem; }
+.home-workbench { margin-bottom: clamp(38px, 6vw, 75px); display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: center; gap: clamp(20px, 4vw, 56px); padding: clamp(18px, 4vw, 48px); border-radius: 17px; border: 1px solid var(--pale-strong); background: var(--pale); }
+.home-workbench-copy p:not(.home-kicker) { margin: .85rem 0 0; max-width: 25em; color: var(--muted); text-wrap: pretty; }
+.home-workbench .actions { margin-top: 1.2rem; }
+.home-workbench-shot { margin: 0; min-width: 0; }
+.home-workbench-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--paper); box-shadow: var(--shadow-sm); }
+.home-workbench-shot figcaption { margin-top: .45rem; color: var(--muted); font-size: .78rem; text-align: end; }
+@media (max-width: 680px) {
+  .home-paths, .home-workbench { grid-template-columns: minmax(0, 1fr); }
+  .home-workbench h2 br { display: none; }
+}
+@media (max-width: 350px) {
+  [data-page="home"] .nav { gap: 5px; }
+  [data-page="home"] .nav .brand { gap: 5px; }
+  [data-page="home"] .nav nav a { padding-inline: 4px; }
+}/* Opening spread: the live white score sits on a pine-green music desk. */
+[data-page="home"] .hero{
+  --stage-ink:#f7f4e9;
+  width:min(calc(100% - 32px),1290px);
+  margin:clamp(16px,3vw,40px) auto 0;
+  padding:clamp(25px,5vw,70px);
+  border-radius:clamp(15px,2.4vw,27px);
+  align-items:center;
+  isolation:isolate;
+  background:radial-gradient(ellipse at 87% 1%,#2d543f 0%,transparent 55%),#102e24;
+  box-shadow:0 12px 30px -20px #163a2d;
+}
+[data-page="home"] .hero:before{
+  content:"";position:absolute;inset:30px 0 24px auto;width:32%;
+  background:repeating-linear-gradient(0deg,#e1e9d006 0 1px,transparent 1px 14px);
+  pointer-events:none;z-index:-1
+}
+[data-page="home"] .hero-copy{color:var(--stage-ink)}
+[data-page="home"] .hero-copy h1{color:var(--stage-ink)}
+[data-page="home"] .hero-copy h1 span{color:#c3d7ae}
+[data-page="home"] .hero-copy .lead{color:#deebde}
+[data-page="home"] .hero-copy .home-kicker{color:#b4d2ab}
+[data-page="home"] .hero-copy .micro{color:#d4e4d7}
+[data-page="home"] .hero-copy .demo-anchor{color:#c9e6bf}
+[data-page="home"] .hero-copy .primary{background:#e8f1df;color:#193b2b;border-color:#e8f1df}
+[data-page="home"] .hero-copy .primary:hover{background:#d9e8ca;border-color:#d9e8ca}
+[data-page="home"] .hero-copy .quiet{background:transparent;color:var(--stage-ink);border-color:#a1bbab}
+[data-page="home"] .hero-copy .quiet:hover{background:#264b3a}
+[data-page="home"] .hero-copy :focus-visible{outline:2px solid #f4e5ac;outline-offset:3px}
+[data-page="home"] .hero .score{box-shadow:0 22px 48px -16px #041e15;min-width:0}
+[data-page="home"] .home-workflows{border-top:0}
+@media(max-width:680px){
+  [data-page="home"] .hero{width:calc(100% - 24px);padding:clamp(13px,4vw,22px);gap:21px}
+  [data-page="home"] .hero .score{width:100%;margin:0}
+  [data-page="home"] .hero:before{display:none}
+}
+@media(max-width:350px){
+  [data-page="home"] .hero-copy .actions{gap:7px}
+  [data-page="home"] .hero-copy .actions a{padding-inline:10px;font-size:.81rem}
+}
