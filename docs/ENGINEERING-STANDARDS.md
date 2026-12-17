@@ -115,7 +115,7 @@ app/Xianpu.Tauri/src/
 - **透明引入**：新增核心依赖前，在提交说明或沟通中写明「包名、协议、解决的问题、引入原因」。
 
 ### 4.2 变更验证门禁
-功能改动提交前，建议根据影响范围运行对应校验（跨端/全量改动可运行 `scripts/Verify-RustMigration.ps1`）：
+功能改动按 [AGENTS.md](../AGENTS.md) 的影响范围运行对应门禁（跨端/全量改动可运行 [Verify-RustMigration.ps1](../scripts/Verify-RustMigration.ps1)）：
 
 ```powershell
 # 前端单元测试 + TypeScript 类型检查 + Vite 构建
@@ -123,11 +123,13 @@ Set-Location app/Xianpu.Tauri
 npm.cmd test
 npm.cmd run build
 
-# Rust 格式检查 / 静态分析 / 全工作区单元测试
+# 从仓库根目录运行 Rust 全工作区测试和静态检查
 Set-Location ../..
 cargo test --locked --workspace
-# 可选静态检查：cargo clippy --workspace --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
+
+纯文档改动核对内部链接、入口名称和公开版本；涉及官网运行发布静态检查。具体体验项目见[跨端功能验收](FUNCTIONAL-ACCEPTANCE.md)，按变化选择对应平台，不把浏览器模拟当成真机。
 
 ### 4.3 Code Review 重点关注项
 Review 不纠结个人代码偏好，优先看以下 6 类高价值问题：

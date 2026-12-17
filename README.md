@@ -31,6 +31,8 @@
 
 ## 文档从这里找
 
+完整导航见[项目文档索引](docs/README.md)。实测边界和未覆盖场景见[跨端功能验收](docs/FUNCTIONAL-ACCEPTANCE.md)。
+
 | 我想了解 | 文档 |
 | --- | --- |
 | 安装、编辑曲谱、练琴、换机 | [2.x 使用指南](docs/USER_GUIDE.md) |
