@@ -51,6 +51,8 @@ test('platform-only paths need only their target, combined paths take the union'
     'scripts/check-windows-update-manifest.mjs',
     'scripts/check-windows-update-manifest.test.mjs',
     'scripts/Verify-RustMigration.ps1',
+    'scripts/Test-WindowsUpgradeShortcuts.ps1',
+    'scripts/windows-upgrade-shortcuts-fixture.nsi',
   ]), { ...docs, windows: true });
   assert.deepEqual(releaseScope([android, macos]), { ...docs, android: true, macos: true });
 });

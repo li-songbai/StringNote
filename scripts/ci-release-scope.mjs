@@ -39,7 +39,7 @@ const platformOnly = {
   windows: [
     /^app\/Xianpu\.Tauri\/src-tauri\/(?:src\/platform\/windows|windows)\//,
     /^\.github\/workflows\/advance-windows-stable-update\.yml$/,
-    /^scripts\/(?:check-windows-update-manifest(?:\.test)?\.mjs|Verify-RustMigration\.ps1)$/,
+    /^scripts\/(?:check-windows-update-manifest(?:\.test)?\.mjs|Verify-RustMigration\.ps1|Test-WindowsUpgradeShortcuts\.ps1|windows-upgrade-shortcuts-fixture\.nsi)$/,
   ],
   android: [
     /^app\/Xianpu\.Tauri\/src-tauri\/(gen\/android\/|src\/platform\/android\/|tauri\.android\.conf\.json$)/,

@@ -4,9 +4,9 @@
 
 ## 一、合并前
 
-1. 在功能或发布分支同步 `app/Xianpu.Tauri/src-tauri/Cargo.toml`、`tauri.conf.json` 和根目录 `Cargo.lock` 中的应用版本。Android 覆盖升级要求签名一致，且发布用 `bundle.android.versionCode` 单调递增。若曾发过同版本候选包，检查正式包的构建号不比候选包低。
-2. PR 执行前端测试与生产构建、Rust 测试与 Clippy；触及移动端时运行 [Android ARM64 verification](../.github/workflows/android-core.yml)。分别记录源码、CI、实际产包和真机验收结果。
-3. 合并后确认发布标签的最终提交与待发安装包一致，避免快捷推送所有本地标签。正式发行的标签和资产不要事后替换；若未公开草稿需要重打标签，先确认旧草稿、旧流水线与旧资产不会混入。
+1. 日常功能与修复先在常驻 `release` 分支集成（小改动直接推 `release`，大功能从 `release` 切特性分支做完合回 `release`）。准备发版时，在 `release` 同步 `app/Xianpu.Tauri/src-tauri/Cargo.toml`、`tauri.conf.json` 和根目录 `Cargo.lock` 中的应用版本，再从 `release` 向 `main` 提发版 PR。Android 覆盖升级要求签名一致，且发布用 `bundle.android.versionCode` 单调递增；若曾发过同版本候选包，检查正式包的构建号不比候选包低。
+2. 发版 PR 执行前端测试与生产构建、Rust 测试与 Clippy，并按变更范围运行 [Android ARM64 verification](../.github/workflows/android-core.yml) 与 [macOS ARM64 smoke](../.github/workflows/macos-ci.yml)。在发版 PR 描述或 Release 说明中分别记录源码、CI、实际产包和真机验收结果（不在 `docs/` 新增单版本 QA `.md` 文件）。
+3. `release -> main` PR 合并后，确认发布标签指向 `main` 上的最终合并提交且与待发安装包一致，并将 `release` 与 `main` 同步对齐，避免快捷推送所有本地标签。正式发行的标签和资产不要事后替换；若未公开草稿需要重打标签，先确认旧草稿、旧流水线与旧资产不会混入。
 
 ### 变更范围与版本编号
 

@@ -7,10 +7,8 @@ on:
         description: 'Also build and smoke-test Intel x86_64 on macos-15-intel'
         type: boolean
         default: false
-  push:
-    branches: [feat/macos-release]
   pull_request:
-    branches: [main]
+    branches: [main, release]
     # Classify the full PR. A path trigger could hide unknown build inputs
     # before verification-scope can fail closed; known site-only PRs only run scope.
 
