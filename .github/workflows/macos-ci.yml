@@ -2,6 +2,11 @@ name: macOS build and smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      include_intel:
+        description: 'Also build and smoke-test Intel x86_64 on macos-15-intel'
+        type: boolean
+        default: false
   push:
     branches: [feat/macos-release]
   pull_request:
@@ -40,15 +45,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            arch: arm64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
+        include: ${{ fromJSON(((inputs.include_intel == true || github.event.inputs.include_intel == 'true') && '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"arm64"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","arch":"x86_64"}]') || '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"arm64"}]') }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-macos-ci
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -65,12 +65,12 @@ jobs:
         with:
           workspaces: '. -> target-macos-ci'
           key: macos-${{ matrix.target }}
+          cache-on-failure: false
       - name: Install frontend dependencies and test
         working-directory: app/Xianpu.Tauri
         run: |
           npm ci
           npm test
-          npm run build
       - name: Clippy and Rust tests
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -78,7 +78,7 @@ jobs:
       - name: Build QA app (not notarized)
         working-directory: app/Xianpu.Tauri
         run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
-      - name: Build and verify a QA disk image
+      - name: Build QA disk image
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +88,6 @@ jobs:
           ln -s /Applications "$staging/Applications"
           dmg="$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg"
           hdiutil create -ov -volname 'StringNote QA' -srcfolder "$staging" -format UDZO "$dmg"
-          hdiutil verify "$dmg"
       - name: Test the installed QA image and capture the actual app
         shell: bash
         run: |

@@ -86,7 +86,7 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 - [Android 验证](../.github/workflows/android-core.yml)原样构建包含 Kotlin 桥的 ARM64 debug APK，随后校验 APK 中 native 库的 16 KiB ELF 对齐。缓存严格区分 runner 镜像/架构、Rust 编译器和 target、JDK、SDK/NDK、Gradle Wrapper/配置和锁文件。Rust 缓存绑定实际 `target-android-ci`，只复用下载和依赖编译产物；Gradle/npm 只保存 Wrapper、依赖下载和元数据。不缓存私密配置、项目 Gradle 状态、APK、调试/发布 keystore 或签名，不使用正式发版缓存。PR 只恢复；只有人工从 `main` 运行并验证成功才能保存缓存；不新增每次 push 或定时编译。
 - **对比方式**：选同一个 `main` SHA，使用工作流的手动入口按顺序运行 `cold_cache=true`（跳过缓存读写）、`false`（预热，含保存）、`false`（计时）。只有最后一次日志/摘要确认精确命中，且 runner 架构、镜像、Rust/JDK/NDK 与前一次相同，才比较 Job 内时间；把排队、依赖恢复/上传、APK 构建和校验分别记下。可用 `gh run view RUN_ID --json jobs` 取 job/step 时间，Actions 日志确认命中和缓存体积；首次或键变化后的未命中不算热缓存测试。临近多条 Android PR 时才值得预热；执行量低或缓存已过期，不额外跑一次只为保存。
 - [原 Android 验证样本](https://github.com/li-songbai/StringNote/actions/runs/50024205699)：执行 Job 约 6 分 13 秒，`npm ci` 和 APK 构建合计约 5 分 39 秒（未使用 Rust/Gradle 项目缓存）。这不是新缓存的提速结果；收益以实际同 SHA 的冷热验证为准。
-- [macOS 参考运行](https://github.com/li-songbai/StringNote/actions/runs/49825110513)：整体约 29 分 36 秒，ARM64 排队约 23 分钟、本体 6 分 35 秒，Intel Job 约 13 分 24 秒。两架构的 QA DMG 生成和校验分别约 10、13 秒；后续验证的是挂载后拷出的应用（含启动、实际窗口截图和 SQLite 检查），不能用直接打开构建目录代替。保留双架构和现有门禁，缓存也不会缩短 GitHub 排队。
+- [macOS 历史双架构参考运行](https://github.com/li-songbai/StringNote/actions/runs/49825110513)：整体约 29 分 36 秒，ARM64 排队约 23 分钟、本体 6 分 35 秒，Intel Job 约 13 分 24 秒（后续含缓存回写常达 16～19 分钟）。两架构的 QA DMG 生成和校验分别约 10、13 秒；后续验证的是挂载后拷出的应用（含启动、实际窗口截图和 SQLite 检查），不能用直接打开构建目录代替。日常 PR 与分支默认只跑 Apple Silicon（`arm64`）以避开 `macos-15-intel` 编译与缓存回写瓶颈；需要云端产出双架构 QA 包时，通过手动触发勾选 `include_intel=true` 按需运行 Intel Job。
 
 ### 大功能变更与官网内容验收
 
@@ -136,7 +136,7 @@ node scripts/prepare-app-update-manifest.mjs macos release.json > macos-next.jso
 ## macOS 双架构 Beta 与正式发布条件
 
 - macOS 独立配置以 macOS 13 为候选最低版本；在 macOS 主机从应用目录运行 `npm ci` 和 `npm run tauri -- build --target aarch64-apple-darwin --bundles app,dmg -- --locked`。Intel 环境对应 `x86_64-apple-darwin`。不复用 Windows 更新清单和托盘；访达只关联专用的 .xianpu / .xianpupack，旧复合后缀仍可从应用内导入，不接管系统 JSON/ZIP。
-- [macOS CI](../.github/workflows/macos-ci.yml) 在两种架构上运行 Rust 及前端检查、检查包内麦克风说明与 Mach-O 架构，并用临时曲库验证候选程序启动。Actions 里的 QA DMG **不是公开安装包**，不替代签名、Apple 公证或实际 Mac 验收。
+- [macOS CI](../.github/workflows/macos-ci.yml) 默认在 Apple Silicon（`arm64`）运行 Rust 及前端检查、检查包内麦克风说明与 Mach-O 架构，并从挂载 DMG 拷出应用、用临时曲库验证两次启动与实际窗口截图；手动触发 `workflow_dispatch` 勾选 `include_intel` 时一并运行 Intel（`x86_64`）。Actions 里的 QA DMG **不是公开安装包**，不替代签名、Apple 公证或实际 Mac 验收。
 - 升级为 macOS 正式版前按 [Tauri macOS 签名与公证](https://v2.tauri.app/distribute/sign/macos/) 使用 Developer ID Application 证书和 Apple 公证。签名材料使用受控密钥，不进 Git、不发到聊天。检查最终安装包的签名、Gatekeeper 评估和公证票据；以下载到干净 Mac 的原样 DMG 做双击安装，不要求用户关闭 Gatekeeper。
 - 实机逐项确认：首次启动、关闭后重开、Dock 唤回最小化窗口、访达打开展示确认、⌘O 选谱或练琴包、练琴全屏与退出、谱面保存和恢复、Finder 打开曲库、吉他示范与伴奏循环、首次授权和拒绝麦克风后的调音器行为。桌面应用包能启动不代表麦克风和播放通过；完成前不把 macOS 状态改成正式发布。
 
