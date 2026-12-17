@@ -1,11 +1,11 @@
 {
-  "version": "2.0.3",
-  "notes": "StringNote 2.0.3",
-  "pub_date": "2026-12-16T12:17:33Z",
+  "version": "2.0.5",
+  "notes": "chore(release): prepare StringNote 2.0.5 for Windows and Android (#75)\r\n\r\nCo-authored-by: lisongbai <lisb37402@hundsun.com>",
+  "pub_date": "2026-12-17T11:58:13Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWRLVTBBMlRHR1prZUszWHBIUWZqcGs5eTRGbEN3K25GWGMweGZPL0tqUWNwRXlyYmZCUktjbDU4SnowazgyeE1ERWh6eEsyQ04yNm9acCtKdnBBc2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDIzNDUwCWZpbGU6U3RyaW5nTm90ZV8yLjAuM194NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjMKbWdFRXBUQW8rMW5jQ2VmcUZ3TWM0ZTFHMG85WWcvY3VJZlJ0cCt0RzYyMnBVaHdURFRpVDlJTHl2Rlk1NmFBckhEZmtXYXQvWnRuVUp3WU5jR0pWQWc9PQo=",
-      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.3/StringNote-Setup-2.0.3-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdVVpMXVVd3hadTVlamFuVVhEd3h4b0tIalJRWFliNVdHYXcwL1d6d291RnVrcTI2T2dyWXNCMjFLNWVTMTFZYjJ3NlZDR2ZhWVFkaDBvaDFndnl3WkFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTA4NjkwCWZpbGU6U3RyaW5nTm90ZV8yLjAuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjUKRTdNa2pMUHJBL0orTUplUzljWmNsMGowRmpoRy9GaWdzbFR0R0ZoYnkwQ1pxc3lQdWpsOENuWTdpZHBxNnI5OCs5d2tBZnZkeWhZY1Q0bXRFak9rRGc9PQo=",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.5/StringNote-Setup-2.0.5-x64.exe"
     }
   }
 }
