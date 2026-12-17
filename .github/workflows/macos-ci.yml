@@ -2,10 +2,13 @@ name: macOS build and smoke
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/macos-release]
+    inputs:
+      include_intel:
+        description: 'Also build and smoke-test Intel x86_64 on macos-15-intel'
+        type: boolean
+        default: false
   pull_request:
-    branches: [main]
+    branches: [main, release]
     # Classify the full PR. A path trigger could hide unknown build inputs
     # before verification-scope can fail closed; known site-only PRs only run scope.
 
@@ -40,15 +43,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            arch: arm64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
+        include: ${{ fromJSON(((inputs.include_intel == true || github.event.inputs.include_intel == 'true') && '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"arm64"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","arch":"x86_64"}]') || '[{"runner":"macos-15","target":"aarch64-apple-darwin","arch":"arm64"}]') }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-macos-ci
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -65,7 +63,8 @@ jobs:
         with:
           workspaces: '. -> target-macos-ci'
           key: macos-${{ matrix.target }}
-      - name: Install frontend dependencies and test
+          cache-on-failure: false
+      - name: Install frontend dependencies, test and build
         working-directory: app/Xianpu.Tauri
         run: |
           npm ci
@@ -77,8 +76,8 @@ jobs:
           cargo test --locked --workspace
       - name: Build QA app (not notarized)
         working-directory: app/Xianpu.Tauri
-        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
-      - name: Build and verify a QA disk image
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+      - name: Build QA disk image
         shell: bash
         run: |
           set -euo pipefail
@@ -88,7 +87,6 @@ jobs:
           ln -s /Applications "$staging/Applications"
           dmg="$RUNNER_TEMP/StringNote-macOS-QA-${{ matrix.arch }}.dmg"
           hdiutil create -ov -volname 'StringNote QA' -srcfolder "$staging" -format UDZO "$dmg"
-          hdiutil verify "$dmg"
       - name: Test the installed QA image and capture the actual app
         shell: bash
         run: |

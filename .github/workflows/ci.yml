@@ -4,13 +4,15 @@ on:
   push:
     branches:
       - main
+      - release
   pull_request:
     branches:
       - main
+      - release
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/release' && 'release') || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/release' }}
 
 jobs:
   build-windows:
@@ -40,7 +42,7 @@ jobs:
           node scripts/check-site-release.mjs
           node scripts/check-app-update-manifests.mjs
           node docs/scripts/build-user-manual.mjs --check
-          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/ci-release-scope.test.mjs docs/scripts/site-clipboard.test.mjs docs/scripts/manage-resources.test.mjs
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/check-windows-update-manifest.test.mjs scripts/ci-release-scope.test.mjs scripts/sync-gitee-release.test.mjs docs/scripts/site-clipboard.test.mjs docs/scripts/manage-resources.test.mjs
 
       - name: Setup Rust stable
         if: steps.scope.outputs.windows != 'false'

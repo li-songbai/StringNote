@@ -38,8 +38,22 @@ test('malformed paths fail closed rather than matching a platform or markdown pa
 
 test('platform-only paths need only their target, combined paths take the union', () => {
   assert.deepEqual(releaseScope([android, '.github/workflows/android-core.yml']), { ...docs, android: true });
-  assert.deepEqual(releaseScope([macos]), { ...docs, macos: true });
-  assert.deepEqual(releaseScope([windows]), { ...docs, windows: true });
+  assert.deepEqual(releaseScope([
+    macos,
+    'scripts/verify-macos-qa-package.sh',
+    'scripts/verify-macos-release.sh',
+    'scripts/check-macos-document-types.mjs',
+    'scripts/macos-qa-window.swift',
+  ]), { ...docs, macos: true });
+  assert.deepEqual(releaseScope([
+    windows,
+    'app/Xianpu.Tauri/src-tauri/windows/windows-upgrade-shortcuts.nsh',
+    'scripts/check-windows-update-manifest.mjs',
+    'scripts/check-windows-update-manifest.test.mjs',
+    'scripts/Verify-RustMigration.ps1',
+    'scripts/Test-WindowsUpgradeShortcuts.ps1',
+    'scripts/windows-upgrade-shortcuts-fixture.nsi',
+  ]), { ...docs, windows: true });
   assert.deepEqual(releaseScope([android, macos]), { ...docs, android: true, macos: true });
 });
 
@@ -55,6 +69,10 @@ test('known browser manual, resource catalog, clips, screenshots and generators 
     'docs/scripts/build-user-manual.mjs', 'docs/scripts/site-clipboard.test.mjs',
     'docs/scripts/render-practice.rs', 'docs/scripts/manage-resources.test.mjs',
     'scripts/check-site-release.mjs', 'scripts/check-site-release.test.mjs',
+    'scripts/check-app-update-manifests.mjs', 'scripts/check-app-update-manifests.test.mjs',
+    'scripts/prepare-app-update-manifest.mjs',
+    'scripts/sync-gitee-release.mjs', 'scripts/sync-gitee-release.test.mjs',
+    '.github/workflows/gitee-release-mirror.yml',
   ];
   assert.deepEqual(releaseScope(site), docs);
   assert.deepEqual(releaseScope([...site, android, macos]), { ...docs, android: true, macos: true });

@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    branches: [main]
+    branches: [main, release]
     # Classify the full PR. A path trigger could hide unknown build inputs
     # before verification-scope can fail closed; known site-only PRs only run scope.
 
@@ -46,8 +46,8 @@ jobs:
       ANDROID_RUST_TARGET: aarch64-linux-android
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-android-ci
       CARGO_INCREMENTAL: '0'
-      # No push/schedule: run on trusted main once when a shared cache is worth priming.
-      SAVE_ANDROID_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.cold_cache }}
+      # No push/schedule: run on trusted main or release once when a shared cache is worth priming.
+      SAVE_ANDROID_CACHE: ${{ github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release') && !inputs.cold_cache }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

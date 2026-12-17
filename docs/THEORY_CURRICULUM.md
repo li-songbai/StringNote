@@ -56,4 +56,4 @@
 
 ## 维护
 
-课程、术语和互动步骤以 [theory-lessons.json](../app/Xianpu.Tauri/src/theory-lessons.json) 为准，界面在 [theory-lessons.tsx](../app/Xianpu.Tauri/src/components/theory-lessons.tsx)，类型、找音测验和本地完成状态见 [theory-lessons.ts](../app/Xianpu.Tauri/src/theory-lessons.ts)。不要重用已有课程 ID；当前完成状态按 ID 存在本地 WebView，不承诺随单曲分享或跨端同步。调整课程时按 [前端验收](REACT-UI-DESIGN.md) 核对窄屏、对比、测验反馈与指板的联动。
+课程、术语和互动步骤以 [theory-lessons.json](../app/Xianpu.Tauri/src/theory-lessons.json) 为准，界面在 [theory-lessons.tsx](../app/Xianpu.Tauri/src/components/theory-lessons.tsx)，类型、找音测验和本地完成状态见 [theory-lessons.ts](../app/Xianpu.Tauri/src/theory-lessons.ts)。不要重用已有课程 ID；当前完成状态按 ID 存在本地 WebView，不承诺随单曲分享或跨端同步。调整课程时按[界面交互准则](ENGINEERING-STANDARDS.md#35-谱面布局与乐手交互准则)核对窄屏、对比、测验反馈与指板的联动。

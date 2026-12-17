@@ -29,12 +29,17 @@ const staticFiles = new Set([
   'docs/scripts/score-demo.ts', 'docs/scripts/build-sample.ts', 'docs/scripts/render-practice.rs',
   'docs/scripts/manage-resources.mjs', 'docs/scripts/manage-resources.test.mjs',
   'scripts/check-site-release.mjs', 'scripts/check-site-release.test.mjs',
+  'scripts/check-app-update-manifests.mjs', 'scripts/check-app-update-manifests.test.mjs',
+  'scripts/prepare-app-update-manifest.mjs',
+  'scripts/sync-gitee-release.mjs', 'scripts/sync-gitee-release.test.mjs',
+  '.github/workflows/gitee-release-mirror.yml',
 ]);
 const platforms = ['windows', 'android', 'macos'];
 const platformOnly = {
   windows: [
-    /^app\/Xianpu\.Tauri\/src-tauri\/src\/platform\/windows\//,
+    /^app\/Xianpu\.Tauri\/src-tauri\/(?:src\/platform\/windows|windows)\//,
     /^\.github\/workflows\/advance-windows-stable-update\.yml$/,
+    /^scripts\/(?:check-windows-update-manifest(?:\.test)?\.mjs|Verify-RustMigration\.ps1|Test-WindowsUpgradeShortcuts\.ps1|windows-upgrade-shortcuts-fixture\.nsi)$/,
   ],
   android: [
     /^app\/Xianpu\.Tauri\/src-tauri\/(gen\/android\/|src\/platform\/android\/|tauri\.android\.conf\.json$)/,
@@ -47,6 +52,7 @@ const platformOnly = {
     /^app\/Xianpu\.Tauri\/src\/(platform\/macos[.-]|components\/macos-update-controls\.tsx$)/,
     /^app\/Xianpu\.Tauri\/tests\/macos[-.]/,
     /^\.github\/workflows\/macos-(?:ci|package-qa)\.yml$/,
+    /^scripts\/(?:verify-macos-(?:qa-package|release)\.sh|check-macos-document-types\.mjs|macos-qa-window\.swift)$/,
   ],
 };
 
