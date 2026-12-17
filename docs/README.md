@@ -4,7 +4,7 @@
 
 | 我想找 | 从这里开始 |
 | --- | --- |
-| 安装、升级、写谱、练琴、分享与换机 | [使用指南](USER_GUIDE.md)、[各平台功能与版本](FEATURES.md) |
+| 安装、升级、写谱、练琴、分享与换机 | [使用文档（网页）](https://li-songbai.github.io/StringNote/manual.html) · [Markdown 原文](USER_GUIDE.md)、[各平台功能与版本](FEATURES.md) |
 | Android 的触屏、系统权限和后台行为 | [Android 使用与验收](ANDROID-PRACTICE-MVP.md) |
 | 28 节乐理课、指板联动与课程维护 | [乐理课程](THEORY_CURRICULUM.md) |
 | 源码分层、平台差异和构建 | [多端架构](MULTIPLATFORM-ARCHITECTURE.md)、[工程规范](ENGINEERING-STANDARDS.md)、[协作约定](../AGENTS.md) |

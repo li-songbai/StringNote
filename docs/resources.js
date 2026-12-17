@@ -21,12 +21,12 @@
   function itemCard(item,songTitle){
     const card=text("article","","catalog-item");
     const header=text("div","","platform-title");
-    header.append(text("h3",item.title),text("span",item.kind==="pack"?"ZIP":typeNames[item.kind],"badge"));
+    header.append(text("h3",item.title),text("span",item.kind==="pack"?"ZIP":(item.title.includes(typeNames[item.kind])?"口令":typeNames[item.kind]),"badge"));
     card.append(header);
     if(item.note)card.append(text("p",item.note));
     const actions=text("div","","actions");
     if(item.kind==="pack"){
-      const link=text("a","下载练琴包 ↓","button primary");
+      const link=text("a","下载练琴包","button primary");
       link.href=item.url;
       if(localPack.test(item.url))link.download="";
       actions.append(link);card.append(actions);return card;

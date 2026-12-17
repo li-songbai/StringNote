@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { renderManual } from './build-user-manual.mjs';
+import { createHash } from 'node:crypto';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { stripTypeScriptTypes } from 'node:module';
 
 const source = readFileSync(new URL('../site.js', import.meta.url), 'utf8');
@@ -106,5 +109,115 @@ test('both published arrangements round-trip through the app decoder; caption ca
     assert.equal(value.split('\n').length, 2);
     assert.match(value.split('\n')[0], /《我不难过》 版本$/);
     assert.deepEqual(await decodeShareInput(value), await decodeShareInput(raw));
+  }
+});
+test('homepage A/B excerpt matches the fret positions in the published electric score', () => {
+  const rawScore = JSON.parse(gunzipSync(Buffer.from(token.split('/').at(-1), 'base64url')));
+  const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const guide = readFileSync(new URL('../start.html', import.meta.url), 'utf8');
+  const excerpts = [...home.matchAll(/data-bar="(\d+)">([\s\S]*?)<\/svg>/g)];
+  assert.deepEqual(excerpts.map(match => Number(match[1])), [2, 3]);
+  for (const [, number, svg] of excerpts) {
+    const expected = rawScore.TabSections[0].Bars[Number(number) - 1].Notes
+      .map(note => [note.Column, note.StringIndex, note.Fret]);
+    const actual = [...svg.matchAll(/data-note="(\d+),(\d+),(\d+)"/g)]
+      .map(([, column, stringIndex, fret]) => [Number(column), Number(stringIndex), fret]);
+    assert.deepEqual(actual, expected);
+  }
+  assert.ok(home.includes('href="./start.html#sample"'));
+  assert.match(guide, /id="sample"[\s\S]*?href="\.\/samples\/wo-bu-nan-guo-li-ronghao\.xianpu\.zip" download/);
+});
+
+const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const player = readFileSync(new URL('../practice-player.js', import.meta.url), 'utf8');
+const pack = readFileSync(new URL('../samples/wo-bu-nan-guo-li-ronghao.xianpu.zip', import.meta.url));
+
+function entry(pos, name, method) {
+  assert.equal(pack.readUInt32LE(pos), 0x04034b50);
+  assert.equal(pack.readUInt16LE(pos + 8), method);
+  const size = pack.readUInt32LE(pos + 18);
+  const nameEnd = pos + 30 + pack.readUInt16LE(pos + 26);
+  assert.equal(pack.toString('utf8', pos + 30, nameEnd), name);
+  const start = nameEnd + pack.readUInt16LE(pos + 28);
+  const bytes = pack.subarray(start, start + size);
+  assert.equal(bytes.length, size);
+  return { data: method === 8 ? inflateRawSync(bytes) : bytes, next: start + size };
+}
+
+test('two-bar player: verified public pack, one stored MP3 and no eager audio', () => {
+  const score = entry(0, 'song.xianpu.json', 8);
+  const settings = entry(score.next, 'backing.json', 8);
+  const audio = entry(settings.next, 'audio/backing.mp3', 0);
+  const digest = createHash('sha256').update(pack).digest('hex');
+  assert.ok(player.includes("const packDigest = '" + digest + "'"));
+  assert.ok(player.includes('bytes.length !== ' + pack.length));
+  assert.ok(player.includes('const pos = ' + settings.next + ';'));
+  assert.ok(player.includes('size !== ' + audio.data.length));
+  assert.match(home, /data-pack="\.\/samples\/wo-bu-nan-guo-li-ronghao\.xianpu\.zip"/);
+  assert.match(home, /<audio id="sample-audio" preload="none"><\/audio>/);
+  assert.doesNotMatch(home, /autoplay|local-preview-pack|<source\b/i);
+});
+
+test('two-bar player: timing, all 18 note events and the opening slide agree with the pack', () => {
+  const score = entry(0, 'song.xianpu.json', 8);
+  const meta = JSON.parse(entry(score.next, 'backing.json', 8).data);
+  const bars = JSON.parse(score.data).TabSections[0].Bars;
+  const viaCode = JSON.parse(gunzipSync(Buffer.from(samples[0].split('/').at(-1), 'base64url')));
+  assert.equal(bars.length, 17);
+  assert.deepEqual(bars.slice(1, 3), viaCode.TabSections[0].Bars.slice(1, 3));
+  assert.equal(meta.BaseBpm, 64);
+  assert.equal(meta.SyncOffsetSec, 1.94);
+  assert.equal(meta.LoopASec, null);
+  assert.equal(meta.LoopBSec, null);
+  const durations = { Quarter: 1, Eighth: 0.5, Sixteenth: 0.25 };
+  let cursor = meta.SyncOffsetSec;
+  const times = bars.slice(0, 3).map(bar => {
+    assert.equal(bar.ColumnCount, 16);
+    const beats = bar.ColumnMetas.reduce((sum, m) => sum + durations[m.Duration] * (m.Dotted ? 1.5 : 1), 0);
+    assert.equal(beats, 4);
+    cursor += beats * 60 / meta.BaseBpm;
+    return Number(cursor.toFixed(3));
+  });
+  assert.deepEqual(times, [5.69, 9.44, 13.19]);
+  assert.match(player, /secondsPerBar = 4 \* 60 \/ 64;/);
+  assert.match(player, /from = 1\.94 \+ secondsPerBar;/);
+  assert.match(player, /length = 2 \* secondsPerBar;/);
+  assert.equal(bars[1].Notes[0].LinkToNext, 'Slide');
+  const notes = bars.slice(1, 3).flatMap(b => b.Notes.map(n => [n.Column, n.StringIndex, n.Fret].join(',')));
+  assert.equal(notes.length, 18);
+  for (const html of [home, readFileSync(new URL('../start.html', import.meta.url), 'utf8')]) {
+    assert.deepEqual([...html.matchAll(/data-note="([^"]+)"/g)].map(m => m[1]), notes);
+  }
+});
+
+test('key switch starts from the published first vocal line, not sample placeholders', () => {
+  const vocal = JSON.parse(gunzipSync(Buffer.from(samples[1].split('/').at(-1), 'base64url')));
+  const firstLine = vocal.Lines[0].Chords.map(c => c.Name);
+  assert.deepEqual(firstLine, ['Gadd9','Bm','Em7','Am7','Am7','D']);
+  const explore = readFileSync(new URL('../explore.html', import.meta.url), 'utf8');
+  assert.ok(explore.includes(firstLine.map(name => '<span>' + name + '</span>').join('')));
+});
+
+test('website documentation is generated from the public guide and is readable without scripting', () => {
+  const html = readFileSync(new URL('../manual.html', import.meta.url), 'utf8').replace(/\r/g, '');
+  assert.equal(html, renderManual());
+  const chapters = [...html.matchAll(/<section class="guide-chapter" id="([a-z-]+)"[^>]*>/g)];
+  assert.deepEqual(chapters.map(m => m[1]), ['first', 'install', 'compose', 'practice', 'learn', 'share', 'troubleshoot']);
+  assert.ok(chapters.every(m => !/\bhidden\b/.test(m[0])));
+  assert.equal([...html.matchAll(/class="guide-section"/g)].length, 21);
+  for (const [, hash] of html.matchAll(/\shref="#([a-z-]+)"/g)) assert.ok(html.includes('id="' + hash + '"'), hash);
+  assert.ok(html.includes('id="manual-index" open'));
+  assert.ok(html.includes('Windows 2.0.3、Android 2.0.4、macOS 2.0.3 Beta'));
+});
+
+test('home and function walkthrough provide stable anchors to the relevant application operations', () => {
+  const explore = readFileSync(new URL('../explore.html', import.meta.url), 'utf8');
+  for (const section of ['transpose','loop','fretboard','lan']) {
+    assert.ok(explore.includes('href="./manual.html#' + section + '"'), section);
+  }
+  assert.ok(home.includes('class="read-manual" href="./manual.html#workspaces"'));
+  for (const n of ['index','explore','start','download','resources','manual']) {
+    const html = readFileSync(new URL('../' + n + '.html', import.meta.url), 'utf8');
+    assert.match(html, /<nav aria-label="主导航">[^]*?href="\.\/manual\.html"/);
   }
 });
