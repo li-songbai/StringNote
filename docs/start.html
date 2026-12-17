@@ -3,68 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="在弦笺导入《我不难过》电吉他练琴包，把第 2–3 小节设成循环，再放慢跟伴奏练。">
-<meta name="theme-color" content="#f6f3ec">
-<title>弦笺快速上手 · 跟伴奏练两小节</title>
+<meta name="theme-color" content="#f7f5ee">
+<meta name="description" content="从下载练琴包到放慢速度，跟《我不难过》练第二、第三小节。">
+<meta property="og:title" content="快速上手 · 弦笺">
+<meta property="og:description" content="从下载练琴包到放慢速度，跟《我不难过》练第二、第三小节。">
+<meta property="og:image" content="https://li-songbai.github.io/StringNote/logo.png">
+<link rel="canonical" href="https://li-songbai.github.io/StringNote/start.html">
+<title>快速上手 · 弦笺</title>
 <link rel="icon" href="./favicon.png">
 <link rel="stylesheet" href="./site.css">
-<link rel="stylesheet" href="./home-refresh.css">
+<link rel="stylesheet" href="./feature-refresh.css">
+
 <script defer src="./site.js"></script>
+
 </head>
 <body data-page="start">
-<a class="skip" href="#main">跳到内容</a>
-<header class="top"><div class="wrap nav">
-<a class="brand" href="./index.html" aria-label="弦笺首页"><img width="34" height="34" src="./logo.png" alt=""><span>弦笺 <small>StringNote</small></span></a>
-<nav aria-label="主导航"><a href="./download.html">下载</a><a href="./start.html" aria-current="page">快速上手</a><a href="./resources.html">曲谱资源</a><a href="./explore.html">功能</a></nav>
-</div></header>
-<main id="main" class="wrap inner rehearsal-guide">
-<header class="guide-opening">
-<div><h1>跟伴奏练两小节</h1><p class="lead">用《我不难过》李荣浩版，把第 2–3 小节圈出来。练熟这句，再往下弹。</p></div>
-<p class="guide-aside">还没装？<a href="./download.html">下载安装包</a><br>已经有谱？<a href="#practice-first">直接去练琴</a><br>想从头写？<a href="#write-first">写第一份谱</a></p>
-</header>
-<div class="guide-flow">
-<section id="sample" data-token-card class="guide-step sample-card" aria-labelledby="sample-title">
-<span class="guide-step-number" aria-hidden="true">1</span>
-<div class="guide-step-body">
-<h2 id="sample-title">先把谱导进去</h2>
-<p>下载《我不难过》李荣浩版练琴包。在弦笺里打开「写谱 → 导入 → 文件」，选下载的 ZIP，不用解压。导入后应看到 17 小节六线谱，包内已带配套伴奏和同步设置。</p>
-<div class="actions">
-<a class="button primary" href="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip" download>下载带伴奏练琴包 ↓</a>
-<button class="button quiet" type="button" id="copy-sample" data-stealth-caption="《我不难过》 · 李荣浩版 · 电吉他谱" data-copy-token="./samples/wo-bu-nan-guo-li-ronghao-share.txt" hidden>只要谱：复制两行隐形口令</button>
-</div>
-<p id="sample-status" data-token-status class="sample-status" role="status"></p>
-<p class="guide-hint">只复制口令时，在「写谱 → 导入 → 导入好友分享」粘贴完整两行，再点「导入口令」。口令不带伴奏。</p>
+<a class="skip" href="#main">跳到正文</a>
+<header class="mast"><div class="wrap nav"><a class="brand" href="./index.html" aria-label="弦笺首页"><svg class="pick" width="34" height="36" viewBox="0 0 36 40" aria-hidden="true"><path fill="currentColor" d="M1 10C2-3 34-3 35 10c1 10-11 29-17 29S0 20 1 10Z"/><g fill="none" stroke="var(--pick-ink)" stroke-width="1.2"><path d="M6 13h24M7 16h22M8 19h20M9 22h16M11 25h12"/><path d="M22 24V7l5 4" stroke-width="2.5"/></g><ellipse cx="18" cy="25" rx="5.1" ry="3.5" transform="rotate(-23 18 25)" fill="var(--pick-ink)"/></svg><span>弦笺</span><small>StringNote</small></a><nav aria-label="主导航"><a href="./explore.html">功能</a><a href="./resources.html">曲谱资源</a><a href="./start.html" aria-current="page">快速上手</a><a href="./download.html" class="nav-download">下载</a></nav></div></header>
+<main id="main">
+<div class="wrap content">
+<header class="page-title"><div><h1>跟伴奏练两小节</h1><p>《我不难过》李荣浩版 · 电吉他六线谱</p></div><a class="button quiet" href="./download.html">还没安装？下载弦笺</a></header>
+<div class="handbook">
+<aside><nav aria-label="上手路线"><a href="#sample">拿到曲谱</a><a href="#practice-first">选第 2–3 小节</a><a href="#play-first">降速循环</a><a href="#write-first">写自己的谱</a><a href="#faq">常见问题</a></nav></aside>
+<div class="guide-body">
+<section id="sample" data-token-card aria-labelledby="sample-title">
+<h2 id="sample-title"><span>1.</span> 谱和伴奏，一起导入</h2>
+<p>在弦笺打开「写谱 → 导入 → 文件」，选刚下载的 ZIP，不用解压。</p>
+<div class="file-box"><div><b>我不难过</b><small>李荣浩版 · 17 小节 · ZIP · 1.4 MB</small></div>
+<a class="button primary" href="./samples/wo-bu-nan-guo-li-ronghao.xianpu.zip" download>下载练琴包<svg class="icon " aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a></div>
+<p class="expect">导入后能看到 17 小节六线谱，伴奏已经配好。</p>
+<h3>只想改谱，不用伴奏？</h3>
+<p>复制两行口令，回到「写谱 → 导入 → 导入好友分享」，粘贴整条消息，再点「导入口令」。</p>
+<div class="actions"><button class="button quiet" type="button" id="copy-sample" data-stealth-caption="《我不难过》 · 李荣浩版 · 电吉他谱" data-copy-token="./samples/wo-bu-nan-guo-li-ronghao-share.txt" hidden>复制两行隐形口令</button></div><p id="sample-status" data-token-status class="sample-status" role="status"></p>
 <details class="sample-manual" id="sample-manual" data-token-manual><summary>复制不成功？用纯文本口令</summary><textarea readonly id="sample-token" data-token-field aria-label="《我不难过》电吉他谱纯文本口令" rows="3" hidden spellcheck="false"></textarea><p><a href="./samples/wo-bu-nan-guo-li-ronghao-share.txt">打开纯文本口令</a>，整条复制后粘贴。</p></details>
-<p class="micro">想练弹唱？<a href="./resources.html#song-examples">同一首歌还有孙燕姿版</a>。</p>
-</div></section>
-<section id="practice-first" class="guide-step" aria-labelledby="practice-title">
-<span class="guide-step-number" aria-hidden="true">2</span>
-<div class="guide-step-body">
-<h2 id="practice-title">把第 2–3 小节设成循环</h2>
-<p>打开导入的谱，切到「练琴」。把第 2 小节选为起点 A，第 3 小节选为终点 B。</p>
-<dl class="guide-platforms"><div><dt>Android</dt><dd>点谱面上方的「选小节循环」，再依次点第 2、3 小节。</dd></div><div><dt>桌面</dt><dd>在六线谱上从第 2 小节拖到第 3 小节，也可以用 Shift＋点击选段。</dd></div></dl>
-<p class="guide-check"><strong>选对了：</strong>谱面标出 A–B 范围，选段不会自动开始播放。</p>
-</div></section>
-<section class="guide-step" aria-labelledby="play-title">
-<span class="guide-step-number" aria-hidden="true">3</span>
-<div class="guide-step-body">
-<h2 id="play-title">放慢，再按播放</h2>
-<p>用练琴包时打开伴奏，把速度设到 0.75× 左右，手动按播放。第 3 小节弹完，播放应回到第 2 小节。反复跟下来以后，再把速度调回 1×。</p>
-<p class="guide-hint">没有伴奏？确认导入的是 ZIP，不是两行分享口令。只导入六线谱也能用谱面试听来练。</p>
-</div></section>
-</div>
-<section class="guide-writing" id="write-first" aria-labelledby="write-title">
-<h2 id="write-title">写自己的第一份弹唱谱</h2>
-<ol class="guide-list"><li>在「写谱」新建曲谱，填曲名，输入或粘贴自己的歌词。</li><li>把和弦放到对应的字上。Windows 可以右键点击和弦，换个顺手的把位。</li><li>保存后切到「练琴」（Windows 可按 <kbd>F5</kbd>），边弹边看哪里要改。</li></ol>
 </section>
-<section id="faq" class="faqs"><h2>卡住了？先看这里。</h2>
+<section id="practice-first"><h2><span>2.</span> 选第二、第三小节</h2>
+<p>打开李荣浩版，切到「练琴」。第二小节是起点 A，第三小节是终点 B。</p>
+<div class="sheet"><div class="measure" data-measure="2"><div class="bar-code"><b>A</b>第 2 小节</div>
+<svg role="img" aria-label="第 2 小节六线谱品位，按原谱时间位置排列" viewBox="0 10 342 96" width="342" height="96" data-bar="2">
+<g class="strings"><path d="M11 23h320"/><path d="M11 37h320"/><path d="M11 51h320"/><path d="M11 65h320"/><path d="M11 79h320"/><path d="M11 93h320"/><path d="M11 23v70M331 23v70"/></g>
+<g class="frets"><text data-note="0,2,5" x="21" y="51">5</text><text data-note="1,2,8" x="41" y="51">8</text><text data-note="2,2,8" x="61" y="51">8</text><text data-note="6,2,8" x="141" y="51">8</text><text data-note="6,3,8" x="141" y="65">8</text><text data-note="7,3,6" x="161" y="65">6</text><text data-note="8,3,6" x="181" y="65">6</text><text data-note="12,3,6" x="261" y="65">6</text><text data-note="13,3,5" x="281" y="65">5</text><text data-note="14,3,6" x="301" y="65">6</text><text data-note="15,2,10" x="321" y="51">10</text></g>
+<path class="ties" d="M27 55l8-8M47 46q4-5 8 0M67 46q33-10 68 0M167 70q4 6 8 0"/>
+<g class="needle" visibility="hidden"><rect x="-7" y="16" width="14" height="84" rx="3"/><path d="M0 16v84M-4 14h8l-4 4Z"/></g>
+</svg></div>
+<div class="measure" data-measure="3"><div class="bar-code"><b>B</b>第 3 小节</div>
+<svg role="img" aria-label="第 3 小节六线谱品位，按原谱时间位置排列" viewBox="0 10 342 96" width="342" height="96" data-bar="3">
+<g class="strings"><path d="M11 23h320"/><path d="M11 37h320"/><path d="M11 51h320"/><path d="M11 65h320"/><path d="M11 79h320"/><path d="M11 93h320"/><path d="M11 23v70M331 23v70"/></g>
+<g class="frets"><text data-note="0,2,8" x="21" y="51">8</text><text data-note="6,3,5" x="141" y="65">5</text><text data-note="7,3,5" x="161" y="65">5</text><text data-note="8,3,5" x="181" y="65">5</text><text data-note="12,3,5" x="261" y="65">5</text><text data-note="14,2,10" x="301" y="51">10</text><text data-note="15,2,8" x="321" y="51">8</text></g>
+<path class="ties" d="M167 70q4 6 8 0M187 70q33 10 68 0"/>
+<g class="needle" visibility="hidden"><rect x="-7" y="16" width="14" height="84" rx="3"/><path d="M0 16v84M-4 14h8l-4 4Z"/></g>
+</svg></div></div>
+<p class="fingering"><strong>先试这个滑音。</strong>第二小节一开始，三弦从 5 品滑到 8 品。接下来的两个 8 连着前一个音，让它响下去，不用再拨两次。</p>
+<dl class="platform-list"><div><dt>Android</dt><dd>点「选小节循环」，再点第 2、3 小节。</dd></div>
+<div><dt>电脑</dt><dd>在六线谱上从第 2 小节拖到第 3 小节。也可以按住 Shift 点击选段。</dd></div></dl>
+<p class="expect">现在应该只选中这两小节，还没开始播放。</p></section>
+<section id="play-first"><h2><span>3.</span> 从 48 BPM 练到 64 BPM</h2>
+<p>打开伴奏，把速度调到 0.75×，准备好再按播放。第三小节弹完，会从第二小节重新开始。</p>
+<p>跟得上以后调回 1×。今天没练完？点「保存练习段」，设好目标 BPM，点「保存当前段」。</p>
+<details><summary>听不到伴奏怎么办？</summary><p>先确认导入的是带伴奏的 ZIP。两行口令只有谱。再到「设置 → 声音」看看伴奏音轨有没有静音。</p></details></section>
+<section id="write-first"><h2>换成自己的歌</h2><p>在「写谱」新建曲谱，填好曲名。弹唱从「粘贴 / 输入歌词」开始，把和弦放在对应的字上。想先记一段前奏，就选「新建六线谱段」。</p><p>保存后切到「练琴」试一遍。Windows 可以按 <kbd>F5</kbd>。</p><a href="./explore.html#write">看同一行和弦换调后的按法</a></section>
+<section id="faq" class="faqs"><h2>常见问题</h2>
 <details><summary>安卓正式版为什么不提示更新？</summary><p>安卓 2.0.4 起可在「设置 → 关于与更新」点「检查新版本」。已经装了 2.0.3 或更早的版本，需要先从<a href="./download.html#android">官网下新版</a>并覆盖安装。不会在后台自动更新。</p></details>
 <details><summary>复制口令后没有弹窗怎么办？</summary><p>从原消息重新复制整条内容，到「写谱 → 导入 → 导入好友分享」手动粘贴。如果平台删掉了不可见字符，请分享者改发可编辑曲谱文件。</p></details>
 <details id="lan-share"><summary>同一个 Wi-Fi 下，怎么把谱传到另一台设备？</summary><p>两台设备连到同一可互访的局域网，并在弦笺开启「允许附近发现」、保持应用在前台。发送方从「分享曲谱 → 局域网互传」选设备，两边核对同一个 8 位码，由接收方确认。也可以发带伴奏的练琴包。如果找不到对方，改发口令或练琴包文件。</p></details>
 <details><summary>换手机会自动同步曲库吗？</summary><p>不会。先在旧设备「设置 → 备份」导出 ZIP，再在新设备恢复。只传一首时可用曲谱或练琴包，不必迁移整库。</p></details>
 </section>
-<p class="guide-more"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">完整使用手册 →</a></p>
+
+</div></div></div>
 </main>
-<footer class="wrap foot"><a class="brand" href="./index.html">弦笺 <small>StringNote</small></a><nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">使用手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav></footer>
+<footer class="foot"><div class="wrap foot-inner"><a class="brand" href="./index.html" aria-label="弦笺首页"><svg class="pick" width="34" height="36" viewBox="0 0 36 40" aria-hidden="true"><path fill="currentColor" d="M1 10C2-3 34-3 35 10c1 10-11 29-17 29S0 20 1 10Z"/><g fill="none" stroke="var(--pick-ink)" stroke-width="1.2"><path d="M6 13h24M7 16h22M8 19h20M9 22h16M11 25h12"/><path d="M22 24V7l5 4" stroke-width="2.5"/></g><ellipse cx="18" cy="25" rx="5.1" ry="3.5" transform="rotate(-23 18 25)" fill="var(--pick-ink)"/></svg><span>弦笺</span><small>StringNote</small></a>
+<nav aria-label="页脚"><a href="https://github.com/li-songbai/StringNote/blob/main/docs/USER_GUIDE.md">使用手册</a><a href="https://github.com/li-songbai/StringNote/issues">问题反馈</a><a href="https://gitee.com/li-songbai/stringnote">Gitee</a><a href="https://github.com/li-songbai/StringNote">GitHub</a></nav>
+</div></footer>
 </body>
 </html>

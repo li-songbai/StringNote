@@ -1,13 +1,23 @@
 (() => {
   'use strict';
-  if (document.body.dataset.page === 'home') {
-    const legacy=['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'];
-    if (location.hash==='#download') {location.replace('./download.html');return;}
-    if (location.hash==='#features') {location.replace('./explore.html');return;}
-    if (location.hash==='#screenshots') {location.replace('./explore.html#current-screenshots');return;}
-    if (legacy.includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
+  if (['home','explore'].includes(document.body.dataset.page)) {
+    const followLegacyLink = () => {
+      const hash = location.hash;
+      const legacy = ['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'];
+      if (legacy.includes(hash)) {
+        location.replace('./explore-archive.html' + hash);
+        return true;
+      }
+      if (document.body.dataset.page !== 'home') return false;
+      const routes = { '#download': './download.html', '#features': './explore.html',
+                       '#screenshots': './explore.html#current-screenshots' };
+      if (!Object.hasOwn(routes, hash)) return false;
+      location.replace(routes[hash]);
+      return true;
+    };
+    if (followLegacyLink()) return;
+    window.addEventListener('hashchange', followLegacyLink);
   }
-  if (document.body.dataset.page === 'explore' && ['#studio','#catalog','#architecture','#shortcuts','#ai-workflow'].includes(location.hash)) {location.replace('./explore-archive.html'+location.hash);return;}
   if (document.body.dataset.page === 'start') {
     const openLanHelp = () => {
       if (location.hash === '#lan-share') {
@@ -18,6 +28,25 @@
     openLanHelp();
     window.addEventListener('hashchange', openLanHelp);
   }
+  if (document.body.dataset.page === 'explore') {
+    // Chord names only: the first line of the published vocal arrangement.
+    const keys = { G: ['Gadd9','Bm','Em7','Am7','Am7','D'],
+                   F: ['Fadd9','Am','Dm7','Gm7','Gm7','C'],
+                   Eb: ['E♭add9','Gm','Cm7','Fm7','Fm7','B♭'] };
+    const controls = document.querySelector('.key-row');
+    const cells = document.querySelectorAll('#chords > span');
+    if (controls && cells.length === 6) {
+      controls.hidden = false;
+      for (const button of controls.querySelectorAll('button')) {
+        button.addEventListener('click', () => {
+          const names = keys[button.dataset.key];
+          if (!names) return;
+          controls.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+          cells.forEach((cell,index) => { cell.textContent = names[index]; });
+        });
+      }
+    }
+  }
   const agent=navigator.userAgent;
   const isIPad=/Macintosh/i.test(agent)&&navigator.maxTouchPoints>1;
   const platform=/Android/i.test(agent)?['android','Android']:/Windows/i.test(agent)?['windows','Windows']:!isIPad&&/Macintosh/i.test(agent)?['macos','macOS']:null;
@@ -26,7 +55,16 @@
     const primary=document.querySelector('#primary-download');
     if(primary){primary.href='./download.html#'+id;primary.firstChild.textContent=(id==='macos'?'查看 macOS Beta':'下载 '+label)+' ';}
     const rec=document.querySelector('#download-rec');
-    if(rec){const link=document.createElement('a');link.href='#'+id;link.textContent='查看 '+label+' 安装包 →';rec.append('按当前设备推荐：'+label,link);rec.hidden=false;}
+    if(rec){const link=document.createElement('a');link.href='#'+id;link.textContent='查看 '+label+' 安装包';rec.append('当前设备：'+label,link);rec.hidden=false;
+      const row = document.getElementById(id);
+      if (row) {
+        row.classList.add('recommended');
+        const list = row.closest('.downloads');
+        // Keep keyboard and visual order identical on phones. The bare
+        // HTML still exposes all three platforms when scripting is off.
+        if (list && list.firstElementChild !== row) list.prepend(row);
+      }
+    }
   }
   // Use the app's variation-selector envelope without recompressing the score.
   function stealthMessage(token,caption){
