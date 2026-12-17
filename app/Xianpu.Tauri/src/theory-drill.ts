@@ -148,7 +148,7 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
     const [start] = drillWindow(preset, root, tuning, positionId, bounds, options);
     const frets = (preset.pattern.endsWith("1324") ? [0, 2, 1, 3] : [0, 1, 2, 3]).map((fret) => start + fret);
     const ascending = tuning.flatMap((_, string) => frets.map((fret) => spot(tuning, string, fret)));
-    groups = single([...ascending, ...ascending.slice(0, -4).reverse()]);
+    groups = single([...ascending, ...ascending.slice().reverse()]);
   } else if (preset.pattern.startsWith("Slide")) {
     groups = slideHighway(preset, root, tuning);
   } else if (preset.pattern.startsWith("DoubleStop")) {

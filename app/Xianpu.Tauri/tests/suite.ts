@@ -56,6 +56,20 @@ const std = [40, 45, 50, 55, 59, 64];
 assert.deepEqual(cagedPositionBands("C:0")?.[0], [0, 3]);
 assert.deepEqual(cagedPositionBands("C:12")?.[0], [12, 15]);
 assert.equal(cagedPositionBands("ALL"), undefined);
+// Spider drills train each finger permutation in both directions on every string.
+for (const [id, frets] of [["u1_spider_1234", [5, 6, 7, 8]], ["u1_spider_1324", [5, 7, 6, 8]]] as const) {
+  const preset = drillPresets.find((p) => p.id === id)!;
+  const steps = generateDrill(preset, 0, std);
+  assert.equal(steps.length, 48, id + ": all six strings play four notes in each direction");
+  const ascending = std.flatMap((midi, string) => frets.map((fret) => ({ string, fret, midi: midi + fret })));
+  assert.deepEqual(steps.flatMap((s) => s.notes), [...ascending, ...ascending.slice().reverse()]);
+  const bars = drillScore(preset, 0, std, preset.bpm, steps).TabSections![0].Bars;
+  assert.deepEqual(bars.map((bar) => bar.Notes.length), [16, 16, 16]);
+  assert.deepEqual(bars[1].Notes.slice(8, 12).map((note) => [note.StringIndex, note.Fret]),
+    frets.slice().reverse().map((fret) => [0, String(fret)]));
+  const moved = generateDrill(preset, 0, std, "", undefined, { fixedWindowStartFret: 7 });
+  assert.deepEqual(moved.slice(24, 28).map((s) => s.notes[0].fret), frets.slice().reverse().map((fret) => fret + 2));
+}
 const spider = drillPresets.find((preset) => preset.id === "u1_spider_1324")!;
 const firstSpiderNotes = (id: string, window?: readonly [number, number]) =>
   generateDrill({ ...spider, position: defaultDrillPosition }, 0, std, id, window).slice(0, 4).map((step) => step.notes[0].fret);
