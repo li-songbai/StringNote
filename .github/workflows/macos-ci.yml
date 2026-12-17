@@ -64,18 +64,19 @@ jobs:
           workspaces: '. -> target-macos-ci'
           key: macos-${{ matrix.target }}
           cache-on-failure: false
-      - name: Install frontend dependencies and test
+      - name: Install frontend dependencies, test and build
         working-directory: app/Xianpu.Tauri
         run: |
           npm ci
           npm test
+          npm run build
       - name: Clippy and Rust tests
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
       - name: Build QA app (not notarized)
         working-directory: app/Xianpu.Tauri
-        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app -- --locked
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app --config '{"build":{"beforeBuildCommand":""}}' -- --locked
       - name: Build QA disk image
         shell: bash
         run: |
