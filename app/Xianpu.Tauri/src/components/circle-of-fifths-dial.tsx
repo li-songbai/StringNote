@@ -23,7 +23,7 @@ export function CircleOfFifthsDial({
   const visited = new Set(visitedPitches.map(pitchClass));
   const cx = 42;
   const cy = 42;
-  const ringR = 31;
+  const ringR = 30;
 
   return (
     <div
@@ -38,8 +38,8 @@ export function CircleOfFifthsDial({
         role="img"
         aria-label={`当前调 ${pitchNames[cur]}，下一调 ${pitchNames[nxt]}`}
       >
-        <circle cx={cx} cy={cy} r="39" className="fill-background stroke-border" strokeWidth="1.2" />
-        <circle cx={cx} cy={cy} r="18" className="fill-accent/60 stroke-border/70" strokeWidth="1" />
+        <circle cx={cx} cy={cy} r="40" className="fill-background stroke-border" strokeWidth="1.2" />
+        <circle cx={cx} cy={cy} r="18.5" className="fill-accent/60 stroke-border/70" strokeWidth="1" />
         {CLOCKWISE_PITCHES.map((pc, index) => {
           const angle = ((-90 + index * 30) * Math.PI) / 180;
           const x = cx + Math.cos(angle) * ringR;
@@ -52,7 +52,7 @@ export function CircleOfFifthsDial({
               <circle
                 cx={x}
                 cy={y}
-                r={isCur ? 9 : 7.4}
+                r={isCur ? 8 : 6.6}
                 className={
                   isCur
                     ? "fill-primary"
@@ -97,10 +97,10 @@ export function CircleOfFifthsDial({
         </text>
         <text
           x={cx}
-          y={cy + 8}
+          y={cy + 6.5}
           textAnchor="middle"
           dominantBaseline="central"
-          fontSize="7"
+          fontSize="6.4"
           fontWeight="600"
           className="fill-muted-foreground"
         >
@@ -122,7 +122,7 @@ export function CircleOfFifthsDial({
           <span className="mx-1.5 text-muted-foreground">→</span>
           预告 <span className="text-amber-600 dark:text-amber-400">{pitchNames[nxt]} 调</span>
         </div>
-        <div className="text-[11px] text-muted-foreground">
+        <div className="hidden text-[11px] text-muted-foreground sm:block">
           原地窗框不移把位，靠顺次切换调性中心把 12 调指板彻底打通。
         </div>
       </div>

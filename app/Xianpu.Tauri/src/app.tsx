@@ -773,7 +773,7 @@ export function App() {
 
   return (
     <NearbyProvider>
-    <div className="flex h-screen flex-col overflow-clip bg-[var(--canvas)] text-foreground"
+    <div className="flex h-full flex-col overflow-clip bg-[var(--canvas)] text-foreground"
       data-android-layout={androidLayout}
       data-mobile-task={mobileTask || undefined}
       data-android-settings={androidSettingsOpen || undefined}

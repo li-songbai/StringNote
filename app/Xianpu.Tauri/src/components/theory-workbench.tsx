@@ -9,6 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { degreeLabel, pitchClass, pitchNames } from "@/theory";
 import { computeCloseVoiceTriads, computeShellVoicings, type VoicingLensKind } from "@/theory-coaches";
 import type { TheoryNote } from "@/theory-notebook";
@@ -25,8 +26,8 @@ const chips = "flex flex-wrap items-center gap-1.5";
 export function StudioPills<T extends string>({ options, value, onChange, label }: {
   options: readonly (readonly [T, ReactNode])[]; value: T; onChange: (value: T) => void; label: string;
 }) {
-  return <ToggleGroup type="single" size="sm" variant="outline" aria-label={label} value={value}
-    className="flex-wrap" onValueChange={(next) => {
+  return <ToggleGroup type="single" size="sm" variant="outline" spacing={1} aria-label={label} value={value}
+    className="studio-pills flex-wrap" onValueChange={(next) => {
       const match = options.find(([id]) => id === next);
       if (match) onChange(match[0]);
     }}>
@@ -54,13 +55,14 @@ function VoicingDiagram({ shape }: { shape: Shape }) {
 }
 
 export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord, onChord, picked, onClear, matches,
-  shape, shapes, shapeIndex, onShape, onCustomVoicing, loading, play, addToGroove }: {
+  shape, shapes, shapeIndex, onShape, onCustomVoicing, loading, play, addToGroove, compactMobile = false }: {
   root: number; degrees: number[]; tuning: number[]; reverse: boolean; onReverse: (value: boolean) => void;
   chord: string; onChord: (value: string) => void; picked: Shape; onClear: () => void; matches: string[];
   shape?: Shape; shapes: Shape[]; shapeIndex: number; onShape: (value: number) => void;
   onCustomVoicing?: (shape: Shape | null) => void; loading: boolean;
   play: (points: AnatomyNote[], mode: AnatomyPlayback) => void;
   addToGroove: (chord: string, shape: Shape) => void;
+  compactMobile?: boolean;
 }) {
   const [diatonic, setDiatonic] = useState(true);
   const [explore, setExplore] = useState(false);
@@ -99,7 +101,8 @@ export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord,
         {matches.length ? <div className={chips}>{matches.map((m) =>
           <Button key={m} type="button" size="sm" variant={title === m ? "secondary" : "outline"} onClick={() => setMatch(m)}>{m}</Button>)}</div>
           : <p className="text-xs text-muted-foreground">选中多个音后查看候选和弦。</p>}
-      </> : <>
+      </> : <AndroidDisclosure compact={compactMobile} label="切换和弦" hint={chord}>
+        <div className="grid gap-2.5">
         <div className={chips}>
           <StudioPills<"key" | "free"> value={diatonic ? "key" : "free"} onChange={(mode) => setDiatonic(mode === "key")} label="根音范围"
             options={[["key", "调内 1–7级"], ["free", "自由 12音"]]} />
@@ -116,7 +119,8 @@ export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord,
           <Input aria-label="自由输入和弦" value={draft} maxLength={24} placeholder="如 Cmaj7 或 G/B" onChange={(event) => setDraft(event.target.value)} />
           <Button type="submit" size="sm" disabled={!draft.trim()}>解剖</Button>
         </form>
-      </>}
+        </div>
+      </AndroidDisclosure>}
     </div>
     <Card className={`${part} studio-anatomy-report`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -178,7 +182,7 @@ export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord,
         </div>
         {isSpecialLens ? (
           lensVoicings.length ? (
-            <div className={chips}>{lensVoicings.map((item, idx) => (
+            <div className="studio-anatomy-gallery">{lensVoicings.map((item, idx) => (
               <button key={item.frets.map((f) => f ?? "x").join(",")} type="button" aria-pressed={idx === lensIdx}
                 className={"grid cursor-pointer justify-items-center rounded-lg border p-1.5 text-[10px] " + (idx === lensIdx ? "border-[var(--tint-border)] bg-accent text-accent-foreground" : "border-border hover:bg-secondary")}
                 onClick={() => {
@@ -193,11 +197,11 @@ export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord,
             ))}</div>
           ) : <p className="text-xs text-muted-foreground">当前和弦暂无此类紧凑指法（如强力和弦无三音）。</p>
         ) : (
-          <div className={chips}>{gallery.map(({ shape: item, index }) =>
+          <div className="studio-anatomy-gallery">{gallery.map(({ shape: item, index }) =>
             <button key={index} type="button" aria-label={`选择把位 ${index + 1}`} aria-pressed={index === shapeIndex}
-              className={"cursor-pointer rounded-lg border p-1 text-[10px] " + (index === shapeIndex ? "border-[var(--tint-border)] bg-accent text-accent-foreground" : "border-border hover:bg-secondary")}
+              className={"grid cursor-pointer justify-items-center rounded-lg border p-1.5 text-[10px] " + (index === shapeIndex ? "border-[var(--tint-border)] bg-accent text-accent-foreground" : "border-border hover:bg-secondary")}
               onClick={() => { onShape(index); play(item.flatMap((fret, string) => fret === null ? [] : [{ fret, string }]), "strum"); }}>
-              <VoicingDiagram shape={item} />{item.map((fret) => fret ?? "×").join(" · ")}
+              <VoicingDiagram shape={item} /><span className="tabular-nums">{item.map((fret) => fret ?? "×").join(" · ")}</span>
             </button>)}</div>
         )}
       </>}

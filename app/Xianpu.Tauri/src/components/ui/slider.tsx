@@ -26,7 +26,7 @@ function Slider({
       min={min}
       max={max}
       className={cn(
-        "relative flex w-full touch-none select-none items-center data-[disabled]:opacity-50",
+        "relative flex min-h-6 w-full touch-none select-none items-center py-1.5 [@media(pointer:coarse)]:min-h-9 [@media(pointer:coarse)]:py-3 data-[disabled]:opacity-50",
         className,
       )}
       {...props}
@@ -47,7 +47,7 @@ function Slider({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           aria-valuetext={ariaValueText}
-          className="block size-3.5 shrink-0 rounded-full border border-primary/70 bg-background shadow-xs transition-[transform,box-shadow] hover:scale-110 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:pointer-events-none"
+          className="block size-3.5 shrink-0 rounded-full border border-primary/70 bg-background shadow-xs transition-[transform,box-shadow] hover:scale-110 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:pointer-events-none [@media(pointer:coarse)]:size-4.5"
         />
       ))}
     </SliderPrimitive.Root>

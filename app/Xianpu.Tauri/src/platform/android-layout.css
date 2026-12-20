@@ -424,6 +424,7 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .theory-studio[data-android-learning="drill"] .theory-workbench-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .theory-studio[data-android-learning] .theory-workbench-tabs button {
   justify-content: center; min-width: 0; gap: 3px; padding: 5px 2px; border: 1px solid transparent; border-radius: 9px;
+  overflow: hidden; text-overflow: ellipsis;
 }
 .theory-studio[data-android-learning] .theory-workbench-tabs button[aria-selected="true"] {
   background: var(--tint); border-color: var(--tint-border);
@@ -512,7 +513,7 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .theory-studio[data-android-landscape-learning] .theory-board-card [data-android-fit="position"] .theory-cell span {
   height: clamp(12px, calc((100cqh - 104px) / 6), 19px);
   width: clamp(12px, calc((100cqh - 104px) / 6), 19px);
-  font-size: clamp(9px, calc((100cqh - 116px) / 9), 12px);
+  font-size: clamp(8px, calc((100cqh - 116px) / 10), 10px);
 }
 .theory-studio[data-android-landscape-learning] .theory-board-card .android-open-string-panel { gap: 4px; padding: 6px; }
 .theory-studio[data-android-landscape-learning] .theory-board-card .android-open-strings button { min-height: 38px; }
@@ -701,3 +702,23 @@ html[data-platform="android"] .custom-chord-text[data-compact-closed] { display:
   .custom-chord-dialog .custom-chord-preview > div > svg { height: clamp(46px, 16dvh, 76px); }
   .custom-chord-dialog .custom-chord-preview button { min-height: 29px; }
 }
+
+/* Mobile Chord Anatomy & Real-Song Deck: compact padding, touch targets, single scroll. */
+[data-mobile-task] .studio-anatomy-layout { gap: 8px; }
+[data-mobile-task] .studio-anatomy-controls { padding: 8px 10px; gap: 7px; }
+[data-mobile-task] .studio-anatomy-report { padding: 10px 11px; gap: 10px; }
+[data-mobile-task] .studio-pills [data-slot="toggle-group-item"] { min-height: 34px; height: auto; padding-block: 4px; padding-inline: 8px; }
+[data-mobile-task] .studio-anatomy-strings { gap: 3px; }
+[data-mobile-task] .studio-anatomy-strings > button { padding-block: 6px; font-size: 11px; }
+[data-mobile-task] .studio-anatomy-gallery { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 5px; }
+[data-mobile-task] .fretboard-commands :is([data-slot="button"], [data-slot="toggle"], [data-slot="toggle-group-item"], [data-slot="select-trigger"]) {
+  min-height: 34px; height: auto;
+}
+[data-mobile-task] .real-song-deck { gap: 8px; }
+[data-mobile-task] .real-song-panel { padding: 8px; }
+[data-mobile-task] .real-song-box { padding: 8px 10px; }
+[data-mobile-task] .real-song-list > button { min-height: 38px; padding-block: 7px; }
+[data-mobile-task] .real-song-box :is([data-slot="button"], [data-slot="toggle-group-item"]) { min-height: 36px; }
+[data-mobile-task] .real-song-box .real-song-row { gap: 6px; }
+[data-android-layout="medium"] .theory-studio { height: auto; min-height: 100%; }
+[data-android-layout="medium"] .theory-workbench-stage { flex: 0 0 auto; min-height: auto; overflow: visible; }

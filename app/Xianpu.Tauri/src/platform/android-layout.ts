@@ -13,8 +13,8 @@ function subscribe(change: () => void) {
 }
 
 function getSnapshot(): AndroidLayout {
-  if (matchMedia(short).matches) return "short";
   if (matchMedia(narrow).matches) return "phone";
+  if (matchMedia(short).matches) return "short";
   if (matchMedia(medium).matches) return "medium";
   return "expanded";
 }
