@@ -1,5 +1,6 @@
 import "./practice-recipes";
 import "./android-update";
+import "./pitch";
 import { prepareAiImport } from "../src/ai-import-preview";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "../src/tab-block";
