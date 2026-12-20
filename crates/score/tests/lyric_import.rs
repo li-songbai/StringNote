@@ -9,8 +9,8 @@ fn imports_timed_lyrics_and_legacy_metadata() {
     assert_eq!(score.artist(), "歌手");
     assert_eq!(score.original_key, "G");
     assert_eq!(score.selected_key, "F#m");
-    let exported = serde_json::to_value(score).unwrap();
-    assert_eq!(exported["Capo"], "2品");
+    let exported = serde_json::to_value(&score).unwrap();
+    assert_eq!(exported["Capo"], "2");
     assert_eq!(exported["Lines"][0]["PartTitle"], "主歌");
     assert_eq!(exported["Lines"][0]["Text"], "前句");
     assert_eq!(exported["Lines"][1]["Text"], "后句");
@@ -27,4 +27,16 @@ fn imports_gbk_plain_text_and_uses_only_blank_lines_to_split_crlf_sections() {
     assert_eq!(lines[1]["PartTitle"], json!(null));
     assert_eq!(lines[2]["PartTitle"], "段落 2");
     assert!(Score::import_lyrics(b"RIFF\0\0", "音频").is_err());
+}
+
+#[test]
+fn normalizes_chinese_numeral_and_no_capo_metadata() {
+    let score = Score::import_lyrics("原调：D  选调：C  变调夹：二品\n第一句歌词".as_bytes(), "中文变调夹").unwrap();
+    assert_eq!(serde_json::to_value(&score).unwrap()["Capo"], "2");
+
+    let high = Score::import_lyrics("变调夹：十二品\n第一句歌词".as_bytes(), "高品").unwrap();
+    assert_eq!(serde_json::to_value(&high).unwrap()["Capo"], "12");
+
+    let none = Score::import_lyrics("变调夹：不夹\n第一句歌词".as_bytes(), "不夹").unwrap();
+    assert!(serde_json::to_value(&none).unwrap().get("Capo").is_none());
 }

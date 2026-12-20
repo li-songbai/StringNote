@@ -248,8 +248,13 @@ fn render_tab(
         let step_start = timeline;
         timeline = (elapsed * f64::from(SAMPLE_RATE)).round() as usize;
         let step_end = timeline.min(last);
-        if (window.is_none() && elapsed > 600.0) || step_end.saturating_sub(first) > SAMPLE_RATE as usize * 600 {
-            return Err("六线谱试听时段超过 10 分钟。".into());
+        let max_window_frames = SAMPLE_RATE as usize * 1_200;
+        if (window.is_none() && elapsed > 600.0) || step_end.saturating_sub(first) > max_window_frames {
+            return Err(if window.is_some() {
+                "六线谱试听时段超过 20 分钟。".into()
+            } else {
+                "六线谱试听时段超过 10 分钟。".into()
+            });
         }
         let frames = timeline - step_start;
         if frames == 0 { continue; }

@@ -267,3 +267,95 @@ fn structural_edits_keep_legacy_tab_anchors_and_section_heading() {
         .unwrap();
     assert_eq!(score.lines.len(), 1);
 }
+
+#[test]
+fn edit_text_never_lands_chord_position_inside_utf16_surrogate_pair() {
+    let mut score: Score = decode_json(
+        r#"{"Lines":[{"Text":"一二三","Chords":[{"Name":"C","Position":2}]}]}"#.as_bytes(),
+    )
+    .unwrap();
+    score.lines[0].edit_text("😎");
+    let pos = score.lines[0].chords[0].position;
+    assert!(matches!(pos, 0 | 2), "mid-surrogate offset: {pos}");
+    assert!(score.lines[0].move_chord(0, pos, false));
+
+    let mut emoji: Score = decode_json(
+        r#"{"Lines":[{"Text":"😀😁","Chords":[{"Name":"Am","Position":2}]}]}"#.as_bytes(),
+    )
+    .unwrap();
+    emoji.lines[0].edit_text("😎");
+    let emoji_pos = emoji.lines[0].chords[0].position;
+    assert!(matches!(emoji_pos, 0 | 2), "mid-surrogate offset: {emoji_pos}");
+    assert!(emoji.lines[0].move_chord(0, emoji_pos, false));
+}
+
+#[test]
+fn remove_line_never_stamps_part_title_onto_reference_line_or_orphans_reference() {
+    let mut score: Score = decode_json(
+        r#"{
+        "Lines": [
+            {"Text":"主歌一句","PartTitle":"主歌","RepeatCount":1},
+            {"Text":"桥段一句","PartTitle":"桥段","RepeatCount":2},
+            {"Text":"→ 反复 [主歌]","IsReferenceLine":true}
+        ]
+    }"#
+        .as_bytes(),
+    )
+    .unwrap();
+    // Removing sole line of 桥段 followed by a reference line must NOT stamp PartTitle onto the reference line.
+    score
+        .edit_lyric_structure(LyricStructureEdit::Remove { index: 1 })
+        .unwrap();
+    let exported = serde_json::to_value(&score).unwrap();
+    assert_eq!(exported["Lines"][1]["IsReferenceLine"], true);
+    assert!(exported["Lines"][1].get("PartTitle").is_none());
+    assert!(exported["Lines"][1].get("RepeatCount").is_none());
+
+    // Deleting the sole source line of 主歌 while → 反复 [主歌] still exists must be refused.
+    assert!(
+        score
+            .edit_lyric_structure(LyricStructureEdit::Remove { index: 0 })
+            .is_err()
+    );
+}
+
+#[test]
+fn compact_layout_validates_alternate_rows_and_deduplicates_seam_chords() {
+    let mut score: Score = decode_json(
+        r#"{
+        "Lines": [
+            {"Text":"前句","Chords":[{"Name":"C","Position":2,"BeforeChar":false}]},
+            {"Text":"后句","Chords":[{"Name":"G","Position":0,"BeforeChar":true},{"Name":"Am","Position":0,"BeforeChar":false}]}
+        ]
+    }"#
+        .as_bytes(),
+    )
+    .unwrap();
+    let bad: LyricStructureEdit = serde_json::from_value(serde_json::json!({
+        "kind": "compactLayout",
+        "rows": [
+            {"text": "", "alternate": ["非法空主行"]},
+            {"text": "后句", "alternate": []}
+        ],
+        "joins": []
+    }))
+    .unwrap();
+    assert!(score.edit_lyric_structure(bad).is_err());
+
+    let join: LyricStructureEdit = serde_json::from_value(serde_json::json!({
+        "kind": "compactLayout",
+        "rows": [
+            {"text": "前句", "alternate": []},
+            {"text": "后句", "alternate": []}
+        ],
+        "joins": [{"index": 0, "separator": ""}]
+    }))
+    .unwrap();
+    score.edit_lyric_structure(join).unwrap();
+    assert_eq!(score.lines.len(), 1);
+    // Seam chords at offset 2: before_char=true must precede before_char=false, and duplicate (2, false) deduped.
+    let chords = &score.lines[0].chords;
+    assert_eq!(chords.len(), 2);
+    assert_eq!((chords[0].position, chords[0].before_char), (2, true));
+    assert_eq!((chords[1].position, chords[1].before_char), (2, false));
+}

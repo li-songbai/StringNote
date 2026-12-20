@@ -1,4 +1,4 @@
-use crate::{Score, decode_json};
+use crate::{Score, decode_score_file};
 use std::io::{self, Read};
 
 mod body;
@@ -7,7 +7,7 @@ const MAX_COMPRESSED: usize = 256 * 1024;
 const MAX_DECOMPRESSED: usize = 2 * 1024 * 1024;
 
 pub fn decode_legacy_share_v1(compressed: &[u8]) -> io::Result<Score> {
-    decode_json(&decompress(compressed)?)
+    decode_score_file(&decompress(compressed)?)
 }
 
 fn decompress(compressed: &[u8]) -> io::Result<Vec<u8>> {

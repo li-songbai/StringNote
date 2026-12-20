@@ -53,6 +53,34 @@ pub(super) fn legacy_link(value: Option<&Value>) -> TabPlaybackLink {
     }
 }
 
+fn sanitize_step_links(steps: &mut [TabPlaybackStep]) {
+    // The next note must be in this visit or the immediately following played bar.
+    // A loop filter can leave gaps between original visits, even when steps are adjacent.
+    let mut next = [None; 6];
+    for step in steps.iter_mut().rev() {
+        if step.is_rest || step.strike == TabStrike::Mute {
+            next.fill(None);
+            continue;
+        }
+        for (string, target) in next.iter_mut().enumerate() {
+            if step.dead_strings & (1 << string) != 0 {
+                *target = None;
+            }
+        }
+        for note in &mut step.notes {
+            let Some(target) = next.get_mut(usize::from(note.string)) else { continue };
+            let valid = target.is_some_and(|(visit, pitch)| {
+                visit <= step.visit + 1
+                    && (note.link_to_next != TabPlaybackLink::Tie || pitch == note.pitch)
+            });
+            if !valid {
+                note.link_to_next = TabPlaybackLink::None;
+            }
+            *target = Some((step.visit, note.pitch));
+        }
+    }
+}
+
 impl Score {
     pub fn tab_editor_preview(
         &self,
@@ -72,31 +100,7 @@ impl Score {
             }
             None => self.tab_preview(index)?,
         };
-        // The next note must be in this visit or the immediately following played bar.
-        // A loop filter can leave gaps between original visits, even when steps are adjacent.
-        let mut next = [None; 6];
-        for step in steps.iter_mut().rev() {
-            if step.is_rest || step.strike == TabStrike::Mute {
-                next.fill(None);
-                continue;
-            }
-            for (string, target) in next.iter_mut().enumerate() {
-                if step.dead_strings & (1 << string) != 0 {
-                    *target = None;
-                }
-            }
-            for note in &mut step.notes {
-                let Some(target) = next.get_mut(usize::from(note.string)) else { continue };
-                let valid = target.is_some_and(|(visit, pitch)| {
-                    visit <= step.visit + 1
-                        && (note.link_to_next != TabPlaybackLink::Tie || pitch == note.pitch)
-                });
-                if !valid {
-                    note.link_to_next = TabPlaybackLink::None;
-                }
-                *target = Some((step.visit, note.pitch));
-            }
-        }
+        sanitize_step_links(&mut steps);
         Ok(steps)
     }
 
@@ -114,6 +118,7 @@ impl Score {
         if steps.is_empty() {
             return Err("循环范围内没有可播放的小节。");
         }
+        sanitize_step_links(&mut steps);
         Ok(steps)
     }
 

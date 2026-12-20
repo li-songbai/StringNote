@@ -20,7 +20,8 @@ pub use history::{HistoryAction, HistoryState, ScoreState};
 pub use legacy::{LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_theory_notes};
 pub use legacy_backing::LegacyBackingImport;
 pub use legacy_migrate::{
-    LegacyLibraryDetection, LegacyMigrationReport, LegacyPreferences, detect_legacy_wpf_library_in,
+    LegacyLibraryDetection, LegacyMigrationReport, LegacyPreferences, PreparedLegacyMigration,
+    detect_legacy_wpf_library_in, prepare_legacy_directory_migration,
 };
 pub use notebook::NotebookCard;
 pub use media_cleanup::{MediaCleanupPreview, MediaCleanupResult};
@@ -445,7 +446,16 @@ impl Library {
 
     pub fn load(&self, id: &str) -> Result<Entry> {
         let mut entry = self.load_for_playback(id)?;
-        entry.pack.audio = entry.audio_path.as_ref().map(fs::read).transpose()?;
+        entry.pack.audio = entry
+            .audio_path
+            .as_ref()
+            .map(|path| -> Result<Vec<u8>> {
+                if !path.is_file() {
+                    return Err("伴奏文件缺失。".into());
+                }
+                Ok(fs::read(path)?)
+            })
+            .transpose()?;
         Ok(entry)
     }
 
@@ -465,11 +475,7 @@ impl Library {
                 if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                     return Err("伴奏文件索引无效。".into());
                 }
-                let path = self.assets.join(hash);
-                if !path.is_file() {
-                    return Err("伴奏文件缺失。".into());
-                }
-                Ok(path)
+                Ok(self.assets.join(hash))
             })
             .transpose()?;
         let score = decode_json(json.as_bytes())?;

@@ -776,3 +776,47 @@ fn explicitly_clearing_or_choosing_an_ending_drops_only_the_edited_imported_mask
         else { assert_eq!(bar_visits(&edited), [0]); }
     }
 }
+
+#[test]
+fn tab_loop_preview_and_tab_preview_clear_dangling_links_across_gaps() {
+    let score = decode_score_file(br#"{"Title":"Link sanitize","Lines":[],"TabSections":[{
+      "Bars":[
+        {"RepeatStart":true,"Notes":[{"Column":0,"StringIndex":0,"Fret":"3"}]},
+        {"Notes":[{"Column":0,"StringIndex":0,"Fret":"5","LinkToNext":"Slide"}]},
+        {"RepeatEnd":true,"RepeatCount":2,"Notes":[{"Column":0,"StringIndex":0,"Fret":"7","LinkToNext":"Tie"}]}
+      ]}]}"#)
+    .unwrap();
+    // Loop over bars [0, 1] skips bar 2, leaving bar 1's Slide pointing across a visit gap.
+    let looped = score.tab_loop_preview(0, [0, 1]).unwrap();
+    for step in &looped {
+        if step.bar == 1 {
+            assert_eq!(step.notes[0].link_to_next, TabPlaybackLink::None);
+        }
+    }
+    // Full sanitized preview's final bar has a Tie with no following note on that string.
+    let full = score.tab_editor_preview(0, None).unwrap();
+    assert_eq!(full.last().unwrap().notes[0].link_to_next, TabPlaybackLink::None);
+}
+
+#[test]
+fn insert_section_normalizes_columns_and_rejects_out_of_range_capo() {
+    let mut score = decode_score_file(br#"{"Title":"Insert","Lines":[],"TabSections":[]}"#).unwrap();
+    let bad_capo: TabEdit = serde_json::from_value(serde_json::json!({
+        "kind": "insertSection",
+        "placement": {"kind": "outro"},
+        "source": {"ColumnsPerBar": 8, "CapoFretOverride": 15, "Bars": [{}]}
+    }))
+    .unwrap();
+    assert!(score.edit_tab(bad_capo).is_err());
+
+    let clamped: TabEdit = serde_json::from_value(serde_json::json!({
+        "kind": "insertSection",
+        "placement": {"kind": "outro"},
+        "source": {"ColumnsPerBar": 200, "Bars": [{"ColumnCount": 0}, {"ColumnCount": 99}]}
+    }))
+    .unwrap();
+    score.edit_tab(clamped).unwrap();
+    assert_eq!(score.tab_sections[0].columns_per_bar, 64);
+    assert_eq!(score.tab_sections[0].bars[0].column_count, 64);
+    assert_eq!(score.tab_sections[0].bars[1].column_count, 64);
+}

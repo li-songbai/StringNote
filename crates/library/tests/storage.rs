@@ -1887,3 +1887,82 @@ fn inserts_tab_block_in_a_single_undoable_revision() {
     let redone = store.move_history(&song.id, undone.revision, HistoryAction::Redo).unwrap();
     assert_eq!(redone.score, edited.score);
 }
+
+#[test]
+fn missing_backing_asset_still_allows_opening_and_detaching_score() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Library::open(temp.path()).unwrap();
+    let song = store.import(pack()).unwrap();
+    let wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00".to_vec();
+    let attached = store
+        .attach_backing(&song.id, song.revision, "demo.wav", wav)
+        .unwrap();
+    let asset = attached.audio_path.clone().unwrap();
+    fs::remove_file(&asset).unwrap();
+
+    // Workspace open and duplicate still work even though backing audio file is missing on disk.
+    let reopened = store.load_for_playback(&song.id).unwrap();
+    assert_eq!(reopened.pack.score.title, song.pack.score.title);
+    assert!(store.load(&song.id).is_err());
+    let duplicated = store.duplicate_score(&song.id, reopened.revision).unwrap();
+    assert!(duplicated.pack.score.title.contains("副本"));
+    let detached = store.detach_backing(&song.id, reopened.revision).unwrap();
+    assert!(detached.audio_path.is_none());
+}
+
+#[test]
+fn safety_snapshot_rotation_never_deletes_manual_snapshots() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Library::open(temp.path()).unwrap();
+    let song = store.import(pack()).unwrap();
+    let manual = store.create_manual_snapshot().unwrap();
+    for step in 0..17 {
+        let current = store.load_for_playback(&song.id).unwrap();
+        store.restore_snapshot(&manual.id).unwrap();
+        let latest = store.load_for_playback(&current.id).unwrap();
+        let _ = store.edit(&current.id, latest.revision, |score| {
+            score.title = format!("里程碑 {step}");
+            Ok::<_, &str>(())
+        });
+    }
+    let snapshots = store.list_snapshots().unwrap();
+    assert!(
+        snapshots.iter().any(|snap| snap.id == manual.id && snap.kind == "manual"),
+        "manual snapshot was evicted by safety snapshot rotation"
+    );
+    let safety_count = snapshots.iter().filter(|snap| snap.kind == "safety").count();
+    assert!(safety_count <= 15);
+}
+
+#[test]
+fn legacy_migration_handles_long_non_ascii_notebook_id_without_panicking() {
+    let temp = tempfile::tempdir().unwrap();
+    let legacy_dir = temp.path().join("legacy");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let long_chinese_id = "指板笔记".repeat(30); // 360 UTF-8 bytes
+    let library_json = serde_json::json!({
+        "Songs": [{"Title": "旧谱", "Lines": [{"Text": "一句"}]}],
+        "TheoryNotes": [{
+            "Id": long_chinese_id,
+            "Title": "长编号卡片",
+            "Tag": "CAGED",
+            "Content": "内容",
+            "Root": 0,
+            "Scale": "major",
+            "Layer": "scale"
+        }]
+    });
+    fs::write(
+        legacy_dir.join("library.json"),
+        serde_json::to_vec(&library_json).unwrap(),
+    )
+    .unwrap();
+    let dest = temp.path().join("dest");
+    let mut store = Library::open(&dest).unwrap();
+    let report = store.migrate_legacy_directory(&legacy_dir, None, |_| None).unwrap();
+    assert_eq!(report.songs_added, 1);
+    assert_eq!(report.notebook_cards_merged, 1);
+    let cards = store.theory_notebook().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].id.len() <= 256);
+}

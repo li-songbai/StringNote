@@ -214,13 +214,16 @@ impl Library {
         ensure_snapshot_db_size(tmp.as_file().metadata()?.len(), MAX_SNAPSHOT_DB_BYTES)?;
         tmp.as_file().sync_all()?;
         tmp.persist_noclobber(directory.join(&id))?;
-        let auto = kind == "auto";
-        let keep = if auto { AUTO_KEEP } else { SAFETY_KEEP };
-        for old in self.list_snapshots()?.into_iter()
-            .filter(|old| old.id != id && (old.kind == "auto") == auto)
-            .skip(keep - 1)
-        {
-            let _ = fs::remove_file(directory.join(old.id));
+        if kind == "auto" || kind == "safety" {
+            let keep = if kind == "auto" { AUTO_KEEP } else { SAFETY_KEEP };
+            for old in self
+                .list_snapshots()?
+                .into_iter()
+                .filter(|old| old.id != id && old.kind == kind)
+                .skip(keep - 1)
+            {
+                let _ = fs::remove_file(directory.join(old.id));
+            }
         }
         Ok(snapshot)
     }

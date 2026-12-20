@@ -6,12 +6,38 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 use stringnote_score::decode_json;
 use tempfile::tempdir;
+
+const MAX_LEGACY_SETTINGS_BYTES: u64 = 1024 * 1024;
+const MAX_LEGACY_DB_BYTES: u64 = 128 * 1024 * 1024;
+
+pub struct PreparedLegacyMigration {
+    pub source_dir: PathBuf,
+    pub is_sqlite: bool,
+    pub snapshot: Vec<u8>,
+    pub preferences: Option<LegacyPreferences>,
+    pub durations: HashMap<String, f64>,
+}
+
+fn read_limited_file(path: &Path, max_bytes: u64, label: &str) -> Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(format!("{label}不是普通文件。").into());
+    }
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("{label}超过大小上限。").into());
+    }
+    Ok(bytes)
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +97,12 @@ struct WpfSettingsFile {
 }
 
 fn read_wpf_settings(default_wpf_dir: &Path) -> Option<(Option<PathBuf>, LegacyPreferences)> {
-    let bytes = fs::read(default_wpf_dir.join("settings.json")).ok()?;
+    let bytes = read_limited_file(
+        &default_wpf_dir.join("settings.json"),
+        MAX_LEGACY_SETTINGS_BYTES,
+        "旧版配置文件",
+    )
+    .ok()?;
     let parsed: WpfSettingsFile = decode_json(&bytes).ok()?;
     let custom_dir = (!parsed.custom_data_directory.trim().is_empty())
         .then(|| PathBuf::from(parsed.custom_data_directory.trim()));
@@ -89,21 +120,27 @@ fn read_wpf_settings(default_wpf_dir: &Path) -> Option<(Option<PathBuf>, LegacyP
 // A read-only SQLite connection can still update the source WAL index. Instead,
 // stream the files into a private directory and let SQLite rebuild its own -shm.
 fn legacy_file_digest(path: &Path, copy_to: Option<&Path>) -> Result<Option<[u8; 32]>> {
-    let mut source = match fs::File::open(path) {
-        Ok(file) => file,
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if !source.metadata()?.is_file() {
+    if !meta.is_file() {
         return Err("旧版曲库文件或日志不是普通文件。".into());
     }
+    let mut source = fs::File::open(path)?;
     let mut copy = copy_to.map(fs::File::create).transpose()?;
     let mut digest = Sha256::new();
     let mut buffer = [0; 32 * 1024];
+    let mut total = 0u64;
     loop {
         let count = source.read(&mut buffer)?;
         if count == 0 {
             break;
+        }
+        total = total.saturating_add(count as u64);
+        if total > MAX_LEGACY_DB_BYTES {
+            return Err("旧版曲库文件超过 128 MiB 上限。".into());
         }
         if let Some(file) = &mut copy {
             file.write_all(&buffer[..count])?;
@@ -152,7 +189,7 @@ fn snapshot_sqlite_from_dir(dir: &Path) -> Result<Vec<u8>> {
         return Err("无法生成独立的旧版曲库副本。".into());
     }
     conn.close().map_err(|(_, error)| error)?;
-    Ok(fs::read(temp_db)?)
+    read_limited_file(&temp_db, MAX_LEGACY_DB_BYTES, "旧版曲库副本")
 }
 
 fn supplemental_data(bytes: &[u8]) -> (bool, bool) {
@@ -224,7 +261,7 @@ fn inspect_directory(
 
     let json_path = dir.join("library.json");
     if json_path.is_file() {
-        let bytes = fs::read(&json_path).ok()?;
+        let bytes = read_limited_file(&json_path, MAX_LEGACY_DB_BYTES, "旧版 library.json").ok()?;
         let doc: serde_json::Value = decode_json(&bytes).ok()?;
         let song_count = doc
             .get("Songs")
@@ -264,6 +301,48 @@ pub fn detect_legacy_wpf_library_in(default_wpf_dir: &Path) -> Option<LegacyLibr
     inspect_directory(default_wpf_dir, false, preferences)
 }
 
+/// Reads and snapshots a legacy WPF directory (plus pre-probing audio durations)
+/// without holding the `Library` mutex.
+pub fn prepare_legacy_directory_migration(
+    source_dir: &Path,
+    default_wpf_dir: Option<&Path>,
+    duration_for: impl Fn(&[u8]) -> Option<f64>,
+) -> Result<PreparedLegacyMigration> {
+    if !source_dir.is_dir() {
+        return Err("所选旧版曲库目录不存在。".into());
+    }
+    let preferences = default_wpf_dir
+        .and_then(read_wpf_settings)
+        .map(|(_, prefs)| prefs)
+        .or_else(|| read_wpf_settings(source_dir).map(|(_, prefs)| prefs));
+    let (is_sqlite, snapshot) = if source_dir.join("stringnote.db").is_file() {
+        (true, snapshot_sqlite_from_dir(source_dir)?)
+    } else if source_dir.join("library.json").is_file() {
+        (
+            false,
+            read_limited_file(
+                &source_dir.join("library.json"),
+                MAX_LEGACY_DB_BYTES,
+                "旧版 library.json",
+            )?,
+        )
+    } else {
+        return Err("所选目录中未找到旧版 stringnote.db 或 library.json。".into());
+    };
+    let durations = if is_sqlite {
+        crate::legacy_backing::probe_legacy_backing_durations(&snapshot, source_dir, &duration_for)
+    } else {
+        HashMap::new()
+    };
+    Ok(PreparedLegacyMigration {
+        source_dir: source_dir.to_path_buf(),
+        is_sqlite,
+        snapshot,
+        preferences,
+        durations,
+    })
+}
+
 impl Library {
     /// Performs a read-only, non-destructive full migration from a legacy WPF directory
     /// (songs, custom chords, managed audio/deck tracks, drill history, theory notebook).
@@ -274,16 +353,18 @@ impl Library {
         duration_for: impl Fn(&[u8]) -> Option<f64>,
     ) -> Result<LegacyMigrationReport> {
         self.ensure_writable()?;
-        if !source_dir.is_dir() {
-            return Err("所选旧版曲库目录不存在。".into());
-        }
-        let preferences = default_wpf_dir
-            .and_then(read_wpf_settings)
-            .map(|(_, prefs)| prefs)
-            .or_else(|| read_wpf_settings(source_dir).map(|(_, prefs)| prefs));
+        let prepared = prepare_legacy_directory_migration(source_dir, default_wpf_dir, &duration_for)?;
+        self.apply_prepared_legacy_migration(prepared, duration_for)
+    }
 
+    pub fn apply_prepared_legacy_migration(
+        &mut self,
+        prepared: PreparedLegacyMigration,
+        duration_for: impl Fn(&[u8]) -> Option<f64>,
+    ) -> Result<LegacyMigrationReport> {
+        self.ensure_writable()?;
         let mut report = LegacyMigrationReport {
-            directory: source_dir.display().to_string(),
+            directory: prepared.source_dir.display().to_string(),
             songs_added: 0,
             songs_skipped: 0,
             backings_bound: 0,
@@ -291,19 +372,14 @@ impl Library {
             drill_entries_merged: 0,
             notebook_cards_merged: 0,
             warnings: Vec::new(),
-            preferences,
+            preferences: prepared.preferences,
         };
 
-        let (snapshot, imported) = if source_dir.join("stringnote.db").is_file() {
-            let bytes = snapshot_sqlite_from_dir(source_dir)?;
-            let imported = self.import_legacy_snapshot(&bytes)?;
-            (bytes, imported)
-        } else if source_dir.join("library.json").is_file() {
-            let bytes = fs::read(source_dir.join("library.json"))?;
-            let imported = self.import_legacy_json(&bytes)?;
-            (bytes, imported)
+        let snapshot = prepared.snapshot;
+        let imported = if prepared.is_sqlite {
+            self.import_legacy_snapshot(&snapshot)?
         } else {
-            return Err("所选目录中未找到旧版 stringnote.db 或 library.json。".into());
+            self.import_legacy_json(&snapshot)?
         };
         report.songs_added = imported.added;
         report.songs_skipped = imported.skipped;
@@ -311,7 +387,12 @@ impl Library {
         // Scores have committed. Report optional failures separately so a retry can
         // merge missing records without replacing existing songs or local edits.
         if imported.backing_tracks > 0 {
-            match self.import_legacy_backing(&snapshot, source_dir, duration_for) {
+            let durations = &prepared.durations;
+            let cached_duration = |bytes: &[u8]| -> Option<f64> {
+                let hash = crate::hex_digest(bytes);
+                durations.get(&hash).copied().or_else(|| duration_for(bytes))
+            };
+            match self.import_legacy_backing(&snapshot, &prepared.source_dir, cached_duration) {
                 Ok(backing) => {
                     report.backings_bound = backing.bound_ids.len();
                     report.deck_tracks_added = backing.independent_added;
@@ -421,16 +502,19 @@ fn legacy_values_to_notebook_cards(values: &[serde_json::Value]) -> Vec<Notebook
         let tag = if tag_raw.trim().is_empty() { "CAGED".to_string() } else { tag_raw.trim().to_string() };
         let body = get_str("Content", "content");
         let old_id = get_str("Id", "id").trim().to_ascii_lowercase();
-        let mut id = if old_id.is_empty() {
+        let id = if old_id.is_empty() {
             let payload = serde_json::json!([&title, &tag, &body, &snapshot]).to_string();
             let hex: String = Sha256::digest(payload.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             format!("legacy-wpf:{hex}")
         } else {
-            format!("legacy-wpf:{old_id}")
+            let candidate = format!("legacy-wpf:{old_id}");
+            if candidate.len() > 256 {
+                let hex: String = Sha256::digest(old_id.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+                format!("legacy-wpf:sha256:{hex}")
+            } else {
+                candidate
+            }
         };
-        if id.len() > 256 {
-            id.truncate(256);
-        }
         if !seen_ids.insert(id.clone()) {
             continue;
         }

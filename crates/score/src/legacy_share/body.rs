@@ -21,7 +21,11 @@ impl Reader<'_> {
             let title = self.string()?;
             let anchor = if flags & 0x20 != 0 { self.signed()? } else { -1 };
             let meter = if flags & 4 != 0 { self.string()? } else { "4/4".into() };
-            let columns = if flags & 8 != 0 { self.unsigned()? as i32 } else { 8 };
+            let columns = if flags & 8 != 0 {
+                let raw = self.unsigned()?;
+                if !(1..=64).contains(&raw) { return Err(invalid()); }
+                raw as i32
+            } else { 8 };
             let mut section = TabSection { columns_per_bar: columns, ..TabSection::default() };
             section.other.extend([
                 ("Id".into(), uuid::Uuid::new_v4().simple().to_string().into()),
@@ -69,7 +73,11 @@ impl Reader<'_> {
     }
 
     fn bar(&mut self, version: u8, section_flags: u8, flags: u8, default_columns: i32) -> io::Result<TabBar> {
-        let columns = if flags & 1 != 0 { self.unsigned()? as i32 } else { default_columns };
+        let columns = if flags & 1 != 0 {
+            let raw = self.unsigned()?;
+            if !(1..=64).contains(&raw) { return Err(invalid()); }
+            raw as i32
+        } else { default_columns };
         let repeat_count = if flags & 8 != 0 { self.signed()? } else { 2 };
         let ending = if flags & 0x10 != 0 { self.signed()? } else { 0 };
         let mut bar = TabBar { column_count: columns, ..TabBar::default() };
@@ -127,6 +135,7 @@ impl Reader<'_> {
         let frets = self.take(count)?.to_vec();
         let mut notes = Vec::with_capacity(count);
         for ((column, string), code) in columns.into_iter().zip(strings).zip(frets) {
+            if string >= 6 { return Err(invalid()); }
             let fret = match code {
                 25 => "X".into(), 26 => "x".into(), 27 => self.string()?, value => value.to_string(),
             };

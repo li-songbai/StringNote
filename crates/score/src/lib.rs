@@ -259,13 +259,36 @@ pub struct ChordPlacement {
     other: Map<String, Value>,
 }
 
-fn parse_capo(capo: &str) -> u8 {
-    capo.trim_start_matches(|c: char| !c.is_ascii_digit())
+fn parse_chinese_capo(text: &str) -> Option<u8> {
+    let cleaned = text.trim().trim_end_matches('品').trim();
+    match cleaned {
+        "零" | "〇" | "不夹" | "免夹" | "无" => Some(0),
+        "一" => Some(1),
+        "二" | "两" => Some(2),
+        "三" => Some(3),
+        "四" => Some(4),
+        "五" => Some(5),
+        "六" => Some(6),
+        "七" => Some(7),
+        "八" => Some(8),
+        "九" => Some(9),
+        "十" => Some(10),
+        "十一" => Some(11),
+        "十二" => Some(12),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_capo(capo: &str) -> u8 {
+    if let Some(fret) = capo
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
         .split(|c: char| !c.is_ascii_digit())
         .next()
         .and_then(|digits| digits.parse::<u8>().ok())
-        .unwrap_or(0)
-        .min(12)
+    {
+        return fret.min(12);
+    }
+    parse_chinese_capo(capo).unwrap_or(0)
 }
 
 impl LyricLine {
