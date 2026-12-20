@@ -21,7 +21,7 @@
 - **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装。macOS 2.0.3 Beta 请从官网选对应架构手动下载。
 - 设备各用本地曲库，**不会自动同步**。Windows 与 Android 可在同一可互访的局域网内互传曲谱或带伴奏的练琴包。没有 iOS/iPadOS 客户端。
 
-[Windows 2.0.6 安装器](https://li-songbai.github.io/StringNote/download.html#windows)、Windows 便携 ZIP 与 [Android 2.0.6 APK](https://li-songbai.github.io/StringNote/download.html#android) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）；[macOS 2.0.3 Beta](https://li-songbai.github.io/StringNote/download.html#macos) 继续提供两个架构的原有下载。
+[Windows 2.0.6 安装器](https://li-songbai.github.io/StringNote/download.html#windows)与 [Android 2.0.6 APK](https://li-songbai.github.io/StringNote/download.html#android)优先从 Gitee 下载，保留 GitHub 原包作为备用。Windows 便携 ZIP 仍从 GitHub 下载；[macOS 2.0.3 Beta](https://li-songbai.github.io/StringNote/download.html#macos)继续提供两个架构的原有下载。
 
 ## 能做什么
 
