@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Slider } from "@/components/ui/slider";
 import { StudioSelect } from "@/components/studio-select";
-import { guitarTones, readPracticeVolume, savePracticeVolume, usePlaybackClock, usePracticeVolumes, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
+import { guitarTones, practiceVolumeDefaults, readPracticeGain, savePracticeVolume, usePlaybackClock, usePracticeVolumes, volumePercentToGain, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
 import { subscribeAndroidAudioPause } from "@/platform/android";
 import { practiceSegmentBounds, practiceSegmentKey, practiceSegmentScoreKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments, type PracticeSegment } from "@/practice-segments";
@@ -326,7 +326,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     // Keep a silent click lane so toggling it never restarts the stream.
     const sync = canSync ? {
       bpm: bpmOverride, offset: offsetValue,
-      click: [config.meter, wantsClick ? readPracticeVolume("metronome") / 100 : 0],
+      click: [config.meter, wantsClick ? readPracticeGain("metronome") : 0],
       guide: hasGuide ? {
         scoreId, revision, section: config.section === "all" ? null : Number(config.section),
         tone: config.tone,
@@ -334,7 +334,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     } : null;
     if (!canSync && (wantsGuide || wantsClick)) message("伴奏仍可播放；请设置有效 BPM 和对齐偏移以启用联动。", true);
     const started = await invoke<{ duration: number; position: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
-      "start_backing", { request: { generation, speed: speedOverride, loopRange, volume: volume / 100, sync, paused, position } });
+      "start_backing", { request: { generation, speed: speedOverride, loopRange, volume: volumePercentToGain(volume), sync, paused, position } });
     requireCurrent(operation);
     setDuration(started.duration);
     setGuideFirstNote(started.guideFirstNote);
@@ -620,7 +620,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   // Mixer, settings and reset all write to the same channel.
   const applyClickVolume = useEffectEvent(() => {
     if (status === "stopped" || !follow.click) return;
-    void invoke("set_backing_click_gain", { volume: clickVolume / 100 })
+    void invoke("set_backing_click_gain", { volume: volumePercentToGain(clickVolume) })
       .catch(error => { if (mounted.current) message(String(error), true); });
   });
   useEffect(() => { applyClickVolume(); }, [clickVolume]);
@@ -633,7 +633,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
       return;
     }
     void change(async () => {
-      if (status !== "stopped") await invoke("set_backing_click_gain", { volume: next ? clickVolume / 100 : 0 });
+      if (status !== "stopped") await invoke("set_backing_click_gain", { volume: next ? volumePercentToGain(clickVolume) : 0 });
       if (!mounted.current) return;
 
       setFollow((previous) => ({ ...previous, click: next }));
@@ -819,7 +819,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     });
   }
 
-  const prevChannelVol = useRef({ backing: 100, click: 80 });
+  const prevChannelVol = useRef<{ backing: number; click: number }>({ backing: practiceVolumeDefaults.backing, click: practiceVolumeDefaults.metronome });
   const backingVolumeEntry = <div className="flex items-center gap-2 text-xs">
     <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
       disabled={busy || exportDisabled} aria-label={volume === 0 ? "取消伴奏静音" : "静音伴奏"}
@@ -828,12 +828,12 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           prevChannelVol.current.backing = volume;
           adjustVolume(0);
         } else {
-          adjustVolume(prevChannelVol.current.backing || 100);
+          adjustVolume(prevChannelVol.current.backing || practiceVolumeDefaults.backing);
         }
       }}>
       {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
     </Button>
-    <span className="shrink-0">伴奏</span>
+    <span className="w-10 shrink-0">伴奏</span>
     <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
       onValueChange={([next]) => {
         if (typeof next === "number") {
@@ -858,12 +858,12 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           prevChannelVol.current.click = clickVolume;
           savePracticeVolume("metronome", 0);
         } else {
-          savePracticeVolume("metronome", prevChannelVol.current.click || 80);
+          savePracticeVolume("metronome", prevChannelVol.current.click || practiceVolumeDefaults.metronome);
         }
       }}>
       {clickVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
     </Button>
-    <span className="shrink-0">节拍器</span>
+    <span className="w-10 shrink-0">节拍器</span>
     <Slider id="backing-meter-volume" className="w-24 flex-1" aria-label="节拍器音量" min={0} max={100} value={[clickVolume]} disabled={busy || exportDisabled}
       onValueChange={([next]) => {
         if (typeof next === "number") {

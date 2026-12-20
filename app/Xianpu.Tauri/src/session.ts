@@ -15,9 +15,17 @@ export type ScoreState = { revision: number; score: Score; history: { step: numb
 export type OpenScore = ScoreState & { id: string; backing: BackingInfo | null };
 export type Message = (text: string, error?: boolean) => void;
 
-export const practiceVolumeDefaults = { audition: 78, backing: 88, metronome: 85 } as const;
+export const practiceVolumeDefaults = { audition: 75, backing: 70, metronome: 70 } as const;
 
 type PracticeVolumeChannel = keyof typeof practiceVolumeDefaults;
+
+/** Perceptual (audio-taper) curve mapping UI slider 0–100% to linear gain 0–1 across Rust and Web Audio. */
+export function volumePercentToGain(percent: number): number {
+  if (!Number.isFinite(percent) || percent <= 0) return 0;
+  if (percent >= 100) return 1;
+  return Math.pow(percent / 100, 1.8);
+}
+
 function initialPracticeVolume(channel: PracticeVolumeChannel): number {
   try {
     const saved = globalThis.localStorage?.getItem(`stringnote.volume.${channel}`);
@@ -38,12 +46,22 @@ export function readPracticeVolume(channel: PracticeVolumeChannel): number {
   return usePracticeVolumes.getState()[channel];
 }
 
+export function readPracticeGain(channel: PracticeVolumeChannel): number {
+  return volumePercentToGain(readPracticeVolume(channel));
+}
+
 export function savePracticeVolume(channel: PracticeVolumeChannel, volume: number) {
   if (!Number.isFinite(volume)) return;
   const next = Math.min(100, Math.max(0, volume));
   usePracticeVolumes.setState({ [channel]: next });
   try { globalThis.localStorage?.setItem(`stringnote.volume.${channel}`, String(next)); }
   catch { /* still update the volume for this session */ }
+}
+
+export function resetPracticeVolumes(channels: readonly PracticeVolumeChannel[] = ["audition", "backing", "metronome"]) {
+  for (const channel of channels) {
+    savePracticeVolume(channel, practiceVolumeDefaults[channel]);
+  }
 }
 export type GuitarTone = "steel" | "nylon" | "electric" | "overdrive";
 export const guitarTones: { value: GuitarTone; label: string }[] = [

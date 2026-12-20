@@ -49,7 +49,7 @@ impl BackingState {
 
 impl Default for BackingState {
     fn default() -> Self {
-        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.78_f32.to_bits())))
+        Self(Mutex::default(), AudioOutput::default(), Mutex::default(), Arc::new(AtomicU32::new(0.596_f32.to_bits())))
     }
 }
 
@@ -197,7 +197,7 @@ struct Backing {
 struct MeterPreferences { bpm: i32, beats: u8, volume: f32 }
 
 impl Default for MeterPreferences {
-    fn default() -> Self { Self { bpm: 80, beats: 4, volume: 0.85 } }
+    fn default() -> Self { Self { bpm: 80, beats: 4, volume: 0.526 } }
 }
 
 #[derive(Copy, Clone, Serialize)]

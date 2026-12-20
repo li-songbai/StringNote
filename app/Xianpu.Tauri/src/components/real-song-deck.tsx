@@ -14,7 +14,7 @@ import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
 import { useForegroundWebPreviews } from "@/platform/web-audio-previews";
 import { pitchNames } from "@/theory";
-import type { GuitarTone, Message } from "@/session";
+import { readPracticeGain, type GuitarTone, type Message } from "@/session";
 import { addDeckTrack, confirmedDeckKey, deckLoopFromB, deckLoopFromDrag, deckRestoredEvent, isDeckLoop, readDeckFile, readDeckTracks, removeDeckTrack, saveDeckKey, waveformPath, writeDeckTrack } from "@/real-song-deck";
 import type { DeckBridge, DeckKeyChoice, DeckSettings, DeckTrack, HydratedDeckTrack } from "@/real-song-deck";
 import "./real-song-deck.css";
@@ -274,8 +274,9 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
         const currentAudio = audio;
         const output = webAudioOutput(audio);
         const now = audio.currentTime + 0.02;
+        const vol = (0.78 / Math.max(1, Math.sqrt(midis.length))) * readPracticeGain("audition");
         midis.forEach((midi, idx) => {
-          playGuitarSample(currentAudio, output, samples.get(midi), midi, now + idx * 0.028, 0.42, 0.95);
+          playGuitarSample(currentAudio, output, samples.get(midi), midi, now + idx * 0.028, vol, 0.95);
         });
         previews.closeAfter(audio, 1250);
       } catch { if (audio) previews.close(audio); }

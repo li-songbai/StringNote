@@ -13,7 +13,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
-import { guitarTones, practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
+import { guitarTones, practiceVolumeDefaults, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, usePracticeVolumes, type GuitarTone, type Message, type OpenScore } from "@/session";
 import { resolveDesktopUpdate, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
@@ -270,13 +270,11 @@ export function SettingsPanel({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3>独立混音台</h3>
-                  <p className="mt-0.5">分别平衡吉他、伴奏音轨与节拍器电平，即时生效。</p>
+                  <p className="mt-0.5">全应用统一调节吉他（含试听、练功示范音与练耳）、伴奏与节拍器音量，即时生效。</p>
                 </div>
                 <Button type="button" size="xs" variant="ghost" className="text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
-                    savePracticeVolume("audition", practiceVolumeDefaults.audition);
-                    savePracticeVolume("backing", practiceVolumeDefaults.backing);
-                    savePracticeVolume("metronome", practiceVolumeDefaults.metronome);
+                    resetPracticeVolumes();
                     message("已恢复默认音量配比。");
                   }}>
                   <RotateCcw className="size-3.5" />重置默认
@@ -394,6 +392,10 @@ export function SettingsPanel({
                       <div className="flex items-center gap-1.5 pt-0.5">
                         <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
                           onClick={() => void perform(async () => {
+                            if (readPracticeVolume("audition") === 0) {
+                              message("吉他当前已静音，请先调高上方「吉他」音量后再试听。");
+                              return;
+                            }
                             await invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value });
                           })}>
                           <Play className="size-3" />试听

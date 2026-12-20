@@ -9,7 +9,7 @@ import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2 } from "lucide-react";
+import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
@@ -37,7 +37,7 @@ import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
 import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
 import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
-import type { GuitarTone, Message } from "@/session";
+import { practiceVolumeDefaults, readPracticeGain, resetPracticeVolumes, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
   label: string; value: string; options: readonly (readonly [string, string])[];
@@ -149,8 +149,19 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     catch { /* The toggle still works for the current session. */ }
   }, [preRoll]);
   const [volume, setVolume] = useState(false);
-  const levels = useRef({ demo: 75, metro: 65 });
-  const [levelsUI, setLevelsUI] = useState(levels.current);
+  const demoVolume = usePracticeVolumes((value) => value.audition);
+  const metroVolume = usePracticeVolumes((value) => value.metronome);
+  const prevLevels = useRef<{ audition: number; metronome: number }>({ audition: practiceVolumeDefaults.audition, metronome: practiceVolumeDefaults.metronome });
+  useEffect(() => {
+    const active = player.current;
+    if (!active) return;
+    active.channels.demo.gain.setTargetAtTime(volumePercentToGain(demoVolume), active.audio.currentTime, 0.008);
+  }, [demoVolume]);
+  useEffect(() => {
+    const active = player.current;
+    if (!active) return;
+    active.channels.metro.gain.setTargetAtTime(volumePercentToGain(metroVolume), active.audio.currentTime, 0.008);
+  }, [metroVolume]);
   const tabCursor = useRef<HTMLDivElement>(null);
   const tabViewport = useRef<HTMLDivElement>(null);
   const tabSheet = useRef<HTMLDivElement>(null);
@@ -313,10 +324,10 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       const audio = new AudioContext({ latencyHint: "interactive" });
       const output = webAudioOutput(audio);
       const channels = { demo: audio.createGain(), metro: audio.createGain() };
-      for (const channel of ["demo", "metro"] as const) {
-        channels[channel].gain.value = levels.current[channel] / 100;
-        channels[channel].connect(output);
-      }
+      channels.demo.gain.value = readPracticeGain("audition");
+      channels.metro.gain.value = readPracticeGain("metronome");
+      channels.demo.connect(output);
+      channels.metro.connect(output);
       const focus = createDrillAudioLease(() => player.current?.audio === audio,
         () => acquireAndroidAudio("drill"), () => releaseAndroidAudio("drill"));
       active = { audio, channels, focus, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
@@ -364,7 +375,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         return { index, count: false, end: start + (index + 1) * dt, tempo, done: index >= sequence.length };
       }
       // Queue all four pickup clicks once. The metronome toggle only controls the exercise itself.
-      countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 0.36));
+      countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 1.0));
       function queueUntil(now: number, horizon: number) {
         while (nextAt <= horizon && nextAt < musicEnd) {
           const event = at(nextAt);
@@ -375,7 +386,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             const step = sequence[index];
             const next = sequence[index + 1];
             if (metro && step.beat) {
-              playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.28);
+              playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.92);
             }
             if (demo) {
               const noteLen = stepDuration(event.tempo) * 0.94;
@@ -834,22 +845,41 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                 <PopoverContent align="start" sideOffset={8} collisionPadding={12} aria-label="跟练音量" className="daily-gym-volume-popover">
                   <PopoverHeader>
                     <PopoverTitle>跟练音量</PopoverTitle>
-                    <PopoverDescription>单独调节示范音和节拍器</PopoverDescription>
+                    <PopoverDescription>与练琴和设置混音台实时联动</PopoverDescription>
                   </PopoverHeader>
-                  {(["demo", "metro"] as const).map((channel) => (
+                  {([
+                    ["audition", "示范音", demoVolume],
+                    ["metronome", "节拍器", metroVolume],
+                  ] as const).map(([channel, label, value]) => (
                     <div key={channel} className="daily-gym-volume-row">
-                      <span>{channel === "demo" ? "示范音" : "节拍器"}</span>
-                      <Slider aria-label={channel === "demo" ? "示范音音量" : "节拍器音量"} min={0} max={100} value={[levelsUI[channel]]}
+                      <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+                        aria-label={value === 0 ? `取消${label}静音` : `静音${label}`}
+                        onClick={() => {
+                          if (value > 0) {
+                            prevLevels.current[channel] = value;
+                            savePracticeVolume(channel, 0);
+                          } else {
+                            savePracticeVolume(channel, prevLevels.current[channel] || practiceVolumeDefaults[channel]);
+                          }
+                        }}>
+                        {value === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
+                      </Button>
+                      <span>{label}</span>
+                      <Slider aria-label={`${label}音量`} min={0} max={100} value={[value]}
                         onValueChange={([next]) => {
                           if (typeof next !== "number") return;
-                          levels.current = { ...levels.current, [channel]: next };
-                          const active = player.current;
-                          active?.channels[channel].gain.setTargetAtTime(next / 100, active.audio.currentTime, 0.008);
-                          setLevelsUI(levels.current);
+                          if (next > 0) prevLevels.current[channel] = next;
+                          savePracticeVolume(channel, next);
                         }} />
-                      <output>{levelsUI[channel]}%</output>
+                      <output>{value}%</output>
                     </div>
                   ))}
+                  <div className="flex justify-end border-t border-border pt-1.5">
+                    <Button type="button" size="xs" variant="ghost" className="text-[11px] text-muted-foreground"
+                      onClick={() => resetPracticeVolumes(["audition", "metronome"])}>
+                      <RotateCcw className="size-3" aria-hidden="true" />重置默认音量
+                    </Button>
+                  </div>
                 </PopoverContent>
               </Popover>
             </div>

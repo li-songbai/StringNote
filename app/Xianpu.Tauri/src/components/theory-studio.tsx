@@ -19,7 +19,7 @@ import { Card } from "@/components/ui/card";
 import { StudioSelect } from "@/components/studio-select";
 import { cagedPositionBands, cagedPositions, degreeLabel, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "@/theory";
 import { guitarTunings, midiFrequency, noteName } from "@/tunings";
-import { guitarTones, type GuitarTone, type Message } from "@/session";
+import { guitarTones, readPracticeGain, type GuitarTone, type Message } from "@/session";
 import type { Score } from "@/score";
 import { TheoryDrill } from "@/components/theory-drill";
 import { TheoryGroove } from "@/components/theory-groove";
@@ -521,6 +521,8 @@ export function TheoryStudio({
       if (audio.current !== context || auditionRun.current !== runId) return;
       scheduleVisuals();
       const wave: OscillatorType = tone === "nylon" ? "sine" : tone === "overdrive" ? "sawtooth" : "triangle";
+      const auditionGain = readPracticeGain("audition");
+      if (auditionGain <= 0) return;
       midi.forEach((note, index) => {
         const oscillator = context.createOscillator();
         const gain = context.createGain();
@@ -528,7 +530,7 @@ export function TheoryStudio({
         oscillator.type = wave;
         oscillator.frequency.value = midiFrequency(note, 440);
         gain.gain.setValueAtTime(0.001, time);
-        gain.gain.exponentialRampToValueAtTime(wave === "sawtooth" ? 0.085 : 0.15, time + 0.012);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.002, (wave === "sawtooth" ? 0.085 : 0.15) * auditionGain), time + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.001, time + 0.32);
         oscillator.connect(gain).connect(webAudioOutput(context));
         oscillator.start(time);

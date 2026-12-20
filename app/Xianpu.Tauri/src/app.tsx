@@ -41,9 +41,10 @@ import { readRecentLibrary, rememberRecentSong, writeRecentLibrary } from "@/lib
 import { editableScoreLayout, layoutScore, type Score } from "@/score";
 import {
   guitarTones,
-  readPracticeVolume,
+  readPracticeGain,
   usePracticeVolumes,
   useSession,
+  volumePercentToGain,
   type GuitarTone,
   type OpenScore,
   type ScoreState,
@@ -215,9 +216,9 @@ export function App() {
   const auditionVolume = usePracticeVolumes((value) => value.audition);
   const backingVolume = usePracticeVolumes((value) => value.backing);
   const metronomeVolume = usePracticeVolumes((value) => value.metronome);
-  useEffect(() => { void invoke("set_score_audition_volume", { volume: auditionVolume / 100 }).catch((e) => message(String(e), true)); }, [auditionVolume, message]);
-  useEffect(() => { void invoke("set_backing_volume", { volume: backingVolume / 100 }).catch((e) => message(String(e), true)); }, [backingVolume, message]);
-  useEffect(() => { void invoke("set_metronome_volume", { volume: metronomeVolume / 100 }).catch((e) => message(String(e), true)); }, [metronomeVolume, message]);
+  useEffect(() => { void invoke("set_score_audition_volume", { volume: volumePercentToGain(auditionVolume) }).catch((e) => message(String(e), true)); }, [auditionVolume, message]);
+  useEffect(() => { void invoke("set_backing_volume", { volume: volumePercentToGain(backingVolume) }).catch((e) => message(String(e), true)); }, [backingVolume, message]);
+  useEffect(() => { void invoke("set_metronome_volume", { volume: volumePercentToGain(metronomeVolume) }).catch((e) => message(String(e), true)); }, [metronomeVolume, message]);
   useEffect(() => {
     let cancelled = false;
     void invoke<CustomPaletteChord[]>("list_library_custom_chords")
@@ -535,7 +536,7 @@ export function App() {
         request: {
           id: selected.id, revision: selected.revision, section, tone: composeTone,
           bpm: bpm >= 24 && bpm <= 240 ? bpm : 80,
-          clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
+          clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
         },
       }));
       setPreviewedTab({ id: selected.id, section });
@@ -1330,7 +1331,7 @@ export function App() {
                 generation,
                 request: {
                   id: current.id, revision: current.revision, fromEditor: true, ...options,
-                  clickVolume: autoTabClick ? readPracticeVolume("metronome") / 100 : null,
+                  clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
                 },
               }));
               return true as const;

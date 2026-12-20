@@ -244,7 +244,7 @@
   display: grid; gap: 12px; width: min(295px, calc(100vw - 24px)); border-radius: 12px; border-color: var(--border); background: var(--paper); color: var(--ink);
   box-shadow: 0 14px 32px rgb(0 0 0 / 20%);
 }
-.daily-gym-volume-row { display: grid; grid-template-columns: 48px minmax(0,1fr) 34px; align-items: center; gap: 8px; font-size: 12px; }
+.daily-gym-volume-row { display: grid; grid-template-columns: 24px 44px minmax(0,1fr) 36px; align-items: center; gap: 8px; font-size: 12px; }
 .daily-gym-volume-row output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .daily-gym-recipe {

@@ -16,6 +16,7 @@ import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
+import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
@@ -1582,4 +1583,32 @@ function testLyricMidiNativePitches() {
   assert.deepEqual(events, [[0,48],[14,52],[28,55],[42,62],[3840,47],[3854,55],[3868,62]]);
   assert.equal(tick, 5760, "unrecognized lyric chords retain their empty bar");
   assert.throws(() => exportScoreMidi(score, [], {}), /未识别的歌词和弦/);
+}
+
+{
+  // Perceptual volume curve & unified cross-view practice volume state.
+  assert.equal(volumePercentToGain(0), 0);
+  assert.equal(volumePercentToGain(-10), 0);
+  assert.equal(volumePercentToGain(Number.NaN), 0);
+  assert.equal(volumePercentToGain(100), 1);
+  assert.equal(volumePercentToGain(150), 1);
+  const g25 = volumePercentToGain(25);
+  const g50 = volumePercentToGain(50);
+  const g75 = volumePercentToGain(75);
+  assert.ok(g25 > 0 && g25 < g50 && g50 < g75 && g75 < 1, "volume taper is strictly monotonic");
+  assert.ok(g50 < 0.35 && g75 > 0.55, "50–75% sits in a comfortable perceptual range");
+
+  savePracticeVolume("audition", 42);
+  savePracticeVolume("backing", 31);
+  savePracticeVolume("metronome", 58);
+  assert.equal(readPracticeVolume("audition"), 42);
+  assert.equal(readPracticeVolume("backing"), 31);
+  assert.equal(readPracticeVolume("metronome"), 58);
+  assert.ok(Math.abs(readPracticeGain("audition") - volumePercentToGain(42)) < 1e-12);
+  resetPracticeVolumes(["audition", "metronome"]);
+  assert.equal(readPracticeVolume("audition"), practiceVolumeDefaults.audition);
+  assert.equal(readPracticeVolume("metronome"), practiceVolumeDefaults.metronome);
+  assert.equal(readPracticeVolume("backing"), 31, "drill reset preserves backing volume");
+  resetPracticeVolumes();
+  assert.equal(readPracticeVolume("backing"), practiceVolumeDefaults.backing);
 }
