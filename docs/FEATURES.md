@@ -1,6 +1,6 @@
 # 弦笺 2.x 功能与平台一览
 
-面向当前公开版本：Windows 2.0.6、Android 2.0.6、macOS 2.0.3 Beta。各平台安装入口以[官网下载页](https://li-songbai.github.io/StringNote/download.html)为准。
+面向当前公开版本：Windows 2.0.7、Android 2.0.7、macOS 2.0.3 Beta。各平台安装入口以[官网下载页](https://li-songbai.github.io/StringNote/download.html)为准。
 
 | 功能 | Windows x64 | Android ARM64 |
 | --- | --- | --- |
