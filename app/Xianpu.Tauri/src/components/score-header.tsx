@@ -131,12 +131,12 @@ export function ScoreHeader({ score, busy, paged, compactAndroid = false, save, 
         onChange={(value) => void save({ kind: "originalKey", value })} />
       <KeyControl label="选调" value={score.SelectedKey ?? ""} empty={score.OriginalKey || "未设"} busy={busy}
         onChange={(value) => void save({ kind: "selectedKey", value })} />
-      {score.Lines.some((line) => line.Chords.length) && <div className="score-header-transpose inline-flex items-center gap-0.5 rounded-full border border-[#E5E7EB] bg-[#F8F9FA] px-1 py-0.5">
-        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦降半音" aria-label="降半音"
+      {score.Lines.some((line) => line.Chords.length) && <div className="score-header-transpose inline-flex items-center gap-0.5 rounded-full border border-border bg-secondary px-1 py-0.5">
+        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-muted-foreground hover:bg-accent hover:text-foreground" title="全谱和弦降半音" aria-label="降半音"
           disabled={busy} onClick={() => transposeSemitone(-1)}>♭</Button>
-        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-[#3F3F46] hover:bg-[#EAECEF]" title="全谱和弦升半音" aria-label="升半音"
+        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 rounded-full p-0 text-muted-foreground hover:bg-accent hover:text-foreground" title="全谱和弦升半音" aria-label="升半音"
           disabled={busy} onClick={() => transposeSemitone(1)}>♯</Button>
-        <Button type="button" size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs font-medium text-[#18181B] hover:bg-[#EAECEF]" disabled={busy} onClick={openTranspose}>移调</Button>
+        <Button type="button" size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs font-medium text-foreground hover:bg-accent" disabled={busy} onClick={openTranspose}>移调</Button>
       </div>}
       <Button type="button" className="score-header-harmony" size="xs" variant="outline" disabled={busy}
         onClick={openHarmony}><Sparkles className="size-3.5" aria-hidden="true" />选调 / 和声</Button>

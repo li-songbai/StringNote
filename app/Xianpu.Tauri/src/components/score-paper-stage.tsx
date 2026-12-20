@@ -122,7 +122,7 @@ export function ScorePaperStage({
     && current.score.TabSections.length === 0;
 
   return (
-    <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-white text-[#18181B]" style={{ boxShadow: "var(--shadow-paper)" }}>
+    <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-[var(--score-paper)] text-foreground" style={{ boxShadow: "var(--shadow-paper)" }}>
       {mode === "compose" && (
         <ScoreHeader key={openedVersion} compactAndroid={compactAndroid} score={current.score} busy={busy} paged={paged}
           openHarmony={onOpenHarmony}
@@ -151,39 +151,39 @@ export function ScorePaperStage({
       <div ref={paperViewport} data-score-paper-viewport className="w-full overflow-x-auto">
         {isBlankScore && (
           <div className="mx-auto my-8 max-w-2xl px-6">
-            <div className="rounded-2xl border border-dashed border-[#C5E0CF] bg-[#F7FBF8] p-6 text-center">
-              <div className="text-sm font-bold text-[#18181B]">开始创作你的第一份吉他谱</div>
-              <p className="mt-1 text-xs text-[#71717A]">选择一种起手方式，随时可以自由混排歌词和弦与六线谱段落</p>
+            <div className="rounded-2xl border border-dashed border-[var(--tint-border)] bg-accent/45 p-6 text-center">
+              <div className="text-sm font-bold text-foreground">开始创作你的第一份吉他谱</div>
+              <p className="mt-1 text-xs text-muted-foreground">选择一种起手方式，随时可以自由混排歌词和弦与六线谱段落</p>
               <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onOpenLyricEditor?.()}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-4 text-center transition hover:border-primary hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <FileText className="size-5 text-[#236B46]" aria-hidden="true" />
-                  <strong className="text-xs text-[#18181B]">粘贴 / 输入歌词</strong>
-                  <span className="text-[11px] text-[#52525B]">弹唱词谱与左手和弦标注</span>
+                  <FileText className="size-5 text-[var(--brand-ink)]" aria-hidden="true" />
+                  <strong className="text-xs text-foreground">粘贴 / 输入歌词</strong>
+                  <span className="text-[11px] text-muted-foreground">弹唱词谱与左手和弦标注</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void onInsertTabSection({ kind: "intro" })}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-4 text-center transition hover:border-primary hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Guitar className="size-5 text-[#236B46]" aria-hidden="true" />
-                  <strong className="text-xs text-[#18181B]">新建六线谱段</strong>
-                  <span className="text-[11px] text-[#52525B]">指弹独奏 / 前奏 / 电吉他 Solo</span>
+                  <Guitar className="size-5 text-[var(--brand-ink)]" aria-hidden="true" />
+                  <strong className="text-xs text-foreground">新建六线谱段</strong>
+                  <span className="text-[11px] text-muted-foreground">指弹独奏 / 前奏 / 电吉他 Solo</span>
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onOpenAiImport?.()}
-                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-4 text-center transition hover:border-[#236B46] hover:bg-[#EEF6F1]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#236B46]"
+                  className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-4 text-center transition hover:border-primary hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Sparkles className="size-5 text-[#236B46]" aria-hidden="true" />
-                  <strong className="text-xs text-[#18181B]">AI 识谱与编排</strong>
-                  <span className="text-[11px] text-[#52525B]">从歌词或文本一键生成谱面</span>
+                  <Sparkles className="size-5 text-[var(--brand-ink)]" aria-hidden="true" />
+                  <strong className="text-xs text-foreground">AI 识谱与编排</strong>
+                  <span className="text-[11px] text-muted-foreground">从歌词或文本一键生成谱面</span>
                 </button>
               </div>
             </div>
@@ -249,9 +249,9 @@ export function ScorePaperStage({
 
           {mode === "compose" && !busy && tabHover && (
             <div aria-hidden="true"
-              className="pointer-events-none absolute inset-x-[4%] rounded-md border border-[#C5E0CF] bg-[#236B46]/5"
+              className="pointer-events-none absolute inset-x-[4%] rounded-md border border-[var(--tint-border)] bg-primary/10"
               style={{ top: `${tabHover.top}%`, height: `${tabHover.height}%` }}>
-              <span className="absolute right-2 top-1 text-[11px] text-[#236B46]">点击编辑 · 右键试听</span>
+              <span className="absolute right-2 top-1 text-[11px] font-medium text-[var(--brand-ink)]">点击编辑 · 右键试听</span>
             </div>
           )}
 

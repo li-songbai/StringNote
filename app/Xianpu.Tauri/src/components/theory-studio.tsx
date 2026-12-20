@@ -20,6 +20,7 @@ import { StudioSelect } from "@/components/studio-select";
 import { cagedPositionBands, cagedPositions, degreeLabel, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "@/theory";
 import { guitarTunings, midiFrequency, noteName } from "@/tunings";
 import { guitarTones, readPracticeGain, type GuitarTone, type Message } from "@/session";
+import { loadFretboardWoodPreference, resolveFretboardWood, saveFretboardWoodPreference, useDarkTheme, type FretboardWood } from "@/theme";
 import type { Score } from "@/score";
 import { TheoryDrill } from "@/components/theory-drill";
 import { TheoryGroove } from "@/components/theory-groove";
@@ -133,7 +134,13 @@ export function TheoryStudio({
   const [animated, setAnimated] = useState<{ string: number; fret: number }>();
   const timers = useRef<number[]>([]);
   const pendingShape = useRef(0);
-  const [wood, setWood] = useState<"maple" | "rosewood">("maple");
+  const isDark = useDarkTheme();
+  const [woodPreference, setWoodPreference] = useState<FretboardWood | null>(() => loadFretboardWoodPreference());
+  const wood = resolveFretboardWood(woodPreference, isDark);
+  const setWood = (next: FretboardWood) => {
+    setWoodPreference(next);
+    saveFretboardWoodPreference(next);
+  };
   const [selected, setSelected] = useState<{ string: number; fret: number; seq: number; stepKey?: string }>();
   const [freeChord, setChord] = useState(initialChord || "C");
   const [fetchedShapes, setShapes] = useState<Shape[]>([]);
@@ -561,13 +568,14 @@ export function TheoryStudio({
         : active ? active.frets[string].includes(fret) : allowed.has(pitchClass(midi));
       return visible ? [{ midi, string, fret }] : [];
     })).sort((a, b) => a.midi - b.midi || a.string - b.string);
-    const first = shape || hasLessonFocus
+    const playFullPosition = Boolean(!shape && active);
+    const first = shape || hasLessonFocus || playFullPosition
       ? candidates[0]?.midi
       : candidates.find((candidate) => pitchClass(candidate.midi) === boardRoot)?.midi ?? candidates[0]?.midi;
     if (first === undefined) return;
     const sequence = candidates.filter((candidate, i) =>
       (i === 0 || candidates[i - 1].midi !== candidate.midi) &&
-      (shape || hasLessonFocus || (candidate.midi >= first && candidate.midi <= first + 12)),
+      (shape || hasLessonFocus || playFullPosition || (candidate.midi >= first && candidate.midi <= first + 12)),
     );
     setBoardCollapsed(false);
     cancelAudition();
@@ -619,7 +627,7 @@ export function TheoryStudio({
       <div className="grid gap-1.5">
         <span className="font-medium text-muted-foreground">木色与试听音色</span>
         <div className="flex flex-wrap items-center gap-2">
-          <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
+          <StudioPills<FretboardWood> value={wood} onChange={setWood} label="指板木色" options={[["ebony", "乌木"], ["rosewood", "玫瑰木"], ["maple", "枫木"]]} />
           <StudioSelect label="指板试听音色" value={tone}
             options={guitarTones.map(({ value, label }) => [value, label])}
             onChange={(value) => {
@@ -682,7 +690,7 @@ export function TheoryStudio({
           </Popover>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5">
-            <StudioPills<"maple" | "rosewood"> value={wood} onChange={setWood} label="指板木色" options={[["maple", "枫木"], ["rosewood", "玫瑰木"]]} />
+            <StudioPills<FretboardWood> value={wood} onChange={setWood} label="指板木色" options={[["ebony", "乌木"], ["rosewood", "玫瑰木"], ["maple", "枫木"]]} />
             {landscapeLearning ? <StudioSelect label="指板试听音色" value={tone}
               options={guitarTones.map(({ value, label }) => [value, label])} onChange={(value) => {
                 const next = value as GuitarTone; setTone(next); onToneChange?.(next);
@@ -803,16 +811,16 @@ export function TheoryStudio({
               {activeJam ? (
                 <>
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-orange-500" />和弦根音</span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-[#236B46]" />和弦内音</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-[var(--brand-ink)]" />和弦内音</span>
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground"><i className="inline-block size-2.5 rounded-full bg-amber-500" />特征色彩音</span>
-                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full border border-zinc-400 bg-white" />经过音</span>
+                  <span className="inline-flex items-center gap-1.5"><i className={`inline-block size-2.5 rounded-full border ${wood === "maple" ? "border-zinc-500 bg-white" : "border-[#596470] bg-[#2C333B]"}`} />经过音</span>
                 </>
               ) : (
                 <>
                   <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-orange-500" />根音 1</span>
-                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-violet-600" />三音 3/♭3</span>
-                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-[#236B46]" />五音 5</span>
-                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full border border-zinc-400 bg-white" />音阶音</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-violet-500" />三音 3/♭3</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-full bg-[var(--brand-ink)]" />五音 5</span>
+                  <span className="inline-flex items-center gap-1.5"><i className={`inline-block size-2.5 rounded-full border ${wood === "maple" ? "border-zinc-500 bg-white" : "border-[#596470] bg-[#2C333B]"}`} />音阶音</span>
                 </>
               )}
               {hoveredCell && (

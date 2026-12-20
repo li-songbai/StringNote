@@ -17,6 +17,9 @@ import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
+import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
+import { paintScore } from "../src/score";
+import { resolveFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
@@ -1612,4 +1615,46 @@ function testLyricMidiNativePitches() {
   assert.equal(readPracticeVolume("backing"), 31, "drill reset preserves backing volume");
   resetPracticeVolumes();
   assert.equal(readPracticeVolume("backing"), practiceVolumeDefaults.backing);
+}
+
+{
+  // Score light/dark palette contract: export/default paintScore must stay white paper,
+  // while dark mode uses the dark score palette and defaults the fretboard to ebony.
+  assert.equal(scorePaletteForTheme(false), lightScorePalette);
+  assert.equal(scorePaletteForTheme(true), darkScorePalette);
+  assert.equal(lightScorePalette.paper, "#FFFFFF");
+  assert.notEqual(darkScorePalette.paper, lightScorePalette.paper);
+  assert.notEqual(darkScorePalette.ink, lightScorePalette.ink);
+  assert.equal(resolveFretboardWood(null, false), "maple");
+  assert.equal(resolveFretboardWood(null, true), "ebony");
+  assert.equal(resolveFretboardWood("rosewood", true), "rosewood");
+  assert.equal(resolveFretboardWood("maple", true), "maple");
+
+  const fills: string[] = [];
+  const fakePaint = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    font: "",
+    textAlign: "start" as CanvasTextAlign,
+    save() {},
+    restore() {},
+    translate() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    rect() {},
+    arc() {},
+    fill() {},
+    stroke() {},
+    clip() {},
+    fillRect() { fills.push(String(this.fillStyle)); },
+    fillText() {},
+    measureText: (t: string) => ({ width: t.length * 8 } as TextMetrics),
+  };
+  const emptyLayout = { title: "Test", blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
+  paintScore(fakePaint, emptyLayout);
+  paintScore(fakePaint, emptyLayout, undefined, darkScorePalette);
+  assert.deepEqual(fills, [lightScorePalette.paper, darkScorePalette.paper]);
 }

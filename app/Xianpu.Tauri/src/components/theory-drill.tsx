@@ -34,6 +34,8 @@ import { DrillGrowth } from "@/components/drill-growth";
 import { CircleOfFifthsDial } from "@/components/circle-of-fifths-dial";
 import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
+import { scorePaletteForTheme } from "@/score-palette";
+import { useDarkTheme } from "@/theme";
 import { noteName } from "@/tunings";
 import { pitchNames } from "@/theory";
 import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
@@ -70,6 +72,7 @@ type LiveTabRow = ReturnType<typeof layoutTabRows>[number];
 
 function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const isDark = useDarkTheme();
   useLayoutEffect(() => {
     const canvas = ref.current;
     const context = canvas?.getContext("2d");
@@ -78,8 +81,8 @@ function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(row.height * scale);
     context.setTransform(scale, 0, 0, scale, 0, 0);
-    row.draw(context, 0);
-  }, [row, width]);
+    row.draw(context, 0, scorePaletteForTheme(isDark));
+  }, [row, width, isDark]);
   return <canvas ref={ref} aria-hidden="true" style={{ width, height: row.height }} />;
 }
 

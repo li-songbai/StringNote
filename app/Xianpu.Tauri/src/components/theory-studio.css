@@ -67,7 +67,7 @@
 .daily-plan-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .daily-gym-plan-select [data-slot="native-select-wrapper"] { flex: 1; }
 .daily-gym-session { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; height: 100%; min-height: 0; overflow-y: auto; border-radius: 16px; }
-.daily-gym-kicker { color: var(--brand); font-size: 12px; font-weight: 650; }
+.daily-gym-kicker { color: var(--brand-ink); font-size: 12px; font-weight: 650; }
 .daily-gym-start { min-width: 118px; }
 .daily-gym-tablature {
   flex: 1 1 0; min-height: 220px; min-width: 0; overflow: hidden;
@@ -78,7 +78,7 @@
   flex: none; min-height: 32px; padding: 7px 14px; background: var(--tint);
   border-bottom: 1px solid var(--tint-border); font-variant-numeric: tabular-nums;
 }
-.daily-gym-tab-scroll { flex: 1 1 0; min-height: 0; background: #FFFFFF; }
+.daily-gym-tab-scroll { flex: 1 1 0; min-height: 0; background: var(--score-paper); }
 .daily-gym-below-score { flex: none; display: grid; gap: 8px; padding-top: 2px; }
 .daily-gym-materials { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--subtle); }
 .daily-gym-materials h4 { margin: 0; font-size: 13px; font-weight: 650; }
@@ -325,61 +325,115 @@ html:not([data-platform="android"]) .fretboard-scroll { max-width: 100%; overflo
 .fretboard-string-badge small { color: var(--muted); }
 .theory-studio .theory-cell {
   position: relative;
-  --fret-wood: #efdab0;
-  --fret-metal: #707a86;
+  --fret-wood: #ECD8B1;
+  --fret-edge: #C9B186;
+  --fret-metal: rgb(92 102 114 / 72%);
   --fret-string: 1px;
-  --fret-wire: #b0a696;
+  --fret-wire: rgb(138 124 102 / 55%);
   background:
     linear-gradient(var(--fret-metal), var(--fret-metal)) center / 100% var(--fret-string) no-repeat,
-    linear-gradient(180deg, rgb(255 255 255 / 16%), transparent 48%, rgb(120 82 32 / 11%)),
-    linear-gradient(90deg, rgb(255 255 255 / 14%) 0%, transparent 12%, transparent 88%, rgb(68 48 24 / 8%) 100%),
+    linear-gradient(180deg, rgb(255 255 255 / 12%), transparent 46%, rgb(96 68 32 / 10%)),
     var(--fret-wood);
   border-inline-end: 1.5px solid var(--fret-wire);
-  box-shadow: inset -1px 0 0 rgb(255 255 255 / 45%);
+  box-shadow: none;
 }
-.theory-studio .theory-cell[data-string-row="0"]:not([data-open]) { border-top: 1.5px solid #cdb080; }
-.theory-studio .theory-cell[data-string-row="5"]:not([data-open]) { border-bottom: 1.5px solid #cdb080; }
+.dark .theory-studio .theory-cell {
+  --fret-wood: #BFA77D;
+  --fret-edge: #8C7754;
+  --fret-metal: rgb(56 62 70 / 74%);
+  --fret-wire: rgb(74 62 46 / 46%);
+}
+.theory-studio .theory-cell[data-string-row="0"]:not([data-open]) { border-top: 1.5px solid var(--fret-edge); }
+.theory-studio .theory-cell[data-string-row="5"]:not([data-open]) { border-bottom: 1.5px solid var(--fret-edge); }
+
+/* Refined Indian Rosewood: calm low-saturation dark walnut without brick glare or bright borders */
 .theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell {
-  --fret-wood: #402a20;
-  --fret-metal: #e8ecf2;
-  --fret-wire: #a89f94;
+  --fret-wood: #2E241E;
+  --fret-edge: #493A30;
+  --fret-metal: rgb(216 220 226 / 54%);
+  --fret-wire: rgb(214 200 184 / 24%);
   background:
     linear-gradient(var(--fret-metal), var(--fret-metal)) center / 100% var(--fret-string) no-repeat,
-    linear-gradient(180deg, rgb(255 255 255 / 9%), transparent 50%, rgb(12 6 4 / 26%)),
-    linear-gradient(90deg, rgb(255 255 255 / 6%) 0%, transparent 14%, transparent 88%, rgb(0 0 0 / 18%) 100%),
+    linear-gradient(180deg, rgb(255 255 255 / 5%), transparent 45%, rgb(0 0 0 / 22%)),
     var(--fret-wood);
-  box-shadow: inset -1px 0 0 rgb(255 255 255 / 26%);
 }
-.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="0"]:not([data-open]) { border-top: 1.5px solid #d6c6ac; }
-.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="5"]:not([data-open]) { border-bottom: 1.5px solid #d6c6ac; }
+
+/* Ebony: sleek obsidian-charcoal neck tailored for Dark Mode and high-contrast note markers */
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell {
+  --fret-wood: #1F2329;
+  --fret-edge: #323942;
+  --fret-metal: rgb(212 220 230 / 52%);
+  --fret-wire: rgb(206 216 228 / 20%);
+  background:
+    linear-gradient(var(--fret-metal), var(--fret-metal)) center / 100% var(--fret-string) no-repeat,
+    linear-gradient(180deg, rgb(255 255 255 / 4%), transparent 44%, rgb(0 0 0 / 26%)),
+    var(--fret-wood);
+}
+
 .theory-studio .theory-cell[data-open] {
   --fret-wood: color-mix(in srgb, var(--subtle) 92%, var(--canvas));
   background: linear-gradient(var(--fret-metal), var(--fret-metal)) center / 100% var(--fret-string) no-repeat, var(--fret-wood);
-  border-inline-end: 4.5px solid #334155;
+  border-inline-end: 4px solid #475569;
   box-shadow: none;
 }
 .theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-open] {
   --fret-wood: color-mix(in srgb, var(--subtle) 92%, var(--canvas));
-  --fret-metal: #707a86;
-  border-inline-end-color: #d8ccb4;
+  --fret-metal: rgb(148 156 166 / 62%);
+  border-inline-end-color: #7A6B5B;
 }
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell[data-open] {
+  --fret-wood: color-mix(in srgb, var(--subtle) 92%, var(--canvas));
+  --fret-metal: rgb(148 158 170 / 56%);
+  border-inline-end-color: #525D6B;
+}
+
 .theory-studio .theory-cell[data-string-row="1"] { --fret-string: 1.2px; }
 .theory-studio .theory-cell[data-string-row="2"] { --fret-string: 1.45px; }
-.theory-studio .theory-cell[data-string-row="3"] { --fret-string: 1.8px; --fret-metal: #947248; }
-.theory-studio .theory-cell[data-string-row="4"] { --fret-string: 2.15px; --fret-metal: #947248; }
-.theory-studio .theory-cell[data-string-row="5"] { --fret-string: 2.5px; --fret-metal: #947248; }
+.theory-studio .theory-cell[data-string-row="3"] { --fret-string: 1.75px; --fret-metal: rgb(148 114 72 / 78%); }
+.theory-studio .theory-cell[data-string-row="4"] { --fret-string: 2.05px; --fret-metal: rgb(148 114 72 / 80%); }
+.theory-studio .theory-cell[data-string-row="5"] { --fret-string: 2.35px; --fret-metal: rgb(148 114 72 / 82%); }
 .theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="3"]:not([data-open]),
 .theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="4"]:not([data-open]),
-.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="5"]:not([data-open]) { --fret-metal: #e0c092; }
-.theory-studio .theory-cell[data-string-row="0"][data-last-fret] { border-radius: 0 6px 0 0; border-inline-end: 1.5px solid #cdb080; }
-.theory-studio .theory-cell[data-string-row="5"][data-last-fret] { border-radius: 0 0 6px 0; border-inline-end: 1.5px solid #cdb080; }
-.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-last-fret] { border-inline-end-color: #d6c6ac; }
+.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-string-row="5"]:not([data-open]) { --fret-metal: rgb(206 174 132 / 60%); }
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell[data-string-row="3"]:not([data-open]),
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell[data-string-row="4"]:not([data-open]),
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell[data-string-row="5"]:not([data-open]) { --fret-metal: rgb(194 166 128 / 58%); }
+
+.theory-studio .theory-cell[data-string-row="0"][data-last-fret] { border-radius: 0 6px 0 0; border-inline-end: 1.5px solid var(--fret-edge); }
+.theory-studio .theory-cell[data-string-row="5"][data-last-fret] { border-radius: 0 0 6px 0; border-inline-end: 1.5px solid var(--fret-edge); }
+.theory-studio .theory-cell[data-last-fret] { border-inline-end-color: var(--fret-edge); }
+
 .theory-studio .theory-cell[data-inlay]::after {
-  content: ""; position: absolute; width: 6.5px; height: 6.5px; left: 50%; bottom: -3.25px;
-  translate: -50% 0; z-index: 1; background: #56422c; opacity: .55; border-radius: 50%; pointer-events: none;
-  box-shadow: 0 0 0 0.7px rgb(255 255 255 / 35%);
+  content: ""; position: absolute; width: 6px; height: 6px; left: 50%; bottom: -3px;
+  translate: -50% 0; z-index: 1; background: #5A4732; opacity: .48; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 0.6px rgb(255 255 255 / 26%);
 }
-.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-inlay]::after { background: #eee8da; opacity: .82; }
+.theory-studio .theory-fretboard[data-wood="rosewood"] .theory-cell[data-inlay]::after {
+  background: #DFD5C3; opacity: .48; box-shadow: none;
+}
+.theory-studio .theory-fretboard[data-wood="ebony"] .theory-cell[data-inlay]::after {
+  background: #CBD5E1; opacity: .38; box-shadow: none;
+}
+
+/* Calm note-dot hierarchy on dark necks so root/third/fifth roles stand out cleanly */
+.theory-studio .theory-fretboard:is([data-wood="ebony"], [data-wood="rosewood"]) .theory-cell span {
+  background: #2C333B;
+  color: #D6DDD8;
+  border-color: #535E69;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+}
+.theory-studio .theory-fretboard:is([data-wood="ebony"], [data-wood="rosewood"]) .theory-cell[data-role="root"] span {
+  background: #EA580C; color: #FFFFFF; border-color: #FB923C;
+}
+.theory-studio .theory-fretboard:is([data-wood="ebony"], [data-wood="rosewood"]) .theory-cell[data-role="third"] span {
+  background: #7C3AED; color: #FFFFFF; border-color: #A78BFA;
+}
+.theory-studio .theory-fretboard:is([data-wood="ebony"], [data-wood="rosewood"]) .theory-cell[data-role="fifth"] span {
+  background: #26794F; color: #FFFFFF; border-color: #4CC38A;
+}
+.theory-studio .theory-fretboard:is([data-wood="ebony"], [data-wood="rosewood"]) .theory-cell[data-practice-next] span {
+  background: #173426; color: #86E5B5; border-color: #4CC38A;
+}
 
 .theory-lesson-layout {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; align-items: stretch;

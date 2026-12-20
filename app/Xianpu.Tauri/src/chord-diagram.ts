@@ -1,4 +1,5 @@
 import type { ScorePaint } from "./score-paint";
+import { lightScorePalette, type ScorePalette } from "./score-palette";
 
 export type Voicing = { id: string; frets: (number | null)[]; fingers: number[]; family?: string; suggestionOnly?: boolean };
 export type Voicings = Record<string, Voicing[]>;
@@ -109,7 +110,14 @@ export function chordNotes(frets: (number | null)[], tuning: readonly number[] =
   });
 }
 
-export function drawChordDiagram(ctx: ScorePaint, shape: Voicing, x: number, y: number, unit: number) {
+export function drawChordDiagram(
+  ctx: ScorePaint,
+  shape: Voicing,
+  x: number,
+  y: number,
+  unit: number,
+  palette: ScorePalette = lightScorePalette,
+) {
   const high = Math.max(...shape.frets.map((fret) => fret ?? 0));
   const first = high <= 4 ? 1 : Math.min(...shape.frets.filter((fret): fret is number => fret !== null && fret > 0));
   const rows = Math.max(4, high - first + 1);
@@ -119,8 +127,8 @@ export function drawChordDiagram(ctx: ScorePaint, shape: Voicing, x: number, y: 
   ctx.textAlign = "center";
   ctx.font = `${unit * .9}px sans-serif`;
   ctx.lineWidth = Math.max(.7, unit / 12);
-  ctx.strokeStyle = "#71717A";
-  ctx.fillStyle = "#3F3F46";
+  ctx.strokeStyle = palette.staffLine;
+  ctx.fillStyle = palette.secondary;
   if (first > 1) ctx.fillText(String(first), -unit, step * .7);
   for (let row = 0; row <= rows; row++) {
     ctx.beginPath();
@@ -136,17 +144,17 @@ export function drawChordDiagram(ctx: ScorePaint, shape: Voicing, x: number, y: 
     ctx.lineTo(string, rows * step);
     ctx.stroke();
     if (!fret) {
-      ctx.fillStyle = "#3F3F46";
+      ctx.fillStyle = palette.secondary;
       ctx.fillText(fret === null ? "×" : "○", string, -unit * .2);
       return;
     }
     const center = (fret - first + .5) * step;
-    ctx.fillStyle = "#236B46";
+    ctx.fillStyle = palette.accent;
     ctx.beginPath();
     ctx.arc(string, center, Math.min(step, unit) * .44, 0, 2 * Math.PI);
     ctx.fill();
     if (shape.fingers[index]) {
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillStyle = palette.onAccent;
       ctx.font = `${Math.min(step, unit) * .72}px sans-serif`;
       ctx.fillText(String(shape.fingers[index]), string, center + Math.min(step, unit) * .24);
       ctx.font = `${unit * .9}px sans-serif`;

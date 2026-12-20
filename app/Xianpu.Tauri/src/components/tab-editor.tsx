@@ -20,6 +20,8 @@ import { guitarTunings, noteName } from "@/tunings";
 import { exportTabMidi, type TabMidiStep } from "@/midi-export";
 import type { TabBar, TabSection } from "@/tab";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "@/tab-block";
+import { scorePaletteForTheme } from "@/score-palette";
+import { useDarkTheme } from "@/theme";
 
 const options = (length: number, suffix = "") => Array.from({ length }, (_, index) =>
   <option key={index} value={index}>{index + 1}{suffix}</option>);
@@ -207,7 +209,9 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   const activeStaffColumn = previewing ? highlightedColumn : selectedColumn;
   const activeStaffRow = staffRows.findIndex((row) => row.boxes.some((box) =>
     box.bar === activeStaffBar && activeStaffColumn >= box.first && activeStaffColumn < box.end));
+  const isDark = useDarkTheme();
   useLayoutEffect(() => {
+    const palette = scorePaletteForTheme(isDark);
     staffRows.forEach((row, index) => {
       const canvas = staffCanvases.current.get(index);
       const context = canvas?.getContext("2d");
@@ -215,9 +219,9 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.setTransform(canvas.width / staffWidth, 0, 0, canvas.height / row.height, 0, 0);
-      row.draw(context, 0);
+      row.draw(context, 0, palette);
     });
-  }, [staffRows, staffWidth, staffSize.scale]);
+  }, [staffRows, staffWidth, staffSize.scale, isDark]);
   useEffect(() => {
     const viewport = staffPreview.current;
     const row = staffCanvases.current.get(activeStaffRow);
@@ -1117,7 +1121,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
               }
             }}>
           <div ref={staffPreview} tabIndex={0} role="group"
-            className="tab-staff-preview max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-white focus-visible:outline-2 focus-visible:outline-primary"
+            className="tab-staff-preview max-h-[55vh] min-w-0 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-[var(--score-paper)] focus-visible:outline-2 focus-visible:outline-primary"
             aria-label={`整段六线谱，可点格输入品位；当前第 ${selectedBar + 1} 小节，第 ${selectedColumn + 1} 格，${stringIndex + 1} 弦`}>
             {staffRows.map((row, index) => {
               const box = index === activeStaffRow ? row.boxes.find((item) =>

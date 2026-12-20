@@ -58,14 +58,14 @@ function ChordPreviewSvg({ name, frets, fingers, baseFret }: {
             <g key={idx}>
               <line x1={x} x2={x} y1="28" y2={28 + visibleRows * 22} stroke="currentColor" strokeOpacity="0.4" strokeWidth="1" />
               {fret === null || fret === 0 ? (
-                <text x={x} y="18" textAnchor="middle" fontSize="12" fontWeight="600" fill={fret === 0 ? "#236B46" : "currentColor"} opacity={fret === 0 ? 1 : 0.65}>
+                <text x={x} y="18" textAnchor="middle" fontSize="12" fontWeight="600" fill={fret === 0 ? "var(--brand-ink)" : "currentColor"} opacity={fret === 0 ? 1 : 0.65}>
                   {fret === null ? "×" : "○"}
                 </text>
               ) : rel >= 0 && rel < visibleRows ? (
                 <>
-                  <circle cx={x} cy={28 + (rel + 0.5) * 22} r="7.5" fill="#236B46" />
+                  <circle cx={x} cy={28 + (rel + 0.5) * 22} r="7.5" fill="var(--brand)" />
                   {fingers[idx] > 0 && (
-                    <text x={x} y={28 + (rel + 0.5) * 22 + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#FFFFFF">
+                    <text x={x} y={28 + (rel + 0.5) * 22 + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--primary-fg)">
                       {fingers[idx]}
                     </text>
                   )}

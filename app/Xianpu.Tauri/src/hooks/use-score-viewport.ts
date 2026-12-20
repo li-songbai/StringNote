@@ -8,6 +8,8 @@ import {
   tabPreviewBoxes,
   type ScoreLayout,
 } from "@/score";
+import { scorePaletteForTheme } from "@/score-palette";
+import { useDarkTheme } from "@/theme";
 import type { Message } from "@/session";
 import type { StudioMode } from "@/api/studio-types";
 
@@ -208,10 +210,12 @@ export function useScoreViewport({
     clearRevealLine();
   }, [clearRevealLine, layout, paged, revealLine]);
 
+  const isDark = useDarkTheme();
+
   useLayoutEffect(() => {
     if (!layout || !canvas.current || (mode !== "compose" && mode !== "practice")) return;
-    drawScore(canvas.current, layout, paged ? pageIndex : undefined);
-  }, [layout, paged, pageIndex, mode]);
+    drawScore(canvas.current, layout, paged ? pageIndex : undefined, undefined, scorePaletteForTheme(isDark));
+  }, [layout, paged, pageIndex, mode, isDark]);
 
   useLayoutEffect(() => {
     if (revealTab === undefined || tabTarget !== null || !layout || !canvas.current || !scoreScroll.current || mode !== "compose") return;

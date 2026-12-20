@@ -33,6 +33,7 @@
   --radius-xl: 16px;
   --canvas: #F2F1ED;
   --paper: #FFFFFF;
+  --score-paper: #FFFFFF;
   --subtle: #F8F7F4;
   --warm-paper: #FDFBF6;
   --warm-border: #E8E2D3;
@@ -64,6 +65,7 @@
   color-scheme: dark;
   --canvas: #111215;
   --paper: #1B1D22;
+  --score-paper: #181B1F;
   --subtle: #16181D;
   --warm-paper: #23211C;
   --warm-border: #38342A;
@@ -91,23 +93,10 @@
   --shadow-paper: 0 4px 16px rgba(0, 0, 0, 0.35), 0 16px 40px -10px rgba(0, 0, 0, 0.45);
 }
 
-/* Printed score sheet stays crisp light-paper even in Dark Practice Mode */
+/* Score sheet follows active Light / Dark theme on screen (PNG/PDF/print always uses lightScorePalette). */
 #paper {
-  color-scheme: light;
-  --canvas: #F2F1ED;
-  --paper: #FFFFFF;
-  --subtle: #F7F6F2;
-  --ink: #18181B;
-  --border: #E4E1D9;
-  --input-border: #CCC8BE;
-  --muted: #52525B;
-  --brand: #236B46;
-  --brand-hover: #1B5437;
-  --brand-ink: #236B46;
-  --tint: #EDF6F0;
-  --tint-border: #C2DFCD;
-  --tint-ink: #1A5236;
-  --danger: #DC2626;
+  background: var(--score-paper);
+  color: var(--ink);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -691,18 +680,17 @@ body {
   font-size: 13px; font-weight: 650; box-shadow: none;
 }
 .score-header-select[data-slot="select-trigger"]:hover { background: transparent; color: var(--brand); }
-/* Force crisp light-paper ink inside printed score header even in Dark Practice Mode */
-.score-header .score-header-field { border-color: transparent; background: #F7F6F2; border-radius: 7px; }
-.score-header .score-header-field:hover { border-color: #D1D5DB; background: #F3F4F6; }
-.score-header .score-header-field > span { color: #6B7280; }
+.score-header .score-header-field { border-color: transparent; background: var(--subtle); border-radius: 7px; }
+.score-header .score-header-field:hover { border-color: var(--input-border); background: var(--canvas); }
+.score-header .score-header-field > span { color: var(--muted); }
 .score-header .score-header-field input,
-.score-header .score-header-select[data-slot="select-trigger"] { color: #18181B; }
-.score-header .score-header-field:focus-within { border-color: #236B46; background: #FFFFFF; }
+.score-header .score-header-select[data-slot="select-trigger"] { color: var(--ink); }
+.score-header .score-header-field:focus-within { border-color: var(--brand); background: var(--paper); }
 .score-header-harmony {
   height: 30px; padding-inline: 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-  color: #1A5236; border-color: #C2DFCD; background: #EDF6F0;
+  color: var(--tint-ink); border-color: var(--tint-border); background: var(--tint);
 }
-.score-header-harmony:hover { background: #E0F0E6; border-color: #9CCBAE; }
+.score-header-harmony:hover { filter: brightness(0.96); }
 .library-menu {
   z-index: 60;
   min-width: 236px;
@@ -736,8 +724,8 @@ body {
   align-items: center;
   gap: 4px;
   border-radius: 6px;
-  background: white;
-  box-shadow: 0 2px 8px #18181b26;
+  background: var(--paper);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
 }
 .paper-lyric-form input { min-width: 0; }
 .score-playhead { position: absolute; inset: 0; pointer-events: none; }
