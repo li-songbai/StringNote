@@ -3,7 +3,7 @@ param([string] $MakeNsis = "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe")
 
 $ErrorActionPreference = 'Stop'
 $configDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'app\Xianpu.Tauri\src-tauri'
-$config = Get-Content -LiteralPath (Join-Path $configDir 'tauri.conf.json') -Raw | ConvertFrom-Json
+$config = Get-Content -LiteralPath (Join-Path $configDir 'tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $nsis = $config.bundle.windows.nsis
 if ($nsis.installMode -ne 'currentUser' -or $nsis.installerHooks -ne 'windows/windows-upgrade-shortcuts.nsh' -or
     $config.productName -cne 'StringNote' -or $config.mainBinaryName -cne 'StringNote') {
@@ -106,7 +106,7 @@ internal static class Marker {
 
     function Get-Digest([string] $Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 
-    $f = New-Fixture 'Upgrade 旧版'
+    $f = New-Fixture 'Upgrade Legacy'
     $desktopReceipt = Join-Path $f.Base 'desktop receipt.txt'
     $programsReceipt = Join-Path $f.Base 'programs receipt.txt'
     New-Shortcut $f.DesktopLink $f.Old $f.Current "$($f.Old),2" $desktopReceipt
