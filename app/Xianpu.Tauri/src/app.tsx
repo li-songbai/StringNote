@@ -88,7 +88,7 @@ export function App() {
   // Core workspace & filter state
   const [mode, setMode] = useState<StudioMode>("compose");
   const [drawer, setDrawer] = useState<OverlayDrawer>("none");
-  const [shareInitialTab, setShareInitialTab] = useState<"export" | "import">("export");
+  const [shareInitialTab, setShareInitialTab] = useState<"export" | "import" | "lan">("export");
   const [menu, setMenu] = useState<"none" | "import" | "export">("none");
   const [composeTab, setComposeTab] = useState<ComposeTab>("none");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -309,7 +309,7 @@ export function App() {
     setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
   }, [mode, platform.androidPractice]);
 
-  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" = "export") => {
+  const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" | "lan" = "export") => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
     if (target === "share") setShareInitialTab(shareTab);
     setMenu("none");
@@ -1462,7 +1462,9 @@ export function App() {
           <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </Suspense>
       )}
-      <NearbyIncomingPrompt busy={busy} onImported={refreshLibrary} message={message} />
+      <NearbyIncomingPrompt busy={busy} shareDialogOpen={drawer === "share"}
+        onOpenLanShare={() => { setShareInitialTab("lan"); setDrawer("share"); }}
+        onImported={refreshLibrary} message={message} />
       <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
 
       <footer data-mobile-quiet={androidSettingsOpen || (mobileTask && mode !== "compose") || undefined} className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">

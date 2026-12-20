@@ -16,11 +16,57 @@ use tempfile::NamedTempFile;
 const SCORE_BYTES: u64 = 2 * 1024 * 1024;
 const PACK_BYTES: u64 = 64 * 1024 * 1024;
 
+pub(crate) fn describe(
+    library: &Mutex<Library>,
+    id: &str,
+    expected_revision: Option<i64>,
+    preview: Option<&Score>,
+    kind: PayloadKind,
+) -> Result<(String, u64), String> {
+    let entry = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .load_for_playback(id)
+        .map_err(|error| error.to_string())?;
+    if let Some(revision) = expected_revision
+        && entry.revision != revision
+    {
+        return Err("曲谱刚刚更新，请关闭分享后重新打开。".into());
+    }
+    let score = preview.unwrap_or(&entry.pack.score);
+    let title = lan_share::score_title(&score.title);
+    let score_len = serde_json::to_vec(score)
+        .map_err(|error| error.to_string())?
+        .len() as u64;
+    match kind {
+        PayloadKind::Score => {
+            if score_len == 0 || score_len > SCORE_BYTES {
+                return Err("谱文件超过 2 MiB，请用文件分享。".into());
+            }
+            Ok((title, score_len))
+        }
+        PayloadKind::PracticePack => {
+            let source = entry.audio_path.ok_or("当前曲谱没有可发送的伴奏。")?;
+            if entry.pack.backing.is_none() {
+                return Err("当前曲谱没有伴奏播放设置。".into());
+            }
+            let audio_len = std::fs::metadata(&source)
+                .map_err(|_| "找不到当前曲谱的伴奏。".to_owned())?
+                .len();
+            let estimated = score_len.saturating_add(audio_len).saturating_add(16 * 1024);
+            if audio_len == 0 || estimated > PACK_BYTES {
+                return Err("练琴包超过 64 MiB，请用文件分享。".into());
+            }
+            Ok((title, estimated))
+        }
+    }
+}
+
 pub(crate) fn prepare(
     cache: &Path,
     library: &Mutex<Library>,
     id: &str,
-    revision: i64,
+    expected_revision: Option<i64>,
     preview: Option<Score>,
     kind: PayloadKind,
 ) -> Result<(String, NamedTempFile), String> {
@@ -29,7 +75,9 @@ pub(crate) fn prepare(
         .map_err(|error| error.to_string())?
         .load_for_playback(id)
         .map_err(|error| error.to_string())?;
-    if entry.revision != revision {
+    if let Some(revision) = expected_revision
+        && entry.revision != revision
+    {
         return Err("曲谱刚刚更新，请关闭分享后重新打开。".into());
     }
     let mut temporary = tempfile::Builder::new()
@@ -177,7 +225,7 @@ mod tests {
             scratch.path(),
             &library,
             &first.id,
-            first.revision,
+            Some(first.revision),
             None,
             PayloadKind::PracticePack,
         )

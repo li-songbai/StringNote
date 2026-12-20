@@ -19,7 +19,7 @@ import { NearbyTransferSurface, type NearbySource } from "@/components/nearby-fo
 export function SharePanel({ score, initialTab = "export", busy, onImport, onImportFile, onExportScore, onLanImported, close, message, nearbyScore }: {
   score?: Score;
   nearbyScore?: NearbySource;
-  initialTab?: "export" | "import";
+  initialTab?: "export" | "import" | "lan";
   busy: boolean;
   onImport: (incoming: Score) => Promise<boolean>;
   onImportFile: (file: File) => void;
@@ -34,7 +34,7 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
   const [working, setWorking] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<"export" | "import" | "lan">(score ? initialTab : "import");
+  const [tab, setTab] = useState<"export" | "import" | "lan">(score || initialTab === "lan" ? initialTab : "import");
   const view = !score && tab === "export" ? "import" : tab;
   const [scanning, setScanning] = useState(false);
   const [cameraScore, setCameraScore] = useState<Score>();

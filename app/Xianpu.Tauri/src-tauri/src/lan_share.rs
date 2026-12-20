@@ -380,6 +380,10 @@ fn server_config() -> Result<(Arc<ServerConfig>, [u8; 32]), String> {
 }
 
 pub(super) fn server_config_with_alpn(alpn: &[u8]) -> Result<(Arc<ServerConfig>, [u8; 32]), String> {
+    server_config_with_alpns(&[alpn])
+}
+
+pub(super) fn server_config_with_alpns(alpns: &[&[u8]]) -> Result<(Arc<ServerConfig>, [u8; 32]), String> {
     let identity = rcgen::generate_simple_self_signed(vec![TLS_NAME.to_owned()])
         .map_err(|error| format!("无法建立临时加密身份：{error}"))?;
     let certificate = identity.cert.der().clone();
@@ -389,7 +393,7 @@ pub(super) fn server_config_with_alpn(alpn: &[u8]) -> Result<(Arc<ServerConfig>,
         .with_protocol_versions(&[&rustls::version::TLS13]).map_err(|error| error.to_string())?
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key.into()).map_err(|error| error.to_string())?;
-    server.alpn_protocols = vec![alpn.to_vec()];
+    server.alpn_protocols = alpns.iter().map(|alpn| alpn.to_vec()).collect();
     server.send_tls13_tickets = 0;
     Ok((Arc::new(server), fingerprint))
 }
@@ -471,12 +475,19 @@ fn connect(invite: &Invite) -> Result<StreamOwned<ClientConnection, TimedStream>
 }
 
 pub(super) fn pinned_client(fingerprint: [u8; 32], alpn: &[u8]) -> Result<ClientConnection, String> {
+    pinned_client_with_alpns(fingerprint, &[alpn])
+}
+
+pub(super) fn pinned_client_with_alpns(
+    fingerprint: [u8; 32],
+    alpns: &[&[u8]],
+) -> Result<ClientConnection, String> {
     let provider = tls_provider();
     let pin = PinCertificate { fingerprint, algorithms: provider.signature_verification_algorithms };
     let mut config = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[&rustls::version::TLS13]).map_err(|error| error.to_string())?
         .dangerous().with_custom_certificate_verifier(Arc::new(pin)).with_no_client_auth();
-    config.alpn_protocols = vec![alpn.to_vec()];
+    config.alpn_protocols = alpns.iter().map(|alpn| alpn.to_vec()).collect();
     config.resumption = rustls::client::Resumption::disabled();
     let name = ServerName::try_from(TLS_NAME).map_err(|_| "局域网协议身份无效。")?;
     ClientConnection::new(Arc::new(config), name).map_err(|error| error.to_string())
