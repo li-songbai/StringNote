@@ -1,11 +1,11 @@
 {
-  "version": "2.0.5",
-  "notes": "chore(release): prepare StringNote 2.0.5 for Windows and Android (#75)\r\n\r\nCo-authored-by: lisongbai <lisb37402@hundsun.com>",
-  "pub_date": "2026-12-17T11:58:13Z",
+  "version": "2.0.6",
+  "notes": "StringNote 弦笺 2.0.6（Windows / Android）\r\n\r\n- **局域网一次配对・连续选歌互传（stringnote-nearby/2）**：两台设备核对一次 8 位安全码后保持当前前台连接，可在曲库中直接搜索、筛选收藏、按单曲或批量勾选发送多首曲谱与带伴奏练琴包；支持拒收单批、跳过单首与单首校验失败不拆连，并自动兼容旧版 v2.0.5 节点。同时修复桌面端窗口失焦导致附近发现意外中断的问题。\r\n- **移动端「指板 - 和弦」与「扒谱」体验修复**：优化窄屏与横屏下的容器折叠、指法图网格、五度圈间距与音程标签，修复「点弦识和弦」把位范围和 CAGED 标记裁切；修复移动端「扒谱」真歌库列表高度坍塌问题，新增窄屏可折叠真歌库、Chroma 12 音柱网格与更大触控滑块热区。\r\n- **核心引擎与数据安全加固**：补强旧版曲库迁移的文件上限、符号链接与非 ASCII 标识处理；按 UTF-16 代码单元边界安全对齐歌词和弦位置；缺伴奏音频时仍可打开曲谱编辑与解绑；自动与安全快照按类型精确轮转不误删手动快照；修复 TAB 预览预备拍音量与长曲降速伴奏引导窗口限制。\r\n\r\n- Windows：使用 `StringNote-Setup-2.0.6-x64.exe` 安装或通过应用内更新覆盖升级；便携版请下载 `StringNote-Portable-win-x64-2.0.6.zip`。\r\n- Android：`StringNote-Android-2.0.6-arm64.apk`（`versionCode: 2000600`）支持同正式签名覆盖升级；如之前安装过调试版，请先导出整库 ZIP 备份后再卸载安装正式版。",
+  "pub_date": "2026-12-20T06:56:24Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdVVpMXVVd3hadTVlamFuVVhEd3h4b0tIalJRWFliNVdHYXcwL1d6d291RnVrcTI2T2dyWXNCMjFLNWVTMTFZYjJ3NlZDR2ZhWVFkaDBvaDFndnl3WkFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTA4NjkwCWZpbGU6U3RyaW5nTm90ZV8yLjAuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjUKRTdNa2pMUHJBL0orTUplUzljWmNsMGowRmpoRy9GaWdzbFR0R0ZoYnkwQ1pxc3lQdWpsOENuWTdpZHBxNnI5OCs5d2tBZnZkeWhZY1Q0bXRFak9rRGc9PQo=",
-      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.5/StringNote-Setup-2.0.5-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdVYzZExVRllPdlA5ZTczSWlFci9KNUY1Z3Jrdmg4bXNMbWF4aytyZStRY3MyQkV5SnBqRmRrUnA0WWhGVW80NDNqay9hbm5wanlQUTNOd2JKVW1RdGdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzQ5Nzc3CWZpbGU6U3RyaW5nTm90ZV8yLjAuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjYKWXA5aTZyMTNRempqL1djbk00Vzk2a1V4VzVWQzRweFBMRXVkWEhpVFV1NTdkb2NZNnNVZjZhOTY2ek5oSElzM1AxeVdrRlhETzZwcVV0Q0xzVDdoQUE9PQo=",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.6/StringNote-Setup-2.0.6-x64.exe"
     }
   }
 }
