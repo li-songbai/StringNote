@@ -1,5 +1,5 @@
-import { drillPresets, drillScore, generateDrill, resolveDrillPreset, type DrillOptions, type DrillPositionBounds, type DrillRecipe } from "./theory-drill";
-import { pitchNames } from "./theory";
+import { drillPresets, drillScore, followsBoardScale, generateDrill, resolveDrillPreset, type DrillOptions, type DrillPositionBounds, type DrillRecipe } from "./theory-drill";
+import { pitchNames, scales, type ScaleId } from "./theory";
 import type { Score } from "./score";
 import type { LegacyDrillLog } from "./legacy-drill-log";
 
@@ -100,6 +100,7 @@ export function drillStats(records: DrillRecord[], presetId: string, now = new D
 }
 
 export type DrillWorkbookContext = {
+  boardScale?: ScaleId;
   positionBounds?: DrillPositionBounds;
   recipes?: Record<string, DrillRecipe>;
   optionsByPreset?: Record<string, DrillOptions>;
@@ -119,11 +120,12 @@ export function buildWorkbookScore(
     .filter((preset): preset is (typeof drillPresets)[number] => Boolean(preset));
   const list = chosen.length ? chosen : [drillPresets[0]];
   const lessons = list.flatMap((entry) => {
-    const preset = resolveDrillPreset(entry, context.recipes?.[entry.id]);
+    const preset = resolveDrillPreset(entry, context.recipes?.[entry.id], context.boardScale);
     const bpm = bpmOverrides[preset.id] ?? preset.bpm;
     const steps = generateDrill(preset, root, tuning, positionId, context.positionBounds, context.optionsByPreset?.[preset.id] ?? options);
+    const scaleSuffix = followsBoardScale(entry) ? ` · ${scales[preset.scale].label}` : "";
     return drillScore(preset, root, tuning, bpm, steps).TabSections.filter((section) => section.Bars.length > 0)
-      .map((section) => ({ bpm, section: { ...section, Title: preset.title + " · " + bpm + " BPM" } }));
+      .map((section) => ({ bpm, section: { ...section, Title: preset.title + scaleSuffix + " · " + bpm + " BPM" } }));
   });
   const tempos = new Set(lessons.map(({ bpm }) => bpm));
   return {

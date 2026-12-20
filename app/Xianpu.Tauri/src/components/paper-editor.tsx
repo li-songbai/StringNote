@@ -52,10 +52,10 @@ function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
       return <g key={index}>
         <line x1={x} x2={x} y1="22" y2={22 + rows * 16} stroke="currentColor" />
         {fret === null || fret === 0
-          ? <text fill="currentColor" x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
-          : <circle cx={x} cy={30 + (fret - first) * 16} r="5" fill="#236B46" />}
+          ? <text fill={fret === 0 ? "var(--brand-ink)" : "currentColor"} x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
+          : <circle cx={x} cy={30 + (fret - first) * 16} r="5" fill="var(--brand)" />}
         {!!fret && !!fingers[index] && <text x={x} y={33 + (fret - first) * 16}
-          textAnchor="middle" fill="#FFFFFF" fontSize="8">{fingers[index]}</text>}
+          textAnchor="middle" fill="var(--primary-fg)" fontSize="8">{fingers[index]}</text>}
       </g>;
     })}
   </svg>;

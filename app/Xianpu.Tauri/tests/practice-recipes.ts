@@ -5,8 +5,8 @@ import { androidLearningFretWindow, drillPreferredFrets } from "../src/platform/
 import { layoutTabRows } from "../src/tab";
 import { buildWorkbookScore } from "../src/theory-drill-log";
 import {
-  defaultDrillPosition, drillPlaybackRange, drillPresets, drillScore, drillTimeline, generateDrill,
-  resolveDrillPreset, supportsDrill3nps, usesDrillPosition, type DrillPositionBounds,
+  cagedShapeMeta, defaultDrillPosition, drillBoardConstraint, drillBoardSpotlight, drillPlaybackRange, drillPresets, drillScore, drillTimeline, followsBoardScale, generateDrill,
+  pinnedCagedLetter, resolveDrillPreset, resolveDrillShape, supportsDrill3nps, usesDrillPosition, type DrillPositionBounds,
 } from "../src/theory-drill";
 import { cagedPositions, MAX_FRET, pitchClass, scalePitches, threeNotePositions } from "../src/theory";
 import { guitarTunings } from "../src/tunings";
@@ -33,6 +33,79 @@ assert.ok(minorSequence.length > 0);
 assert.ok(minorSequence.every(({ notes }) => notes.every((n) => n.fret >= highBounds[0] && n.fret <= highBounds[1])));
 assert.equal(usesDrillPosition(get("u1_slide_major")), false);
 assert.equal(usesDrillPosition(get("u6_61_ds_3rd_12")), false);
+assert.equal(usesDrillPosition(get("u2_shape_chain")), false);
+
+// Dedicated 5-shape CAGED lessons stay pinned even when stale fretboard bounds point elsewhere.
+const staleOtherBounds: DrillPositionBounds = [10, 13];
+const shapeRanges = new Set<string>();
+for (const meta of cagedShapeMeta) {
+  const shapePreset = get(meta.presetId);
+  assert.equal(pinnedCagedLetter(shapePreset.position), meta.letter);
+  const steps = generateDrill(shapePreset, 0, std, "D:0", staleOtherBounds);
+  assert.ok(steps.length >= 24, meta.presetId);
+  const frets = steps.flatMap((step) => step.notes.map((n) => n.fret));
+  const resolved = resolveDrillShape(shapePreset, 0, std, "D:0", staleOtherBounds);
+  assert.equal(resolved?.letter, meta.letter);
+  assert.equal(Math.min(...frets), resolved?.bounds[0]);
+  assert.equal(Math.max(...frets), resolved?.bounds[1]);
+  shapeRanges.add(`${Math.min(...frets)}-${Math.max(...frets)}`);
+}
+assert.equal(shapeRanges.size, 5, "five CAGED shape drills cover 5 distinct fret spans in C major");
+
+const chainPreset = get("u2_shape_chain");
+const chainSteps = generateDrill(chainPreset, 0, std);
+assert.ok(chainSteps.length >= 75, "5-shape serpentine chain spans full neck");
+const chainMarkers = chainSteps.flatMap((step) => step.marker ? [step.marker] : []);
+assert.deepEqual(chainMarkers, ["Mi(C)", "Sol(A)", "La(G)", "Ti(E)", "Re(D)"]);
+const chainScore = drillScore(chainPreset, 0, std, chainPreset.bpm, chainSteps);
+assert.ok(chainScore.TabSections[0].Bars.some((bar) => bar.Marker === "Mi(C)"));
+assert.ok(chainScore.TabSections[0].Bars.some((bar) => bar.Marker === "Re(D)"));
+
+for (const minorId of ["u1_box_mpent", "u1_box_minor", "u1_box_blues"] as const) {
+  const minorPreset = get(minorId);
+  const minorSteps = generateDrill(minorPreset, 9, std, "G:0");
+  assert.ok(minorSteps.length >= 16, minorId);
+  assert.ok(minorSteps.every((step) => step.notes.every((n) => scalePitches(9, minorPreset.scale).has(pitchClass(n.midi)))), minorId);
+}
+
+// Five-shape drills adapt to the fretboard's selected scale (Direction 1), while fixed lessons keep their teaching scale.
+const solPreset = get("u2_shape_sol");
+assert.equal(followsBoardScale(solPreset), true);
+assert.equal(followsBoardScale(chainPreset), true);
+assert.equal(followsBoardScale(get("u2_27_mpent_seq3")), false);
+const dMinorSol = resolveDrillPreset(solPreset, undefined, "natural_minor");
+assert.equal(dMinorSol.scale, "natural_minor");
+const dMinorSolSteps = generateDrill(dMinorSol, 2, std, "A");
+assert.ok(dMinorSolSteps.length >= 24);
+assert.ok(dMinorSolSteps.every((step) => step.notes.every((n) => scalePitches(2, "natural_minor").has(pitchClass(n.midi)))));
+assert.equal(resolveDrillPreset(solPreset, undefined, "chromatic").scale, "major");
+assert.equal(resolveDrillPreset(get("u2_27_mpent_seq3"), undefined, "major").scale, "minor_pent");
+const minorShapeBook = buildWorkbookScore([solPreset.id], 2, std, "A", {}, undefined, { boardScale: "natural_minor" });
+assert.ok(minorShapeBook.TabSections[0].Title.includes("自然小调"));
+assert.deepEqual(minorShapeBook.TabSections[0].Bars, drillScore(dMinorSol, 2, std, dMinorSol.bpm, dMinorSolSteps).TabSections[0].Bars);
+
+// Board coordinate locks: non-positional / fixed-window drills turn CAGED off; 5-shape chain locks to full CAGED map.
+assert.equal(drillBoardConstraint(get("u1_spider_1234")), "off");
+assert.equal(drillBoardConstraint(get("u1_slide_mpent")), "off");
+assert.equal(drillBoardConstraint(get("u5_58_cof_pent")), "off");
+assert.equal(drillBoardConstraint(get("u6_61_ds_3rd_12")), "off");
+assert.equal(drillBoardConstraint(get("u2_shape_chain")), "caged-all");
+assert.equal(drillBoardConstraint(solPreset), "none");
+assert.equal(drillBoardConstraint(get("u1_box_pent")), "none");
+assert.equal(drillBoardConstraint(get("u1_3nps_major")), "none");
+assert.equal(drillBoardConstraint(resolveDrillPreset(get("u1_spider_1234"), { position: defaultDrillPosition })), "none");
+
+// Fretboard spotlight highlights active window for fixed-window drills and active note path for slides/double stops.
+const spiderSpot = drillBoardSpotlight(get("u1_spider_1234"), 0, std, "", undefined, { fixedWindowStartFret: 7 });
+assert.deepEqual(spiderSpot, { kind: "window", minFret: 7, maxFret: 10, label: "7–10 品", chromatic: true });
+const cofSpot = drillBoardSpotlight(get("u5_58_cof_pent"), 0, std, "", undefined, { fixedWindowStartFret: 5 });
+assert.deepEqual(cofSpot, { kind: "window", minFret: 5, maxFret: 8, label: "5–8 品", chromatic: false });
+const dsPreset = get("u6_61_ds_3rd_12");
+const dsSteps = generateDrill(dsPreset, 0, std);
+const dsSpot = drillBoardSpotlight(dsPreset, 0, std, "", undefined, undefined, dsSteps);
+assert.equal(dsSpot?.kind, "notes");
+assert.ok(dsSpot?.kind === "notes" && dsSpot.keys.size > 0 && [...dsSpot.keys].every((key) => key.startsWith("4:") || key.startsWith("5:")));
+assert.equal(drillBoardSpotlight(solPreset, 0, std, "A"), null);
 
 const nps = get("u1_3nps_major");
 const npsSteps = generateDrill(resolveDrillPreset(nps), 0, std);

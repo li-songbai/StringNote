@@ -110,6 +110,8 @@ impl AudioOutput {
 
     pub fn toggle_mute(&self) -> bool { !self.1.fetch_xor(true, Ordering::AcqRel) }
 
+    pub fn is_muted(&self) -> bool { self.1.load(Ordering::Acquire) }
+
     fn mute_gate<S: Source>(&self, source: S) -> impl Source<Item = f32> + use<S> {
         let muted = Arc::clone(&self.1);
         source.amplify(if muted.load(Ordering::Acquire) { 0.0 } else { 1.0 })

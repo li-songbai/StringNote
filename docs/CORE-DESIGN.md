@@ -59,7 +59,7 @@
 ## 5. 音频时轴和会话
 
 - **三种时间单位**：谱面用四分音符时值（GP 弱起的 tick 是 960 每四分音符）；伴奏同步偏移 `SyncOffsetSec`、保存的 A/B 和 seek 使用**原音频秒数**；变速后的采样/播放器时间映射回原秒数，以原秒数驱动 UI。64 BPM / 4 拍小节是 3.75 秒；0.75× 时听 5 秒，但原时间轴仍走 3.75 秒。
-- **对齐与声音**：[桥的 guide_timeline](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 累加 Rust 展开的各步时值后加 offset；没有时值的歌词没有时间轴。不因示范声或节拍器静音改变游标。伴奏、吉他、节拍器分别调增益；伴奏内的跟拍和吉他示范与伴奏流共时钟，不另开漂移的浏览器计时器。[practice_mix.rs](../crates/audio/src/practice_mix.rs) 管混音、预备拍和拍号；[soundfont.rs](../crates/audio/src/soundfont.rs) 管吉他采样和技巧，四个自定义音色槽由原生桥验证，不混入曲谱格式。
+- **对齐与声音**：[桥的 guide_timeline](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 累加 Rust 展开的各步时值后加 offset；没有时值的歌词没有时间轴。不因示范声或节拍器静音改变游标。伴奏、吉他、节拍器分别调增益；伴奏内的跟拍和吉他示范与伴奏流共时钟，不另开漂移的浏览器计时器。[practice_mix.rs](../crates/audio/src/practice_mix.rs) 管混音、预备拍和拍号；[soundfont.rs](../crates/audio/src/soundfont.rs) 管吉他采样和技巧，四个内置与自定义音色槽（由原生桥验证，不混入曲谱格式）在载入时按 `(音色包, 槽位, 箱体润色开关)` 分别执行 ITU-R BS.1770-4 K 加权 RMS 响度校准，并通过无状态软限幅（`> 0.92`）保持窗口与整谱渲染逐样本一致，同时统一原生试听与 Web Audio 单音采样响度；Rust 与 Web Audio 木鱼节拍器共用基准幅值（`0.37 / 0.48`），前端三处混音入口（设置、上琴练曲、每日练功）及练耳/律动共用同一套持久化的听感幂律音量曲线（`(p/100)^1.8`）。
 - **循环和变速**：[backing_stream.rs](../crates/audio/src/backing_stream.rs) 流式读、变速不应改音高，速度 0.50–1.50×，A/B 至少 0.1 秒且在音频范围内。[tab_loop.rs](../crates/audio/src/tab_loop.rs) 到循环边界切换最新的预备段，预备拍只走一次。分开验未按播放先选段、原地换速、seek、停/续、重复两轮以及 A 点之前已在响的连音。节拍器结束或辅助轨停不应重置另一轨。
 - **曲目归属和平台生命周期**：[backing.rs](../app/Xianpu.Tauri/src-tauri/src/backing.rs) 同一个锁约束当前曲目、owner 和 generation，耗时准备前后确认仍归同一播放请求；换歌/退后台/失焦的旧回调不能复播，修改 B 不打断 A。Android 休眠、耳机拔出、权限、前台服务由平台层验证，不属于纯 Core 通过；Windows 托盘和 macOS 原生音频设备切换也需要对应实机。
 

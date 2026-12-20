@@ -9,7 +9,7 @@ import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2 } from "lucide-react";
+import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
@@ -25,7 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Toggle } from "@/components/ui/toggle";
-import { defaultDrillPosition, drillPresets, drillPlaybackRange, drillScore, drillTimeline, drillWindow, generateDrill, normalizeDrillBpm, resolveDrillPreset, supportsDrill3nps, usesDrillPosition, type DrillOptions, type DrillPositionBounds, type DrillRecipe, type DrillStep } from "@/theory-drill";
+import { cagedShapeColors, cagedShapeMeta, defaultDrillPosition, drillBoardConstraint, drillBoardSpotlight, drillPresets, drillPlaybackRange, drillScore, drillTimeline, drillWindow, followsBoardScale, generateDrill, normalizeDrillBpm, pinnedCagedLetter, resolveDrillPreset, resolveDrillShape, supportsDrill3nps, usesDrillPosition, type CagedShapeLetter, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillOptions, type DrillPositionBounds, type DrillRecipe, type DrillStep } from "@/theory-drill";
 import { createDrillAudioLease, type DrillAudioLease } from "@/drill-audio-focus";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
 import { drawScore, layoutScore, type Score } from "@/score";
@@ -34,10 +34,12 @@ import { DrillGrowth } from "@/components/drill-growth";
 import { CircleOfFifthsDial } from "@/components/circle-of-fifths-dial";
 import { DrillWorkbookDialog } from "@/components/drill-workbook-dialog";
 import { layoutTabRows, tabColumnOffset, type TabSection } from "@/tab";
+import { scorePaletteForTheme } from "@/score-palette";
+import { useDarkTheme } from "@/theme";
 import { noteName } from "@/tunings";
-import { pitchNames } from "@/theory";
+import { pitchNames, scales, type ScaleId } from "@/theory";
 import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
-import type { GuitarTone, Message } from "@/session";
+import { practiceVolumeDefaults, readPracticeGain, resetPracticeVolumes, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
   label: string; value: string; options: readonly (readonly [string, string])[];
@@ -60,16 +62,19 @@ const defaultOptions: Required<DrillOptions> = { fixedWindowStartFret: 5, cofKey
 const defaultRecipe: DrillRecipe = {};
 const plans: { title: string; stations: [string, number][] }[] = [
   { title: "均衡全能 15m", stations: [["u1_spider_1234", 180], ["u2_28_disp_beat", 240], ["u3_45_skip_4th_2", 240], ["u5_58_cof_pent", 240]] },
+  { title: "五大指型系统过遍 12m", stations: [["u2_shape_mi", 150], ["u2_shape_sol", 150], ["u2_shape_la", 150], ["u2_shape_ti", 150], ["u2_shape_re", 120]] },
   { title: "模进与跨拍律动 12m", stations: [["u1_slide_mpent", 180], ["u2_29_mdisp_cross", 240], ["u2_33_pent_seq4", 180], ["u2_38_comp_332", 120]] },
   { title: "顺阶琶音与五度圈 15m", stations: [["u1_3nps_major", 180], ["u4_52_triad_alt", 210], ["u4_56_7th_alt_up", 240], ["u5_59_cof_major", 270]] },
   { title: "双音和声与 R&B 加花 12m", stations: [["u6_61_ds_3rd_12", 180], ["u6_62_ds_3rd_23", 180], ["u6_63_ds_6th_13", 180], ["u6_65_ds_10th", 180]] },
 ];
+const shapeAccentColors = cagedShapeColors;
 type Workout = { index: number; phase: "preparing" | "playing" } | { index: number; phase: "rest"; deadline: number };
 type BarRange = readonly [number, number];
 type LiveTabRow = ReturnType<typeof layoutTabRows>[number];
 
 function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const isDark = useDarkTheme();
   useLayoutEffect(() => {
     const canvas = ref.current;
     const context = canvas?.getContext("2d");
@@ -78,8 +83,8 @@ function DrillTabCanvas({ row, width }: { row: LiveTabRow; width: number }) {
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(row.height * scale);
     context.setTransform(scale, 0, 0, scale, 0, 0);
-    row.draw(context, 0);
-  }, [row, width]);
+    row.draw(context, 0, scorePaletteForTheme(isDark));
+  }, [row, width, isDark]);
   return <canvas ref={ref} aria-hidden="true" style={{ width, height: row.height }} />;
 }
 
@@ -90,8 +95,14 @@ function DrillDirectoryDisclosure({ compact, group, label, hint, forceOpen, chil
   return <AndroidDisclosure compact label={label} hint={hint} forceOpen={forceOpen}>{children}</AndroidDisclosure>;
 }
 
-export function TheoryDrill({ root, tuning, tone = "steel", position, positionBounds, onStep, save, insert, message }: {
-  root: number; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds; onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
+export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel", position, positionBounds, onBoardConstraint, onBoardSpotlight, onSelectLayer, onSyncScale, onSelectShape, onStep, save, insert, message }: {
+  root: number; boardScale?: ScaleId; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds;
+  onBoardConstraint?: (constraint: DrillBoardConstraint) => void;
+  onBoardSpotlight?: (spotlight: DrillBoardSpotlight | null) => void;
+  onSelectLayer?: (layer: "caged" | "3nps") => void;
+  onSyncScale?: (scale: ScaleId) => void;
+  onSelectShape?: (letter: CagedShapeLetter, scale?: ScaleId) => void;
+  onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
   const { androidPractice } = usePlatform();
@@ -129,8 +140,10 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [workbookOpen, setWorkbookOpen] = useState(false);
   const [visitedCofKeys, setVisitedCofKeys] = useState<number[]>([]);
-  const preset = useMemo(() => resolveDrillPreset(catalogPreset, recipe), [catalogPreset, recipe]);
-  const workbookContext = useMemo(() => ({ positionBounds, recipes, optionsByPreset }), [positionBounds, recipes, optionsByPreset]);
+  const adaptsToBoardScale = followsBoardScale(catalogPreset);
+  const preset = useMemo(() => resolveDrillPreset(catalogPreset, recipe, boardScale), [catalogPreset, recipe, boardScale]);
+  const workbookContext = useMemo(() => ({ boardScale, positionBounds, recipes, optionsByPreset }), [boardScale, positionBounds, recipes, optionsByPreset]);
+  const scaleMismatch = !adaptsToBoardScale && preset.scale !== "chromatic" && preset.scale !== boardScale;
   const isCofPreset = preset.pattern.startsWith("Circle");
   const [bpm, setBpm] = useState(resume ? normalizeDrillBpm(resume.bpm, catalogPreset.bpm) : catalogPreset.bpm);
   const [loop, setLoop] = useState(true);
@@ -149,8 +162,19 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     catch { /* The toggle still works for the current session. */ }
   }, [preRoll]);
   const [volume, setVolume] = useState(false);
-  const levels = useRef({ demo: 75, metro: 65 });
-  const [levelsUI, setLevelsUI] = useState(levels.current);
+  const demoVolume = usePracticeVolumes((value) => value.audition);
+  const metroVolume = usePracticeVolumes((value) => value.metronome);
+  const prevLevels = useRef<{ audition: number; metronome: number }>({ audition: practiceVolumeDefaults.audition, metronome: practiceVolumeDefaults.metronome });
+  useEffect(() => {
+    const active = player.current;
+    if (!active) return;
+    active.channels.demo.gain.setTargetAtTime(volumePercentToGain(demoVolume), active.audio.currentTime, 0.008);
+  }, [demoVolume]);
+  useEffect(() => {
+    const active = player.current;
+    if (!active) return;
+    active.channels.metro.gain.setTargetAtTime(volumePercentToGain(metroVolume), active.audio.currentTime, 0.008);
+  }, [metroVolume]);
   const tabCursor = useRef<HTMLDivElement>(null);
   const tabViewport = useRef<HTMLDivElement>(null);
   const tabSheet = useRef<HTMLDivElement>(null);
@@ -176,6 +200,56 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     () => generateDrill(preset, root, tuning, position, positionBounds, drillOptions),
     [preset, root, tuning, position, positionBounds, drillOptions],
   );
+  const activeShapeInfo = useMemo(
+    () => resolveDrillShape(preset, root, tuning, position, positionBounds),
+    [preset, root, tuning, position, positionBounds],
+  );
+  const drillFretSpan = useMemo(() => {
+    const frets = drill.flatMap((item) => item.notes.map((note) => note.fret));
+    return frets.length ? `${Math.min(...frets)}–${Math.max(...frets)} 品` : "";
+  }, [drill]);
+  const boardConstraint = drillBoardConstraint(preset);
+  useEffect(() => {
+    onBoardConstraint?.(boardConstraint);
+    return () => onBoardConstraint?.("none");
+  }, [boardConstraint, onBoardConstraint]);
+  const boardSpotlight = useMemo(
+    () => drillBoardSpotlight(preset, root, tuning, position, positionBounds, drillOptions, drill),
+    [preset, root, tuning, position, positionBounds, drillOptions, drill],
+  );
+  useEffect(() => {
+    onBoardSpotlight?.(boardSpotlight);
+    return () => onBoardSpotlight?.(null);
+  }, [boardSpotlight, onBoardSpotlight]);
+  function syncPresetBoard(entry: (typeof drillPresets)[number]) {
+    if (followsBoardScale(entry)) {
+      const letter = pinnedCagedLetter(entry.position);
+      if (letter) onSelectShape?.(letter, boardScale === "chromatic" ? entry.scale : undefined);
+      else if (boardScale === "chromatic") onSyncScale?.(entry.scale);
+      return;
+    }
+    if (entry.scale !== "chromatic") onSyncScale?.(entry.scale);
+    if (entry.position === "ThreeNotesPerString") onSelectLayer?.("3nps");
+  }
+  const prevPosition = useRef(position);
+  useEffect(() => {
+    const previous = prevPosition.current;
+    prevPosition.current = position;
+    if (position === previous || running || workout || recipe.position) return;
+    const catalogLetter = pinnedCagedLetter(catalogPreset.position);
+    if (!catalogLetter) return;
+    const nextLetter = /^[CAGED](?::|$)/.test(position) ? position[0] as CagedShapeLetter : undefined;
+    if (!nextLetter || nextLetter === catalogLetter) return;
+    const meta = cagedShapeMeta.find((item) => item.letter === nextLetter);
+    const target = meta && drillPresets.find((entry) => entry.id === meta.presetId);
+    if (!target) return;
+    setId(target.id);
+    setBpm(target.bpm);
+  }, [position, catalogPreset.position, recipe.position, running, workout]);
+  const isFixedWindowCatalog = catalogPreset.position === "FixedWindow5To8";
+  const isPinnedShapeCatalog = Boolean(pinnedCagedLetter(catalogPreset.position));
+  const showPositionModeSelect = usesDrillPosition(catalogPreset) && !isFixedWindowCatalog && !isPinnedShapeCatalog;
+  const activeShapeMeta = activeShapeInfo ? cagedShapeMeta.find((item) => item.letter === activeShapeInfo.letter) : undefined;
   useEffect(() => {
     if (!demo) return;
     // Skip transient selections when the user changes exercise, shape, or tone rapidly.
@@ -313,10 +387,10 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
       const audio = new AudioContext({ latencyHint: "interactive" });
       const output = webAudioOutput(audio);
       const channels = { demo: audio.createGain(), metro: audio.createGain() };
-      for (const channel of ["demo", "metro"] as const) {
-        channels[channel].gain.value = levels.current[channel] / 100;
-        channels[channel].connect(output);
-      }
+      channels.demo.gain.value = readPracticeGain("audition");
+      channels.metro.gain.value = readPracticeGain("metronome");
+      channels.demo.connect(output);
+      channels.metro.connect(output);
       const focus = createDrillAudioLease(() => player.current?.audio === audio,
         () => acquireAndroidAudio("drill"), () => releaseAndroidAudio("drill"));
       active = { audio, channels, focus, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
@@ -364,7 +438,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
         return { index, count: false, end: start + (index + 1) * dt, tempo, done: index >= sequence.length };
       }
       // Queue all four pickup clicks once. The metronome toggle only controls the exercise itself.
-      countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 0.36));
+      countBeats.forEach((time, index) => playWoodblockClick(audio, channels.metro, time, index === 0, 1.0));
       function queueUntil(now: number, horizon: number) {
         while (nextAt <= horizon && nextAt < musicEnd) {
           const event = at(nextAt);
@@ -375,7 +449,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
             const step = sequence[index];
             const next = sequence[index + 1];
             if (metro && step.beat) {
-              playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.28);
+              playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.92);
             }
             if (demo) {
               const noteLen = stepDuration(event.tempo) * 0.94;
@@ -448,6 +522,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
     }
     stop();
     setId(entry.id);
+    syncPresetBoard(entry);
     setBarRange(null);
     setTouchRange("off");
     setBpm(entry.bpm);
@@ -713,6 +788,7 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                       ref={active ? activePresetRef : undefined} aria-current={active ? "true" : undefined} title={entry.title}
                       onClick={() => {
                         setId(entry.id); setBpm(entry.bpm);
+                        syncPresetBoard(entry);
                         if (mobileLearning) {
                           sessionRef.current?.focus({ preventScroll: true });
                           scrollWithinViewport(sessionRef.current);
@@ -765,6 +841,11 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
           <div className="daily-gym-heading-copy">
             <div className="flex flex-wrap items-center gap-2">
               <h3>{preset.title}</h3>
+              {adaptsToBoardScale && (
+                <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                  {pitchNames[root]} · {scales[preset.scale].label}
+                </span>
+              )}
               <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                 建议 {preset.bpm} BPM
               </span>
@@ -834,22 +915,41 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                 <PopoverContent align="start" sideOffset={8} collisionPadding={12} aria-label="跟练音量" className="daily-gym-volume-popover">
                   <PopoverHeader>
                     <PopoverTitle>跟练音量</PopoverTitle>
-                    <PopoverDescription>单独调节示范音和节拍器</PopoverDescription>
+                    <PopoverDescription>与练琴和设置混音台实时联动</PopoverDescription>
                   </PopoverHeader>
-                  {(["demo", "metro"] as const).map((channel) => (
+                  {([
+                    ["audition", "示范音", demoVolume],
+                    ["metronome", "节拍器", metroVolume],
+                  ] as const).map(([channel, label, value]) => (
                     <div key={channel} className="daily-gym-volume-row">
-                      <span>{channel === "demo" ? "示范音" : "节拍器"}</span>
-                      <Slider aria-label={channel === "demo" ? "示范音音量" : "节拍器音量"} min={0} max={100} value={[levelsUI[channel]]}
+                      <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
+                        aria-label={value === 0 ? `取消${label}静音` : `静音${label}`}
+                        onClick={() => {
+                          if (value > 0) {
+                            prevLevels.current[channel] = value;
+                            savePracticeVolume(channel, 0);
+                          } else {
+                            savePracticeVolume(channel, prevLevels.current[channel] || practiceVolumeDefaults[channel]);
+                          }
+                        }}>
+                        {value === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
+                      </Button>
+                      <span>{label}</span>
+                      <Slider aria-label={`${label}音量`} min={0} max={100} value={[value]}
                         onValueChange={([next]) => {
                           if (typeof next !== "number") return;
-                          levels.current = { ...levels.current, [channel]: next };
-                          const active = player.current;
-                          active?.channels[channel].gain.setTargetAtTime(next / 100, active.audio.currentTime, 0.008);
-                          setLevelsUI(levels.current);
+                          if (next > 0) prevLevels.current[channel] = next;
+                          savePracticeVolume(channel, next);
                         }} />
-                      <output>{levelsUI[channel]}%</output>
+                      <output>{value}%</output>
                     </div>
                   ))}
+                  <div className="flex justify-end border-t border-border pt-1.5">
+                    <Button type="button" size="xs" variant="ghost" className="text-[11px] text-muted-foreground"
+                      onClick={() => resetPracticeVolumes(["audition", "metronome"])}>
+                      <RotateCcw className="size-3" aria-hidden="true" />重置默认音量
+                    </Button>
+                  </div>
                 </PopoverContent>
               </Popover>
             </div>
@@ -870,47 +970,9 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
                   <Switch type="button" size="sm" checked={loop} disabled={running} onCheckedChange={setLoop} aria-label="循环跟练" />
                 </label>
               </div>
-              <Button type="button" size="sm" variant="outline" aria-expanded={recipeOpen} className="daily-gym-recipe-button"
-                onClick={() => setRecipeOpen(!recipeOpen)}>
-                <SlidersHorizontal aria-hidden="true" />配方 <ChevronDown aria-hidden="true" />
-              </Button>
             </div>
           </div>
         </div>
-
-        {recipeOpen && <div className="daily-gym-recipe" aria-label="练习配方">
-          {usesDrillPosition(preset) ? <DrillSelect label="把位" value={preset.position} disabled={running || !!workout}
-            onChange={(position) => setRecipe({ ...recipe, position })}
-            options={[[defaultDrillPosition, "跟随指板把位"], ["FixedWindow5To8", "固定品窗"],
-              ...(supportsDrill3nps(preset) ? [["ThreeNotesPerString", "每弦三音"]] as const : [])]} />
-            : <span className="daily-gym-recipe-field">全琴颈练习，不锁定品窗</span>}
-          {preset.position === "FixedWindow5To8" && (
-            <DrillSelect label="起始品位" value={String(fixedStartFret)} disabled={running || !!workout}
-              onChange={(value) => setDrillOptions({ fixedWindowStartFret: Number(value) })}
-              options={Array.from({ length: 12 }, (_, idx) => [String(idx + 1), `${idx + 1}–${idx + 4} 品`] as const)} />
-          )}
-          <DrillSelect label="细分" value={String(preset.subdivision)} disabled={running || !!workout}
-            onChange={(value) => setRecipe({ ...recipe, subdivision: Number(value) })}
-            options={[["2", "八分"], ["3", "三连音"], ["4", "十六分"]]} />
-          <DrillSelect label="重音移位" value={preset.accent} disabled={running || !!workout}
-            onChange={(accent) => setRecipe({ ...recipe, accent })}
-            options={[["BeatDownbeat", "正拍"], ["OffbeatUpbeat", "反拍"], ["OffbeatSecond16th", "每拍第 2 音"], ["GroupOf3CrossBeat", "每三音"], ["Compound332", "3+3+2"]]} />
-          {isCofPreset && (
-            <>
-              <DrillSelect label="转调范围" value={String(cofKeyCount)} disabled={running || !!workout}
-                onChange={(value) => setDrillOptions({ cofKeyCount: Number(value) === 12 ? 12 : 5 })}
-                options={[["5", "精简 5 调"], ["12", "完整 12 调"]]} />
-              <DrillSelect label="每调小节" value={String(cofBarsPerKey)} disabled={running || !!workout}
-                onChange={(value) => setDrillOptions({ cofBarsPerKey: value === "1" ? 1 : value === "4" ? 4 : 2 })}
-                options={[["1", "1 小节"], ["2", "2 小节"], ["4", "4 小节"]]} />
-            </>
-          )}
-          <Button type="button" size="sm" variant="ghost" className="daily-gym-recipe-reset"
-            disabled={running || !!workout || (!Object.keys(recipe).length && fixedStartFret === 5 && cofKeyCount === 5 && cofBarsPerKey === 2)}
-            onClick={() => { setRecipe(defaultRecipe); setDrillOptions(defaultOptions); }}>
-            <RotateCcw aria-hidden="true" />恢复默认
-          </Button>
-        </div>}
 
         {isCofPreset && (
           <CircleOfFifthsDial
@@ -925,7 +987,15 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
 
         <section className="daily-gym-tablature" aria-label="实时六线谱">
           <div className="daily-gym-score-heading">
-            <div className="daily-gym-score-title"><ListMusic aria-hidden="true" /><strong>实时六线谱</strong><small>4/4</small></div>
+            <div className="daily-gym-score-title">
+              <ListMusic aria-hidden="true" /><strong>实时六线谱</strong><small>4/4</small>
+              {mobileLearning && (
+                <Button type="button" size="xs" variant={recipeOpen ? "secondary" : "outline"} aria-expanded={recipeOpen}
+                  onClick={() => setRecipeOpen(!recipeOpen)}>
+                  <SlidersHorizontal aria-hidden="true" />谱面参数
+                </Button>
+              )}
+            </div>
             <div className="daily-gym-score-range flex-wrap">
               <span role={androidPractice ? "status" : undefined}>{touchRange === "start" ? "点起始小节" : typeof touchRange === "number"
                 ? `已选第 ${touchRange + 1} 小节，再点结束小节` : barRange ? `循环第 ${barRange[0] + 1}–${barRange[1] + 1} 小节`
@@ -936,6 +1006,67 @@ export function TheoryDrill({ root, tuning, tone = "steel", position, positionBo
               {barRange && touchRange === "off" && <Button type="button" size="xs" variant="ghost" disabled={!!workout} onClick={() => setRange(null)}>清除选段</Button>}
             </div>
           </div>
+          {(!mobileLearning || recipeOpen) && (
+            <div className="daily-gym-tab-toolbar" aria-label="谱面参数与把位">
+              {showPositionModeSelect && (
+                <DrillSelect label="把位" value={preset.position} disabled={running || !!workout}
+                  onChange={(nextPosition) => {
+                    setRecipe({ ...recipe, position: nextPosition });
+                    if (nextPosition === "ThreeNotesPerString") onSelectLayer?.("3nps");
+                  }}
+                  options={[
+                    [defaultDrillPosition, "跟随指板"],
+                    ["FixedWindow5To8", "固定品窗"],
+                    ...(supportsDrill3nps(preset) ? [["ThreeNotesPerString", "每弦三音"]] as const : []),
+                  ]} />
+              )}
+              {preset.position === "FixedWindow5To8" && (
+                <DrillSelect label="品位" value={String(fixedStartFret)} disabled={running || !!workout}
+                  onChange={(value) => setDrillOptions({ fixedWindowStartFret: Number(value) })}
+                  options={Array.from({ length: 12 }, (_, idx) => [String(idx + 1), `${idx + 1}–${idx + 4} 品`] as const)} />
+              )}
+              <DrillSelect label="细分" value={String(preset.subdivision)} disabled={running || !!workout}
+                onChange={(value) => setRecipe({ ...recipe, subdivision: Number(value) })}
+                options={[["2", "八分"], ["3", "三连音"], ["4", "十六分"]]} />
+              <DrillSelect label="重音" value={preset.accent} disabled={running || !!workout}
+                onChange={(accent) => setRecipe({ ...recipe, accent })}
+                options={[["BeatDownbeat", "正拍"], ["OffbeatUpbeat", "反拍"], ["OffbeatSecond16th", "每拍第 2 音"], ["GroupOf3CrossBeat", "每三音"], ["Compound332", "3+3+2"]]} />
+              {isCofPreset && (
+                <>
+                  <DrillSelect label="转调" value={String(cofKeyCount)} disabled={running || !!workout}
+                    onChange={(value) => setDrillOptions({ cofKeyCount: Number(value) === 12 ? 12 : 5 })}
+                    options={[["5", "精简 5 调"], ["12", "完整 12 调"]]} />
+                  <DrillSelect label="每调" value={String(cofBarsPerKey)} disabled={running || !!workout}
+                    onChange={(value) => setDrillOptions({ cofBarsPerKey: value === "1" ? 1 : value === "4" ? 4 : 2 })}
+                    options={[["1", "1 小节"], ["2", "2 小节"], ["4", "4 小节"]]} />
+                </>
+              )}
+              {(Object.keys(recipe).length > 0 || fixedStartFret !== 5 || cofKeyCount !== 5 || cofBarsPerKey !== 2) && (
+                <Button type="button" size="xs" variant="ghost" className="daily-gym-recipe-reset"
+                  disabled={running || !!workout}
+                  onClick={() => { setRecipe(defaultRecipe); setDrillOptions(defaultOptions); }}>
+                  <RotateCcw aria-hidden="true" />恢复默认
+                </Button>
+              )}
+              {activeShapeMeta && (
+                <span className="daily-gym-shape-badge" style={{ color: shapeAccentColors[activeShapeMeta.letter] }}>
+                  {activeShapeMeta.letter}·{activeShapeMeta.solfege} 型
+                  <small>{drillFretSpan || `${activeShapeInfo!.bounds[0]}–${activeShapeInfo!.bounds[1]} 品`}</small>
+                </span>
+              )}
+            </div>
+          )}
+          {scaleMismatch && (
+            <div className="daily-gym-scale-notice" role="status">
+              <span>
+                本课固定按 <strong>{scales[preset.scale].label}</strong> 生成（上方指板当前为 {scales[boardScale].label}）
+              </span>
+              <Button type="button" size="xs" variant="outline" disabled={running || !!workout}
+                onClick={() => onSyncScale?.(preset.scale)}>
+                同步指板音阶
+              </Button>
+            </div>
+          )}
           {!drill.length && <p role="status" className="text-xs text-muted-foreground">
             当前配方没有可演奏的完整练习，请换把位、品窗或调弦。
           </p>}

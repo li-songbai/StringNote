@@ -162,11 +162,12 @@ export function playGuitarSample(
   source.stop(stopAt + 0.01);
 }
 
-// Match the native practice_mix woodblock instead of sweeping oscillator pitch.
+// Match the native practice_mix woodblock amplitudes so metronome loudness aligns
+// across daily drill (Web Audio), standalone metronome, and backing click (Rust).
 export function woodblockSamples(rate: number, accent: boolean): Float32Array {
   const pcm = new Float32Array(Math.floor(rate * 0.048));
   const frequency = accent ? 1320 : 920;
-  const amplitude = (accent ? 0.92 : 0.72) / 1.35; // Allow headroom for the mallet transient.
+  const amplitude = accent ? 0.48 : 0.37;
   for (let frame = 0; frame < pcm.length; frame++) {
     const t = frame / rate;
     const phase = 2 * Math.PI * frequency * t;

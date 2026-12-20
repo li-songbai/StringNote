@@ -17,10 +17,12 @@ pub(crate) struct ClickTrack {
 
 impl ClickTrack {
     pub(crate) fn new(rate: u32, beats: u8, gain: f32) -> Self {
+        // Calibrated woodblock reference amplitudes (matches Web Audio woodblockSamples)
+        // so metronome loudness aligns across practice backing, standalone click, and daily drill.
         Self {
             beats,
-            normal: woodblock(rate, 920.0, 0.72 * f64::from(gain)),
-            accent: woodblock(rate, 1320.0, 0.92 * f64::from(gain)),
+            normal: woodblock(rate, 920.0, 0.37 * f64::from(gain)),
+            accent: woodblock(rate, 1320.0, 0.48 * f64::from(gain)),
         }
     }
 

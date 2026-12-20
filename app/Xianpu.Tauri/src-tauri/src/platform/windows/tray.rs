@@ -1,8 +1,21 @@
 use super::super::tray::DesktopTray;
+use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const EXIT_REQUEST: &str = "stringnote-windows-exit-request";
+const TRAY_MENU_LABEL: &str = "tray-menu";
+const TRAY_MENU_SYNC: &str = "stringnote-tray-menu-sync";
+const TRAY_MENU_WIDTH: f64 = 256.0;
+const TRAY_MENU_HEIGHT: f64 = 332.0;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TrayMenuState {
+    pub metronome_playing: bool,
+    pub metronome_bpm: i32,
+    pub muted: bool,
+}
 
 #[derive(Default)]
 struct ExitRequest {
@@ -33,6 +46,7 @@ impl ExitRequest {
 pub(in crate::platform) struct DesktopExit(Mutex<ExitRequest>);
 
 fn request_exit(app: &AppHandle) {
+    hide_tray_menu(app);
     reveal(app);
     let state = app.state::<DesktopExit>();
     let token = match state.0.lock() {
@@ -51,7 +65,7 @@ pub(in crate::platform) fn pending_exit(app: &AppHandle) -> Result<Option<u32>, 
 }
 
 pub(in crate::platform) fn finish_exit(app: &AppHandle, token: u32, saved: bool) -> Result<(), String> {
-    let accepted = app.state::<DesktopExit>().0.lock().map_err(|error| error.to_string())?.finish(token);
+    let accepted = app.state::<DesktopExit>().0.lock().map(|mut request| request.finish(token)).map_err(|error| error.to_string())?;
     if accepted && saved {
         app.exit(0);
     }
@@ -66,151 +80,223 @@ pub(super) fn reveal(app: &AppHandle) {
     }
 }
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{
-        menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+fn hide_tray_menu(app: &AppHandle) {
+    if let Some(popup) = app.get_webview_window(TRAY_MENU_LABEL) {
+        let _ = popup.hide();
+    }
+}
+
+fn update_tray_tooltip(app: &AppHandle, state: &TrayMenuState) {
+    let tip = if state.muted {
+        "弦笺 · 全局静音中".to_string()
+    } else if state.metronome_playing {
+        format!("弦笺 · 节拍器运行中 ({} BPM)", state.metronome_bpm)
+    } else {
+        "弦笺 · StringNote".to_string()
     };
-    let show = MenuItem::with_id(app, "tray-show", "恢复弦笺", true, None::<&str>)?;
-    let tuner = MenuItem::with_id(app, "tray-tuner", "打开调音器", true, None::<&str>)?;
-    let tick = MenuItem::with_id(app, "tray-tick", "节拍器开 / 关", true, None::<&str>)?;
-    let bpm = Submenu::with_id(app, "tray-bpm", "节拍器速度", true)?;
-    for value in [60, 70, 75, 80, 90, 100, 110, 120] {
-        bpm.append(&MenuItem::with_id(app, format!("tray-bpm-{value}"), format!("{value} BPM"), true, None::<&str>)?)?;
+    if let Some(tray) = app.tray_by_id("stringnote-desktop") {
+        let _ = tray.set_tooltip(Some(&tip));
     }
-    let workspace = Submenu::with_items(app, "快速进入", true, &[])?;
-    for (mode, title) in [("practice", "上琴练曲"), ("drill", "每日练功"), ("theory", "扒谱与指板"), ("compose", "写谱编曲")] {
-        workspace.append(&MenuItem::with_id(app, format!("tray-workspace-{mode}"), title, true, None::<&str>)?)?;
+}
+
+pub(in crate::platform) fn menu_state(app: &AppHandle) -> Result<TrayMenuState, String> {
+    let (metronome_playing, metronome_bpm, muted) =
+        app.state::<crate::backing::BackingState>().tray_audio_snapshot()?;
+    Ok(TrayMenuState { metronome_playing, metronome_bpm, muted })
+}
+
+fn ensure_tray_menu_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(existing) = app.get_webview_window(TRAY_MENU_LABEL) {
+        return Ok(existing);
     }
-    let tone = Submenu::with_items(app, "默认吉他音色", true, &[])?;
-    for (id, title) in [("steel", "木吉他"), ("nylon", "古典吉他"), ("electric", "电吉他清音"), ("overdrive", "电吉他失真")] {
-        tone.append(&MenuItem::with_id(app, format!("tray-tone-{id}"), title, true, None::<&str>)?)?;
+    WebviewWindowBuilder::new(app, TRAY_MENU_LABEL, WebviewUrl::App("index.html?tray=1".into()))
+        .title("弦笺托盘")
+        .inner_size(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT)
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .shadow(true)
+        .visible(false)
+        .build()
+}
+
+fn clamp_popup_position(
+    anchor: (i32, i32),
+    popup: (i32, i32),
+    work: (i32, i32, i32, i32),
+    margin: i32,
+) -> (i32, i32) {
+    let (anchor_x, anchor_y) = anchor;
+    let (popup_w, popup_h) = popup;
+    let (work_x, work_y, work_w, work_h) = work;
+    let min_x = work_x + margin;
+    let max_x = (work_x + work_w - popup_w - margin).max(min_x);
+    let x = (anchor_x - popup_w / 2).clamp(min_x, max_x);
+
+    let min_y = work_y + margin;
+    let max_y = (work_y + work_h - popup_h - margin).max(min_y);
+    let y = if anchor_y >= work_y + work_h {
+        // Bottom taskbar (standard Windows layout): float cleanly above the work-area edge.
+        max_y
+    } else if anchor_y <= work_y {
+        // Top taskbar.
+        min_y
+    } else {
+        (anchor_y - popup_h - margin).clamp(min_y, max_y)
+    };
+    (x, y)
+}
+
+fn toggle_tray_menu(app: &AppHandle, anchor: PhysicalPosition<f64>) {
+    let Ok(popup) = ensure_tray_menu_window(app) else {
+        reveal(app);
+        return;
+    };
+    if popup.is_visible().unwrap_or(false) {
+        let _ = popup.hide();
+        return;
     }
-    let follow = MenuItem::with_id(app, "tray-follow", "切换试听／伴奏自动跟拍", true, None::<&str>)?;
-    let close = MenuItem::with_id(app, "tray-close", close_label(app.state::<DesktopTray>().hides_on_close()), true, None::<&str>)?;
-    let mute = MenuItem::with_id(app, "tray-mute", "静音全部音频", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "tray-settings", "设置与曲库备份…", true, None::<&str>)?;
-    let directory = MenuItem::with_id(app, "tray-directory", "打开曲库数据目录", true, None::<&str>)?;
-    let check_update = MenuItem::with_id(app, "tray-update", "检查更新…", true, None::<&str>)?;
-    let a = PredefinedMenuItem::separator(app)?;
-    let b = PredefinedMenuItem::separator(app)?;
-    let c = PredefinedMenuItem::separator(app)?;
-    let d = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "tray-quit", "退出弦笺", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &a, &tuner, &tick, &bpm, &workspace, &tone, &b, &follow,
-        &close, &mute, &c, &settings, &directory, &check_update, &d, &quit])?;
-    app.manage(TrayMenuClose(close));
-    let mut builder = TrayIconBuilder::with_id("stringnote-desktop")
-        .menu(&menu).tooltip("弦笺 · StringNote").show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "tray-show" => reveal(app),
-            "tray-tuner" => {
-                reveal(app);
-                let _ = app.emit("stringnote-tray-tuner", ());
+    let scale = popup.scale_factor().unwrap_or(1.0);
+    let (popup_w, popup_h) = popup
+        .outer_size()
+        .map(|s| (s.width as i32, s.height as i32))
+        .unwrap_or(((TRAY_MENU_WIDTH * scale).round() as i32, (TRAY_MENU_HEIGHT * scale).round() as i32));
+    let monitor = app
+        .monitor_from_point(anchor.x, anchor.y)
+        .ok()
+        .flatten()
+        .or_else(|| popup.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let margin = (8.0 * scale).round() as i32;
+    let (x, y) = if let Some(mon) = monitor {
+        let work = mon.work_area();
+        clamp_popup_position(
+            (anchor.x.round() as i32, anchor.y.round() as i32),
+            (popup_w, popup_h),
+            (work.position.x, work.position.y, work.size.width as i32, work.size.height as i32),
+            margin,
+        )
+    } else {
+        (anchor.x.round() as i32 - popup_w / 2, anchor.y.round() as i32 - popup_h - margin)
+    };
+    let _ = popup.set_position(PhysicalPosition::new(x, y));
+    if let Ok(state) = menu_state(app) {
+        let _ = app.emit_to(TRAY_MENU_LABEL, TRAY_MENU_SYNC, state);
+    }
+    let _ = popup.show();
+    let _ = popup.set_focus();
+}
+
+pub(in crate::platform) fn menu_action(app: &AppHandle, action: &str, value: Option<&str>) -> Result<TrayMenuState, String> {
+    match action {
+        "hide" => {
+            hide_tray_menu(app);
+        }
+        "show" => {
+            hide_tray_menu(app);
+            reveal(app);
+        }
+        "tuner" => {
+            hide_tray_menu(app);
+            reveal(app);
+            let _ = app.emit("stringnote-tray-tuner", ());
+        }
+        "settings" => {
+            hide_tray_menu(app);
+            reveal(app);
+            let _ = app.emit("stringnote-tray-settings", ());
+        }
+        "workspace" => {
+            hide_tray_menu(app);
+            reveal(app);
+            if let Some(mode) = value.filter(|m| matches!(*m, "compose" | "practice" | "drill" | "theory")) {
+                let _ = app.emit("stringnote-tray-workspace", mode);
             }
-            "tray-tick" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let result = app.state::<crate::backing::BackingState>().toggle_tray_metronome();
-                    match result {
-                        Ok(status) => {
-                            let tip = if status.playing {
-                                format!("弦笺 · 节拍器运行中 ({} BPM)", status.bpm)
-                            } else {
-                                "弦笺 · StringNote".into()
-                            };
-                            if let Some(tray) = app.tray_by_id("stringnote-desktop") {
-                                let _ = tray.set_tooltip(Some(&tip));
-                            }
-                            let _ = app.emit("stringnote-metronome-changed", status);
-                        }
-                        Err(error) => { reveal(&app); let _ = app.emit("stringnote-tray-error", error); }
-                    }
-                });
-            }
-            "tray-settings" => {
-                reveal(app);
-                let _ = app.emit("stringnote-tray-settings", ());
-            }
-            "tray-update" => {
-                reveal(app);
-                let _ = app.emit("stringnote-tray-check-update", ());
-            }
-            "tray-follow" => { let _ = app.emit("stringnote-tray-follow", ()); }
-            "tray-close" => {
-                let state = app.state::<DesktopTray>();
-                match state.set_hides_on_close(!state.hides_on_close()) {
-                    Ok(status) => {
-                        update_close_label(app, state.hides_on_close());
-                        let _ = app.emit("stringnote-tray-status", status);
-                    }
-                    Err(error) => { reveal(app); let _ = app.emit("stringnote-tray-error", error); }
-                }
-            }
-            "tray-mute" => {
-                let muted = app.state::<crate::backing::BackingState>().toggle_tray_mute();
-                let _ = mute.set_text(if muted { "静音全部音频 ✓" } else { "静音全部音频" });
-                if let Some(tray) = app.tray_by_id("stringnote-desktop") {
-                    let _ = tray.set_tooltip(Some(if muted { "弦笺 · 全局静音中" } else { "弦笺 · StringNote" }));
-                }
-                let _ = app.emit("stringnote-tray-mute", muted);
-            }
-            "tray-directory" => {
-                if let Err(error) = crate::library_location::open_library_directory(app.state()) {
-                    reveal(app);
-                    let _ = app.emit("stringnote-tray-error", error);
-                }
-            }
-            "tray-quit" => request_exit(app),
-            id => {
-                if let Some(mode) = id.strip_prefix("tray-workspace-") {
-                    reveal(app);
-                    let _ = app.emit("stringnote-tray-workspace", mode);
-                } else if let Some(tone) = id.strip_prefix("tray-tone-") {
-                    let _ = app.emit("stringnote-tray-tone", tone);
-                } else if let Some(bpm) = id.strip_prefix("tray-bpm-").and_then(|bpm| bpm.parse::<i32>().ok()) {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        match app.state::<crate::backing::BackingState>().set_tray_bpm(bpm) {
-                            Ok(status) => { let _ = app.emit("stringnote-metronome-changed", status); }
-                            Err(error) => { reveal(&app); let _ = app.emit("stringnote-tray-error", error); }
-                        }
-                    });
-                }
-            }
-        })
-        .on_tray_icon_event(|icon, event| {
-            if matches!(event, TrayIconEvent::Click {
-                button: MouseButton::Left, button_state: MouseButtonState::Down, ..
-            }) { reveal(icon.app_handle()); }
-        });
-    let icon = app.default_window_icon()
+        }
+        "tick" => {
+            let status = app.state::<crate::backing::BackingState>().toggle_tray_metronome()?;
+            let _ = app.emit("stringnote-metronome-changed", status);
+        }
+        "bpm" => {
+            let bpm = value
+                .and_then(|v| v.parse::<i32>().ok())
+                .ok_or_else(|| "速度数值无效。".to_string())?
+                .clamp(30, 240);
+            let status = app.state::<crate::backing::BackingState>().set_tray_bpm(bpm)?;
+            let _ = app.emit("stringnote-metronome-changed", status);
+        }
+        "mute" => {
+            let muted = app.state::<crate::backing::BackingState>().toggle_tray_mute();
+            let _ = app.emit("stringnote-tray-mute", muted);
+        }
+        "quit" => {
+            request_exit(app);
+        }
+        _ => return Err("未知的托盘操作。".into()),
+    }
+    let state = menu_state(app)?;
+    update_tray_tooltip(app, &state);
+    Ok(state)
+}
+
+pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    // Pre-create hidden tray popover so right-click responds immediately.
+    let _ = ensure_tray_menu_window(app);
+    let icon = app
+        .default_window_icon()
         .ok_or_else(|| tauri::Error::Io(std::io::Error::other("缺少托盘图标。")))?;
-    builder = builder.icon(icon.clone());
+    let tray = TrayIconBuilder::with_id("stringnote-desktop")
+        .tooltip("弦笺 · StringNote")
+        .icon(icon.clone())
+        .on_tray_icon_event(|icon, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } => {
+                hide_tray_menu(icon.app_handle());
+                reveal(icon.app_handle());
+            }
+            TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } => {
+                toggle_tray_menu(icon.app_handle(), position);
+            }
+            _ => {}
+        })
+        .build(app)?;
     // Tauri registers the icon in its manager; keep our own handle for the process lifetime, too.
-    let tray = builder.build(app)?;
     app.manage(tray);
-    let state = app.state::<DesktopTray>();
-    state.mark_available();
-    update_close_label(app, state.hides_on_close());
+    app.state::<DesktopTray>().mark_available();
     Ok(())
 }
 
-struct TrayMenuClose(tauri::menu::MenuItem<tauri::Wry>);
-
-fn close_label(enabled: bool) -> &'static str {
-    if enabled { "关闭窗口时隐藏到托盘 ✓" } else { "关闭窗口时隐藏到托盘" }
-}
-
-pub(in crate::platform) fn update_close_label(app: &AppHandle, enabled: bool) {
-    use tauri::Manager;
-    if let Some(menu) = app.try_state::<TrayMenuClose>() {
-        let _ = menu.0.set_text(close_label(enabled));
-    }
+pub(in crate::platform) fn update_close_label(_app: &AppHandle, _enabled: bool) {
+    // Close-to-tray preference now lives directly in Settings -> General & Appearance.
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
-    if window.label() != "main" { return; }
+    if window.label() == TRAY_MENU_LABEL {
+        match event {
+            WindowEvent::Focused(false) => {
+                let _ = window.hide();
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
+        }
+        return;
+    }
+    if window.label() != "main" {
+        return;
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
         if window.try_state::<DesktopTray>().is_some_and(|state| state.hides_on_close())
@@ -224,7 +310,7 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::ExitRequest;
+    use super::{clamp_popup_position, ExitRequest};
 
     #[test]
     fn keeps_one_pending_token_and_refuses_stale_confirmations() {
@@ -238,5 +324,18 @@ mod tests {
         assert_ne!(retry, first);
         assert!(!requests.finish(first));
         assert!(requests.finish(retry));
+    }
+
+    #[test]
+    fn clamps_tray_popover_inside_monitor_work_area() {
+        // Bottom-right tray icon on 1920x1080 with 48px taskbar (work height 1032)
+        let (x, y) = clamp_popup_position((1890, 1056), (256, 332), (0, 0, 1920, 1032), 8);
+        assert_eq!(x, 1920 - 256 - 8);
+        assert_eq!(y, 1032 - 332 - 8);
+
+        // Top taskbar
+        let (tx, ty) = clamp_popup_position((1600, 20), (256, 332), (0, 48, 1920, 1032), 8);
+        assert_eq!(tx, 1600 - 128);
+        assert_eq!(ty, 48 + 8);
     }
 }

@@ -24,7 +24,7 @@ import {
 import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
 import { midiFrequency } from "@/tunings";
 import type { Score } from "@/score";
-import type { GuitarTone, Message } from "@/session";
+import { readPracticeGain, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 import type { ProgressionStep } from "@/theory-groove";
 
 const stageOptions: { id: EarStage; label: string }[] = [
@@ -133,6 +133,7 @@ export function EarTrainer({
       const sampleMap = await loadGuitarSamples(ctx, groups.flat(), tone);
       if (playback.current !== request || !androidWebAudioMayStart()) return;
       request.output = ctx.createGain();
+      request.output.gain.value = readPracticeGain("audition");
       request.output.connect(webAudioOutput(ctx));
       let destination: AudioNode = request.output;
       if (bassFilter === "bass_boost") {
@@ -181,7 +182,7 @@ export function EarTrainer({
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(midiFrequency(36 + root, 440), ctx.currentTime);
-      gain.gain.setValueAtTime(0.055, ctx.currentTime);
+      gain.gain.setValueAtTime(0.055 * readPracticeGain("audition"), ctx.currentTime);
       osc.connect(gain).connect(webAudioOutput(ctx));
       osc.start();
       droneRef.current = { osc, gain };
@@ -190,6 +191,19 @@ export function EarTrainer({
       if (request === droneRequest.current) message(`持续音启动失败：${String(error)}`, true);
     }
   }, [droneOn, ensureAudio, message, root, stopDrone]);
+
+  const auditionVolume = usePracticeVolumes((value) => value.audition);
+  useEffect(() => {
+    const gain = volumePercentToGain(auditionVolume);
+    const activeOutput = playback.current?.output;
+    if (activeOutput) {
+      activeOutput.gain.setTargetAtTime(gain, activeOutput.context.currentTime, 0.008);
+    }
+    const activeDrone = droneRef.current?.gain;
+    if (activeDrone) {
+      activeDrone.gain.setTargetAtTime(0.055 * gain, activeDrone.context.currentTime, 0.008);
+    }
+  }, [auditionVolume]);
 
   // Load real songs from user SQLite library when toggled on
   useEffect(() => {

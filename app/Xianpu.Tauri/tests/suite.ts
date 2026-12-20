@@ -1,5 +1,6 @@
 import "./practice-recipes";
 import "./android-update";
+import "./pitch";
 import { prepareAiImport } from "../src/ai-import-preview";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "../src/tab-block";
@@ -16,6 +17,10 @@ import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
+import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
+import { paintScore } from "../src/score";
+import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
+import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
 import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
@@ -710,8 +715,8 @@ for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 
-// 2. 39 drill presets x 12 keys
-assert.equal(drillPresets.length, 39, "39 drill presets");
+// 2. 48 drill presets x 12 keys
+assert.equal(drillPresets.length, 48, "48 drill presets");
 let drillChecks = 0;
 for (const preset of drillPresets) {
   for (let root = 0; root < 12; root++) {
@@ -1582,4 +1587,78 @@ function testLyricMidiNativePitches() {
   assert.deepEqual(events, [[0,48],[14,52],[28,55],[42,62],[3840,47],[3854,55],[3868,62]]);
   assert.equal(tick, 5760, "unrecognized lyric chords retain their empty bar");
   assert.throws(() => exportScoreMidi(score, [], {}), /未识别的歌词和弦/);
+}
+
+{
+  // Perceptual volume curve & unified cross-view practice volume state.
+  assert.equal(volumePercentToGain(0), 0);
+  assert.equal(volumePercentToGain(-10), 0);
+  assert.equal(volumePercentToGain(Number.NaN), 0);
+  assert.equal(volumePercentToGain(100), 1);
+  assert.equal(volumePercentToGain(150), 1);
+  const g25 = volumePercentToGain(25);
+  const g50 = volumePercentToGain(50);
+  const g75 = volumePercentToGain(75);
+  assert.ok(g25 > 0 && g25 < g50 && g50 < g75 && g75 < 1, "volume taper is strictly monotonic");
+  assert.ok(g50 < 0.35 && g75 > 0.55, "50–75% sits in a comfortable perceptual range");
+
+  savePracticeVolume("audition", 42);
+  savePracticeVolume("backing", 31);
+  savePracticeVolume("metronome", 58);
+  assert.equal(readPracticeVolume("audition"), 42);
+  assert.equal(readPracticeVolume("backing"), 31);
+  assert.equal(readPracticeVolume("metronome"), 58);
+  assert.ok(Math.abs(readPracticeGain("audition") - volumePercentToGain(42)) < 1e-12);
+  resetPracticeVolumes(["audition", "metronome"]);
+  assert.equal(readPracticeVolume("audition"), practiceVolumeDefaults.audition);
+  assert.equal(readPracticeVolume("metronome"), practiceVolumeDefaults.metronome);
+  assert.equal(readPracticeVolume("backing"), 31, "drill reset preserves backing volume");
+  resetPracticeVolumes();
+  assert.equal(readPracticeVolume("backing"), practiceVolumeDefaults.backing);
+}
+
+{
+  // Score light/dark palette contract: export/default paintScore must stay white paper,
+  // while dark mode uses the dark score palette and defaults the fretboard to ebony.
+  assert.equal(scorePaletteForTheme(false), lightScorePalette);
+  assert.equal(scorePaletteForTheme(true), darkScorePalette);
+  assert.equal(lightScorePalette.paper, "#FFFFFF");
+  assert.notEqual(darkScorePalette.paper, lightScorePalette.paper);
+  assert.notEqual(darkScorePalette.ink, lightScorePalette.ink);
+  assert.equal(resolveFretboardWood(null, false), "maple");
+  assert.equal(resolveFretboardWood(null, true), "ebony");
+  assert.equal(resolveFretboardWood("rosewood", true), "rosewood");
+  assert.equal(resolveFretboardWood("maple", true), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: null }, false), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: null }, true), "ebony");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: "rosewood" }, false), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: "rosewood" }, true), "rosewood");
+
+  const fills: string[] = [];
+  const fakePaint = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    font: "",
+    textAlign: "start" as CanvasTextAlign,
+    save() {},
+    restore() {},
+    translate() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    rect() {},
+    arc() {},
+    fill() {},
+    stroke() {},
+    clip() {},
+    fillRect() { fills.push(String(this.fillStyle)); },
+    fillText() {},
+    measureText: (t: string) => ({ width: t.length * 8 } as TextMetrics),
+  };
+  const emptyLayout = { title: "Test", blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
+  paintScore(fakePaint, emptyLayout);
+  paintScore(fakePaint, emptyLayout, undefined, darkScorePalette);
+  assert.deepEqual(fills, [lightScorePalette.paper, darkScorePalette.paper]);
 }

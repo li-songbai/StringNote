@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Slider } from "@/components/ui/slider";
-import { practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, type Message } from "@/session";
+import { practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type Message } from "@/session";
 
 export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
   scoreBpm?: number;
@@ -80,7 +80,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
     if (activeConfig.current.bpm === tempo && activeConfig.current.beats === beats) return;
     const timer = window.setTimeout(() => {
       // The native status event updates the visual clock after playback actually starts.
-      void invoke("start_metronome", { bpm: tempo, beats, volume: volume / 100 }).catch((error) => {
+      void invoke("start_metronome", { bpm: tempo, beats, volume: volumePercentToGain(volume) }).catch((error) => {
         message(String(error), true);
       });
     }, 120);
@@ -100,7 +100,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
         activeConfig.current = { bpm: tempo, beats };
         startedAt.current = performance.now();
         setActiveBeat(0);
-        await invoke("start_metronome", { bpm: tempo, beats, volume: volume / 100 });
+        await invoke("start_metronome", { bpm: tempo, beats, volume: volumePercentToGain(volume) });
       }
       setPlaying(!playing);
     } catch (error) {
@@ -149,7 +149,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
           }}>
           {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
         </Button>
-        <span className="shrink-0">节拍器</span>
+        <span className="w-10 shrink-0">节拍器</span>
         <Slider className="flex-1" aria-label="节拍器音量" min={0} max={100} value={[volume]}
           onValueChange={([next]) => {
             if (typeof next === "number") {

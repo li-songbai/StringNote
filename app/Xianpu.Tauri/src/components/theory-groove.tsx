@@ -16,10 +16,10 @@ import { GrooveCoaches, JamTargetPanel, type GrooveCoachTab } from "@/components
 import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
 import type { ScaleId } from "@/theory";
 import type { Score } from "@/score";
-import type { GuitarTone, Message } from "@/session";
+import { readPracticeGain, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 import type { TabSection } from "@/tab";
 
-type Running = { audio: AudioContext; interval?: number };
+type Running = { audio: AudioContext; output?: GainNode; interval?: number };
 const categoryFilters: (GrooveCategory | "全部")[] = ["全部", "分解指弹", "扫弦律动", "R&B与切分"];
 
 export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "steel", onShape, onJamTarget, onInspectChord, save, message, initialSteps, initialBpm, insert, canInsertInterlude, active = true, addedChord, importedChords }: {
@@ -111,9 +111,10 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         if (!previews.active(audio)) return;
         const currentAudio = audio;
         const output = webAudioOutput(audio);
+        const auditionGain = readPracticeGain("audition");
         let offset = 0.04;
         for (const midis of chordMidis) {
-          const vol = 0.78 / Math.max(1, Math.sqrt(midis.length));
+          const vol = (0.78 / Math.max(1, Math.sqrt(midis.length))) * auditionGain;
           midis.forEach((midi, idx) => {
             playGuitarSample(currentAudio, output, samples.get(midi), midi, currentAudio.currentTime + offset + idx * 0.024, vol, 0.78);
           });
@@ -139,7 +140,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         const midi = 60 + ((pc % 12) + 12) % 12;
         const samples = await loadGuitarSamples(audio, [midi], tone);
         if (!previews.active(audio)) return;
-        playGuitarSample(audio, webAudioOutput(audio), samples.get(midi), midi, audio.currentTime + 0.02, 0.82, 0.72);
+        playGuitarSample(audio, webAudioOutput(audio), samples.get(midi), midi, audio.currentTime + 0.02, 0.82 * readPracticeGain("audition"), 0.72);
         previews.closeAfter(audio, 900);
       } catch { if (audio) previews.close(audio); }
     })();
@@ -201,6 +202,13 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
     setSteps((previous) => [...previous, addedChord.step]);
   }, [addedChord]);
 
+  const auditionVolume = usePracticeVolumes((value) => value.audition);
+  useEffect(() => {
+    const active = player.current;
+    if (!active?.output) return;
+    active.output.gain.setTargetAtTime(volumePercentToGain(auditionVolume), active.audio.currentTime, 0.008);
+  }, [auditionVolume]);
+
   async function start() {
     if (!validBpm || !steps.length || !androidWebAudioMayStart()) return;
     stop();
@@ -231,7 +239,10 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         byCol.set(key, list);
       }
 
-      const output = webAudioOutput(audio);
+      const output = audio.createGain();
+      output.gain.value = readPracticeGain("audition");
+      output.connect(webAudioOutput(audio));
+      active.output = output;
       const origin = audio.currentTime + 0.05;
       let scheduled = 0;
 
@@ -250,7 +261,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         filter.frequency.value = 1100;
         const gain = audio.createGain();
         gain.gain.value = accent ? 0.18 : 0.11;
-        source.connect(filter).connect(gain).connect(webAudioOutput(audio));
+        source.connect(filter).connect(gain).connect(output);
         source.start(time);
       };
 

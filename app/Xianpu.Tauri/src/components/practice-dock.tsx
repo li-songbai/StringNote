@@ -158,7 +158,7 @@ export function PracticeDock({
                   }}>
                   {auditionVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
                 </Button>
-                <span className="shrink-0">吉他</span>
+                <span className="w-10 shrink-0">吉他</span>
                 <Slider className="flex-1" aria-label="吉他音量" min={0} max={100} value={[auditionVolume]}
                   onValueChange={([next]) => {
                     if (typeof next === "number") {
@@ -175,6 +175,7 @@ export function PracticeDock({
                     savePracticeVolume("audition", practiceVolumeDefaults.audition);
                     savePracticeVolume("backing", practiceVolumeDefaults.backing);
                     savePracticeVolume("metronome", practiceVolumeDefaults.metronome);
+                    message("已恢复默认音量配比。");
                   }}>
                   <RotateCcw className="size-3" aria-hidden="true" />重置默认音量
                 </Button>

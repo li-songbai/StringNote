@@ -6,16 +6,89 @@ import type { TabBar } from "./tab";
 type Preset = Omit<(typeof catalog)[number], "scale"> & { scale: ScaleId };
 export const drillPresets = catalog as Preset[];
 export const defaultDrillPosition = "FollowCaged";
+export type CagedShapeLetter = "C" | "A" | "G" | "E" | "D";
+export const cagedShapeMeta: readonly {
+  letter: CagedShapeLetter;
+  solfege: string;
+  label: string;
+  position: `Caged${CagedShapeLetter}`;
+  presetId: string;
+}[] = [
+  { letter: "C", solfege: "Mi", label: "Mi (C)", position: "CagedC", presetId: "u2_shape_mi" },
+  { letter: "A", solfege: "Sol", label: "Sol (A)", position: "CagedA", presetId: "u2_shape_sol" },
+  { letter: "G", solfege: "La", label: "La (G)", position: "CagedG", presetId: "u2_shape_la" },
+  { letter: "E", solfege: "Ti", label: "Ti (E)", position: "CagedE", presetId: "u2_shape_ti" },
+  { letter: "D", solfege: "Re", label: "Re (D)", position: "CagedD", presetId: "u2_shape_re" },
+];
+export const cagedShapeColors: Record<CagedShapeLetter, string> = {
+  C: "#66882E",
+  A: "#BC4669",
+  G: "#7957BB",
+  E: "#3179BF",
+  D: "#218575",
+};
+export function pinnedCagedLetter(position: string): CagedShapeLetter | undefined {
+  const match = /^Caged([CAGED])$/.exec(position);
+  return match ? match[1] as CagedShapeLetter : undefined;
+}
+export function followsBoardScale(preset: Preset): boolean {
+  return Boolean(pinnedCagedLetter(preset.position)) || preset.pattern === "CagedFiveShapesChain";
+}
 export type DrillRecipe = Partial<Pick<Preset, "position" | "subdivision" | "accent">>;
 
 // The catalogue defines the teaching default. A deliberate UI override is shared
 // by the realtime drill and printable workbook rather than re-created there.
-export function resolveDrillPreset(preset: Preset, recipe?: DrillRecipe): Preset {
-  return { ...preset, ...recipe };
+export function resolveDrillPreset(preset: Preset, recipe?: DrillRecipe, boardScale?: ScaleId): Preset {
+  const scale = followsBoardScale(preset) && boardScale && boardScale !== "chromatic" ? boardScale : preset.scale;
+  return { ...preset, scale, ...recipe };
 }
 
 export function usesDrillPosition(preset: Preset) {
-  return !/^(?:Slide|DoubleStop)/.test(preset.pattern);
+  return !/^(?:Slide|DoubleStop|CagedFiveShapes)/.test(preset.pattern);
+}
+
+export type DrillBoardConstraint = "none" | "off" | "caged-all";
+
+export function drillBoardConstraint(preset: Preset): DrillBoardConstraint {
+  if (preset.pattern === "CagedFiveShapesChain") return "caged-all";
+  if (!usesDrillPosition(preset) || preset.position === "FixedWindow5To8") return "off";
+  return "none";
+}
+
+export type DrillBoardSpotlight =
+  | { kind: "window"; minFret: number; maxFret: number; label: string; chromatic: boolean }
+  | { kind: "notes"; keys: Set<string>; label: string };
+
+export function drillBoardSpotlight(
+  preset: Preset,
+  root: number,
+  tuning: number[],
+  positionId: string,
+  bounds?: DrillPositionBounds,
+  options?: DrillOptions,
+  steps: DrillStep[] = [],
+): DrillBoardSpotlight | null {
+  if (drillBoardConstraint(preset) !== "off") return null;
+  if (preset.position === "FixedWindow5To8") {
+    const [minFret, maxFret] = drillWindow(preset, root, tuning, positionId, bounds, options);
+    return {
+      kind: "window",
+      minFret,
+      maxFret,
+      label: `${minFret}–${maxFret} 品`,
+      chromatic: preset.scale === "chromatic",
+    };
+  }
+  const keys = new Set<string>();
+  for (const step of steps) {
+    for (const note of step.notes) keys.add(`${note.string}:${note.fret}`);
+  }
+  if (!keys.size) return null;
+  return {
+    kind: "notes",
+    keys,
+    label: preset.pattern.startsWith("DoubleStop") ? "双音弦位" : "滑音路径",
+  };
 }
 
 export function supportsDrill3nps(preset: Preset) {
@@ -32,7 +105,7 @@ export type DrillOptions = {
   cofBarsPerKey?: 1 | 2 | 4;
 };
 export type DrillNote = { string: number; fret: number; midi: number };
-type Group = { notes: DrillNote[]; key?: number; nextKey?: number; slide?: boolean };
+type Group = { notes: DrillNote[]; key?: number; nextKey?: number; slide?: boolean; marker?: string };
 export type DrillStep = Group & { accent: boolean; beat: boolean };
 
 function spot(tuning: number[], string: number, fret: number): DrillNote {
@@ -72,6 +145,15 @@ function requestedBounds(bounds: DrillPositionBounds | undefined, options?: Dril
 function positionNotes(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions) {
   const inWindow = ([low, high]: DrillPositionBounds) => windowNotes(root, preset.scale, tuning, low, high);
   if (preset.position === "FixedWindow5To8") return inWindow(fixedBounds(options));
+
+  const pinnedLetter = pinnedCagedLetter(preset.position);
+  if (pinnedLetter) {
+    const positions = cagedPositions(root, preset.scale, tuning);
+    const pinned = positions.find((item) => item.id === positionId && item.id.startsWith(`${pinnedLetter}:`))
+      ?? positions.find((item) => item.id.startsWith(`${pinnedLetter}:`));
+    if (pinned) return pinned.frets.flatMap((row, string) => row.map((fret) => spot(tuning, string, fret)));
+    return inWindow(requestedBounds(bounds, options));
+  }
 
   const explicit3nps = preset.position === "ThreeNotesPerString";
   const follows3nps = preset.position === defaultDrillPosition && /^\d+$/.test(positionId);
@@ -178,6 +260,79 @@ function patterned(notes: DrillNote[], pattern: string) {
   return upDown(notes);
 }
 
+function fiveShapesChain(root: number, scale: ScaleId, tuning: number[]): Group[] {
+  const positions = cagedPositions(root, scale, tuning);
+  const picked = cagedShapeMeta.flatMap((meta) => {
+    const candidates = positions.filter((item) => item.id.startsWith(`${meta.letter}:`));
+    if (!candidates.length) return [];
+    const chosen = candidates.reduce((best, item) =>
+      Math.min(...item.frets.flat()) < Math.min(...best.frets.flat()) ? item : best);
+    const frets = chosen.frets.flat();
+    return frets.length ? [{ meta, start: Math.min(...frets), frets: chosen.frets }] : [];
+  }).sort((a, b) => a.start - b.start);
+
+  if (picked.length) {
+    return picked.flatMap((entry, index) => {
+      const spots = entry.frets.flatMap((row, string) => row.map((fret) => spot(tuning, string, fret)));
+      const notes = ordered(spots);
+      const directed = index % 2 === 1 ? [...notes].reverse() : notes;
+      return directed.map((note, noteIndex) => ({
+        notes: [note],
+        marker: noteIndex === 0 ? `${entry.meta.solfege}(${entry.meta.letter})` : undefined,
+      }));
+    });
+  }
+
+  const windows: DrillPositionBounds[] = [[0, 3], [3, 6], [6, 9], [9, 12], [12, 15]];
+  return windows.flatMap(([low, high], index) => {
+    const notes = ordered(windowNotes(root, scale, tuning, low, high));
+    const directed = index % 2 === 1 ? [...notes].reverse() : notes;
+    return directed.map((note, noteIndex) => ({
+      notes: [note],
+      marker: noteIndex === 0 ? `${low}–${high}品` : undefined,
+    }));
+  });
+}
+
+export function resolveDrillShape(
+  preset: Preset,
+  root: number,
+  tuning: number[],
+  positionId: string,
+  bounds?: DrillPositionBounds,
+): { letter: CagedShapeLetter; bounds: DrillPositionBounds } | null {
+  if (!usesDrillPosition(preset) || preset.position === "FixedWindow5To8" || preset.position === "ThreeNotesPerString") return null;
+  if (preset.position === defaultDrillPosition && /^\d+$/.test(positionId)) return null;
+  const positions = cagedPositions(root, preset.scale, tuning);
+  if (!positions.length) return null;
+  const pinned = pinnedCagedLetter(preset.position);
+  if (pinned) {
+    const chosen = positions.find((item) => item.id === positionId && item.id.startsWith(`${pinned}:`))
+      ?? positions.find((item) => item.id.startsWith(`${pinned}:`));
+    if (!chosen) return null;
+    const frets = chosen.frets.flat();
+    return frets.length ? { letter: pinned, bounds: [Math.min(...frets), Math.max(...frets)] } : null;
+  }
+  const exact = positions.find((item) => item.id === positionId);
+  const byLetter = /^[CAGED](?::|$)/.test(positionId)
+    ? positions.find((item) => item.id.startsWith(`${positionId[0]}:`))
+    : undefined;
+  const chosen = exact ?? byLetter ?? (bounds
+    ? positions.reduce((best, item) => {
+      const frets = item.frets.flat();
+      const mid = (Math.min(...frets) + Math.max(...frets)) / 2;
+      const bestFrets = best.frets.flat();
+      const bestMid = (Math.min(...bestFrets) + Math.max(...bestFrets)) / 2;
+      const target = (bounds[0] + bounds[1]) / 2;
+      return Math.abs(mid - target) < Math.abs(bestMid - target) ? item : best;
+    })
+    : positions[0]);
+  if (!chosen) return null;
+  const letter = chosen.id[0] as CagedShapeLetter;
+  const frets = chosen.frets.flat();
+  return frets.length ? { letter, bounds: [Math.min(...frets), Math.max(...frets)] } : null;
+}
+
 export function drillWindow(preset: Preset, root: number, tuning: number[], positionId: string, bounds?: DrillPositionBounds, options?: DrillOptions): DrillPositionBounds {
   if (preset.position === "FixedWindow5To8") return fixedBounds(options);
   if (preset.position !== defaultDrillPosition || !positionId) return fixedBounds(options);
@@ -198,6 +353,8 @@ export function generateDrill(preset: Preset, root: number, tuning: number[], po
     groups = slideHighway(preset, root, tuning);
   } else if (preset.pattern.startsWith("DoubleStop")) {
     groups = doubleStops(preset.pattern, root, preset.scale, tuning);
+  } else if (preset.pattern === "CagedFiveShapesChain") {
+    groups = fiveShapesChain(root, preset.scale, tuning);
   } else if (preset.pattern.startsWith("Circle")) {
     const advance = preset.pattern.startsWith("CircleOf5ths") ? 7 : 5;
     const keyCount = options?.cofKeyCount === 12 ? 12 : 5;
@@ -254,9 +411,11 @@ export function drillScore(preset: Preset, root: number, tuning: number[], bpm: 
   for (const [index, event] of drillTimeline(preset, steps).entries()) {
     const column = index % columns;
     if (column === 0) bars.push({
-      ColumnCount: columns, Notes: [], ColumnMetas: [], Marker: event.key === undefined ? undefined : pitchNames[event.key],
+      ColumnCount: columns, Notes: [], ColumnMetas: [],
+      Marker: event.key !== undefined ? pitchNames[event.key] : event.marker,
     });
     const bar = bars[bars.length - 1];
+    if (!bar.Marker && event.marker) bar.Marker = event.marker;
     for (const note of event.notes) {
       bar.Notes.push({ StringIndex: 5 - note.string, Column: column, Fret: String(note.fret), LinkToNext: event.slide ? "Slide" : undefined });
     }
