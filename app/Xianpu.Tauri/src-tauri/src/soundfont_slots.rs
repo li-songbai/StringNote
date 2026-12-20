@@ -93,7 +93,7 @@ pub fn soundfont_sources(state: State<'_, SoundFontSlots>) -> Result<[ToneSource
 
 #[tauri::command(async)]
 pub fn import_soundfont(
-    #[cfg(not(any(target_os = "android", target_os = "ios")))] window: tauri::WebviewWindow,
+    window: tauri::WebviewWindow,
     state: State<'_, SoundFontSlots>,
     tone: &str,
     path: String,
@@ -102,7 +102,6 @@ pub fn import_soundfont(
     if !path.is_absolute() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sf2")) {
         return Err("请选择 .sf2 音色文件。".into());
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::check_dialog_path(&window, path, "请先通过系统文件选择器选择 .sf2 音色文件。")?;
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let bytes = read_limited(path, MAX_CUSTOM_SOUNDFONT_BYTES)?;

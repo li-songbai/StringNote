@@ -1061,7 +1061,7 @@ fn read_legacy_theory_notes(request: Request<'_>) -> Result<Vec<serde_json::Valu
 
 #[tauri::command(async)]
 fn import_legacy_backing(
-    #[cfg(not(any(target_os = "android", target_os = "ios")))] window: tauri::WebviewWindow,
+    window: tauri::WebviewWindow,
     library: State<'_, Mutex<Library>>,
     db_path: String,
     source_directory: String,
@@ -1074,11 +1074,8 @@ fn import_legacy_backing(
     if !path.is_absolute() || !source_dir.is_absolute() {
         return Err("请选择旧版数据库备份与原曲库目录。".into());
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        check_dialog_path(&window, path, "请先通过系统文件选择器选择旧版数据库备份。")?;
-        check_dialog_path(&window, source_dir, "请先通过系统文件选择器选择旧版曲库目录。")?;
-    }
+    check_dialog_path(&window, path, "请先通过系统文件选择器选择旧版数据库备份。")?;
+    check_dialog_path(&window, source_dir, "请先通过系统文件选择器选择旧版曲库目录。")?;
     if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
         return Err("请选择有效的旧版数据库备份文件。".into());
     }
@@ -1251,6 +1248,15 @@ pub(crate) fn check_dialog_path(
     } else {
         Err(message.into())
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn check_dialog_path(
+    _window: &tauri::WebviewWindow,
+    _path: &std::path::Path,
+    _message: &str,
+) -> Result<(), String> {
+    Err("移动端请通过系统文件选择器导入，不支持直接读取文件路径。".into())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1567,13 +1573,12 @@ fn detect_legacy_wpf_library() -> Option<LegacyLibraryDetection> {
 
 #[tauri::command(async)]
 fn migrate_legacy_wpf_directory(
-    #[cfg(not(any(target_os = "android", target_os = "ios")))] window: tauri::WebviewWindow,
+    window: tauri::WebviewWindow,
     library: State<'_, Mutex<Library>>,
     directory: String,
 ) -> Result<LegacyMigrationReport, String> {
     let source = PathBuf::from(directory.trim());
     let default_dir = default_legacy_wpf_dir();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let detected = default_dir
             .as_deref()
