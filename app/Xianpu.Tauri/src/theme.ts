@@ -9,11 +9,18 @@ export type FretboardWoodByTheme = { light: FretboardWood | null; dark: Fretboar
 
 let currentDark = false;
 const listeners = new Set<() => void>();
+let woodSnapshot: FretboardWoodByTheme | null = null;
+const woodListeners = new Set<() => void>();
 
 function notifyDark(next: boolean) {
   if (currentDark === next) return;
   currentDark = next;
   for (const listener of listeners) listener();
+}
+
+function notifyWood(next: FretboardWoodByTheme) {
+  woodSnapshot = next;
+  for (const listener of woodListeners) listener();
 }
 
 export function loadThemeMode(): ThemeMode {
@@ -81,7 +88,25 @@ export function saveFretboardWoodForTheme(isDark: boolean, wood: FretboardWood):
   try {
     globalThis.localStorage?.setItem(WOOD_STORAGE_KEY, JSON.stringify(next));
   } catch { /* ignore */ }
+  notifyWood(next);
   return next;
+}
+
+function getWoodSnapshot(): FretboardWoodByTheme {
+  if (!woodSnapshot) woodSnapshot = loadFretboardWoodByTheme();
+  return woodSnapshot;
+}
+
+function subscribeFretboardWood(listener: () => void): () => void {
+  woodListeners.add(listener);
+  return () => { woodListeners.delete(listener); };
+}
+
+export function useFretboardWood(): [FretboardWood, (wood: FretboardWood) => void] {
+  const isDark = useDarkTheme();
+  const prefs = useSyncExternalStore(subscribeFretboardWood, getWoodSnapshot, () => ({ light: null, dark: null }));
+  const wood = resolveThemedFretboardWood(prefs, isDark);
+  return [wood, (next: FretboardWood) => { saveFretboardWoodForTheme(isDark, next); }];
 }
 
 export function resolveFretboardWood(preference: FretboardWood | null, isDark: boolean): FretboardWood {

@@ -1438,6 +1438,8 @@ pub fn run() {
             backing::update_tab_editor_loop,
             platform::pending_windows_exit,
             platform::finish_windows_exit,
+            platform::tray_menu_state,
+            platform::tray_menu_action,
             platform::tray::desktop_tray_status,
             platform::set_practice_fullscreen,
             platform::open_external_url,

@@ -266,7 +266,7 @@
   min-width: 0; width: 100%; background: var(--canvas);
 }
 [data-android-settings-pane] .settings-sidebar {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch;
   max-width: 760px; width: 100%; justify-self: center;
   gap: 4px; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--border);
   background: var(--paper); overflow: visible;

@@ -1,0 +1,10 @@
+{
+  "identifier": "tray-menu",
+  "description": "Minimal permissions for the Windows system tray popover.",
+  "windows": ["tray-menu"],
+  "platforms": ["windows"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

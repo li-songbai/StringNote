@@ -162,7 +162,16 @@ export function App() {
   const [practiceScrollSpeed, setPracticeScrollSpeed] = useState(38);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [isDark, setIsDark] = useState(() => applyTheme(loadThemeMode()));
-  useEffect(() => { setIsDark(applyTheme(themeMode)); saveThemeMode(themeMode); }, [themeMode]);
+  useEffect(() => {
+    setIsDark(applyTheme(themeMode));
+    saveThemeMode(themeMode);
+    if (themeMode !== "system") return;
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const onChange = () => setIsDark(applyTheme("system"));
+    media.addEventListener?.("change", onChange);
+    return () => media.removeEventListener?.("change", onChange);
+  }, [themeMode]);
   useEffect(() => {
     if (platform.androidPractice) syncAndroidSystemBars(isDark);
   }, [platform.androidPractice, isDark]);
@@ -734,6 +743,14 @@ export function App() {
         inlineAndroid={androidSettingsOpen}
         busy={busy}
         current={current}
+        themeMode={themeMode}
+        setThemeMode={setThemeMode}
+        defaultTone={composeTone}
+        setDefaultTone={setComposeTone}
+        onOpenShortcuts={() => {
+          setDrawer("none");
+          setShortcutsOpen(true);
+        }}
         libraryLocation={libraryAdmin.libraryLocation}
         snapshots={libraryAdmin.snapshots}
         selectedSnapshot={libraryAdmin.selectedSnapshot}

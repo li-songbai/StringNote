@@ -201,6 +201,54 @@ mod windows;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[derive(Clone, serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TrayMenuPayload {
+    pub metronome_playing: bool,
+    pub metronome_bpm: i32,
+    pub muted: bool,
+}
+
+#[tauri::command]
+pub(crate) fn tray_menu_state(app: tauri::AppHandle) -> Result<TrayMenuPayload, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let state = windows::tray::menu_state(&app)?;
+        Ok(TrayMenuPayload {
+            metronome_playing: state.metronome_playing,
+            metronome_bpm: state.metronome_bpm,
+            muted: state.muted,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Ok(TrayMenuPayload { metronome_playing: false, metronome_bpm: 90, muted: false })
+    }
+}
+
+#[tauri::command(async)]
+pub(crate) fn tray_menu_action(
+    app: tauri::AppHandle,
+    action: String,
+    value: Option<String>,
+) -> Result<TrayMenuPayload, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let state = windows::tray::menu_action(&app, &action, value.as_deref())?;
+        Ok(TrayMenuPayload {
+            metronome_playing: state.metronome_playing,
+            metronome_bpm: state.metronome_bpm,
+            muted: state.muted,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, action, value);
+        Err("此托盘操作仅适用于 Windows。".into())
+    }
+}
+
 #[tauri::command]
 pub(crate) fn pending_windows_exit(app: tauri::AppHandle) -> Result<Option<u32>, String> {
     #[cfg(target_os = "windows")]

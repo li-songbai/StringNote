@@ -20,7 +20,7 @@ import { StudioSelect } from "@/components/studio-select";
 import { cagedPositionBands, cagedPositions, degreeLabel, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "@/theory";
 import { guitarTunings, midiFrequency, noteName } from "@/tunings";
 import { guitarTones, readPracticeGain, type GuitarTone, type Message } from "@/session";
-import { loadFretboardWoodByTheme, resolveThemedFretboardWood, saveFretboardWoodForTheme, useDarkTheme, type FretboardWood, type FretboardWoodByTheme } from "@/theme";
+import { useFretboardWood, type FretboardWood } from "@/theme";
 import type { Score } from "@/score";
 import { TheoryDrill } from "@/components/theory-drill";
 import { TheoryGroove } from "@/components/theory-groove";
@@ -134,12 +134,7 @@ export function TheoryStudio({
   const [animated, setAnimated] = useState<{ string: number; fret: number }>();
   const timers = useRef<number[]>([]);
   const pendingShape = useRef(0);
-  const isDark = useDarkTheme();
-  const [woodPreferences, setWoodPreferences] = useState<FretboardWoodByTheme>(() => loadFretboardWoodByTheme());
-  const wood = resolveThemedFretboardWood(woodPreferences, isDark);
-  const setWood = (next: FretboardWood) => {
-    setWoodPreferences(saveFretboardWoodForTheme(isDark, next));
-  };
+  const [wood, setWood] = useFretboardWood();
   const [selected, setSelected] = useState<{ string: number; fret: number; seq: number; stepKey?: string }>();
   const [freeChord, setChord] = useState(initialChord || "C");
   const [fetchedShapes, setShapes] = useState<Shape[]>([]);

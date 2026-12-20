@@ -522,6 +522,13 @@ impl BackingState {
     pub fn toggle_tray_mute(&self) -> bool { self.1.toggle_mute() }
 
     #[cfg(target_os = "windows")]
+    pub fn tray_audio_snapshot(&self) -> Result<(bool, i32, bool), String> {
+        let backing = self.0.lock().map_err(|error| error.to_string())?;
+        let status = backing.metro_status();
+        Ok((status.playing, status.bpm, self.1.is_muted()))
+    }
+
+    #[cfg(target_os = "windows")]
     pub fn toggle_tray_metronome(&self) -> Result<MetronomeStatus, String> {
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         if backing.metronome.take().is_some() {
