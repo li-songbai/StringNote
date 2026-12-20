@@ -19,7 +19,7 @@ import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, update
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
 import { paintScore } from "../src/score";
-import { resolveFretboardWood } from "../src/theme";
+import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
@@ -715,8 +715,8 @@ for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 
-// 2. 39 drill presets x 12 keys
-assert.equal(drillPresets.length, 39, "39 drill presets");
+// 2. 48 drill presets x 12 keys
+assert.equal(drillPresets.length, 48, "48 drill presets");
 let drillChecks = 0;
 for (const preset of drillPresets) {
   for (let root = 0; root < 12; root++) {
@@ -1629,6 +1629,10 @@ function testLyricMidiNativePitches() {
   assert.equal(resolveFretboardWood(null, true), "ebony");
   assert.equal(resolveFretboardWood("rosewood", true), "rosewood");
   assert.equal(resolveFretboardWood("maple", true), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: null }, false), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: null }, true), "ebony");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: "rosewood" }, false), "maple");
+  assert.equal(resolveThemedFretboardWood({ light: null, dark: "rosewood" }, true), "rosewood");
 
   const fills: string[] = [];
   const fakePaint = {

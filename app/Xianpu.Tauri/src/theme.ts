@@ -4,7 +4,8 @@ export type ThemeMode = "light" | "dark" | "system";
 export type FretboardWood = "maple" | "rosewood" | "ebony";
 
 const STORAGE_KEY = "stringnote:theme:v1";
-const WOOD_STORAGE_KEY = "stringnote:fretboard-wood:v1";
+const WOOD_STORAGE_KEY = "stringnote:fretboard-wood:v2";
+export type FretboardWoodByTheme = { light: FretboardWood | null; dark: FretboardWood | null };
 
 let currentDark = false;
 const listeners = new Set<() => void>();
@@ -59,20 +60,34 @@ export function useDarkTheme(): boolean {
   return useSyncExternalStore(subscribeDarkTheme, isDarkTheme, () => false);
 }
 
-export function loadFretboardWoodPreference(): FretboardWood | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(WOOD_STORAGE_KEY);
-    if (raw === "maple" || raw === "rosewood" || raw === "ebony") return raw;
-  } catch { /* ignore */ }
-  return null;
+function parseWood(raw: unknown): FretboardWood | null {
+  return raw === "maple" || raw === "rosewood" || raw === "ebony" ? raw : null;
 }
 
-export function saveFretboardWoodPreference(wood: FretboardWood): void {
+export function loadFretboardWoodByTheme(): FretboardWoodByTheme {
   try {
-    globalThis.localStorage?.setItem(WOOD_STORAGE_KEY, wood);
+    const raw = globalThis.localStorage?.getItem(WOOD_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<"light" | "dark", unknown>>;
+      return { light: parseWood(parsed?.light), dark: parseWood(parsed?.dark) };
+    }
   } catch { /* ignore */ }
+  return { light: null, dark: null };
+}
+
+export function saveFretboardWoodForTheme(isDark: boolean, wood: FretboardWood): FretboardWoodByTheme {
+  const current = loadFretboardWoodByTheme();
+  const next: FretboardWoodByTheme = isDark ? { ...current, dark: wood } : { ...current, light: wood };
+  try {
+    globalThis.localStorage?.setItem(WOOD_STORAGE_KEY, JSON.stringify(next));
+  } catch { /* ignore */ }
+  return next;
 }
 
 export function resolveFretboardWood(preference: FretboardWood | null, isDark: boolean): FretboardWood {
   return preference ?? (isDark ? "ebony" : "maple");
+}
+
+export function resolveThemedFretboardWood(preferences: FretboardWoodByTheme, isDark: boolean): FretboardWood {
+  return resolveFretboardWood(isDark ? preferences.dark : preferences.light, isDark);
 }
