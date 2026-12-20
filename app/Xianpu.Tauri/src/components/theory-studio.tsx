@@ -833,7 +833,7 @@ export function TheoryStudio({
               const nextTuning = guitarTunings[nextTuningId].midi.map((open) => open + freeCapo);
               setTuning(nextTuningId); setPositionId(preservePosition(freeRoot, freeScale, nextTuning)); setSelected(undefined);
             }} options={Object.entries(guitarTunings).map(([id, value]) => [id, value.label])} /></label>
-            {layer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
+            {boardLayer === "caged" && <Button type="button" size="sm" variant={capsules ? "secondary" : "outline"}
               aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>}
             <label>Capo <StudioSelect label="指板变调夹" value={capo} disabled={!!currentLesson}
               onChange={(value) => {
@@ -937,7 +937,7 @@ export function TheoryStudio({
               {!fittedFocus ? "全览地图" : "返回全览"}
             </button>
             {currentLesson && androidBoardChoice !== "auto" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随课程</button>}
-            {!currentLesson && focusedCoordinate && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
+            {!currentLesson && (focusedCoordinate || activeDrillSpotlight?.kind === "window") && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
           </div>
         )}
         {mobileFretControls && !boardIsCollapsed && !usesOpenStrings && !fittedFocus && (

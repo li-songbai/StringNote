@@ -474,6 +474,12 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 36px; padding: 4px 9px; font-size: 12px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-start { min-height: 44px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-transport-primary { justify-content: flex-start; }
+[data-mobile-task] .daily-gym-score-title > button,
+[data-mobile-task] .daily-gym-scale-notice > button,
+[data-mobile-task] .daily-gym-tab-toolbar .daily-gym-recipe-reset[data-slot="button"] { min-height: 36px; height: auto; padding-inline: 10px; font-size: 12px; }
+[data-mobile-task] .daily-gym-tab-toolbar { gap: 8px 10px; padding: 8px 10px; }
+[data-mobile-task] .daily-gym-tab-toolbar .daily-gym-recipe-trigger[data-slot="select-trigger"] { min-height: 36px; height: 36px; font-size: 12.5px; }
+[data-mobile-task] .daily-gym-tab-toolbar .daily-gym-shape-badge { margin-inline-start: 0; }
 .android-drill-kicker {
   display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap;
   color: var(--brand); font-size: 12px; font-weight: 700; scroll-margin-block-start: 8px;
