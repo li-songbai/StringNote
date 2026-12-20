@@ -2,10 +2,14 @@
 use crate::{
     lan_commands::{Interface, local_interfaces, on_subnet, select_nearby_interface},
     lan_discovery::{self, Advertisement, DiscoveredPeer},
-    lan_nearby::{NearbyStatus as EngineStatus, NearbyTransfer, PayloadKind},
+    lan_nearby::{
+        BatchItemOutcome, BatchOffer, NearbyStatus as EngineStatus, NearbyTransfer, PayloadKind,
+        QueuedSendItem, TransferItemRecord,
+    },
     lan_nearby_files,
+    library_location::LibraryLocation,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
     path::PathBuf,
@@ -59,7 +63,8 @@ struct Announced {
 struct Outgoing {
     id: String,
     title: String,
-    kind: PayloadKind,
+    peer_label: Option<String>,
+    kind: Option<PayloadKind>,
     preparing: bool,
 }
 
@@ -70,11 +75,16 @@ pub struct Job {
     id: String,
     direction: &'static str,
     phase: &'static str,
+    protocol_v2: bool,
+    peer_label: Option<String>,
     code: Option<String>,
     title: Option<String>,
     kind: Option<PayloadKind>,
     bytes: Option<u64>,
     transferred: Option<u64>,
+    batch_offer: Option<BatchOffer>,
+    items: Vec<TransferItemRecord>,
+    active_item_id: Option<String>,
     detail: Option<String>,
     imported: bool,
 }
@@ -85,11 +95,16 @@ impl Job {
             id: source.id.clone(),
             direction: "send",
             phase,
+            protocol_v2: false,
+            peer_label: source.peer_label.clone(),
             code: None,
             title: Some(source.title.clone()),
-            kind: Some(source.kind),
+            kind: source.kind,
             bytes: None,
             transferred: None,
+            batch_offer: None,
+            items: Vec::new(),
+            active_item_id: None,
             detail,
             imported: false,
         }
@@ -108,6 +123,15 @@ pub struct UiStatus {
 #[derive(Serialize)]
 pub struct Queued {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendItemRequest {
+    pub song_id: String,
+    pub revision: Option<i64>,
+    pub score: Option<Score>,
+    pub kind: PayloadKind,
 }
 
 fn scratch_for(app: &AppHandle) -> Result<PathBuf, String> {
@@ -170,10 +194,14 @@ impl EngineStatus {
             "connecting" => "waiting",
             "pairing" => "verify",
             "waitingForPeer" | "awaitingRemoteApproval" => "waiting",
-            "awaitingApproval" => "offer",
-            "sending" | "receiving" | "committing" => "transfer",
+            "pairedIdle" => "paired",
+            "awaitingRemoteBatchApproval" => "offering",
+            "awaitingApproval" | "awaitingBatchApproval" => "offer",
+            "sending" | "receiving" | "committing" | "batchSending" | "batchReceiving" => {
+                "transfer"
+            }
             "sent" | "received" => "complete",
-            "cancelled" => "cancelled",
+            "disconnected" | "cancelled" => "cancelled",
             "expired" | "failed" => "failed",
             _ => return None,
         };
@@ -185,15 +213,25 @@ impl EngineStatus {
             .or(pick_id)
             .or_else(|| local.last.as_ref().map(|last| last.id.clone()))
             .or_else(|| self.imported_id.clone())?;
+        let active_item = self
+            .active_item_id
+            .as_deref()
+            .and_then(|active| self.items.iter().find(|entry| entry.item_id == active));
         Some(Job {
             id,
             direction,
             phase,
+            protocol_v2: self.protocol_v2,
+            peer_label: local
+                .outgoing
+                .as_ref()
+                .and_then(|outgoing| outgoing.peer_label.clone()),
             code: self.pairing.as_ref().map(|pair| pair.code.clone()),
             title: self
                 .offer
                 .as_ref()
                 .map(|offer| offer.title.clone())
+                .or_else(|| active_item.map(|item| item.title.clone()))
                 .or_else(|| {
                     local
                         .outgoing
@@ -204,13 +242,17 @@ impl EngineStatus {
                 .offer
                 .as_ref()
                 .map(|offer| offer.kind)
-                .or_else(|| local.outgoing.as_ref().map(|outgoing| outgoing.kind)),
+                .or_else(|| active_item.map(|item| item.kind))
+                .or_else(|| local.outgoing.as_ref().and_then(|outgoing| outgoing.kind)),
             bytes: self
                 .offer
                 .as_ref()
                 .map(|offer| offer.bytes)
                 .or((self.total_bytes > 0).then_some(self.total_bytes)),
             transferred: (self.total_bytes > 0).then_some(self.bytes_transferred),
+            batch_offer: self.batch_offer.clone(),
+            items: self.items.clone(),
+            active_item_id: self.active_item_id.clone(),
             detail: self.detail.clone(),
             imported: self.phase == "received",
         })
@@ -252,6 +294,9 @@ impl Service {
                 if job.title.is_none() {
                     job.title.clone_from(&before.title);
                 }
+                if job.peer_label.is_none() {
+                    job.peer_label.clone_from(&before.peer_label);
+                }
                 if job.kind.is_none() {
                     job.kind = before.kind;
                 }
@@ -280,8 +325,13 @@ impl Service {
                 && ad.renewed.elapsed() >= Duration::from_secs(32)
             {
                 ad._handle.take();
-                ad._handle =
-                    lan_discovery::publish_nearby(&ad.device_id, ad.endpoint, ad.fingerprint, stay.device_name.as_deref()).ok();
+                ad._handle = lan_discovery::publish_nearby(
+                    &ad.device_id,
+                    ad.endpoint,
+                    ad.fingerprint,
+                    stay.device_name.as_deref(),
+                )
+                .ok();
                 ad.renewed = Instant::now();
                 local.detail = ad
                     ._handle
@@ -293,7 +343,7 @@ impl Service {
         local.ad.take();
         if !matches!(
             state.phase,
-            "idle" | "sent" | "received" | "cancelled" | "expired" | "failed"
+            "idle" | "sent" | "received" | "disconnected" | "cancelled" | "expired" | "failed"
         ) {
             return Ok(());
         }
@@ -304,7 +354,13 @@ impl Service {
         )?;
         let endpoint = SocketAddrV4::new(stay.interface.ip, id.port);
         let pin = fingerprint(&id.fingerprint)?;
-        let handle = lan_discovery::publish_nearby(&id.device_id, endpoint, pin, stay.device_name.as_deref()).ok();
+        let handle = lan_discovery::publish_nearby(
+            &id.device_id,
+            endpoint,
+            pin,
+            stay.device_name.as_deref(),
+        )
+        .ok();
         local.detail = handle
             .is_none()
             .then(|| "无法发布附近设备。请检查网络权限，或使用连接二维码。".into());
@@ -371,10 +427,19 @@ impl NearbyCommands {
 }
 
 #[tauri::command(async)]
-pub async fn nearby_start(app: AppHandle, bind_ip: Option<Ipv4Addr>, device_name: Option<String>) -> Result<UiStatus, String> {
-    let device_name = device_name.as_deref().map(|name| {
-        lan_discovery::nearby_device_name(name).map(str::to_owned).ok_or("设备名称无效。")
-    }).transpose()?;
+pub async fn nearby_start(
+    app: AppHandle,
+    bind_ip: Option<Ipv4Addr>,
+    device_name: Option<String>,
+) -> Result<UiStatus, String> {
+    let device_name = device_name
+        .as_deref()
+        .map(|name| {
+            lan_discovery::nearby_device_name(name)
+                .map(str::to_owned)
+                .ok_or("设备名称无效。")
+        })
+        .transpose()?;
     let state = app.state::<NearbyCommands>();
     let service = Arc::clone(&state.0);
     let before = service.generation.load(Ordering::Acquire);
@@ -433,6 +498,9 @@ fn status(service: &Service, local: &Local) -> Result<UiStatus, String> {
                 if job.title.is_none() {
                     job.title = last.title;
                 }
+                if job.peer_label.is_none() {
+                    job.peer_label = last.peer_label;
+                }
                 if job.kind.is_none() {
                     job.kind = last.kind;
                 }
@@ -462,18 +530,25 @@ pub fn nearby_status(state: State<'_, NearbyCommands>) -> Result<UiStatus, Strin
 #[tauri::command(async)]
 pub async fn nearby_rename(app: AppHandle, device_name: String) -> Result<(), String> {
     let name = lan_discovery::nearby_device_name(&device_name)
-        .ok_or("设备名称无效。")?.to_owned();
+        .ok_or("设备名称无效。")?
+        .to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<NearbyCommands>();
         let mut local = state.0.local.lock().map_err(|error| error.to_string())?;
-        let Some(stay) = local.foreground.as_mut() else { return Ok(()); };
+        let Some(stay) = local.foreground.as_mut() else {
+            return Ok(());
+        };
         stay.device_name = Some(name);
         if let Some(ad) = local.ad.as_mut() {
             // Force an ad refresh without recreating the listener or pairing identity.
-            ad.renewed = Instant::now().checked_sub(Duration::from_secs(32)).unwrap_or(ad.renewed);
+            ad.renewed = Instant::now()
+                .checked_sub(Duration::from_secs(32))
+                .unwrap_or(ad.renewed);
         }
         state.0.refresh_ad(&mut local)
-    }).await.map_err(|_| "无法更新设备名称。".to_owned())?
+    })
+    .await
+    .map_err(|_| "无法更新设备名称。".to_owned())?
 }
 
 #[tauri::command]
@@ -510,6 +585,112 @@ pub async fn nearby_list(app: AppHandle) -> Result<Vec<DiscoveredPeer>, String> 
     })
     .await
     .map_err(|_| "查找附近设备未完成。".to_owned())?
+}
+
+/// Pair with a discovered nearby device so the user can repeatedly click-to-send
+/// or batch-send multiple songs from the library without re-verifying the 8-digit code.
+#[tauri::command(async)]
+pub async fn nearby_connect(app: AppHandle, device_id: String) -> Result<Queued, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = Arc::clone(&app.state::<NearbyCommands>().0);
+        let mut local = service.local.lock().map_err(|error| error.to_string())?;
+        if local.outgoing.is_some() {
+            return Err("已有一笔附近连接进行中。".into());
+        }
+        let interface = local
+            .foreground
+            .as_ref()
+            .ok_or("请先开启附近设备发现。")?
+            .interface;
+        let peer = local
+            .peers
+            .iter()
+            .find(|peer| peer.device_id == device_id && peer.is_fresh())
+            .cloned()
+            .ok_or("该设备已不在附近，请刷新列表。")?;
+        if !local_interfaces()?.contains(&interface) || !on_subnet(interface, *peer.endpoint.ip()) {
+            return Err("对方已不在同一个局域网，请刷新。".into());
+        }
+        service.engine.suspend_idle_receive()?;
+        local.last = None;
+        local.ad = None;
+        let session_id = service
+            .engine
+            .start_pair(peer.endpoint, &hex(&peer.fingerprint))?;
+        let label = if peer.label.trim().is_empty() {
+            "附近设备".to_owned()
+        } else {
+            peer.label.clone()
+        };
+        local.outgoing = Some(Outgoing {
+            id: session_id.clone(),
+            title: label.clone(),
+            peer_label: Some(label),
+            kind: None,
+            preparing: false,
+        });
+        Ok(Queued { id: session_id })
+    })
+    .await
+    .map_err(|_| "无法连接附近设备。".to_owned())?
+}
+
+/// Queue one or more library songs over an already paired v2 (or single-item v1) session.
+#[tauri::command(async)]
+pub async fn nearby_send_items(
+    app: AppHandle,
+    session_id: String,
+    items: Vec<SendItemRequest>,
+) -> Result<Queued, String> {
+    if items.is_empty() {
+        return Err("请至少选择一首曲谱。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = Arc::clone(&app.state::<NearbyCommands>().0);
+        let scratch = {
+            let local = service.local.lock().map_err(|error| error.to_string())?;
+            local
+                .foreground
+                .as_ref()
+                .ok_or("请先开启附近设备发现。")?
+                .scratch
+                .clone()
+        };
+        let library = app.state::<Mutex<Library>>();
+        let mut queued = Vec::with_capacity(items.len());
+        for request in items {
+            let (title, bytes) = lan_nearby_files::describe(
+                &library,
+                &request.song_id,
+                request.revision,
+                request.score.as_ref(),
+                request.kind,
+            )?;
+            let item_id = format!("it-{}", service.sequence.fetch_add(1, Ordering::Relaxed));
+            let app_handle = app.clone();
+            let scratch_dir = scratch.clone();
+            let song_id = request.song_id.clone();
+            let revision = request.revision;
+            let score = request.score;
+            let kind = request.kind;
+            queued.push(QueuedSendItem {
+                item_id,
+                song_id: Some(request.song_id),
+                kind,
+                title,
+                bytes,
+                prepare: Box::new(move || {
+                    let library = app_handle.state::<Mutex<Library>>();
+                    lan_nearby_files::prepare(&scratch_dir, &library, &song_id, revision, score, kind)
+                        .map(|(_, file)| file)
+                }),
+            });
+        }
+        let batch_id = service.engine.queue_batch(&session_id, queued)?;
+        Ok(Queued { id: batch_id })
+    })
+    .await
+    .map_err(|_| "未能加入发送队列。".to_owned())?
 }
 
 #[tauri::command(async)]
@@ -550,7 +731,8 @@ pub async fn nearby_send(
     let request_id = format!("out-{}", service.sequence.fetch_add(1, Ordering::Relaxed));
     local.outgoing = Some(Outgoing {
         id: request_id.clone(),
-        kind,
+        kind: Some(kind),
+        peer_label: (!peer.label.trim().is_empty()).then(|| peer.label.clone()),
         preparing: true,
         title: score
             .as_ref()
@@ -560,7 +742,8 @@ pub async fn nearby_send(
     let pending = request_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let library = app.state::<Mutex<Library>>();
-        let staged = lan_nearby_files::prepare(&scratch, &library, &id, revision, score, kind);
+        let staged =
+            lan_nearby_files::prepare(&scratch, &library, &id, Some(revision), score, kind);
         let Ok(mut local) = service.local.lock() else {
             return;
         };
@@ -636,6 +819,9 @@ pub async fn nearby_decide(app: AppHandle, id: String, accept: bool) -> Result<(
         if !accept {
             return state.0.engine.cancel();
         }
+        if app.state::<LibraryLocation>().is_read_only() {
+            return Err("当前曲库是只读副本，恢复为可写库后才能接收曲谱。".into());
+        }
         let library = app.state::<Mutex<Library>>();
         state.0.engine.accept(&id, |offer, file| {
             lan_nearby_files::import(&library, offer, file)
@@ -644,6 +830,56 @@ pub async fn nearby_decide(app: AppHandle, id: String, accept: bool) -> Result<(
     })
     .await
     .map_err(|_| "接收未完成。".to_owned())?
+}
+
+#[tauri::command(async)]
+pub async fn nearby_decide_batch(
+    app: AppHandle,
+    session_id: String,
+    batch_id: String,
+    accepted_item_ids: Vec<String>,
+) -> Result<Vec<BatchItemOutcome>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !accepted_item_ids.is_empty() && app.state::<LibraryLocation>().is_read_only() {
+            return Err("当前曲库是只读副本，恢复为可写库后才能接收曲谱。".into());
+        }
+        let state = app.state::<NearbyCommands>();
+        let library = app.state::<Mutex<Library>>();
+        state
+            .0
+            .engine
+            .decide_batch(&session_id, &batch_id, accepted_item_ids, |offer, file| {
+                lan_nearby_files::import(&library, offer, file)
+            })
+    })
+    .await
+    .map_err(|_| "接收批次未完成。".to_owned())?
+}
+
+#[tauri::command]
+pub fn nearby_abort_item(
+    state: State<'_, NearbyCommands>,
+    session_id: String,
+    item_id: String,
+) -> Result<(), String> {
+    state.0.engine.abort_item(&session_id, &item_id)
+}
+
+#[tauri::command]
+pub fn nearby_disconnect(
+    state: State<'_, NearbyCommands>,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    let mut local = state.0.local.lock().map_err(|error| error.to_string())?;
+    if let Some(outgoing) = local.outgoing.as_ref().filter(|entry| entry.preparing)
+        && session_id.as_deref().is_none_or(|id| id == outgoing.id)
+    {
+        local.last = Some(Job::outgoing(outgoing, "cancelled", None));
+        local.outgoing = None;
+        return Ok(());
+    }
+    drop(local);
+    state.0.engine.disconnect(session_id.as_deref())
 }
 
 #[tauri::command]
@@ -662,6 +898,7 @@ pub fn nearby_cancel(state: State<'_, NearbyCommands>, id: String) -> Result<(),
     if native.public(&local).is_none_or(|job| job.id != id) {
         return Ok(());
     }
+    drop(local);
     state.0.engine.cancel()
 }
 
@@ -675,8 +912,12 @@ mod tests {
             id: Some("current-transfer".into()),
             phase: "received",
             role: Some("receiver"),
+            protocol_v2: false,
             pairing: None,
             offer: None,
+            batch_offer: None,
+            items: Vec::new(),
+            active_item_id: None,
             imported_id: Some("new-library-row".into()),
             detail: None,
             bytes_transferred: 512,
@@ -695,7 +936,8 @@ mod tests {
             outgoing: Some(Outgoing {
                 id: "local-request".into(),
                 title: "Test".into(),
-                kind: PayloadKind::PracticePack,
+                peer_label: Some("Mac".into()),
+                kind: Some(PayloadKind::PracticePack),
                 preparing: false,
             }),
             ..Local::default()
@@ -704,11 +946,15 @@ mod tests {
             id: Some("protocol-id".into()),
             phase: "pairing",
             role: Some("sender"),
+            protocol_v2: false,
             pairing: Some(crate::lan_nearby::Pairing {
                 id: "protocol-id".into(),
                 code: "00123456".into(),
             }),
             offer: None,
+            batch_offer: None,
+            items: Vec::new(),
+            active_item_id: None,
             imported_id: None,
             detail: None,
             bytes_transferred: 0,
@@ -718,5 +964,39 @@ mod tests {
         assert_eq!(view.id, "local-request");
         assert_eq!(view.code.as_deref(), Some("00123456"));
         assert!(!view.imported);
+    }
+
+    #[test]
+    fn paired_v2_status_maps_to_paired_phase_with_peer_label() {
+        let local = Local {
+            outgoing: Some(Outgoing {
+                id: "sess-1".into(),
+                title: "My Phone".into(),
+                peer_label: Some("My Phone".into()),
+                kind: None,
+                preparing: false,
+            }),
+            ..Local::default()
+        };
+        let native = EngineStatus {
+            id: Some("sess-1".into()),
+            phase: "pairedIdle",
+            role: Some("sender"),
+            protocol_v2: true,
+            pairing: None,
+            offer: None,
+            batch_offer: None,
+            items: Vec::new(),
+            active_item_id: None,
+            imported_id: None,
+            detail: None,
+            bytes_transferred: 0,
+            total_bytes: 0,
+        };
+        let view = native.public(&local).unwrap();
+        assert_eq!(view.id, "sess-1");
+        assert_eq!(view.phase, "paired");
+        assert!(view.protocol_v2);
+        assert_eq!(view.peer_label.as_deref(), Some("My Phone"));
     }
 }

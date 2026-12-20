@@ -54,6 +54,7 @@ type LabelMode = "degree" | "name" | "interval";
 const recentWorkbenchPanel: Record<"drill" | "theory", Panel | undefined> = { drill: undefined, theory: undefined };
 export type FretboardSoloContext = { key: string; tuning: Tuning; minFret: number; maxFret: number };
 const intervalLabels = ["纯一", "小二", "大二", "小三", "大三", "纯四", "增四", "纯五", "小六", "大六", "小七", "大七"];
+const compactIntervalLabels = ["1", "♭2", "2", "♭3", "3", "4", "♯4", "5", "♭6", "6", "♭7", "7"];
 const chordNames = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 function capoNumber(value: string | number | null | undefined) {
   const num = typeof value === "number" ? value : Number(value?.match(/\d+/)?.[0] ?? 0);
@@ -208,6 +209,7 @@ export function TheoryStudio({
   const { androidPractice } = usePlatform();
   const sizeClass = useAndroidLayout();
   const compactAndroid = sizeClass === "phone" || sizeClass === "short";
+  const mobileFretControls = compactAndroid || sizeClass === "medium";
   const [boardToolsOpen, setBoardToolsOpen] = useState(false);
   const landscapeLearning = useAndroidLearningSplit();
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(false);
@@ -252,13 +254,16 @@ export function TheoryStudio({
   const drillFocusFrets = panel === "drill" ? drillPreferredFrets(focusFrets, drillStep, drillNext) : undefined;
   const lessonWindow = currentLesson ? lessonQuizWindow(currentLesson.quiz, tuning, lessonFretRange ?? focusFrets ?? activeShapeFrets(lessonShape)) : undefined;
   const boardFocusFrets = currentLesson ? lessonWindow : drillFocusFrets ?? focusFrets;
-  const [firstFret, lastFret] = compactAndroid
-    ? androidLearningFretWindow(androidBoardChoice, boardFocusFrets,
-      activeShapeFrets(panel === "anatomy" ? (customAnatomyShape ?? shapes[shapeIndex]) : grooveShape), MAX_FRET)
+  const anatomyWindowShape = boardLayer === "identify"
+    ? activeShapeFrets(picked)
+    : activeShapeFrets(panel === "anatomy" ? (customAnatomyShape ?? shapes[shapeIndex]) : grooveShape);
+  const [firstFret, lastFret] = mobileFretControls
+    ? androidLearningFretWindow(androidBoardChoice, boardFocusFrets, anatomyWindowShape, MAX_FRET)
     : androidFretWindow(androidPractice ? boardFocusFrets : undefined, MAX_FRET);
   const fittedFrets = androidPractice ? fretNumbers.slice(firstFret, lastFret + 1) : fretNumbers;
   const fittedFocus = androidPractice && (firstFret > 0 || lastFret < MAX_FRET);
-  const selectFretWindow = compactAndroid && !fittedFocus && !currentLesson?.quiz;
+  const selectFretWindow = mobileFretControls && !fittedFocus && !currentLesson?.quiz
+    && boardLayer !== "identify" && panel !== "deck" && panel !== "ear";
   const xStart = androidPractice ? fretLeft(firstFret) : 0;
   const xWidth = androidPractice ? fretRight(lastFret) - xStart : totalFretWeight;
   const boardViewBox = [xStart, 0, xWidth, 60].join(" ");
@@ -706,10 +711,10 @@ export function TheoryStudio({
             {boardCollapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}{boardCollapsed ? "显示指板" : "收起"}
           </Toggle>
         </>}
-        {muted && (
+        {(muted || compactAndroid) && (
           <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
-            aria-label="取消静音" title="取消静音">
-            <VolumeX aria-hidden="true" />静音中
+            aria-label={muted ? "取消静音" : "指板静音"} title={muted ? "取消静音" : "静音"}>
+            {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}{muted ? "静音中" : "静音"}
           </Toggle>
         )}
       </div>
@@ -817,6 +822,11 @@ export function TheoryStudio({
           </div>
           {compactAndroid && <div className="android-board-quick">
             <Button type="button" size="sm" variant="outline" onClick={() => playShape()}><Play aria-hidden="true" />播指型</Button>
+            {boardIsCollapsed && (
+              <Button type="button" size="sm" variant="secondary" onClick={() => setBoardCollapsed(false)}>
+                <ChevronDown aria-hidden="true" />显示指板
+              </Button>
+            )}
             {landscapeLearning
               ? <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setBoardSettingsOpen(true)}>指板设置</Button>
               : <Button type="button" size="sm" variant="ghost" aria-expanded={boardToolsOpen}
@@ -837,7 +847,7 @@ export function TheoryStudio({
         )}
 
         {/* 0-17 Fretboard */}
-        {compactAndroid && !boardIsCollapsed && !usesOpenStrings && (
+        {mobileFretControls && !boardIsCollapsed && !usesOpenStrings && (
           <div className="android-fret-windows" role="group" aria-label="指板显示范围">
             {[0, 6, 12].map((fret) => <button key={fret} type="button"
               aria-pressed={fittedFocus && (androidBoardChoice === fret || (androidBoardChoice === "auto" && firstFret === fret && lastFret === fret + 5))}
@@ -850,9 +860,11 @@ export function TheoryStudio({
             {!currentLesson && focusedCoordinate && typeof androidBoardChoice !== "string" && <button type="button" onClick={() => setAndroidBoardChoice("auto")}>跟随把位</button>}
           </div>
         )}
-        {compactAndroid && !boardIsCollapsed && !usesOpenStrings && !fittedFocus && (
+        {mobileFretControls && !boardIsCollapsed && !usesOpenStrings && !fittedFocus && (
           <p className="text-[11.5px] text-muted-foreground" role="status">
-            {currentLesson?.quiz ? "全览答题：可直接点音；如果格子太小，用上方品位按钮放大。" : "全览把位地图：点击任意品位区间进入 6 品清晰窗口试听，随时可一键返回全览。"}
+            {currentLesson?.quiz || boardLayer === "identify" || panel === "deck" || panel === "ear"
+              ? "全览点选：可直接点音；如果格子太小，用上方品位按钮放大。"
+              : "全览把位地图：点击任意品位区间进入 6 品清晰窗口试听，随时可一键返回全览。"}
           </p>
         )}
         {compactAndroid && usesOpenStrings && !boardIsCollapsed && (
@@ -884,7 +896,7 @@ export function TheoryStudio({
               </svg>
               {coordinateOutlines.map(({ position, marker, color, label, center }) => <button key={position.id} type="button" className="fretboard-caged-mark"
                 title={label} aria-label={label} aria-pressed={positionId === position.id}
-                style={{ left: center + "%", backgroundColor: color }}
+                style={{ left: `clamp(24px, ${center}%, calc(100% - 24px))`, backgroundColor: color }}
                 onClick={() => setBoardPosition(positionId === position.id ? "" : position.id)}>{marker}</button>)}
             </div>}
             {lessonSpotlightRect && (
@@ -931,9 +943,11 @@ export function TheoryStudio({
                 .map((item) => item.frets[string]).filter((frets) => frets.length >= 2)
                 .map((frets) => [Math.min(...frets), Math.max(...frets)]) : [];
               return <div className="theory-string" key={string}>
-                {boardLayer === "identify" ? <button type="button" className="theory-string-name cursor-pointer text-xs font-semibold"
+                {boardLayer === "identify" ? <button type="button" className="theory-string-name fretboard-string-badge cursor-pointer"
                   aria-label={(index + 1) + " 弦：切换空弦或哑音"} aria-pressed={picked[string] === 0}
-                  onClick={() => { setPicked((previous) => previous.map((value, row) => row === string ? value === 0 ? null : 0 : value)); if (picked[string] !== 0) void audition([open]); }}>{noteName(open)}</button>
+                  onClick={() => { setPicked((previous) => previous.map((value, row) => row === string ? value === 0 ? null : 0 : value)); if (picked[string] !== 0) void audition([open]); }}>
+                  <small>{index + 1}</small><strong>{noteName(open).replace(/-?\d+$/, "")}</strong>
+                </button>
                   : <span className="theory-string-name fretboard-string-badge" title={noteName(open)}>
                       <small>{index + 1}</small><strong>{noteName(open).replace(/-?\d+$/, "")}</strong>
                     </span>}
@@ -1014,7 +1028,7 @@ export function TheoryStudio({
                       if (panel === "deck") setDeckFretPick({ pc });
                       if (panel === "ear") setEarFretPick((prev) => ({ pc, seq: (prev?.seq ?? 0) + 1 }));
                     }}>
-                    {(visible || playing || nextUp) && <span>{labels === "name" ? pitchNames[pc] : labels === "interval" ? intervalLabels[semi] : degreeLabel(midi, displayRoot)}</span>}
+                    {(visible || playing || nextUp) && <span>{labels === "name" ? pitchNames[pc] : labels === "interval" ? (compactAndroid && (!fittedFocus || landscapeLearning) ? compactIntervalLabels[semi] : intervalLabels[semi]) : degreeLabel(midi, displayRoot)}</span>}
                   </button>;
                 })}
               </div>;
@@ -1097,14 +1111,15 @@ export function TheoryStudio({
           selectPanel("groove");
           message(`已将 4 小节盲扒进行（${steps.map((s) => s.chord).join(" → ")}）导入「进行与律动」。`);
         }} />}
-      {panel === "deck" && <RealSongDeck message={message} minor={scales[scale].minor} tone={tone} fretPick={deckFretPick} previewKey={setDeckKey} bridge={deckBridge} />}
+      {panel === "deck" && <RealSongDeck message={message} minor={scales[scale].minor} tone={tone} fretPick={deckFretPick} previewKey={setDeckKey} bridge={deckBridge} compactMobile={compactAndroid && !landscapeLearning} />}
       {panel === "anatomy" && <ChordAnatomy root={root} degrees={scales[scale].intervals} tuning={tuning}
         reverse={layer === "identify"} onReverse={(reverse) => { setCustomAnatomyShape(null); setLayer(reverse ? "identify" : "chord"); }}
         chord={chord} onChord={(name) => { setCustomAnatomyShape(null); setChord(name); setLayer("chord"); }} picked={picked} onClear={() => setPicked(Array(6).fill(null))}
         matches={identified} shapes={shapes} shape={customAnatomyShape ?? shapes[shapeIndex]} shapeIndex={shapeIndex}
         onShape={(index) => { setCustomAnatomyShape(null); setShapeIndex(index); }}
         onCustomVoicing={(frets) => setCustomAnatomyShape(frets)}
-        loading={layer === "chord" && (loading || queryKey !== shapeKey)} play={auditionAnatomy} addToGroove={addAnatomyChord} />}
+        loading={layer === "chord" && (loading || queryKey !== shapeKey)} play={auditionAnatomy} addToGroove={addAnatomyChord}
+        compactMobile={compactAndroid && !landscapeLearning} />}
       {panel === "notebook" && (notebookReady ? <TheoryNotebook<Snapshot> notes={notes} active={note} onSelect={setNoteId} onAdd={() => void captureNote()}
         onRestore={restoreNote} onRemove={(id) => { changeNotebook((cards) => cards.filter((item) => item.id !== id), message); }}
         importing={importingNotes} onImport={(file) => void importOldNotes(file)}

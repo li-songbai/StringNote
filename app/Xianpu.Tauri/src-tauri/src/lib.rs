@@ -586,10 +586,24 @@ fn save_practice_settings(
     library: State<'_, Mutex<Library>>,
     request: SavePracticeSettingsRequest,
 ) -> Result<(i64, BackingInfo), String> {
-    let mut library = library.lock().map_err(|error| error.to_string())?;
-    if let Some((_, end)) = request.loop_range {
-        state.validate_loop_end(end)?;
+    if let Some((_, end)) = request.loop_range
+        && state.validate_loop_end_for(&request.id, end)?.is_none()
+    {
+        let audio_path = {
+            let library = library.lock().map_err(|error| error.to_string())?;
+            library
+                .load_for_playback(&request.id)
+                .map_err(|error| error.to_string())?
+                .audio_path
+                .ok_or_else(|| "当前谱面没有伴奏。".to_string())?
+        };
+        let track = stringnote_audio::Track::open(&audio_path)
+            .map_err(|error| format!("已保存的伴奏无法播放，可更换音频。{error}"))?;
+        if end > track.duration() {
+            return Err("B 点不能超过伴奏时长。".into());
+        }
     }
+    let mut library = library.lock().map_err(|error| error.to_string())?;
     library
         .save_practice_settings(
             &request.id,
@@ -786,7 +800,7 @@ fn start_tab_preview(
     let steps = match (from_editor, request.loop_bars) {
         (true, range) => score.tab_editor_preview(request.section, range)?,
         (false, Some(range)) => score.tab_loop_preview(request.section, range)?,
-        (false, None) => score.tab_preview(request.section)?,
+        (false, None) => score.tab_editor_preview(request.section, None)?,
     };
     let meter = steps.first().filter(|_| request.count_in.unwrap_or(false))
         .map(|step| score.tab_sections[request.section].playback_meter(step.bar));
@@ -817,7 +831,7 @@ fn tab_midi_steps(
     let json = library.lock().map_err(|error| error.to_string())?
         .export_score(id, revision).map_err(|error| error.to_string())?;
     let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
-    score.tab_preview(section).map_err(str::to_owned)
+    score.tab_editor_preview(section, None).map_err(str::to_owned)
 }
 
 #[tauri::command(async)]
@@ -1047,6 +1061,7 @@ fn read_legacy_theory_notes(request: Request<'_>) -> Result<Vec<serde_json::Valu
 
 #[tauri::command(async)]
 fn import_legacy_backing(
+    window: tauri::WebviewWindow,
     library: State<'_, Mutex<Library>>,
     db_path: String,
     source_directory: String,
@@ -1055,8 +1070,14 @@ fn import_legacy_backing(
     use std::io::Read;
     const MAX_DB_BYTES: u64 = 128 * 1024 * 1024;
     let path = std::path::Path::new(&db_path);
-    if !path.is_absolute() || !std::path::Path::new(&source_directory).is_absolute() || !path.is_file() {
+    let source_dir = std::path::Path::new(&source_directory);
+    if !path.is_absolute() || !source_dir.is_absolute() {
         return Err("请选择旧版数据库备份与原曲库目录。".into());
+    }
+    check_dialog_path(&window, path, "请先通过系统文件选择器选择旧版数据库备份。")?;
+    check_dialog_path(&window, source_dir, "请先通过系统文件选择器选择旧版曲库目录。")?;
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return Err("请选择有效的旧版数据库备份文件。".into());
     }
     let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut snapshot = Vec::new();
@@ -1065,7 +1086,7 @@ fn import_legacy_backing(
         return Err("旧版数据库备份不能超过 128 MiB。".into());
     }
     library.lock().map_err(|error| error.to_string())?
-        .import_legacy_backing_scoped(&snapshot, std::path::Path::new(&source_directory), song_id.as_deref(), |bytes| {
+        .import_legacy_backing_scoped(&snapshot, source_dir, song_id.as_deref(), |bytes| {
             stringnote_audio::Track::decode(Arc::from(bytes)).ok().map(|track| track.duration())
         })
         .map_err(|error| error.to_string())
@@ -1216,13 +1237,31 @@ fn restore_library_backup(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn check_backup_dialog_path(window: &tauri::WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+pub(crate) fn check_dialog_path(
+    window: &tauri::WebviewWindow,
+    path: &std::path::Path,
+    message: &str,
+) -> Result<(), String> {
     use tauri_plugin_fs::FsExt;
     if window.try_fs_scope().is_some_and(|scope| scope.is_allowed(path)) {
         Ok(())
     } else {
-        Err("请先通过系统文件选择器选择备份文件。".into())
+        Err(message.into())
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn check_dialog_path(
+    _window: &tauri::WebviewWindow,
+    _path: &std::path::Path,
+    _message: &str,
+) -> Result<(), String> {
+    Err("移动端请通过系统文件选择器导入，不支持直接读取文件路径。".into())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn check_backup_dialog_path(window: &tauri::WebviewWindow, path: &std::path::Path) -> Result<(), String> {
+    check_dialog_path(window, path, "请先通过系统文件选择器选择备份文件。")
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1322,9 +1361,14 @@ pub fn run() {
             lan_nearby_commands::nearby_stop,
             lan_nearby_commands::nearby_status,
             lan_nearby_commands::nearby_list,
+            lan_nearby_commands::nearby_connect,
+            lan_nearby_commands::nearby_send_items,
             lan_nearby_commands::nearby_send,
             lan_nearby_commands::nearby_verify,
             lan_nearby_commands::nearby_decide,
+            lan_nearby_commands::nearby_decide_batch,
+            lan_nearby_commands::nearby_abort_item,
+            lan_nearby_commands::nearby_disconnect,
             lan_nearby_commands::nearby_cancel,
             lan_commands::lan_interfaces,
             lan_commands::lan_start,
@@ -1529,19 +1573,38 @@ fn detect_legacy_wpf_library() -> Option<LegacyLibraryDetection> {
 
 #[tauri::command(async)]
 fn migrate_legacy_wpf_directory(
+    window: tauri::WebviewWindow,
     library: State<'_, Mutex<Library>>,
     directory: String,
 ) -> Result<LegacyMigrationReport, String> {
     let source = PathBuf::from(directory.trim());
     let default_dir = default_legacy_wpf_dir();
+    {
+        let detected = default_dir
+            .as_deref()
+            .and_then(detect_legacy_wpf_library_in)
+            .and_then(|info| std::fs::canonicalize(PathBuf::from(info.directory)).ok());
+        let matches_detected = detected.is_some()
+            && std::fs::canonicalize(&source).ok().as_ref() == detected.as_ref();
+        if !matches_detected {
+            check_dialog_path(&window, &source, "请先通过系统文件夹选择器选择旧版曲库目录。")?;
+        }
+    }
+    let duration_for = |bytes: &[u8]| {
+        stringnote_audio::Track::decode(Arc::from(bytes))
+            .ok()
+            .map(|track| track.duration())
+    };
+    let prepared = stringnote_library::prepare_legacy_directory_migration(
+        &source,
+        default_dir.as_deref(),
+        duration_for,
+    )
+    .map_err(|error| error.to_string())?;
     let report = library
         .lock()
         .map_err(|error| error.to_string())?
-        .migrate_legacy_directory(&source, default_dir.as_deref(), |bytes| {
-            stringnote_audio::Track::decode(Arc::from(bytes))
-                .ok()
-                .map(|track| track.duration())
-        })
+        .apply_prepared_legacy_migration(prepared, duration_for)
         .map_err(|error| error.to_string())?;
     Ok(report)
 }

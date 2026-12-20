@@ -153,6 +153,15 @@ pub struct BackingSync {
     pub guide: Option<(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, Arc<AtomicU32>)>,
 }
 
+fn atomic_gain<S: Source>(source: S, gain: Arc<AtomicU32>) -> impl Source<Item = f32> + use<S> {
+    let initial = f32::from_bits(gain.load(Ordering::Relaxed));
+    source
+        .amplify(initial)
+        .periodic_access(Duration::from_millis(5), move |source| {
+            source.set_factor(f32::from_bits(gain.load(Ordering::Relaxed)));
+        })
+}
+
 fn render_backing_guide(
     steps: Vec<stringnote_score::TabPlaybackStep>,
     bpm: i32,
@@ -166,11 +175,13 @@ fn render_backing_guide(
     }
     let speed = f64::from(speed);
     let bpm = f64::from(bpm) * speed;
-    if clock.looping {
-        soundfont::render_tab_window(steps, bpm, tone, (clock.start - offset) / speed, (clock.end - offset) / speed)
-    } else {
-        soundfont::render_tab_preview(steps, bpm, tone).map(Some)
-    }
+    soundfont::render_tab_window(
+        steps,
+        bpm,
+        tone,
+        (clock.start - offset) / speed,
+        (clock.end - offset) / speed,
+    )
 }
 
 impl Playback {
@@ -264,10 +275,39 @@ impl Playback {
         count_in: Option<(u8, u8)>,
         switchable: bool,
     ) -> Result<Self, String> {
+        Self::start_prepared_tab_with_gains(output, prepared, bpm, looping, count_in, None, None, switchable)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_prepared_tab_with_gains(
+        output: &AudioOutput,
+        prepared: PreparedTrack,
+        bpm: f64,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        count_in_gain: Option<Arc<AtomicU32>>,
+        guitar_gain: Option<Arc<AtomicU32>>,
+        switchable: bool,
+    ) -> Result<Self, String> {
+        if let Some(gain) = &count_in_gain {
+            validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
+        }
+        if let Some(gain) = &guitar_gain {
+            validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
+        }
         let count_in = count_in
             .filter(|&(beats, unit)| beats > 0 && unit > 0)
             .map(|(beats, unit)| practice_mix::count_in_samples(prepared.sample_rate.get(), bpm, beats, unit));
-        Ok(Self::start(output, output.player()?, prepared, looping, count_in, switchable))
+        Ok(Self::start(
+            output,
+            output.player()?,
+            prepared,
+            looping,
+            count_in,
+            count_in_gain,
+            guitar_gain,
+            switchable,
+        ))
     }
 
     pub fn prepare_tab(
@@ -296,29 +336,38 @@ impl Playback {
         Ok(prepared)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start(
         output: &AudioOutput,
         player: Player,
         prepared: PreparedTrack,
         looping: bool,
         count_in: Option<Vec<f32>>,
+        count_in_gain: Option<Arc<AtomicU32>>,
+        guitar_gain: Option<Arc<AtomicU32>>,
         switchable: bool,
     ) -> Self {
-        player.set_volume(0.75);
+        let has_explicit_gains = count_in_gain.is_some() || guitar_gain.is_some();
+        player.set_volume(if has_explicit_gains { 1.0 } else { 0.75 });
         let channels = prepared.channels;
         let rate = prepared.sample_rate;
+        let has_tab_mix = prepared.tab_mix.is_some();
         let clock = PlaybackClock {
             start: prepared.start_seconds,
             end: prepared.end_seconds,
             output_duration: (prepared.samples.len() / usize::from(channels.get())) as f64 / f64::from(rate.get()),
             looping,
         };
-        let (tab_loop, source): (_, Box<dyn Source<Item = f32> + Send>) = if (looping && switchable) || prepared.tab_mix.is_some() {
+        let (tab_loop, raw_source): (_, Box<dyn Source<Item = f32> + Send>) = if (looping && switchable) || has_tab_mix {
             let (control, source) = tab_loop::TabLoopControl::new(prepared, looping);
             ((looping && switchable).then_some(control), Box::new(source))
         } else {
             let source = SamplesBuffer::new(channels, rate, prepared.samples);
             if looping { (None, Box::new(source.repeat_infinite())) } else { (None, Box::new(source)) }
+        };
+        let source: Box<dyn Source<Item = f32> + Send> = match (has_tab_mix, guitar_gain) {
+            (false, Some(gain)) => Box::new(atomic_gain(raw_source, gain)),
+            _ => raw_source,
         };
         let count_in_seconds = if let Some(samples) = count_in {
             let seconds = samples.len() as f64 / f64::from(rate.get());
@@ -329,8 +378,12 @@ impl Playback {
                     std::iter::repeat_n(sample, usize::from(channels.get()))
                 }).collect::<Vec<_>>(),
             );
+            let clicks: Box<dyn Source<Item = f32> + Send> = match count_in_gain {
+                Some(gain) => Box::new(atomic_gain(clicks, gain)),
+                None => Box::new(clicks),
+            };
             // One queued source keeps the player's clock continuous across the count-in.
-            player.append(output.mute_gate(rodio::source::from_iter([Box::new(clicks) as _, source])));
+            player.append(output.mute_gate(rodio::source::from_iter([clicks, source])));
             seconds
         } else {
             player.append(output.mute_gate(source));
@@ -469,7 +522,16 @@ mod tests {
             start_seconds: 0.0,
             end_seconds: 0.05,
         };
-        let playback = Playback::start(&AudioOutput::default(), player, prepared, true, Some(vec![0.5; 4_800]), switchable);
+        let playback = Playback::start(
+            &AudioOutput::default(),
+            player,
+            prepared,
+            true,
+            Some(vec![0.5; 4_800]),
+            None,
+            None,
+            switchable,
+        );
         assert!(output.by_ref().take(4_800).all(|sample| sample > 0.0));
         assert_eq!(playback.tab_preview_position(), None);
         assert!(output.by_ref().take(4_800).all(|sample| sample > 0.0));
@@ -686,5 +748,72 @@ mod tests {
         assert!(track.prepare(0.0, None).is_err());
         assert!(track.prepare(1.0, Some((0.5, 0.52))).is_err());
         assert!(track.prepare(1.0, Some((0.5, 2.1))).is_err());
+    }
+
+    #[test]
+    fn count_in_gain_is_independent_of_guitar_gain_on_tab_preview() {
+        let score: stringnote_score::Score = stringnote_score::decode_json(
+            br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}]}]}]}"#,
+        )
+        .unwrap();
+        let steps = score.tab_preview(0).unwrap();
+        let prepared = Playback::prepare_tab(steps, 120.0, GuitarTone::Steel).unwrap();
+        let rate = prepared.sample_rate.get() as usize;
+        let channels = usize::from(prepared.channels.get());
+        let (output, rx) = AudioOutput::in_memory();
+        let count_in_gain = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        let guitar_gain = Arc::new(AtomicU32::new(0.8f32.to_bits()));
+        let _playback = Playback::start_prepared_tab_with_gains(
+            &output,
+            prepared,
+            120.0,
+            false,
+            Some((2, 4)),
+            Some(count_in_gain),
+            Some(guitar_gain),
+            false,
+        )
+        .unwrap();
+        let mut samples = rx.recv().unwrap();
+        let count_in_frames = rate; // 2 beats at 120 BPM = 1.0s
+        let count_in_chunk: Vec<f32> = samples.by_ref().take(count_in_frames * channels).collect();
+        let guitar_chunk: Vec<f32> = samples.take((rate / 4) * channels).collect();
+        assert!(
+            count_in_chunk.iter().all(|s| s.abs() < 1e-5),
+            "count-in should be muted when count_in_gain is 0.0"
+        );
+        assert!(
+            guitar_chunk.iter().any(|s| s.abs() > 0.005),
+            "guitar should still play when guitar_gain is 0.8"
+        );
+    }
+
+    #[test]
+    fn non_looping_half_speed_backing_guide_clips_to_backing_window() {
+        // 320s TAB (>5 min, so 640s at 0.5x > 10 min if unwindowed), paired with a 2.0s backing track.
+        let score: stringnote_score::Score = stringnote_score::decode_json(
+            br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}],"ColumnMetas":[{"Column":0,"Duration":"Whole"}]}]}]}"#,
+        )
+        .unwrap();
+        let base_step = score.tab_preview(0).unwrap().into_iter().next().unwrap();
+        let steps: Vec<_> = (0..160)
+            .map(|bar| {
+                let mut step = base_step.clone();
+                step.bar = bar;
+                step.visit = bar;
+                step.quarter_beats = 4.0;
+                step
+            })
+            .collect();
+        let clock = PlaybackClock {
+            start: 0.0,
+            end: 2.0,
+            output_duration: 4.0,
+            looping: false,
+        };
+        let rendered = render_backing_guide(steps, 120, 0.0, 0.5, clock, GuitarTone::Steel)
+            .expect("non-looping 0.5x guide clipped to backing span must not exceed cap")
+            .unwrap();
+        assert!(rendered.end_seconds <= 4.5);
     }
 }

@@ -12,6 +12,12 @@ fn decodes_legacy_v1_score_and_rejects_truncated_payload() {
     assert_eq!(score.title, "旧版谱");
     assert_eq!(score.lines[0].chords[0].name, "Am");
     assert!(decode_legacy_share_v1(&compressed[..compressed.len() / 2]).is_err());
+
+    let mut arbitrary = Vec::new();
+    brotli::CompressorReader::new(br#"{"foo":1}"#.as_slice(), 4096, 11, 22)
+        .read_to_end(&mut arbitrary)
+        .unwrap();
+    assert!(decode_legacy_share_v1(&arbitrary).is_err());
 }
 
 #[test]

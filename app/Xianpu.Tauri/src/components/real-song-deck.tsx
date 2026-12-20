@@ -10,6 +10,7 @@ import { Slider } from "@/components/ui/slider";
 import { detectKeyFromPcm } from "@/ear-trainer";
 import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
 import { webAudioOutput } from "@/web-audio-output";
+import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
 import { useForegroundWebPreviews } from "@/platform/web-audio-previews";
 import { pitchNames } from "@/theory";
@@ -28,10 +29,11 @@ function clock(time: number) {
 }
 
 type FretPick = { pc: number };
-export function RealSongDeck({ message, minor, tone = "steel", fretPick, previewKey, bridge }: {
+export function RealSongDeck({ message, minor, tone = "steel", fretPick, previewKey, bridge, compactMobile = false }: {
   bridge?: DeckBridge;
   tone?: GuitarTone;
   message: Message; minor: boolean; fretPick?: FretPick; previewKey: (key?: DeckKeyChoice) => void;
+  compactMobile?: boolean;
 }) {
   const [tracks, setTracks] = useState<DeckTrack[]>([]);
   const ref = useRef<DeckTrack[]>([]);
@@ -189,19 +191,26 @@ export function RealSongDeck({ message, minor, tone = "steel", fretPick, preview
       void importFiles(files);
     }} />
     <aside className="real-song-panel">
-      <div className="real-song-row real-song-split">
-        <strong>真歌库 <small>{tracks.length}</small></strong>
-        <Button type="button" size="sm" disabled={!ready || importing} onClick={() => input.current?.click()}>{importing ? "导入中…" : "＋ 导入歌曲"}</Button>
-      </div>
-      <Input className="real-song-search" aria-label="搜索歌名或调号" placeholder="搜索歌名或调号…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
-      <div className="real-song-list">
-        {filtered.map((track) => <button key={track.id} type="button" aria-pressed={track.id === activeId} title={track.name}
-          onClick={() => { setError(""); setActive(track.id); }}>
-          <span>{track.name.replace(/\.[^.]+$/, "")}</span>
-          {track.root !== undefined && <small>{pitchNames[track.root]}{track.minor ? "m" : ""}</small>}
-        </button>)}
-        {!filtered.length && <span className="real-song-muted">{!ready ? "正在读取…" : tracks.length ? "没有匹配的歌曲" : "还没有导入歌曲"}</span>}
-      </div>
+      <AndroidDisclosure
+        compact={compactMobile && !!playingTrack}
+        forceOpen={!playingTrack}
+        label={`真歌库（${tracks.length}）`}
+        hint={playingTrack ? playingTrack.name.replace(/\.[^.]+$/, "") : undefined}
+      >
+        <div className="real-song-row real-song-split">
+          <strong>真歌库 <small>{tracks.length}</small></strong>
+          <Button type="button" size="sm" disabled={!ready || importing} onClick={() => input.current?.click()}>{importing ? "导入中…" : "＋ 导入歌曲"}</Button>
+        </div>
+        <Input className="real-song-search" aria-label="搜索歌名或调号" placeholder="搜索歌名或调号…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+        <div className="real-song-list">
+          {filtered.map((track) => <button key={track.id} type="button" aria-pressed={track.id === activeId} title={track.name}
+            onClick={() => { setError(""); setActive(track.id); }}>
+            <span>{track.name.replace(/\.[^.]+$/, "")}</span>
+            {track.root !== undefined && <small>{pitchNames[track.root]}{track.minor ? "m" : ""}</small>}
+          </button>)}
+          {!filtered.length && <span className="real-song-muted">{!ready ? "正在读取…" : tracks.length ? "没有匹配的歌曲" : "还没有导入歌曲"}</span>}
+        </div>
+      </AndroidDisclosure>
     </aside>
     <div className="real-song-panel">
       {error && <p className="real-song-error" role="alert">{error}</p>}
@@ -498,7 +507,8 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
           dragStart.current = null;
           setRangeEnd(null);
           const range = deckLoopFromDrag(start, end, duration);
-          if (Math.abs(start - end) / duration * event.currentTarget.clientWidth < 4) seek(end);
+          const tapSlop = event.pointerType === "touch" ? 14 : 4;
+          if (Math.abs(start - end) / duration * event.currentTarget.clientWidth < tapSlop) seek(end);
           else if (range) { write(range); seek(range.a); }
           else message("循环至少需要 1.5 秒，请选长一些。", true);
         }}
@@ -580,14 +590,14 @@ function DeckPlayer({ track, write, persistKey, remove, message, minor, tone = "
           const inScale = new Set(activeChoice ? scaleIntervals.map((iv) => (activeChoice.root + iv) % 12) : []);
           return (
             <div className="mt-1 rounded-xl border border-border/80 bg-secondary/50 px-3 py-2.5" aria-label="12 音 Chroma 能量分布">
-              <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>12 音 Chroma 频谱能量（点击音柱试听主和弦）</span>
-                <span className="inline-flex items-center gap-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                <span className="min-w-0">12 音 Chroma 频谱能量（点击音柱试听主和弦）</span>
+                <span className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap">
                   <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-orange-500" />主音</span>
                   <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-primary" />调内音</span>
                 </span>
               </div>
-              <div className="grid grid-cols-6 items-end gap-1.5 sm:grid-cols-12">
+              <div className="real-song-chroma-grid">
                 {track.analysis.chroma.map((energy, pc) => {
                   const pct = Math.max(8, Math.round(energy * 100));
                   const isTonic = activeChoice?.root === pc;

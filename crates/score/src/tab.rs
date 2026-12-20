@@ -532,6 +532,29 @@ impl Score {
                 if source.bars.is_empty() {
                     return Err("请选择包含小节的六线谱段落。");
                 }
+                let section_capo = source.other.remove("CapoFretOverride");
+                if section_capo.as_ref().is_some_and(|value| {
+                    !value.is_null() && value.as_u64().is_none_or(|fret| fret > 12)
+                }) {
+                    return Err("六线谱段的变调夹须在 0–12。");
+                }
+                source.columns_per_bar = if source.columns_per_bar > 0 {
+                    source.columns_per_bar.clamp(4, MAX_COLUMNS)
+                } else {
+                    8
+                };
+                for bar in &mut source.bars {
+                    bar.column_count = if bar.column_count > 0 {
+                        bar.column_count.clamp(1, MAX_COLUMNS)
+                    } else {
+                        source.columns_per_bar
+                    };
+                }
+                if let Some(capo) = section_capo
+                    && !capo.is_null()
+                {
+                    source.other.insert("CapoFretOverride".into(), capo);
+                }
                 source.other.insert("Id".into(), Uuid::new_v4().simple().to_string().into());
                 source.other.insert("Kind".into(), kind.into());
                 source.other.insert("InsertAfterLineIndex".into(), anchor.into());

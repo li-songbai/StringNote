@@ -163,12 +163,22 @@ impl Score {
                 if rows.len() != old_len {
                     return Err("排版预览已过期。");
                 }
-                for (line, row) in self.lines.iter_mut().zip(rows) {
-                    if !is_reference(line) {
-                        line.edit_text(&row.text);
-                        line.alt_lyrics = row.alternate;
+                let mut updated = Vec::with_capacity(old_len);
+                for (line, row) in self.lines.iter().zip(rows) {
+                    let mut next = line.clone();
+                    if !is_reference(&next) {
+                        if row.alternate.iter().any(|verse| verse.contains(['\n', '\r'])) {
+                            return Err("请每遍输入一行歌词。");
+                        }
+                        if row.text.trim().is_empty() && row.alternate.iter().any(|verse| !verse.trim().is_empty()) {
+                            return Err("请先输入第一遍歌词，再填写多遍叠行。");
+                        }
+                        next.edit_text(&row.text);
+                        next.alt_lyrics = row.alternate;
                     }
+                    updated.push(next);
                 }
+                self.lines = updated;
                 for PhraseJoin { index, separator } in joins {
                     self.join_lyric_lines(index, &separator)?;
                 }
@@ -243,6 +253,23 @@ impl Score {
                 if index >= old_len {
                     return Err("歌词行不存在。");
                 }
+                if !is_reference(&self.lines[index]) {
+                    let removed_title = part_title(&self.lines[index], "");
+                    let will_inherit = self.lines.get(index + 1).is_some_and(|next| {
+                        !is_reference(next) && !next.other.get("PartTitle").is_some_and(nonempty_title)
+                    });
+                    if !removed_title.is_empty() && !will_inherit {
+                        let expected_ref = format!("→ 反复 [{removed_title}]");
+                        let has_other_source = self.lines.iter().enumerate().any(|(at, row)| {
+                            at != index && !is_reference(row) && part_title(row, "") == removed_title
+                        });
+                        if !has_other_source
+                            && self.lines.iter().any(|row| is_reference(row) && row.text == expected_ref)
+                        {
+                            return Err("该段仍有反复引用，请先删除或调整引用行。");
+                        }
+                    }
+                }
                 let keep_boundary = index > 0
                     && is_reference(&self.lines[index])
                     && !is_reference(&self.lines[index - 1])
@@ -258,6 +285,7 @@ impl Score {
                     removed.other.remove("PartTitle").filter(nonempty_title)
                 };
                 if let (Some(next), Some(title)) = (self.lines.get_mut(index), title)
+                    && !is_reference(next)
                     && !next.other.get("PartTitle").is_some_and(nonempty_title)
                 {
                     next.other.insert("PartTitle".into(), title);
@@ -482,6 +510,10 @@ impl Score {
             chord.position += offset;
         }
         left.chords.extend(right.chords);
+        left.chords
+            .sort_by_key(|chord| (chord.position, !chord.before_char));
+        left.chords
+            .dedup_by_key(|chord| (chord.position, chord.before_char));
         self.remap_after_lyric_join(index);
         Ok(())
     }
@@ -1166,7 +1198,7 @@ impl LyricLine {
         Ok(())
     }
 
-    /// Remap existing chord anchors using the legacy editor's UTF-16 matching rules.
+    /// Remap existing chord anchors while always preserving valid UTF-16 scalar boundaries.
     pub fn edit_text(&mut self, text: &str) {
         let text = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
         let text = text.trim_end();
@@ -1174,18 +1206,29 @@ impl LyricLine {
             return;
         }
         if !self.chords.is_empty() {
-            let old: Vec<_> = self.text.encode_utf16().collect();
-            let new: Vec<_> = text.encode_utf16().collect();
-            let anchors = matched_pairs(&old, &new);
+            let (old_chars, old_offsets) = char_utf16_offsets(&self.text);
+            let (new_chars, new_offsets) = char_utf16_offsets(text);
+            let old_utf16_len = *old_offsets.last().unwrap_or(&0);
+            let new_utf16_len = *new_offsets.last().unwrap_or(&0);
+            let anchors = matched_pairs(&old_chars, &new_chars);
             for chord in &mut self.chords {
-                let position = (chord.position.max(0) as usize).min(old.len());
-                chord.position = if old.is_empty() {
-                    (chord.position.max(0) as usize).min(new.len())
+                let raw_pos = chord.position.max(0) as usize;
+                let mapped_utf16 = if old_chars.is_empty() {
+                    snap_utf16_offset(raw_pos.min(new_utf16_len), &new_offsets)
                 } else {
-                    map_position(position, chord.before_char, old.len(), new.len(), &anchors)
-                } as i32;
+                    let old_idx = utf16_to_char_index(raw_pos.min(old_utf16_len), &old_offsets);
+                    let new_idx = map_position(
+                        old_idx,
+                        chord.before_char,
+                        old_chars.len(),
+                        new_chars.len(),
+                        &anchors,
+                    );
+                    new_offsets[new_idx.min(new_chars.len())]
+                };
+                chord.position = mapped_utf16 as i32;
             }
-            if !old.is_empty() && !new.is_empty() {
+            if !old_chars.is_empty() && !new_chars.is_empty() {
                 self.chords
                     .sort_by_key(|chord| (chord.position, !chord.before_char));
             }
@@ -1227,7 +1270,32 @@ fn half_cells(grapheme: &str) -> usize {
     }
 }
 
-fn matched_pairs(old: &[u16], new: &[u16]) -> Vec<(usize, usize)> {
+fn char_utf16_offsets(text: &str) -> (Vec<char>, Vec<usize>) {
+    let mut chars = Vec::new();
+    let mut offsets = Vec::with_capacity(text.len() + 1);
+    let mut utf16 = 0usize;
+    offsets.push(0);
+    for ch in text.chars() {
+        chars.push(ch);
+        utf16 += ch.len_utf16();
+        offsets.push(utf16);
+    }
+    (chars, offsets)
+}
+
+fn utf16_to_char_index(pos: usize, offsets: &[usize]) -> usize {
+    let last = offsets.len().saturating_sub(1);
+    if pos >= offsets[last] {
+        return last;
+    }
+    offsets.partition_point(|&off| off <= pos).saturating_sub(1)
+}
+
+fn snap_utf16_offset(pos: usize, offsets: &[usize]) -> usize {
+    offsets[utf16_to_char_index(pos, offsets)]
+}
+
+fn matched_pairs(old: &[char], new: &[char]) -> Vec<(usize, usize)> {
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let suffix = old[prefix..]
         .iter()

@@ -20,10 +20,10 @@ pub struct SoundFontSlots {
 }
 
 fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|error| error.to_string())?;
-    if !file.metadata().map_err(|error| error.to_string())?.is_file() {
+    if !fs::symlink_metadata(path).map_err(|error| error.to_string())?.is_file() {
         return Err("请选择有效的音色文件。".into());
     }
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
     file.take(max as u64 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
     if bytes.len() > max { return Err("SoundFont 文件超过 64 MiB。".into()); }
@@ -92,11 +92,17 @@ pub fn soundfont_sources(state: State<'_, SoundFontSlots>) -> Result<[ToneSource
 }
 
 #[tauri::command(async)]
-pub fn import_soundfont(state: State<'_, SoundFontSlots>, tone: &str, path: String) -> Result<ToneSource, String> {
+pub fn import_soundfont(
+    window: tauri::WebviewWindow,
+    state: State<'_, SoundFontSlots>,
+    tone: &str,
+    path: String,
+) -> Result<ToneSource, String> {
     let path = Path::new(&path);
     if !path.is_absolute() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sf2")) {
         return Err("请选择 .sf2 音色文件。".into());
     }
+    crate::check_dialog_path(&window, path, "请先通过系统文件选择器选择 .sf2 音色文件。")?;
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let bytes = read_limited(path, MAX_CUSTOM_SOUNDFONT_BYTES)?;
     install_soundfont(&state, tone, &filename, &bytes)

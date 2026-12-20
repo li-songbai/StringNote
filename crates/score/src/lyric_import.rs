@@ -23,7 +23,7 @@ static SECTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MUSICAL_META: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?i)(原调|选调)\s*[:：=]?\s*(?:[1-7]\s*[=＝]?\s*)?([A-G][#b♯♭]?m?)|(?:Capo|变调夹)\s*[:：=]?\s*([0-9一二三四五六七八九十]+\s*品|不夹|免夹|无)"
+    r"(?i)(原调|选调)\s*[:：=]?\s*(?:[1-7]\s*[=＝]?\s*)?([A-G][#b♯♭]?m?)|(?:Capo|变调夹)\s*[:：=]?\s*([0-9一二两三四五六七八九十]+\s*品|[0-9]{1,2}|不夹|免夹|无)"
 ).unwrap()
 });
 
@@ -176,7 +176,12 @@ fn musical_metadata(score: &mut Score, lyric: &str) -> bool {
     let stripped = MUSICAL_META.replace_all(lyric, |tag: &regex::Captures<'_>| {
         found = true;
         if let Some(capo) = tag.get(3) {
-            score.other.insert("Capo".into(), capo.as_str().into());
+            let fret = crate::parse_capo(capo.as_str());
+            if fret == 0 {
+                score.other.remove("Capo");
+            } else {
+                score.other.insert("Capo".into(), fret.to_string().into());
+            }
         } else {
             let key = tag[2]
                 .replace('♯', "#")

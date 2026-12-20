@@ -81,6 +81,56 @@ fn deck_mime(path: &str) -> &'static str {
     }
 }
 
+pub(crate) fn probe_legacy_backing_durations(
+    snapshot: &[u8],
+    source_directory: &Path,
+    duration_for: &impl Fn(&[u8]) -> Option<f64>,
+) -> std::collections::HashMap<String, f64> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(source_root) = source_directory.canonicalize() else { return map };
+    let Ok(root) = source_root.join("assets").join("audio").canonicalize() else { return map };
+    if !root.is_dir() || !root.starts_with(&source_root) || root == source_root {
+        return map;
+    }
+    let Ok((_file, legacy)) = readonly_legacy_snapshot(snapshot, None) else { return map };
+    let tables: i64 = legacy
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('media_assets','audio_deck_tracks')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if tables != 2 {
+        return map;
+    }
+    let Ok(mut stmt) = legacy.prepare(
+        "SELECT DISTINCT a.relative_path, a.sha256, a.size_bytes
+         FROM audio_deck_tracks t JOIN media_assets a ON a.id = t.asset_id",
+    ) else {
+        return map;
+    };
+    let Ok(mut rows) = stmt.query([]) else { return map };
+    while let Ok(Some(row)) = rows.next() {
+        let (Ok(Some(relative)), Ok(Some(digest)), Ok(Some(size))) = (
+            row.get::<_, Option<String>>(0),
+            row.get::<_, Option<String>>(1),
+            row.get::<_, Option<i64>>(2),
+        ) else {
+            continue;
+        };
+        let key = digest.to_ascii_lowercase();
+        if map.contains_key(&key) {
+            continue;
+        }
+        if let Ok(bytes) = read_audio(&root, &relative, &digest, size)
+            && let Some(duration) = duration_for(&bytes).filter(|t| t.is_finite() && *t > 0.0)
+        {
+            map.insert(key, duration);
+        }
+    }
+    map
+}
+
 impl Library {
     /// Add bindings only to exact WPF song IDs and merge independent deck tracks by content.
     pub fn import_legacy_backing(

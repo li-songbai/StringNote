@@ -65,10 +65,6 @@ pub fn set_score_audition_volume(state: State<'_, BackingState>, volume: f32) ->
             player.set_volume(volume)?;
         }
     }
-    let backing = state.0.lock().map_err(|error| error.to_string())?;
-    if let Some(preview) = backing.tab_preview.as_ref().filter(|preview| preview.click.is_none()) {
-        preview.playback.set_volume(volume)?;
-    }
     Ok(())
 }
 
@@ -286,6 +282,7 @@ struct TabPreview {
     count_in_beats: Option<u8>,
     editor_loop: Option<(String, Arc<Vec<TabPlaybackStep>>)>,
     click: Option<Arc<TabClick>>,
+    count_in_gain: Option<Arc<AtomicU32>>,
 }
 
 struct TabCue {
@@ -374,16 +371,36 @@ impl BackingState {
         }).collect();
         let editor_loop = editor_session.filter(|_| follow_columns && looping)
             .map(|session| (session, Arc::new(steps.clone())));
-        let guitar_gain = f32::from_bits(self.3.load(Ordering::Relaxed));
         let click = click.map(|(meters, click_gain)| Arc::new(TabClick {
             meters, guitar_gain: Arc::clone(&self.3), click_gain: Arc::new(AtomicU32::new(click_gain.to_bits())),
         }));
         let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
         backing.tab_generation.check(generation)?;
-        let playback = Playback::start_prepared_tab(&self.1, prepared, bpm, looping, count_in, editor_loop.is_some())?;
-        playback.set_volume(if click.is_some() { 1.0 } else { guitar_gain })?;
-        backing.tab_preview = Some(TabPreview { playback, timeline, follow_columns, click,
+        let count_in_gain = count_in
+            .filter(|&(beats, unit)| beats > 0 && unit > 0)
+            .map(|_| {
+                click
+                    .as_ref()
+                    .map(|c| Arc::clone(&c.click_gain))
+                    .unwrap_or_else(|| Arc::new(AtomicU32::new(backing.metro_prefs.volume.to_bits())))
+            });
+        let playback = Playback::start_prepared_tab_with_gains(
+            &self.1,
+            prepared,
+            bpm,
+            looping,
+            count_in,
+            count_in_gain.clone(),
+            Some(Arc::clone(&self.3)),
+            editor_loop.is_some(),
+        )?;
+        backing.tab_preview = Some(TabPreview {
+            playback,
+            timeline,
+            follow_columns,
+            click,
+            count_in_gain,
             count_in_beats: count_in.map(|(beats, _)| beats).filter(|beats| *beats > 0),
             editor_loop,
         });
@@ -421,11 +438,40 @@ impl BackingState {
         Ok(cleared)
     }
 
-    pub fn validate_loop_end(&self, end: f64) -> Result<(), String> {
-        if end > self.track_duration()? {
+    pub fn validate_loop_end_for(&self, score_id: &str, end: f64) -> Result<Option<()>, String> {
+        let (audio, cached) = {
+            let backing = self.0.lock().map_err(|error| error.to_string())?;
+            if backing.score_id.as_deref() != Some(score_id) {
+                return Ok(None);
+            }
+            (
+                backing.audio.clone().ok_or("当前谱面没有伴奏。")?,
+                backing.track.clone(),
+            )
+        };
+        let track = match cached {
+            Some(track) => track,
+            None => Arc::new(
+                Track::open(audio.as_path())
+                    .map_err(|error| format!("已保存的伴奏无法播放，可更换音频。{error}"))?,
+            ),
+        };
+        let duration = track.duration();
+        {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            if backing.score_id.as_deref() == Some(score_id)
+                && backing
+                    .audio
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &audio))
+            {
+                backing.track = Some(track);
+            }
+        }
+        if end > duration {
             return Err("B 点不能超过伴奏时长。".into());
         }
-        Ok(())
+        Ok(Some(()))
     }
 
     fn track_duration(&self) -> Result<f64, String> {
@@ -540,8 +586,13 @@ pub fn set_metronome_volume(state: State<'_, BackingState>, volume: f32) -> Resu
     if !(0.0..=1.0).contains(&volume) { return Err("节拍器音量必须在 0 到 1 之间。".into()); }
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     if let Some(player) = &backing.metronome { player.set_volume(volume)?; }
-    if let Some(click) = backing.tab_preview.as_ref().and_then(|preview| preview.click.as_ref()) {
-        click.click_gain.store(volume.to_bits(), Ordering::Relaxed);
+    if let Some(preview) = backing.tab_preview.as_ref() {
+        if let Some(click) = preview.click.as_ref() {
+            click.click_gain.store(volume.to_bits(), Ordering::Relaxed);
+        }
+        if let Some(count_in_gain) = preview.count_in_gain.as_ref() {
+            count_in_gain.store(volume.to_bits(), Ordering::Relaxed);
+        }
     }
     backing.metro_prefs.volume = volume;
     Ok(())
