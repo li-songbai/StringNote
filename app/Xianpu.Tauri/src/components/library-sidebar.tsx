@@ -5,8 +5,13 @@ import { usePlatform } from "@/platform";
 import { ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isCustomCategory } from "@/components/library-category-menu";
 import { StudioDialog } from "@/components/studio-dialog";
+
+const protectedCategories = new Set(["弹唱", "指弹", "电吉他solo", "未分类", "全部", "收藏"]);
+function isCustomCategory(category: string): boolean {
+  const normalized = category.trim().toLowerCase();
+  return Boolean(normalized) && !protectedCategories.has(normalized);
+}
 import { LibraryRowMenu, type LibraryAction } from "@/components/library-row-menu";
 import type { OpenScore } from "@/session";
 import {
@@ -80,6 +85,7 @@ export function LibrarySidebar({
   const { androidPractice } = usePlatform();
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [backingOnly, setBackingOnly] = useState(false);
+  const [catMenuOpen, setCatMenuOpen] = useState(false);
   const [catDialog, setCatDialog] = useState<{ kind: "rename" | "delete"; target: string; draft: string; error: string }>();
   const backingCount = rows.filter((row) => row.has_backing).length;
   const displayedRows = backingOnly ? rows.filter((row) => row.has_backing) : rows;
@@ -138,7 +144,7 @@ export function LibrarySidebar({
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            <DropdownMenu.Root>
+            <DropdownMenu.Root open={catMenuOpen} onOpenChange={setCatMenuOpen}>
               <DropdownMenu.Trigger asChild>
                 <Button type="button" size="sm" variant={category ? "secondary" : "outline"}
                   className="h-7 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-xs"
@@ -170,19 +176,23 @@ export function LibrarySidebar({
                           <span className="text-xs opacity-70">{songs}</span>
                         </DropdownMenu.Item>
                         {custom && (
-                          <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
-                            <Button type="button" size="icon" variant="ghost" className="size-7 rounded-md text-muted-foreground hover:text-foreground"
+                          <div className="flex shrink-0 items-center gap-1 pr-0.5">
+                            <Button type="button" size="icon" variant="ghost"
+                              className={`${androidPractice ? "size-9" : "size-7"} rounded-md text-muted-foreground hover:text-foreground`}
                               aria-label={`重命名分类：${item}`} title={`重命名分类：${item}`}
                               onClick={(event) => {
                                 event.stopPropagation();
+                                setCatMenuOpen(false);
                                 setCatDialog({ kind: "rename", target: item, draft: item, error: "" });
                               }}>
                               <Pencil className="size-3.5" aria-hidden="true" />
                             </Button>
-                            <Button type="button" size="icon" variant="ghost" className="size-7 rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
+                            <Button type="button" size="icon" variant="ghost"
+                              className={`${androidPractice ? "size-9" : "size-7"} rounded-md text-destructive/80 hover:bg-destructive/10 hover:text-destructive`}
                               aria-label={`删除分类：${item}`} title={`删除分类：${item}`}
                               onClick={(event) => {
                                 event.stopPropagation();
+                                setCatMenuOpen(false);
                                 setCatDialog({ kind: "delete", target: item, draft: item, error: "" });
                               }}>
                               <Trash2 className="size-3.5" aria-hidden="true" />
@@ -319,7 +329,7 @@ export function LibrarySidebar({
               const ok = await onChangeCategory(catDialog.target, catDialog.kind === "rename" ? catDialog.draft.trim() : null);
               if (ok) setCatDialog(undefined);
             } catch (reason) {
-              setCatDialog((prev) => prev ? { ...prev, error: String(reason) } : prev);
+              setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
             }
           }}>
             {catDialog.kind === "rename" ? (

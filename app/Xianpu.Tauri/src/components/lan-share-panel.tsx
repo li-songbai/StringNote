@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { usePlatform } from "@/platform";
 import { canvasPng } from "@/print";
@@ -459,8 +460,8 @@ export function LanSharePanel({ score, message, onImported }: {
                   <strong className="break-all text-sm" title={incoming.title}>有待接收的曲谱：《{incoming.title || "未命名曲谱"}》</strong>
                   <span>{labelSize(incoming.bytes)} · 导入新曲目，不切换当前曲谱</span>
                   <div className="grid grid-cols-2 gap-2">
-                    <Button type="button" className="text-xs" disabled={!!working} onClick={() => void decide(true)}>接收并导入</Button>
                     <Button type="button" className="text-xs" variant="outline" disabled={!!working} onClick={() => void decide(false)}>拒收</Button>
+                    <Button type="button" className="text-xs" disabled={!!working} onClick={() => void decide(true)}>接收并导入</Button>
                   </div>
                 </div>
               ) : (
@@ -484,11 +485,11 @@ export function LanSharePanel({ score, message, onImported }: {
               {interfaces && interfaces.length > 1 && (
                 <label className="grid gap-1 text-muted-foreground">
                   接收使用的本地网络
-                  <select value={bindIp} disabled={!!working} className="h-9 w-full rounded-lg border border-border bg-card px-2 text-foreground"
+                  <NativeSelect className="w-full" value={bindIp} disabled={!!working}
                     onChange={(event) => setBindIp(event.target.value)}>
-                    <option value="">请选择本机地址</option>
-                    {interfaces.map((item) => <option key={item.ip} value={item.ip}>{item.label || item.ip}</option>)}
-                  </select>
+                    <NativeSelectOption value="">请选择本机地址</NativeSelectOption>
+                    {interfaces.map((item) => <NativeSelectOption key={item.ip} value={item.ip}>{item.label || item.ip}</NativeSelectOption>)}
+                  </NativeSelect>
                 </label>
               )}
               <Button type="button" className="justify-self-start px-3 text-xs"

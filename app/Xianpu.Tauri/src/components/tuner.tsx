@@ -5,10 +5,10 @@ import { webAudioOutput } from "@/web-audio-output";
 import { loadGuitarSamples } from "@/guitar-sample-bank";
 import { readPracticeGain, readPracticeVolume } from "@/session";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Check, Lock, Mic, RotateCcw, Volume2, X } from "lucide-react";
+import { Check, Lock, Mic, RotateCcw, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { detectPitch, medianNumber, recentSignalRms, signalLevel, targetPitch } from "@/pitch";
 import { guitarTunings, midiFrequency, noteName } from "@/tunings";
 
@@ -553,7 +553,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
   const farOffNote = !!reading && reading.detectedMidi !== reading.midi && absCents >= 65;
   const needleColor = !reading
     ? "var(--muted)"
-    : tuned ? "var(--brand)" : close ? "#d97706" : "#dc2626";
+    : tuned ? "var(--brand)" : close ? "var(--warning)" : "var(--danger)";
   const allTuned = !!strings && tunedStrings.length === strings.length;
 
   const guidance = referencePlaying
@@ -574,8 +574,8 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
               setTunedStrings([]);
               resetReading();
             }}>
-              {Object.entries(guitarTunings).map(([id, tuning]) => <option key={id} value={id}>{tuning.label}</option>)}
-              <option value="chromatic">半音阶</option>
+              {Object.entries(guitarTunings).map(([id, tuning]) => <NativeSelectOption key={id} value={id}>{tuning.label}</NativeSelectOption>)}
+              <NativeSelectOption value="chromatic">半音阶</NativeSelectOption>
             </NativeSelect>
           </label>
           <label className="flex items-center gap-1.5 text-muted-foreground">基准 A4
@@ -593,33 +593,17 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
               setDeviceId(nextId);
               if (status === "listening") void start(nextId);
             }}>
-              <option value="">系统默认麦克风 / 声卡</option>
+              <NativeSelectOption value="">系统默认麦克风 / 声卡</NativeSelectOption>
               {devices.filter((device) => device.deviceId !== "default").map((device, index) =>
-                <option key={device.deviceId} value={device.deviceId}>{device.label || `麦克风 ${index + 1}`}</option>)}
+                <NativeSelectOption key={device.deviceId} value={device.deviceId}>{device.label || `麦克风 ${index + 1}`}</NativeSelectOption>)}
             </NativeSelect>
           </label>
         </div>);
 
   return (
-    <section data-android-compact-tuner={compactAndroid || undefined} className="flex max-h-[calc(100dvh-26px)] flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
-      {/* Header (15-tuner-dialog.png) */}
-      <div className="tool-dialog-head">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
-            <Mic className="size-4" />
-          </div>
-          <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">吉他调音器</h2>
-            {!compactAndroid && <p className="mt-0.5 text-xs text-muted-foreground">选择调弦方式，自动识弦或点击单弦锁定并试听基准音。</p>}
-          </div>
-        </div>
-        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
-      </div>
-
+    <section data-android-compact-tuner={compactAndroid || undefined} className="flex min-h-0 flex-auto flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
       {/* Body */}
-      <div className="tuner-body space-y-4 overflow-y-auto bg-secondary/60 p-5">
+      <div className="tuner-body studio-dialog-body space-y-4 bg-secondary/60 p-5">
         {!compactAndroid && tuningOptions}
 
         {/* Semicircular SVG Arc Gauge */}
@@ -644,7 +628,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
               );
             })}
             <text x="34" y="76" fontSize="11" fill="var(--muted)" fontWeight="600">-50</text>
-            <text x="126" y="15" fontSize="11" fill="var(--brand)" fontWeight="700">0</text>
+            <text x="126" y="15" fontSize="11" fill="var(--brand-ink)" fontWeight="700">0</text>
             <text x="208" y="76" fontSize="11" fill="var(--muted)" fontWeight="600">+50</text>
             <g ref={needleRef} transform="rotate(0 130 124)">
               <line x1="130" y1="124" x2="130" y2="33" stroke={needleColor} strokeWidth="3.2" strokeLinecap="round" />
@@ -706,13 +690,13 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
                 {locked !== null && validCalibration && (
                   <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground"
                     onClick={() => void playReference(strings[locked])}>
-                    <Volume2 className="size-3" />重播基准音
+                    <Volume2 className="size-3" aria-hidden="true" />重播基准音
                   </Button>
                 )}
                 {tunedStrings.length > 0 && (
                   <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-muted-foreground"
                     onClick={() => setTunedStrings([])}>
-                    <RotateCcw className="size-3" />重置标记
+                    <RotateCcw className="size-3" aria-hidden="true" />重置标记
                   </Button>
                 )}
                 {locked !== null && (
@@ -774,16 +758,19 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
       </div>
 
       {/* Footer */}
-      <div className="tuner-actions flex items-center justify-between border-t border-border bg-card px-5 py-3">
-        <Button type="button" size="sm" variant="outline"
-          className="rounded-lg border-[var(--tint-border)] bg-accent px-4 text-xs font-semibold text-accent-foreground hover:brightness-95"
+      <div className="tuner-actions studio-dialog-footer justify-between">
+        <Button type="button" size="sm" variant="outline" className="rounded-lg px-5" onClick={onClose}>
+          完成
+        </Button>
+        <Button type="button" size="sm"
+          variant={status === "stopped" ? "default" : "outline"}
+          className={status === "stopped"
+            ? "rounded-lg px-4 text-xs font-semibold"
+            : "rounded-lg border-[var(--tint-border)] bg-accent px-4 text-xs font-semibold text-accent-foreground hover:bg-accent/80"}
           disabled={status === "stopped" && !validCalibration}
           onClick={() => status === "stopped" ? void start() : stop()}>
-          <Mic className="size-3.5" />
+          <Mic className="size-3.5" aria-hidden="true" />
           {status === "starting" ? "取消启动" : status === "listening" ? "停止监听" : "开启麦克风"}
-        </Button>
-        <Button type="button" size="sm" className="rounded-lg px-5" onClick={onClose}>
-          完成
         </Button>
       </div>
     </section>

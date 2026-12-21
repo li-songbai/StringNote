@@ -49,12 +49,19 @@ export function DrillWorkbookDialog({
   message: Message;
 }) {
   const [busy, setBusy] = useState<"print" | "pdf" | "png" | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const keyLabel = pitchNames[root] ?? "C";
 
   if (!open) return null;
 
+  function reportError(text: string) {
+    setDialogError(text);
+    message(text, true);
+  }
+
   function togglePreset(id: string) {
+    setDialogError(null);
     if (selectedSet.has(id)) {
       onChangeSelectedIds(selectedIds.filter((item) => item !== id));
     } else {
@@ -63,9 +70,10 @@ export function DrillWorkbookDialog({
   }
 
   function buildScore() {
+    setDialogError(null);
     const orderedIds = drillPresets.filter((item) => selectedSet.has(item.id)).map((item) => item.id);
     if (!orderedIds.length) {
-      message("请至少勾选 1 条指板练习后再导出。", true);
+      reportError("请至少勾选 1 条指板练习后再导出。");
       return null;
     }
     const overrides: Record<string, number> = {};
@@ -75,7 +83,7 @@ export function DrillWorkbookDialog({
     if (activeSpeed) overrides[activeSpeed.id] = activeSpeed.bpm;
     const score = buildWorkbookScore(orderedIds, root, tuning, position, overrides, drillOptions, context);
     const count = score.TabSections.length;
-    if (!count) { message("这些课在当前配方下没有可打印的练习音。", true); return null; }
+    if (!count) { reportError("这些课在当前配方下没有可打印的练习音。"); return null; }
     if (count < orderedIds.length) { message("练习册略过了当前配方中没有练习音的课程。"); }
     return { count, score };
   }
@@ -90,7 +98,7 @@ export function DrillWorkbookDialog({
       message(`已打开矢量打印预览：${built.count} 课练习册（共 ${layout.pages.length} 页 A4）。`);
       onOpenChange(false);
     } catch (error) {
-      message(`练习册打印失败：${String(error)}`, true);
+      reportError(`练习册打印失败：${String(error)}`);
     } finally {
       setBusy(null);
     }
@@ -113,7 +121,7 @@ export function DrillWorkbookDialog({
       message(`已导出 ${built.count} 课指板练习册 PDF（共 ${layout.pages.length} 页）。`);
       onOpenChange(false);
     } catch (error) {
-      message(`练习册 PDF 导出失败：${String(error)}`, true);
+      reportError(`练习册 PDF 导出失败：${String(error)}`);
     } finally {
       setBusy(null);
     }
@@ -135,7 +143,7 @@ export function DrillWorkbookDialog({
       const totalHeight = layout.continuousHeight;
       const scale = totalHeight * 2 <= 14000 ? 2 : totalHeight * 1.5 <= 14000 ? 1.5 : 1;
       if (totalHeight * scale > 18000) {
-        message(`所选 ${built.count} 课合集总高度超出单张 PNG 安全上限，建议改用「导出 A4 PDF」分页输出。`, true);
+        reportError(`所选 ${built.count} 课合集总高度超出单张 PNG 安全上限，建议改用「导出 A4 PDF」分页输出。`);
         return;
       }
       drawScore(canvas, layout, undefined, scale);
@@ -144,17 +152,18 @@ export function DrillWorkbookDialog({
       message(`已导出 ${built.count} 课合集高清拼接长图 PNG。`);
       onOpenChange(false);
     } catch (error) {
-      message(`练习册长图导出失败：${String(error)}`, true);
+      reportError(`练习册长图导出失败：${String(error)}`);
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <StudioDialog label="打印 / 导出指板练习册" icon={BookOpenCheck} editor={{ busy: busy !== null }}
+    <StudioDialog label="打印 / 导出指板练习册" icon={BookOpenCheck}
+      editor={{ busy: busy !== null, feedback: dialogError ? { text: dialogError, error: true } : undefined }}
       className="studio-workbook-dialog"
       description={`当前基准：${keyLabel} 调。勾选练习，可打印 A4、导出 PDF 或长图。`}
-      close={() => onOpenChange(false)}>
+      close={() => { if (busy === null) onOpenChange(false); }}>
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -214,10 +223,9 @@ export function DrillWorkbookDialog({
                         >
                           <input
                             type="checkbox"
-                            className="size-3.5 accent-[var(--brand)]"
+                            className="size-4 shrink-0"
                             checked={checked}
                             onChange={() => togglePreset(preset.id)}
-                            aria-label={preset.title}
                           />
                           <span className="rounded bg-secondary px-1 py-0.5 text-[10px] font-semibold text-muted-foreground">
                             {String(idx).padStart(2, "0")}
@@ -239,7 +247,7 @@ export function DrillWorkbookDialog({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-5 py-3">
+        <div className="studio-dialog-footer px-4 py-3">
           <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => onOpenChange(false)}>
             取消
           </Button>

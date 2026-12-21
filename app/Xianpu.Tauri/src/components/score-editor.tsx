@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { StudioSelect } from "@/components/studio-select";
 import type { Score } from "@/score";
 import type { Transpose } from "@/session";
@@ -105,7 +106,10 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
 
   if (!line) return (
     <Card id="editor" className="panel">
-      <Button type="button" disabled={busy} onClick={() => void insertLine()}>添加歌词行</Button>
+      <div className="col-span-full grid justify-items-center gap-2.5 py-6 text-center text-xs text-muted-foreground">
+        <p className="m-0">当前曲谱还没有歌词行，可先添加第一行歌词再放置和弦。</p>
+        <Button type="button" disabled={busy} onClick={() => void insertLine()}>添加歌词行</Button>
+      </div>
     </Card>
   );
   const partStarts = scorePartStarts(score);
@@ -143,8 +147,8 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
           <details>
             <summary className="cursor-pointer">叠行歌词{line.AltLyrics.length > 0 && `（${line.AltLyrics.length} 行）`}</summary>
             <label htmlFor="alternate-lyrics" className="sr-only">叠行歌词，每遍一行</label>
-            <textarea id="alternate-lyrics" rows={3} value={alternate} disabled={busy || line.IsReferenceLine}
-              className="mt-2 w-full rounded-md border border-input px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            <Textarea id="alternate-lyrics" rows={3} value={alternate} disabled={busy || line.IsReferenceLine}
+              className="mt-2"
               placeholder="每遍歌词各占一行" onChange={(event) => setAlternate(event.target.value)} />
           </details>
           <div className="tab-actions">
@@ -194,7 +198,7 @@ export function ScoreEditor({ score, busy, focusLine, editLyric, editStructure, 
           <StudioSelect id="position" label="落点" value={validPosition ? position : ""} disabled={busy}
             options={positions.map((item, index) => [item.offset, item.label === "行末" ? item.label : `${index + 1} · ${item.label}`])}
             onChange={setPosition} />
-          <label className="check"><Input id="before" type="checkbox" checked={before} disabled={busy}
+          <label className="check cursor-pointer"><input id="before" type="checkbox" className="size-4 shrink-0" checked={before} disabled={busy}
             onChange={(event) => setBefore(event.target.checked)} />放在字前</label>
           <div className="tab-actions">
             <Button type="submit" disabled={busy || !validPosition || !chordName.trim()}>

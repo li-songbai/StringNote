@@ -163,17 +163,24 @@
 .practice-dock[data-android-dock] .practice-dock-secondary[hidden],
 .practice-dock[data-android-dock] .practice-backing-actions[hidden] { display: none; }
 .practice-dock[data-android-dock] .practice-dock-secondary .practice-dock-button,
-.practice-dock[data-android-dock] .practice-backing-actions button[data-variant="outline"] {
+.practice-dock[data-android-dock] .practice-backing-actions button[data-variant="outline"]:not([data-dock-popover] *) {
   min-height: 42px; color: var(--ink); background: var(--subtle); border-color: var(--border);
+}
+.practice-dock[data-android-dock] .practice-backing-actions [data-dock-popover] button {
+  min-height: 34px;
 }
 .practice-dock[data-android-dock] .practice-backing-actions button[aria-pressed="true"] {
   background: var(--tint); color: var(--tint-ink);
 }
-.practice-dock[data-android-dock] .practice-volume-slot:has(.practice-volume-panel) { flex-basis: 100%; }
-.practice-dock[data-android-dock] .practice-volume-panel {
-  position: static; margin: 4px 0 0; width: 100%; max-width: none; box-shadow: none;
+.practice-dock[data-android-dock] .practice-backing-loop-state { color: var(--muted); }
+.practice-dock[data-android-dock] .practice-footer-controls { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
+.practice-dock[data-android-dock] .practice-footer-controls [data-slot="native-select"] {
+  height: 36px; min-height: 36px; min-width: 68px; padding: 0 24px 0 9px; font-size: 13px;
 }
-.practice-dock[data-android-dock] .practice-footer-controls { flex: 1 1 100%; flex-wrap: wrap; }
+.practice-dock[data-android-dock] .practice-footer-controls [data-slot="native-select-icon"] { right: 7px; width: 14px; }
+.practice-dock[data-android-dock] .practice-footer-controls input[type="number"] {
+  width: 64px; height: 36px; min-height: 36px; padding: 0 8px; font-size: 13px;
+}
 .practice-dock[data-android-dock] .practice-meter-controls { flex-wrap: wrap; }
 .android-practice-zoom { display: flex; flex-wrap: wrap; gap: 4px; }
 .practice-dock #backing[data-android-backing] { position: static; grid-template-columns: minmax(0, 1fr) auto; margin-top: 2px; padding: 3px; gap: 3px; }
@@ -184,11 +191,11 @@
 .practice-dock [data-android-backing] #backing-play { min-width: 54px; min-height: 42px; }
 .practice-dock [data-android-backing] #backing-restart, .practice-dock [data-android-backing] #backing-stop { display: none; }
 .practice-dock [data-android-backing] .android-backing-more { min-height: 42px; padding-inline: 7px; color: var(--ink); }
-.practice-dock [data-android-backing] .practice-backing-actions :is(.bottom-full, .practice-segment-panel) {
-  position: static; margin: 0; max-width: 100%; box-shadow: none;
+.practice-dock [data-android-backing] .practice-backing-actions :is(.bottom-full, .practice-segment-panel, [data-dock-popover]) {
+  position: static; margin: 0; width: 100%; max-width: 100%; max-height: none; overflow: visible; box-shadow: none;
 }
 .practice-dock [data-android-backing] .practice-backing-loop:has(.practice-segment-panel),
-.practice-dock [data-android-backing] .practice-backing-pair:has(.bottom-full) { display: flex; flex-wrap: wrap; flex-basis: 100%; }
+.practice-dock [data-android-backing] .practice-backing-pair:has(:is(.bottom-full, [data-dock-popover])) { display: flex; flex-wrap: wrap; flex-basis: 100%; }
 
 [data-mobile-task] .theory-studio { height: auto; min-height: 100%; }
 [data-mobile-task] .theory-board-card { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; gap: 5px; }
@@ -226,7 +233,8 @@
 [data-mobile-task] .theory-studio .theory-fret-number { min-height: 16px; }
 [data-mobile-task] .theory-studio .theory-fret-number[data-fret-marker] > span { height: 15px; }
 
-[data-android-compact-tuner] .tool-dialog-head { flex: none; padding: 7px 10px; }
+[data-android-compact-tuner] .tool-dialog-head,
+.android-tuner-dialog:has([data-android-compact-tuner]) .studio-editor-dialog-header { flex: none; padding: 7px 10px; }
 [data-android-compact-tuner] .tuner-body { min-height: 0; padding: 8px 10px; }
 [data-android-compact-tuner] .tuner-body > * + * { margin-block-start: 8px; }
 [data-android-compact-tuner] .tuner-gauge { padding: 6px 10px 8px; }
@@ -288,11 +296,13 @@
 [data-android-settings-pane] .settings-card h3 { font-size: 14px; }
 [data-android-settings-pane] .settings-card p { line-height: 1.45; }
 [data-android-settings-pane] .settings-card :is(button, [role="switch"]) { flex-shrink: 0; }
+[data-android-settings-pane] .settings-card button[data-slot="button"] { min-height: 36px; }
+[data-android-settings-pane] .settings-card [role="radiogroup"] button { min-height: 36px; }
 [data-android-settings-pane] .settings-volume-row { min-height: 40px; }
 @container android-settings (max-width: 399px) {
   [data-android-settings-pane] .settings-nav-item svg { width: 13px; height: 13px; }
   [data-android-settings-pane] .settings-volume-row {
-    grid-template-columns: 25px minmax(60px, auto) minmax(0, 1fr) 33px; gap: 6px;
+    grid-template-columns: 36px minmax(56px, auto) minmax(0, 1fr) 33px; gap: 6px;
   }
   [data-android-settings-pane] .settings-storage-stats { gap: 4px; }
   [data-android-settings-pane] .settings-storage-stats > div { min-width: 0; padding: 7px 5px; }
@@ -325,15 +335,21 @@ html[data-platform="android"] dialog.studio-dialog[data-appearance="settings"] {
   border-radius: 16px;
 }
 html[data-platform="android"] .studio-score-dialog { --android-dialog-width: 640px; }
-html[data-platform="android"] :is(.android-tool-dialog, .android-tuner-dialog) { --android-dialog-width: 600px; }
+html[data-platform="android"] :is(.studio-workbook-dialog, .studio-dialog:has(.grip-panel)) { --android-dialog-width: 680px; }
+html[data-platform="android"] .studio-wide-dialog { --android-dialog-width: 720px; }
+html[data-platform="android"] :is(.android-tool-dialog, .android-tuner-dialog, .studio-tool-dialog) { --android-dialog-width: 600px; }
 html[data-platform="android"] .tab-workbench { --android-dialog-width: 920px; --android-dialog-ratio: .88; }
 html[data-platform="android"] .android-tuner-dialog { overflow: hidden; }
-html[data-platform="android"] :is(.tuner-panel, .harmony-panel, .studio-dialog > section:first-child, [data-android-compact-tuner]) {
+html[data-platform="android"] .studio-editor-dialog-header [data-slot="button"] { min-width: 40px; min-height: 40px; }
+html[data-platform="android"] :is(.studio-dialog > section:first-child, [data-android-compact-tuner]) {
   max-height: calc(var(--android-dialog-max-height, var(--android-overlay-available)) - 2px);
 }
 html[data-platform="android"] :is(.studio-dialog, .tab-workbench)::backdrop {
   background: rgb(18 27 23 / 28%);
   backdrop-filter: blur(2px);
+}
+html.dark[data-platform="android"] :is(.studio-dialog, .tab-workbench)::backdrop {
+  background: rgb(0 0 0 / 56%);
 }
 html[data-platform="android"] :is(.studio-dialog, .tab-workbench) :is(.studio-dialog-actions, .tool-dialog-head) {
   min-width: 0;
@@ -527,6 +543,10 @@ html[data-platform="android"] .android-board-settings-dialog { --android-dialog-
 .android-board-settings-dialog > :is(.theory-controls, .fretboard-commands, .theory-workbench-actions) {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 12px;
 }
+.android-board-settings-dialog > .theory-controls { border-top: 0; padding-top: 10px; }
+.android-board-settings-dialog > .fretboard-commands,
+.android-board-settings-dialog > .theory-workbench-actions { border-top: 1px solid var(--border); }
+.android-board-settings-dialog .fretboard-command-group + .fretboard-command-group { border-left: 0; padding-left: 0; }
 .android-drill-directory-link {
   display: inline-flex; gap: 3px; align-items: center; min-height: 32px; padding: 0 4px;
   border-radius: 7px; color: var(--muted); font-weight: 600;
@@ -668,6 +688,7 @@ html[data-platform="android"] .custom-chord-text[data-compact-closed] { display:
   .custom-chord-dialog .custom-chord-preview > div { padding: 4px; }
   .custom-chord-dialog .custom-chord-preview > div > svg { width: auto; height: clamp(55px, 19dvh, 92px); }
   .custom-chord-dialog .custom-chord-advanced { grid-area: 3 / 2; }
+  .custom-chord-dialog .custom-chord-identify { grid-column: 1 / -1; }
   .custom-chord-dialog .custom-chord-error { grid-column: 1 / -1; }
   .custom-chord-dialog .custom-chord-actions { grid-column: 1 / -1; margin-inline: -10px; padding-block: 4px; }
   .custom-chord-advanced-toggle { min-height: 32px; color: var(--brand); }

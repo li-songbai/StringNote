@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DrillRecord } from "@/theory-drill-log";
 
@@ -42,7 +43,10 @@ export function DrillGrowth({ history, bestBpm, masteredBpm }: {
         </div>
       </div>
       <div className="flex gap-1">
-        <Button type="button" size="sm" variant="outline" aria-expanded={expanded} disabled={!history.length} onClick={() => setExpanded(!expanded)}>练习记录</Button>
+        <Button type="button" size="sm" variant={expanded ? "secondary" : "outline"} aria-expanded={expanded} disabled={!history.length} onClick={() => setExpanded(!expanded)}>
+          练习记录
+          <ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+        </Button>
       </div>
     </div>
     {expanded && history.length > 0 && <div className="max-h-44 overflow-auto">

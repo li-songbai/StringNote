@@ -270,9 +270,9 @@ export function ComposeToolbar({
         <div className="compose-document-tools" aria-label="编辑与页面">
           {arrangementControl}
           {!isTabOnly && <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
-            onClick={() => setComposeTab("score")}><Music aria-hidden="true" />整曲编辑</Button>}
+            onClick={() => setComposeTab("score")}><Music aria-hidden="true" />词与和弦</Button>}
           <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={busy}
-            onClick={() => setComposeTab("details")}><FileSliders aria-hidden="true" />曲目信息</Button>
+            onClick={() => setComposeTab("details")}><FileSliders aria-hidden="true" />曲谱信息</Button>
           {isTabOnly ? (
           <Button type="button" size="sm" variant="outline" disabled={busy || !layout?.fitsPng}
             aria-pressed={paged} onClick={() => setA4(!a4)}>{paged ? "连续预览" : "A4 分页"}</Button>
@@ -322,7 +322,7 @@ export function ComposeToolbar({
                       fingers: selectedVoicing(composeVoicings[chord])?.fingers ?? null,
                     })}>自定义「{chord}」左手按法…</ContextMenu.Item>
                     {custom && (
-                      <ContextMenu.Item className="library-menu-item" onSelect={async () => {
+                      <ContextMenu.Item className="library-menu-item text-destructive focus:text-destructive" onSelect={async () => {
                         if (await onRemoveCustomChord(customKey, chord)) {
                           setPickedChord((prev) => prev === chord ? "" : prev);
                         }
@@ -423,17 +423,17 @@ export function ComposeToolbar({
         )}
 
       {composeTab === "details" && (
-        <StudioDialog key={`details-${openedVersion}`} label="曲谱信息" returnToScore editor={{ busy: false, feedback: status }}
-          close={() => setComposeTab("none")}>
+        <StudioDialog key={`details-${openedVersion}`} label="曲谱信息" returnToScore editor={{ busy, feedback: status }}
+          close={() => { if (!busy) setComposeTab("none"); }}>
           <Suspense fallback={lazyFallback}>
-            <ScoreDetails score={current.score} busy={busy}
+            <ScoreDetails score={current.score} busy={busy} close={() => setComposeTab("none")}
               saveDetails={(details) => void mutate("edit_score_details", { details }, "已保存曲谱信息。")} />
           </Suspense>
         </StudioDialog>
       )}
       {composeTab === "score" && (
-        <StudioDialog key={`score-${openedVersion}`} label="词与和弦编辑" returnToScore editor={{ busy: false, feedback: status }}
-          close={() => setComposeTab("none")}>
+        <StudioDialog key={`score-${openedVersion}`} label="词与和弦编辑" returnToScore editor={{ busy, feedback: status }}
+          close={() => { if (!busy) setComposeTab("none"); }}>
           <ScoreEditor score={current.score} busy={busy} focusLine={focusLine}
             editLyric={(lineIndex, text, alternate) => void mutate("edit_lyric", { lineIndex, text, alternate }, "已修改歌词。")}
             editStructure={(edit) => mutate("edit_lyric_structure", { edit }, {

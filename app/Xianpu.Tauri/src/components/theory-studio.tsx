@@ -698,11 +698,12 @@ export function TheoryStudio({
         <Button type="button" size="xs" variant="outline" disabled={!songContext?.key || !!currentLesson} onClick={syncScore}>
           <RefreshCw className="size-3.5" aria-hidden="true" />同步曲谱调号
         </Button>
-        <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
+        <Button type="button" size="xs" variant={muted ? "secondary" : "outline"} aria-pressed={muted}
+          onClick={() => { cancelAudition(); setMuted(!muted); }}
           aria-label="指板静音" title={muted ? "取消静音" : "静音"}>
           {muted ? <VolumeX className="size-3.5" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
           {muted ? "取消静音" : "静音"}
-        </Toggle>
+        </Button>
       </div>
     </div>
   );
@@ -725,7 +726,7 @@ export function TheoryStudio({
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" sideOffset={6} collisionPadding={10}
-              className="w-[310px] rounded-xl border-border bg-card p-3.5 text-card-foreground shadow-lg">
+              className="w-[min(310px,calc(100vw-20px))] rounded-xl border-border bg-card p-3.5 text-card-foreground shadow-lg">
               {boardAdvancedSettings}
             </PopoverContent>
           </Popover>
@@ -749,7 +750,7 @@ export function TheoryStudio({
                 ))}
               </SelectContent>
             </Select>}
-            <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key || !!currentLesson} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
           </div>
         )}
         {!landscapeLearning && <>
@@ -1176,7 +1177,7 @@ export function TheoryStudio({
       </div>
 
       {landscapeLearning && boardSettingsOpen && (
-        <StudioDialog label="指板设置" className="android-board-settings-dialog" close={() => setBoardSettingsOpen(false)} editor={{ busy: false }}>
+        <StudioDialog label="指板设置" icon={SlidersHorizontal} className="android-board-settings-dialog" close={() => setBoardSettingsOpen(false)} editor={{ busy: false }}>
           {boardControls}
           {boardCommands}
           {mode === "theory" && <div className="theory-workbench-actions">{theoryActions}</div>}

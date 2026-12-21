@@ -4,8 +4,7 @@ import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
-import { confirm } from "@tauri-apps/plugin-dialog";
-import { FilePlus2, FolderOpen, Guitar, ZoomIn, ZoomOut } from "lucide-react";
+import { FilePlus2, FolderOpen, Guitar, Mic, QrCode, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddPaletteChord } from "@/components/add-palette-chord";
@@ -89,6 +88,8 @@ export function App() {
   // Core workspace & filter state
   const [mode, setMode] = useState<StudioMode>("compose");
   const [drawer, setDrawer] = useState<OverlayDrawer>("none");
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const [paperTabDelete, setPaperTabDelete] = useState<{ section: number; title: string } | null>(null);
   const [shareInitialTab, setShareInitialTab] = useState<"export" | "import" | "lan">("export");
   const [menu, setMenu] = useState<"none" | "import" | "export">("none");
   const [composeTab, setComposeTab] = useState<ComposeTab>("none");
@@ -106,7 +107,9 @@ export function App() {
   const platform = usePlatform();
   const androidLayout = useAndroidLayout();
   const androidSettingsOpen = platform.androidPractice && drawer === "settings";
-  useAndroidSettingsBack(androidSettingsOpen, () => setDrawer((prev) => prev === "settings" ? "none" : prev));
+  useAndroidSettingsBack(androidSettingsOpen, () => {
+    if (!busy) setDrawer((prev) => prev === "settings" ? "none" : prev);
+  }, busy);
   const phoneNav = androidLayout === "phone";
   const mobileTask = phoneNav || androidLayout === "short";
   const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
@@ -554,13 +557,19 @@ export function App() {
   }, [autoTabClick, clearPaperTabPreview, composeTone, message, perform, previewedTab]);
 
   const removePaperTab = useCallback(async (section: number, title: string) => {
-    if (!await confirm(`删除「${title}」？`, { title: "删除六线谱", kind: "warning" })) return;
+    setPaperTabDelete({ section, title });
+  }, []);
+
+  const confirmRemovePaperTab = useCallback(async () => {
+    if (!paperTabDelete) return;
+    const { section } = paperTabDelete;
     if (previewedTab && previewedTab.id === current?.id) {
       await invoke("stop_tab_preview");
       clearPaperTabPreview();
     }
-    await mutate("edit_tab", { edit: { kind: "removeSection", section } }, "已删除六线谱段落。");
-  }, [clearPaperTabPreview, current?.id, mutate, previewedTab]);
+    const edited = await mutate("edit_tab", { edit: { kind: "removeSection", section } }, "已删除六线谱段落。");
+    if (edited) setPaperTabDelete(null);
+  }, [clearPaperTabPreview, current?.id, mutate, paperTabDelete, previewedTab]);
 
   const optimizeComposeVoicings = useCallback((target: Score) => {
     void mutate("optimize_score_voicings", {}, ({ score: updated }) => {
@@ -1201,7 +1210,7 @@ export function App() {
             />
           )}
         </div>
-        {androidSettingsOpen && <AndroidSettingsPage close={() => setDrawer("none")}>{settingsContent}</AndroidSettingsPage>}
+        {androidSettingsOpen && <AndroidSettingsPage busy={busy} close={() => { if (!busy) setDrawer("none"); }}>{settingsContent}</AndroidSettingsPage>}
       </div>
 
       {/* Modals & Workbenches */}
@@ -1295,20 +1304,40 @@ export function App() {
         />
       )}
 
+      {paperTabDelete && (
+        <StudioDialog
+          label="删除六线谱"
+          appearance="danger"
+          close={() => { if (!busy) setPaperTabDelete(null); }}
+          editor={{ busy, feedback: status }}
+        >
+          <div className="grid gap-4 p-5">
+            <p className="studio-dialog-warning m-0 text-sm">
+              确定删除六线谱段落「<strong>{paperTabDelete.title || "未命名段落"}</strong>」吗？删除后可通过撤销恢复。
+            </p>
+            <div className="studio-dialog-actions">
+              <Button type="button" variant="outline" autoFocus disabled={busy} onClick={() => setPaperTabDelete(null)}>取消</Button>
+              <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirmRemovePaperTab()}>删除段落</Button>
+            </div>
+          </div>
+        </StudioDialog>
+      )}
+
       {clipboardShare && (
         <StudioDialog
           label="检测到剪贴板中的弦笺分享曲谱"
+          icon={QrCode}
           description="来自微信/QQ 或其他设备的分享口令，可直接导入本地曲库并打开编辑。"
-          close={() => setClipboardShare(null)}
+          close={() => { if (!busy) setClipboardShare(null); }}
           editor={{ busy, feedback: status }}
         >
           <div className="grid gap-4 p-5">
             <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3.5">
-              <div className="text-base font-bold text-foreground">
+              <div className="break-words text-base font-bold text-foreground">
                 《{clipboardShare.score.Title?.trim() || "未命名曲谱"}》
               </div>
               <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                {clipboardShare.score.Artist?.trim() && <span>原唱：{clipboardShare.score.Artist.trim()}</span>}
+                {clipboardShare.score.Artist?.trim() && <span className="break-words">原唱：{clipboardShare.score.Artist.trim()}</span>}
                 {(clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey) && (
                   <span>调号：{clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey}</span>
                 )}
@@ -1322,15 +1351,15 @@ export function App() {
               <Button type="button" variant="outline" disabled={busy} onClick={() => setClipboardShare(null)}>忽略</Button>
               <Button type="button" disabled={busy} onClick={() => {
                 const target = clipboardShare.score;
-                setClipboardShare(null);
                 void perform(async () => {
                   const bytes = new TextEncoder().encode(JSON.stringify(target));
                   open(await invokeBinary<OpenScore>("import_score", bytes));
                   switchMode("compose");
                   refreshLibrary();
+                  setClipboardShare(null);
                   message(`已从剪贴板导入曲谱《${target.Title?.trim() || "未命名曲谱"}》。`);
                 });
-              }}>立即导入曲库</Button>
+              }}>{busy ? "正在导入…" : "立即导入曲库"}</Button>
             </div>
           </div>
         </StudioDialog>
@@ -1364,20 +1393,45 @@ export function App() {
 
       {drawer !== "none" && !androidSettingsOpen && (drawer !== "harmony" || mode === "compose" || mode === "practice") && (
         <StudioDialog key={drawer}
-          label={{ tuner: "调音器", share: "分享曲谱", harmony: "选调与和声", ai: "AI 识谱与编排", settings: "设置" }[drawer]}
-          editor={drawer === "settings" ? { busy, feedback: status } : undefined}
+          label={{
+            tuner: "吉他调音器",
+            share: "分享与导入曲谱",
+            harmony: `选调与和声 · ${current?.score.Title || "当前曲谱"}`,
+            ai: "AI 识谱与编排",
+            settings: "设置",
+          }[drawer]}
+          icon={{
+            tuner: Mic,
+            share: QrCode,
+            harmony: Sparkles,
+            ai: Sparkles,
+            settings: undefined,
+          }[drawer]}
+          size={drawer === "settings" ? undefined : drawer === "ai" ? "score" : "tool"}
+          layout={drawer === "settings" ? "scroll" : "fixed"}
+          editor={{
+            busy: busy || drawerBusy,
+            feedback: drawer === "settings" || drawer === "ai" || drawer === "harmony" ? status : undefined,
+          }}
           appearance={drawer === "settings" ? "settings" : undefined}
-          className={drawer === "tuner" && mobileTask ? "android-tuner-dialog" : ["ai", "share", "harmony"].includes(drawer) ? "android-tool-dialog" : undefined}
-          description={drawer === "settings" ? "管理曲库、备份、声音和窗口偏好。" : undefined}
-          feedback={drawer === "ai" ? status : undefined}
-          close={() => { if (!busy) setDrawer("none"); }}>
-          {drawer === "tuner" && <Suspense fallback={lazyFallback}><Tuner compactAndroid={mobileTask} onClose={() => setDrawer("none")} /></Suspense>}
+          className={drawer === "tuner" ? "android-tuner-dialog" : ["ai", "share", "harmony"].includes(drawer) ? "android-tool-dialog" : undefined}
+          description={{
+            tuner: mobileTask ? undefined : "选择调弦方式，自动识弦或点击单弦锁定并试听基准音。",
+            share: mobileTask ? undefined : "通过口令、二维码、曲谱文件或局域网与好友互传曲谱。",
+            harmony: "比较变调夹位置和横按次数，查看各段和弦的调内功能与借用关系。",
+            ai: "① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴谱面 JSON，预检后再确认导入。",
+            settings: "管理曲库、备份、声音和窗口偏好。",
+          }[drawer]}
+          close={() => { if (!busy && !drawerBusy) { setDrawerBusy(false); setDrawer("none"); } }}>
+          {drawer === "tuner" && <Suspense fallback={lazyFallback}><Tuner compactAndroid={mobileTask} onClose={() => { if (!busy) setDrawer("none"); }} /></Suspense>}
           {drawer === "settings" && (
             settingsContent
           )}
           {drawer === "share" && (
             <Suspense fallback={lazyFallback}>
-              <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy} close={() => setDrawer("none")} message={message}
+              <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy}
+                onBusyChange={setDrawerBusy}
+                close={() => { if (!busy && !drawerBusy) setDrawer("none"); }} message={message}
                 nearbyScore={current ? { id: current.id, revision: current.revision, hasBacking: !!current.backing } : undefined}
                 onLanImported={refreshLibrary}
                 onImportFile={scoreIo.importFile}
@@ -1394,8 +1448,9 @@ export function App() {
           )}
           {drawer === "harmony" && current && (
             <Suspense fallback={lazyFallback}>
-              <HarmonyAssistant score={current.score} busy={busy} close={() => setDrawer("none")}
+              <HarmonyAssistant score={current.score} busy={busy} close={() => { if (!busy) setDrawer("none"); }}
                 onInspectChord={(chordName) => {
+                  if (busy) return;
                   setDrawer("none");
                   setInspectChord(chordName);
                   switchMode("theory");
@@ -1428,8 +1483,9 @@ export function App() {
             <Suspense fallback={lazyFallback}>
               <AiImport key={JSON.stringify([arrangeCurrentSong, fretboardSolo])}
                 arrangeCurrentSong={arrangeCurrentSong} initialArrangement={fretboardSolo}
-                busy={busy} scoreId={current?.id} revision={current?.revision} currentTitle={current?.score.Title}
-                close={() => setDrawer("none")}
+                busy={busy} onBusyChange={setDrawerBusy}
+                scoreId={current?.id} revision={current?.revision} currentTitle={current?.score.Title}
+                close={() => { if (!busy && !drawerBusy) setDrawer("none"); }}
                 message={message} importScore={async (incoming, target, preserveIntro, summary) => {
                   if (target) {
                     const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`, target);

@@ -163,7 +163,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
       className="custom-chord-dialog"
     >
       <form
-        className="custom-chord-form grid gap-4 p-5"
+        className="custom-chord-form grid gap-4 px-5 pt-4 pb-0"
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || !name.trim()) return;
@@ -205,10 +205,10 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
           <div className="flex flex-col justify-end gap-1.5">
             <span className="text-xs font-semibold text-foreground">起始品位</span>
             <div className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-secondary/60 px-1.5">
-              <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" disabled={busy || baseFret <= 1}
+              <Button type="button" size="xs" variant="ghost" aria-label="降低起始品位" className="h-7 w-7 p-0 sm:h-6 sm:w-6" disabled={busy || baseFret <= 1}
                 onClick={() => setBaseFret((v) => Math.max(1, v - 1))}>−</Button>
               <span className="min-w-11 text-center font-mono text-xs font-semibold tabular-nums">{baseFret} 品</span>
-              <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" disabled={busy || baseFret >= 15}
+              <Button type="button" size="xs" variant="ghost" aria-label="提高起始品位" className="h-7 w-7 p-0 sm:h-6 sm:w-6" disabled={busy || baseFret >= 15}
                 onClick={() => setBaseFret((v) => Math.min(15, v + 1))}>＋</Button>
             </div>
           </div>
@@ -219,10 +219,10 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
           <div className="custom-chord-frets rounded-xl border border-border bg-card p-3">
             <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
               <span>点击指板点按品位 · 顶部切空弦/静音</span>
-              <Button type="button" size="xs" variant="ghost" className="h-6 px-2 text-[11px]"
+              <Button type="button" size="xs" variant="ghost" className="h-7 px-2 text-[11px] sm:h-6"
                 disabled={busy || !hasSoundingString}
                 onClick={() => applyFrets([null, null, null, null, null, null])}>
-                <RotateCcw className="size-3" />清空
+                <RotateCcw className="size-3" aria-hidden="true" />清空
               </Button>
             </div>
 
@@ -340,13 +340,13 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               disabled={busy || !hasSoundingString || nonstandardTuning}
               onClick={auditionCurrent}
             >
-              <Volume2 className="size-3.5 text-primary" />试听按法
+              <Volume2 className="size-3.5 text-primary" aria-hidden="true" />试听按法
             </Button>
           </div>
         </div>
 
         {/* Power-user quick text entry synced with visual grid */}
-        <div className="grid gap-1.5 text-xs" aria-label="按发声音辨认和弦">
+        <div className="custom-chord-identify grid gap-1.5 text-xs" aria-label="按发声音辨认和弦">
           <p className="text-muted-foreground" role="status">
             {nonstandardTuning ? "本曲含非标准调弦。这里不按标准调弦猜名称或试听。"
               : !noteKey.includes(",") ? "先点要发声的弦和品位，即可按标准调弦识别名称。"
@@ -361,8 +361,8 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               <Button key={candidate} type="button" size="sm" variant={name === candidate ? "default" : "outline"}
                 aria-pressed={name === candidate} disabled={busy} onClick={() => setName(candidate)}>{candidate}</Button>)}
           </div>}
-          {placementOnly && !nonstandardTuning && <label className="flex min-h-9 items-center gap-2 text-sm">
-            <input type="checkbox" checked={reuse} disabled={busy} onChange={e => setReuse(e.target.checked)} />
+          {placementOnly && !nonstandardTuning && <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 shrink-0" checked={reuse} disabled={busy} onChange={e => setReuse(e.target.checked)} />
             同时加入常用候选（不会替换已有指法）
           </label>}
         </div>
@@ -402,7 +402,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
 
         {error && <p role="alert" className="custom-chord-error m-0 text-xs text-destructive">{error}</p>}
 
-        <div className="custom-chord-actions studio-dialog-actions sticky bottom-0 -mx-4 border-t border-border bg-card/95 px-4 py-2.5 backdrop-blur-xs">
+        <div className="custom-chord-actions studio-dialog-actions sticky bottom-0 -mx-5 border-t border-border bg-card/95 px-5 py-3 backdrop-blur-xs">
           <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
           <Button type="submit" disabled={busy || !name.trim() || (placementOnly && !hasSoundingString)}>{placementOnly ? "应用到这一处" : "保存到整库与当前谱"}</Button>
         </div>

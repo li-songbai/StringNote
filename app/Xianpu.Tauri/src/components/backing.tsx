@@ -8,8 +8,10 @@ import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
 import { guitarTones, practiceVolumeDefaults, readPracticeGain, savePracticeVolume, usePlaybackClock, usePracticeVolumes, volumePercentToGain, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
@@ -122,7 +124,6 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   const [options, setOptions] = useState<"sync" | "offset" | "speed" | "segments" | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const optionsRef = useRef<HTMLDivElement>(null);
-  const [syncOptionsRoot, setSyncOptionsRoot] = useState<HTMLDivElement | null>(null);
   const speedRef = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
   const segmentsRef = useRef<HTMLDivElement>(null);
@@ -765,30 +766,21 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
   }, []);
 
   useEffect(() => {
-    if (!options && !volumeOpen) return;
-    function dismissOutside(event: PointerEvent) {
-      if (!(event.target instanceof Node)) return;
-      const panel = options === "segments" ? segmentsRef.current : options === "speed" ? speedRef.current : optionsRef.current;
-      if (!panel?.contains(event.target)) setOptions(null);
-      if (!volumeRef.current?.contains(event.target)) setVolumeOpen(false);
-    }
+    if (!compactAndroid || !options) return;
     function dismissOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented ||
         (event.target instanceof Element && event.target.closest("[role=listbox]"))) return;
-      const panel = options === "segments" ? segmentsRef.current : options === "speed" ? speedRef.current : options ? optionsRef.current : volumeRef.current;
-      if (!panel?.contains(document.activeElement)) return;
-      event.stopPropagation();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const panel = options === "segments" ? segmentsRef.current : options === "speed" ? speedRef.current : optionsRef.current;
       setOptions(null);
-      setVolumeOpen(false);
-      (panel.querySelector<HTMLElement>("button[aria-expanded=true]") ?? panel.querySelector("button"))?.focus();
+      (panel?.querySelector<HTMLElement>("button[aria-expanded=true]") ?? panel?.querySelector("button"))?.focus();
     }
-    document.addEventListener("pointerdown", dismissOutside);
-    document.addEventListener("keydown", dismissOnEscape);
+    document.addEventListener("keydown", dismissOnEscape, true);
     return () => {
-      document.removeEventListener("pointerdown", dismissOutside);
-      document.removeEventListener("keydown", dismissOnEscape);
+      document.removeEventListener("keydown", dismissOnEscape, true);
     };
-  }, [options, volumeOpen]);
+  }, [compactAndroid, options]);
 
   function stopPlayback() {
     void change(async () => {
@@ -831,7 +823,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           adjustVolume(prevChannelVol.current.backing || practiceVolumeDefaults.backing);
         }
       }}>
-      {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+      {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
     </Button>
     <span className="w-10 shrink-0">伴奏</span>
     <Slider id="backing-volume" className="w-24 flex-1" aria-label="伴奏音量" min={0} max={100} value={[volume]} disabled={busy || exportDisabled}
@@ -861,7 +853,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           savePracticeVolume("metronome", prevChannelVol.current.click || practiceVolumeDefaults.metronome);
         }
       }}>
-      {clickVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+      {clickVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
     </Button>
     <span className="w-10 shrink-0">节拍器</span>
     <Slider id="backing-meter-volume" className="w-24 flex-1" aria-label="节拍器音量" min={0} max={100} value={[clickVolume]} disabled={busy || exportDisabled}
@@ -874,14 +866,171 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
     <output className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{clickVolume}%</output>
   </div>;
 
-  const volumeEntry = <div ref={volumeRef} className="relative flex items-center">
-    <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
-      onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
-    {volumeOpen && <div data-dock-popover="" className="absolute bottom-full left-0 z-30 mb-2 grid min-w-56 gap-2 rounded-md border bg-card p-3 text-foreground shadow-lg">
+  const volumeEntry = <Popover open={volumeOpen} onOpenChange={setVolumeOpen}>
+    <PopoverAnchor asChild>
+      <div ref={volumeRef} className="relative flex items-center">
+        <Button type="button" size="xs" variant="outline" aria-expanded={volumeOpen}
+          onClick={() => setVolumeOpen((open) => !open)}><Volume2 aria-hidden="true" />音量</Button>
+      </div>
+    </PopoverAnchor>
+    <PopoverContent side="top" align="start" sideOffset={8} collisionPadding={12} data-dock-popover=""
+      onPointerDownOutside={(event) => { if (volumeRef.current?.contains(event.target as Node)) event.preventDefault(); }}
+      className="grid w-[min(248px,calc(100vw-24px))] gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
       {backingVolumeEntry}
       {meterVolumeEntry}
-    </div>}
-  </div>;
+    </PopoverContent>
+  </Popover>;
+
+  const speedPanelBody = (
+    <>
+      <strong className="text-xs font-semibold">伴奏速度</strong>
+      <div className="flex flex-wrap gap-1">
+        {[1, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5].map((value) => {
+          const active = Math.abs(speed - value) < 0.001;
+          return <Button key={value} type="button" size="xs" variant={active ? "secondary" : "outline"}
+            aria-pressed={active} disabled={busy || exportDisabled} onClick={() => applySpeed(value)}>{value.toFixed(2)}x</Button>;
+        })}
+      </div>
+      <div className="flex gap-1">
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed <= 0.5}
+          onClick={() => applySpeed(Math.max(0.5, speed - 0.05))}>−0.05x</Button>
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed >= 1.5}
+          onClick={() => applySpeed(Math.min(1.5, speed + 0.05))}>+0.05x</Button>
+      </div>
+      <form className="flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); applySpeed(Number(speedDraft)); }}>
+        <Input aria-label="自定义伴奏倍率" className="h-8 text-xs" type="number" min="0.5" max="1.5" step="0.001" required
+          value={speedDraft} onChange={(event) => setSpeedDraft(event.currentTarget.value)} />
+        <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled}>应用</Button>
+      </form>
+      <div className="w-full border-t border-border pt-2">
+        <small className="text-muted-foreground">原速 {baseIsValid ? baseBpm : "未设"} BPM · 当前约 {effectiveBpm ?? "—"} BPM</small>
+        <form className="mt-1.5 flex items-center gap-1" onSubmit={(event) => {
+          event.preventDefault();
+          if (baseIsValid) applySpeed(Number(tempoDraft || effectiveBpm) / baseBpm);
+        }}>
+          <Input aria-label="目标练习 BPM" className="h-8 text-xs" type="number" step="1"
+            min={baseIsValid ? Math.ceil(baseBpm * 0.5) : undefined}
+            max={baseIsValid ? Math.floor(baseBpm * 1.5) : undefined}
+            placeholder={String(effectiveBpm ?? "")} value={tempoDraft}
+            onChange={(event) => setTempoDraft(event.currentTarget.value)}
+            disabled={!baseIsValid} />
+          <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled || !tempoDraft.trim() || !baseIsValid}>按 BPM 变速</Button>
+        </form>
+        <Button className="mt-1.5" type="button" size="xs" variant="outline"
+          disabled={busy || exportDisabled || effectiveBpm === null || effectiveBpm < 24 || effectiveBpm > 240 || speed === 1}
+          title="将当前练习 BPM 作为 1.00x 的联动基准，不修改曲谱的 BPM"
+          onClick={() => { if (effectiveBpm !== null) applySpeed(1, effectiveBpm); }}>
+          将当前 BPM 标定为原速
+        </Button>
+      </div>
+    </>
+  );
+
+  const segmentsPanelBody = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <strong className="text-xs font-semibold">分段练习</strong><small className="text-muted-foreground">仅本机</small>
+      </div>
+      {segment && baseIsValid ? <form className="grid gap-2" onSubmit={event => { event.preventDefault(); savePracticeSegment(); }}>
+        <div className="text-xs break-words">{segment.label} · 当前约 {effectiveBpm} BPM</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex shrink-0 items-center gap-1.5 text-xs">目标 BPM <Input aria-label="分段目标 BPM" type="number" min={goalMin} max={goalMax} step={1}
+            className="h-7 w-16 text-xs" value={segmentTarget} placeholder={String(savedSegment?.targetBpm ?? effectiveBpm ?? "")}
+            onChange={event => setSegmentTarget(event.currentTarget.value)} /></label>
+          <Button type="submit" size="xs" disabled={busy || exportDisabled}>{savedSegment ? "更新进度" : "保存当前段"}</Button>
+        </div>
+      </form> : <p className="m-0 text-xs text-muted-foreground">{androidPractice ? "点谱面上方的「选小节循环」，先点起点，再点终点，就能保存这一段。" : "在六线谱上拖选或 Shift＋点击圈出小节，再保存这一段。"}</p>}
+      {practiceSegments.length > 0 && <ul className="m-0 grid list-none gap-1 border-t border-border p-0 pt-2">
+        {practiceSegments.map(entry => {
+          const available = following && entry.scope === segmentScope && !!duration && entry.range[1] <= duration;
+          return <li key={entry.key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-md bg-secondary/70 px-2 py-1.5">
+            <div className="min-w-0">
+              <div className="break-words text-xs font-medium">{entry.label}</div>
+              <small className="text-muted-foreground">{available ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM` : "谱面或伴奏设置已变化"}</small>
+            </div>
+            <Button type="button" size="xs" variant="outline" disabled={!available || status !== "stopped" || busy || exportDisabled}
+              title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
+            <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除练习段 ${entry.label}`}
+              onClick={() => removePracticeSegment(entry)}><X aria-hidden="true" /></Button>
+          </li>;
+        })}
+      </ul>}
+    </>
+  );
+
+  const syncOrOffsetPanelBody = (
+    <>
+      <strong className="text-xs font-semibold">{options === "sync" ? "联动谱面与练琴设置" : "伴奏对齐"}</strong>
+      <label className="flex items-center gap-2 text-xs">同步偏移（秒）<Input className="h-8 w-24 text-xs" type="number" min="-600" max="36000" step="0.001"
+        value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} /></label>
+      <label className="flex items-center gap-2 text-xs">节拍（BPM）<Input className="h-8 w-24 text-xs" type="number" min="24" max="240" step="1"
+        value={bpm} disabled={settingsDisabled} onChange={(event) => setBpm(event.target.value)} /></label>
+      {options === "sync" && <>
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <Switch id="backing-loop" checked={loop} disabled={settingsDisabled}
+            onCheckedChange={(checked) => setLoop(checked)} />
+          <span>A/B 循环</span>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="grid gap-1 text-xs">A（秒）<Input id="backing-a" className="h-8 text-xs" type="number" step="0.001" min="0" max={duration}
+            value={start} disabled={settingsDisabled || !loop} onChange={(event) => setStart(event.target.value)} /></label>
+          <label className="grid gap-1 text-xs">B（秒）<Input id="backing-b" className="h-8 text-xs" type="number" step="0.001" min="0" max={duration}
+            value={end} disabled={settingsDisabled || !loop} onChange={(event) => setEnd(event.target.value)} /></label>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <Switch checked={follow.click} disabled={busy || exportDisabled}
+            onCheckedChange={(checked) => setClick(checked)} />
+          <span>伴奏跟拍</span>
+        </label>
+        {follow.click && <>
+          <label className="flex items-center gap-2 text-xs">跟拍拍号
+            <StudioSelect label="跟拍拍号" value={follow.meter} disabled={busy || exportDisabled}
+              options={[[2, "2/4"], [3, "3/4"], [4, "4/4"], [6, "6/8"]]}
+              onChange={(value) => updateFollow({ meter: Number(value) })} />
+          </label>
+          <div className="flex w-full items-center gap-2 text-xs">
+            <span className="shrink-0">跟拍音量</span>
+            <Slider className="flex-1" aria-label="跟拍音量" min={0} max={100} value={[clickVolume]} disabled={busy || exportDisabled}
+              onValueChange={([next]) => { if (typeof next === "number") savePracticeVolume("metronome", next); }} />
+            <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{clickVolume}%</span>
+          </div>
+        </>}
+        {guideSections.length > 0 && <label className="flex items-center gap-2 text-xs">联动六线谱
+          <StudioSelect label="联动六线谱" value={following ? follow.section : "off"} disabled={busy || exportDisabled}
+            options={[["off", "关闭"], ["all", "整份六线谱（按谱面顺序）"], ...guideSections.map(({ section, index }) => [index, tabTitle(section)] as const)]}
+            onChange={(value) => updateFollow(value === "off" ? { enabled: false } : { enabled: true, section: value })} />
+        </label>}
+        {follow.section === "all" && guideEnabled && <small className="text-muted-foreground">只串联六线谱；未标时值的歌词不计入联动。</small>}
+        {following && guideEnabled && guideFirstNote !== null && Number.isFinite(previewOffset) && <small className="text-muted-foreground">
+          首个合成音在伴奏 {formatTime(Math.max(0, guideFirstNote + previewOffset))} 附近（保留谱头休止和对齐偏移）。
+        </small>}
+        {guideEnabled && <>
+          <label className="flex items-center gap-2 text-xs">合成吉他音色
+            <StudioSelect label="合成吉他音色" value={follow.tone} disabled={busy || exportDisabled}
+              options={guitarTones.map(({ value, label }) => [value, label])}
+              onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
+          </label>
+          <small className="text-muted-foreground">在「音量」中调节吉他，静音后仍可跟随光标。</small>
+        </>}
+      </>}
+      {options === "offset" && <div className="flex flex-wrap gap-1">
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
+          onClick={() => updateOffset(Number(offset) - 0.02)}>−0.02s</Button>
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
+          onClick={() => updateOffset(Number(offset) + 0.02)}>+0.02s</Button>
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
+          onClick={() => alignToPosition(false)}>当前位置对齐首小节</Button>
+        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped" || guideFirstNote === null}
+          onClick={() => alignToPosition(true)}>当前位置对齐首音</Button>
+      </div>}
+      <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-border pt-2">
+        <Button variant="outline" size="xs" type="button" disabled={settingsDisabled} onClick={persistSettings}>保存练琴设置</Button>
+        <Button id="backing-detach" type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
+          title="解除本曲的伴奏绑定" aria-label="解除本曲的伴奏绑定" onClick={() => { rememberedCueByScore.delete(scoreId); onDetach(); }}><Link2Off aria-hidden="true" />解除绑定</Button>
+        <Button type="button" size="xs" variant="outline" disabled={exportDisabled} onClick={exportPack}>导出练琴包</Button>
+      </div>
+    </>
+  );
 
   return (
     <section id="backing" className="practice-backing" data-android-backing={compactAndroid || undefined} aria-label="伴奏">
@@ -891,8 +1040,8 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           disabled={settingsDisabled} onChange={(event) => setBpm(event.currentTarget.value)} /></label>
         <label>跟拍拍号<NativeSelect value={follow.meter} disabled={busy || exportDisabled}
           onChange={(event) => updateFollow({ meter: Number(event.currentTarget.value) })}>
-          <option value={2}>2/4</option><option value={3}>3/4</option>
-          <option value={4}>4/4</option><option value={6}>6/8</option>
+          <NativeSelectOption value={2}>2/4</NativeSelectOption><NativeSelectOption value={3}>3/4</NativeSelectOption>
+          <NativeSelectOption value={4}>4/4</NativeSelectOption><NativeSelectOption value={6}>6/8</NativeSelectOption>
         </NativeSelect></label>
       </>, meterPortal)}
       {volumePortal ? createPortal(
@@ -904,7 +1053,7 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
         <div className="practice-transport" role="group" aria-label="伴奏播放">
           <Button id="backing-restart" type="button" size="icon-xs" aria-label="回到起点" variant="outline"
               disabled={busy || exportDisabled || status === "stopped"} title="R / Home 回到循环起点"
-              onClick={() => restartLoopHotkey()}><SkipBack /></Button>
+              onClick={() => restartLoopHotkey()}><SkipBack aria-hidden="true" /></Button>
           <Button id="backing-play" size="xs" type="button" disabled={busy || exportDisabled}
           onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
           {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{status === "stopped" ? (hasCued ? "继续" : "播放") : playLabel}
@@ -941,197 +1090,110 @@ export function Backing({ compactAndroid = false, compactOptionsOpen = false, on
           <Button type="button" size="xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
             onClick={stopPlayback}><Square aria-hidden="true" />停止伴奏</Button>
         </div>}
-      <div ref={speedRef} className="practice-backing-pair">
-        <Button size="xs" variant="outline" type="button" id="backing-speed" aria-label="伴奏速度"
-          aria-expanded={options === "speed"} disabled={busy || exportDisabled}
-          title="左键切换速度；右键打开预设和自定义倍率"
-          onClick={() => applySpeed([1, 0.9, 0.8, 0.7, 0.6, 0.5].find((value) => value < speed - 0.025) ?? 1)}
-          onContextMenu={(event) => { event.preventDefault(); setOptions("speed"); }}
-          onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("speed"); } }}>
-          {speed.toFixed(2)}x</Button>
-        <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏速度预设" aria-expanded={options === "speed"}
-          disabled={busy || exportDisabled} onClick={() => setOptions((open) => open === "speed" ? null : "speed")}>
-          <ChevronDown aria-hidden="true" />
-        </Button>
-        {options === "speed" && <div data-dock-popover="" className="absolute bottom-full left-0 z-30 mb-2 flex w-60 max-w-[85vw] flex-col gap-2 rounded-md border bg-background p-3 text-foreground shadow-lg">
-          <strong>伴奏速度</strong>
-          <div className="flex flex-wrap gap-1">
-            {[1, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5].map((value) => <Button key={value} type="button" size="xs" variant="outline"
-              aria-pressed={Math.abs(speed - value) < 0.001} disabled={busy || exportDisabled} onClick={() => applySpeed(value)}>{value.toFixed(2)}x</Button>)}
+      <Popover open={!compactAndroid && options === "speed"} onOpenChange={(open) => { if (!open && options === "speed") setOptions(null); }}>
+        <PopoverAnchor asChild>
+          <div ref={speedRef} className="practice-backing-pair">
+            <Button size="xs" variant="outline" type="button" id="backing-speed" aria-label="伴奏速度"
+              aria-expanded={options === "speed"} disabled={busy || exportDisabled}
+              title="左键切换速度；右键打开预设和自定义倍率"
+              onClick={() => applySpeed([1, 0.9, 0.8, 0.7, 0.6, 0.5].find((value) => value < speed - 0.025) ?? 1)}
+              onContextMenu={(event) => { event.preventDefault(); setOptions("speed"); }}
+              onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("speed"); } }}>
+              {speed.toFixed(2)}x</Button>
+            <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏速度预设" aria-expanded={options === "speed"}
+              disabled={busy || exportDisabled} onClick={() => setOptions((open) => open === "speed" ? null : "speed")}>
+              <ChevronDown aria-hidden="true" />
+            </Button>
+            {compactAndroid && options === "speed" && (
+              <div data-dock-popover="" className="mt-1 flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3 text-foreground">
+                {speedPanelBody}
+              </div>
+            )}
           </div>
-          <div className="flex gap-1">
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed <= 0.5}
-              onClick={() => applySpeed(Math.max(0.5, speed - 0.05))}>−0.05x</Button>
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed >= 1.5}
-              onClick={() => applySpeed(Math.min(1.5, speed + 0.05))}>+0.05x</Button>
-          </div>
-          <form className="flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); applySpeed(Number(speedDraft)); }}>
-            <Input aria-label="自定义伴奏倍率" type="number" min="0.5" max="1.5" step="0.001" required
-              value={speedDraft} onChange={(event) => setSpeedDraft(event.currentTarget.value)} />
-            <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled}>应用</Button>
-          </form>
-            <div className="border-t pt-2">
-              <small className="text-muted-foreground">原速 {baseIsValid ? baseBpm : "未设"} BPM · 当前约 {effectiveBpm ?? "—"} BPM</small>
-              <form className="mt-1 flex items-center gap-1" onSubmit={(event) => {
-                event.preventDefault();
-                if (baseIsValid) applySpeed(Number(tempoDraft || effectiveBpm) / baseBpm);
-              }}>
-                <Input aria-label="目标练习 BPM" type="number" step="1"
-                  min={baseIsValid ? Math.ceil(baseBpm * 0.5) : undefined}
-                  max={baseIsValid ? Math.floor(baseBpm * 1.5) : undefined}
-                  placeholder={String(effectiveBpm ?? "")} value={tempoDraft}
-                  onChange={(event) => setTempoDraft(event.currentTarget.value)}
-                  disabled={!baseIsValid} />
-                <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled || !tempoDraft.trim() || !baseIsValid}>按 BPM 变速</Button>
-              </form>
-              <Button className="mt-1" type="button" size="xs" variant="outline"
-                disabled={busy || exportDisabled || effectiveBpm === null || effectiveBpm < 24 || effectiveBpm > 240 || speed === 1}
-                title="将当前练习 BPM 作为 1.00x 的联动基准，不修改曲谱的 BPM"
-                onClick={() => { if (effectiveBpm !== null) applySpeed(1, effectiveBpm); }}>
-                将当前 BPM 标定为原速
-              </Button>
-            </div>
-        </div>}
-      </div>
+        </PopoverAnchor>
+        <PopoverContent side="top" align="start" sideOffset={8} collisionPadding={12} data-dock-popover=""
+          onPointerDownOutside={(event) => { if (speedRef.current?.contains(event.target as Node)) event.preventDefault(); }}
+          className="flex max-h-[min(65dvh,460px)] w-[min(264px,calc(100vw-24px))] flex-col gap-2 overflow-y-auto rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+          {speedPanelBody}
+        </PopoverContent>
+      </Popover>
       {androidPractice && <Button size="xs" type="button" variant="outline"
         className="practice-background-toggle" aria-pressed={backgroundPlayback} disabled={busy || playing || exportDisabled}
         title="开启后下一次播放可在锁屏或切到其他应用时继续"
         onClick={() => setBackgroundPlayback((enabled) => !enabled)}>后台续播</Button>}
-      <div ref={segmentsRef} className="practice-backing-loop relative" data-loop-active={shownLoop ? "" : undefined}>
-        <span className="practice-backing-loop-state" role="status" title={shownLoop ? "A–B 循环已开启" : "A–B 循环未开启"}>
-          <Repeat2 aria-hidden="true" />A–B<span className="sr-only">{shownLoop ? "循环已开启" : "循环未开启"}</span>
-        </span>
-        <ButtonGroup aria-label="设置 A–B 循环">
-          <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration}
-            aria-label={start ? `设置 A 点，当前 ${formatTime(Number(start))}` : "设置循环起点 A"}
-            title="将当前位置设为循环起点（快捷键 [）" onClick={() => markLoopPoint("A")}>{start ? `A ${formatTime(Number(start))}` : "设 A"}</Button>
-          <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration || (status === "stopped" && !start.trim())}
-            aria-label={end ? `设置 B 点，当前 ${formatTime(Number(end))}` : "设置循环终点 B"}
-            title={status === "stopped" ? "设置 B 点，等按播放后再循环（快捷键 ]）" : "将当前位置设为 B 点并立即循环（快捷键 ]）"} onClick={() => markLoopPoint("B")}>{end ? `B ${formatTime(Number(end))}` : "设 B"}</Button>
-          <Button size="icon-xs" variant="outline" type="button" aria-label="清除 A–B 循环" title="清除 A–B 循环（快捷键 \）"
-            disabled={busy || exportDisabled || !(start !== "" || end !== "" || loop || shownLoop)}
-            onClick={clearLoop}><X aria-hidden="true" /></Button>
-        </ButtonGroup>
-        {guideSections.length > 0 && <Button size="xs" variant="outline" type="button"
-          aria-expanded={options === "segments"} aria-controls={segmentsPanelId}
-          title={segmentButtonLabel === "保存练习段" ? "保存当前完整小节范围，并设置目标 BPM" : "查看和续练已保存的小节"}
-          onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
-          {segmentButtonLabel}
-        </Button>}
-        {options === "segments" && <section id={segmentsPanelId} data-dock-popover="" aria-label="分段练习"
-          className="practice-segment-panel absolute bottom-full right-0 z-30 mb-2 grid w-80 max-w-[85vw] max-h-[min(55vh,360px)] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">
-          <div className="flex items-center justify-between gap-2">
-            <strong>分段练习</strong><small className="text-muted-foreground">仅本机</small>
+      <Popover open={!compactAndroid && options === "segments"} onOpenChange={(open) => { if (!open && options === "segments") setOptions(null); }}>
+        <PopoverAnchor asChild>
+          <div ref={segmentsRef} className="practice-backing-loop relative" data-loop-active={shownLoop ? "" : undefined}>
+            <span className="practice-backing-loop-state" role="status" title={shownLoop ? "A–B 循环已开启" : "A–B 循环未开启"}>
+              <Repeat2 aria-hidden="true" />A–B<span className="sr-only">{shownLoop ? "循环已开启" : "循环未开启"}</span>
+            </span>
+            <ButtonGroup aria-label="设置 A–B 循环">
+              <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration}
+                aria-label={start ? `设置 A 点，当前 ${formatTime(Number(start))}` : "设置循环起点 A"}
+                title="将当前位置设为循环起点（快捷键 [）" onClick={() => markLoopPoint("A")}>{start ? `A ${formatTime(Number(start))}` : "设 A"}</Button>
+              <Button size="xs" variant="outline" type="button" disabled={busy || exportDisabled || !duration || (status === "stopped" && !start.trim())}
+                aria-label={end ? `设置 B 点，当前 ${formatTime(Number(end))}` : "设置循环终点 B"}
+                title={status === "stopped" ? "设置 B 点，等按播放后再循环（快捷键 ]）" : "将当前位置设为 B 点并立即循环（快捷键 ]）"} onClick={() => markLoopPoint("B")}>{end ? `B ${formatTime(Number(end))}` : "设 B"}</Button>
+              <Button size="icon-xs" variant="outline" type="button" aria-label="清除 A–B 循环" title="清除 A–B 循环（快捷键 \）"
+                disabled={busy || exportDisabled || !(start !== "" || end !== "" || loop || shownLoop)}
+                onClick={clearLoop}><X aria-hidden="true" /></Button>
+            </ButtonGroup>
+            {guideSections.length > 0 && <Button size="xs" variant="outline" type="button"
+              aria-expanded={options === "segments"} aria-controls={segmentsPanelId}
+              title={segmentButtonLabel === "保存练习段" ? "保存当前完整小节范围，并设置目标 BPM" : "查看和续练已保存的小节"}
+              onClick={() => { setSegmentTarget(""); setOptions(open => open === "segments" ? null : "segments"); }}>
+              {segmentButtonLabel}
+            </Button>}
+            {compactAndroid && options === "segments" && (
+              <section id={segmentsPanelId} data-dock-popover="" aria-label="分段练习"
+                className="practice-segment-panel mt-1 grid w-full gap-2 rounded-xl border border-border bg-card p-3 text-foreground">
+                {segmentsPanelBody}
+              </section>
+            )}
           </div>
-          {segment && baseIsValid ? <form className="grid gap-2" onSubmit={event => { event.preventDefault(); savePracticeSegment(); }}>
-            <div className="text-xs break-words">{segment.label} · 当前约 {effectiveBpm} BPM</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="shrink-0">目标 BPM <Input aria-label="分段目标 BPM" type="number" min={goalMin} max={goalMax} step={1}
-                className="h-7 w-16" value={segmentTarget} placeholder={String(savedSegment?.targetBpm ?? effectiveBpm ?? "")}
-                onChange={event => setSegmentTarget(event.currentTarget.value)} /></label>
-              <Button type="submit" size="xs" disabled={busy || exportDisabled}>{savedSegment ? "更新进度" : "保存当前段"}</Button>
-            </div>
-          </form> : <p className="text-xs text-muted-foreground">{androidPractice ? "点谱面上方的「选小节循环」，先点起点，再点终点，就能保存这一段。" : "在六线谱上拖选或 Shift＋点击圈出小节，再保存这一段。"}</p>}
-          {practiceSegments.length > 0 && <ul className="grid gap-1 border-t border-border pt-2">
-            {practiceSegments.map(entry => {
-              const available = following && entry.scope === segmentScope && !!duration && entry.range[1] <= duration;
-              return <li key={entry.key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-md bg-muted px-2 py-1.5">
-                <div className="min-w-0">
-                  <div className="break-words text-xs font-medium">{entry.label}</div>
-                  <small className="text-muted-foreground">{available ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM` : "谱面或伴奏设置已变化"}</small>
-                </div>
-                <Button type="button" size="xs" variant="outline" disabled={!available || status !== "stopped" || busy || exportDisabled}
-                  title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
-                <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除练习段 ${entry.label}`}
-                  onClick={() => removePracticeSegment(entry)}><X aria-hidden="true" /></Button>
-              </li>;
-            })}
-          </ul>}
-        </section>}
-      </div>
-      <div ref={optionsRef} className="practice-backing-pair">
-        <Button id="backing-follow" size="xs" variant={following ? "default" : "outline"} type="button"
-          aria-pressed={following} disabled={busy || exportDisabled}
-          title="左键切换联动；右键选择跟拍和六线谱"
-          onClick={() => updateFollow({ enabled: !following })}
-          onContextMenu={(event) => { event.preventDefault(); setOptions("sync"); }}>联动谱面{following ? " ✓" : ""}</Button>
-        <Button size="icon-xs" variant="outline" type="button" aria-label="联动谱面设置" aria-expanded={options === "sync"}
-          onClick={() => setOptions((open) => open === "sync" ? null : "sync")}><ChevronDown aria-hidden="true" /></Button>
-        <Button ref={offsetButton} size="xs" variant="outline" type="button" disabled={busy || exportDisabled}
-          title="播放时点击对齐首小节；用旁边的下拉微调，也可滚轮微调"
-          onClick={() => status === "stopped" ? setOptions("offset") : alignToPosition(false)}
-          onContextMenu={(event) => { event.preventDefault(); setOptions("offset"); }}
-          onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("offset"); } }}>
-          对齐 {Number(offset || 0).toFixed(2)}s</Button>
-        <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏对齐设置"
-          aria-expanded={options === "offset"} disabled={busy || exportDisabled}
-          onClick={() => setOptions((open) => open === "offset" ? null : "offset")}>
-          <ChevronDown aria-hidden="true" />
-        </Button>
-        {(options === "sync" || options === "offset") && <div ref={setSyncOptionsRoot} data-dock-popover="" className="absolute bottom-full right-0 z-30 mb-2 flex max-h-[45vh] w-max max-w-[85vw] flex-col items-start gap-2 overflow-auto rounded-md border bg-background p-3 text-foreground shadow-lg">
-          <strong>{options === "sync" ? "联动谱面与练琴设置" : "伴奏对齐"}</strong>
-          <label>同步偏移（秒）<Input type="number" min="-600" max="36000" step="0.001"
-            value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} /></label>
-          <label>节拍（BPM）<Input type="number" min="24" max="240" step="1"
-            value={bpm} disabled={settingsDisabled} onChange={(event) => setBpm(event.target.value)} /></label>
-          {options === "sync" && <>
-            <label><Input id="backing-loop" type="checkbox" checked={loop} disabled={settingsDisabled}
-              onChange={(event) => setLoop(event.target.checked)} />A/B 循环</label>
-            <label>A（秒）<Input id="backing-a" type="number" step="0.001" min="0" max={duration}
-              value={start} disabled={settingsDisabled || !loop} onChange={(event) => setStart(event.target.value)} /></label>
-            <label>B（秒）<Input id="backing-b" type="number" step="0.001" min="0" max={duration}
-              value={end} disabled={settingsDisabled || !loop} onChange={(event) => setEnd(event.target.value)} /></label>
-            <label><Input type="checkbox" checked={follow.click} disabled={busy || exportDisabled}
-              onChange={(event) => setClick(event.target.checked)} />伴奏跟拍</label>
-            {follow.click && <>
-              <label>跟拍拍号<NativeSelect value={follow.meter} disabled={busy || exportDisabled}
-                onChange={(event) => updateFollow({ meter: Number(event.target.value) })}>
-                <option value={2}>2/4</option><option value={3}>3/4</option>
-                <option value={4}>4/4</option><option value={6}>6/8</option>
-              </NativeSelect></label>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="shrink-0">跟拍音量</span>
-                <Slider className="w-28" aria-label="跟拍音量" min={0} max={100} value={[clickVolume]} disabled={busy || exportDisabled}
-                  onValueChange={([next]) => { if (typeof next === "number") savePracticeVolume("metronome", next); }} />
-                <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{clickVolume}%</span>
+        </PopoverAnchor>
+        <PopoverContent id={segmentsPanelId} side="top" align="end" sideOffset={8} collisionPadding={12} data-dock-popover=""
+          onPointerDownOutside={(event) => { if (segmentsRef.current?.contains(event.target as Node)) event.preventDefault(); }}
+          aria-label="分段练习"
+          className="practice-segment-panel grid max-h-[min(60dvh,420px)] w-[min(320px,calc(100vw-24px))] gap-2 overflow-y-auto rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+          {segmentsPanelBody}
+        </PopoverContent>
+      </Popover>
+      <Popover open={!compactAndroid && (options === "sync" || options === "offset")}
+        onOpenChange={(open) => { if (!open && (options === "sync" || options === "offset")) setOptions(null); }}>
+        <PopoverAnchor asChild>
+          <div ref={optionsRef} className="practice-backing-pair">
+            <Button id="backing-follow" size="xs" variant={following ? "default" : "outline"} type="button"
+              aria-pressed={following} disabled={busy || exportDisabled}
+              title="左键切换联动；右键选择跟拍和六线谱"
+              onClick={() => updateFollow({ enabled: !following })}
+              onContextMenu={(event) => { event.preventDefault(); setOptions("sync"); }}>联动谱面{following ? " ✓" : ""}</Button>
+            <Button size="icon-xs" variant="outline" type="button" aria-label="联动谱面设置" aria-expanded={options === "sync"}
+              onClick={() => setOptions((open) => open === "sync" ? null : "sync")}><ChevronDown aria-hidden="true" /></Button>
+            <Button ref={offsetButton} size="xs" variant="outline" type="button" disabled={busy || exportDisabled}
+              title="播放时点击对齐首小节；用旁边的下拉微调，也可滚轮微调"
+              onClick={() => status === "stopped" ? setOptions("offset") : alignToPosition(false)}
+              onContextMenu={(event) => { event.preventDefault(); setOptions("offset"); }}
+              onKeyDown={(event) => { if (event.key === "ArrowUp") { event.preventDefault(); setOptions("offset"); } }}>
+              对齐 {Number(offset || 0).toFixed(2)}s</Button>
+            <Button size="icon-xs" variant="outline" type="button" aria-label="伴奏对齐设置"
+              aria-expanded={options === "offset"} disabled={busy || exportDisabled}
+              onClick={() => setOptions((open) => open === "offset" ? null : "offset")}>
+              <ChevronDown aria-hidden="true" />
+            </Button>
+            {compactAndroid && (options === "sync" || options === "offset") && (
+              <div data-dock-popover="" className="mt-1 flex w-full flex-col items-start gap-2 rounded-xl border border-border bg-card p-3 text-foreground">
+                {syncOrOffsetPanelBody}
               </div>
-            </>}
-            {guideSections.length > 0 && <label>联动六线谱
-              <StudioSelect label="联动六线谱" portalContainer={syncOptionsRoot} value={following ? follow.section : "off"} disabled={busy || exportDisabled}
-                options={[["off", "关闭"], ["all", "整份六线谱（按谱面顺序）"], ...guideSections.map(({ section, index }) => [index, tabTitle(section)] as const)]}
-                onChange={(value) => updateFollow(value === "off" ? { enabled: false } : { enabled: true, section: value })} />
-            </label>}
-            {follow.section === "all" && guideEnabled && <small className="text-muted-foreground">只串联六线谱；未标时值的歌词不计入联动。</small>}
-            {following && guideEnabled && guideFirstNote !== null && Number.isFinite(previewOffset) && <small className="text-muted-foreground">
-              首个合成音在伴奏 {formatTime(Math.max(0, guideFirstNote + previewOffset))} 附近（保留谱头休止和对齐偏移）。
-            </small>}
-            {guideEnabled && <>
-              <label>合成吉他音色
-                <StudioSelect label="合成吉他音色" portalContainer={syncOptionsRoot} value={follow.tone} disabled={busy || exportDisabled}
-                  options={guitarTones.map(({value, label}) => [value, label])}
-                  onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
-              </label>
-              <small>在「音量」中调节吉他，静音后仍可跟随光标。</small>
-            </>}
-          </>}
-          {options === "offset" && <div className="flex flex-wrap gap-1">
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-              onClick={() => updateOffset(Number(offset) - 0.02)}>−0.02s</Button>
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-              onClick={() => updateOffset(Number(offset) + 0.02)}>+0.02s</Button>
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
-              onClick={() => alignToPosition(false)}>当前位置对齐首小节</Button>
-            <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped" || guideFirstNote === null}
-              onClick={() => alignToPosition(true)}>当前位置对齐首音</Button>
-          </div>}
-          <Button variant="outline" type="button" disabled={settingsDisabled} onClick={persistSettings}>保存练琴设置</Button>
-          <div className="flex flex-wrap items-center gap-1">
-            <Button id="backing-detach" type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-        title="解除本曲的伴奏绑定" aria-label="解除本曲的伴奏绑定" onClick={() => { rememberedCueByScore.delete(scoreId); onDetach(); }}><Link2Off aria-hidden="true" />解除绑定</Button>
-            <Button type="button" size="xs" variant="outline" disabled={exportDisabled} onClick={exportPack}>导出练琴包</Button>
+            )}
           </div>
-        </div>}
-      </div>
+        </PopoverAnchor>
+        <PopoverContent side="top" align="end" sideOffset={8} collisionPadding={12} data-dock-popover=""
+          onPointerDownOutside={(event) => { if (optionsRef.current?.contains(event.target as Node)) event.preventDefault(); }}
+          className="flex max-h-[min(65dvh,460px)] w-[min(320px,calc(100vw-24px))] flex-col items-start gap-2 overflow-y-auto rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+          {syncOrOffsetPanelBody}
+        </PopoverContent>
+      </Popover>
       </div>
     </section>
   );

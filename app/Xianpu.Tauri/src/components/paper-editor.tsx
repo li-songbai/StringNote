@@ -575,7 +575,29 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           onDrop={(event) => void dropChord(event, slot)} />;
       })}
     </div>)}
-    {lyric && lyricRow && <form key={`${lyric.line}-${lyric.verse ?? 0}`} className="paper-lyric-form" style={{
+    {lyric && lyricRow && (androidPractice ? (
+      <StudioDialog label={lyric.verse ? `编辑第 ${lyric.verse + 1} 遍叠行歌词` : "编辑本句歌词"} editor={{ busy, feedback }}
+        close={() => { if (!busy) setLyric(undefined); }}>
+        <form className="grid gap-3 p-5" onSubmit={async (event) => {
+          event.preventDefault();
+          if (busy) return;
+          if (lyric.verse ? await editAlternate(lyric.line, lyric.verse, lyric.text)
+            : lyric.text === score.Lines[lyric.line].Text || await editLyric(lyric.line, lyric.text)) setLyric(undefined);
+        }}>
+          <Input autoFocus aria-label="原位歌词" value={lyric.text} disabled={busy}
+            onChange={(event) => setLyric({ ...lyric, text: event.target.value })} />
+          <div className="studio-dialog-actions">
+            {!lyric.verse && <Button size="sm" type="button" variant="outline" className="mr-auto" disabled={busy || !lyric.text.trim()}
+              onClick={async () => {
+                if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+                startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
+              }}>＋ 叠行</Button>}
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setLyric(undefined)}>取消</Button>
+            <Button size="sm" type="submit" disabled={busy}>保存</Button>
+          </div>
+        </form>
+      </StudioDialog>
+    ) : <form key={`${lyric.line}-${lyric.verse ?? 0}`} className="paper-lyric-form" style={{
       top: `${lyricRow.lyricTop}%`, left: `${Math.min(lyricRow.left, 55)}%`,
       right: `${score.ColumnMode === 2 ? lyricRow.right : 5}%`,
     }} onSubmit={async (event) => {
@@ -584,10 +606,10 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       if (lyric.verse ? await editAlternate(lyric.line, lyric.verse, lyric.text)
         : lyric.text === score.Lines[lyric.line].Text || await editLyric(lyric.line, lyric.text)) setLyric(undefined);
     }} onKeyDown={(event) => {
-      if (event.key === "Escape" && !event.nativeEvent.isComposing) setLyric(undefined);
+      if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) setLyric(undefined);
       if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
     }}>
-      <Input autoFocus aria-label="原位歌词" title="Shift+Enter 断句，↑/↓ 切句" value={lyric.text} readOnly={busy}
+      <Input autoFocus aria-label="原位歌词" title="Shift+Enter 断句，↑/↓ 切句" className="min-w-[140px] flex-1" value={lyric.text} readOnly={busy}
         onChange={(event) => setLyric({ ...lyric, text: event.target.value })}
         onKeyDown={async (event) => {
           if (busy || lyric.verse || event.nativeEvent.isComposing) return;
@@ -604,89 +626,88 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             startLyric(line, 0);
           }
         }} />
-      <Button size="sm" type="submit" disabled={busy}>保存</Button>
-      {!lyric.verse && <Button size="sm" type="button" variant="outline" disabled={busy || !lyric.text.trim()}
-        onClick={async () => {
-          if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
-          startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
-        }}>＋ 叠行</Button>}
-      <Button size="sm" type="button" variant="ghost" onClick={() => setLyric(undefined)}>取消</Button>
-    </form>}
-    {picker && score.Lines[picker.line] && createPortal(<PaperPickerSurface android={androidPractice} close={() => {
-      if (busy) return;
-      setPicker(undefined);
-      picker.anchor.focus({ preventScroll: true });
-    }}><form ref={pickerForm} data-paper-control aria-label="谱面和弦"
-      className={androidPractice ? "android-paper-form" : "fixed z-50 grid max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] gap-2 overflow-auto rounded-lg border border-border bg-card p-3 text-foreground shadow-lg"}
-      style={androidPractice ? undefined : { left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void savePickerChord(name);
-      }} onKeyDown={(event) => {
-        if (!androidPractice && !busy && event.key === "Escape" && !event.nativeEvent.isComposing) {
-          setPicker(undefined);
-          picker.anchor.focus({ preventScroll: true });
-        }
-      }}>
-      <div className={androidPractice ? "android-paper-heading" : "contents"}>
-        <h3 className="text-sm font-semibold">{existing ? `${existing.Name} · 和弦与把位` : "插入和弦"}</h3>
-        {androidPractice && <Button autoFocus type="button" size="sm" variant="ghost" disabled={busy} onClick={() => {
-          setPicker(undefined);
-          picker.anchor.focus({ preventScroll: true });
-        }}>关闭</Button>}
-      </div>
-      <div className={androidPractice ? "android-paper-scroll" : "contents"}>
-      {feedback.error && feedback !== pickerFeedback.current && <p className="text-sm text-destructive" role="alert">{feedback.text}</p>}
-      <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
-        disabled={busy || score.Lines[picker.line].IsReferenceLine}
-        value={name} onChange={(event) => setName(event.target.value)} />
-      {!score.Lines[picker.line].IsReferenceLine && <div className="flex flex-wrap gap-1" role="group" aria-label="本调常用和弦">
-        {palette.map((chord) => <Button key={chord} type="button" size="xs" disabled={busy}
-          variant={chord === name ? "default" : "outline"} onClick={() => void savePickerChord(chord)}>{chord}</Button>)}
-      </div>}
-      {existing && picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
-        <Button type="button" size="sm" variant="outline" disabled={busy || oppositeOccupied} onClick={async () => {
-          if (picker.index === undefined || !await moveChord(picker.line, picker.index, picker.position, !existing.BeforeChar)) return;
-          setPicker(undefined);
-          picker.anchor.focus({ preventScroll: true });
-        }}>{oppositeOccupied ? "另一字位已有和弦" : existing.BeforeChar ? "移到字上" : "移到字前"}</Button>}
-      {existing ? selected ? <>
-        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="选择和弦把位">
-          {shapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
-            autoFocus={!androidPractice && shape.id === selected.id} aria-pressed={shape.id === selected.id}
-            className="grid min-w-0 justify-items-center rounded-md border border-border py-1 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
-            onClick={() => setShapeId(shape.id)}>
-            <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(shapes, existing.ShapeId)?.id ? " · 当前" : ""}</span>
-            <ChordDiagram name={existing.Name} shape={shape} />
-          </button>)}
-        </div>
-        {picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
-          <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() =>
-            openFingeringAssist(picker.line, picker.index!, picker.anchor)}>自选或手画指法</Button>}
-        {!androidPractice && <div className="flex flex-wrap gap-2">{pickerVoicingActions}</div>}
-      </> : !score.Lines[picker.line].IsReferenceLine && picker.index !== undefined ?
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() =>
-          openFingeringAssist(picker.line, picker.index!, picker.anchor)}>补指法图</Button> :
-        <p className="text-sm text-muted-foreground">暂无可用指法</p> :
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={before}
-          onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
-      </div>
-      <div className={androidPractice ? "android-paper-footer" : "flex flex-wrap gap-2"}>
-        {androidPractice && pickerVoicingActions}
-        <Button size="sm" type="submit" variant={androidPractice && pickerVoicingActions && !pickerIsRenaming ? "ghost" : "default"} disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
-        {picker.index !== undefined && <Button size="sm" type="button" variant={androidPractice ? "ghost" : "outline"} className={androidPractice ? "android-paper-delete" : undefined} disabled={busy || score.Lines[picker.line].IsReferenceLine}
+      <div className="flex shrink-0 items-center gap-1">
+        {!lyric.verse && <Button size="sm" type="button" variant="outline" disabled={busy || !lyric.text.trim()}
           onClick={async () => {
-            if (picker.index !== undefined && await editChord(picker.line, { kind: "remove", chordIndex: picker.index })) {
-              setPicker(undefined);
-              picker.anchor.focus({ preventScroll: true });
-            }
-          }}>删除</Button>}
-        {!androidPractice && <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => {
-          setPicker(undefined);
-          picker.anchor.focus({ preventScroll: true });
-        }}>关闭</Button>}
+            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+            startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
+          }}>＋ 叠行</Button>}
+        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setLyric(undefined)}>取消</Button>
+        <Button size="sm" type="submit" disabled={busy}>保存</Button>
       </div>
-    </form></PaperPickerSurface>, document.body)}
+    </form>)}
+    {picker && score.Lines[picker.line] && (() => {
+      const pickerAsModal = androidPractice || picker.maxHeight < 320;
+      const pickerTitle = existing ? `${existing.Name} · 和弦与把位` : "插入和弦";
+      const closePicker = () => {
+        if (busy) return;
+        setPicker(undefined);
+        picker.anchor.focus({ preventScroll: true });
+      };
+      return createPortal(<PaperPickerSurface modal={pickerAsModal} android={androidPractice} label={pickerTitle} busy={busy} close={closePicker}><form ref={pickerForm} data-paper-control aria-label="谱面和弦"
+        className={androidPractice ? "android-paper-form" : pickerAsModal ? "flex min-h-0 flex-auto flex-col overflow-hidden bg-card" : "fixed z-50 flex max-h-[calc(100dvh-16px)] w-[292px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl"}
+        style={pickerAsModal ? undefined : { left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void savePickerChord(name);
+        }} onKeyDown={(event) => {
+          if (!pickerAsModal && !busy && event.key === "Escape" && !event.nativeEvent.isComposing) closePicker();
+        }}>
+        {!pickerAsModal && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <h3 className="m-0 truncate text-sm font-semibold">{pickerTitle}</h3>
+          </div>
+        )}
+        <div className={androidPractice ? "android-paper-scroll" : "grid min-h-0 flex-auto gap-2 overflow-y-auto p-3"}>
+        {feedback.error && feedback !== pickerFeedback.current && <p className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive" role="alert">{feedback.text}</p>}
+        <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
+          disabled={busy || score.Lines[picker.line].IsReferenceLine}
+          value={name} onChange={(event) => setName(event.target.value)} />
+        {!score.Lines[picker.line].IsReferenceLine && <div className="flex flex-wrap gap-1" role="group" aria-label="本调常用和弦">
+          {palette.map((chord) => <Button key={chord} type="button" size="xs" disabled={busy}
+            variant={chord === name ? "default" : "outline"} onClick={() => void savePickerChord(chord)}>{chord}</Button>)}
+        </div>}
+        {existing && picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
+          <Button type="button" size="sm" variant="outline" disabled={busy || oppositeOccupied} onClick={async () => {
+            if (picker.index === undefined || !await moveChord(picker.line, picker.index, picker.position, !existing.BeforeChar)) return;
+            setPicker(undefined);
+            picker.anchor.focus({ preventScroll: true });
+          }}>{oppositeOccupied ? "另一字位已有和弦" : existing.BeforeChar ? "移到字上" : "移到字前"}</Button>}
+        {existing ? selected ? <>
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="选择和弦把位">
+            {shapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
+              autoFocus={!androidPractice && shape.id === selected.id} aria-pressed={shape.id === selected.id}
+              className="grid min-w-0 justify-items-center rounded-md border border-border py-1 text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
+              onClick={() => setShapeId(shape.id)}>
+              <span>{shape.family ? `${shape.family} 型` : `指法 ${index + 1}`}{shape.id === selectedVoicing(shapes, existing.ShapeId)?.id ? " · 当前" : ""}</span>
+              <ChordDiagram name={existing.Name} shape={shape} />
+            </button>)}
+          </div>
+          {picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() =>
+              openFingeringAssist(picker.line, picker.index!, picker.anchor)}>自选或手画指法</Button>}
+          {!androidPractice && <div className="flex flex-wrap gap-2">{pickerVoicingActions}</div>}
+        </> : !score.Lines[picker.line].IsReferenceLine && picker.index !== undefined ?
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() =>
+            openFingeringAssist(picker.line, picker.index!, picker.anchor)}>补指法图</Button> :
+          <p className="text-sm text-muted-foreground">暂无可用指法</p> :
+          <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-4 shrink-0" disabled={busy} checked={before}
+            onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
+        </div>
+        <div className={androidPractice ? "android-paper-footer" : "flex shrink-0 flex-wrap items-center justify-end gap-1.5 border-t border-border bg-card px-3 py-2"}>
+          {androidPractice && pickerVoicingActions}
+          {picker.index !== undefined && <Button size="sm" type="button" variant="ghost" className={androidPractice ? "android-paper-delete" : "mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive"} disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            onClick={async () => {
+              if (picker.index !== undefined && await editChord(picker.line, { kind: "remove", chordIndex: picker.index })) {
+                setPicker(undefined);
+                picker.anchor.focus({ preventScroll: true });
+              }
+            }}>删除</Button>}
+          {!androidPractice && <Button size="sm" type="button" variant="outline" disabled={busy} onClick={closePicker}>关闭</Button>}
+          <Button size="sm" type="submit" variant={androidPractice && pickerVoicingActions && !pickerIsRenaming ? "ghost" : "default"} disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
+        </div>
+      </form></PaperPickerSurface>, document.body);
+    })()}
     </div></ContextMenu.Trigger>
     {chordToolbar && createPortal(<div className="inline-flex flex-wrap items-center gap-1.5"><DropdownMenu.Root>
       <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" disabled={busy}>和弦<ChevronDown className="size-3.5 opacity-70" aria-hidden="true" /></Button></DropdownMenu.Trigger>
@@ -699,11 +720,11 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           <DropdownMenu.Separator className="library-menu-separator" />
           <DropdownMenu.Item className="library-menu-item" disabled={firstChordLine < 0}
             onSelect={optimizeVoicings}>智能顺畅编配全曲把位</DropdownMenu.Item>
-          <DropdownMenu.Item className="library-menu-item" disabled={selectedChordIndex < 0 || activeLine === undefined || !!score.Lines[activeLine]?.IsReferenceLine}
+          <DropdownMenu.Item className="library-menu-item text-destructive focus:text-destructive" disabled={selectedChordIndex < 0 || activeLine === undefined || !!score.Lines[activeLine]?.IsReferenceLine}
             onSelect={() => { if (activeLine !== undefined && selectedChordIndex >= 0) void editChord(activeLine, { kind: "remove", chordIndex: selectedChordIndex }); }}>
             删除选中和弦（Delete）
           </DropdownMenu.Item>
-          <DropdownMenu.Item className="library-menu-item" disabled={firstChordLine < 0}
+          <DropdownMenu.Item className="library-menu-item text-destructive focus:text-destructive" disabled={firstChordLine < 0}
             onSelect={() => setClearChords(true)}>清空整首歌词全部和弦…</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -712,16 +733,17 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         title={`将第 ${activeLine + 1} 句的和弦复制到第 ${quickCopyTarget + 1} 句，不修改歌词`}
         onClick={requestCopyNext}>复制到下一句</Button>}
     </div>, chordToolbar)}
-    {copyNextConfirm && <StudioDialog label="替换下一句和弦" className="android-tool-dialog" editor={{ busy, feedback }}
+    {copyNextConfirm && <StudioDialog label="替换下一句和弦" appearance="danger" editor={{ busy, feedback }}
       close={() => { if (!busy) setCopyNextConfirm(undefined); }}>
-      <section className="grid gap-2 p-3">
-        <h3 className="m-0 text-sm font-semibold">第 {copyNextConfirm.to + 1} 句已有和弦</h3>
-        <p className="m-0 text-xs text-muted-foreground">用第 {copyNextConfirm.from + 1} 句的和弦替换，不改歌词，可撤销。</p>
-        {copyNextConfirm.score !== score && <p className="m-0 text-xs text-destructive">曲谱已变化，请关闭后重新选句。</p>}
-        <div className="flex flex-wrap justify-end gap-1.5">
-          <Button autoFocus type="button" size="sm" variant="ghost" disabled={busy}
+      <section className="grid gap-4 p-5">
+        <p className="studio-dialog-warning m-0 text-sm">
+          <strong>第 {copyNextConfirm.to + 1} 句已有和弦。</strong>将用第 {copyNextConfirm.from + 1} 句的和弦替换，不改歌词，可撤销。
+        </p>
+        {copyNextConfirm.score !== score && <p role="alert" className="m-0 text-xs text-destructive">曲谱已变化，请关闭后重新选句。</p>}
+        <div className="studio-dialog-actions">
+          <Button autoFocus type="button" variant="outline" disabled={busy}
             onClick={() => setCopyNextConfirm(undefined)}>取消</Button>
-          <Button type="button" size="sm" disabled={busy || copyNextConfirm.score !== score} onClick={() => {
+          <Button type="button" variant="destructive" disabled={busy || copyNextConfirm.score !== score} onClick={() => {
             const action = copyNextConfirm;
             setCopyNextConfirm(undefined);
             copyToNextLine(action.from);
@@ -729,10 +751,12 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         </div>
       </section>
     </StudioDialog>}
-    {clearChords && <StudioDialog label="清空和弦" editor={{ busy, feedback }} close={() => setClearChords(false)}>
-      <div className="grid gap-3 p-4">
-        <p>清空整首歌词上的 {score.Lines.reduce((count, line) => count + line.Chords.length, 0)} 处和弦标记？歌词和六线谱会保留。</p>
-        <div className="flex justify-end gap-2">
+    {clearChords && <StudioDialog label="清空和弦" appearance="danger" editor={{ busy, feedback }} close={() => { if (!busy) setClearChords(false); }}>
+      <div className="grid gap-4 p-5">
+        <p className="studio-dialog-warning m-0 text-sm">
+          确定清空整首歌词上的 <strong>{score.Lines.reduce((count, line) => count + line.Chords.length, 0)}</strong> 处和弦标记？歌词和六线谱会保留。
+        </p>
+        <div className="studio-dialog-actions">
           <Button autoFocus type="button" variant="outline" disabled={busy} onClick={() => setClearChords(false)}>取消</Button>
           <Button type="button" variant="destructive" disabled={busy || firstChordLine < 0} onClick={async () => {
             if (await editChord(firstChordLine, { kind: "clearAll" })) setClearChords(false);
@@ -777,7 +801,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         <div className="grip-grid" role="group" aria-label="候选把位">
           {dialogShapes?.map((shape, index) => <button key={shape.id} type="button" disabled={busy}
             autoFocus={shape.id === dialogShape.id} aria-pressed={!alternative && shape.id === dialogShape.id}
-            className="grid min-w-0 justify-items-center rounded-md border border-border p-2 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:max-w-full"
+            className="min-w-0 text-sm [&_svg]:max-w-full"
             onClick={() => {
               setVoicingDialog({ ...voicingDialog, alternative: undefined, selectedId: shape.id });
               audition(dialogChord, shape);
@@ -812,19 +836,19 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         </div>
       </div>
     </StudioDialog>}
-    {replacement && <StudioDialog label="批量替换全曲和弦" editor={{ busy, feedback }} close={() => setReplacement(undefined)}>
-      <form className="grid gap-3 p-4" onSubmit={async (event) => {
+    {replacement && <StudioDialog label="批量替换全曲和弦" editor={{ busy, feedback }} close={() => { if (!busy) setReplacement(undefined); }}>
+      <form className="grid gap-4 p-5" onSubmit={async (event) => {
         event.preventDefault();
         if (busy || !replacement.name.trim() || chordNameKey(replacement.name) === chordNameKey(replacement.source)) return;
         if (await editChord(replacement.line, { kind: "replaceAll", chordIndex: replacement.index, name: replacement.name })) {
           setReplacement(undefined);
         }
       }}>
-        <label htmlFor="paper-replace-chord">将全曲 {replacement.count} 处「{replacement.source}」替换为</label>
+        <label htmlFor="paper-replace-chord" className="text-sm">将全曲 {replacement.count} 处「{replacement.source}」替换为</label>
         <Input autoFocus id="paper-replace-chord" maxLength={32} placeholder="例如 F#7、G#m7"
           value={replacement.name} disabled={busy} onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => setReplacement({ ...replacement, name: event.target.value })} />
-        <div className="flex justify-end gap-2">
+        <div className="studio-dialog-actions">
           <Button type="button" variant="outline" disabled={busy} onClick={() => setReplacement(undefined)}>取消</Button>
           <Button type="submit" disabled={busy || !replacement.name.trim() ||
             chordNameKey(replacement.name) === chordNameKey(replacement.source)}>全曲替换</Button>
@@ -858,16 +882,16 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             （{menuShapeIndex + 1}/{menuShapes.length} → {nextMenuShapeIndex + 1}
             {sameChordCount > 1 ? `，共 ${sameChordCount} 处` : ""}）
           </ContextMenu.Item>}
-          <ContextMenu.Item className="library-menu-item" disabled={score.Lines[contextChord.line].IsReferenceLine}
+          <ContextMenu.Item className="library-menu-item text-destructive focus:text-destructive" disabled={score.Lines[contextChord.line].IsReferenceLine}
             onSelect={() => void editChord(contextChord.line, { kind: "remove", chordIndex: contextChord.index })}>删除此和弦</ContextMenu.Item>
           <ContextMenu.Separator className="library-menu-separator" />
           {!!menuLine && menuLine.Chords.length >= 2 && <ContextMenu.Item className="library-menu-item"
             textValue="试听本句和弦进行" onSelect={() => auditionLine(contextChord.line)}>
-            <span className="truncate">试听本句和弦进行（{menuLineSummary}）</span>
+            <span className="block truncate">试听本句和弦进行（{menuLineSummary}）</span>
           </ContextMenu.Item>}
           <ContextMenu.Item className="library-menu-item" disabled={!canCopyLine(contextChord.line)} textValue="复制本句和弦"
             onSelect={() => copyLineChords(contextChord.line)}>
-            <span className="truncate">复制本句和弦（{menuLineSummary}）</span>
+            <span className="block truncate">复制本句和弦（{menuLineSummary}）</span>
           </ContextMenu.Item>
           {nextEditableLine(contextChord.line) >= 0 && <ContextMenu.Item className="library-menu-item"
             disabled={!canCopyLine(contextChord.line)} onSelect={() => copyToNextLine(contextChord.line)}>
@@ -913,8 +937,24 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
 }
 
 
-function PaperPickerSurface({ android, close, children }: { android: boolean; close: () => void; children: ReactNode }) {
-  return android ? <StudioDialog label="谱面和弦" className="android-paper-chord-dialog" close={close}>
-    {children}
-  </StudioDialog> : <>{children}</>;
+function PaperPickerSurface({ modal, android, label, busy, close, children }: {
+  modal: boolean;
+  android: boolean;
+  label: string;
+  busy: boolean;
+  close: () => void;
+  children: ReactNode;
+}) {
+  return modal ? (
+    <StudioDialog
+      label={label}
+      size="editor"
+      layout="fixed"
+      editor={{ busy }}
+      className={android ? "android-paper-chord-dialog" : undefined}
+      close={close}
+    >
+      {children}
+    </StudioDialog>
+  ) : <>{children}</>;
 }
