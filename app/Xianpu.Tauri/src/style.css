@@ -254,7 +254,7 @@ input[type="checkbox"] {
 .studio-score-dialog { width: min(680px, calc(100vw - 24px)); }
 .studio-wide-dialog { width: min(860px, calc(100vw - 24px)); }
 .studio-dialog-fixed[open] { display: flex; flex-direction: column; overflow: hidden; }
-.studio-dialog-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.studio-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .studio-dialog-footer {
   flex: none; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
   gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--paper);
@@ -870,7 +870,7 @@ html[data-platform="android"] .practice-dock {
   overflow-wrap: anywhere;
 }
 .tool-dialog-head h2 { font-size: 16px; font-weight: 680; line-height: 1.35; }
-.studio-dialog > .ai-import { padding: 0; gap: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.studio-dialog > .ai-import { padding: 0; gap: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .ai-import label { font-weight: 500; line-height: 1.65; }
 .ai-import textarea { margin-top: 6px; border-radius: 10px; padding: 12px; font-weight: 400; }
 .studio-dialog:has(.grip-panel) {

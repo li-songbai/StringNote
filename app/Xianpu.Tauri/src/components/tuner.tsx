@@ -601,7 +601,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
         </div>);
 
   return (
-    <section data-android-compact-tuner={compactAndroid || undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
+    <section data-android-compact-tuner={compactAndroid || undefined} className="flex min-h-0 flex-auto flex-col overflow-hidden bg-card" aria-label="吉他实时调音器">
       {/* Body */}
       <div className="tuner-body studio-dialog-body space-y-4 bg-secondary/60 p-5">
         {!compactAndroid && tuningOptions}

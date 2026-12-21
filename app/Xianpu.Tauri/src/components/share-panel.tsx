@@ -219,16 +219,16 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card" aria-label="分享与导入曲谱">
+    <section className="flex min-h-0 flex-auto flex-col overflow-hidden bg-card" aria-label="分享与导入曲谱">
       <Tabs.Root value={view} onValueChange={(value) => setTab(value === "lan" || value === "import" ? value : "export")}
-        className="flex min-h-0 flex-1 flex-col gap-2.5 bg-secondary/50 p-3">
+        className="flex min-h-0 flex-auto flex-col gap-2.5 bg-secondary/50 p-3">
         <Tabs.List aria-label="分享方式" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
           <Tabs.Trigger value="export" disabled={!score} className={`${tabTrigger} disabled:opacity-40`}>分享曲谱</Tabs.Trigger>
           <Tabs.Trigger value="import" className={tabTrigger}>导入好友分享</Tabs.Trigger>
           <Tabs.Trigger value="lan" className={tabTrigger}>局域网互传</Tabs.Trigger>
         </Tabs.List>
         {score && (
-          <Tabs.Content value="export" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-3 focus-visible:outline-ring">
+          <Tabs.Content value="export" className="min-h-0 flex-auto overflow-y-auto rounded-xl border border-border bg-card p-3 focus-visible:outline-ring">
             <div className="grid min-w-0 gap-2.5 text-xs">
               <div className="truncate text-sm font-semibold text-foreground" title={score.Title}>{score.Title || "未命名曲谱"}</div>
               <div className="grid grid-cols-2 gap-2">
@@ -272,7 +272,7 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
           </Tabs.Content>
         )}
 
-        <Tabs.Content value="lan" className="min-h-0 space-y-2 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
+        <Tabs.Content value="lan" className="min-h-0 flex-auto space-y-2 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
           {view === "lan" && <>
             <NearbyTransferSurface score={score} source={nearbyScore} message={message} />
             <details className="rounded-lg border border-border p-2 text-xs"
@@ -283,7 +283,7 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
           </>}
         </Tabs.Content>
 
-        <Tabs.Content value="import" className="min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
+        <Tabs.Content value="import" className="min-h-0 flex-auto overflow-y-auto rounded-xl border border-border bg-card p-2.5 focus-visible:outline-ring">
           <div className="grid min-w-0 gap-2 text-xs">
             <Textarea className="min-h-14 resize-none text-xs" rows={2} value={input}
               aria-label="粘贴口令" placeholder="粘贴好友发来的完整口令" onChange={(event) => {

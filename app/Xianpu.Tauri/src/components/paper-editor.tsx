@@ -645,7 +645,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         picker.anchor.focus({ preventScroll: true });
       };
       return createPortal(<PaperPickerSurface modal={pickerAsModal} android={androidPractice} label={pickerTitle} busy={busy} close={closePicker}><form ref={pickerForm} data-paper-control aria-label="谱面和弦"
-        className={androidPractice ? "android-paper-form" : pickerAsModal ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-card" : "fixed z-50 flex max-h-[calc(100dvh-16px)] w-[292px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl"}
+        className={androidPractice ? "android-paper-form" : pickerAsModal ? "flex min-h-0 flex-auto flex-col overflow-hidden bg-card" : "fixed z-50 flex max-h-[calc(100dvh-16px)] w-[292px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl"}
         style={pickerAsModal ? undefined : { left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
         onSubmit={(event) => {
           event.preventDefault();
@@ -658,7 +658,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             <h3 className="m-0 truncate text-sm font-semibold">{pickerTitle}</h3>
           </div>
         )}
-        <div className={androidPractice ? "android-paper-scroll" : "grid min-h-0 flex-1 gap-2 overflow-y-auto p-3"}>
+        <div className={androidPractice ? "android-paper-scroll" : "grid min-h-0 flex-auto gap-2 overflow-y-auto p-3"}>
         {feedback.error && feedback !== pickerFeedback.current && <p className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive" role="alert">{feedback.text}</p>}
         <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)} aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B"
           disabled={busy || score.Lines[picker.line].IsReferenceLine}

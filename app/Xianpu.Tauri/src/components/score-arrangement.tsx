@@ -49,7 +49,7 @@ function InsertPart({ score, busy, focusLine, edit, close }: Props & { close: ()
   const [title, setTitle] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [includeChords, setIncludeChords] = useState(true);
-  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
+  return <form className="flex min-h-0 flex-auto flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (busy) return;
     const source: PartSource = kind === "new" ? { kind, title, lyrics }
@@ -130,7 +130,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
     const reveal = delta < 0 ? start : start + (starts[left + 2] ?? score.Lines.length) - starts[left + 1];
     await edit({ kind: "swapParts", leftStart: start }, reveal);
   }
-  return <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+  return <div className="flex min-h-0 flex-auto flex-col overflow-hidden">
     <div className="studio-dialog-body grid gap-3 p-5">
     <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" variant="outline"
@@ -309,7 +309,7 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
       setAligning(false);
     }
   }
-  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
+  return <form className="flex min-h-0 flex-auto flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (!unavailable && changedRows.length && await edit({ kind: "updateStackedRows", rows: changedRows }, index)) close();
   }}>
@@ -366,7 +366,7 @@ function MergeStackedParts({ score, busy, edit, close }: Props & { close: () => 
   const [failed, setFailed] = useState(false);
   const choices = available.map((index) =>
     <NativeSelectOption key={index} value={index}>{partLabel(score, index, starts.indexOf(index))} · 第 {index + 1} 句</NativeSelectOption>);
-  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
+  return <form className="flex min-h-0 flex-auto flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (busy || target === source || source === undefined || target === undefined) return;
     const reveal = source < target ? target - ((starts.find((at) => at > source) ?? score.Lines.length) - source) : target;
