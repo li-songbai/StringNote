@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
 import type { OpenScore } from "@/session";
 import type { LibraryCategoryCount, LibraryEditModal, LibraryScoreMeta } from "@/api/studio-types";
@@ -75,27 +76,32 @@ export function LibraryDialogs({
       )}
 
       {libraryEdit && (
-        <StudioDialog close={() => setLibraryEdit(undefined)} editor={{ busy, feedback: status }}
-          label={libraryEdit.kind === "rename" ? "重命名曲谱" : libraryEdit.kind === "category" ? "移动到分类" : "批量编辑歌词"}>
-          <form className="grid gap-3 p-4" onSubmit={async (event) => {
+        <StudioDialog
+          close={() => { if (!busy) setLibraryEdit(undefined); }}
+          layout={libraryEdit.kind === "rename" ? "scroll" : "fixed"}
+          editor={{ busy, feedback: status }}
+          label={libraryEdit.kind === "rename" ? "重命名曲谱" : libraryEdit.kind === "category" ? "移动到分类" : "批量编辑歌词"}
+        >
+          <form className={libraryEdit.kind === "rename" ? "grid gap-4 p-5" : "flex min-h-0 flex-1 flex-col overflow-hidden"} onSubmit={async (event) => {
             event.preventDefault();
             if (await onSubmitEdit(libraryEdit)) setLibraryEdit(undefined);
           }}>
+            <div className={libraryEdit.kind === "rename" ? "grid gap-3" : "studio-dialog-body grid gap-3 p-5"}>
             {libraryEdit.kind === "lyrics" ? (
               <>
-                <p className="text-sm font-medium">《{libraryEdit.title || "未命名曲谱"}》</p>
-                <label htmlFor="library-edit">歌词（每句一行，可用 [主歌] 分段或粘贴 LRC）</label>
-                <textarea autoFocus id="library-edit" rows={14} disabled={busy}
-                  className="w-full min-h-32 max-h-[50vh] resize-y rounded-md border border-border bg-background p-3 leading-relaxed text-foreground"
+                <p className="m-0 text-sm font-medium">《{libraryEdit.title || "未命名曲谱"}》</p>
+                <label htmlFor="library-edit" className="text-xs text-muted-foreground">歌词（每句一行，可用 [主歌] 分段或粘贴 LRC）</label>
+                <Textarea autoFocus id="library-edit" rows={14} disabled={busy}
+                  className="min-h-40 resize-y leading-relaxed"
                   value={libraryEdit.text} onChange={(event) => setLibraryEdit({ ...libraryEdit, text: event.target.value })} />
               </>
             ) : (
               <>
                 {libraryEdit.kind === "category" && (
-                  <p className="text-sm">《{libraryEdit.title || "未命名曲谱"}》 · 当前分类 {current?.id === libraryEdit.id ? current.score.Category || "未分类" : "已切换曲谱"}</p>
+                  <p className="m-0 text-sm">《{libraryEdit.title || "未命名曲谱"}》 · 当前分类 {current?.id === libraryEdit.id ? current.score.Category || "未分类" : "已切换曲谱"}</p>
                 )}
                 {libraryEdit.kind === "category" && (
-                  <div className="grid max-h-60 gap-1 overflow-auto" aria-label="已有分类">
+                  <div className="grid gap-1" aria-label="已有分类">
                     {["未分类", ...categories.filter((item) => item !== "未分类")].map((item) => {
                       const value = item === "未分类" ? "" : item;
                       const currentCategory = current?.id === libraryEdit.id && (current.score.Category || "未分类") === item;
@@ -113,7 +119,7 @@ export function LibraryDialogs({
                     })}
                   </div>
                 )}
-                <label htmlFor="library-edit">
+                <label htmlFor="library-edit" className="text-xs text-muted-foreground">
                   {libraryEdit.kind === "rename" ? "请输入新的歌曲名称" : "输入分类名称，留空为未分类"}
                 </label>
                 <Input autoFocus id="library-edit" value={libraryEdit.text} required={libraryEdit.kind === "rename"} disabled={busy}
@@ -125,7 +131,8 @@ export function LibraryDialogs({
                 </datalist>
               </>
             )}
-            <div className="studio-dialog-actions">
+            </div>
+            <div className={libraryEdit.kind === "rename" ? "studio-dialog-actions" : "studio-dialog-footer"}>
               <Button type="button" variant="outline" disabled={busy} onClick={() => setLibraryEdit(undefined)}>取消</Button>
               <Button type="submit" disabled={busy || (libraryEdit.kind === "rename" && !libraryEdit.text.trim())}>保存</Button>
             </div>

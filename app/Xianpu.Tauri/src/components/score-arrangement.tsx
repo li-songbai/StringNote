@@ -4,7 +4,8 @@ import { DropdownMenu } from "radix-ui";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
 import { scorePartStarts, type LyricStructureEdit, type PartSource } from "@/components/score-editor";
 import type { Score } from "@/score";
@@ -40,8 +41,6 @@ function partLabel(score: Score, start: number, position: number) {
   return line.PartTitle?.trim() || (line.IsReferenceLine ? line.Text : `段落 ${position + 1}`);
 }
 
-const textarea = "min-h-24 w-full rounded-md border border-input px-3 py-2";
-
 function InsertPart({ score, busy, focusLine, edit, close }: Props & { close: () => void }) {
   const available = scorePartStarts(score).filter((start) => !score.Lines[start].IsReferenceLine);
   const [index, setIndex] = useState(focusLine === undefined ? score.Lines.length : Math.min(focusLine + 1, score.Lines.length));
@@ -50,48 +49,50 @@ function InsertPart({ score, busy, focusLine, edit, close }: Props & { close: ()
   const [title, setTitle] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [includeChords, setIncludeChords] = useState(true);
-  return <form className="grid gap-3 p-4" onSubmit={async (event) => {
+  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (busy) return;
     const source: PartSource = kind === "new" ? { kind, title, lyrics }
       : kind === "copy" ? { kind, start, title, includeChords } : { kind, start };
     if (await edit({ kind: "insertPart", index, source }, index)) close();
   }}>
-    <label className="grid gap-1">
-      插入位置
-      <NativeSelect value={index} onChange={(event) => setIndex(Number(event.target.value))}>
-        <option value={0}>曲首</option>
-        {score.Lines.map((_, line) => <option key={line} value={line + 1}>第 {line + 1} 句后 · {lineLabel(score, line)}</option>)}
-      </NativeSelect>
-    </label>
-    <label className="grid gap-1">
-      插入方式
-      <NativeSelect value={kind} onChange={(event) => setKind(event.target.value as PartSource["kind"])}>
-        <option value="new">新建段落</option>
-        <option value="copy" disabled={!available.length}>复制已有段落</option>
-        <option value="reference" disabled={!available.length}>插入反复引用</option>
-      </NativeSelect>
-    </label>
-    {kind !== "new" && <label className="grid gap-1">
-      来源段落
-      <NativeSelect value={start} onChange={(event) => setStart(Number(event.target.value))}>
-        {available.map((line, position) => <option key={line} value={line}>{partLabel(score, line, position)} · 第 {line + 1} 句</option>)}
-      </NativeSelect>
-    </label>}
-    {kind !== "reference" && <label className="grid gap-1">
-      段落名称
-      <Input value={title} required={kind === "new"} placeholder={kind === "new" ? "例如 主歌、副歌或桥段" : "留空沿用原段落名称"}
-        onChange={(event) => setTitle(event.target.value)} />
-    </label>}
-    {kind === "new" && <label className="grid gap-1">
-      歌词
-      <textarea className={textarea} placeholder="每句一行，可留空" value={lyrics} onChange={(event) => setLyrics(event.target.value)} />
-    </label>}
-    {kind === "copy" && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={includeChords} onChange={(event) => setIncludeChords(event.target.checked)} />同时复制和弦
-    </label>}
-    <div className="flex justify-end gap-2">
-      <Button type="button" variant="outline" onClick={close}>取消</Button>
+    <div className="studio-dialog-body grid gap-3 p-5">
+      <label className="grid gap-1 text-xs font-medium">
+        插入位置
+        <NativeSelect className="w-full" disabled={busy} value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+          <NativeSelectOption value={0}>曲首</NativeSelectOption>
+          {score.Lines.map((_, line) => <NativeSelectOption key={line} value={line + 1}>第 {line + 1} 句后 · {lineLabel(score, line)}</NativeSelectOption>)}
+        </NativeSelect>
+      </label>
+      <label className="grid gap-1 text-xs font-medium">
+        插入方式
+        <NativeSelect className="w-full" disabled={busy} value={kind} onChange={(event) => setKind(event.target.value as PartSource["kind"])}>
+          <NativeSelectOption value="new">新建段落</NativeSelectOption>
+          <NativeSelectOption value="copy" disabled={!available.length}>复制已有段落</NativeSelectOption>
+          <NativeSelectOption value="reference" disabled={!available.length}>插入反复引用</NativeSelectOption>
+        </NativeSelect>
+      </label>
+      {kind !== "new" && <label className="grid gap-1 text-xs font-medium">
+        来源段落
+        <NativeSelect className="w-full" disabled={busy} value={start} onChange={(event) => setStart(Number(event.target.value))}>
+          {available.map((line, position) => <NativeSelectOption key={line} value={line}>{partLabel(score, line, position)} · 第 {line + 1} 句</NativeSelectOption>)}
+        </NativeSelect>
+      </label>}
+      {kind !== "reference" && <label className="grid gap-1 text-xs font-medium">
+        段落名称
+        <Input disabled={busy} value={title} required={kind === "new"} placeholder={kind === "new" ? "例如 主歌、副歌或桥段" : "留空沿用原段落名称"}
+          onChange={(event) => setTitle(event.target.value)} />
+      </label>}
+      {kind === "new" && <label className="grid gap-1 text-xs font-medium">
+        歌词
+        <Textarea className="min-h-24" disabled={busy} placeholder="每句一行，可留空" value={lyrics} onChange={(event) => setLyrics(event.target.value)} />
+      </label>}
+      {kind === "copy" && <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" className="size-4 shrink-0" disabled={busy} checked={includeChords} onChange={(event) => setIncludeChords(event.target.checked)} />同时复制和弦
+      </label>}
+    </div>
+    <div className="studio-dialog-footer">
+      <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
       <Button type="submit" disabled={busy || (kind === "new" && !title.trim())}>插入段落</Button>
     </div>
   </form>;
@@ -129,7 +130,8 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
     const reveal = delta < 0 ? start : start + (starts[left + 2] ?? score.Lines.length) - starts[left + 1];
     await edit({ kind: "swapParts", leftStart: start }, reveal);
   }
-  return <div className="grid gap-3 p-4">
+  return <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="studio-dialog-body grid gap-3 p-5">
     <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" variant="outline"
         disabled={busy || score.Lines.length < 4 || score.Lines.length > 600}
@@ -143,44 +145,44 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
         合并勾选段为叠行
       </Button>
     </div>
-    {copySource !== undefined && checkedStarts.length > 1 && <p className="text-sm text-muted-foreground">
+    {copySource !== undefined && checkedStarts.length > 1 && <p className="m-0 text-sm text-muted-foreground">
       从「{partLabel(score, copySource, starts.indexOf(copySource))}」复制到其余 {checkedStarts.length - 1} 段，替换对应句已有和弦。
     </p>}
-    {canStack && <p className="text-sm text-muted-foreground">
+    {canStack && <p className="m-0 text-sm text-muted-foreground">
       合并时按谱面顺序将 {checkedStarts.length} 个勾选段归入第一段，保留主段和弦。
     </p>}
-    {splitIndex !== undefined && <form className="grid gap-2 rounded-md border p-2" onSubmit={async (event) => {
+    {splitIndex !== undefined && <form className="grid gap-2 rounded-lg border border-border p-3" onSubmit={async (event) => {
       event.preventDefault();
       if (!busy && title.trim() && await edit({ kind: "setPartTitle", index: splitIndex, title }, splitIndex)) setTitle("");
     }}>
-      <label className="grid gap-1 text-sm">从哪一句开始新段落
-        <NativeSelect value={splitIndex} disabled={busy} onChange={(event) => setSplitAt(Number(event.target.value))}>
-          {splitLines.map((index) => <option key={index} value={index}>{lineLabel(score, index)}</option>)}
+      <label className="grid gap-1 text-xs font-medium">从哪一句开始新段落
+        <NativeSelect className="w-full" value={splitIndex} disabled={busy} onChange={(event) => setSplitAt(Number(event.target.value))}>
+          {splitLines.map((index) => <NativeSelectOption key={index} value={index}>{lineLabel(score, index)}</NativeSelectOption>)}
         </NativeSelect>
       </label>
       <Input aria-label="新段落标题" placeholder="例如 副歌" value={title} disabled={busy}
         onChange={(event) => setTitle(event.target.value)} />
       <Button className="justify-self-start" size="sm" type="submit" disabled={busy || !title.trim()}>在此拆分段落</Button>
     </form>}
-    <ol className="grid gap-2" aria-label="段落顺序">
-    {starts.map((start, position) => <li key={start} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2">
+    <ol className="m-0 grid list-none gap-2 p-0" aria-label="段落顺序">
+    {starts.map((start, position) => <li key={start} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5">
       <div>
-        <label className="inline-flex items-center gap-2">
-          {!score.Lines[start].IsReferenceLine && <input type="checkbox" disabled={busy}
+        <label className="inline-flex cursor-pointer items-center gap-2">
+          {!score.Lines[start].IsReferenceLine && <input type="checkbox" className="size-4 shrink-0" disabled={busy}
             aria-label={`勾选 ${partLabel(score, start, position)}`} checked={checkedStarts.includes(start)}
             onChange={(event) => setChecked({ score, starts: event.target.checked
               ? [...checkedStarts, start] : checkedStarts.filter((index) => index !== start) })} />}
           <strong>{partLabel(score, start, position)}</strong>
         </label>
         <span className="ml-2 text-xs text-muted-foreground">{(starts[position + 1] ?? score.Lines.length) - start} 句</span>
-        {!score.Lines[start].IsReferenceLine && <p className="text-xs text-muted-foreground">{score.Lines[start].Text.trim().slice(0, 60)}</p>}
+        {!score.Lines[start].IsReferenceLine && <p className="m-0 mt-0.5 text-xs text-muted-foreground">{score.Lines[start].Text.trim().slice(0, 60)}</p>}
       </div>
       <div className="flex flex-wrap gap-1">
         {!score.Lines[start].IsReferenceLine && <NativeSelect
           aria-label={`${partLabel(score, start, position)}反复次数`}
           value={Math.min(4, Math.max(1, score.Lines[start].RepeatCount ?? 1))}
           disabled={busy} onChange={(event) => void edit({ kind: "setPartRepeat", index: start, count: Number(event.target.value) })}>
-          {[1, 2, 3, 4].map((count) => <option key={count} value={count}>×{count}</option>)}
+          {[1, 2, 3, 4].map((count) => <NativeSelectOption key={count} value={count}>×{count}</NativeSelectOption>)}
         </NativeSelect>}
         <Button type="button" size="xs" variant="outline" disabled={busy || position === 0}
           aria-label={`上移 ${partLabel(score, start, position)}`} onClick={() => void move(position, -1)}>上移</Button>
@@ -212,7 +214,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
           <Button type="button" size="xs" variant="outline" disabled={busy}
             onClick={() => { setRename(undefined); setJoinAt(undefined); setFoldAt(start); }}>折为反复引用…</Button>}
       </div>
-      {rename?.start === start && <form className="flex w-full flex-wrap gap-2" onSubmit={async (event) => {
+      {rename?.start === start && <form className="flex w-full flex-wrap items-center gap-2" onSubmit={async (event) => {
         event.preventDefault();
         if (!busy && rename.title.trim() && await edit({ kind: "setPartTitle", index: start, title: rename.title }, start)) {
           setRename(undefined);
@@ -220,15 +222,15 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
       }}>
         <Input autoFocus aria-label="段落名称" className="min-w-32 flex-1" value={rename.title} disabled={busy}
           onChange={(event) => setRename({ start, title: event.target.value })} />
-        <Button type="submit" size="sm" disabled={busy || !rename.title.trim()}>保存段名</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setRename(undefined)}>取消</Button>
+        <Button type="submit" size="sm" disabled={busy || !rename.title.trim()}>保存段名</Button>
       </form>}
       {joinAt === start && <div className="flex w-full flex-wrap items-center gap-2 text-sm">
-        <span>移除此处分段和本段反复标记，保留歌词和和弦。</span>
+        <span className="mr-auto">移除此处分段和本段反复标记，保留歌词和和弦。</span>
+        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setJoinAt(undefined)}>取消</Button>
         <Button type="button" size="xs" disabled={busy} onClick={async () => {
           if (await edit({ kind: "setPartTitle", index: start, title: "" }, start)) setJoinAt(undefined);
         }}>确认合并</Button>
-        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setJoinAt(undefined)}>取消</Button>
       </div>}
       {foldAt === start && foldSources[position].length > 0 && <form className="flex w-full flex-wrap items-end gap-2 text-sm" onSubmit={async (event) => {
         event.preventDefault();
@@ -237,19 +239,20 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
           setFoldAt(undefined);
         }
       }}>
-        <label className="grid gap-1">保留并引用原段
+        <label className="grid gap-1 text-xs font-medium">保留并引用原段
           <NativeSelect name="referenceSource" disabled={busy} required>
             {foldSources[position].map((index) =>
-              <option key={starts[index]} value={starts[index]}>{index + 1}. {partLabel(score, starts[index], index)}</option>)}
+              <NativeSelectOption key={starts[index]} value={starts[index]}>{index + 1}. {partLabel(score, starts[index], index)}</NativeSelectOption>)}
           </NativeSelect>
         </label>
-        <Button type="submit" size="xs" disabled={busy}>确认折叠</Button>
         <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setFoldAt(undefined)}>取消</Button>
-        <p className="w-full text-xs text-muted-foreground">本段将缩成一行反复提示。两段有不同编配或包含六线谱间奏时会保留原谱。</p>
+        <Button type="submit" size="xs" disabled={busy}>确认折叠</Button>
+        <p className="m-0 w-full text-xs text-muted-foreground">本段将缩成一行反复提示。两段有不同编配或包含六线谱间奏时会保留原谱。</p>
       </form>}
     </li>)}
     </ol>
-    <div className="flex justify-end gap-2">
+    </div>
+    <div className="studio-dialog-footer">
       <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
       <Button type="button" disabled={busy || !changed} onClick={apply}>应用到曲谱</Button>
     </div>
@@ -306,49 +309,51 @@ function StackedLyrics({ score, busy, focusLine, edit, close }: Props & { close:
       setAligning(false);
     }
   }
-  return <form className="grid gap-3 p-4" onSubmit={async (event) => {
+  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (!unavailable && changedRows.length && await edit({ kind: "updateStackedRows", rows: changedRows }, index)) close();
   }}>
-    <label className="grid gap-1">
-      选择歌词行
-      <NativeSelect disabled={unavailable} value={index} onChange={(event) => {
-        setIndex(Number(event.target.value));
-        setAlignError("");
-      }}>
-        {lines.map((line) => <option key={line} value={line}>{lineLabel(score, line)}</option>)}
-      </NativeSelect>
-    </label>
-    <div className="overflow-hidden rounded-lg border border-border">
-      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 border-b border-border bg-secondary p-2 text-sm">
-        <span>和弦字位</span>
-        <pre className="overflow-x-auto px-3 font-mono text-primary">{chordRuler(draft.text, line.Chords) || "尚未放置和弦"}</pre>
+    <div className="studio-dialog-body grid gap-3 p-5">
+      <label className="grid gap-1 text-xs font-medium">
+        选择歌词行
+        <NativeSelect className="w-full" disabled={unavailable} value={index} onChange={(event) => {
+          setIndex(Number(event.target.value));
+          setAlignError("");
+        }}>
+          {lines.map((line) => <NativeSelectOption key={line} value={line}>{lineLabel(score, line)}</NativeSelectOption>)}
+        </NativeSelect>
+      </label>
+      <div className="overflow-hidden rounded-lg border border-border">
+        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 border-b border-border bg-secondary p-2 text-sm">
+          <span>和弦字位</span>
+          <pre className="overflow-x-auto px-3 font-mono text-primary">{chordRuler(draft.text, line.Chords) || "尚未放置和弦"}</pre>
+        </div>
+        <div ref={verses} className="grid gap-2 p-2">
+          <label className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
+            第 1 遍
+            <Input className="font-mono" value={draft.text} disabled={unavailable}
+              onChange={(event) => update({ ...draft, text: event.target.value })} />
+          </label>
+          {draft.alternate.map((verse, at) => <div key={at} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2 text-sm">
+            <label htmlFor={`stacked-verse-${at}`}>第 {at + 2} 遍</label>
+            <Input id={`stacked-verse-${at}`} className="font-mono" value={verse} disabled={unavailable}
+              onChange={(event) => update({ ...draft, alternate: draft.alternate.map((value, row) => row === at ? event.target.value : value) })} />
+            <Button type="button" size="xs" variant="ghost" aria-label={`移除第 ${at + 2} 遍`} disabled={unavailable}
+              onClick={() => update({ ...draft, alternate: draft.alternate.filter((_, row) => row !== at) })}>移除</Button>
+          </div>)}
+        </div>
       </div>
-      <div ref={verses} className="grid gap-2 p-2">
-        <label className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
-          第 1 遍
-          <Input className="font-mono" value={draft.text} disabled={unavailable}
-            onChange={(event) => update({ ...draft, text: event.target.value })} />
-        </label>
-        {draft.alternate.map((verse, at) => <div key={at} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2 text-sm">
-          <label htmlFor={`stacked-verse-${at}`}>第 {at + 2} 遍</label>
-          <Input id={`stacked-verse-${at}`} className="font-mono" value={verse} disabled={unavailable}
-            onChange={(event) => update({ ...draft, alternate: draft.alternate.map((value, row) => row === at ? event.target.value : value) })} />
-          <Button type="button" size="xs" variant="ghost" aria-label={`移除第 ${at + 2} 遍`} disabled={unavailable}
-            onClick={() => update({ ...draft, alternate: draft.alternate.filter((_, row) => row !== at) })}>移除</Button>
-        </div>)}
-      </div>
+      {alignError && <p className="m-0 text-sm text-destructive" role="alert">{alignError}</p>}
     </div>
-    {alignError && <p className="text-sm text-destructive" role="alert">{alignError}</p>}
-    <div className="studio-dialog-actions justify-start">
-      <Button type="button" variant="outline" disabled={unavailable} onClick={() => {
+    <div className="studio-dialog-footer justify-start">
+      <Button type="button" size="sm" variant="outline" disabled={unavailable} onClick={() => {
         update({ ...draft, alternate: [...draft.alternate, ""] });
         requestAnimationFrame(() => verses.current?.querySelector<HTMLInputElement>(`#stacked-verse-${draft.alternate.length}`)?.focus());
-      }}>添加一遍歌词</Button>
-      <Button className="mr-auto" type="button" variant="outline" disabled={unavailable || !draft.text.trim() || !draft.alternate.some((verse) => verse.trim())}
-        onClick={() => void alignBySpaces()}>{aligning ? "正在对齐…" : "按空格智能对齐"}</Button>
-      <Button type="button" variant="outline" onClick={close}>取消</Button>
-      <Button type="submit" disabled={unavailable || !changedRows.length}>保存歌词{changedRows.length > 1 ? `（${changedRows.length} 句）` : ""}</Button>
+      }}>添加一遍</Button>
+      <Button className="mr-auto" type="button" size="sm" variant="outline" disabled={unavailable || !draft.text.trim() || !draft.alternate.some((verse) => verse.trim())}
+        onClick={() => void alignBySpaces()}>{aligning ? "正在对齐…" : "空格对齐"}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={unavailable} onClick={close}>取消</Button>
+      <Button type="submit" size="sm" disabled={unavailable || !changedRows.length}>保存歌词{changedRows.length > 1 ? `（${changedRows.length} 句）` : ""}</Button>
     </div>
   </form>;
 }
@@ -360,24 +365,26 @@ function MergeStackedParts({ score, busy, edit, close }: Props & { close: () => 
   const [source, setSource] = useState(available[1]);
   const [failed, setFailed] = useState(false);
   const choices = available.map((index) =>
-    <option key={index} value={index}>{partLabel(score, index, starts.indexOf(index))} · 第 {index + 1} 句</option>);
-  return <form className="grid gap-3 p-4" onSubmit={async (event) => {
+    <NativeSelectOption key={index} value={index}>{partLabel(score, index, starts.indexOf(index))} · 第 {index + 1} 句</NativeSelectOption>);
+  return <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={async (event) => {
     event.preventDefault();
     if (busy || target === source || source === undefined || target === undefined) return;
     const reveal = source < target ? target - ((starts.find((at) => at > source) ?? score.Lines.length) - source) : target;
     if (await edit({ kind: "stackParts", target, source }, reveal)) close();
     else setFailed(true);
   }}>
-    <label className="grid gap-1">主段落
-      <NativeSelect value={target} onChange={(event) => setTarget(Number(event.target.value))}>{choices}</NativeSelect>
-    </label>
-    <label className="grid gap-1">并入叠行的段落
-      <NativeSelect value={source} onChange={(event) => setSource(Number(event.target.value))}>{choices}</NativeSelect>
-    </label>
-    <p className="text-xs text-muted-foreground">来源歌词并入主段，来源段落从谱面移除。</p>
-    {failed && <p role="alert" className="text-xs text-destructive">请确认两段句数和和弦字位兼容，且来源段落没有间奏或反复引用。</p>}
-    <div className="flex justify-end gap-2">
-      <Button type="button" variant="outline" onClick={close}>取消</Button>
+    <div className="studio-dialog-body grid gap-3 p-5">
+      <label className="grid gap-1 text-xs font-medium">主段落
+        <NativeSelect className="w-full" disabled={busy} value={target} onChange={(event) => setTarget(Number(event.target.value))}>{choices}</NativeSelect>
+      </label>
+      <label className="grid gap-1 text-xs font-medium">并入叠行的段落
+        <NativeSelect className="w-full" disabled={busy} value={source} onChange={(event) => setSource(Number(event.target.value))}>{choices}</NativeSelect>
+      </label>
+      <p className="m-0 text-xs text-muted-foreground">来源歌词并入主段，来源段落从谱面移除。</p>
+      {failed && <p role="alert" className="m-0 text-xs text-destructive">请确认两段句数和和弦字位兼容，且来源段落没有间奏或反复引用。</p>}
+    </div>
+    <div className="studio-dialog-footer">
+      <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
       <Button type="submit" disabled={busy || available.length < 2 || target === source}>合并为叠行</Button>
     </div>
   </form>;
@@ -432,7 +439,7 @@ export function ScoreArrangement(props: Props) {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
-    {panel && <StudioDialog label={panels.find(({ id }) => id === panel)!.label} close={close}
+    {panel && <StudioDialog label={panels.find(({ id }) => id === panel)!.label} layout="fixed" close={close}
       editor={{ busy: props.busy, feedback: props.feedback }}>
       {panel === "insert" ? <InsertPart {...props} close={close} />
         : panel === "order" ? <ArrangeParts {...props} score={draft?.score ?? props.score} edit={editDraft}

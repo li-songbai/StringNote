@@ -6,8 +6,12 @@ import type { Score } from "@/score";
 
 export type Details = { title: string; artist: string; category: string };
 
-export function ScoreDetails({ score, busy, saveDetails }: {
-  score: Score; busy: boolean; saveDetails: (details: Details) => void;
+export function ScoreDetails({ score, busy, categories, close, saveDetails }: {
+  score: Score;
+  busy: boolean;
+  categories?: string[];
+  close?: () => void;
+  saveDetails: (details: Details) => void;
 }) {
   const Title = score.Title ?? "";
   const Artist = score.Artist ?? "";
@@ -28,8 +32,16 @@ export function ScoreDetails({ score, busy, saveDetails }: {
       <label htmlFor="score-artist">歌手</label>
       <Input id="score-artist" value={artist} onChange={(event) => setArtist(event.target.value)} disabled={busy} />
       <label htmlFor="score-category">分类</label>
-      <Input id="score-category" value={category} onChange={(event) => setCategory(event.target.value)} disabled={busy} />
-      <div className="studio-dialog-actions"><Button type="submit" disabled={busy || !changed || !title.trim()}>保存曲谱信息</Button></div>
+      <Input id="score-category" list={categories?.length ? "score-details-categories" : undefined} value={category} onChange={(event) => setCategory(event.target.value)} disabled={busy} />
+      {!!categories?.length && (
+        <datalist id="score-details-categories">
+          {categories.filter((item) => item !== "未分类").map((item) => <option key={item} value={item} />)}
+        </datalist>
+      )}
+      <div className="studio-dialog-actions">
+        {close && <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>}
+        <Button type="submit" disabled={busy || !changed || !title.trim()}>保存曲谱信息</Button>
+      </div>
     </form>
   </Card>;
 }

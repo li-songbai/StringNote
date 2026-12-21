@@ -13,20 +13,21 @@ export type ScoreHeaderEdit =
 const notes = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"];
 const EMPTY_VALUE = "__empty__";
 
-export function KeyControl({ label, value, empty, busy, onChange }: {
+export function KeyControl({ label, value, empty, busy, variant = "pill", onChange }: {
   label: string;
   value: string;
   empty: string;
   busy: boolean;
+  variant?: "pill" | "form";
   onChange: (value: string) => void;
 }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   const isLegacyValue = value && !notes.includes(value) && !notes.some((note) => value === `${note}m`);
-  return <div className="score-header-field">
-    <span>{label}</span>
+  const select = (
     <Select value={value || EMPTY_VALUE} disabled={busy} onValueChange={(next) => onChange(next === EMPTY_VALUE ? "" : next)}>
       <SelectTrigger ref={(node) => { if (node) setDialog(node.closest("dialog")); }}
-        size="sm" aria-label={label} className="score-header-select">
+        size={variant === "form" ? "default" : "sm"} aria-label={label}
+        className={variant === "form" ? "studio-select-control h-9 w-full justify-between" : "score-header-select"}>
         <SelectValue placeholder={empty} />
       </SelectTrigger>
       <SelectContent portalContainer={dialog} position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu max-h-72">
@@ -42,6 +43,16 @@ export function KeyControl({ label, value, empty, busy, onChange }: {
         </SelectGroup>
       </SelectContent>
     </Select>
+  );
+  if (variant === "form") {
+    return <label className="grid gap-1.5 text-xs font-medium text-foreground">
+      <span>{label}</span>
+      {select}
+    </label>;
+  }
+  return <div className="score-header-field">
+    <span>{label}</span>
+    {select}
   </div>;
 }
 

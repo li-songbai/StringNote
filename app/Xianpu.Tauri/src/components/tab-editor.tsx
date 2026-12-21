@@ -65,7 +65,7 @@ type TabSelection = { section: number; bar: number; column: number; string: numb
 type HistoryDirection = "undo" | "redo";
 
 export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHistory, close,
-  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel", hasBacking = false }: {
+  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel", hasBacking = false, onBusyChange }: {
   score: Score;
   busy: boolean;
   commitTab: (edit: TabEdit) => Promise<(ScoreState & { changed: boolean }) | undefined>;
@@ -86,6 +86,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   initialSection?: number;
   initialTone?: GuitarTone;
   hasBacking?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { androidPractice, macosShell } = usePlatform();
   const shortcutKey = macosShell ? "⌘" : "Ctrl";
@@ -129,6 +130,10 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   const armedConnectionRef = useRef<typeof armedConnection>(undefined);
   const pending = editingBusy || fragmentBusy;
   const busy = pending || previewing;
+  useEffect(() => {
+    onBusyChange?.(fragmentBusy);
+    return () => onBusyChange?.(false);
+  }, [fragmentBusy, onBusyChange]);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -1593,12 +1598,14 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
       </form>}
     </Card>
     <footer className="tab-workbench-footer">
-      <span>修改即时保存</span>
-      <Button type="button" variant="outline" disabled={pending || !history.canUndo}
-        onClick={() => void changeHistory("undo")}>撤销</Button>
-      <Button type="button" variant="outline" disabled={pending || !history.canRedo}
-        onClick={() => void changeHistory("redo")}>重做</Button>
-      <Button type="button" disabled={pending} onClick={close}>完成</Button>
+      <span className="text-xs">修改即时保存</span>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={pending || !history.canUndo}
+          onClick={() => void changeHistory("undo")}>撤销</Button>
+        <Button type="button" size="sm" variant="outline" disabled={pending || !history.canRedo}
+          onClick={() => void changeHistory("redo")}>重做</Button>
+        <Button type="button" size="sm" disabled={pending} onClick={close}>完成</Button>
+      </div>
     </footer>
     </>
   );
