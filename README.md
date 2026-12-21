@@ -2,11 +2,11 @@
 
 弦笺是一款本地吉他记谱与练琴工具。把歌词、和弦和六线谱排在同一张谱上，也能配上伴奏，圈住几小节慢慢练。
 
-**当前公开版本：Windows 2.0.7 正式版 · Android 2.0.7 正式版 · macOS 2.0.3 Beta。**
+**当前公开版本：Windows 2.0.8 正式版 · Android 2.0.8 正式版 · macOS 2.0.8 Beta。**
 
 [官网下载](https://li-songbai.github.io/StringNote/download.html) · [快速上手](https://li-songbai.github.io/StringNote/start.html) · [曲谱资源](https://li-songbai.github.io/StringNote/resources.html) · [GitHub 发行](https://github.com/li-songbai/StringNote/releases) · [Gitee 镜像](https://gitee.com/li-songbai/stringnote)
 
-**2.0.7（Windows / Android）**：统一四路吉他音色响度与三处混音联动；升级调音器 FFT 谐波梳识音算法、止弦门限与 60 FPS 阻尼指针；适配深色模式曲谱、连续指板与完整「播指型」；扩充「五大手型音阶 (CAGED)」练功体系至 48 课并实现指板双向同步与品窗聚焦；重做 Windows 现代托盘快捷面板并新增「外观与通用」设置。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.7)。
+**2.0.8（Windows / Android / macOS Beta）**：全量统一 35+ 弹窗、二级抽屉、伴奏浮层与 Windows 托盘交互及暗色对比度，全面移除原生 `confirm` 确认框；后端全量加固旧口令/畸形拍号/异常音频与 `.sf2` 结构安全预检，修复旧快照音频清理、Android 备份临时目录与 A4 PDF 导出断链，优化音频并发锁、Windows 托盘跨 DPI 定位与局域网互传超时/重连稳定性。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.8)。
 
 ## 安装与升级
 
@@ -18,10 +18,10 @@
 
 - **Windows 从 1.6.x 升级**：先备份曲库。已有旧版安装可先用应用内「检查更新」；需要手动沿用旧版安装通道时，使用发布页的 `StringNote-Install-<版本>.exe`（如该版提供）。首次打开 2.x，可在迁移提示中选择旧曲库，或在设置中手动选目录。迁移只读旧库，不覆盖旧目录。
 - **Android 从早期测试 APK 升级**：调试签名与正式签名不同，不能覆盖安装。先在「设置 → 备份 → 导出整库备份」，确认 ZIP 已保存在应用外且能读取，再卸载测试版，安装正式版并恢复。后续同签名的正式 APK 可覆盖升级。
-- **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装。macOS 2.0.3 Beta 请从官网选对应架构手动下载。
+- **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装；macOS 2.0.8 Beta 起可在「设置 → 关于与更新」手动检查并经浏览器下载，2.0.3 Beta 请先从官网手动覆盖。
 - 设备各用本地曲库，**不会自动同步**。Windows 与 Android 可在同一可互访的局域网内互传曲谱或带伴奏的练琴包。没有 iOS/iPadOS 客户端。
 
-[Windows 2.0.7 安装器](https://li-songbai.github.io/StringNote/download.html#windows)与 [Android 2.0.7 APK](https://li-songbai.github.io/StringNote/download.html#android)优先从 Gitee 下载，保留 GitHub 原包作为备用。Windows 便携 ZIP 仍从 GitHub 下载；[macOS 2.0.3 Beta](https://li-songbai.github.io/StringNote/download.html#macos)继续提供两个架构的原有下载。
+[Windows 2.0.8 安装器](https://li-songbai.github.io/StringNote/download.html#windows)、Windows 便携 ZIP、[Android 2.0.8 APK](https://li-songbai.github.io/StringNote/download.html#android) 与 [macOS 2.0.8 Beta](https://li-songbai.github.io/StringNote/download.html#macos) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）。
 
 ## 能做什么
 
