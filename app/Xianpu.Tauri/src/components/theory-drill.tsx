@@ -10,7 +10,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, use
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
 import { flushDrillProgress, initializeDrillProgress, mergeOldDrillProgress, recordDrillEvent, useDrillProgress } from "@/drill-progress-store";
@@ -877,7 +877,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
             </DropdownMenuItem>
             <DropdownMenuItem disabled={exporting || !workbookIds.length}
               onSelect={() => void exportWorkbookPdf()}>
-              {exporting ? "生成中..." : `快捷导出 PDF (${workbookIds.length} 课)`}
+              {exporting ? "生成中…" : `快捷导出 PDF (${workbookIds.length} 课)`}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={exporting || running || !!workout || !drill.length || !validBpm}
               onSelect={() => void exportDrillPng()}>导出练习 PNG</DropdownMenuItem>
@@ -889,8 +889,11 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
             <DropdownMenuItem disabled={running || !!workout || !drill.length || !validBpm}
               onSelect={() => save(drillScore(preset, root, tuning, bpm, drill))}>另存为曲谱</DropdownMenuItem>
           {workbookIds.length > 0 && (
-            <DropdownMenuItem disabled={exporting}
-              onSelect={() => setWorkbookIds([])}>清空练习册</DropdownMenuItem>
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" disabled={exporting}
+                onSelect={() => setWorkbookIds([])}>清空练习册</DropdownMenuItem>
+            </>
           )}
 
                 </DropdownMenuContent>

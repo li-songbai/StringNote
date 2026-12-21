@@ -168,7 +168,7 @@ export function PracticeDock({
                   }} />
                 <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{auditionVolume}%</span>
               </div>
-              <div className="practice-volume-controls" ref={setPracticeVolumePortal} />
+              <div className="practice-volume-controls grid gap-2.5 empty:hidden" ref={setPracticeVolumePortal} />
               <div className="flex justify-end border-t border-border pt-1.5">
                 <Button type="button" size="xs" variant="ghost" className="text-[11px] text-muted-foreground"
                   onClick={() => {
@@ -211,7 +211,7 @@ export function PracticeDock({
           </Button>
         )}
         <Button type="button" className="practice-dock-button" variant="outline" title="回到写谱编曲（F5）"
-          onClick={onExitPractice}><LogOut />退出练琴</Button>
+          onClick={onExitPractice}><LogOut aria-hidden="true" />退出练琴</Button>
           {extraControls}
         </div>
       </div>

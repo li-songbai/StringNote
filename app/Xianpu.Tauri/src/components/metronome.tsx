@@ -147,7 +147,7 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
               savePracticeVolume("metronome", prevVolume.current || practiceVolumeDefaults.metronome);
             }
           }}>
-          {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" /> : <Volume2 className="size-3.5" />}
+          {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
         </Button>
         <span className="w-10 shrink-0">节拍器</span>
         <Slider className="flex-1" aria-label="节拍器音量" min={0} max={100} value={[volume]}
