@@ -220,7 +220,21 @@ pub fn library_location(state: State<'_, LibraryLocation>) -> Result<LocationInf
 }
 
 #[tauri::command(async)]
-pub fn schedule_library_directory(state: State<'_, LibraryLocation>, parent: Option<String>, to_default: bool) -> Result<LocationInfo, String> {
+pub fn schedule_library_directory(
+    window: tauri::WebviewWindow,
+    state: State<'_, LibraryLocation>,
+    parent: Option<String>,
+    to_default: bool,
+) -> Result<LocationInfo, String> {
+    if !to_default
+        && let Some(ref raw) = parent
+    {
+        crate::check_dialog_path(
+            &window,
+            Path::new(raw),
+            "请先通过系统文件夹选择器选择目标目录。",
+        )?;
+    }
     state.schedule(parent.map(PathBuf::from), to_default)
 }
 

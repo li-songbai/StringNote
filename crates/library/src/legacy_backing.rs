@@ -81,7 +81,7 @@ fn deck_mime(path: &str) -> &'static str {
     }
 }
 
-pub(crate) fn probe_legacy_backing_durations(
+pub fn probe_legacy_backing_durations(
     snapshot: &[u8],
     source_directory: &Path,
     duration_for: &impl Fn(&[u8]) -> Option<f64>,
@@ -129,6 +129,13 @@ pub(crate) fn probe_legacy_backing_durations(
         }
     }
     map
+}
+
+pub fn lookup_probed_duration(
+    durations: &std::collections::HashMap<String, f64>,
+    bytes: &[u8],
+) -> Option<f64> {
+    durations.get(&crate::hex_digest(bytes)).copied()
 }
 
 impl Library {

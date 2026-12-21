@@ -288,6 +288,32 @@ pub(super) fn update_tray_close_label(app: &tauri::AppHandle, enabled: bool) {
     let _ = (app, enabled);
 }
 
+pub(crate) fn sync_tray_tooltip(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    windows::tray::sync_tooltip(app);
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+pub(super) fn validate_github_url(raw: &str) -> Result<String, String> {
+    if raw.chars().any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '"' | ',' | '\\')) {
+        return Err("只允许在浏览器中打开弦笺的 GitHub 页面。".into());
+    }
+    let parsed = tauri::Url::parse(raw).map_err(|_| "链接格式无效。".to_string())?;
+    let valid_path = parsed.path() == "/li-songbai/StringNote"
+        || parsed.path().starts_with("/li-songbai/StringNote/");
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("github.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !valid_path
+    {
+        return Err("只允许在浏览器中打开弦笺的 GitHub 页面。".into());
+    }
+    Ok(parsed.to_string())
+}
+
 #[tauri::command(async)]
 pub(crate) fn set_practice_fullscreen(window: tauri::Window, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -309,6 +335,7 @@ pub(crate) fn open_directory(path: &str) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub(crate) fn open_external_url(url: String) -> Result<(), String> {
+    let url = validate_github_url(&url)?;
     #[cfg(target_os = "windows")]
     { windows::open_external_url(&url) }
     #[cfg(target_os = "macos")]
@@ -322,4 +349,19 @@ pub(crate) fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
     macos::on_run_event(app, event);
     #[cfg(not(target_os = "macos"))]
     let _ = (app, event);
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::validate_github_url;
+
+    #[test]
+    fn validates_stringnote_github_urls_and_blocks_traversal_or_other_repos() {
+        assert!(validate_github_url("https://github.com/li-songbai/StringNote").is_ok());
+        assert!(validate_github_url("https://github.com/li-songbai/StringNote/releases/latest").is_ok());
+        assert!(validate_github_url("https://github.com/other/repo").is_err());
+        assert!(validate_github_url("https://github.com/li-songbai/StringNote/../../other/repo").is_err());
+        assert!(validate_github_url("https://github.com/li-songbai/StringNote,evil").is_err());
+        assert!(validate_github_url("http://github.com/li-songbai/StringNote").is_err());
+    }
 }

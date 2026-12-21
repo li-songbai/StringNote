@@ -593,6 +593,7 @@ pub fn start_metronome(
         backing.metro_status()
     };
     let _ = app.emit("stringnote-metronome-changed", status);
+    crate::platform::sync_tray_tooltip(&app);
     Ok(())
 }
 
@@ -605,13 +606,16 @@ pub fn stop_metronome(app: AppHandle, state: State<'_, BackingState>) -> Result<
         backing.metro_status()
     };
     let _ = app.emit("stringnote-metronome-changed", status);
+    crate::platform::sync_tray_tooltip(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn release_score_metronome(state: State<'_, BackingState>) -> Result<(), String> {
+pub fn release_score_metronome(app: AppHandle, state: State<'_, BackingState>) -> Result<(), String> {
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     if !backing.metro_from_tray { backing.metronome = None; }
+    drop(backing);
+    crate::platform::sync_tray_tooltip(&app);
     Ok(())
 }
 

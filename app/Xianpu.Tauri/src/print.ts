@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invokeBinary } from "./platform/binary-ipc";
 import { drawScore, type ScoreLayout } from "./score";
 import { vectorScorePage } from "./score-svg";
 
@@ -52,7 +52,7 @@ export async function renderPdf(layout: ScoreLayout, onProgress: (page: number) 
       parts.push(header, image);
     }
     const bytes = await new Blob(parts).arrayBuffer();
-    const pdf = await invoke<ArrayBuffer>("render_pdf", bytes);
+    const pdf = await invokeBinary<ArrayBuffer>("render_pdf", bytes);
     return new Uint8Array(pdf);
   } finally {
     canvas.width = canvas.height = 1;

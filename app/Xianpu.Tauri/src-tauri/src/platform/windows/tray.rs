@@ -1,13 +1,19 @@
 use super::super::tray::DesktopTray;
 use serde::Serialize;
-use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use std::{sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const EXIT_REQUEST: &str = "stringnote-windows-exit-request";
 const TRAY_MENU_LABEL: &str = "tray-menu";
 const TRAY_MENU_SYNC: &str = "stringnote-tray-menu-sync";
 const TRAY_MENU_WIDTH: f64 = 256.0;
 const TRAY_MENU_HEIGHT: f64 = 332.0;
+const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(220);
+
+fn blur_hide_slot() -> &'static Mutex<Option<Instant>> {
+    static LAST_BLUR_HIDE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    LAST_BLUR_HIDE.get_or_init(|| Mutex::new(None))
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,6 +154,12 @@ fn clamp_popup_position(
     (x, y)
 }
 
+pub(in crate::platform) fn sync_tooltip(app: &AppHandle) {
+    if let Ok(state) = menu_state(app) {
+        update_tray_tooltip(app, &state);
+    }
+}
+
 fn toggle_tray_menu(app: &AppHandle, anchor: PhysicalPosition<f64>) {
     let Ok(popup) = ensure_tray_menu_window(app) else {
         reveal(app);
@@ -157,17 +169,26 @@ fn toggle_tray_menu(app: &AppHandle, anchor: PhysicalPosition<f64>) {
         let _ = popup.hide();
         return;
     }
-    let scale = popup.scale_factor().unwrap_or(1.0);
-    let (popup_w, popup_h) = popup
-        .outer_size()
-        .map(|s| (s.width as i32, s.height as i32))
-        .unwrap_or(((TRAY_MENU_WIDTH * scale).round() as i32, (TRAY_MENU_HEIGHT * scale).round() as i32));
+    if let Ok(mut last) = blur_hide_slot().lock()
+        && let Some(at) = last.take()
+        && at.elapsed() < TRAY_BLUR_DEBOUNCE
+    {
+        return;
+    }
     let monitor = app
         .monitor_from_point(anchor.x, anchor.y)
         .ok()
         .flatten()
         .or_else(|| popup.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
+    // Compute physical size from the target monitor's DPI so moving across mixed-DPI
+    // monitors never clamps against the previous monitor's stale scale factor.
+    let scale = monitor
+        .as_ref()
+        .map(|mon| mon.scale_factor())
+        .unwrap_or_else(|| popup.scale_factor().unwrap_or(1.0));
+    let popup_w = (TRAY_MENU_WIDTH * scale).round() as i32;
+    let popup_h = (TRAY_MENU_HEIGHT * scale).round() as i32;
     let margin = (8.0 * scale).round() as i32;
     let (x, y) = if let Some(mon) = monitor {
         let work = mon.work_area();
@@ -181,6 +202,7 @@ fn toggle_tray_menu(app: &AppHandle, anchor: PhysicalPosition<f64>) {
         (anchor.x.round() as i32 - popup_w / 2, anchor.y.round() as i32 - popup_h - margin)
     };
     let _ = popup.set_position(PhysicalPosition::new(x, y));
+    let _ = popup.set_size(LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT));
     if let Ok(state) = menu_state(app) {
         let _ = app.emit_to(TRAY_MENU_LABEL, TRAY_MENU_SYNC, state);
     }
@@ -284,6 +306,11 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.label() == TRAY_MENU_LABEL {
         match event {
             WindowEvent::Focused(false) => {
+                if window.is_visible().unwrap_or(false)
+                    && let Ok(mut last) = blur_hide_slot().lock()
+                {
+                    *last = Some(Instant::now());
+                }
                 let _ = window.hide();
             }
             WindowEvent::CloseRequested { api, .. } => {

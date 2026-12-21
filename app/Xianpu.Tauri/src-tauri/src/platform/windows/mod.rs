@@ -21,9 +21,7 @@ pub(super) fn open_directory(path: &str) -> Result<(), String> {
 }
 
 pub(super) fn open_external_url(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://github.com/") {
-        return Err("只允许在浏览器中打开 GitHub 发布页面。".into());
-    }
+    let url = super::validate_github_url(url)?;
     let windows = std::env::var_os("SystemRoot").map(std::path::PathBuf::from)
         .ok_or("找不到 Windows 系统目录。")?;
     std::process::Command::new(windows.join("explorer.exe")).arg(url)

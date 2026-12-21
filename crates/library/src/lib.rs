@@ -21,7 +21,7 @@ pub use legacy::{
     LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_drill_log_in,
     read_legacy_theory_notes, read_legacy_theory_notes_in,
 };
-pub use legacy_backing::LegacyBackingImport;
+pub use legacy_backing::{LegacyBackingImport, lookup_probed_duration, probe_legacy_backing_durations};
 pub use legacy_migrate::{
     LegacyLibraryDetection, LegacyMigrationReport, LegacyPreferences, PreparedLegacyMigration,
     detect_legacy_wpf_library_in, prepare_legacy_directory_migration,

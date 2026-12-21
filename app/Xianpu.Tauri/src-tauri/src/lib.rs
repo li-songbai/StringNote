@@ -493,10 +493,12 @@ fn attach_backing(
         return Err("请选择 64 MiB 以内的非空音频。".into());
     }
     validate_playable_backing(audio)?;
-    let mut library = library.lock().map_err(|error| error.to_string())?;
-    let entry = library
-        .attach_backing(id, revision, filename, audio.to_vec())
-        .map_err(|error| error.to_string())?;
+    let entry = {
+        let mut library = library.lock().map_err(|error| error.to_string())?;
+        library
+            .attach_backing(id, revision, filename, audio.to_vec())
+            .map_err(|error| error.to_string())?
+    };
     activate(entry, &state)
 }
 
@@ -1048,15 +1050,25 @@ fn open_library_score(
 }
 
 #[tauri::command(async)]
-fn read_legacy_drill_log(request: Request<'_>) -> Result<stringnote_library::LegacyDrillLog, String> {
+fn read_legacy_drill_log(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<stringnote_library::LegacyDrillLog, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    stringnote_library::read_legacy_drill_log(&bytes).map_err(|error| error.to_string())
+    let scratch = app.path().app_cache_dir().ok();
+    stringnote_library::read_legacy_drill_log_in(&bytes, scratch.as_deref())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
-fn read_legacy_theory_notes(request: Request<'_>) -> Result<Vec<serde_json::Value>, String> {
+fn read_legacy_theory_notes(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<Vec<serde_json::Value>, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    stringnote_library::read_legacy_theory_notes(&bytes).map_err(|error| error.to_string())
+    let scratch = app.path().app_cache_dir().ok();
+    stringnote_library::read_legacy_theory_notes_in(&bytes, scratch.as_deref())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -1085,9 +1097,13 @@ fn import_legacy_backing(
     if snapshot.len() as u64 > MAX_DB_BYTES {
         return Err("旧版数据库备份不能超过 128 MiB。".into());
     }
+    // Probe audio durations outside Mutex<Library> and SQLite write transactions.
+    let durations = stringnote_library::probe_legacy_backing_durations(&snapshot, source_dir, &|bytes| {
+        stringnote_audio::Track::decode(Arc::from(bytes)).ok().map(|track| track.duration())
+    });
     library.lock().map_err(|error| error.to_string())?
         .import_legacy_backing_scoped(&snapshot, source_dir, song_id.as_deref(), |bytes| {
-            stringnote_audio::Track::decode(Arc::from(bytes)).ok().map(|track| track.duration())
+            stringnote_library::lookup_probed_duration(&durations, bytes)
         })
         .map_err(|error| error.to_string())
 }
@@ -1317,12 +1333,14 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             #[cfg(not(target_os = "android"))]
             let (library, location) = library_location::LibraryLocation::start(
-                app.path().app_data_dir()?, override_path,
+                app.path().app_data_dir()?, override_path.clone(),
             ).map_err(std::io::Error::other)?;
             app.manage(soundfont_slots::SoundFontSlots::load(location.current_path(), location.is_read_only()));
             app.manage(location);
             app.manage(Mutex::new(library));
-            app.manage(platform::tray::DesktopTray::load(app.path().app_config_dir()?));
+            app.manage(platform::tray::DesktopTray::load(
+                override_path.as_deref().unwrap_or(&config).to_path_buf(),
+            ));
             if let Err(error) = platform::setup(app.handle()) {
                 eprintln!("系统托盘未启用：{error}");
             }

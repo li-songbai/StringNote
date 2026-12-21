@@ -17,7 +17,18 @@ fn launch_files() -> Vec<PathBuf> {
 }
 
 fn forward(directory: &Path, paths: &[PathBuf]) -> Result<(), String> {
-    let content = serde_json::to_vec(paths).map_err(|error| error.to_string())?;
+    let mut fit: Vec<&PathBuf> = Vec::with_capacity(paths.len());
+    for path in paths {
+        if path.to_str().is_none() {
+            continue;
+        }
+        fit.push(path);
+        if serde_json::to_vec(&fit).is_ok_and(|bytes| bytes.len() as u64 > MAX_REQUEST) {
+            fit.pop();
+            break;
+        }
+    }
+    let content = serde_json::to_vec(&fit).map_err(|error| error.to_string())?;
     if content.len() as u64 > MAX_REQUEST { return Err("打开请求过长。".into()); }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
     let token = format!("{stamp}-{}", std::process::id());
