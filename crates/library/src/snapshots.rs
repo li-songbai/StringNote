@@ -1,4 +1,4 @@
-use crate::{Library, Result, drill_progress, hex_digest, notebook, real_song};
+use crate::{Library, Result, drill_progress, notebook, real_song};
 use rusqlite::{Connection, OpenFlags, backup::{Backup, StepResult}, types::ValueRef};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -274,9 +274,7 @@ impl Library {
                 if !metadata.is_file() || metadata.len() != size as u64 {
                     return Err("历史快照的伴奏资源大小不匹配。".into());
                 }
-                let mut bytes = Vec::new();
-                fs::File::open(media)?.take(size as u64 + 1).read_to_end(&mut bytes)?;
-                if bytes.len() as i64 != size || hex_digest(&bytes) != hash {
+                if !crate::verify_file_sha256(&media, size as u64, &hash)? {
                     return Err("历史快照的伴奏资源未通过校验。".into());
                 }
                 hashes.insert(hash);

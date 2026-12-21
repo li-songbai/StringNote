@@ -112,8 +112,14 @@ impl Library {
             )
             .optional()?
             .ok_or(missing)?;
+        const MAX_HISTORY_JSON_BYTES: u64 = 16 * 1024 * 1024;
         let mut json = String::new();
-        ZlibDecoder::new(snapshot.as_slice()).read_to_string(&mut json)?;
+        ZlibDecoder::new(snapshot.as_slice())
+            .take(MAX_HISTORY_JSON_BYTES + 1)
+            .read_to_string(&mut json)?;
+        if json.len() as u64 > MAX_HISTORY_JSON_BYTES {
+            return Err("历史记录快照体积超出限制。".into());
+        }
         let score = decode_json(json.as_bytes())?;
         update_song(&tx, id, target, &score, &json)?;
         let history = history_state(&tx, id, target)?;

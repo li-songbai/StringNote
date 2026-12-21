@@ -17,7 +17,10 @@ pub use custom_chords::LibraryCustomChord;
 pub use drill_progress::DrillProgress;
 pub use deck_bridge::DeckBackingSettings;
 pub use history::{HistoryAction, HistoryState, ScoreState};
-pub use legacy::{LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_theory_notes};
+pub use legacy::{
+    LegacyDrillLog, LegacyImport, read_legacy_drill_log, read_legacy_drill_log_in,
+    read_legacy_theory_notes, read_legacy_theory_notes_in,
+};
 pub use legacy_backing::LegacyBackingImport;
 pub use legacy_migrate::{
     LegacyLibraryDetection, LegacyMigrationReport, LegacyPreferences, PreparedLegacyMigration,
@@ -705,7 +708,41 @@ pub(crate) fn hex_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+pub(crate) fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn verify_file_sha256(path: &Path, expected_size: u64, expected_hash: &str) -> Result<bool> {
+    let mut reader = fs::File::open(path)?.take(expected_size.saturating_add(1));
+    let mut hasher = Sha256::new();
+    let mut total = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > expected_size {
+            return Ok(false);
+        }
+        hasher.update(&buffer[..count]);
+    }
+    if total != expected_size {
+        return Ok(false);
+    }
+    let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(digest == expected_hash)
+}
+
 fn store_audio(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<String> {
+    if bytes.len() > MAX_DECK_AUDIO_BYTES {
+        return Err("伴奏文件不能超过 64 MiB。".into());
+    }
     let standard_container = bytes.starts_with(b"fLaC")
         || bytes.starts_with(b"OggS")
         || bytes.starts_with(b"ID3")

@@ -178,10 +178,12 @@ impl Score {
                     }
                     updated.push(next);
                 }
-                self.lines = updated;
+                let mut draft = self.clone();
+                draft.lines = updated;
                 for PhraseJoin { index, separator } in joins {
-                    self.join_lyric_lines(index, &separator)?;
+                    draft.join_lyric_lines(index, &separator)?;
                 }
+                *self = draft;
             }
             LyricStructureEdit::MergeAdjacent { index } => self.merge_adjacent_lyrics(index)?,
             LyricStructureEdit::InsertPart { index, source } => {
@@ -779,6 +781,12 @@ impl Score {
                     if !stack_chords_compatible(main, alternate) {
                         return Err("勾选段落的和弦字位不一致，请先调整和弦再合并。");
                     }
+                    if main.text.trim().is_empty()
+                        && (!alternate.text.trim().is_empty()
+                            || alternate.alt_lyrics.iter().any(|text| !text.trim().is_empty()))
+                    {
+                        return Err("主段存在空句，无法将非空歌词并入叠行。");
+                    }
                     main.alt_lyrics.push(align_alternate_lyric(&main.text, &alternate.text));
                     main.alt_lyrics.extend(alternate.alt_lyrics.iter()
                         .map(|text| align_alternate_lyric(&main.text, text)));
@@ -1228,10 +1236,8 @@ impl LyricLine {
                 };
                 chord.position = mapped_utf16 as i32;
             }
-            if !old_chars.is_empty() && !new_chars.is_empty() {
-                self.chords
-                    .sort_by_key(|chord| (chord.position, !chord.before_char));
-            }
+            self.chords
+                .sort_by_key(|chord| (chord.position, !chord.before_char));
             self.chords
                 .dedup_by_key(|chord| (chord.position, chord.before_char));
         }
