@@ -83,6 +83,7 @@ export function LegacyMigrationDialog({
   return (
     <StudioDialog
       label="欢迎升级到弦笺 v2.0（Rust 原生版）"
+      icon={HardDriveDownload}
       description="检测到本机存在旧版 .NET 弦笺曲库，可一键无损迁移所有数据。"
       close={onDismiss}
       editor={{ busy, feedback }}
@@ -130,10 +131,10 @@ export function LegacyMigrationDialog({
         <div className="studio-dialog-actions">
           <Button type="button" variant="ghost" disabled={busy} onClick={onDismiss}>暂不迁移</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={onPickOther}>
-            <FolderOpen className="size-3.5" />换一个目录…
+            <FolderOpen className="size-3.5" aria-hidden="true" />换一个目录…
           </Button>
           <Button type="button" disabled={busy} onClick={() => onMigrate(detection.directory)}>
-            <HardDriveDownload className="size-3.5" />一键无损迁移
+            <HardDriveDownload className="size-3.5" aria-hidden="true" />{busy ? "正在迁移…" : "一键无损迁移"}
           </Button>
         </div>
       </div>

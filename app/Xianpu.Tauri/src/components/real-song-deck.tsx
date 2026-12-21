@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { FastForward, Pause, Play, Rewind, Volume2 } from "lucide-react";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { StudioDialog } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -150,18 +150,31 @@ export function RealSongDeck({ message, minor, tone = "steel", fretPick, preview
     }
   }
 
-  async function remove(track: DeckTrack) {
+  const [pendingRemove, setPendingRemove] = useState<DeckTrack | null>(null);
+  const [removingTrack, setRemovingTrack] = useState(false);
+
+  function remove(track: DeckTrack) {
     if (importBusy.current || deleting.current.has(track.id)) return;
-    if (!await confirm(`从弦笺真歌库移除「${track.name}」？不会删除原文件。`, { title: "移除真歌", kind: "warning" })) return;
+    setPendingRemove(track);
+  }
+
+  async function confirmRemove() {
+    if (!pendingRemove || importBusy.current || deleting.current.has(pendingRemove.id)) return;
+    const track = pendingRemove;
     deleting.current.add(track.id);
+    setRemovingTrack(true);
     try {
       await removeDeckTrack(track.id);
       if (!live.current) return;
       const next = ref.current.filter((item) => item.id !== track.id);
       replace(next);
       setActive((id) => id === track.id ? (next[0]?.id ?? "") : id);
+      setPendingRemove(null);
     } catch (failure) { if (live.current) setError("无法移除歌曲：" + String(failure)); }
-    finally { deleting.current.delete(track.id); }
+    finally {
+      deleting.current.delete(track.id);
+      if (live.current) setRemovingTrack(false);
+    }
   }
 
   const filtered = tracks.filter((track) => {
@@ -215,15 +228,35 @@ export function RealSongDeck({ message, minor, tone = "steel", fretPick, preview
     <div className="real-song-panel">
       {error && <p className="real-song-error" role="alert">{error}</p>}
       {playingTrack ? <DeckPlayer key={playingTrack.id} track={playingTrack} write={(patch) => update(playingTrack.id, patch)}
-        persistKey={(key) => persistKey(playingTrack.id, key)} remove={() => void remove(playingTrack)}
+        persistKey={(key) => persistKey(playingTrack.id, key)} remove={() => remove(playingTrack)}
         message={message} minor={minor} tone={tone} fretPick={fretPick} previewKey={previewKey} bridge={bridge} />
         : active ? <div className="real-song-box real-song-row real-song-split">
           <span>{error ? "原曲暂不可用" : "读取原曲中…"}</span>
-          {error && <Button type="button" size="sm" variant="outline" onClick={() => void remove(active)}>移除</Button>}
+          {error && <Button type="button" size="sm" variant="outline" onClick={() => remove(active)}>移除</Button>}
         </div> : <button className="real-song-empty" type="button" disabled={!ready || importing} onClick={() => input.current?.click()}>
           <strong>点击或拖入本地歌曲</strong><span>可多选，按内容去重。歌曲、A–B 循环和调性随曲库备份。</span>
         </button>}
     </div>
+    {pendingRemove && (
+      <StudioDialog
+        label="移除真歌"
+        appearance="danger"
+        editor={{ busy: removingTrack }}
+        close={() => { if (!removingTrack) setPendingRemove(null); }}
+      >
+        <div className="grid gap-4 p-5">
+          <p className="studio-dialog-warning m-0 text-sm">
+            从弦笺真歌库移除「<strong>{pendingRemove.name}</strong>」？此操作不会删除硬盘上的原音频文件。
+          </p>
+          <div className="studio-dialog-actions">
+            <Button type="button" variant="outline" autoFocus disabled={removingTrack} onClick={() => setPendingRemove(null)}>取消</Button>
+            <Button type="button" variant="destructive" disabled={removingTrack} onClick={() => void confirmRemove()}>
+              {removingTrack ? "正在移除…" : "移除真歌"}
+            </Button>
+          </div>
+        </div>
+      </StudioDialog>
+    )}
   </section>;
 }
 

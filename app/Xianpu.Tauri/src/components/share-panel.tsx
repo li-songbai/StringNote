@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import type { ChangeEvent } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { Copy, FileUp, Image, QrCode, ScanLine, X } from "lucide-react";
+import { Copy, FileUp, Image, QrCode, ScanLine } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,11 +16,12 @@ import type { Message } from "@/session";
 import { LanSharePanel } from "@/components/lan-share-panel";
 import { NearbyTransferSurface, type NearbySource } from "@/components/nearby-foreground";
 
-export function SharePanel({ score, initialTab = "export", busy, onImport, onImportFile, onExportScore, onLanImported, close, message, nearbyScore }: {
+export function SharePanel({ score, initialTab = "export", busy, onBusyChange, onImport, onImportFile, onExportScore, onLanImported, close, message, nearbyScore }: {
   score?: Score;
   nearbyScore?: NearbySource;
   initialTab?: "export" | "import" | "lan";
   busy: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onImport: (incoming: Score) => Promise<boolean>;
   onImportFile: (file: File) => void;
   onExportScore: () => void;
@@ -41,6 +42,10 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
   const [fallbackOpen, setFallbackOpen] = useState(false);
   const cameraEpoch = useRef(0);
   const disabled = working || busy || scanning;
+  useEffect(() => {
+    onBusyChange?.(working || scanning);
+    return () => onBusyChange?.(false);
+  }, [onBusyChange, working, scanning]);
   useLayoutEffect(() => {
     setScanning(false);
     setCameraScore(undefined);
@@ -214,21 +219,9 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
   }
 
   return (
-    <section className="flex max-h-[85dvh] flex-col overflow-hidden bg-card" aria-label="分享与导入曲谱">
-      <div className="tool-dialog-head shrink-0">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--tint-border)] bg-accent text-accent-foreground">
-            <QrCode className="size-4" aria-hidden="true" />
-          </div>
-          <h2 className="m-0 text-sm font-bold text-foreground">分享与导入曲谱</h2>
-        </div>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="关闭弹窗" className="text-muted-foreground" onClick={close}>
-          <X className="size-4" />
-        </Button>
-      </div>
-
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card" aria-label="分享与导入曲谱">
       <Tabs.Root value={view} onValueChange={(value) => setTab(value === "lan" || value === "import" ? value : "export")}
-        className="flex min-h-0 flex-col gap-2 bg-secondary/50 px-3 py-2">
+        className="flex min-h-0 flex-1 flex-col gap-2.5 bg-secondary/50 p-3">
         <Tabs.List aria-label="分享方式" className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1">
           <Tabs.Trigger value="export" disabled={!score} className={`${tabTrigger} disabled:opacity-40`}>分享曲谱</Tabs.Trigger>
           <Tabs.Trigger value="import" className={tabTrigger}>导入好友分享</Tabs.Trigger>
@@ -314,9 +307,9 @@ export function SharePanel({ score, initialTab = "export", busy, onImport, onImp
             {cameraScore && (
               <div className="grid gap-2 rounded-lg border border-[var(--tint-border)] bg-accent p-2 text-accent-foreground">
                 <p role="status" className="m-0 break-words">识别到曲谱：《{cameraScore.Title || "未命名曲谱"}》</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" className="text-xs" disabled={disabled} onClick={() => void acceptScannedScore()}>确认导入</Button>
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button type="button" size="sm" variant="outline" className="text-xs" disabled={disabled} onClick={() => setCameraScore(undefined)}>取消</Button>
+                  <Button type="button" size="sm" className="text-xs" disabled={disabled} onClick={() => void acceptScannedScore()}>确认导入</Button>
                 </div>
               </div>
             )}

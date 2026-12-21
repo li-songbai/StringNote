@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { usePlatform } from "@/platform";
 import { StudioDialog } from "@/components/studio-dialog";
 import {
-  Compass, Flame, Guitar, Keyboard, Moon, Music, PenLine, Plus, QrCode, Settings, Sparkles, Sun,
+  Compass, Flame, Guitar, Keyboard, Moon, Music, PenLine, Plus, QrCode, Settings, Sparkles, Sun, X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
 } from "@/components/ui/command";
@@ -102,25 +103,30 @@ export function CommandPalette({
             onValueChange={setSearch}
             placeholder="搜索全部曲库歌曲、工作区或快捷命令..."
             autoFocus
+            endAdornment={
+              <Button type="button" size="icon-xs" variant="ghost" aria-label="关闭命令面板" className="shrink-0 text-muted-foreground" onClick={onClose}>
+                <X className="size-3.5" aria-hidden="true" />
+              </Button>
+            }
           />
           <CommandList>
             <CommandEmpty>未找到匹配的曲谱或命令。</CommandEmpty>
 
             <CommandGroup heading="工作区切换">
               <CommandItem onSelect={() => run(() => onSwitchMode("compose"))}>
-                <PenLine className="size-3.5 text-primary" />写谱编曲
+                <PenLine className="size-3.5 text-primary" aria-hidden="true" />写谱编曲
                 <CommandShortcut>{mod}1</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("practice"))}>
-                <Music className="size-3.5 text-primary" />上琴练曲
+                <Music className="size-3.5 text-primary" aria-hidden="true" />上琴练曲
                 <CommandShortcut>{mod}2</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("drill"))}>
-                <Flame className="size-3.5 text-primary" />每日练功
+                <Flame className="size-3.5 text-primary" aria-hidden="true" />每日练功
                 <CommandShortcut>{mod}3</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("theory"))}>
-                <Compass className="size-3.5 text-primary" />扒谱与指板
+                <Compass className="size-3.5 text-primary" aria-hidden="true" />扒谱与指板
                 <CommandShortcut>{mod}4</CommandShortcut>
               </CommandItem>
             </CommandGroup>
@@ -129,31 +135,31 @@ export function CommandPalette({
 
             <CommandGroup heading="常用工具">
               <CommandItem onSelect={() => run(() => onAction("new"))}>
-                <Plus className="size-3.5 text-primary" />新建空白曲谱
+                <Plus className="size-3.5 text-primary" aria-hidden="true" />新建空白曲谱
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("ai"))}>
-                <Sparkles className="size-3.5 text-primary" />AI 识谱与电吉他编排
+                <Sparkles className="size-3.5 text-primary" aria-hidden="true" />AI 识谱与电吉他编排
               </CommandItem>
               {hasScore && (
                 <CommandItem onSelect={() => run(() => onAction("harmony"))}>
-                  <Sparkles className="size-3.5 text-primary" />智能选调与全曲和声透视
+                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />智能选调与全曲和声透视
                 </CommandItem>
               )}
               <CommandItem onSelect={() => run(() => onAction("share"))}>
-                <QrCode className="size-3.5 text-primary" />口令分享 / 二维码名片卡
+                <QrCode className="size-3.5 text-primary" aria-hidden="true" />口令分享 / 二维码名片卡
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("tuner"))}>
-                <Guitar className="size-3.5 text-primary" />打开吉他实时调音器
+                <Guitar className="size-3.5 text-primary" aria-hidden="true" />打开吉他实时调音器
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("settings"))}>
-                <Settings className="size-3.5 text-muted-foreground" />打开设置与曲库备份
+                <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />打开设置与曲库备份
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("theme"))}>
-                {isDark ? <Sun className="size-3.5 text-amber-500" /> : <Moon className="size-3.5 text-primary" />}
+                {isDark ? <Sun className="size-3.5 text-amber-500" aria-hidden="true" /> : <Moon className="size-3.5 text-primary" aria-hidden="true" />}
                 {isDark ? "切换为浅色工作室主题" : "切换为夜间练琴深色主题"}
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("shortcuts"))}>
-                <Keyboard className="size-3.5 text-primary" />查看快捷键速查卡
+                <Keyboard className="size-3.5 text-primary" aria-hidden="true" />查看快捷键速查卡
                 <CommandShortcut>?</CommandShortcut>
               </CommandItem>
             </CommandGroup>
@@ -168,7 +174,7 @@ export function CommandPalette({
                       value={`${song.title} ${song.artist} ${song.category}`}
                       onSelect={() => run(() => onSelectSong(song.id))}
                     >
-                      <Music className="size-3.5 text-muted-foreground" />
+                      <Music className="size-3.5 text-muted-foreground" aria-hidden="true" />
                       <span className="truncate font-medium">{song.title || "未命名歌曲"}</span>
                       <span className="ml-auto truncate text-[11px] text-muted-foreground">
                         {[song.artist, song.category].filter(Boolean).join(" · ")}
