@@ -8,7 +8,20 @@ use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
 use tauri::{AppHandle, Emitter, State};
 
-pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<Option<Playback>>, Arc<AtomicU32>);
+pub struct BackingState(Mutex<Backing>, AudioOutput, Mutex<AuditionSlot>, Arc<AtomicU32>);
+
+#[derive(Default)]
+struct AuditionSlot {
+    generation: PlaybackGeneration,
+    playback: Option<Playback>,
+}
+
+impl AuditionSlot {
+    fn clear(&mut self) {
+        self.generation.advance();
+        self.playback = None;
+    }
+}
 
 // A request reserves its generation before any asynchronous preparation. Cancellation
 // and final publication both happen under the Backing lock on every platform.
@@ -31,7 +44,7 @@ impl PlaybackGeneration {
 #[cfg(target_os = "android")]
 impl BackingState {
     pub(crate) fn backing_finished(&self) -> Option<bool> {
-        self.0.lock().ok()?.playback.as_ref().map(Playback::finished)
+        self.0.lock().ok()?.playback.as_deref().map(Playback::finished)
     }
 
     pub(crate) fn pause_for_background(&self, app: &AppHandle, keep_backing: bool) -> Result<Option<f64>, String> {
@@ -41,7 +54,7 @@ impl BackingState {
             state.metronome = None;
             (position, state.metro_status())
         };
-        *self.2.lock().map_err(|error| error.to_string())? = None;
+        self.2.lock().map_err(|error| error.to_string())?.clear();
         let _ = app.emit("stringnote-metronome-changed", status);
         Ok(position)
     }
@@ -59,12 +72,6 @@ pub fn set_score_audition_volume(state: State<'_, BackingState>, volume: f32) ->
         return Err("试听音量必须在 0 到 1 之间。".into());
     }
     state.3.store(volume.to_bits(), Ordering::Relaxed);
-    {
-        let chords = state.2.lock().map_err(|error| error.to_string())?;
-        if let Some(player) = chords.as_ref() {
-            player.set_volume(volume)?;
-        }
-    }
     Ok(())
 }
 
@@ -139,7 +146,7 @@ pub fn audition_theory_notes(
 
 #[tauri::command]
 pub fn stop_theory_audition(state: State<'_, BackingState>) -> Result<(), String> {
-    *state.2.lock().map_err(|error| error.to_string())? = None;
+    state.2.lock().map_err(|error| error.to_string())?.clear();
     Ok(())
 }
 
@@ -185,7 +192,8 @@ struct Backing {
     score_id: Option<String>,
     audio: Option<Arc<PathBuf>>,
     track: Option<Arc<Track>>,
-    playback: Option<Playback>,
+    playback: Option<Arc<Playback>>,
+    backing_playback_generation: u32,
     tab_preview: Option<TabPreview>,
     metronome: Option<Metronome>,
     metro_prefs: MeterPreferences,
@@ -331,10 +339,23 @@ impl BackingState {
         bpm: i32,
         tone: GuitarTone,
     ) -> Result<(), String> {
-        let mut current = self.2.lock().map_err(|error| error.to_string())?;
-        let playback = Playback::preview_tab(&self.1, steps, f64::from(bpm), tone, false, None)?;
-        playback.set_volume(f32::from_bits(self.3.load(Ordering::Relaxed)))?;
-        *current = Some(playback);
+        let generation = self.2.lock().map_err(|error| error.to_string())?.generation.advance();
+        let prepared = Playback::prepare_tab(steps, f64::from(bpm), tone)?;
+        let playback = Playback::create_prepared_tab_with_gains(
+            &self.1,
+            prepared,
+            f64::from(bpm),
+            false,
+            None,
+            None,
+            Some(Arc::clone(&self.3)),
+            false,
+            true,
+        )?;
+        let mut slot = self.2.lock().map_err(|error| error.to_string())?;
+        slot.generation.check(generation)?;
+        playback.set_paused(false);
+        slot.playback = Some(playback);
         Ok(())
     }
 }
@@ -352,7 +373,11 @@ pub struct TabPreviewRequest {
 
 impl BackingState {
     pub fn start_tab_preview(&self, request: TabPreviewRequest, generation: u32) -> Result<(), String> {
-        self.0.lock().map_err(|error| error.to_string())?.tab_generation.check(generation)?;
+        let metro_volume = {
+            let backing = self.0.lock().map_err(|error| error.to_string())?;
+            backing.tab_generation.check(generation)?;
+            backing.metro_prefs.volume
+        };
         let TabPreviewRequest {
             steps,
             bpm,
@@ -375,17 +400,15 @@ impl BackingState {
             meters, guitar_gain: Arc::clone(&self.3), click_gain: Arc::new(AtomicU32::new(click_gain.to_bits())),
         }));
         let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
-        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
-        backing.tab_generation.check(generation)?;
         let count_in_gain = count_in
-            .filter(|&(beats, unit)| beats > 0 && unit > 0)
+            .filter(|&(beats, unit)| (1..=16).contains(&beats) && matches!(unit, 1 | 2 | 4 | 8 | 16))
             .map(|_| {
                 click
                     .as_ref()
                     .map(|c| Arc::clone(&c.click_gain))
-                    .unwrap_or_else(|| Arc::new(AtomicU32::new(backing.metro_prefs.volume.to_bits())))
+                    .unwrap_or_else(|| Arc::new(AtomicU32::new(metro_volume.to_bits())))
             });
-        let playback = Playback::start_prepared_tab_with_gains(
+        let playback = Playback::create_prepared_tab_with_gains(
             &self.1,
             prepared,
             bpm,
@@ -394,7 +417,11 @@ impl BackingState {
             count_in_gain.clone(),
             Some(Arc::clone(&self.3)),
             editor_loop.is_some(),
+            true,
         )?;
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        backing.tab_generation.check(generation)?;
+        playback.set_paused(false);
         backing.tab_preview = Some(TabPreview {
             playback,
             timeline,
@@ -418,7 +445,7 @@ impl BackingState {
             let mut backing = self.0.lock().map_err(|error| error.to_string())?;
             backing.reset_for(score_id, audio);
         }
-        *self.2.lock().map_err(|error| error.to_string())? = None;
+        self.2.lock().map_err(|error| error.to_string())?.clear();
         Ok(info)
     }
 
@@ -433,7 +460,7 @@ impl BackingState {
             }
         };
         if cleared {
-            *self.2.lock().map_err(|error| error.to_string())? = None;
+            self.2.lock().map_err(|error| error.to_string())?.clear();
         }
         Ok(cleared)
     }
@@ -896,7 +923,8 @@ fn start_backing_for_state(
     backing.stop_tab_preview();
     backing.playback = None;
     if !paused { playback.set_paused(false); }
-    backing.playback = Some(playback);
+    backing.playback = Some(Arc::new(playback));
+    backing.backing_playback_generation = generation;
     backing.track = Some(track);
     Ok(BackingStart {
         duration,
@@ -938,13 +966,13 @@ pub fn stop_backing(state: State<'_, BackingState>, score_id: &str, owner: &str)
 
 #[tauri::command(async)]
 pub fn seek_backing(state: State<'_, BackingState>, score_id: &str, owner: &str, seconds: f64) -> Result<(), String> {
-    let backing = state.0.lock().map_err(|error| error.to_string())?;
-    backing.ensure_backing_owner(score_id, owner)?;
-    backing
-        .playback
-        .as_ref()
-        .ok_or("伴奏尚未开始播放。")?
-        .seek(seconds)
+    let playback = {
+        let backing = state.0.lock().map_err(|error| error.to_string())?;
+        backing.ensure_backing_owner(score_id, owner)?;
+        backing.backing_generation.check(backing.backing_playback_generation)?;
+        Arc::clone(backing.playback.as_ref().ok_or("伴奏尚未开始播放。")?)
+    };
+    playback.seek(seconds)
 }
 
 #[tauri::command]

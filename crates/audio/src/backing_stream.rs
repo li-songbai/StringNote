@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -16,6 +17,7 @@ use wsola::{Error, TimeStretch};
 
 const INPUT_FRAMES: usize = 4096;
 const QUEUED_BLOCKS: usize = 3;
+const MAX_TRACK_DURATION_SECS: u64 = 24 * 60 * 60;
 trait AudioInput: Read + Seek + Send + Sync {}
 impl<T: Read + Seek + Send + Sync> AudioInput for T {}
 type AudioDecoder = Decoder<Box<dyn AudioInput>>;
@@ -67,14 +69,27 @@ impl Track {
         if channels.get() > 2 || !(8_000..=192_000).contains(&sample_rate.get()) {
             return Err("伴奏须为单声道或立体声，采样率须在 8–192 kHz。".into());
         }
+        let max_frames = u64::from(sample_rate.get()).saturating_mul(MAX_TRACK_DURATION_SECS);
         let frames = if let Some(duration) = reader.total_duration() {
+            let secs = duration.as_secs_f64();
+            if !secs.is_finite() || secs < 0.0 || secs > MAX_TRACK_DURATION_SECS as f64 {
+                return Err("伴奏时长超出支持范围。".into());
+            }
             if reader.next().is_none() {
                 return Err("伴奏没有可解码的音频。".into());
             }
-            (duration.as_secs_f64() * f64::from(sample_rate.get())).round() as u64
+            ((secs * f64::from(sample_rate.get())).round() as u64).min(max_frames)
         } else {
             // Some containers omit duration. Count decoded samples without holding the PCM.
-            reader.count() as u64 / u64::from(channels.get())
+            let max_samples = max_frames.saturating_mul(u64::from(channels.get()));
+            let mut counted = 0_u64;
+            for _ in reader {
+                counted += 1;
+                if counted > max_samples {
+                    return Err("伴奏时长超出支持范围。".into());
+                }
+            }
+            counted / u64::from(channels.get())
         };
         if frames == 0 {
             return Err("伴奏没有可解码的音频。".into());
@@ -123,7 +138,8 @@ impl Track {
             output_frames,
             looping: range.is_some(),
         };
-        let queue = spawn_producer(&config, start, output_frames)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let queue = spawn_producer(&config, start, output_frames, Arc::clone(&cancel))?;
         let block = queue
             .recv()
             .map_err(|_| "伴奏没有可播放的音频。")?
@@ -134,6 +150,7 @@ impl Track {
             block,
             mix: None,
             sample_position: 0,
+            cancel,
         })
     }
 }
@@ -156,6 +173,13 @@ pub(crate) struct BackingStream {
     block: std::vec::IntoIter<f32>,
     mix: Option<BackingMix>,
     sample_position: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for BackingStream {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl BackingStream {
@@ -232,8 +256,9 @@ impl Source for BackingStream {
         let fraction = output as f64 / self.config.output_frames as f64;
         let source = self.config.start
             + ((self.config.end - self.config.start) as f64 * fraction).round() as u64;
-        let remaining = self.config.output_frames - output;
-        let queue = spawn_producer(&self.config, source, remaining)
+        let remaining = self.config.output_frames.saturating_sub(output);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let queue = spawn_producer(&self.config, source, remaining, Arc::clone(&cancel))
             .map_err(|error| SeekError::Other(Arc::new(io::Error::other(error))))?;
         let block = if remaining == 0 {
             Vec::new()
@@ -242,9 +267,11 @@ impl Source for BackingStream {
                 SeekError::Other(Arc::new(io::Error::other("无法读取跳转位置的音频。")))
             })?
         };
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = cancel;
         self.queue = queue;
         self.block = block.into_iter();
-        self.sample_position = output * u64::from(self.channels().get());
+        self.sample_position = output.saturating_mul(u64::from(self.channels().get()));
         Ok(())
     }
 }
@@ -253,8 +280,9 @@ fn spawn_producer(
     config: &StreamConfig,
     frame: u64,
     output_frames: u64,
+    cancel: Arc<AtomicBool>,
 ) -> Result<Receiver<Vec<f32>>, String> {
-    let reader = open_at(&config.track, frame)?;
+    let reader = open_at(&config.track, frame, &cancel)?;
     let stretch = if config.speed == 1.0 {
         None
     } else {
@@ -273,21 +301,25 @@ fn spawn_producer(
             let mut output_frames = output_frames;
             let mut stretch = stretch;
             loop {
-                if !produce_segment(
-                    &mut reader,
-                    &config,
-                    frame,
-                    output_frames,
-                    stretch.as_mut(),
-                    &sender,
-                ) || !config.looping
+                if cancel.load(Ordering::Relaxed)
+                    || !produce_segment(
+                        &mut reader,
+                        &config,
+                        frame,
+                        output_frames,
+                        stretch.as_mut(),
+                        &sender,
+                        &cancel,
+                    )
+                    || !config.looping
+                    || cancel.load(Ordering::Relaxed)
                 {
                     break;
                 }
                 if let Some(effect) = &mut stretch {
                     effect.reset();
                 }
-                let Ok(reopened) = open_at(&config.track, config.start) else {
+                let Ok(reopened) = open_at(&config.track, config.start, &cancel) else {
                     break;
                 };
                 reader = reopened;
@@ -299,7 +331,7 @@ fn spawn_producer(
     Ok(queue)
 }
 
-fn open_at(track: &Track, frame: u64) -> Result<AudioDecoder, String> {
+fn open_at(track: &Track, frame: u64, cancel: &AtomicBool) -> Result<AudioDecoder, String> {
     let mut reader = decoder(&track.media)?;
     if frame > 0 && frame < track.frames {
         let rate = u64::from(track.sample_rate.get());
@@ -308,9 +340,20 @@ fn open_at(track: &Track, frame: u64) -> Result<AudioDecoder, String> {
         if reader.try_seek(position).is_err() {
             // Some containers cannot seek. Reopen from the beginning with a bounded-memory skip.
             reader = decoder(&track.media)?;
-            let samples = (frame * u64::from(track.channels.get())) as usize;
-            if reader.by_ref().take(samples).count() != samples {
-                return Err("无法跳转到伴奏指定位置。".into());
+            let mut left = frame
+                .checked_mul(u64::from(track.channels.get()))
+                .ok_or("伴奏跳转位置超出范围。")?;
+            let step = (INPUT_FRAMES * usize::from(track.channels.get())) as u64;
+            while left > 0 {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("伴奏播放已取消。".into());
+                }
+                let chunk = left.min(step) as usize;
+                let skipped = reader.by_ref().take(chunk).count();
+                if skipped != chunk {
+                    return Err("无法跳转到伴奏指定位置。".into());
+                }
+                left -= skipped as u64;
             }
         }
     }
@@ -324,16 +367,24 @@ fn produce_segment(
     output_frames: u64,
     mut stretch: Option<&mut TimeStretch>,
     sender: &SyncSender<Vec<f32>>,
+    cancel: &AtomicBool,
 ) -> bool {
     let channels = usize::from(config.track.channels.get());
-    let mut input_left = (config.end - frame) * channels as u64;
-    let mut output_left = output_frames * channels as u64;
+    let Some(mut input_left) = config.end.saturating_sub(frame).checked_mul(channels as u64) else {
+        return false;
+    };
+    let Some(mut output_left) = output_frames.checked_mul(channels as u64) else {
+        return false;
+    };
     let chunk_size = INPUT_FRAMES * channels;
     let mut input = Vec::with_capacity(chunk_size);
     let mut output = stretch.as_ref().map_or_else(Vec::new, |effect| {
         vec![0.0; effect.min_output_buff_size() * 4]
     });
     while input_left > 0 && output_left > 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
         let count = input_left.min(chunk_size as u64) as usize;
         input.clear();
         input.extend(reader.by_ref().take(count));
