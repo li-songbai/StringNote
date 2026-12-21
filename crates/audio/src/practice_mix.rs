@@ -55,13 +55,15 @@ pub(super) struct TabMix {
 
 impl TabMix {
     pub(super) fn sample(&self, frame: usize, guitar: f32) -> f32 {
+        let guitar = if guitar.is_finite() { guitar } else { 0.0 };
         let guitar = guitar * f32::from_bits(self.settings.guitar_gain.load(Ordering::Relaxed));
         let index = self.beats.partition_point(|&(start, _)| start <= frame);
-        if index == 0 { return guitar; }
+        if index == 0 { return guitar.clamp(-1.0, 1.0); }
         let (start, accent) = self.beats[index - 1];
         let sound = if accent { &self.sounds.accent } else { &self.sounds.normal };
         let click = sound.get(frame - start).copied().unwrap_or_default();
-        (guitar + click * f32::from_bits(self.settings.click_gain.load(Ordering::Relaxed))).clamp(-1.0, 1.0)
+        let mixed = guitar + click * f32::from_bits(self.settings.click_gain.load(Ordering::Relaxed));
+        if mixed.is_finite() { mixed.clamp(-1.0, 1.0) } else { 0.0 }
     }
 }
 
@@ -142,8 +144,14 @@ fn standalone_metronome_matches_the_displayed_meter() {
 }
 
 pub(super) fn count_in_samples(rate: u32, bpm: f64, beats: u8, unit: u8) -> Vec<f32> {
+    if !bpm.is_finite() || bpm <= 0.0 || rate == 0 || beats == 0 || unit == 0 {
+        return Vec::new();
+    }
+    let beats = beats.min(16);
+    let unit = if matches!(unit, 1 | 2 | 4 | 8 | 16) { unit } else { 4 };
     let period = f64::from(rate) * 240.0 / (bpm * f64::from(unit));
-    let frames = (period * f64::from(beats)).round() as u64;
+    let max_frames = u64::from(rate).saturating_mul(30);
+    let frames = ((period * f64::from(beats)).round().max(0.0) as u64).min(max_frames);
     let click = ClickTrack::new(rate, beats, 1.0);
     (0..frames)
         .map(|frame| click.sample(frame, 0.0, period))
@@ -162,6 +170,10 @@ fn count_in_fills_one_measure_at_the_requested_beat_unit() {
             assert!(beat[3_000..].iter().all(|sample| *sample == 0.0));
         }
     }
+    assert!(count_in_samples(rate, f64::NAN, 4, 4).is_empty());
+    assert!(count_in_samples(rate, 0.0, 4, 4).is_empty());
+    let capped = count_in_samples(rate, 24.0, 255, 1);
+    assert!(capped.len() <= (rate as usize) * 30);
     let bpm = 90.0 * 0.85;
     let samples = count_in_samples(rate, bpm, 6, 8);
     assert_eq!(samples.len(), (f64::from(rate) * 180.0 / bpm).round() as usize);
@@ -217,16 +229,21 @@ impl BackingMix {
             let rate = f64::from(guide.sample_rate.get());
             let origin = (guide.start_seconds * rate).round();
             let index = elapsed * rate - origin;
-            if index < 0.0 { return 0.0; }
+            let width = usize::from(guide.channels.get());
+            let guide_frames = guide.samples.len() / width;
+            if !index.is_finite() || index < 0.0 || index >= guide_frames as f64 {
+                return 0.0;
+            }
             let frame = index as usize;
             let fraction = index.fract() as f32;
-            let width = usize::from(guide.channels.get());
             let read = |frame: usize| {
-                let offset = frame * width;
+                let Some(offset) = frame.checked_mul(width) else {
+                    return 0.0;
+                };
                 let left = guide.samples.get(offset).copied().unwrap_or_default();
                 let right = guide
                     .samples
-                    .get(offset + width - 1)
+                    .get(offset.saturating_add(width - 1))
                     .copied()
                     .unwrap_or_default();
                 if channels == 1 {
@@ -238,9 +255,12 @@ impl BackingMix {
                 }
             };
             let left = read(frame);
-            (left + (read(frame + 1) - left) * fraction) * volume
+            let next = frame.checked_add(1).map(read).unwrap_or(0.0);
+            (left + (next - left) * fraction) * volume
         });
+        let backing = if backing.is_finite() { backing } else { 0.0 };
         let gain = f32::from_bits(self.backing_gain.load(Ordering::Relaxed));
-        (backing * gain + click + guide).clamp(-1.0, 1.0)
+        let mixed = backing * gain + click + guide;
+        if mixed.is_finite() { mixed.clamp(-1.0, 1.0) } else { 0.0 }
     }
 }

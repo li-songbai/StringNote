@@ -310,7 +310,17 @@ impl Reader<'_> {
     }
 
     fn chords(&mut self, lines: &mut [LyricLine]) -> io::Result<()> {
-        let dict = (0..self.count(self.bytes.len())?).map(|_| self.string()).collect::<io::Result<Vec<_>>>()?;
+        const MAX_CHORD_DICT_ENTRY: usize = 256;
+        const MAX_CHORDS_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
+        let dict = (0..self.count(self.bytes.len())?)
+            .map(|_| {
+                let entry = self.string()?;
+                if entry.len() > MAX_CHORD_DICT_ENTRY {
+                    return Err(invalid());
+                }
+                Ok(entry)
+            })
+            .collect::<io::Result<Vec<_>>>()?;
         let counts = (0..lines.len()).map(|_| self.count(self.bytes.len())).collect::<io::Result<Vec<_>>>()?;
         let total = counts.iter().try_fold(0_usize, |sum, &count| sum.checked_add(count)).ok_or_else(invalid)?;
         if total > self.bytes.len() / 2 {
@@ -318,10 +328,14 @@ impl Reader<'_> {
         }
         let indices = (0..total).map(|_| self.unsigned()).collect::<io::Result<Vec<_>>>()?;
         let mut indices = indices.into_iter();
+        let mut remaining = MAX_CHORDS_EXPANDED_BYTES;
         for (line, count) in lines.iter_mut().zip(counts) {
             let mut position = 0_i32;
             for index in indices.by_ref().take(count) {
                 let entry = dict.get(index as usize).ok_or_else(invalid)?;
+                remaining = remaining
+                    .checked_sub(entry.len().saturating_add(64))
+                    .ok_or_else(invalid)?;
                 let (name, shape_id) = entry.split_once('\t').unwrap_or((entry, ""));
                 let packed = self.unsigned()?;
                 position = position.checked_add(zigzag(packed >> 1)).ok_or_else(invalid)?;

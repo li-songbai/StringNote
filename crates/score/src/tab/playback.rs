@@ -504,7 +504,7 @@ fn playback_meter(meter: &str) -> Option<(u8, u8)> {
     let (beats, unit) = meter.split_once('/')?;
     let beats = beats.trim().parse::<u8>().ok()?;
     let unit = unit.trim().parse::<u8>().ok()?;
-    (beats > 0 && unit > 0).then_some((beats, unit))
+    ((1..=16).contains(&beats) && matches!(unit, 1 | 2 | 4 | 8 | 16)).then_some((beats, unit))
 }
 
 fn duration(meta: &TabColumnMeta) -> Option<f64> {

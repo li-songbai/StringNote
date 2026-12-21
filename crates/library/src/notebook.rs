@@ -43,6 +43,9 @@ impl Library {
 }
 
 pub(super) fn read_notebook(conn: &Connection) -> Result<Vec<NotebookCard>> {
+    if !crate::table_exists(conn, "theory_notebook")? {
+        return Ok(Vec::new());
+    }
     let mut statement = conn.prepare("SELECT cards_json FROM theory_notebook WHERE singleton = 1")?;
     let mut rows = statement.query([])?;
     let Some(row) = rows.next()? else { return Ok(Vec::new()) };

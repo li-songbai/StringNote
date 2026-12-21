@@ -64,9 +64,13 @@ pub(crate) fn attach_bridge(app: &AppHandle) -> Result<(), String> {
             Some("incoming") => { let _ = target.emit("stringnote-android-incoming", ()); }
             Some(kind @ ("interrupted" | "background" | "background-keep")) => {
                 if kind != "interrupted" { stop_lan_on_background(&target); }
-                if let Ok(state) = pause_for_background(&target, kind == "background-keep") {
-                    let _ = target.emit("stringnote-android-audio-paused", state);
-                }
+                let app_handle = target.clone();
+                let keep_backing = kind == "background-keep";
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(state) = pause_for_background(&app_handle, keep_backing) {
+                        let _ = app_handle.emit("stringnote-android-audio-paused", state);
+                    }
+                });
             }
             _ => {}
         }
@@ -90,8 +94,18 @@ pub(crate) fn consume(app: &AppHandle, token: &str, accept: bool,
     if name.len() != 36 || name != token || !name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("练琴包读取结果无效。".into());
     }
-    let path = app.path().app_cache_dir().map_err(|e| e.to_string())?
-        .join("stringnote-import").join(name);
+    let import_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?
+        .join("stringnote-import");
+    if let Ok(entries) = std::fs::read_dir(&import_dir) {
+        for item in entries.flatten() {
+            let old = item.metadata().ok().and_then(|m| m.modified().ok()).and_then(|v| v.elapsed().ok())
+                .is_some_and(|age| age.as_secs() >= 24 * 3600);
+            if old && item.file_name().to_str() != Some(name.as_str()) && item.file_type().is_ok_and(|f| f.is_file()) {
+                let _ = std::fs::remove_file(item.path());
+            }
+        }
+    }
+    let path = import_dir.join(name);
     let mut bytes = Vec::new();
     let result = std::fs::File::open(&path).and_then(|file| {
         file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes)
@@ -126,11 +140,15 @@ pub(crate) fn share(app: &AppHandle, library: &State<'_, Mutex<Library>>, id: &s
     let directory = stamp.to_string();
     let dir = root.join(&directory);
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    let bytes = entry.pack.into_archive().map_err(|e| e.to_string())?;
-    let file = dir.join(&filename);
-    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
-    let result = call(app, "sharePack", json!({ "directory": directory, "filename": filename }));
-    if result.is_err() { let _ = std::fs::remove_file(file); let _ = std::fs::remove_dir(dir); }
+    let result = (|| -> Result<(), String> {
+        let bytes = entry.pack.into_archive().map_err(|e| e.to_string())?;
+        let file = dir.join(&filename);
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        call(app, "sharePack", json!({ "directory": directory, "filename": filename }))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     result
 }
 

@@ -360,7 +360,7 @@ impl Library {
     pub fn apply_prepared_legacy_migration(
         &mut self,
         prepared: PreparedLegacyMigration,
-        duration_for: impl Fn(&[u8]) -> Option<f64>,
+        _duration_for: impl Fn(&[u8]) -> Option<f64>,
     ) -> Result<LegacyMigrationReport> {
         self.ensure_writable()?;
         let mut report = LegacyMigrationReport {
@@ -389,8 +389,7 @@ impl Library {
         if imported.backing_tracks > 0 {
             let durations = &prepared.durations;
             let cached_duration = |bytes: &[u8]| -> Option<f64> {
-                let hash = crate::hex_digest(bytes);
-                durations.get(&hash).copied().or_else(|| duration_for(bytes))
+                crate::legacy_backing::lookup_probed_duration(durations, bytes)
             };
             match self.import_legacy_backing(&snapshot, &prepared.source_dir, cached_duration) {
                 Ok(backing) => {

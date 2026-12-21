@@ -346,6 +346,9 @@ impl Session {
     }
 
     fn stop(&self, progress: &mut Progress, phase: Phase) {
+        progress.pending_commit = None;
+        progress.pending_batches.clear();
+        progress.batch_decision = None;
         self.set(progress, phase);
         if let Some(socket) = progress.socket.take() {
             let _ = socket.shutdown(Shutdown::Both);
@@ -691,10 +694,16 @@ impl NearbyTransfer {
     /// Abort a queued or currently streaming item on the sender without closing the session.
     pub fn abort_item(&self, session_id: &str, item_id: &str) -> Result<(), String> {
         let session = self.session()?.ok_or("当前没有进行中的附近传输。")?;
+        if session.role != Role::Sender {
+            return Err("只有发送方可以取消待发条目。".into());
+        }
         let mut progress = session.lock()?;
         session.live(&mut progress)?;
         if session.id != session_id {
             return Err("这个附近连接已结束。".into());
+        }
+        if !progress.items.iter().any(|record| record.item_id == item_id) {
+            return Err("未找到对应的发送条目。".into());
         }
         let mut removed_pending = false;
         for batch in &mut progress.pending_batches {
@@ -828,7 +837,7 @@ impl NearbyTransfer {
         if let Some(session) = slot.as_ref() {
             let mut progress = session.lock()?;
             session.expire(&mut progress);
-            if matches!(progress.phase, Phase::Listening) {
+            if matches!(progress.phase, Phase::Listening | Phase::Probing(_)) {
                 session.stop(&mut progress, Phase::Cancelled);
             } else if progress.phase.active() {
                 return Err("已有附近互传进行中。请先完成或断开连接。".into());
@@ -934,6 +943,9 @@ impl NearbyTransfer {
         if offer.batch_id != batch_id {
             return Err("待确认的曲谱列表已更新，请重新查看。".into());
         }
+        if progress.batch_decision.is_some() {
+            return Err("正在处理当前确认，请稍候。".into());
+        }
         let requested: HashSet<String> = accepted_ids.into_iter().collect();
         let accepted: Vec<String> = offer
             .items
@@ -965,6 +977,12 @@ impl NearbyTransfer {
                 progress = session.wait_for(progress, Duration::from_millis(250))?;
             }
             if let Some(mut pending) = progress.pending_commit.take() {
+                if !progress.phase.active() {
+                    if !outcomes.is_empty() {
+                        return Ok(outcomes);
+                    }
+                    return Err(progress.phase.error());
+                }
                 progress.committing_item = true;
                 drop(progress);
                 let result = commit(&pending.offer, pending.file.as_file_mut());
@@ -982,6 +1000,7 @@ impl NearbyTransfer {
                 };
                 outcomes.push(outcome);
                 progress = session.lock()?;
+                progress.deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
                 progress.committing_item = false;
                 progress.commit_result = Some((pending.item_id, result));
                 session.changed.notify_all();
@@ -1506,6 +1525,11 @@ fn send_v1_payload(
     let hash =
         copy_and_hash(source, &mut io::sink(), bytes, None).map_err(|_| "无法校验待发送曲谱。")?;
     source.rewind().map_err(|_| "无法读取待发送曲谱。")?;
+    {
+        let mut progress = session.lock()?;
+        progress.deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
+    }
+    stream.set_deadline(Instant::now() + TRANSFER_IO_TIMEOUT);
     session.publish(Phase::AwaitingRemoteApproval)?;
     write_offer(stream, kind, title, bytes, hash).map_err(|_| "未能向对方送达曲谱信息。")?;
     if stream.read_control().ok() != Some(READY) {
@@ -1514,6 +1538,11 @@ fn send_v1_payload(
     if let Some(id) = item_id {
         session.update_item(id, "transferring", Some(0), Some(bytes), None, None);
     }
+    {
+        let mut progress = session.lock()?;
+        progress.deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
+    }
+    stream.set_deadline(Instant::now() + TRANSFER_IO_TIMEOUT);
     session.publish(Phase::Sending)?;
     copy_and_hash(source, stream, bytes, Some(&session.bytes))
         .map_err(|_| "附近传输未完成，未收到对方入库确认。")?;
@@ -1769,12 +1798,18 @@ fn sender_v2_send_item(
             },
         )?;
         let result_deadline = Instant::now() + Duration::from_secs(15);
-        if let Some((FRAME_ITEM_RESULT, _)) =
-            read_frame_with_keepalive(stream, session, result_deadline)?
-        {
-            // Receiver acknowledged item abort cleanly.
+        match read_frame_with_keepalive(stream, session, result_deadline)? {
+            Some((FRAME_ITEM_RESULT, _)) => Ok(()),
+            None => {
+                if let Ok(mut progress) = session.lock()
+                    && progress.phase.active()
+                {
+                    session.stop(&mut progress, Phase::Disconnected);
+                }
+                Ok(())
+            }
+            Some(_) => Err("对方返回了意外的取消确认消息。".into()),
         }
-        Ok(())
     };
 
     if should_abort() {
@@ -1835,6 +1870,7 @@ fn sender_v2_send_item(
 
     let mut buffer = [0u8; BUFFER_BYTES];
     let mut sent = 0u64;
+    let mut last_deadline_refresh = Instant::now();
     while sent < actual_bytes {
         if should_abort() {
             drop(staged);
@@ -1853,7 +1889,14 @@ fn sender_v2_send_item(
         source
             .read_exact(&mut buffer[..chunk_size])
             .map_err(|_| "读取待发送文件失败。")?;
-        stream.set_deadline(Instant::now() + TRANSFER_IO_TIMEOUT);
+        let now = Instant::now();
+        stream.set_deadline(now + TRANSFER_IO_TIMEOUT);
+        if now.duration_since(last_deadline_refresh) >= Duration::from_secs(5) {
+            if let Ok(mut progress) = session.lock() {
+                progress.deadline = now + TRANSFER_IO_TIMEOUT;
+            }
+            last_deadline_refresh = now;
+        }
         write_frame(stream, FRAME_DATA_CHUNK, &buffer[..chunk_size])
             .map_err(|_| "附近传输中断，未收到对方入库确认。")?;
         sent += chunk_size as u64;
@@ -1865,6 +1908,9 @@ fn sender_v2_send_item(
     write_frame(stream, FRAME_ITEM_END, &[]).map_err(|_| "附近传输未完整结束。")?;
 
     let result_deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
+    if let Ok(mut progress) = session.lock() {
+        progress.deadline = result_deadline;
+    }
     let Some((kind, payload)) = read_frame_with_keepalive(stream, session, result_deadline)? else {
         return Err("未收到对方的入库确认。曲谱可能已导入，请让对方检查曲库。".into());
     };
@@ -1886,13 +1932,18 @@ fn sender_v2_send_item(
             None,
         );
     } else {
+        let detail = result
+            .detail
+            .map(|text| sanitize_peer_text(&text))
+            .filter(|text| !text.is_empty())
+            .or_else(|| Some("对方未能导入这首曲谱。".into()));
         session.update_item(
             &item_id,
             "failed",
             Some(actual_bytes),
             Some(actual_bytes),
             None,
-            result.detail.or_else(|| Some("对方未能导入这首曲谱。".into())),
+            detail,
         );
     }
     Ok(())
@@ -1935,10 +1986,14 @@ fn receive_v1(
     if !matches!(progress.phase, Phase::Receiving(_)) {
         return Err(progress.phase.error());
     }
+    progress.deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
     drop(progress);
 
-    let mut staged =
-        NamedTempFile::new_in(scratch).map_err(|_| "无法准备接收文件，请检查应用存储空间。")?;
+    let mut staged = tempfile::Builder::new()
+        .prefix("incoming-")
+        .tempfile_in(scratch)
+        .map_err(|_| "无法准备接收文件，请检查应用存储空间。")?;
+    stream.set_deadline(Instant::now() + TRANSFER_IO_TIMEOUT);
     stream
         .control(READY)
         .map_err(|_| "对方已断开，未接收文件。")?;
@@ -1988,6 +2043,14 @@ fn receive_v1(
     drop(progress);
     let _ = stream.control(answer);
     Ok(())
+}
+
+fn sanitize_peer_text(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(256)
+        .collect()
 }
 
 fn validate_batch_offer(offer: &BatchOffer) -> Result<(), String> {
@@ -2113,25 +2176,41 @@ fn receive_v2_handle_batch(
     }
 
     let accepted_ids = loop {
-        let mut progress = session.lock()?;
-        session.expire(&mut progress);
-        if !progress.phase.active() {
-            return Ok(());
-        }
-        if progress.disconnect_requested {
-            drop(progress);
-            stream.set_deadline(Instant::now() + HANDSHAKE);
-            let _ = write_frame(stream, FRAME_DISCONNECT, &[]);
-            let mut progress = session.lock()?;
-            session.stop(&mut progress, Phase::Disconnected);
-            return Ok(());
-        }
-        if let Some((batch_id, accepted)) = progress.batch_decision.take()
-            && batch_id == offer.batch_id
         {
-            break accepted;
+            let mut progress = session.lock()?;
+            session.expire(&mut progress);
+            if !progress.phase.active() {
+                return Ok(());
+            }
+            if progress.disconnect_requested {
+                drop(progress);
+                stream.set_deadline(Instant::now() + HANDSHAKE);
+                let _ = write_frame(stream, FRAME_DISCONNECT, &[]);
+                let mut progress = session.lock()?;
+                session.stop(&mut progress, Phase::Disconnected);
+                return Ok(());
+            }
+            if let Some((batch_id, accepted)) = progress.batch_decision.take()
+                && batch_id == offer.batch_id
+            {
+                break accepted;
+            }
         }
-        drop(session.wait_for(progress, POLL_INTERVAL)?);
+        match try_read_frame(stream, POLL_INTERVAL, Instant::now() + HANDSHAKE)? {
+            PollFrame::Timeout | PollFrame::Frame(FRAME_PONG, _) => {}
+            PollFrame::Frame(FRAME_PING, _) => {
+                stream.set_deadline(Instant::now() + HANDSHAKE);
+                let _ = write_frame(stream, FRAME_PONG, &[]);
+            }
+            PollFrame::Eof | PollFrame::Frame(FRAME_DISCONNECT, _) => {
+                let mut progress = session.lock()?;
+                if progress.phase.active() {
+                    session.stop(&mut progress, Phase::Disconnected);
+                }
+                return Ok(());
+            }
+            PollFrame::Frame(_, _) => return Err("等待确认期间收到无效控制消息。".into()),
+        }
     };
 
     let accepted_set: HashSet<&str> = accepted_ids.iter().map(String::as_str).collect();
@@ -2211,7 +2290,11 @@ fn receive_v2_item(
             item_id: offered.item_id.clone(),
             reason: Some("对方已取消此首。".into()),
         });
-        let detail = abort.reason.unwrap_or_else(|| "对方已取消此首。".into());
+        let detail = abort
+            .reason
+            .map(|text| sanitize_peer_text(&text))
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| "对方已取消此首。".into());
         session.update_item(
             &offered.item_id,
             "aborted",
@@ -2260,11 +2343,17 @@ fn receive_v2_item(
         None,
     );
 
-    let mut staged =
-        NamedTempFile::new_in(scratch).map_err(|_| "无法准备接收文件，请检查应用存储空间。")?;
+    let mut staged = tempfile::Builder::new()
+        .prefix("incoming-")
+        .tempfile_in(scratch)
+        .map_err(|_| "无法准备接收文件，请检查应用存储空间。")?;
     let mut hash = digest::Context::new(&digest::SHA256);
     let mut received = 0u64;
-    let transfer_deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
+    let mut transfer_deadline = Instant::now() + TRANSFER_IO_TIMEOUT;
+    let mut last_deadline_refresh = Instant::now();
+    if let Ok(mut progress) = session.lock() {
+        progress.deadline = transfer_deadline;
+    }
     loop {
         let Some((kind, chunk)) =
             read_frame_with_keepalive(stream, session, transfer_deadline)?
@@ -2283,6 +2372,14 @@ fn receive_v2_item(
                 hash.update(&chunk);
                 received += chunk.len() as u64;
                 session.bytes.store(received, Ordering::Relaxed);
+                let now = Instant::now();
+                transfer_deadline = now + TRANSFER_IO_TIMEOUT;
+                if now.duration_since(last_deadline_refresh) >= Duration::from_secs(5) {
+                    if let Ok(mut progress) = session.lock() {
+                        progress.deadline = transfer_deadline;
+                    }
+                    last_deadline_refresh = now;
+                }
             }
             FRAME_ITEM_ABORT => {
                 let abort: WireItemAbort =
@@ -2290,7 +2387,11 @@ fn receive_v2_item(
                         item_id: offered.item_id.clone(),
                         reason: Some("对方已取消此首。".into()),
                     });
-                let detail = abort.reason.unwrap_or_else(|| "对方已取消此首。".into());
+                let detail = abort
+                    .reason
+                    .map(|text| sanitize_peer_text(&text))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "对方已取消此首。".into());
                 drop(staged);
                 session.update_item(
                     &offered.item_id,

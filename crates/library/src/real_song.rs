@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 
 pub(crate) const DECK_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS real_song_tracks (
@@ -80,6 +81,9 @@ fn check_settings(settings: &RealSongSettings) -> Result<()> {
 }
 
 pub(super) fn list_tracks(conn: &Connection) -> Result<Vec<RealSongTrack>> {
+    if !crate::table_exists(conn, "real_song_tracks")? {
+        return Ok(Vec::new());
+    }
     let mut statement = conn.prepare(
         "SELECT t.sha256, t.name, t.mime, t.added, a.size, t.settings_json
          FROM real_song_tracks t LEFT JOIN media_assets a ON a.sha256 = t.sha256 ORDER BY t.added DESC, t.sha256",
@@ -172,14 +176,29 @@ impl Library {
         self.verified_deck_audio(id, size)
     }
 
+    fn verify_deck_audio_file(&self, id: &str, size: i64) -> Result<()> {
+        let path = self.assets.join(id);
+        let info = fs::symlink_metadata(&path).map_err(|_| "本机真歌音频文件缺失。")?;
+        if !info.is_file() || size < 1 || info.len() != size as u64 || info.len() > MAX_DECK_AUDIO_BYTES as u64 {
+            return Err("本机真歌音频大小与曲库索引不一致。".into());
+        }
+        if !crate::verify_file_sha256(&path, size as u64, id)? {
+            return Err("本机真歌音频校验失败。".into());
+        }
+        Ok(())
+    }
+
     fn verified_deck_audio(&self, id: &str, size: i64) -> Result<Vec<u8>> {
         let path = self.assets.join(id);
         let info = fs::symlink_metadata(&path).map_err(|_| "本机真歌音频文件缺失。")?;
         if !info.is_file() || size < 1 || info.len() != size as u64 || info.len() > MAX_DECK_AUDIO_BYTES as u64 {
             return Err("本机真歌音频大小与曲库索引不一致。".into());
         }
-        let bytes = fs::read(&path)?;
-        if hex_digest(&bytes) != id { return Err("本机真歌音频校验失败。".into()); }
+        let mut bytes = Vec::with_capacity(size as usize);
+        std::io::Read::take(fs::File::open(&path)?, size as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as i64 != size || hex_digest(&bytes) != id {
+            return Err("本机真歌音频校验失败。".into());
+        }
         Ok(bytes)
     }
 
@@ -190,7 +209,7 @@ impl Library {
         let tx = staged.transaction()?;
         for track in local {
             if !backup_assets.contains(&track.id) {
-                self.verified_deck_audio(&track.id, track.bytes)?;
+                self.verify_deck_audio_file(&track.id, track.bytes)?;
                 tx.execute(
                     "INSERT INTO media_assets VALUES (?1, ?2) ON CONFLICT(sha256) DO NOTHING",
                     params![track.id, track.bytes],
