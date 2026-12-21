@@ -173,7 +173,7 @@ fn validate_sf2_structure(data: &[u8]) -> Result<(), String> {
     check_monotonic(ibag, 4, 0, igen_n)?;
     check_monotonic(ibag, 4, 2, imod_n)?;
 
-    for record in shdr.chunks_exact(46).take(shdr_n - 1) {
+    for record in shdr.as_chunks::<46>().0.iter().take(shdr_n - 1) {
         let start = u64::from(read_u32_le(record, 20).ok_or_else(bad)?);
         let end = u64::from(read_u32_le(record, 24).ok_or_else(bad)?);
         let loop_start = u64::from(read_u32_le(record, 28).ok_or_else(bad)?);
