@@ -49,6 +49,20 @@ pub struct Advertisement {
     _daemon: ScopedDaemon,
 }
 
+impl Advertisement {
+    pub fn renew_nearby(
+        &mut self,
+        device_id: &str,
+        endpoint: SocketAddrV4,
+        fingerprint: [u8; 32],
+        device_name: Option<&str>,
+    ) -> Result<(), String> {
+        let info =
+            nearby_service_info(device_id, endpoint, fingerprint, unix_seconds()?, device_name)?;
+        self._daemon.0.register(info).map_err(discovery_error)
+    }
+}
+
 fn discovery_error(error: mdns_sd::Error) -> String {
     format!("附近设备发现不可用：{error}")
 }
@@ -151,7 +165,13 @@ pub fn discover() -> Result<Vec<NearbyDevice>, String> {
 }
 
 fn browse<T>(mut collect: impl FnMut(&mut BTreeMap<String, T>, ServiceEvent)) -> Result<Vec<T>, String> {
-    let _scan = DISCOVERING.try_lock().map_err(|_| "正在查找附近设备，请稍候。".to_owned())?;
+    let _scan = match DISCOVERING.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err("正在查找附近设备，请稍候。".to_owned());
+        }
+    };
     let daemon = ScopedDaemon::start()?;
     daemon.0.disable_interface(IfKind::Predicate(IfPredicate::new(|interface| {
         !matches!(interface.ip(), IpAddr::V4(ip) if lan_ipv4(ip))
@@ -371,7 +391,7 @@ fn resolve_nearby(service: &ResolvedService, subnets: &[NearbySubnet], now: u64)
         || !service.get_hostname().eq_ignore_ascii_case(&format!("{NEARBY_INSTANCE_PREFIX}{id}.local."))
         || service.get_property_val_str("v") != Some(NEARBY_VERSION)
         || service.get_property_val_str("mode") != Some(NEARBY_MODE)
-        || service.get_port() == 0
+        || service.get_port() < 1024
     {
         return None;
     }

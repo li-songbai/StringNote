@@ -580,14 +580,18 @@ fn receive(listener: TcpListener, config: Arc<ServerConfig>, token: [u8; 32], su
             Err(_) => return Err("局域网监听中断，请重新开启接收。".into()),
         };
         if !matches!(peer.ip(), IpAddr::V4(ip) if subnet.permits(ip)) { continue; }
-        socket.set_nonblocking(false).map_err(|error| error.to_string())?;
+        if socket.set_nonblocking(false).is_err() { continue; }
+        let Ok(cloned) = socket.try_clone() else { continue; };
         {
             let mut progress = session.lock()?;
             session.expire(&mut progress);
             if !matches!(progress.phase, Phase::Listening) { return Ok(()); }
-            progress.socket = Some(socket.try_clone().map_err(|error| error.to_string())?);
+            progress.socket = Some(cloned);
         }
-        let connection = ServerConnection::new(Arc::clone(&config)).map_err(|error| error.to_string())?;
+        let Ok(connection) = ServerConnection::new(Arc::clone(&config)) else {
+            session.lock()?.socket = None;
+            continue;
+        };
         let timed = TimedStream { stream: socket, deadline: session.expires.min(Instant::now() + HANDSHAKE) };
         let mut stream = StreamOwned::new(connection, timed);
         if let Ok(offer) = authenticate(&mut stream, &token) {
