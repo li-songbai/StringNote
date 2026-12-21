@@ -1,7 +1,7 @@
 use flate2::{Compression, write::ZlibEncoder};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref};
 use std::io::{Cursor, Write};
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::{Request, Response};
 
 const A4_WIDTH: f32 = 210.0 * 72.0 / 25.4;
 const A4_HEIGHT: f32 = 297.0 * 72.0 / 25.4;
@@ -10,10 +10,8 @@ const MAX_PAGES: usize = 256;
 
 #[tauri::command(async)]
 pub fn render_pdf(request: Request<'_>) -> Result<Response, String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("缺少 A4 页面数据。".into());
-    };
-    Ok(Response::new(build_pdf(bytes)?))
+    let bytes = crate::upload(&request, MAX_PDF_INPUT)?;
+    Ok(Response::new(build_pdf(&bytes)?))
 }
 
 fn build_pdf(mut bytes: &[u8]) -> Result<Vec<u8>, String> {

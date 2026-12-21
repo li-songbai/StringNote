@@ -16,7 +16,8 @@ mod tab_expression;
 mod tab_loop;
 pub use backing_stream::Track;
 pub use soundfont::{
-    CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, render_guitar_note_samples,
+    CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, PreparedCustomSoundFont,
+    apply_prepared_custom_soundfont, prepare_custom_soundfont, render_guitar_note_samples,
     set_custom_soundfont,
 };
 pub use tone_shape::{set_studio_tone, studio_tone};
@@ -291,6 +292,34 @@ impl Playback {
         guitar_gain: Option<Arc<AtomicU32>>,
         switchable: bool,
     ) -> Result<Self, String> {
+        Self::create_prepared_tab_with_gains(
+            output,
+            prepared,
+            bpm,
+            looping,
+            count_in,
+            count_in_gain,
+            guitar_gain,
+            switchable,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_prepared_tab_with_gains(
+        output: &AudioOutput,
+        prepared: PreparedTrack,
+        bpm: f64,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        count_in_gain: Option<Arc<AtomicU32>>,
+        guitar_gain: Option<Arc<AtomicU32>>,
+        switchable: bool,
+        paused: bool,
+    ) -> Result<Self, String> {
+        if !(24.0..=240.0).contains(&bpm) {
+            return Err("节拍须在 24–240 BPM。".into());
+        }
         if let Some(gain) = &count_in_gain {
             validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
         }
@@ -298,11 +327,15 @@ impl Playback {
             validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
         }
         let count_in = count_in
-            .filter(|&(beats, unit)| beats > 0 && unit > 0)
+            .filter(|&(beats, unit)| (1..=16).contains(&beats) && matches!(unit, 1 | 2 | 4 | 8 | 16))
             .map(|(beats, unit)| practice_mix::count_in_samples(prepared.sample_rate.get(), bpm, beats, unit));
+        let player = output.player()?;
+        if paused {
+            player.pause();
+        }
         Ok(Self::start(
             output,
-            output.player()?,
+            player,
             prepared,
             looping,
             count_in,

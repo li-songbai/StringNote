@@ -8,7 +8,7 @@ function Command({ className, ...props }: React.ComponentProps<typeof CommandPri
     <CommandPrimitive
       data-slot="command"
       className={cn(
-        "flex h-full w-full flex-col overflow-hidden rounded-xl bg-card text-card-foreground",
+        "flex min-h-0 flex-1 w-full flex-col overflow-hidden rounded-xl bg-card text-card-foreground",
         className,
       )}
       {...props}
@@ -16,18 +16,23 @@ function Command({ className, ...props }: React.ComponentProps<typeof CommandPri
   );
 }
 
-function CommandInput({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+function CommandInput({
+  className,
+  endAdornment,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive.Input> & { endAdornment?: React.ReactNode }) {
   return (
-    <div data-slot="command-input-wrapper" className="flex h-10 items-center gap-2 border-b border-border px-3">
-      <Search className="size-4 shrink-0 text-muted-foreground" />
+    <div data-slot="command-input-wrapper" className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+      <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <CommandPrimitive.Input
         data-slot="command-input"
         className={cn(
-          "flex h-9 w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+          "flex h-9 w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
         {...props}
       />
+      {endAdornment}
     </div>
   );
 }
@@ -36,7 +41,7 @@ function CommandList({ className, ...props }: React.ComponentProps<typeof Comman
   return (
     <CommandPrimitive.List
       data-slot="command-list"
-      className={cn("max-h-[340px] overflow-y-auto overflow-x-hidden p-1.5", className)}
+      className={cn("min-h-0 flex-1 max-h-[340px] overflow-y-auto overflow-x-hidden p-1.5", className)}
       {...props}
     />
   );

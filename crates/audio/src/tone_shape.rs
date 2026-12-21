@@ -57,7 +57,7 @@ pub(super) fn shape(samples: &mut [f32], rate: u32, tone: GuitarTone, custom: bo
     let mut channels = [stages.clone(), stages];
     for frame in samples.as_chunks_mut::<2>().0 {
         for (sample, channel) in frame.iter_mut().zip(channels.iter_mut()) {
-            let mut value = *sample;
+            let mut value = if sample.is_finite() { *sample } else { 0.0 };
             for (i, stage) in channel.iter_mut().enumerate() {
                 if drive && (i == 2 || (i == 0 && !enabled)) {
                     value = ((value + 0.08 * value * value) * 3.2).tanh() * 0.89;

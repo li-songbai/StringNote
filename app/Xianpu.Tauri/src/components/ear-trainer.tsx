@@ -313,8 +313,9 @@ export function EarTrainer({
   const romanChoices = isSlotTranscriber ? progressionChoices(question) : [];
 
   const handleEarKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], dialog[open]")) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, button, a, [contenteditable], [role=menuitem], [role=tab], [role=option], dialog[open]")) return;
+    if (document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox], [data-slot=popover-content]")) return;
     if (event.key === " ") {
       event.preventDefault();
       void playGroups(question.sequence, stage === "interval" ? 0.55 : 0.68);

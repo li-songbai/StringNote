@@ -1,7 +1,7 @@
 import { MacUpdateControls } from "@/components/macos-update-controls";
 import { buildAppVersion, getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   Archive, Copy, Download, ExternalLink, FolderOpen, Guitar, HardDrive, HardDriveDownload, History, Keyboard, Minus, Monitor, Moon, Music2,
   Play, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Sun, Trash2, Upload, Volume2, VolumeX,
@@ -135,7 +135,20 @@ export function SettingsPanel({
   const [tunerA4, setTunerA4] = useState<number>(readTunerA4);
   const settingsId = useId();
   const paneRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (inlineAndroid && paneRef.current) paneRef.current.scrollTop = 0; }, [inlineAndroid, section]);
+  useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; }, [section]);
+
+  const onRadioGroupKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
+    const current = radios.findIndex((node) => node === document.activeElement || node.getAttribute("aria-checked") === "true");
+    if (current < 0 || !radios.length) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? radios.length - 1
+      : (current + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1) + radios.length) % radios.length;
+    radios[next]?.focus();
+    radios[next]?.click();
+  };
   const prevVolumes = useRef<Record<"audition" | "backing" | "metronome", number>>({ ...practiceVolumeDefaults });
   const auditionVolume = usePracticeVolumes((value) => value.audition);
   const backingVolume = usePracticeVolumes((value) => value.backing);
@@ -272,8 +285,8 @@ export function SettingsPanel({
             role="tab"
             aria-selected={section === id}
             aria-label={inlineAndroid ? label : undefined}
-            id={inlineAndroid ? settingsId + "-" + id : undefined}
-            aria-controls={inlineAndroid ? settingsId + "-pane" : undefined}
+            id={`${settingsId}-${id}`}
+            aria-controls={`${settingsId}-pane`}
             className="settings-nav-item"
             onClick={() => setSection(id)}
           >
@@ -287,15 +300,15 @@ export function SettingsPanel({
             {dot && <span className="size-2 rounded-full bg-primary" aria-label="有新版本" />}
           </button>
         ))}
-        <div className="mt-auto hidden px-3 pt-4 text-[11px] text-muted-foreground/80 sm:block">
+        <div className="settings-sidebar-brand mt-auto px-3 pt-4 text-[11px] text-muted-foreground/80">
           <div className="font-semibold text-foreground/80">弦笺 StringNote</div>
           <div className="mt-0.5 font-mono">v{appVersion}</div>
         </div>
       </nav>
 
       <div className="settings-pane" role="tabpanel" ref={paneRef}
-        id={inlineAndroid ? settingsId + "-pane" : undefined}
-        aria-labelledby={inlineAndroid ? settingsId + "-" + section : undefined}>
+        id={`${settingsId}-pane`}
+        aria-labelledby={`${settingsId}-${section}`}>
         {section === "general" && (
           <>
             <section className="settings-card">
@@ -309,7 +322,7 @@ export function SettingsPanel({
                     <div className="text-[13px] font-medium text-foreground">界面主题</div>
                     <div className="mt-0.5 text-xs text-muted-foreground">谱面纸张、指板与托盘菜单同步切换；静态导出 PNG / PDF 始终保持白底。</div>
                   </div>
-                  <div className="inline-flex rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="界面主题">
+                  <div className="inline-flex rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="界面主题" onKeyDown={onRadioGroupKeyDown}>
                     {([
                       ["light", "浅色", Sun],
                       ["dark", "深色", Moon],
@@ -322,8 +335,9 @@ export function SettingsPanel({
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          tabIndex={active ? 0 : -1}
                           onClick={() => setThemeMode(value)}
-                          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-medium transition ${
+                          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
                             active ? "bg-accent font-semibold text-accent-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                           }`}
                         >
@@ -341,7 +355,7 @@ export function SettingsPanel({
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">切换明暗主题时会自动恢复对应主题下的木色偏好。</div>
                   </div>
-                  <div className="inline-flex rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="指板木色">
+                  <div className="inline-flex rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="指板木色" onKeyDown={onRadioGroupKeyDown}>
                     {([
                       ["ebony", "乌木"],
                       ["rosewood", "玫瑰木"],
@@ -354,8 +368,9 @@ export function SettingsPanel({
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          tabIndex={active ? 0 : -1}
                           onClick={() => setFretboardWood(value)}
-                          className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition ${
+                          className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
                             active ? "bg-accent font-semibold text-accent-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                           }`}
                         >
@@ -379,7 +394,7 @@ export function SettingsPanel({
                     <div className="text-[13px] font-medium text-foreground">默认吉他音色</div>
                     <div className="mt-0.5 text-xs text-muted-foreground">用于曲谱试听、指板点按与练功示范音，可在「声音与音色」替换 .sf2。</div>
                   </div>
-                  <div className="inline-flex flex-wrap rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="默认吉他音色">
+                  <div className="inline-flex flex-wrap rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="默认吉他音色" onKeyDown={onRadioGroupKeyDown}>
                     {guitarTones.map(({ value, label }) => {
                       const active = defaultTone === value;
                       return (
@@ -388,11 +403,12 @@ export function SettingsPanel({
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          tabIndex={active ? 0 : -1}
                           onClick={() => {
                             setDefaultTone(value);
                             message(`默认吉他音色已切换为：${label}`);
                           }}
-                          className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition ${
+                          className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
                             active ? "bg-accent font-semibold text-accent-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                           }`}
                         >
@@ -506,7 +522,7 @@ export function SettingsPanel({
                     resetPracticeVolumes();
                     message("已恢复默认音量配比。");
                   }}>
-                  <RotateCcw className="size-3.5" />重置默认
+                  <RotateCcw className="size-3.5" aria-hidden="true" />重置默认
                 </Button>
               </div>
               <div className="grid gap-3 pt-1" aria-label="独立音量">
@@ -526,7 +542,7 @@ export function SettingsPanel({
                           savePracticeVolume(channel, prevVolumes.current[channel] || practiceVolumeDefaults[channel]);
                         }
                       }}>
-                      {volume === 0 ? <VolumeX className="size-4 text-muted-foreground" /> : <Volume2 className="size-4 text-primary" />}
+                      {volume === 0 ? <VolumeX className="size-4 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-4 text-primary" aria-hidden="true" />}
                     </Button>
                     <span className="font-medium text-foreground">{label}</span>
                     <Slider aria-label={label} min={0} max={100} value={[volume]} aria-valuetext={`${volume}%`}
@@ -613,7 +629,7 @@ export function SettingsPanel({
                             }
                             await invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value });
                           })}>
-                          <Play className="size-3" />试听
+                          <Play className="size-3" aria-hidden="true" />试听
                         </Button>
                         <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
                           onClick={() => changeSoundFont(value)}>替换 .sf2</Button>
@@ -639,26 +655,26 @@ export function SettingsPanel({
                   <p className="mt-0.5">本地 SQLite 曲库与托管伴奏音频体积统计。</p>
                 </div>
                 <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={refreshStorageStats}>
-                  <RefreshCw className="size-3.5" />刷新统计
+                  <RefreshCw className="size-3.5" aria-hidden="true" />刷新统计
                 </Button>
               </div>
               {storageStats ? (
                 <div className="settings-storage-stats grid grid-cols-3 gap-2.5" aria-label="存储统计">
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Music2 className="size-3.5 text-primary" />曲库歌曲
+                      <Music2 className="size-3.5 text-primary" aria-hidden="true" />曲库歌曲
                     </div>
                     <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{storageStats.songCount} 首</div>
                   </div>
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <HardDrive className="size-3.5 text-primary" />数据库体积
+                      <HardDrive className="size-3.5 text-primary" aria-hidden="true" />数据库体积
                     </div>
                     <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{formatBytes(storageStats.dbBytes)}</div>
                   </div>
                   <div className="rounded-xl border border-border/80 bg-secondary/55 px-3.5 py-3">
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Volume2 className="size-3.5 text-primary" />托管音频 ({storageStats.assetFiles})
+                      <Volume2 className="size-3.5 text-primary" aria-hidden="true" />托管音频 ({storageStats.assetFiles})
                     </div>
                     <div className="mt-1.5 text-lg font-bold tabular-nums text-foreground">{formatBytes(storageStats.assetBytes)}</div>
                   </div>
@@ -681,7 +697,7 @@ export function SettingsPanel({
                   {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
                   <Button type="button" size="sm" variant="outline" disabled={busy}
                     onClick={() => void perform(() => invoke("open_library_directory"))}>
-                    <FolderOpen className="size-3.5" />在访达中打开
+                    <FolderOpen className="size-3.5" aria-hidden="true" />在访达中打开
                   </Button>
                 </div>
               )}
@@ -702,7 +718,7 @@ export function SettingsPanel({
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" disabled={busy}
                       onClick={() => void perform(() => invoke("open_library_directory"))}>
-                      <FolderOpen className="size-3.5" />打开目录
+                      <FolderOpen className="size-3.5" aria-hidden="true" />打开目录
                     </Button>
                     <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}
                       onClick={() => scheduleLibraryDirectory("choose")}>{libraryLocation.readOnly ? "从旧副本恢复到新目录…" : "更改目录…"}</Button>
@@ -725,7 +741,7 @@ export function SettingsPanel({
                   <p className="mt-0.5">仅扫描曲库托管目录中未被任何曲谱、真歌库或快照引用的孤立音频，不影响外部文件。</p>
                 </div>
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={cleanupUnusedAudio}>
-                  <Trash2 className="size-3.5" />检查冗余音频…
+                  <Trash2 className="size-3.5" aria-hidden="true" />检查冗余音频…
                 </Button>
               </div>
             </section>
@@ -744,10 +760,10 @@ export function SettingsPanel({
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" id="export-library-backup" disabled={busy} onClick={exportLibraryBackup}>
-                  <Archive className="size-3.5" />导出整库备份
+                  <Archive className="size-3.5" aria-hidden="true" />导出整库备份
                 </Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={triggerRestoreZip}>
-                  <Upload className="size-3.5" />从 ZIP 恢复…
+                  <Upload className="size-3.5" aria-hidden="true" />从 ZIP 恢复…
                 </Button>
               </div>
             </section>
@@ -763,7 +779,7 @@ export function SettingsPanel({
                     `${new Date(item.createdAt).toLocaleString()} · ${item.kind === "auto" ? "自动" : item.kind === "manual" ? "手动" : "恢复前"}`])
                     : [["none", "暂无快照"]]} onChange={setSelectedSnapshot} />
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={createManualSnapshot}>
-                  <History className="size-3.5" />立即创建
+                  <History className="size-3.5" aria-hidden="true" />立即创建
                 </Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy || !selectedSnapshot}
                   onClick={restoreSelectedSnapshot}>恢复选中快照</Button>
@@ -778,7 +794,7 @@ export function SettingsPanel({
               <div className="flex flex-wrap gap-2">
                 {onMigrateLegacyDirectory && (
                   <Button type="button" size="sm" disabled={busy} onClick={onMigrateLegacyDirectory}>
-                    <HardDriveDownload className="size-3.5" />选择旧版目录一键迁移…
+                    <HardDriveDownload className="size-3.5" aria-hidden="true" />选择旧版目录一键迁移…
                   </Button>
                 )}
                 <Button type="button" size="sm" variant="outline" disabled={busy}
@@ -813,7 +829,7 @@ export function SettingsPanel({
                   </div>
                 </div>
                 {platform.desktopUpdates && <Button type="button" size="sm" variant="outline" disabled={checkingUpdate || installingUpdate || installReady} onClick={() => void runUpdateCheck()}>
-                  <Sparkles className="size-3.5 text-primary" />
+                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
                   {checkingUpdate ? "正在检查…" : "检查新版本"}
                 </Button>}
               </div>
@@ -846,7 +862,7 @@ export function SettingsPanel({
                   <div className="flex flex-wrap items-center gap-2">
                     {nativeUpdate && !installReady && (
                       <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void downloadNativeUpdate()}>
-                        <Download className="size-3.5" />
+                        <Download className="size-3.5" aria-hidden="true" />
                         {installingUpdate
                           ? (installProgress !== null ? `下载更新中 ${installProgress}%…` : "下载更新中…")
                           : `下载更新 (v${nativeUpdate.version})`}
@@ -854,17 +870,17 @@ export function SettingsPanel({
                     )}
                     {nativeUpdate && installReady && (
                       <Button type="button" size="sm" disabled={installingUpdate} onClick={() => void installNativeUpdate()}>
-                        <RefreshCw className="size-3.5" />{installingUpdate ? "正在保存并启动安装…" : "保存并安装"}
+                        <RefreshCw className="size-3.5" aria-hidden="true" />{installingUpdate ? "正在保存并启动安装…" : "保存并安装"}
                       </Button>
                     )}
                     <Button type="button" size="sm" variant={nativeUpdate ? "outline" : "default"} onClick={() => openReleasePage(updateInfo.htmlUrl)}>
-                      <ExternalLink className="size-3.5" />
+                      <ExternalLink className="size-3.5" aria-hidden="true" />
                       {updateInfo.hasUpdate ? "前往 GitHub 下载" : "查看发布历史"}
                     </Button>
                     <Button type="button" size="sm" variant="outline" onClick={() => {
                       void navigator.clipboard.writeText(updateInfo.htmlUrl).then(() => message("已复制发布页链接。"));
                     }}>
-                      <Copy className="size-3.5" />复制链接
+                      <Copy className="size-3.5" aria-hidden="true" />复制链接
                     </Button>
                   </div>
                 </div>

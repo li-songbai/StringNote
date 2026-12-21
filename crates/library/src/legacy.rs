@@ -86,10 +86,14 @@ struct WpfDrillHistory {
 }
 
 pub fn read_legacy_drill_log(snapshot: &[u8]) -> Result<LegacyDrillLog> {
+    read_legacy_drill_log_in(snapshot, None)
+}
+
+pub fn read_legacy_drill_log_in(snapshot: &[u8], directory: Option<&std::path::Path>) -> Result<LegacyDrillLog> {
     const LIMIT: usize = 10_000;
     let mut result = LegacyDrillLog::default();
     if snapshot.starts_with(b"SQLite format 3\0") {
-        let (_file, legacy) = readonly_legacy_snapshot(snapshot, None)?;
+        let (_file, legacy) = readonly_legacy_snapshot(snapshot, directory)?;
         let exists = |name| -> Result<bool> {
             Ok(legacy.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type = 'table')",
@@ -144,6 +148,10 @@ pub fn read_legacy_drill_log(snapshot: &[u8]) -> Result<LegacyDrillLog> {
 
 /// Read only the old notebook from a user-selected backup. Do not merge any songs.
 pub fn read_legacy_theory_notes(snapshot: &[u8]) -> Result<Vec<serde_json::Value>> {
+    read_legacy_theory_notes_in(snapshot, None)
+}
+
+pub fn read_legacy_theory_notes_in(snapshot: &[u8], directory: Option<&std::path::Path>) -> Result<Vec<serde_json::Value>> {
     const MAX_CARDS: usize = 2_000;
     const MAX_RESULT: usize = 8 * 1024 * 1024;
     let mut total_bytes = 0;
@@ -172,7 +180,7 @@ pub fn read_legacy_theory_notes(snapshot: &[u8]) -> Result<Vec<serde_json::Value
         }
         return items.iter().cloned().map(validate).collect();
     }
-    let (_file, legacy) = readonly_legacy_snapshot(snapshot, None)?;
+    let (_file, legacy) = readonly_legacy_snapshot(snapshot, directory)?;
     let table_exists = |name| -> Result<bool> {
         Ok(legacy.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type = 'table')",

@@ -61,38 +61,48 @@ export function FingeringAssist({ name, keyName, cached, existing, nonstandard, 
     catch (err) { setAudioError("试听失败：" + String(err)); }
   }
 
-  return <StudioDialog label={name + " · 补指法图"} description="只补当前这一处，不改和弦名称。"
-    editor={{ busy: locked, feedback }} close={close}>
-    <div className="grid gap-3 p-4">
-      {options.length > 0 ? <>
-        <div className="grip-grid" role="group" aria-label="可用指法">
-          {options.map((shape, index) => <button type="button" key={shape.id} disabled={locked}
-            aria-pressed={shape.id === selected?.id} onClick={() => setPicked(shape.id)}
-            className="grid min-w-0 justify-items-center gap-1 rounded-md border border-border p-2 text-sm hover:bg-muted aria-pressed:border-primary aria-pressed:bg-accent [&_svg]:max-w-full">
-            <span>{shape.suggestionOnly ? "常用候选" : shape.family ? shape.family + " 型" : "指法 " + (index + 1)}</span>
-            {preview(shape)}
-          </button>)}
-        </div>
-        <label className="flex min-h-9 items-center gap-2 text-sm">
-          <input type="checkbox" checked={reuse} disabled={locked} onChange={event => setReuse(event.target.checked)} />
-          同时加入常用候选（不会替换已有指法）
-        </label>
-      </> : <p className="text-sm text-muted-foreground" role="status">
-        {nonstandard ? "本曲含非标准调弦，暂不推荐标准调弦指法。可按你的调弦手画。"
-          : waiting ? "正在查找可用指法…" : complete?.failed ? "指法查询失败，仍可手画。"
-          : "暂时没有可用的把位。可以自己按六根弦画一个。"}
-      </p>}
-      {audioError && <p role="alert" className="text-xs text-destructive">{audioError}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setManual(true)}>手画指法</Button>
-        {options.length > 0 && selected && <>
-          <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => void audition()}>试听所选指法</Button>
+  return (
+    <StudioDialog
+      label={name + " · 补指法图"}
+      description="只补当前这一处，不改和弦名称。"
+      layout="fixed"
+      editor={{ busy: locked, feedback }}
+      close={close}
+    >
+      <div className="studio-dialog-body grid gap-3 p-5">
+        {options.length > 0 ? <>
+          <div className="grip-grid mb-0" role="group" aria-label="可用指法">
+            {options.map((shape, index) => <button type="button" key={shape.id} disabled={locked}
+              aria-pressed={shape.id === selected?.id} onClick={() => setPicked(shape.id)}
+              className="min-w-0 text-sm [&_svg]:max-w-full">
+              <span>{shape.suggestionOnly ? "常用候选" : shape.family ? shape.family + " 型" : "指法 " + (index + 1)}</span>
+              {preview(shape)}
+            </button>)}
+          </div>
+          <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 shrink-0" checked={reuse} disabled={locked} onChange={event => setReuse(event.target.checked)} />
+            同时加入常用候选（不会替换已有指法）
+          </label>
+        </> : <p className="m-0 text-sm text-muted-foreground" role="status">
+          {nonstandard ? "本曲含非标准调弦，暂不推荐标准调弦指法。可按你的调弦手画。"
+            : waiting ? "正在查找可用指法…" : complete?.failed ? "指法查询失败，仍可手画。"
+            : "暂时没有可用的把位。可以自己按六根弦画一个。"}
+        </p>}
+        {audioError && <p role="alert" className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{audioError}</p>}
+      </div>
+      <div className="studio-dialog-footer">
+        <Button type="button" size="sm" variant="outline" className="mr-auto" disabled={locked} onClick={() => setManual(true)}>手画指法</Button>
+        {options.length > 0 && selected && (
+          <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => void audition()}>试听所选</Button>
+        )}
+        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={close}>取消</Button>
+        {options.length > 0 && selected && (
           <Button type="button" size="sm" disabled={locked} onClick={async () => {
             const applied = await write({ key: keyName, name, frets: selected.frets, fingers: selected.fingers }, reuse);
             if (applied) close();
           }}>应用到这一处</Button>
-        </>}
+        )}
       </div>
-    </div>
-  </StudioDialog>;
+    </StudioDialog>
+  );
 }

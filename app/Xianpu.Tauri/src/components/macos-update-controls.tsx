@@ -49,7 +49,7 @@ export function MacUpdateControls({ installedVersion, arch }: {
       <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
       {checking ? "正在检查…" : "检查新版本"}
     </Button>
-    <div role="status" aria-live="polite">
+    <div role="status" aria-live="polite" className={error || result ? undefined : "sr-only"}>
       {error && <p className="text-xs text-destructive">{error}</p>}
       {result?.kind === "current" && <p className="text-xs">已是最新 Mac Beta（v{result.version}）。</p>}
       {result?.kind === "older" && <p className="text-xs">当前安装版本比公开的 Beta 更新，不会降级。</p>}

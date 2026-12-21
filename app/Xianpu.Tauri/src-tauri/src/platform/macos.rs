@@ -11,10 +11,7 @@ pub(super) fn open_directory(path: &str) -> Result<(), String> {
 }
 
 pub(super) fn open_external_url(url: &str) -> Result<(), String> {
-    let repo = "https://github.com/li-songbai/StringNote";
-    if url != repo && !url.strip_prefix(repo).is_some_and(|tail| tail.starts_with('/')) {
-        return Err("只允许打开弦笺的 GitHub 页面。".into());
-    }
+    let url = super::validate_github_url(url)?;
     open(url)
 }
 

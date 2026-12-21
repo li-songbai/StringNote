@@ -281,6 +281,14 @@ fn start(share: &Arc<LocalShare>, bind_ip: Option<&str>, observed: u64) -> Resul
     if share.generation.load(Ordering::Acquire) != observed {
         return Err("接收已取消，请在前台重试。".into());
     }
+    if state.is_some()
+        && !share
+            .transfer
+            .status()
+            .is_ok_and(|status| active_phase(status.phase))
+    {
+        state.take();
+    }
     if state.is_some() {
         return Err("已开启接收，请先停止当前会话。".into());
     }
@@ -412,6 +420,9 @@ pub async fn lan_decide(
         let commands = app.state::<LanCommands>();
         if !accept {
             commands.0.transfer.reject(&id)?;
+            if let Ok(mut guard) = commands.0.session.lock() {
+                guard.take();
+            }
             return Ok(DecisionResult {
                 imported: false,
                 title: None,
@@ -419,11 +430,21 @@ pub async fn lan_decide(
         }
         let library = app.state::<Mutex<Library>>();
         let mut title = None;
-        commands.0.transfer.accept(&id, |bytes| {
+        let accepted = commands.0.transfer.accept(&id, |bytes| {
             let (entry_id, saved_title) = store_lan_score(&library, &bytes)?;
             title = Some(saved_title);
             Ok(entry_id)
-        })?;
+        });
+        if let Ok(mut guard) = commands.0.session.lock()
+            && !commands
+                .0
+                .transfer
+                .status()
+                .is_ok_and(|status| active_phase(status.phase))
+        {
+            guard.take();
+        }
+        accepted?;
         Ok(DecisionResult {
             imported: true,
             title,

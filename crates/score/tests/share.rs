@@ -47,3 +47,26 @@ fn decodes_v2_tab_expression_and_v5_timing_tail() {
     assert_eq!(section["Bars"][1]["Notes"], bar["Notes"]);
     assert!(section["Bars"][1]["PickupTicks"].is_null());
 }
+
+#[test]
+fn rejects_legacy_v2_chord_dictionary_oom_amplification() {
+    fn push_varint(out: &mut Vec<u8>, mut value: usize) {
+        while value >= 0x80 {
+            out.push(((value & 0x7f) as u8) | 0x80);
+            value >>= 7;
+        }
+        out.push(value as u8);
+    }
+    // Header: flags=0, title="A", artist="", key="C", capo=0, lines=1 (flags=0, text="x"),
+    // chords dict with 1 oversized 1024-byte entry, 1 chord referencing index 0.
+    let mut raw = vec![0, 1, b'A', 0, 1, b'C', 0, 1, 0, 1, b'x', 1];
+    push_varint(&mut raw, 1024);
+    raw.extend(std::iter::repeat_n(b'C', 1024));
+    raw.extend([1, 0, 0]);
+    let mut envelope = b"XP\x05".to_vec();
+    brotli::CompressorReader::new(raw.as_slice(), 4096, 11, 22)
+        .read_to_end(&mut envelope)
+        .unwrap();
+    envelope.extend(crc32fast::hash(&envelope).to_be_bytes());
+    assert!(decode_legacy_share_v2(&envelope).is_err());
+}

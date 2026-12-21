@@ -173,15 +173,13 @@ fn section_name(line: &str) -> Option<&str> {
 
 fn musical_metadata(score: &mut Score, lyric: &str) -> bool {
     let mut found = false;
+    let mut next_capo: Option<u8> = None;
+    let mut next_original_key: Option<String> = None;
+    let mut next_selected_key: Option<String> = None;
     let stripped = MUSICAL_META.replace_all(lyric, |tag: &regex::Captures<'_>| {
         found = true;
         if let Some(capo) = tag.get(3) {
-            let fret = crate::parse_capo(capo.as_str());
-            if fret == 0 {
-                score.other.remove("Capo");
-            } else {
-                score.other.insert("Capo".into(), fret.to_string().into());
-            }
+            next_capo = Some(crate::parse_capo(capo.as_str()));
         } else {
             let key = tag[2]
                 .replace('♯', "#")
@@ -189,17 +187,33 @@ fn musical_metadata(score: &mut Score, lyric: &str) -> bool {
                 .to_ascii_lowercase();
             let key = format!("{}{}", key[..1].to_ascii_uppercase(), &key[1..]);
             if &tag[1] == "原调" {
-                score.original_key = key;
+                next_original_key = Some(key);
             } else {
-                score.selected_key = key;
+                next_selected_key = Some(key);
             }
         }
         ""
     });
-    found
+    let matched = found
         && stripped
             .chars()
-            .all(|c| c.is_whitespace() || ",，;；|｜/·-—()（）:：".contains(c))
+            .all(|c| c.is_whitespace() || ",，;；|｜/·-—()（）:：".contains(c));
+    if matched {
+        if let Some(fret) = next_capo {
+            if fret == 0 {
+                score.other.remove("Capo");
+            } else {
+                score.other.insert("Capo".into(), fret.to_string().into());
+            }
+        }
+        if let Some(key) = next_original_key {
+            score.original_key = key;
+        }
+        if let Some(key) = next_selected_key {
+            score.selected_key = key;
+        }
+    }
+    matched
 }
 
 fn group_rows(mut rows: Vec<Row>, timed: bool) -> Vec<LyricLine> {

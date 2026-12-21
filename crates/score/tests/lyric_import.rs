@@ -40,3 +40,35 @@ fn normalizes_chinese_numeral_and_no_capo_metadata() {
     let none = Score::import_lyrics("变调夹：不夹\n第一句歌词".as_bytes(), "不夹").unwrap();
     assert!(serde_json::to_value(&none).unwrap().get("Capo").is_none());
 }
+
+#[test]
+fn does_not_overwrite_score_headers_from_mixed_lyric_lines() {
+    let score = Score::import_lyrics(
+        "原调：G  选调：C  Capo 2\nCapo 5 on my guitar\n原调D 的那首歌".as_bytes(),
+        "混排歌词",
+    )
+    .unwrap();
+    assert_eq!(score.original_key, "G");
+    assert_eq!(score.selected_key, "C");
+    assert_eq!(serde_json::to_value(&score).unwrap()["Capo"], "2");
+    assert_eq!(score.lines.len(), 2);
+}
+
+#[test]
+fn clearing_lyric_line_sorts_and_dedups_colliding_chords() {
+    let mut score: Score = stringnote_score::decode_json(
+        r#"{"Title":"清空","Lines":[{"Text":"Hello","Chords":[
+            {"Name":"C","Position":0,"BeforeChar":false},
+            {"Name":"G","Position":2,"BeforeChar":true},
+            {"Name":"Am","Position":4,"BeforeChar":false}
+        ]}]}"#.as_bytes(),
+    )
+    .unwrap();
+    score.lines[0].edit_text("");
+    let keys: Vec<_> = score.lines[0]
+        .chords
+        .iter()
+        .map(|chord| (chord.position, chord.before_char))
+        .collect();
+    assert_eq!(keys, vec![(0, true), (0, false)]);
+}

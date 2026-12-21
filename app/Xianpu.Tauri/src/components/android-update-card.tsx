@@ -28,17 +28,17 @@ export function AndroidUpdateCard() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3>Android 更新</h3>
       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void check()}>
-        <Sparkles className="size-3.5 text-primary" />
+        <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
         {busy ? "正在检查…" : "检查新版本"}
       </Button>
     </div>
-    <div role="status">{status}</div>
+    <div role="status" className={status ? "text-xs text-muted-foreground" : "sr-only"}>{status}</div>
     {error && <div role="alert" className="text-sm text-destructive">{error}</div>}
     {result && <Button type="button" size="sm" onClick={() => {
       setError("");
       void openAndroidUpdate(result).catch((reason) => setError(String(reason)));
     }}>
-      <ExternalLink className="size-3.5" /> 前往下载 APK
+      <ExternalLink className="size-3.5" aria-hidden="true" /> 前往下载 APK
     </Button>}
   </section>;
 }

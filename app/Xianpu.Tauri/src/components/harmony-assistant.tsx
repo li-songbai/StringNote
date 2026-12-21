@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { analyzeSongHarmony, transposeChordName, type CapoRecommendation } from "@/harmony";
 import type { Score } from "@/score";
@@ -18,25 +17,9 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
   const currentCapo = Math.min(12, Number(score.Capo?.match(/\d+/)?.[0] ?? 0));
 
   return (
-    <section className="flex max-h-[82vh] flex-col overflow-hidden bg-card" aria-label="选调与和声透视">
-      {/* Header (03-harmony-assistant.png) */}
-      <div className="tool-dialog-head">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tint-border)] bg-accent text-accent-foreground">
-            <Sparkles className="size-4" />
-          </div>
-          <div>
-            <h2 className="m-0 text-sm font-bold text-foreground">选调与和声 · {score.Title || "当前曲谱"}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">比较变调夹位置和横按次数，查看各段和弦的调内功能与借用关系。</p>
-          </div>
-        </div>
-        <Button type="button" size="sm" variant="ghost" aria-label="关闭弹窗" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" onClick={close}>
-          <X className="size-4" />
-        </Button>
-      </div>
-
+    <section className="flex min-h-0 flex-auto flex-col overflow-hidden bg-card" aria-label="选调与和声透视">
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-4 overflow-y-auto bg-secondary/60 p-5">
+      <div className="studio-dialog-body space-y-4 bg-secondary/60 p-5">
         {/* Top Summary Strip */}
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs">
           <span className="rounded-full border border-[var(--tint-border)] bg-accent px-3 py-0.5 font-semibold text-accent-foreground">
@@ -112,8 +95,8 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                         transposeChordName(name, currentCapo - rec.capo, rec.playKey.includes("b"))) : rec.sampleChords,
                       String(rec.capo))}>{firstChords.length ? "试听首句" : "试听和弦"}</Button>}
                     <Button type="button" size="sm"
-                      variant={best && !isCurrent ? "default" : "outline"}
-                      className={best && !isCurrent ? "rounded-full px-4" : "rounded-full border-[var(--tint-border)] bg-accent px-4 text-accent-foreground hover:brightness-95"}
+                      variant={best && !isCurrent ? "default" : "secondary"}
+                      className={best && !isCurrent ? "rounded-full px-4" : "rounded-full border border-[var(--tint-border)] bg-accent px-4 text-accent-foreground hover:bg-accent/80"}
                       disabled={busy || isCurrent} onClick={() => onApplyCapo(rec)}>
                       {isCurrent ? "当前已应用" : "应用此方案"}
                     </Button>
@@ -131,9 +114,9 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                   const badgeStyle = item.role === "顺阶"
                     ? "bg-accent text-accent-foreground"
                     : item.role === "副属离调"
-                      ? "bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/30"
+                      ? "bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/30"
                       : item.role === "借用色彩"
-                        ? "bg-violet-500/12 text-violet-600 dark:text-violet-300 border border-violet-500/30"
+                        ? "bg-violet-500/12 text-violet-700 dark:text-violet-300 border border-violet-500/30"
                         : "bg-secondary text-muted-foreground";
                   return (
                     <div key={item.chord} className="space-y-1.5 rounded-xl border border-border bg-card px-3.5 py-2.5">
@@ -164,9 +147,9 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between border-t border-border bg-card px-5 py-3">
-        <span className="text-[11px] text-muted-foreground">提示：琥珀标签为「副属离调 (V/x)」，紫色标签为「借用色彩和弦 (iv / ♭VII)」</span>
-        <Button type="button" size="sm" variant="outline" className="rounded-lg px-4" onClick={close}>关闭</Button>
+      <div className="studio-dialog-footer justify-between gap-3">
+        <span className="min-w-0 flex-1 text-[11px] text-muted-foreground">提示：琥珀标签为「副属离调 (V/x)」，紫色标签为「借用色彩和弦 (iv / ♭VII)」</span>
+        <Button type="button" size="sm" variant="outline" disabled={busy} className="shrink-0 rounded-lg px-4" onClick={close}>关闭</Button>
       </div>
     </section>
   );

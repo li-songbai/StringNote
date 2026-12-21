@@ -7,6 +7,7 @@ import type { LibrarySummary } from "@/api/studio-types";
 import { StudioDialog } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { usePlatform } from "@/platform";
 import { subscribeAndroidBeforePause } from "@/platform/android";
 import { acquireMulticast, renewMulticast, type ReleaseMulticast } from "@/platform/android-multicast";
@@ -340,16 +341,16 @@ function TransferDetails({ job, busy, verify, decide, cancel }: {
     <div className="tabular-nums rounded-lg bg-accent p-2 text-center text-xl font-bold tracking-widest text-accent-foreground"
       role="status">{code ? `${code.slice(0, 4)} ${code.slice(4)}` : "等待核对码…"}</div>
     <div className="grid grid-cols-2 gap-2">
-      <Button type="button" className="px-2 text-xs" disabled={busy || !code} onClick={() => verify(true)}>两边一致</Button>
       <Button type="button" className="px-2 text-xs" variant="outline" disabled={busy} onClick={() => verify(false)}>不一致，取消</Button>
+      <Button type="button" className="px-2 text-xs" disabled={busy || !code} onClick={() => verify(true)}>两边一致</Button>
     </div>
   </div>;
   if (job.phase === "offer" && job.direction === "receive") return <div className="grid gap-2 text-xs">
     <strong className="break-words text-sm text-foreground">{job.title || "未命名曲谱"}</strong>
     <p className="m-0 text-muted-foreground">{label}{typeof job.bytes === "number" ? ` · ${size(job.bytes)}` : ""}。导入为新曲目，不替换当前曲谱。</p>
     <div className="grid grid-cols-2 gap-2">
-      <Button type="button" className="px-2 text-xs" disabled={busy} onClick={() => decide(true)}>接收并导入</Button>
       <Button type="button" className="px-2 text-xs" variant="outline" disabled={busy} onClick={() => decide(false)}>拒收</Button>
+      <Button type="button" className="px-2 text-xs" disabled={busy} onClick={() => decide(true)}>接收并导入</Button>
     </div>
   </div>;
   if (job.phase === "transfer") {
@@ -360,7 +361,9 @@ function TransferDetails({ job, busy, verify, decide, cancel }: {
       <p role="status" className="m-0 font-semibold text-foreground">
         {job.direction === "receive" ? "正在接收" : "正在发送"}{title ? `《${title}》` : label}{pct !== undefined ? ` · ${pct}%` : "…"}
       </p>
-      <progress max={100} value={pct} className="h-2 w-full accent-[var(--brand)]" aria-label="传输进度" />
+      <div className="h-2 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="传输进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
+        <div className="h-full rounded-full bg-primary transition-[width] duration-150" style={{ width: `${pct ?? 15}%` }} />
+      </div>
       {job.protocolV2 && totalDone > 0 && <p className="m-0 text-muted-foreground">本次连接已导入 {totalDone} 首。</p>}
       <Button type="button" className="justify-self-start px-2 text-xs" variant="outline" disabled={busy} onClick={cancel}>
         {job.protocolV2 ? "断开连接" : "取消传输"}
@@ -508,7 +511,7 @@ export function NearbyIncomingPrompt({ busy = false, shareDialogOpen = false, on
     const committedCount = (job.items ?? []).filter((item) => item.status === "committed").length;
     return (
       <aside aria-label="局域网连接状态"
-        className={`fixed right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 rounded-xl border border-[var(--tint-border)] bg-card px-3 py-2 text-xs shadow-lg ${androidPractice ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))]" : "bottom-10"}`}>
+        className={`fixed right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 rounded-xl border border-[var(--tint-border)] bg-card/95 px-3 py-2 text-xs shadow-lg backdrop-blur-xs ${androidPractice ? "top-[calc(3.5rem+env(safe-area-inset-top))]" : "top-14"}`}>
         <span className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
           <Link2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate">
@@ -538,24 +541,24 @@ export function NearbyIncomingPrompt({ busy = false, shareDialogOpen = false, on
       .filter((item) => checkedItems.has(item.itemId))
       .reduce((acc, item) => acc + item.bytes, 0);
     return (
-      <StudioDialog label="附近设备发来曲谱" className="android-tool-dialog"
-        close={() => void decideBatch(job.id, offer.batchId, [])}>
-        <section className="grid max-h-[84dvh] gap-2.5 overflow-y-auto bg-card p-3 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="m-0 text-sm font-bold text-foreground">
-              {offer.items.length > 1 ? `附近设备发来 ${offer.items.length} 首曲谱` : "附近设备发来曲谱"}
-            </h2>
-            <Button type="button" size="sm" variant="ghost" className="text-xs text-muted-foreground" disabled={!!pending}
-              onClick={() => void act("nearby_disconnect")}>断开连接</Button>
-          </div>
-          <p className="m-0 text-muted-foreground">导入为新曲目，不替换当前曲谱。可取消勾选暂不需要的曲目。</p>
-          <ul className="m-0 grid max-h-56 list-none gap-1 overflow-y-auto rounded-lg border border-border p-1.5">
+      <StudioDialog
+        label={offer.items.length > 1 ? `附近设备发来 ${offer.items.length} 首曲谱` : "附近设备发来曲谱"}
+        description="导入为新曲目，不替换当前曲谱。可取消勾选暂不需要的曲目。"
+        icon={Radio}
+        size="editor"
+        layout="fixed"
+        closeOnBackdrop={false}
+        editor={{ busy: !!pending }}
+        close={() => void decideBatch(job.id, offer.batchId, [])}
+      >
+        <section className="studio-dialog-body grid gap-3 bg-card p-5 text-xs">
+          <ul className="m-0 grid list-none gap-1 rounded-xl border border-border bg-secondary/35 p-1.5">
             {offer.items.map((item) => {
               const checked = checkedItems.has(item.itemId);
               return (
                 <li key={item.itemId}>
-                  <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-secondary/60">
-                    <input type="checkbox" className="size-4 shrink-0 accent-[var(--brand)]" checked={checked}
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-card/90">
+                    <input type="checkbox" className="size-4 shrink-0" checked={checked}
                       disabled={!!pending || busy}
                       onChange={(event) => {
                         setCheckedItems((prev) => {
@@ -576,47 +579,56 @@ export function NearbyIncomingPrompt({ busy = false, shareDialogOpen = false, on
               );
             })}
           </ul>
-          <label className="flex items-center gap-2 rounded-md bg-secondary/45 px-2 py-1.5 text-[11px] text-muted-foreground">
-            <input type="checkbox" className="size-3.5 shrink-0 accent-[var(--brand)]"
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-secondary/45 px-2.5 py-2 text-[11px] text-muted-foreground">
+            <input type="checkbox" className="size-4 shrink-0"
+              disabled={!!pending || busy}
               checked={autoAcceptSessionId === job.id}
               onChange={(event) => setAutoAcceptSessionId(event.target.checked ? job.id : null)} />
             <span>本次连接自动接收该设备后续发来的曲谱（断开后失效，最多 {AUTO_ACCEPT_SESSION_CAP} 首）</span>
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            <Button type="button" className="px-2 text-xs" disabled={!!pending || busy || selectedCount === 0}
-              onClick={() => void decideBatch(job.id, offer.batchId, offer.items.filter((i) => checkedItems.has(i.itemId)).map((i) => i.itemId))}>
-              接收并导入{selectedCount > 0 ? ` (${selectedCount} 首 · ${size(selectedBytes)})` : ""}
-            </Button>
-            <Button type="button" variant="outline" className="px-2 text-xs" disabled={!!pending}
-              onClick={() => void decideBatch(job.id, offer.batchId, [])}>
-              拒收此批（保持连接）
-            </Button>
-          </div>
           {busy && <p className="m-0 text-muted-foreground">当前曲库有操作正在完成，稍后再接收或拒收。</p>}
-          {actionError && <p role="alert" className="m-0 text-destructive">{actionError}</p>}
+          {actionError && <p role="alert" className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive">{actionError}</p>}
         </section>
+        <div className="studio-dialog-footer">
+          <Button type="button" size="sm" variant="ghost" className="mr-auto text-xs text-muted-foreground" disabled={!!pending}
+            onClick={() => void act("nearby_disconnect")}>
+            <Unlink className="size-3.5" aria-hidden="true" />断开连接
+          </Button>
+          <Button type="button" size="sm" variant="outline" className="text-xs" disabled={!!pending}
+            onClick={() => void decideBatch(job.id, offer.batchId, [])}>
+            拒收此批
+          </Button>
+          <Button type="button" size="sm" className="text-xs" disabled={!!pending || busy || selectedCount === 0}
+            onClick={() => void decideBatch(job.id, offer.batchId, offer.items.filter((i) => checkedItems.has(i.itemId)).map((i) => i.itemId))}>
+            接收并导入{selectedCount > 0 ? ` (${selectedCount} 首 · ${size(selectedBytes)})` : ""}
+          </Button>
+        </div>
       </StudioDialog>
     );
   }
 
-  return <StudioDialog label="附近设备传来分享" className="android-tool-dialog"
-    close={() => void act(job.protocolV2 ? "nearby_disconnect" : "nearby_cancel")}>
-    <section className="grid max-h-[84dvh] gap-2.5 overflow-y-auto bg-card p-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="m-0 text-sm font-bold text-foreground">附近设备传来分享</h2>
-        <Button type="button" size="sm" variant="ghost" className="text-xs" disabled={!!pending}
-          onClick={() => void act(job.protocolV2 ? "nearby_disconnect" : "nearby_cancel")}>
-          {job.protocolV2 ? "断开" : "关闭"}
-        </Button>
-      </div>
-      <TransferDetails job={job} busy={!!pending || (busy && job.phase === "offer")}
-        verify={(accept) => void act("nearby_verify", accept)}
-        decide={(accept) => void act("nearby_decide", accept)}
-        cancel={() => void act(job.protocolV2 ? "nearby_disconnect" : "nearby_cancel")} />
-      {busy && job.phase === "offer" && <p className="m-0 text-xs text-muted-foreground">当前曲库有操作正在完成，稍后再接收或关闭拒绝。</p>}
-      {actionError && <p role="alert" className="m-0 text-xs text-destructive">{actionError}</p>}
-    </section>
-  </StudioDialog>;
+  const protectedPhase = job.phase === "verify" || job.phase === "transfer";
+  return (
+    <StudioDialog
+      label="附近设备传来分享"
+      icon={Radio}
+      size="editor"
+      layout="fixed"
+      closeOnBackdrop={!protectedPhase}
+      closeOnEscape={!protectedPhase}
+      editor={{ busy: !!pending }}
+      close={() => void act(job.protocolV2 ? "nearby_disconnect" : "nearby_cancel")}
+    >
+      <section className="studio-dialog-body grid gap-3 bg-card p-5">
+        <TransferDetails job={job} busy={!!pending || (busy && job.phase === "offer")}
+          verify={(accept) => void act("nearby_verify", accept)}
+          decide={(accept) => void act("nearby_decide", accept)}
+          cancel={() => void act(job.protocolV2 ? "nearby_disconnect" : "nearby_cancel")} />
+        {busy && job.phase === "offer" && <p className="m-0 text-xs text-muted-foreground">当前曲库有操作正在完成，稍后再接收或关闭拒绝。</p>}
+        {actionError && <p role="alert" className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</p>}
+      </section>
+    </StudioDialog>
+  );
 }
 
 function PairedSenderPicker({ job, score, source, message, onDisconnect }: {
@@ -765,7 +777,9 @@ function PairedSenderPicker({ job, score, source, message, onDisconnect }: {
                 onClick={() => void abortItem(activeItem.itemId)}>跳过此首</Button>
             )}
           </div>
-          <progress max={100} value={activePct} className="h-1.5 w-full accent-[var(--brand)]" aria-label="当前曲谱发送进度" />
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="当前曲谱发送进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={activePct ?? 0}>
+            <div className="h-full rounded-full bg-primary transition-[width] duration-150" style={{ width: `${activePct ?? 15}%` }} />
+          </div>
         </div>
       )}
 
@@ -796,7 +810,7 @@ function PairedSenderPicker({ job, score, source, message, onDisconnect }: {
       ) : orderedSongs.length === 0 ? (
         <p className="m-0 py-3 text-center text-muted-foreground">没有匹配的曲谱。</p>
       ) : (
-        <ul className="m-0 grid max-h-60 list-none gap-1 overflow-y-auto rounded-lg border border-border bg-card p-1">
+        <ul className="m-0 grid list-none gap-1 rounded-lg border border-border bg-card p-1">
           {orderedSongs.map((song) => {
             const record = latestBySong.get(song.id);
             const inFlight = record?.status === "queued" || record?.status === "offering" || record?.status === "transferring";
@@ -1053,9 +1067,9 @@ export function NearbyTransferSurface({ score, source, message }: {
           </label>
           <p className="m-0 text-muted-foreground">开启发现后，同一局域网的弦笺设备能看到这个名称。不使用系统主机名。</p>
           {nameError && <p role="alert" className="m-0 text-destructive">{nameError}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            <Button type="submit" size="sm" disabled={savingName}>保存名称</Button>
+          <div className="flex flex-wrap justify-end gap-1.5">
             <Button type="button" size="sm" variant="ghost" disabled={savingName} onClick={() => setEditingName(false)}>取消</Button>
+            <Button type="submit" size="sm" disabled={savingName}>保存名称</Button>
           </div>
         </form> : <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="grid min-w-0 gap-0.5">
@@ -1073,14 +1087,14 @@ export function NearbyTransferSurface({ score, source, message }: {
       {context.enabled && context.interfaces.length > 1 && (
         <label className="grid min-w-0 gap-1 rounded-md border border-border/70 px-2 py-1.5 text-muted-foreground">
           <span>当前网络</span>
-          <select aria-label="当前网络" value={context.chosenIp} className="min-w-0 rounded-md border border-border bg-card px-2 py-1.5 text-foreground"
+          <NativeSelect aria-label="当前网络" className="w-full" value={context.chosenIp}
             disabled={context.busy || disabled || (!running && !context.issue)}
             onChange={(event) => void context.changeNetwork(event.target.value)}>
-            <option value="">{context.interfaces.find((entry) => entry.automatic)?.label
+            <NativeSelectOption value="">{context.interfaces.find((entry) => entry.automatic)?.label
               ? "自动 · " + context.interfaces.find((entry) => entry.automatic)?.label
-              : "请选择 Wi-Fi 或网线"}</option>
-            {context.interfaces.map((entry) => <option key={entry.ip} value={entry.ip}>{entry.label || entry.ip}</option>)}
-          </select>
+              : "请选择 Wi-Fi 或网线"}</NativeSelectOption>
+            {context.interfaces.map((entry) => <NativeSelectOption key={entry.ip} value={entry.ip}>{entry.label || entry.ip}</NativeSelectOption>)}
+          </NativeSelect>
         </label>
       )}
       </>}
@@ -1100,7 +1114,7 @@ export function NearbyTransferSurface({ score, source, message }: {
           {!disabled && peers?.length === 0 && <p className="m-0 flex items-center gap-1.5 text-muted-foreground">
             <Search className="size-3.5 shrink-0" aria-hidden="true" />还没有发现设备，请让对方开启发现并保持前台。
           </p>}
-          {!!ordered.length && <ul className="m-0 grid max-h-36 list-none gap-1 overflow-y-auto p-0">{ordered.map((peer) => <li key={peer.deviceId} className="min-w-0">
+          {!!ordered.length && <ul className="m-0 grid list-none gap-1 p-0">{ordered.map((peer) => <li key={peer.deviceId} className="min-w-0">
             <Button type="button" className="h-auto min-h-11 w-full min-w-0 justify-between whitespace-normal px-2.5 py-1.5 text-left" variant="outline" disabled={disabled}
               onClick={() => void connectPeer(peer)}>
               <span className="grid min-w-0 gap-0.5">

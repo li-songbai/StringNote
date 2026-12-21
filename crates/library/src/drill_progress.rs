@@ -88,6 +88,9 @@ fn validate(log: &DrillProgress) -> Result<()> {
 }
 
 pub(super) fn read_drill_progress(conn: &Connection) -> Result<DrillProgress> {
+    if !crate::table_exists(conn, "drill_progress")? {
+        return Ok(DrillProgress::default());
+    }
     let mut statement = conn.prepare("SELECT log_json FROM drill_progress WHERE singleton = 1")?;
     let mut rows = statement.query([])?;
     let Some(row) = rows.next()? else { return Ok(DrillProgress::default()); };

@@ -1,7 +1,10 @@
 use crate::backing::guitar_tone;
 use serde::Serialize;
 use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
-use stringnote_audio::{CustomSoundFont, MAX_CUSTOM_SOUNDFONT_BYTES, set_custom_soundfont};
+use stringnote_audio::{
+    CustomSoundFont, MAX_CUSTOM_SOUNDFONT_BYTES, apply_prepared_custom_soundfont,
+    prepare_custom_soundfont, set_custom_soundfont,
+};
 use tauri::{State, ipc::Request};
 
 const TONES: [&str; 4] = ["steel", "nylon", "electric", "overdrive"];
@@ -139,25 +142,28 @@ fn install_soundfont(state: &SoundFontSlots, tone: &str, filename: &str, bytes: 
     let name: String = filename.chars().filter(|ch| !ch.is_control()).take(180).collect();
     if name.is_empty() { return Err("音色名称无效。".into()); }
     let font = CustomSoundFont::parse(bytes)?;
-    let mut sources = state.sources.lock().map_err(|error| error.to_string())?;
+    let prepared = prepare_custom_soundfont(guitar, font)?;
     fs::create_dir_all(&state.directory).map_err(|error| error.to_string())?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
     let pending = state.directory.join(format!(".{tone}-{stamp}.tmp"));
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(|error| error.to_string())?;
-    let result = (|| {
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending)?;
         file.write_all(MAGIC)?;
         file.write_all(name.as_bytes())?;
         file.write_all(&[0])?;
         file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&pending, slot_path(&state.directory, tone))
+        file.sync_all()
     })();
-    if let Err(error) = result {
-        let _ = fs::remove_file(pending);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&pending);
         return Err(error.to_string());
     }
-    set_custom_soundfont(guitar, Some(font))?;
+    let mut sources = state.sources.lock().map_err(|error| error.to_string())?;
+    if let Err(error) = fs::rename(&pending, slot_path(&state.directory, tone)) {
+        let _ = fs::remove_file(&pending);
+        return Err(error.to_string());
+    }
+    apply_prepared_custom_soundfont(guitar, Some(prepared))?;
     let source = ToneSource { source: Some(name), problem: None };
     sources[index] = source.clone();
     Ok(source)

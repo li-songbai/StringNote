@@ -324,14 +324,24 @@ impl Service {
             if let Some(ad) = local.ad.as_mut()
                 && ad.renewed.elapsed() >= Duration::from_secs(32)
             {
-                ad._handle.take();
-                ad._handle = lan_discovery::publish_nearby(
-                    &ad.device_id,
-                    ad.endpoint,
-                    ad.fingerprint,
-                    stay.device_name.as_deref(),
-                )
-                .ok();
+                let renewed = match ad._handle.as_mut() {
+                    Some(handle) => handle.renew_nearby(
+                        &ad.device_id,
+                        ad.endpoint,
+                        ad.fingerprint,
+                        stay.device_name.as_deref(),
+                    ),
+                    None => Err("no active handle".into()),
+                };
+                if renewed.is_err() {
+                    ad._handle = lan_discovery::publish_nearby(
+                        &ad.device_id,
+                        ad.endpoint,
+                        ad.fingerprint,
+                        stay.device_name.as_deref(),
+                    )
+                    .ok();
+                }
                 ad.renewed = Instant::now();
                 local.detail = ad
                     ._handle
@@ -594,6 +604,17 @@ pub async fn nearby_connect(app: AppHandle, device_id: String) -> Result<Queued,
     tauri::async_runtime::spawn_blocking(move || {
         let service = Arc::clone(&app.state::<NearbyCommands>().0);
         let mut local = service.local.lock().map_err(|error| error.to_string())?;
+        if let Some(existing) = local.outgoing.as_ref()
+            && !existing.preparing
+            && service.engine.status().is_ok_and(|s| {
+                matches!(
+                    s.phase,
+                    "idle" | "sent" | "received" | "disconnected" | "cancelled" | "expired" | "failed"
+                )
+            })
+        {
+            local.outgoing = None;
+        }
         if local.outgoing.is_some() {
             return Err("已有一笔附近连接进行中。".into());
         }
@@ -702,87 +723,102 @@ pub async fn nearby_send(
     revision: i64,
     score: Option<Score>,
 ) -> Result<Queued, String> {
-    let service = Arc::clone(&app.state::<NearbyCommands>().0);
-    let mut local = service.local.lock().map_err(|error| error.to_string())?;
-    if local.outgoing.is_some() {
-        return Err("已有一笔附近传输。".into());
-    }
-    let Foreground {
-        scratch,
-        generation,
-        interface,
-        ..
-    } = local.foreground.as_ref().ok_or("请先开启附近设备发现。")?;
-    let scratch = scratch.clone();
-    let generation = *generation;
-    let interface = *interface;
-    let peer = local
-        .peers
-        .iter()
-        .find(|peer| peer.device_id == device_id && peer.is_fresh())
-        .cloned()
-        .ok_or("该设备已不在附近，请刷新列表。")?;
-    if !local_interfaces()?.contains(&interface) || !on_subnet(interface, *peer.endpoint.ip()) {
-        return Err("对方已不在同一个局域网，请刷新。".into());
-    }
-    service.engine.suspend_idle_receive()?;
-    local.last = None;
-    local.ad = None;
-    let request_id = format!("out-{}", service.sequence.fetch_add(1, Ordering::Relaxed));
-    local.outgoing = Some(Outgoing {
-        id: request_id.clone(),
-        kind: Some(kind),
-        peer_label: (!peer.label.trim().is_empty()).then(|| peer.label.clone()),
-        preparing: true,
-        title: score
-            .as_ref()
-            .map_or_else(|| "当前曲谱".into(), |value| value.title.clone()),
-    });
-    drop(local);
-    let pending = request_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let library = app.state::<Mutex<Library>>();
-        let staged =
-            lan_nearby_files::prepare(&scratch, &library, &id, Some(revision), score, kind);
-        let Ok(mut local) = service.local.lock() else {
-            return;
-        };
-        if local
-            .foreground
-            .as_ref()
-            .is_none_or(|stay| stay.generation != generation)
+        let service = Arc::clone(&app.state::<NearbyCommands>().0);
+        let mut local = service.local.lock().map_err(|error| error.to_string())?;
+        if let Some(existing) = local.outgoing.as_ref()
+            && !existing.preparing
+            && service.engine.status().is_ok_and(|s| {
+                matches!(
+                    s.phase,
+                    "idle" | "sent" | "received" | "disconnected" | "cancelled" | "expired" | "failed"
+                )
+            })
         {
-            return;
+            local.outgoing = None;
         }
-        let Some(outgoing) = local
-            .outgoing
-            .as_mut()
-            .filter(|outgoing| outgoing.id == pending)
-        else {
-            return;
-        };
-        let result = staged.and_then(|(title, file)| {
-            if !peer.is_fresh() || !local_interfaces()?.contains(&interface) {
-                return Err("对方设备已离线或本机网络已变化，请刷新列表。".into());
-            }
-            outgoing.title = title;
-            service.engine.start_send(
-                peer.endpoint,
-                &hex(&peer.fingerprint),
-                kind,
-                &outgoing.title,
-                file,
-            )
+        if local.outgoing.is_some() {
+            return Err("已有一笔附近传输。".into());
+        }
+        let Foreground {
+            scratch,
+            generation,
+            interface,
+            ..
+        } = local.foreground.as_ref().ok_or("请先开启附近设备发现。")?;
+        let scratch = scratch.clone();
+        let generation = *generation;
+        let interface = *interface;
+        let peer = local
+            .peers
+            .iter()
+            .find(|peer| peer.device_id == device_id && peer.is_fresh())
+            .cloned()
+            .ok_or("该设备已不在附近，请刷新列表。")?;
+        if !local_interfaces()?.contains(&interface) || !on_subnet(interface, *peer.endpoint.ip()) {
+            return Err("对方已不在同一个局域网，请刷新。".into());
+        }
+        service.engine.suspend_idle_receive()?;
+        local.last = None;
+        local.ad = None;
+        let request_id = format!("out-{}", service.sequence.fetch_add(1, Ordering::Relaxed));
+        local.outgoing = Some(Outgoing {
+            id: request_id.clone(),
+            kind: Some(kind),
+            peer_label: (!peer.label.trim().is_empty()).then(|| peer.label.clone()),
+            preparing: true,
+            title: score
+                .as_ref()
+                .map_or_else(|| "当前曲谱".into(), |value| value.title.clone()),
         });
-        match result {
-            Ok(()) => outgoing.preparing = false,
-            Err(error) => {
-                local.last = Some(Job::outgoing(outgoing, "failed", Some(error)));
-                local.outgoing = None;
+        drop(local);
+        let pending = request_id.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let library = app.state::<Mutex<Library>>();
+            let staged =
+                lan_nearby_files::prepare(&scratch, &library, &id, Some(revision), score, kind);
+            let Ok(mut local) = service.local.lock() else {
+                return;
+            };
+            if local
+                .foreground
+                .as_ref()
+                .is_none_or(|stay| stay.generation != generation)
+            {
+                return;
             }
-        }
-    });
-    Ok(Queued { id: request_id })
+            let Some(outgoing) = local
+                .outgoing
+                .as_mut()
+                .filter(|outgoing| outgoing.id == pending)
+            else {
+                return;
+            };
+            let result = staged.and_then(|(title, file)| {
+                if !peer.is_fresh() || !local_interfaces()?.contains(&interface) {
+                    return Err("对方设备已离线或本机网络已变化，请刷新列表。".into());
+                }
+                outgoing.title = title;
+                service.engine.start_send(
+                    peer.endpoint,
+                    &hex(&peer.fingerprint),
+                    kind,
+                    &outgoing.title,
+                    file,
+                )
+            });
+            match result {
+                Ok(()) => outgoing.preparing = false,
+                Err(error) => {
+                    local.last = Some(Job::outgoing(outgoing, "failed", Some(error)));
+                    local.outgoing = None;
+                }
+            }
+        });
+        Ok(Queued { id: request_id })
+    })
+    .await
+    .map_err(|_| "发起附近传输未完成。".to_owned())?
 }
 
 #[tauri::command]

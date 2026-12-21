@@ -46,7 +46,8 @@ export function AboutDeveloper() {
         <p>如果弦笺帮到了你，愿意的话，可以请我喝杯咖啡。随意就好，不影响软件使用。谢谢你用弦笺！</p>
         <div className="flex flex-wrap gap-2">
           {support.map((method) => (
-            <Button key={method.label} type="button" variant="outline" aria-expanded={selected === method}
+            <Button key={method.label} type="button" variant={selected === method ? "secondary" : "outline"}
+              aria-expanded={selected === method} aria-pressed={selected === method}
               onClick={() => {
                 setFailedImage(null);
                 setSelected((current) => current === method ? null : method);

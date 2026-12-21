@@ -71,7 +71,11 @@ impl Library {
     }
 
     fn write_backup<W: Write + Seek>(&self, output: W) -> Result<W> {
-        let temp_dir = tempfile::tempdir()?;
+        let temp_dir = if self.is_read_only() {
+            tempfile::tempdir()?
+        } else {
+            tempfile::tempdir_in(&self.directory)?
+        };
         let snapshot_path = temp_dir.path().join("stringnote.db");
         let path_str = snapshot_path.to_str().ok_or("无法生成临时曲库备份路径。")?;
         // VACUUM INTO writes a separate snapshot; the source database may be read-only.
