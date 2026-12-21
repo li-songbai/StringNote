@@ -4,11 +4,30 @@ import { Button } from "@/components/ui/button";
 
 export type DialogFeedback = { text: string; error: boolean };
 
-export function StudioDialog({ label, close, children, editor, returnToScore = false, appearance, description, className, icon, feedback = editor?.feedback }: {
+export function StudioDialog({
+  label,
+  close,
+  children,
+  editor,
+  returnToScore = false,
+  appearance,
+  size,
+  layout = "scroll",
+  closeOnBackdrop = true,
+  closeOnEscape = true,
+  description,
+  className,
+  icon,
+  feedback = editor?.feedback,
+}: {
   label: string;
   close: () => void;
   returnToScore?: boolean;
   appearance?: "settings" | "danger";
+  size?: "editor" | "tool" | "score" | "wide" | "workbench";
+  layout?: "scroll" | "fixed";
+  closeOnBackdrop?: boolean;
+  closeOnEscape?: boolean;
   description?: string;
   icon?: typeof PencilLine;
   className?: string;
@@ -24,6 +43,17 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   const initialFeedback = useRef(feedback);
   const error = feedback?.error && feedback !== initialFeedback.current ? feedback.text : undefined;
   const dismiss = () => { if (!editor?.busy) close(); };
+  const sizeClass = size === "tool"
+    ? "studio-tool-dialog"
+    : size === "score"
+      ? "studio-score-dialog"
+      : size === "wide"
+        ? "studio-wide-dialog"
+        : size === "workbench"
+          ? "tab-workbench"
+          : size === "editor"
+            ? "studio-editor-dialog"
+            : undefined;
   useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -31,8 +61,16 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
   }, []);
   return <dialog ref={ref} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
     aria-describedby={editor && description ? `${titleId}-description` : undefined} data-appearance={appearance}
-    className={["studio-dialog", editor && "studio-editor-dialog", returnToScore && editor && "studio-score-dialog", className].filter(Boolean).join(" ")}
+    className={[
+      "studio-dialog",
+      editor && "studio-editor-dialog",
+      returnToScore && editor && "studio-score-dialog",
+      sizeClass,
+      layout === "fixed" && "studio-dialog-fixed",
+      className,
+    ].filter(Boolean).join(" ")}
     onPointerDownCapture={(event) => {
+      if (!closeOnBackdrop) { backdropPress.current = false; return; }
       const bounds = event.currentTarget.getBoundingClientRect();
       backdropPress.current = event.isPrimary && event.button === 0 && event.target === event.currentTarget
         && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom);
@@ -42,7 +80,7 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
       const startedOnBackdrop = backdropPress.current;
       backdropPress.current = false;
       // A click retargeted to the dialog after selecting text inside it is not a dismissal.
-      if (!startedOnBackdrop || event.detail === 0 || event.target !== event.currentTarget) return;
+      if (!closeOnBackdrop || !startedOnBackdrop || event.detail === 0 || event.target !== event.currentTarget) return;
       const bounds = event.currentTarget.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
     }}
@@ -51,11 +89,11 @@ export function StudioDialog({ label, close, children, editor, returnToScore = f
         || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)
         || event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) return;
       event.preventDefault();
-      dismiss();
+      if (closeOnEscape) dismiss();
     }}
     onCancel={(event) => {
       event.preventDefault();
-      if (!event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) dismiss();
+      if (closeOnEscape && !event.currentTarget.querySelector('[role="listbox"][data-state="open"], [role="menu"][data-state="open"]')) dismiss();
     }}>
     {editor && <header className="studio-editor-dialog-header">
       {CaptionIcon && <span className="studio-dialog-emblem"><CaptionIcon aria-hidden="true" /></span>}
