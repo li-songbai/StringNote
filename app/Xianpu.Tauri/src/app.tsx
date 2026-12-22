@@ -4,10 +4,11 @@ import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft, ChevronRight, FilePlus2, FolderOpen, Guitar, Mic, QrCode, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddPaletteChord } from "@/components/add-palette-chord";
+import { ClipboardShareDialog } from "@/components/clipboard-share-dialog";
 import { ComposeToolbar } from "@/components/compose-toolbar";
 import {
   applyLegacyPreferences,
@@ -24,19 +25,19 @@ import { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import type { ScoreHeaderEdit } from "@/components/score-header";
 import { StudioDialog } from "@/components/studio-dialog";
+import { StudioDrawerDialog } from "@/components/studio-drawer-dialog";
 import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
+import { StudioWelcome } from "@/components/studio-welcome";
 import { ScoreArrangement } from "@/components/score-arrangement";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Toaster } from "@/components/ui/sonner";
-import { combineCustomChords, hasNonstandardChordTuning, mergeCustomVoicings, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
-import { decodeShareInput, looksLikeShareInput } from "@/share-code";
+import { combineCustomChords, hasNonstandardChordTuning, mergeCustomVoicings, paletteKeyName, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import { maintainDrillProgress } from "@/drill-progress-store";
 import { maintainNotebook } from "@/notebook-store";
 import { maintainRealSongDeck } from "@/real-song-deck";
-import { commonChordPalette, type CapoRecommendation } from "@/harmony";
+import { commonChordPalette } from "@/harmony";
 import { readRecentLibrary, rememberRecentSong, writeRecentLibrary } from "@/library-recent";
 import { editableScoreLayout, layoutScore, type Score } from "@/score";
 import { createSerialQueue, describeComposeCommand, QUEUEABLE_COMPOSE_COMMANDS, STRUCTURAL_TAB_EDIT_KINDS } from "@/command-queue";
@@ -59,24 +60,21 @@ import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
 import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferences } from "@/platform/library-layout";
-import { playAndroidTabPreview, readAndroidClipboard, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
+import { playAndroidTabPreview, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
 import { isSameScoreRevision, revealLibraryRow, type ComposeTab, type LibrarySort, type OverlayDrawer, type ScoreRevision, type StudioMode } from "@/api/studio-types";
+import { useClipboardShare } from "@/hooks/use-clipboard-share";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
 import { useLibraryAdmin } from "@/hooks/use-library-admin";
 import { useScoreIo } from "@/hooks/use-score-io";
 import { useScoreViewport } from "@/hooks/use-score-viewport";
 
-const AiImport = lazy(() => import("@/components/ai-import").then((m) => ({ default: m.AiImport })));
 const CommandPalette = lazy(() => import("@/components/command-palette").then((m) => ({ default: m.CommandPalette })));
-const HarmonyAssistant = lazy(() => import("@/components/harmony-assistant").then((m) => ({ default: m.HarmonyAssistant })));
 const SettingsPanel = lazy(() => import("@/components/settings-panel").then((m) => ({ default: m.SettingsPanel })));
-const SharePanel = lazy(() => import("@/components/share-panel").then((m) => ({ default: m.SharePanel })));
 const ShortcutsDialog = lazy(() => import("@/components/shortcuts-dialog").then((m) => ({ default: m.ShortcutsDialog })));
 const TabWorkbench = lazy(() => import("@/components/tab-workbench").then((m) => ({ default: m.TabWorkbench })));
 const TheoryStudio = lazy(() => import("@/components/theory-studio").then((m) => ({ default: m.TheoryStudio })));
 const TransposeScoreDialog = lazy(() => import("@/components/transpose-score-dialog").then((m) => ({ default: m.TransposeScoreDialog })));
-const Tuner = lazy(() => import("@/components/tuner").then((m) => ({ default: m.Tuner })));
 const lazyFallback = <div className="flex items-center justify-center p-8 text-xs text-muted-foreground">正在加载模块…</div>;
 
 export function App() {
@@ -217,10 +215,14 @@ export function App() {
   const [voicings, setVoicings] = useState<Voicings>({});
   const [voicingRequestDone, setVoicingRequestDone] = useState("");
   const [libraryCustomChords, setLibraryCustomChords] = useState<CustomPaletteChord[]>([]);
-  const [clipboardShare, setClipboardShare] = useState<{ score: Score; raw: string } | null>(null);
+  const { clipboardShare, setClipboardShare } = useClipboardShare({
+    androidPractice: platform.androidPractice,
+    busyRef,
+    drawer,
+    commandOpen,
+  });
   const [legacyPrompt, setLegacyPrompt] = useState<LegacyLibraryDetection | null>(null);
   const legacyCheckedRef = useRef(false);
-  const seenClipboardShare = useRef("");
   const chordDisplay = score?.ChordDisplayMode ?? "first-diagram";
   const overview = score?.ShowChordGuide ?? true;
   const columnMode: 0 | 1 | 2 = score?.ColumnMode === 1 || score?.ColumnMode === 2 ? score.ColumnMode : 0;
@@ -271,48 +273,6 @@ export function App() {
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, [libraryVersion]);
-
-  useEffect(() => {
-    let checking = false;
-    let disposed = false;
-    let retry: number | undefined;
-    const checkClipboard = async (remaining = 1) => {
-      if (disposed || checking || busyRef.current || drawer !== "none" || commandOpen || clipboardShare
-        || document.visibilityState === "hidden") return;
-      if (!platform.androidPractice && !navigator.clipboard?.readText) return;
-      checking = true;
-      try {
-        const item = platform.androidPractice ? await readAndroidClipboard() : undefined;
-        if (item && !item.focused) {
-          if (remaining) retry = window.setTimeout(() => void checkClipboard(remaining - 1), 300);
-          return;
-        }
-        const text = (item ? item.text ?? "" : await navigator.clipboard.readText()).trim();
-        if (disposed || !text || text === seenClipboardShare.current || !looksLikeShareInput(text)) return;
-        const decoded = await decodeShareInput(text);
-        if (!disposed) {
-          seenClipboardShare.current = text;
-          setClipboardShare({ score: decoded, raw: text });
-        }
-      } catch {
-        // Permission or damaged contents: the manual paste form gives a specific error.
-      } finally {
-        checking = false;
-      }
-    };
-    const onFocus = () => { window.clearTimeout(retry); void checkClipboard(); };
-    window.addEventListener("focus", onFocus);
-    if (platform.androidPractice) {
-      document.addEventListener("visibilitychange", onFocus);
-      onFocus();
-    }
-    return () => {
-      disposed = true;
-      window.clearTimeout(retry);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [drawer, commandOpen, clipboardShare, platform.androidPractice]);
 
   useEffect(() => {
     const names: string[] = JSON.parse(voicingRequest);
@@ -1349,37 +1309,12 @@ export function App() {
                   />
                 </div>
               ) : (
-                <Card className="studio-welcome">
-                  <svg className="welcome-neck" viewBox="0 0 480 112" aria-hidden="true">
-                    {[36, 118, 195, 268, 337, 402, 464].map(x => (
-                      <line key={x} x1={x} x2={x} y1="12" y2="100" stroke="currentColor" strokeWidth={x === 36 ? 5 : 1.5} />
-                    ))}
-                    {[16, 32, 48, 64, 80, 96].map((y, i) => (
-                      <line key={y} x2="480" y1={y} y2={y} stroke="currentColor" strokeWidth={1 + i * .24} />
-                    ))}
-                    {[[77, 32], [157, 64], [232, 80]].map(([x, y], i) => (
-                      <g key={x}>
-                        <circle cx={x} cy={y} r="12" fill="var(--brand)" />
-                        <text x={x} y={y + 4} textAnchor="middle" fill="var(--primary-fg)" fontSize="12" fontWeight="bold">{i + 1}</text>
-                      </g>
-                    ))}
-                  </svg>
-                  <div className="grid justify-items-center gap-2 px-4">
-                    <h2 className="text-xl font-semibold">弦笺 · StringNote</h2>
-                    <p className="text-sm text-muted-foreground">从曲库选一首歌，或开始写一份新谱。</p>
-                  </div>
-                  <div className="flex flex-wrap justify-center gap-2 px-4">
-                    <Button type="button" disabled={busy} onClick={() => importFileRef.current?.click()}>
-                      <FolderOpen aria-hidden="true" />导入曲谱
-                    </Button>
-                    <Button type="button" variant="outline" disabled={busy} onClick={libraryAdmin.createBlankScore}>
-                      <FilePlus2 aria-hidden="true" />新建曲谱
-                    </Button>
-                  </div>
-                  <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => switchMode("theory")}>
-                    <Guitar aria-hidden="true" />打开乐理指板
-                  </Button>
-                </Card>
+                <StudioWelcome
+                  busy={busy}
+                  onImportFile={() => importFileRef.current?.click()}
+                  onCreateBlank={libraryAdmin.createBlankScore}
+                  onOpenTheory={() => switchMode("theory")}
+                />
               )
             )}
           </main>
@@ -1536,45 +1471,23 @@ export function App() {
       )}
 
       {clipboardShare && (
-        <StudioDialog
-          label="检测到剪贴板中的弦笺分享曲谱"
-          icon={QrCode}
-          description="来自微信/QQ 或其他设备的分享口令，可直接导入本地曲库并打开编辑。"
-          close={() => { if (!busy) setClipboardShare(null); }}
-          editor={{ busy, feedback: status }}
-        >
-          <div className="grid gap-4 p-5">
-            <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3.5">
-              <div className="break-words text-base font-bold text-foreground">
-                《{clipboardShare.score.Title?.trim() || "未命名曲谱"}》
-              </div>
-              <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                {clipboardShare.score.Artist?.trim() && <span className="break-words">原唱：{clipboardShare.score.Artist.trim()}</span>}
-                {(clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey) && (
-                  <span>调号：{clipboardShare.score.SelectedKey || clipboardShare.score.OriginalKey}</span>
-                )}
-                {clipboardShare.score.Capo && <span>变调夹：{clipboardShare.score.Capo}</span>}
-                <span>
-                  {clipboardShare.score.Lines.length} 行歌词 · {clipboardShare.score.TabSections.length} 段六线谱
-                </span>
-              </div>
-            </div>
-            <div className="studio-dialog-actions">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => setClipboardShare(null)}>忽略</Button>
-              <Button type="button" disabled={busy} onClick={() => {
-                const target = clipboardShare.score;
-                void perform(async () => {
-                  const bytes = new TextEncoder().encode(JSON.stringify(target));
-                  open(await invokeBinary<OpenScore>("import_score", bytes));
-                  switchMode("compose");
-                  refreshLibrary();
-                  setClipboardShare(null);
-                  message(`已从剪贴板导入曲谱《${target.Title?.trim() || "未命名曲谱"}》。`);
-                });
-              }}>{busy ? "正在导入…" : "立即导入曲库"}</Button>
-            </div>
-          </div>
-        </StudioDialog>
+        <ClipboardShareDialog
+          candidate={clipboardShare}
+          busy={busy}
+          feedback={status}
+          onClose={() => setClipboardShare(null)}
+          onImport={() => {
+            const target = clipboardShare.score;
+            void perform(async () => {
+              const bytes = new TextEncoder().encode(JSON.stringify(target));
+              open(await invokeBinary<OpenScore>("import_score", bytes));
+              switchMode("compose");
+              refreshLibrary();
+              setClipboardShare(null);
+              message(`已从剪贴板导入曲谱《${target.Title?.trim() || "未命名曲谱"}》。`);
+            });
+          }}
+        />
       )}
 
       {tabTarget !== null && current && (
@@ -1620,124 +1533,33 @@ export function App() {
       )}
 
       {drawer !== "none" && !androidSettingsOpen && (drawer !== "harmony" || mode === "compose" || mode === "practice") && (
-        <StudioDialog key={drawer}
-          label={{
-            tuner: "吉他调音器",
-            share: "分享与导入曲谱",
-            harmony: `选调与和声 · ${current?.score.Title || "当前曲谱"}`,
-            ai: "AI 识谱与编排",
-            settings: "设置",
-          }[drawer]}
-          icon={{
-            tuner: Mic,
-            share: QrCode,
-            harmony: Sparkles,
-            ai: Sparkles,
-            settings: undefined,
-          }[drawer]}
-          size={drawer === "settings" ? undefined : drawer === "ai" ? "score" : "tool"}
-          layout={drawer === "settings" ? "scroll" : "fixed"}
-          editor={{
-            busy: busy || drawerBusy,
-            feedback: drawer === "settings" || drawer === "ai" || drawer === "harmony" ? status : undefined,
-          }}
-          appearance={drawer === "settings" ? "settings" : undefined}
-          className={drawer === "tuner" ? "android-tuner-dialog" : ["ai", "share", "harmony"].includes(drawer) ? "android-tool-dialog" : undefined}
-          description={{
-            tuner: mobileTask ? undefined : "选择调弦方式，自动识弦或点击单弦锁定并试听基准音。",
-            share: mobileTask ? undefined : "通过口令、二维码、曲谱文件或局域网与好友互传曲谱。",
-            harmony: "比较变调夹位置和横按次数，查看各段和弦的调内功能与借用关系。",
-            ai: "① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴谱面 JSON，预检后再确认导入。",
-            settings: "管理曲库、备份、声音和窗口偏好。",
-          }[drawer]}
-          close={() => { if (!busy && !drawerBusy) { setDrawerBusy(false); setDrawer("none"); } }}>
-          {drawer === "tuner" && <Suspense fallback={lazyFallback}><Tuner compactAndroid={mobileTask} onClose={() => { if (!busy) setDrawer("none"); }} /></Suspense>}
-          {drawer === "settings" && (
-            settingsContent
-          )}
-          {drawer === "share" && (
-            <Suspense fallback={lazyFallback}>
-              <SharePanel score={current?.score} initialTab={shareInitialTab} busy={busy}
-                onBusyChange={setDrawerBusy}
-                close={() => { if (!busy && !drawerBusy) setDrawer("none"); }} message={message}
-                nearbyScore={current ? { id: current.id, revision: current.revision, hasBacking: !!current.backing } : undefined}
-                onLanImported={refreshLibrary}
-                onImportFile={scoreIo.importFile}
-                onExportScore={() => scoreIo.exportFile("xianpu.json")}
-                onImport={async (incoming) => !!await perform(async () => {
-                  const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-                  open(await invokeBinary<OpenScore>("import_score", bytes));
-                  if (platform.androidPractice) switchMode("compose");
-                  refreshLibrary();
-                  message(`已从分享导入《${incoming.Title || "未命名歌曲"}》。`);
-                  return true;
-                })} />
-            </Suspense>
-          )}
-          {drawer === "harmony" && current && (
-            <Suspense fallback={lazyFallback}>
-              <HarmonyAssistant score={current.score} busy={busy} close={() => { if (!busy) setDrawer("none"); }}
-                onInspectChord={(chordName) => {
-                  if (busy) return;
-                  setDrawer("none");
-                  setInspectChord(chordName);
-                  switchMode("theory");
-                }}
-                onAudition={mode === "compose" ? (names, capo) => void perform(async () => {
-                  const candidates = await invoke<Voicings>("score_chord_voicings", { names: [...new Set(names)] });
-                  const frets = names.flatMap((name) => {
-                    const shape = selectedVoicing(candidates[name]);
-                    return shape ? [shape.frets] : [];
-                  });
-                  if (!frets.length) { message("没有可试听的和弦指法。", true); return; }
-                  if (frets.length === 1) await invoke("audition_score_chord", { frets: frets[0], capo, tone: composeTone });
-                  else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 92 });
-                }) : undefined}
-                onApplyCapo={(rec: CapoRecommendation) => {
-                  void perform(async () => {
-                    const selected = useSession.getState().current;
-                    if (!selected) return;
-                    const detailed = await invoke<ScoreState>("apply_capo_recommendation", {
-                      id: selected.id, revision: selected.revision, toKey: rec.playKey, capo: rec.capo,
-                    });
-                    useSession.getState().acceptEdit(selected.id, detailed);
-                    setLibraryVersion((version) => version + 1);
-                    message(`已切换为 ${rec.playKey} 调指法 · 变调夹 ${rec.capo} 品（可撤销）。`);
-                  });
-                }} />
-            </Suspense>
-          )}
-          {drawer === "ai" && (
-            <Suspense fallback={lazyFallback}>
-              <AiImport key={JSON.stringify([arrangeCurrentSong, fretboardSolo])}
-                arrangeCurrentSong={arrangeCurrentSong} initialArrangement={fretboardSolo}
-                busy={busy} onBusyChange={setDrawerBusy}
-                scoreId={current?.id} revision={current?.revision} currentTitle={current?.score.Title}
-                close={() => { if (!busy && !drawerBusy) setDrawer("none"); }}
-                message={message} importScore={async (incoming, target, preserveIntro, summary) => {
-                  if (target) {
-                    const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`, target);
-                    if (edited) {
-                      if (mode === "compose" && incoming.TabSections.length) {
-                        setRevealTab(edited.TabSections.length - incoming.TabSections.length);
-                      }
-                      setDrawer("none");
-                    }
-                    return !!edited;
-                  } else {
-                    return !!await perform(async () => {
-                      const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-                      open(await invokeBinary<OpenScore>("import_score", bytes));
-                      refreshLibrary();
-                      setDrawer("none");
-                      message(`已导入 AI 识谱结果，并存入曲库。 ${summary}`);
-                      return true;
-                    });
-                  }
-                }} />
-            </Suspense>
-          )}
-        </StudioDialog>
+        <StudioDrawerDialog
+          drawer={drawer}
+          mode={mode}
+          mobileTask={mobileTask}
+          androidPractice={platform.androidPractice}
+          current={current}
+          busy={busy}
+          drawerBusy={drawerBusy}
+          status={status}
+          composeTone={composeTone}
+          shareInitialTab={shareInitialTab}
+          arrangeCurrentSong={arrangeCurrentSong}
+          fretboardSolo={fretboardSolo}
+          settingsContent={settingsContent}
+          setDrawer={setDrawer}
+          setDrawerBusy={setDrawerBusy}
+          setInspectChord={setInspectChord}
+          setRevealTab={setRevealTab}
+          switchMode={switchMode}
+          perform={perform}
+          mutate={mutate}
+          open={open}
+          refreshLibrary={refreshLibrary}
+          onImportFile={scoreIo.importFile}
+          onExportScore={() => scoreIo.exportFile("xianpu.json")}
+          message={message}
+        />
       )}
 
       {commandOpen && (

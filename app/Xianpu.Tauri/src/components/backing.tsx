@@ -1,113 +1,20 @@
 import { usePlatform } from "@/platform";
-import { acquireAndroidAudio, releaseAndroidAudio } from "@/platform/android";
+import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidAudioPause } from "@/platform/android";
 import { BeatStrip } from "@/components/metronome";
-import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowDownToLine, ChevronDown, Link2Off, Package, Pause, Play, Repeat2, SkipBack, SlidersHorizontal, Square, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { StudioSelect } from "@/components/studio-select";
-import { guitarTones, readPracticeGain, usePlaybackClock, usePracticeVolumes, volumePercentToGain, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
+import { readPracticeGain, usePlaybackClock, usePracticeVolumes, volumePercentToGain, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
 import { backingBpmBounds, computeCoupledBackingSpeed, effectiveBackingBpm, formatCompactLoopTime, formatPracticeVolumeSummary, hasMutedPracticeChannel, interpolateBackingSeconds, isPracticeHotkeyBlocked, isValidBackingBpm, roundBackingSpeed, scoreBaseBpmMismatch, type BackingClockAnchor } from "@/backing-tempo";
 import { tabTitle, type TabSection } from "@/tab";
-import { subscribeAndroidAudioPause } from "@/platform/android";
 import { practiceSegmentBounds, practiceSegmentKey, practiceSegmentScoreKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments, type PracticeSegment } from "@/practice-segments";
-
-function formatTime(value: number) {
-  const centiseconds = Math.max(0, Math.round(value * 100));
-  return `${Math.floor(centiseconds / 6000)}:${((centiseconds % 6000) / 100).toFixed(2).padStart(5, "0")}`;
-}
-
-function seekableTime(seconds: number, duration: number, loopRange: [number, number] | null) {
-  const min = loopRange?.[0] ?? 0;
-  const end = loopRange?.[1] ?? duration;
-  const max = Math.max(min, end - Math.min(0.001, (end - min) / 2));
-  return Math.max(min, Math.min(seconds, max));
-}
-
-type StartOptions = {
-  paused?: boolean;
-  position?: number;
-  offset?: number;
-  speed?: number;
-  bpm?: number;
-  follow?: BackingFollow;
-};
-
-function Progress({ canSeek, seek, loopRange, restrictLoop }: {
-  canSeek: boolean;
-  seek: (seconds: number) => Promise<void>;
-  loopRange: [number, number] | null;
-  restrictLoop: boolean;
-}) {
-  const seconds = usePlaybackClock((clock) => clock.seconds);
-  const duration = usePlaybackClock((clock) => clock.duration);
-  const [target, setTarget] = useState<number | null>(null);
-  const pending = useRef<number | null>(null);
-  const position = target ?? seconds ?? loopRange?.[0] ?? 0;
-  const seekLimits = restrictLoop ? loopRange : null;
-
-  function reset() {
-    pending.current = null;
-    setTarget(null);
-  }
-  function commit(fallback?: number) {
-    const next = pending.current ?? fallback ?? null;
-    reset();
-    if (canSeek && next !== null) void seek(seekableTime(next, duration, seekLimits));
-  }
-
-  return <div className="practice-backing-progress">
-    <div className="practice-backing-seek">
-      <div className="practice-backing-track" aria-hidden="true">
-        {duration > 0 && loopRange && <span className="practice-backing-loop-span"
-          style={{ left: `${100 * loopRange[0] / duration}%`, width: `${100 * (loopRange[1] - loopRange[0]) / duration}%` }} />}
-      </div>
-      <Slider id="backing-seek"
-        className="practice-backing-scrubber [&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-transparent [&_[data-slot=slider-range]]:bg-emerald-400/75 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-emerald-200 [&_[data-slot=slider-thumb]]:bg-emerald-50"
-        aria-label={seekLimits ? "在 A–B 循环内定位" : "伴奏播放位置"}
-        aria-valuetext={formatTime(position) + " / " + formatTime(duration)}
-        title={seekLimits ? "松开定位到循环内" : "松开定位；也可用方向键调整"}
-        step={0.01} min={0} max={duration || 1} value={[position]}
-        disabled={!canSeek || duration <= 0}
-        onValueChange={([next]) => {
-          if (typeof next !== "number") return;
-          pending.current = seekableTime(next, duration, seekLimits);
-          setTarget(pending.current);
-        }}
-        onValueCommit={([next]) => commit(next)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && pending.current !== null) {
-            event.stopPropagation();
-            reset();
-          }
-        }} />
-    </div>
-    <output id="backing-position" aria-label="伴奏进度" aria-live="off">
-      {formatTime(position)} / {formatTime(duration)}
-    </output>
-  </div>;
-}
-
-function initialMeter(sections: TabSection[]) {
-  const meter = sections[0]?.Bars[0]?.TimeSignature || sections[0]?.TimeSignature;
-  return meter === "6/8" ? 6 : meter === "3/4" ? 3 : meter === "2/4" ? 2 : 4;
-}
-
-const rememberedCueByScore = new Map<string, number>();
-
-type BackingFollow = {
-  enabled: boolean;
-  click: boolean;
-  meter: number;
-  section: string;
-  tone: GuitarTone;
-};
+import { BackingProgress } from "@/components/backing/backing-progress";
+import { BackingAlignPanel, BackingExactLoopEditor, BackingSegmentsPanel, BackingSoundPanel, BackingSpeedPanel, BackingSyncPanel } from "@/components/backing/backing-panels";
+import { formatTime, initialMeter, rememberedCueByScore, type BackingFollow, type StartOptions } from "@/components/backing/backing-utils";
 
 export function Backing({
   compactAndroid = false,
@@ -994,259 +901,110 @@ export function Backing({
     });
   }
 
-  const speedPanelBody = (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <strong className="text-xs font-semibold">伴奏速度</strong>
-        <small className="text-muted-foreground tabular-nums">
-          原速 {baseIsValid ? baseBpm : "未设"} · 当前约 {effectiveBpm ?? "—"} BPM
-        </small>
-      </div>
-      <div className="grid grid-cols-4 gap-1">
-        {[1, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5].map((value) => {
-          const active = Math.abs(speed - value) < 0.001;
-          return (
-            <Button key={value} type="button" size="xs" variant={active ? "secondary" : "outline"}
-              aria-pressed={active} disabled={busy || exportDisabled} onClick={() => applySpeed(value)}>
-              {value.toFixed(2)}x
-            </Button>
-          );
-        })}
-      </div>
-      <div className="flex items-center gap-1">
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed <= 0.5}
-          onClick={() => applySpeed(Math.max(0.5, speed - 0.05))}>−0.05x</Button>
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || speed >= 1.5}
-          onClick={() => applySpeed(Math.min(1.5, speed + 0.05))}>+0.05x</Button>
-        <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={(event) => { event.preventDefault(); applySpeed(Number(speedDraft)); }}>
-          <Input aria-label="自定义伴奏倍率" className="h-7 min-w-0 flex-1 text-xs tabular-nums" type="number" min="0.5" max="1.5" step="0.001" required
-            value={speedDraft} onChange={(event) => setSpeedDraft(event.currentTarget.value)} />
-          <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled}>应用</Button>
-        </form>
-      </div>
-      <div className="w-full border-t border-border pt-2">
-        <form className="flex items-center gap-1" noValidate onSubmit={(event) => {
-          event.preventDefault();
-          applyTargetBpm(tempoDraft || String(effectiveBpm ?? ""), true);
-        }}>
-          <Input aria-label="目标练习 BPM" className="h-7 text-xs tabular-nums" type="number" step="1"
-            min={bpmBounds?.min}
-            max={bpmBounds?.max}
-            placeholder={bpmBounds ? `目标 BPM（${bpmBounds.min}–${bpmBounds.max}）` : String(effectiveBpm ?? "")}
-            value={tempoDraft}
-            onChange={(event) => setTempoDraft(event.currentTarget.value)}
-            disabled={!baseIsValid} />
-          <Button type="submit" size="xs" variant="outline" disabled={busy || exportDisabled || !tempoDraft.trim() || !baseIsValid}>按 BPM 变速</Button>
-        </form>
-        {mismatchedScoreBpm !== null && (
-          <div className="mt-2 grid gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
-            <span className="text-foreground">伴奏原速（{baseBpm} BPM）与曲谱（{mismatchedScoreBpm} BPM）不一致</span>
-            <Button type="button" size="xs" variant="outline"
-              disabled={busy || exportDisabled}
-              onClick={() => applyBaseBpm(mismatchedScoreBpm)}>
-              按曲谱原速恢复（{mismatchedScoreBpm} BPM）
-            </Button>
-          </div>
-        )}
-      </div>
-    </>
+  const controlsDisabled = busy || exportDisabled;
+  const exactLoopEditor = (
+    <BackingExactLoopEditor
+      loop={loop}
+      setLoop={setLoop}
+      start={start}
+      setStart={setStart}
+      end={end}
+      setEnd={setEnd}
+      duration={duration}
+      settingsDisabled={settingsDisabled}
+      persistSettings={persistSettings}
+    />
   );
 
-  const exactLoopEditor = (
-    <div className="grid gap-2 border-t border-border pt-2">
-      <div className="flex items-center justify-between gap-2">
-        <label className="flex cursor-pointer items-center gap-2 text-xs">
-          <Switch id="backing-loop" checked={loop} disabled={settingsDisabled}
-            onCheckedChange={(checked) => setLoop(checked)} />
-          <span>精确 A/B 秒数</span>
-        </label>
-        <Button type="button" size="xs" variant="outline" disabled={settingsDisabled} onClick={persistSettings}>
-          保存循环
-        </Button>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="grid gap-1 text-xs">A（秒）
-          <Input id="backing-a" className="h-7 text-xs tabular-nums" type="number" step="0.001" min="0" max={duration}
-            value={start} disabled={settingsDisabled || !loop} onChange={(event) => setStart(event.target.value)} />
-        </label>
-        <label className="grid gap-1 text-xs">B（秒）
-          <Input id="backing-b" className="h-7 text-xs tabular-nums" type="number" step="0.001" min="0" max={duration}
-            value={end} disabled={settingsDisabled || !loop} onChange={(event) => setEnd(event.target.value)} />
-        </label>
-      </div>
-    </div>
+  const speedPanelBody = (
+    <BackingSpeedPanel
+      baseBpm={baseBpm}
+      baseIsValid={baseIsValid}
+      effectiveBpm={effectiveBpm}
+      speed={speed}
+      speedDraft={speedDraft}
+      setSpeedDraft={setSpeedDraft}
+      tempoDraft={tempoDraft}
+      setTempoDraft={setTempoDraft}
+      bpmBounds={bpmBounds}
+      mismatchedScoreBpm={mismatchedScoreBpm}
+      disabled={controlsDisabled}
+      applySpeed={applySpeed}
+      applyTargetBpm={applyTargetBpm}
+      applyBaseBpm={applyBaseBpm}
+    />
   );
 
   const segmentsPanelBody = (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <strong className="text-xs font-semibold">分段练习</strong>
-        <small className="text-muted-foreground">仅本机</small>
-      </div>
-      {segment && baseIsValid ? (
-        <form className="grid gap-2" onSubmit={event => { event.preventDefault(); savePracticeSegment(); }}>
-          <div className="text-xs break-words">{segment.label} · 当前约 {effectiveBpm} BPM</div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex shrink-0 items-center gap-1.5 text-xs">目标 BPM
-              <Input aria-label="分段目标 BPM" type="number" min={goalMin} max={goalMax} step={1}
-                className="h-7 w-16 text-xs tabular-nums" value={segmentTarget}
-                placeholder={String(savedSegment?.targetBpm ?? effectiveBpm ?? "")}
-                onChange={event => setSegmentTarget(event.currentTarget.value)} />
-            </label>
-            <Button type="submit" size="xs" disabled={busy || exportDisabled}>{savedSegment ? "更新进度" : "保存当前段"}</Button>
-          </div>
-        </form>
-      ) : (
-        <p className="m-0 text-xs text-muted-foreground">
-          {androidPractice ? "点谱面上方的「选小节循环」，先点起点，再点终点，就能保存这一段。" : "在六线谱上拖选或 Shift＋点击圈出小节，再保存这一段。"}
-        </p>
-      )}
-      {practiceSegments.length > 0 && (
-        <ul className="m-0 grid list-none gap-1 border-t border-border p-0 pt-2">
-          {practiceSegments.map(entry => {
-            const available = following && entry.scope === segmentScope && !!duration && entry.range[1] <= duration;
-            return (
-              <li key={entry.key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-md bg-secondary/70 px-2 py-1.5">
-                <div className="min-w-0">
-                  <div className="break-words text-xs font-medium">{entry.label}</div>
-                  <small className="text-muted-foreground">{available ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM` : "谱面或伴奏设置已变化"}</small>
-                </div>
-                <Button type="button" size="xs" variant="outline" disabled={!available || status !== "stopped" || busy || exportDisabled}
-                  title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
-                <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除练习段 ${entry.label}`}
-                  onClick={() => removePracticeSegment(entry)}><X aria-hidden="true" /></Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {exactLoopEditor}
-    </>
+    <BackingSegmentsPanel
+      androidPractice={androidPractice}
+      segment={segment}
+      baseBpm={baseBpm}
+      baseIsValid={baseIsValid}
+      effectiveBpm={effectiveBpm}
+      goalMin={goalMin}
+      goalMax={goalMax}
+      segmentTarget={segmentTarget}
+      setSegmentTarget={setSegmentTarget}
+      savedSegment={savedSegment}
+      practiceSegments={practiceSegments}
+      following={following}
+      segmentScope={segmentScope}
+      duration={duration}
+      status={status}
+      disabled={controlsDisabled}
+      savePracticeSegment={savePracticeSegment}
+      resumePracticeSegment={resumePracticeSegment}
+      removePracticeSegment={removePracticeSegment}
+      exactLoopEditor={exactLoopEditor}
+    />
   );
 
   const syncPanelBody = (
-    <div className="grid w-full gap-2.5">
-      <strong className="text-xs font-semibold">谱面联动</strong>
-      {guideSections.length > 0 ? (
-        <label className="grid gap-1 text-xs">
-          <span>联动六线谱段</span>
-          <StudioSelect label="联动六线谱" value={following ? follow.section : "off"} disabled={busy || exportDisabled}
-            options={[["off", "关闭联动"], ["all", "整份六线谱（按谱面顺序）"], ...guideSections.map(({ section, index }) => [index, tabTitle(section)] as const)]}
-            onChange={(value) => updateFollow(value === "off" ? { enabled: false } : { enabled: true, section: value })} />
-        </label>
-      ) : (
-        <p className="m-0 text-xs text-muted-foreground">当前曲谱没有六线谱段落，可单独开启跟拍节拍器。</p>
-      )}
-      {follow.section === "all" && following && (
-        <small className="text-muted-foreground">只串联六线谱；未标时值的歌词不计入联动。</small>
-      )}
-      {following && guideEnabled && guideFirstNote !== null && Number.isFinite(previewOffset) && (
-        <small className="text-muted-foreground">
-          首个合成音在伴奏 {formatTime(Math.max(0, guideFirstNote + previewOffset))} 附近（含谱头休止和对齐偏移）。
-        </small>
-      )}
-    </div>
+    <BackingSyncPanel
+      guideSections={guideSections}
+      following={following}
+      follow={follow}
+      guideEnabled={guideEnabled}
+      guideFirstNote={guideFirstNote}
+      previewOffset={previewOffset}
+      disabled={controlsDisabled}
+      updateFollow={updateFollow}
+    />
   );
 
   const soundPanelBody = (
-    <PracticeVolumeMixer
-      showAudition={guideSections.length > 0}
-      showBacking
-      showMetronome
-      disabled={busy || exportDisabled}
+    <BackingSoundPanel
+      hasGuideSections={guideSections.length > 0}
+      follow={follow}
+      disabled={controlsDisabled}
       message={message}
-      extraControls={
-        <>
-          <label className="flex items-center justify-between gap-2 text-xs">
-            <span>跟拍拍号</span>
-            <StudioSelect label="跟拍拍号" value={follow.meter} disabled={busy || exportDisabled}
-              options={[[2, "2/4"], [3, "3/4"], [4, "4/4"], [6, "6/8"]]}
-              onChange={(value) => updateFollow({ meter: Number(value) })} />
-          </label>
-          {guideSections.length > 0 && (
-            <>
-              <label className="flex items-center justify-between gap-2 text-xs">
-                <span>合成吉他音色</span>
-                <StudioSelect label="合成吉他音色" value={follow.tone} disabled={busy || exportDisabled}
-                  options={guitarTones.map(({ value, label }) => [value, label])}
-                  onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
-              </label>
-              <small className="text-muted-foreground">吉他调至 0% 静音后仍可跟随光标。</small>
-            </>
-          )}
-        </>
-      }
+      updateFollow={updateFollow}
     />
   );
 
   const alignPanelBody = (
-    <div className="grid w-full gap-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <strong className="text-xs font-semibold">伴奏对齐与原速</strong>
-        <div className="flex items-center gap-1">
-          <Button type="button" size="icon-xs" variant="outline" aria-label="回到起点"
-            disabled={busy || exportDisabled || status === "stopped"} title="回到循环起点（R）"
-            onClick={() => restartLoopHotkey()}>
-            <SkipBack className="size-3.5" aria-hidden="true" />
-          </Button>
-          <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-            title="边播边对齐（空格）" onClick={togglePlayback}>
-            {playing ? <Pause className="size-3" aria-hidden="true" /> : <Play className="size-3" aria-hidden="true" />}
-            {playing ? "暂停" : "播放"}
-          </Button>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-1">
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
-          onClick={() => alignToPosition(false)}>当前位置对齐首小节</Button>
-        {guideFirstNote !== null && (
-          <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled || status === "stopped"}
-            onClick={() => alignToPosition(true)}>当前位置对齐首音</Button>
-        )}
-      </div>
-      <div className="grid grid-cols-4 gap-1">
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-          onClick={() => updateOffset(Number(offset) - 0.1)}>−0.10s</Button>
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-          onClick={() => updateOffset(Number(offset) - 0.02)}>−0.02s</Button>
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-          onClick={() => updateOffset(Number(offset) + 0.02)}>+0.02s</Button>
-        <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-          onClick={() => updateOffset(Number(offset) + 0.1)}>+0.10s</Button>
-      </div>
-      <form className="grid gap-2 border-t border-border pt-2" onSubmit={(event) => { event.preventDefault(); persistSettings(); }}>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="grid gap-1 text-xs">同步偏移（秒）
-            <Input className="h-7 text-xs tabular-nums" type="number" min="-600" max="36000" step="0.001"
-              value={offset} disabled={settingsDisabled} onChange={(event) => setOffset(event.target.value)} />
-          </label>
-          <label className="grid gap-1 text-xs">伴奏原速（1.00x BPM）
-            <Input className="h-7 text-xs tabular-nums" type="number" min="24" max="240" step="1"
-              value={bpmDraft} disabled={settingsDisabled} onChange={(event) => setBpmDraft(event.target.value)} />
-          </label>
-        </div>
-        <small className="text-muted-foreground">
-          仅当伴奏音频本身速度与曲谱不同时调整原速；停止后可手动修改并保存。
-        </small>
-        {mismatchedScoreBpm !== null && (
-          <Button type="button" size="xs" variant="outline" disabled={busy || exportDisabled}
-            onClick={() => applyBaseBpm(mismatchedScoreBpm)}>
-            按曲谱原速恢复（{mismatchedScoreBpm} BPM）
-          </Button>
-        )}
-        <div className="flex items-center justify-between gap-2">
-          {alignDirty ? (
-            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">有未保存更改</span>
-          ) : (
-            <span className="text-[11px] text-muted-foreground">微调与一键对齐会自动保存</span>
-          )}
-          <Button variant="outline" size="xs" type="submit" disabled={settingsDisabled}>
-            保存对齐与原速
-          </Button>
-        </div>
-      </form>
-      {guideSections.length === 0 && exactLoopEditor}
-    </div>
+    <BackingAlignPanel
+      status={status}
+      playing={playing}
+      disabled={controlsDisabled}
+      settingsDisabled={settingsDisabled}
+      guideFirstNote={guideFirstNote}
+      offset={offset}
+      setOffset={setOffset}
+      bpmDraft={bpmDraft}
+      setBpmDraft={setBpmDraft}
+      mismatchedScoreBpm={mismatchedScoreBpm}
+      alignDirty={alignDirty}
+      hasGuideSections={guideSections.length > 0}
+      restartLoopHotkey={restartLoopHotkey}
+      togglePlayback={togglePlayback}
+      alignToPosition={alignToPosition}
+      updateOffset={updateOffset}
+      applyBaseBpm={applyBaseBpm}
+      persistSettings={persistSettings}
+      exactLoopEditor={exactLoopEditor}
+    />
   );
 
   const loopButtons = (
@@ -1304,7 +1062,7 @@ export function Backing({
           <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
             title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><Square aria-hidden="true" /></Button>
         </div>
-        <Progress canSeek={!busy && !exportDisabled}
+        <BackingProgress canSeek={!busy && !exportDisabled}
           loopRange={shownLoop} restrictLoop={status !== "stopped"}
           seek={(seconds) => change(async (operation) => {
             if (status === "stopped") {

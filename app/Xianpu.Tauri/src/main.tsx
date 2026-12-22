@@ -1,6 +1,9 @@
 import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import "./styles/score-paper.css";
+import "./styles/practice-dock.css";
+import "./styles/dialogs.css";
 import "./platform/android-layout.css";
 
 const isTrayMenu = new URLSearchParams(window.location.search).get("tray") === "1";
