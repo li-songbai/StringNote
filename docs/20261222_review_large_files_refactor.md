@@ -198,10 +198,10 @@
    - `tab-editor.tsx`（1,618 → 1,082 行主壳，拆出 `tab-editor/tab-editor-utils.tsx` 55 行、`tab-toolbar.tsx` 150 行、`tab-block-bar.tsx` 58 行、`tab-section-settings.tsx` 130 行、`tab-staff-preview.tsx` 158 行、`tab-context-menu.tsx` 139 行、`tab-inspector.tsx` 384 行，保留外部导出路径不变）
    - `src-tauri/src/lib.rs`（1,662 → 261 行入口 + `commands/mod.rs` 201 行、`score.rs` 693 行、`library.rs` 251 行、`backing_bind.rs` 177 行、`theory.rs` 237 行、`migration_share.rs` 152 行，同时在根模块保留 Android/桌面跨模块 re-export，IPC 命令名与签名零变更）
    - `src-tauri/src/backing.rs`（1,671 → `backing/mod.rs` 612 行 + `guide_cache.rs` 339 行、`audition.rs` 166 行、`metronome.rs` 150 行、`tab_preview.rs` 216 行、`tests.rs` 574 行）
-3. **Refactor 3（巨无霸传输协议与 Core 领域细化）**：
-   - `src-tauri/src/lan_nearby.rs`（3,145 → `lan_nearby/` 7 个子模块）
-   - `nearby-foreground.tsx`（1,139 → Context 与弹窗分离）
-   - `lyric_edit.rs` / `soundfont.rs` / `theory-drill.tsx` / `theory-studio.tsx` 按需跟进
+3. **Refactor 3（巨无霸传输协议与近场前端模块拆分）** — **✅ 核心项已落地并通过全量前端构建/单测、Rust Clippy 与工作区测试（2026-12-22）**：
+   - `src-tauri/src/lan_nearby.rs`（3,145 行 → `lan_nearby/` 7 个子模块：`mod.rs` 596 行、`types.rs` 123 行、`session.rs` 322 行、`wire.rs` 411 行、`sender.rs` 500 行、`receiver.rs` 653 行、`tests.rs` 631 行，公开 API 与 TLS v1/v2 协议零变更）
+   - `nearby-foreground.tsx`（1,139 行 → 4 行兼容导出壳 + `nearby/` 5 个子模块：`nearby-context.tsx` 315 行、`transfer-details.tsx` 59 行、`nearby-incoming-prompt.tsx` 267 行、`paired-sender-picker.tsx` 302 行、`nearby-transfer-surface.tsx` 239 行）
+   - 后续按需跟进（二梯队）：`lyric_edit.rs` / `soundfont.rs` / `theory-drill.tsx` / `theory-studio.tsx`
 
 ---
 
