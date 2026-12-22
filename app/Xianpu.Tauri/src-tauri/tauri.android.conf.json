@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "bundle": {
-    "android": { "minSdkVersion": 26, "versionCode": 2000800 },
+    "android": { "minSdkVersion": 26, "versionCode": 2000900 },
     "createUpdaterArtifacts": false,
     "fileAssociations": []
   },

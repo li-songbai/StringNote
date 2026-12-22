@@ -103,6 +103,14 @@ impl Score {
         Ok(())
     }
 
+    pub fn bpm(&self) -> Option<i32> {
+        self.other
+            .get("Bpm")
+            .and_then(serde_json::Value::as_i64)
+            .filter(|bpm| (24..=240).contains(bpm))
+            .map(|bpm| bpm as i32)
+    }
+
     pub fn set_chord_presentation(
         &mut self,
         mode: &str,

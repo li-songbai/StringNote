@@ -6,7 +6,10 @@ use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use std::{
     io::Cursor,
     num::{NonZeroU16, NonZeroU32},
-    sync::{Arc, OnceLock, RwLock},
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use stringnote_score::{TabPitchEffect, TabPlaybackLink, TabPlaybackStep, TabStrike};
 
@@ -46,6 +49,11 @@ impl ToneCalibration {
 
 static OVERRIDES: RwLock<[Option<(CustomSoundFont, ToneCalibration)>; 4]> =
     RwLock::new([None, None, None, None]);
+static CUSTOM_SOUNDFONT_VERSION: AtomicU64 = AtomicU64::new(0);
+
+pub fn custom_soundfont_version() -> u64 {
+    CUSTOM_SOUNDFONT_VERSION.load(Ordering::Acquire)
+}
 
 #[derive(Clone)]
 pub struct CustomSoundFont(Arc<SoundFont>);
@@ -229,6 +237,7 @@ pub fn apply_prepared_custom_soundfont(
 ) -> Result<(), String> {
     let entry = font.map(|PreparedCustomSoundFont(font, calibration)| (font, calibration));
     OVERRIDES.write().map_err(|_| "音色槽暂不可用。")?[tone.slot()] = entry;
+    CUSTOM_SOUNDFONT_VERSION.fetch_add(1, Ordering::AcqRel);
     Ok(())
 }
 
@@ -486,7 +495,7 @@ fn allocate_channel(cursor: &mut usize, voices: &[Option<StringVoice>; 6]) -> i3
     fallback
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GuitarTone {
     #[default]
     Steel,
@@ -855,6 +864,7 @@ fn render_tab(
         samples: pcm,
         start_seconds: first as f64 / f64::from(SAMPLE_RATE),
         end_seconds: if clipped_end { last as f64 / f64::from(SAMPLE_RATE) } else { elapsed },
+        clipped_end,
     }))
 }
 

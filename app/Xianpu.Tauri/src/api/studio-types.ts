@@ -17,7 +17,10 @@ export type LibraryCategoryCount = {
   label: string;
   songs: number;
   favorites: number;
+  backing?: number;
 };
+
+export type LibrarySort = "recent" | "titleAsc" | "backingFirst";
 
 export type LibraryScoreMeta = {
   id: string;

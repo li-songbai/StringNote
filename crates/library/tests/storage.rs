@@ -1399,6 +1399,50 @@ fn saves_practice_settings_and_round_trips_them_through_the_pack() {
 }
 
 #[test]
+fn editing_score_header_bpm_syncs_uncalibrated_backing_and_preserves_manual_base_bpm() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Library::open(temp.path()).unwrap();
+    let mut source = pack();
+    source.audio = None;
+    source.backing = None;
+    source.score.edit_header(ScoreHeaderEdit::Bpm { value: 0 }).unwrap();
+    let imported = store.import(source).unwrap();
+    let attached = store
+        .attach_backing(&imported.id, imported.revision, "solo.wav", pack().audio.unwrap())
+        .unwrap();
+    assert_eq!(attached.pack.backing.as_ref().unwrap().base_bpm, 80);
+
+    // Score had no BPM so attach_backing defaulted base_bpm to 80. Setting score BPM to 75 syncs base_bpm.
+    let (state, backing) = store
+        .edit_header(&attached.id, attached.revision, ScoreHeaderEdit::Bpm { value: 75 })
+        .unwrap();
+    assert_eq!(backing.as_ref().unwrap().base_bpm, 75);
+    assert_eq!(store.load(&attached.id).unwrap().pack.backing.unwrap().base_bpm, 75);
+
+    // Updating score BPM again while still in sync keeps backing base_bpm aligned.
+    let (state, backing) = store
+        .edit_header(&attached.id, state.revision, ScoreHeaderEdit::Bpm { value: 92 })
+        .unwrap();
+    assert_eq!(backing.as_ref().unwrap().base_bpm, 92);
+
+    // If the user explicitly calibrated backing base_bpm away from score BPM, later header BPM edits preserve it.
+    let (rev, _) = store
+        .save_practice_settings(&attached.id, state.revision, 88, 0.0, None, Some(1.0))
+        .unwrap();
+    let (state, backing) = store
+        .edit_header(&attached.id, rev, ScoreHeaderEdit::Bpm { value: 96 })
+        .unwrap();
+    assert_eq!(backing.as_ref().unwrap().base_bpm, 88);
+    assert_eq!(store.load(&attached.id).unwrap().pack.backing.unwrap().base_bpm, 88);
+
+    // Clearing score BPM (0) never corrupts backing base_bpm.
+    let (_, backing) = store
+        .edit_header(&attached.id, state.revision, ScoreHeaderEdit::Bpm { value: 0 })
+        .unwrap();
+    assert_eq!(backing.as_ref().unwrap().base_bpm, 88);
+}
+
+#[test]
 fn detaching_backing_keeps_score_and_shared_audio() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = Library::open(temp.path()).unwrap();
@@ -1965,4 +2009,51 @@ fn legacy_migration_handles_long_non_ascii_notebook_id_without_panicking() {
     let cards = store.theory_notebook().unwrap();
     assert_eq!(cards.len(), 1);
     assert!(cards[0].id.len() <= 256);
+}
+
+#[test]
+fn search_with_options_filters_backing_and_sorts_in_sqlite() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Library::open(temp.path()).unwrap();
+
+    let mut s1 = pack();
+    s1.score.title = "Bravo".into();
+    s1.audio = None;
+    s1.backing = None;
+    let mut s2 = pack();
+    s2.score.title = "Alpha".into();
+    let mut s3 = pack();
+    s3.score.title = "Charlie".into();
+    s3.audio = None;
+    s3.backing = None;
+
+    store.import(s1).unwrap();
+    store.import(s2).unwrap();
+    store.import(s3).unwrap();
+
+    let counts = store.category_counts().unwrap();
+    let total_backing: i64 = counts.iter().map(|c| c.backing).sum();
+    assert_eq!(total_backing, 1, "whole-library backing count should come from SQLite");
+
+    let backing_only = store
+        .search_with_options("", false, true, None, stringnote_library::LibrarySort::Recent)
+        .unwrap();
+    assert_eq!(backing_only.len(), 1);
+    assert_eq!(backing_only[0].title, "Alpha");
+
+    let by_title: Vec<_> = store
+        .search_with_options("", false, false, None, stringnote_library::LibrarySort::TitleAsc)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.title)
+        .collect();
+    assert_eq!(by_title, vec!["Alpha", "Bravo", "Charlie"]);
+
+    let backing_first: Vec<_> = store
+        .search_with_options("", false, false, None, stringnote_library::LibrarySort::BackingFirst)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.title)
+        .collect();
+    assert_eq!(backing_first[0], "Alpha");
 }

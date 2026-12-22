@@ -26,12 +26,7 @@ impl crate::BackingMetadata {
 }
 
 fn score_bpm(score: &crate::Score) -> i32 {
-    score
-        .other
-        .get("Bpm")
-        .and_then(serde_json::Value::as_i64)
-        .filter(|bpm| (24..=240).contains(bpm))
-        .unwrap_or(80) as i32
+    score.bpm().unwrap_or(80)
 }
 
 impl PracticePack {

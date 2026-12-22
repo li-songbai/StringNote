@@ -129,6 +129,7 @@ mod tests {
             sample_rate: NonZeroU32::new(8).unwrap(),
             end_seconds: samples.len() as f64 / 8.0,
             start_seconds: 0.0,
+            clipped_end: false,
             samples,
         }
     }

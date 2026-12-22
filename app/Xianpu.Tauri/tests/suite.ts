@@ -16,6 +16,22 @@ import { convertGuitarPro, legacyGpEncoding, loadGuitarPro } from "../src/guitar
 import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
 import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
+import {
+  backingBpmBounds,
+  clampScoreBpm,
+  computeCoupledBackingSpeed,
+  effectiveBackingBpm,
+  findActiveGuideBar,
+  formatCompactLoopTime,
+  formatPracticeVolumeSummary,
+  hasMutedPracticeChannel,
+  interpolateBackingSeconds,
+  isPracticeHotkeyBlocked,
+  PRACTICE_MODAL_BLOCKER_SELECTOR,
+  scoreBaseBpmMismatch,
+} from "../src/backing-tempo";
+import { computePlayheadScrollTop } from "../src/playhead-scroll";
+import { createSerialQueue, describeComposeCommand } from "../src/command-queue";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
 import { paintScore } from "../src/score";
@@ -1661,4 +1677,148 @@ function testLyricMidiNativePitches() {
   paintScore(fakePaint, emptyLayout);
   paintScore(fakePaint, emptyLayout, undefined, darkScorePalette);
   assert.deepEqual(fills, [lightScorePalette.paper, darkScorePalette.paper]);
+}
+
+{
+  // Backing tempo coupling & score-vs-backing base BPM mismatch detection.
+  assert.deepEqual(backingBpmBounds(75), { min: 38, max: 113 });
+  assert.equal(backingBpmBounds(20), null);
+  assert.equal(effectiveBackingBpm(75, 1), 75);
+  assert.equal(effectiveBackingBpm(75, 0.8), 60);
+  assert.equal(effectiveBackingBpm(75, 0.5), 38);
+  assert.equal(effectiveBackingBpm(75, 1.5), 113);
+  assert.equal(effectiveBackingBpm(75, 1.6), null);
+
+  assert.deepEqual(computeCoupledBackingSpeed(75, 60), {
+    speed: 0.8, effectiveBpm: 60, clamped: false, minBpm: 38, maxBpm: 113,
+  });
+  assert.deepEqual(computeCoupledBackingSpeed(75, 113), {
+    speed: 1.5, effectiveBpm: 113, clamped: false, minBpm: 38, maxBpm: 113,
+  });
+  assert.deepEqual(computeCoupledBackingSpeed(75, 150), {
+    speed: 1.5, effectiveBpm: 113, clamped: true, minBpm: 38, maxBpm: 113,
+  });
+  assert.deepEqual(computeCoupledBackingSpeed(75, 30), {
+    speed: 0.5, effectiveBpm: 38, clamped: true, minBpm: 38, maxBpm: 113,
+  });
+  assert.equal(computeCoupledBackingSpeed(75, 0), null);
+
+  assert.equal(scoreBaseBpmMismatch(43, 75), 75);
+  assert.equal(scoreBaseBpmMismatch(75, 75), null);
+  assert.equal(scoreBaseBpmMismatch(75, undefined), null);
+  assert.equal(scoreBaseBpmMismatch(75, 0), null);
+
+  assert.equal(formatCompactLoopTime(0), "0:00");
+  assert.equal(formatCompactLoopTime(4.95), "0:05");
+  assert.equal(formatCompactLoopTime(65.2), "1:05");
+  assert.equal(formatCompactLoopTime(-3), "0:00");
+
+  assert.equal(hasMutedPracticeChannel({ audition: 75, backing: 70, metronome: 70 }, { audition: true, backing: true, metronome: true }), false);
+  assert.equal(hasMutedPracticeChannel({ audition: 0, backing: 70, metronome: 70 }, { audition: true, backing: true, metronome: true }), true);
+  assert.equal(hasMutedPracticeChannel({ audition: 0, backing: 70, metronome: 70 }, { audition: false, backing: true, metronome: true }), false);
+  assert.equal(
+    formatPracticeVolumeSummary({ audition: 0, backing: 70, metronome: 50 }, { audition: true, backing: true, metronome: true }),
+    "伴奏 70% · 吉他 0%（静音） · 节拍 50%",
+  );
+
+  // Non-modal dock popovers must NOT block Space/R/[/]/\ hotkeys unless an interactive input is focused.
+  assert.ok(PRACTICE_MODAL_BLOCKER_SELECTOR.includes(':not([data-dock-popover="nonmodal"])'));
+  assert.equal(isPracticeHotkeyBlocked({ querySelector: () => null }, false), false);
+  assert.equal(isPracticeHotkeyBlocked({ querySelector: () => null }, true), true);
+  assert.equal(isPracticeHotkeyBlocked({ querySelector: () => ({}) }, false), true);
+
+  // Active TAB bar lookup for Practice quick-edit jump.
+  const sampleVisits = [
+    { section: 0, bar: 0, start: 2.0, end: 5.0 },
+    { section: 0, bar: 1, start: 5.0, end: 8.0 },
+    { section: 1, bar: 2, start: 10.0, end: 13.0 },
+  ];
+  assert.deepEqual(findActiveGuideBar(sampleVisits, 0.5), { section: 0, bar: 0 });
+  assert.deepEqual(findActiveGuideBar(sampleVisits, 6.2), { section: 0, bar: 1 });
+  assert.deepEqual(findActiveGuideBar(sampleVisits, 9.0), { section: 0, bar: 1 });
+  assert.deepEqual(findActiveGuideBar(sampleVisits, 11.5), { section: 1, bar: 2 });
+  assert.deepEqual(findActiveGuideBar(sampleVisits, 20.0), { section: 1, bar: 2 });
+  assert.equal(findActiveGuideBar(sampleVisits, null), null);
+  assert.equal(findActiveGuideBar([], 3.0), null);
+
+  // Unified score/tab BPM bounds (30–240) preserve slow blues (35) and fast metal (220).
+  assert.equal(clampScoreBpm(35), 35);
+  assert.equal(clampScoreBpm(220), 220);
+  assert.equal(clampScoreBpm(10), 30);
+  assert.equal(clampScoreBpm(300), 240);
+
+  // 60 FPS backing playhead interpolation scales by speed and wraps cleanly inside A–B loops.
+  assert.equal(
+    interpolateBackingSeconds({ audioSeconds: 10.0, perfMs: 1000, speed: 0.75, loopRange: null, duration: 60 }, 1200),
+    10.15,
+  );
+  assert.equal(
+    interpolateBackingSeconds({ audioSeconds: 59.5, perfMs: 1000, speed: 1.0, loopRange: null, duration: 60 }, 2000),
+    60,
+  );
+  const wrapped = interpolateBackingSeconds(
+    { audioSeconds: 15.8, perfMs: 1000, speed: 1.0, loopRange: [10, 16], duration: 60 },
+    1500,
+  );
+  assert.ok(Math.abs(wrapped - 10.3) < 1e-9, `expected loop wrap to 10.3, got ${wrapped}`);
+
+  // B-6: Cursor-driven 2nd-row lookahead scroll.
+  // 1) Desktop normal viewport: row 3 (top=420, height=140) anchors with ~1.05x headroom (147px) -> target=273.
+  assert.equal(
+    computePlayheadScrollTop({ scrollTop: 0, viewportHeight: 760, scrollHeight: 2000, rowTop: 420, rowHeight: 140 }),
+    273,
+  );
+  // 2) Row 1 near top clamps cleanly to 0 (already at 0 -> no scroll).
+  assert.equal(
+    computePlayheadScrollTop({ scrollTop: 0, viewportHeight: 760, scrollHeight: 2000, rowTop: 120, rowHeight: 140 }),
+    null,
+  );
+  // 3) Short landscape viewport caps headroom at <=28% (or maxHeadroomForRow) to keep lookahead below.
+  assert.equal(
+    computePlayheadScrollTop({ scrollTop: 0, viewportHeight: 360, scrollHeight: 2000, rowTop: 500, rowHeight: 140 }),
+    399, // headroom = min(147, 100.8, 196) = 100.8 -> 500 - 100.8 = 399.2 -> 399
+  );
+  // 4) A–B loop completely visible inside viewport stays stationary across wraps.
+  assert.equal(
+    computePlayheadScrollTop({
+      scrollTop: 200,
+      viewportHeight: 760,
+      scrollHeight: 2000,
+      rowTop: 540,
+      rowHeight: 140,
+      loopBounds: { top: 260, bottom: 680 },
+    }),
+    null,
+  );
+  // 5) A–B loop taller than viewport still scrolls to follow active row.
+  assert.equal(
+    computePlayheadScrollTop({
+      scrollTop: 200,
+      viewportHeight: 500,
+      scrollHeight: 2000,
+      rowTop: 720,
+      rowHeight: 140,
+      loopBounds: { top: 260, bottom: 1100 },
+    }),
+    580, // headroom = min(147, 140, 336) = 140 -> 720 - 140 = 580
+  );
+
+  // C-5 & A-4: Bounded serial queue executes rapid compose edits in order without dropping clicks.
+  assert.equal(describeComposeCommand("edit_score_header", { edit: { kind: "bpm", value: 90 } }), "修改 BPM");
+  assert.equal(describeComposeCommand("edit_chord", { edit: { kind: "remove" } }), "删除和弦");
+  assert.equal(describeComposeCommand("move_chord", {}), "移动和弦");
+  void (async () => {
+    const queue = createSerialQueue(2);
+    const order: number[] = [];
+    const p1 = queue.enqueue(async () => { await new Promise((r) => setTimeout(r, 15)); order.push(1); return 1; });
+    const p2 = queue.enqueue(async () => { order.push(2); return 2; });
+    const p3 = queue.enqueue(async () => { order.push(3); return 3; });
+    const p4 = queue.enqueue(async () => { order.push(4); return 4; }); // exceeds maxPending=2 -> dropped cleanly
+    const settled = await Promise.all([p1, p2, p3, p4]);
+    assert.deepEqual(order, [1, 2, 3]);
+    assert.deepEqual(settled, [1, 2, 3, undefined]);
+  })().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }

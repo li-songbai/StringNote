@@ -4,10 +4,10 @@ import { usePlatform } from "@/platform";
 import { usePlaybackClock } from "@/session";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ContextMenu } from "radix-ui";
-import { FileText, Guitar, Sparkles } from "lucide-react";
+import { FileText, Guitar, Pencil, Play, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PaperEditor } from "@/components/paper-editor";
-import { ScoreHeader } from "@/components/score-header";
+import { ScoreHeader, type ScoreHeaderEdit } from "@/components/score-header";
 import { PaperTabPlayhead, ScorePlayhead } from "@/components/score-playhead";
 import type { DialogFeedback } from "@/components/studio-dialog";
 import type { Voicings } from "@/chord-diagram";
@@ -58,6 +58,7 @@ export interface ScorePaperStageProps {
   onOpenAiImport?: () => void;
   onTogglePaperTabPreview: (section: number) => Promise<void>;
   onRemovePaperTab: (section: number, title: string) => Promise<void>;
+  onSaveHeader?: (edit: ScoreHeaderEdit) => Promise<Score | undefined>;
   mutate: (
     command: string,
     args: Record<string, unknown>,
@@ -108,6 +109,7 @@ export function ScorePaperStage({
   onOpenAiImport,
   onTogglePaperTabPreview,
   onRemovePaperTab,
+  onSaveHeader,
   mutate,
   message,
 }: ScorePaperStageProps) {
@@ -116,7 +118,7 @@ export function ScorePaperStage({
   const [tapMode, setTapMode] = useState<"off" | "pickA" | "pickB">("off");
   const canTapLoop = usePlaybackClock((state) => androidPractice && mode === "practice" && !!state.guide?.visits.length);
   useEffect(() => { setTapMode("off"); }, [canTapLoop, current.id]);
-  const [tabHover, setTabHover] = useState<{ top: number; height: number }>();
+  const [tabHover, setTabHover] = useState<{ top: number; height: number; tabSection: number }>();
   const isBlankScore = mode === "compose"
     && current.score.Lines.every((line) => !line.Text.trim() && !line.Chords.length && !line.PartTitle?.trim())
     && current.score.TabSections.length === 0;
@@ -134,7 +136,7 @@ export function ScorePaperStage({
           openTranspose={onOpenTranspose}
           transposeSemitone={(amount) => void mutate("transpose_score", { edit: { kind: "semitones", amount } },
             ({ score: updated }) => `已移调至 ${updated.SelectedKey}。`)}
-          save={(edit) => mutate("edit_score_header", { edit }, {
+          save={(edit) => onSaveHeader ? onSaveHeader(edit) : mutate("edit_score_header", { edit }, {
             originalKey: "已保存原调。", selectedKey: "已保存选调。", capo: "已保存变调夹。", bpm: "已保存 BPM。",
           }[edit.kind])} />
       )}
@@ -189,17 +191,20 @@ export function ScorePaperStage({
             </div>
           </div>
         )}
-        <div className="score-preview mx-auto" style={{ width: mode === "compose" ? scorePaperWidth * activeZoom / 100 : `${activeZoom}%` }}>
+        <div className="score-preview mx-auto"
+          onPointerLeave={() => setTabHover(undefined)}
+          style={{ width: mode === "compose" ? scorePaperWidth * activeZoom / 100 : `${activeZoom}%` }}>
           <ContextMenu.Root>
             <ContextMenu.Trigger asChild disabled={busy || mode !== "compose"}>
-              <canvas ref={canvas} id="score" role="img" onPointerLeave={() => setTabHover(undefined)}
+              <canvas ref={canvas} id="score" role="img"
                 onPointerMove={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
                   const hit = mode === "compose" && !busy && layout && rect.width && rect.height
                     ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
                       (event.clientX - rect.left) / rect.width) : null;
                   setTabHover((previous) => hit?.kind !== "tab" ? undefined
-                    : previous?.top === hit.top && previous.height === hit.height ? previous : hit);
+                    : previous?.top === hit.top && previous.height === hit.height && previous.tabSection === hit.tabSection ? previous
+                      : { top: hit.top, height: hit.height, tabSection: hit.tabSection });
                 }}
                 onContextMenu={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
@@ -247,11 +252,33 @@ export function ScorePaperStage({
             )}
           </ContextMenu.Root>
 
-          {mode === "compose" && !busy && tabHover && (
-            <div aria-hidden="true"
+          {mode === "compose" && !busy && tabHover && current.score.TabSections[tabHover.tabSection] && (
+            <div
               className="pointer-events-none absolute inset-x-[4%] rounded-md border border-[var(--tint-border)] bg-primary/10"
               style={{ top: `${tabHover.top}%`, height: `${tabHover.height}%` }}>
-              <span className="absolute right-2 top-1 text-[11px] font-medium text-[var(--brand-ink)]">点击编辑 · 右键试听</span>
+              <div className="pointer-events-auto absolute right-2 top-1.5 inline-flex items-center gap-1 rounded-lg border border-border/80 bg-card/95 p-0.5 shadow-sm backdrop-blur-xs">
+                <Button type="button" size="xs" variant="ghost"
+                  className="h-6 gap-1 px-2 text-[11px] font-medium text-[var(--brand-ink)] hover:bg-accent"
+                  disabled={current.score.ShowTabSections === false}
+                  title="试听此段六线谱（也可右键试听）"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void onTogglePaperTabPreview(tabHover.tabSection);
+                  }}>
+                  {previewedTab?.id === current.id && previewedTab.section === tabHover.tabSection
+                    ? <><Square className="size-3" aria-hidden="true" />停止</>
+                    : <><Play className="size-3" aria-hidden="true" />试听</>}
+                </Button>
+                <Button type="button" size="xs" variant="ghost"
+                  className="h-6 gap-1 px-2 text-[11px] font-medium text-foreground hover:bg-accent"
+                  title="打开六线谱编辑器"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setTabTarget(tabHover.tabSection);
+                  }}>
+                  <Pencil className="size-3" aria-hidden="true" />编辑
+                </Button>
+              </div>
             </div>
           )}
 

@@ -2,25 +2,23 @@ import { acquireAndroidAudio, releaseAndroidAudio } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
 import { metronomeBeatIndex } from "@/audio-output-clock";
 import { listen } from "@tauri-apps/api/event";
-import { Play, Square, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Slider } from "@/components/ui/slider";
-import { practiceVolumeDefaults, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type Message } from "@/session";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { usePracticeVolumes, volumePercentToGain, type Message } from "@/session";
 
-export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
+export function Metronome({ scoreBpm, message }: {
   scoreBpm?: number;
   message: Message;
-  meterPortal?: HTMLElement | null;
-  volumePortal?: HTMLElement | null;
 }) {
   const [bpm, setBpm] = useState(String(scoreBpm && scoreBpm >= 30 && scoreBpm <= 240 ? Math.round(scoreBpm) : 80));
   const [beats, setBeats] = useState(4);
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const volume = usePracticeVolumes((value) => value.metronome);
-  const prevVolume = useRef<number>(practiceVolumeDefaults.metronome);
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeBeat, setActiveBeat] = useState(0);
@@ -111,57 +109,60 @@ export function Metronome({ scoreBpm, message, meterPortal, volumePortal }: {
     }
   }
 
-  return <>
-    <Button type="button" className="practice-dock-button" aria-pressed={playing} variant="outline"
-      disabled={busy || (!playing && !validTempo)} onClick={() => void toggle()}>
-      {playing ? (
-        <>
-          <Square aria-hidden="true" />
-          <span>节拍器 · {validTempo ? tempo : activeConfig.current.bpm}</span>
-          <BeatStrip active={activeBeat} beats={beats} />
-        </>
-      ) : (
-        <><Play aria-hidden="true" />节拍器</>
-      )}
-    </Button>
-    {meterPortal && createPortal(<>
-    <label>BPM <Input type="number" min={30} max={240} step={1} value={bpm}
-      disabled={busy} onChange={(event) => setBpm(event.target.value)} /></label>
-    <label>拍号<NativeSelect value={beats} disabled={busy}
-      onChange={(event) => setBeats(Number(event.target.value))}>
-      <option value={2}>2/4</option>
-      <option value={3}>3/4</option>
-      <option value={4}>4/4</option>
-      <option value={6}>6/8</option>
-    </NativeSelect></label>
-    </>, meterPortal)}
-    {volumePortal && createPortal(
-      <div className="flex items-center gap-2 text-xs">
-        <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
-          aria-label={volume === 0 ? "取消节拍器静音" : "静音节拍器"}
-          onClick={() => {
-            if (volume > 0) {
-              prevVolume.current = volume;
-              savePracticeVolume("metronome", 0);
-            } else {
-              savePracticeVolume("metronome", prevVolume.current || practiceVolumeDefaults.metronome);
-            }
-          }}>
-          {volume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
-        </Button>
-        <span className="w-10 shrink-0">节拍器</span>
-        <Slider className="flex-1" aria-label="节拍器音量" min={0} max={100} value={[volume]}
-          onValueChange={([next]) => {
-            if (typeof next === "number") {
-              if (next > 0) prevVolume.current = next;
-              savePracticeVolume("metronome", next);
-            }
-          }} />
-        <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{volume}%</span>
-      </div>,
-      volumePortal,
-    )}
-  </>;
+  const displayedBpm = validTempo ? tempo : activeConfig.current.bpm;
+  const meterLabel = beats === 6 ? "6/8" : `${beats}/4`;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>
+        <div ref={anchorRef} className="inline-flex items-center gap-0.5">
+          <Button type="button" className="practice-dock-button" aria-pressed={playing} variant="outline"
+            disabled={busy || (!playing && !validTempo)} onClick={() => void toggle()}
+            title={`独立节拍器（${displayedBpm} BPM · ${meterLabel}）`}>
+            {playing ? (
+              <>
+                <Square aria-hidden="true" />
+                <span className="tabular-nums">{displayedBpm} BPM</span>
+                <BeatStrip active={activeBeat} beats={beats} />
+              </>
+            ) : (
+              <><Play aria-hidden="true" />节拍器 · <span className="tabular-nums">{displayedBpm}</span></>
+            )}
+          </Button>
+          <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-chevron"
+            aria-label="节拍器设置" aria-expanded={open} disabled={busy}
+            onClick={() => setOpen((prev) => !prev)}>
+            <ChevronDown aria-hidden="true" />
+          </Button>
+        </div>
+      </PopoverAnchor>
+      <PopoverContent side="top" align="center" sideOffset={8} collisionPadding={12} data-dock-popover="nonmodal"
+        onPointerDownOutside={(event) => { if (anchorRef.current?.contains(event.target as Node)) event.preventDefault(); }}
+        className="grid w-[min(248px,calc(100vw-24px))] gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+        <strong className="text-xs font-semibold">节拍器设置</strong>
+        <div className="flex items-center gap-1.5 text-xs">
+          <span className="shrink-0">BPM</span>
+          <Button type="button" size="xs" variant="outline" disabled={busy || displayedBpm <= 30}
+            onClick={() => setBpm(String(Math.max(30, displayedBpm - 5)))}>−5</Button>
+          <Input aria-label="节拍器 BPM" className="h-8 flex-1 text-center text-xs tabular-nums"
+            type="number" min={30} max={240} step={1} value={bpm}
+            disabled={busy} onChange={(event) => setBpm(event.target.value)} />
+          <Button type="button" size="xs" variant="outline" disabled={busy || displayedBpm >= 240}
+            onClick={() => setBpm(String(Math.min(240, displayedBpm + 5)))}>+5</Button>
+        </div>
+        <label className="flex items-center justify-between gap-2 text-xs">
+          <span>拍号</span>
+          <NativeSelect size="sm" value={beats} disabled={busy}
+            onChange={(event) => setBeats(Number(event.target.value))}>
+            <NativeSelectOption value={2}>2/4</NativeSelectOption>
+            <NativeSelectOption value={3}>3/4</NativeSelectOption>
+            <NativeSelectOption value={4}>4/4</NativeSelectOption>
+            <NativeSelectOption value={6}>6/8</NativeSelectOption>
+          </NativeSelect>
+        </label>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function BeatStrip({ active, beats }: { active: number; beats: number }) {

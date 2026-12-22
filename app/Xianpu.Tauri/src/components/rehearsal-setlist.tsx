@@ -16,20 +16,20 @@ export function RehearsalTransport({ setlist, currentId, busy, step }: {
 }) {
   const { prev, next } = setlist.neighbors;
   const index = currentId ? setlist.ids.indexOf(currentId) : -1;
-  return <div className="inline-flex max-w-full min-w-0 items-center gap-1" aria-label="排练曲单快捷操作">
-    <Button type="button" variant={setlist.active ? "secondary" : "outline"} size="sm" className="practice-dock-button"
-      aria-haspopup="dialog" aria-pressed={setlist.active} disabled={busy} onClick={() => setlist.setOpen(true)}>
+  return <div className="inline-flex max-w-full min-w-0 items-center gap-0.5" aria-label="排练曲单快捷操作">
+    <Button type="button" variant={setlist.active ? "secondary" : "outline"} size="xs" className="practice-dock-button"
+      aria-haspopup="dialog" aria-pressed={setlist.active} disabled={busy}
+      title={setlist.active && next ? `下一首：${heading(setlist.titles.get(next))}` : "排练曲单"}
+      onClick={() => setlist.setOpen(true)}>
       <ListMusic aria-hidden="true" />曲单{setlist.active && index >= 0 ? ` ${index + 1}/${setlist.count}` : ""}
     </Button>
     {setlist.active && <>
-      <Button type="button" size="sm" variant="outline" className="practice-dock-button h-9 w-9 shrink-0 p-0"
-        aria-label="曲单上一首" title={prev ? heading(setlist.titles.get(prev)) : "没有上一首"} disabled={busy || !prev}
+      <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-icon shrink-0"
+        aria-label="曲单上一首" title={prev ? `上一首：${heading(setlist.titles.get(prev))}` : "没有上一首"} disabled={busy || !prev}
         onClick={() => step(-1)}><ChevronLeft aria-hidden="true" /></Button>
-      <Button type="button" size="sm" variant="outline" className="practice-dock-button h-9 w-9 shrink-0 p-0"
-        aria-label="曲单下一首" title={next ? heading(setlist.titles.get(next)) : "没有下一首"} disabled={busy || !next}
+      <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-icon shrink-0"
+        aria-label="曲单下一首" title={next ? `下一首：${heading(setlist.titles.get(next))}` : "没有下一首"} disabled={busy || !next}
         onClick={() => step(1)}><ChevronRight aria-hidden="true" /></Button>
-      {next && <span className="min-w-0 max-w-32 truncate text-xs text-[var(--dock-muted)]"
-        title={heading(setlist.titles.get(next))}>下一首：{heading(setlist.titles.get(next))}</span>}
     </>}
   </div>;
 }

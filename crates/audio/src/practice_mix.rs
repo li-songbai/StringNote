@@ -1,12 +1,15 @@
-use crate::{PlaybackClock, PreparedTrack};
-use std::sync::atomic::{AtomicU32, Ordering};
+use crate::{PlaybackClock, PreparedTrack, SharedGuideSlot};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 
 pub(crate) struct BackingMix {
-    pub backing_gain: std::sync::Arc<AtomicU32>,
+    pub backing_gain: Arc<AtomicU32>,
     pub sync_offset: f64,
     pub bpm: i32,
-    pub click: Option<(ClickTrack, std::sync::Arc<AtomicU32>)>,
-    pub guide: Option<(PreparedTrack, std::sync::Arc<AtomicU32>)>,
+    pub click: Option<(ClickTrack, Arc<AtomicU32>)>,
+    pub guide: Option<(SharedGuideSlot, Arc<AtomicU32>)>,
 }
 
 pub(crate) struct ClickTrack {
@@ -106,6 +109,7 @@ fn live_tab_levels_are_independent_and_one_shot_ends() {
     let track = PreparedTrack {
         channels: 1.try_into().unwrap(), sample_rate: 48000.try_into().unwrap(),
         samples: vec![0.5; 400], start_seconds: 0.0, end_seconds: 400.0 / 48000.0,
+        clipped_end: false,
         tab_mix: Some(TabMix {
             settings: crate::TabClick {
                 meters: vec![], guitar_gain: guitar_gain.clone(), click_gain: click_gain.clone(),
@@ -217,9 +221,10 @@ impl BackingMix {
                 let period = frames_per_beat * 4.0 / f64::from(metronome_beat_unit(click.beats));
                 click.sample(frame, first, period) * gain
             });
-        let guide = self.guide.as_ref().map_or(0.0, |(guide, volume)| {
+        let guide = self.guide.as_ref().map_or(0.0, |(slot, volume)| {
             let volume = f32::from_bits(volume.load(Ordering::Relaxed));
             if volume == 0.0 { return 0.0; }
+            let Some(guide) = slot.get() else { return 0.0; };
             // The guitar is rendered at the effective tempo, so the same source-time mapping
             // works after a seek or when the A–B loop returns to its first output frame.
             let elapsed = (frame as f64 - first) / source_to_frames / f64::from(speed);

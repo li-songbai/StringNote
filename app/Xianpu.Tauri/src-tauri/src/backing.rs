@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
+    sync::{Arc, Mutex, OnceLock, atomic::{AtomicU32, Ordering}},
 };
-use stringnote_audio::{AudioOutput, BackingSync, GuitarTone, Metronome, Playback, TabClick, Track};
+use stringnote_audio::{
+    AudioOutput, BackingGuideInput, BackingSync, GuitarTone, Metronome, Playback, PreparedTrack,
+    SharedGuideSlot, TabClick, Track, custom_soundfont_version, render_backing_guide_window,
+    studio_tone,
+};
 use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, TabPlaybackStep, decode_json};
 use tauri::{AppHandle, Emitter, State};
@@ -66,12 +70,28 @@ impl Default for BackingState {
     }
 }
 
+#[tauri::command(async)]
+pub fn warmup_audio_output(state: State<'_, BackingState>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = state;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        state.1.warmup()
+    }
+}
+
 #[tauri::command]
 pub fn set_score_audition_volume(state: State<'_, BackingState>, volume: f32) -> Result<(), String> {
     if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
         return Err("试听音量必须在 0 到 1 之间。".into());
     }
     state.3.store(volume.to_bits(), Ordering::Relaxed);
+    if volume > 0.0 {
+        state.trigger_pending_guide_if_needed();
+    }
     Ok(())
 }
 
@@ -184,6 +204,70 @@ pub fn audition_score_progression(
     state.audition_chords(steps, bpm, guitar_tone(tone)?)
 }
 
+const MAX_CACHED_GUIDES: usize = 2;
+
+#[derive(Clone, PartialEq, Eq)]
+struct GuideCacheKey {
+    score_id: String,
+    revision: i64,
+    section: Option<usize>,
+    bpm: i32,
+    speed_bits: u32,
+    tone: GuitarTone,
+    studio_tone: bool,
+    soundfont_version: u64,
+}
+
+struct CachedGuide {
+    key: GuideCacheKey,
+    track: Option<Arc<PreparedTrack>>,
+}
+
+struct PendingLazyGuide {
+    key: GuideCacheKey,
+    steps: Vec<TabPlaybackStep>,
+    bpm: i32,
+    offset: f64,
+    speed: f32,
+    range: (f64, f64),
+    tone: GuitarTone,
+    slot: SharedGuideSlot,
+    spawned: bool,
+}
+
+fn lookup_cached_guide(
+    cache: &Mutex<Vec<CachedGuide>>,
+    key: &GuideCacheKey,
+    req_start: f64,
+    req_end: f64,
+) -> Option<Option<Arc<PreparedTrack>>> {
+    let mut entries = cache.lock().ok()?;
+    let idx = entries.iter().position(|entry| {
+        entry.key == *key
+            && match &entry.track {
+                Some(track) => track.covers_window(req_start, req_end),
+                None => true,
+            }
+    })?;
+    let entry = entries.remove(idx);
+    let result = entry.track.clone();
+    entries.push(entry);
+    Some(result)
+}
+
+fn store_cached_guide(
+    cache: &Mutex<Vec<CachedGuide>>,
+    key: GuideCacheKey,
+    track: Option<Arc<PreparedTrack>>,
+) {
+    let Ok(mut entries) = cache.lock() else { return; };
+    entries.retain(|entry| entry.key != key);
+    if entries.len() >= MAX_CACHED_GUIDES {
+        entries.remove(0);
+    }
+    entries.push(CachedGuide { key, track });
+}
+
 #[derive(Default)]
 struct Backing {
     backing_generation: PlaybackGeneration,
@@ -194,6 +278,8 @@ struct Backing {
     track: Option<Arc<Track>>,
     playback: Option<Arc<Playback>>,
     backing_playback_generation: u32,
+    guide_cache: Arc<Mutex<Vec<CachedGuide>>>,
+    pending_guide: Option<PendingLazyGuide>,
     tab_preview: Option<TabPreview>,
     metronome: Option<Metronome>,
     metro_prefs: MeterPreferences,
@@ -250,6 +336,7 @@ impl Backing {
             self.backing_generation.advance();
             self.backing_owner = None;
             self.playback = None;
+            self.pending_guide = None;
         }
     }
 
@@ -269,11 +356,18 @@ impl Backing {
         let metro_from_tray = self.metro_from_tray;
         let metro_preset_by_tray = self.metro_preset_by_tray;
         let metronome = if metro_from_tray { self.metronome.take() } else { None };
+        let keep_cache = score_id.is_some() && self.score_id == score_id;
+        let guide_cache = if keep_cache {
+            Arc::clone(&self.guide_cache)
+        } else {
+            Arc::default()
+        };
         *self = Backing {
             backing_generation: PlaybackGeneration(self.backing_generation.advance()),
             tab_generation: PlaybackGeneration(self.tab_generation.advance()),
             score_id,
             audio: audio.map(Arc::new),
+            guide_cache,
             metro_prefs,
             metro_from_tray,
             metro_preset_by_tray,
@@ -333,6 +427,40 @@ impl From<BackingMetadata> for BackingInfo {
 }
 
 impl BackingState {
+    fn trigger_pending_guide_if_needed(&self) {
+        let job = {
+            let Ok(mut backing) = self.0.lock() else { return; };
+            let cache = Arc::clone(&backing.guide_cache);
+            let Some(pending) = backing.pending_guide.as_mut() else { return; };
+            if pending.spawned || pending.slot.get().is_some() {
+                return;
+            }
+            pending.spawned = true;
+            (
+                cache,
+                pending.key.clone(),
+                pending.steps.clone(),
+                pending.bpm,
+                pending.offset,
+                pending.speed,
+                pending.range,
+                pending.tone,
+                Arc::clone(&pending.slot),
+            )
+        };
+        let (cache, key, steps, bpm, offset, speed, range, tone, slot) = job;
+        let _ = std::thread::Builder::new()
+            .name("stringnote-guide-lazy".into())
+            .spawn(move || {
+                if let Ok(rendered) = render_backing_guide_window(steps, bpm, offset, speed, range, tone) {
+                    if let Some(track) = &rendered {
+                        let _ = slot.set(Arc::clone(track));
+                    }
+                    store_cached_guide(&cache, key, rendered);
+                }
+            });
+    }
+
     fn audition_chords(
         &self,
         steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
@@ -803,7 +931,7 @@ pub fn preview_backing_guide(
     bpm: i32,
     offset: f64,
 ) -> Result<BackingGuidePreview, String> {
-    let (_, guide_visits, guide_first_note) = SyncRequest {
+    let prepared = SyncRequest {
         bpm,
         offset,
         click: None,
@@ -813,17 +941,40 @@ pub fn preview_backing_guide(
             section,
             tone: "steel".into(),
         }),
-    }.prepare(&library, Arc::default())?;
-    Ok(BackingGuidePreview { guide_visits, guide_first_note })
+    }
+    .prepare(&library, Arc::default(), None)?;
+    Ok(BackingGuidePreview {
+        guide_visits: prepared.visits,
+        guide_first_note: prepared.first_note,
+    })
+}
+
+struct GuideResolveContext<'a> {
+    speed: f32,
+    range: (f64, f64),
+    cache: &'a Mutex<Vec<CachedGuide>>,
+}
+
+struct PreparedSync {
+    sync: BackingSync,
+    visits: Vec<GuideVisit>,
+    first_note: Option<f64>,
+    pending_lazy: Option<PendingLazyGuide>,
 }
 
 impl SyncRequest {
-    fn prepare(self, library: &Mutex<Library>, guitar_gain: Arc<AtomicU32>) -> Result<(BackingSync, Vec<GuideVisit>, Option<f64>), String> {
+    fn prepare(
+        self,
+        library: &Mutex<Library>,
+        guitar_gain: Arc<AtomicU32>,
+        resolve: Option<GuideResolveContext<'_>>,
+    ) -> Result<PreparedSync, String> {
         if !(24..=240).contains(&self.bpm) || !(-600.0..=36_000.0).contains(&self.offset) {
             return Err("同步需要有效的基准 BPM 和同步偏移。".into());
         }
         let mut visits = Vec::new();
         let mut first_note = None;
+        let mut pending_lazy = None;
         let guide = if let Some(guide) = self.guide {
             let tone = guitar_tone(&guide.tone)?;
             let json = library
@@ -834,16 +985,84 @@ impl SyncRequest {
             let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
             let sections = score.tab_practice_sections(guide.section)?;
             (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
-            Some((sections.into_iter().flat_map(|(_, steps)| steps).collect(), tone, guitar_gain))
+            let steps: Vec<TabPlaybackStep> =
+                sections.into_iter().flat_map(|(_, steps)| steps).collect();
+            if let Some(ctx) = resolve {
+                let speed_f64 = f64::from(ctx.speed);
+                let req_start = (ctx.range.0 - self.offset) / speed_f64;
+                let req_end = (ctx.range.1 - self.offset) / speed_f64;
+                let key = GuideCacheKey {
+                    score_id: guide.score_id,
+                    revision: guide.revision,
+                    section: guide.section,
+                    bpm: self.bpm,
+                    speed_bits: ctx.speed.to_bits(),
+                    tone,
+                    studio_tone: studio_tone(),
+                    soundfont_version: custom_soundfont_version(),
+                };
+                if let Some(cached) = lookup_cached_guide(ctx.cache, &key, req_start, req_end) {
+                    cached.map(|track| {
+                        let slot = Arc::new(OnceLock::new());
+                        let _ = slot.set(track);
+                        BackingGuideInput::Prepared(slot, guitar_gain)
+                    })
+                } else {
+                    let gain_now = f32::from_bits(guitar_gain.load(Ordering::Relaxed));
+                    let has_playable = steps.iter().any(|step| {
+                        !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None
+                    });
+                    if !has_playable || req_end <= 0.0 {
+                        store_cached_guide(ctx.cache, key, None);
+                        None
+                    } else if gain_now == 0.0 {
+                        let slot = Arc::new(OnceLock::new());
+                        pending_lazy = Some(PendingLazyGuide {
+                            key,
+                            steps,
+                            bpm: self.bpm,
+                            offset: self.offset,
+                            speed: ctx.speed,
+                            range: ctx.range,
+                            tone,
+                            slot: Arc::clone(&slot),
+                            spawned: false,
+                        });
+                        Some(BackingGuideInput::Prepared(slot, guitar_gain))
+                    } else {
+                        let rendered = render_backing_guide_window(
+                            steps,
+                            self.bpm,
+                            self.offset,
+                            ctx.speed,
+                            ctx.range,
+                            tone,
+                        )?;
+                        store_cached_guide(ctx.cache, key, rendered.clone());
+                        rendered.map(|track| {
+                            let slot = Arc::new(OnceLock::new());
+                            let _ = slot.set(track);
+                            BackingGuideInput::Prepared(slot, guitar_gain)
+                        })
+                    }
+                }
+            } else {
+                Some(BackingGuideInput::Steps(steps, tone, guitar_gain))
+            }
         } else {
             None
         };
-        Ok((BackingSync {
-            bpm: self.bpm,
-            offset: self.offset,
-            click: self.click,
-            guide,
-        }, visits, first_note))
+        Ok(PreparedSync {
+            sync: BackingSync {
+                bpm: self.bpm,
+                offset: self.offset,
+                click: self.click,
+                guide,
+            },
+            visits,
+            first_note,
+            pending_lazy,
+        })
     }
 }
 
@@ -879,45 +1098,54 @@ fn start_backing_for_state(
     request: BackingRequest,
 ) -> Result<BackingStart, String> {
     let BackingRequest { generation, speed, loop_range, volume, sync, paused, position } = request;
-    let (audio, cached) = {
+    let (audio, cached, guide_cache) = {
         let backing = state.0.lock().map_err(|error| error.to_string())?;
         backing.backing_generation.check(generation)?;
         (
             backing.audio.clone().ok_or("当前谱面没有伴奏。")?,
             backing.track.clone(),
+            Arc::clone(&backing.guide_cache),
         )
     };
     let track = match cached {
         Some(track) => track,
         None => Arc::new(Track::open(audio.as_path()).map_err(|error| format!("已保存的伴奏无法播放，可更换音频。{error}"))?),
     };
-    let (sync, guide_visits, guide_first_note) = match sync {
+    if !(0.5..=1.5).contains(&speed) {
+        return Err("播放速度须在 0.5× 至 1.5× 之间。".into());
+    }
+    let duration = track.duration();
+    let range = loop_range.unwrap_or((0.0, duration));
+    if !range.0.is_finite()
+        || !range.1.is_finite()
+        || range.0 < 0.0
+        || range.1 > duration
+        || (loop_range.is_some() && range.1 - range.0 < 0.1)
+    {
+        return Err("循环范围须在伴奏时长内，且至少相隔 0.1 秒。".into());
+    }
+    let (sync, guide_visits, guide_first_note, pending_lazy) = match sync {
         Some(request) => {
-            let (sync, visits, first_note) = request.prepare(library, Arc::clone(&state.3))?;
-            (Some(sync), visits, first_note)
+            let prepared = request.prepare(
+                library,
+                Arc::clone(&state.3),
+                Some(GuideResolveContext { speed, range, cache: &guide_cache }),
+            )?;
+            (Some(prepared.sync), prepared.visits, prepared.first_note, prepared.pending_lazy)
         }
-        None => (None, Vec::new(), None),
+        None => (None, Vec::new(), None, None),
     };
     state.0.lock().map_err(|error| error.to_string())?.backing_generation.check(generation)?;
-    let playback = Playback::start_backing(
+    let (playback, position) = Playback::start_backing_at(
         &state.1,
         &track,
         speed,
         loop_range,
+        position,
         volume,
         sync,
         true,
     )?;
-    let duration = track.duration();
-    let (start, end) = loop_range.unwrap_or((0.0, duration));
-    let position = if let Some(seconds) = position {
-        if !seconds.is_finite() { return Err("跳转位置无效。".into()); }
-        let seconds = seconds.clamp(start, (end - 0.001_f64.min((end - start) / 2.0)).max(start));
-        playback.seek(seconds)?;
-        seconds
-    } else {
-        start
-    };
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     backing.backing_generation.check(generation)?;
     // Commit the new source and its initial position as one operation. A focus
@@ -926,10 +1154,17 @@ fn start_backing_for_state(
     backing.metro_from_tray = false;
     backing.stop_tab_preview();
     backing.playback = None;
+    backing.pending_guide = pending_lazy;
     if !paused { playback.set_paused(false); }
     backing.playback = Some(Arc::new(playback));
     backing.backing_playback_generation = generation;
     backing.track = Some(track);
+    let trigger_lazy = backing.pending_guide.is_some()
+        && f32::from_bits(state.3.load(Ordering::Relaxed)) > 0.0;
+    drop(backing);
+    if trigger_lazy {
+        state.trigger_pending_guide_if_needed();
+    }
     Ok(BackingStart {
         duration,
         position,
@@ -1300,5 +1535,137 @@ mod playback_generation_tests {
         assert!(state.claim_backing("A", "widget", Some(reconfiguring)).is_err());
         let explicit_resume = state.claim_backing("A", "widget", None).unwrap();
         assert!(state.backing_generation.check(explicit_resume).is_ok());
+    }
+
+    #[test]
+    fn guide_cache_reuses_full_render_and_muted_start_defers_synthesis() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("stringnote-guide-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut library = Library::open(&dir).expect("open library");
+        let raw_score = br#"{"Title":"CacheTest","Bpm":120,"TabSections":[{"Title":"Solo","ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}]}]}]}"#;
+        let score: Score = decode_json(raw_score).expect("decode score");
+        let rate = 16_000u32;
+        let pcm: Vec<u8> = (0..rate * 2).flat_map(|_| 0i16.to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + pcm.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 2).to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+        let meta = BackingMetadata {
+            schema_version: 1,
+            title: "CacheTest".into(),
+            audio_entry: "audio/test.wav".into(),
+            original_file_name: "test.wav".into(),
+            base_bpm: 120,
+            sync_offset_sec: 0.0,
+            loop_a_sec: None,
+            loop_b_sec: None,
+            speed_ratio: Some(1.0),
+            detected_key: "C".into(),
+            user_key: "C".into(),
+            is_minor: false,
+        };
+        let opened = library
+            .import(stringnote_score::PracticePack {
+                score,
+                audio: Some(wav),
+                backing: Some(meta),
+            })
+            .expect("import score with backing");
+        let revision = opened.revision;
+        let entry = library.load_for_playback(&opened.id).expect("load for playback");
+        let library = Mutex::new(library);
+        let (output, _rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.0f32.to_bits())),
+        );
+        crate::activate(entry, &state).expect("activate song");
+
+        let make_sync = || Some(SyncRequest {
+            bpm: 120,
+            offset: 0.0,
+            click: None,
+            guide: Some(GuideRequest {
+                score_id: opened.id.clone(),
+                revision,
+                section: None,
+                tone: "steel".into(),
+            }),
+        });
+
+        // 1. Muted start skips synthesis and stores a pending lazy guide.
+        let gen1 = state.0.lock().unwrap().claim_backing(&opened.id, "ui", None).unwrap();
+        start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen1,
+                speed: 1.0,
+                loop_range: None,
+                volume: 0.8,
+                sync: make_sync(),
+                paused: true,
+                position: Some(0.5),
+            },
+        )
+        .expect("muted start");
+        {
+            let guard = state.0.lock().unwrap();
+            assert!(guard.pending_guide.is_some(), "muted start should defer guide synthesis");
+            assert!(guard.guide_cache.lock().unwrap().is_empty(), "cache stays empty while muted");
+        }
+
+        // 2. Unmuting triggers lazy synthesis and populates the cache.
+        state.3.store(0.7f32.to_bits(), Ordering::Relaxed);
+        state.trigger_pending_guide_if_needed();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.0.lock().unwrap().guide_cache.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "lazy guide synthesis timed out");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // 3. Replaying an A-B subset reuses the exact cached Arc<PreparedTrack>.
+        let first_ptr = {
+            let guard = state.0.lock().unwrap();
+            let cache = guard.guide_cache.lock().unwrap();
+            Arc::as_ptr(cache[0].track.as_ref().unwrap())
+        };
+        let gen2 = state.0.lock().unwrap().claim_backing(&opened.id, "ui", Some(gen1)).unwrap();
+        let started = start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen2,
+                speed: 1.0,
+                loop_range: Some((0.2, 1.2)),
+                volume: 0.8,
+                sync: make_sync(),
+                paused: true,
+                position: Some(0.5),
+            },
+        )
+        .expect("cached subset start");
+        assert!((started.position - 0.5).abs() < 1e-6);
+        let second_ptr = {
+            let guard = state.0.lock().unwrap();
+            let cache = guard.guide_cache.lock().unwrap();
+            Arc::as_ptr(cache[0].track.as_ref().unwrap())
+        };
+        assert_eq!(first_ptr, second_ptr, "subset A-B replay must reuse the cached guide buffer");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

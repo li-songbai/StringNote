@@ -1,17 +1,36 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, ReactNode, SetStateAction } from "react";
-import { ArrowDownToLine, Ellipsis, Square, AudioLines, LogOut, Maximize2, Minimize2, Music, Pause, Play, RotateCcw, Upload, Volume2, VolumeX } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
+import {
+  ArrowDownToLine,
+  AudioLines,
+  ChevronDown,
+  Ellipsis,
+  Keyboard,
+  Link2Off,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  Package,
+  Pause,
+  Pencil,
+  Play,
+  SlidersHorizontal,
+  Square,
+  Upload,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FilePickerButton } from "@/components/ui/file-picker-button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Slider } from "@/components/ui/slider";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { StudioSelect } from "@/components/studio-select";
 import { tabTitle } from "@/tab";
 import { Metronome } from "@/components/metronome";
+import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
+import { formatPracticeVolumeSummary, hasMutedPracticeChannel } from "@/backing-tempo";
 import {
-  practiceVolumeDefaults,
-  savePracticeVolume,
   usePracticeVolumes,
   useSession,
   type BackingInfo,
@@ -23,10 +42,19 @@ import type { LibrarySummary } from "@/api/studio-types";
 
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
+const SCROLL_SPEED_OPTIONS = [
+  [14, "极慢"],
+  [24, "慢速"],
+  [38, "中速"],
+  [54, "较快"],
+  [74, "快速"],
+] as const;
+
 export interface PracticeDockProps {
   compactAndroid?: boolean;
-  extraControls?: ReactNode;
   rehearsalControls?: ReactNode;
+  zoomControls?: ReactNode;
+  pageControls?: ReactNode;
   tabSection: number;
   selectSection: (index: number) => void;
   previewing: boolean;
@@ -36,16 +64,20 @@ export interface PracticeDockProps {
   busy: boolean;
   openedVersion: number;
   composeTone: GuitarTone;
+  onToneChange?: (tone: GuitarTone) => void;
   autoTabClick: boolean;
   practiceScroll: boolean;
   setPracticeScroll: Dispatch<SetStateAction<boolean>>;
+  practiceScrollSpeed: number;
+  setPracticeScrollSpeed: Dispatch<SetStateAction<number>>;
   practiceMixerOpen: boolean;
   setPracticeMixerOpen: Dispatch<SetStateAction<boolean>>;
-  practiceMeterPortal: HTMLDivElement | null;
   canPracticeFullscreen: boolean;
   practiceFullscreen: boolean;
   onChangeFullscreen: (enabled: boolean) => void;
   onOpenTuner: () => void;
+  onOpenShortcuts?: () => void;
+  onEditFromPractice?: () => void;
   onAttachBacking: (event: ChangeEvent<HTMLInputElement>) => void;
   onDetachBacking: () => void;
   onExportPack: () => void;
@@ -55,23 +87,33 @@ export interface PracticeDockProps {
 }
 
 export function PracticeDock({
-  compactAndroid = false, extraControls, rehearsalControls,
-  tabSection, selectSection, previewing, toggleTab,
+  compactAndroid = false,
+  rehearsalControls,
+  zoomControls,
+  pageControls,
+  tabSection,
+  selectSection,
+  previewing,
+  toggleTab,
   current,
   rows,
   busy,
   openedVersion,
   composeTone,
+  onToneChange,
   autoTabClick,
   practiceScroll,
   setPracticeScroll,
+  practiceScrollSpeed,
+  setPracticeScrollSpeed,
   practiceMixerOpen,
   setPracticeMixerOpen,
-  practiceMeterPortal,
   canPracticeFullscreen,
   practiceFullscreen,
   onChangeFullscreen,
   onOpenTuner,
+  onOpenShortcuts,
+  onEditFromPractice,
   onAttachBacking,
   onDetachBacking,
   onExportPack,
@@ -79,158 +121,370 @@ export function PracticeDock({
   perform,
   message,
 }: PracticeDockProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [backingOptions, setBackingOptions] = useState(false);
+  const [androidSheetOpen, setAndroidSheetOpen] = useState(false);
+  const [scrollMenuOpen, setScrollMenuOpen] = useState(false);
+  const scrollAnchorRef = useRef<HTMLDivElement>(null);
+  const mixerAnchorRef = useRef<HTMLDivElement>(null);
+  const backingPickerRef = useRef<HTMLInputElement>(null);
   const dockRef = useRef<HTMLElement>(null);
+  const volumes = usePracticeVolumes();
+  const score = current?.score;
+  const hasBacking = Boolean(current?.backing);
+  const practiceTab = !hasBacking && score && !score.Lines.length && score.ShowTabSections !== false
+    ? score.TabSections[tabSection]
+    : undefined;
+
   useEffect(() => {
-    if (!compactAndroid || (!moreOpen && !backingOptions)) return;
-    function close() { setMoreOpen(false); setBackingOptions(false); setPracticeMixerOpen(false); }
-    function pointer(event: PointerEvent) {
-      if (event.target instanceof Element && !dockRef.current?.contains(event.target)
-        && !event.target.closest("[data-radix-popper-content-wrapper], [role=listbox]")) close();
+    if (!compactAndroid || !androidSheetOpen || hasBacking) return;
+    function close() {
+      setAndroidSheetOpen(false);
+      setPracticeMixerOpen(false);
     }
-    function key(event: KeyboardEvent) { if (event.key === "Escape" && !event.defaultPrevented) close(); }
+    function pointer(event: PointerEvent) {
+      if (
+        event.target instanceof Element &&
+        !dockRef.current?.contains(event.target) &&
+        !event.target.closest("[data-radix-popper-content-wrapper], [role=listbox]")
+      ) {
+        close();
+      }
+    }
+    function key(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("[role=listbox]")) return;
+      event.preventDefault();
+      close();
+    }
     document.addEventListener("pointerdown", pointer);
     document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("pointerdown", pointer); document.removeEventListener("keydown", key); };
-  }, [compactAndroid, moreOpen, backingOptions, setPracticeMixerOpen]);
-  const [practiceVolumePortal, setPracticeVolumePortal] = useState<HTMLDivElement | null>(null);
-  const [practiceMeterButtonPortal, setPracticeMeterButtonPortal] = useState<HTMLDivElement | null>(null);
-  const auditionVolume = usePracticeVolumes((value) => value.audition);
-  const prevAudition = useRef<number>(practiceVolumeDefaults.audition);
-  const score = current?.score;
-  const practiceTab = !current?.backing && score && !score.Lines.length && score.ShowTabSections !== false
-    ? score.TabSections[tabSection] : undefined;
+    return () => {
+      document.removeEventListener("pointerdown", pointer);
+      document.removeEventListener("keydown", key);
+    };
+  }, [compactAndroid, androidSheetOpen, hasBacking, setPracticeMixerOpen]);
+
+  function triggerAttachBacking() {
+    if (busy || !current) return;
+    backingPickerRef.current?.click();
+  }
+
+  const scrollSpeedLabel =
+    SCROLL_SPEED_OPTIONS.find(([speed]) => speed === practiceScrollSpeed)?.[1] ?? "中速";
+
+  const scrollSplitControl = (
+    <Popover open={scrollMenuOpen} onOpenChange={setScrollMenuOpen}>
+      <PopoverAnchor asChild>
+        <div ref={scrollAnchorRef} className="practice-scene-item inline-flex items-center gap-0.5">
+          <Button
+            type="button"
+            size="xs"
+            className={practiceTab || hasBacking ? "practice-dock-button" : "practice-dock-button practice-dock-scroll"}
+            variant="outline"
+            disabled={!current}
+            aria-pressed={practiceScroll}
+            title={`${practiceScroll ? "暂停" : "开启"}自动滚屏（当前：${scrollSpeedLabel}）`}
+            onClick={() => setPracticeScroll((active) => !active)}
+          >
+            {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
+            {practiceScroll ? "暂停" : "滚屏"}
+          </Button>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="outline"
+            className="practice-dock-button practice-dock-chevron"
+            aria-label="自动滚屏速度"
+            aria-expanded={scrollMenuOpen}
+            disabled={!current}
+            title={`自动滚屏速度：${scrollSpeedLabel}`}
+            onClick={() => setScrollMenuOpen((open) => !open)}
+          >
+            <ChevronDown aria-hidden="true" />
+          </Button>
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={8}
+        collisionPadding={12}
+        data-dock-popover="nonmodal"
+        onPointerDownOutside={(event) => {
+          if (scrollAnchorRef.current?.contains(event.target as Node)) event.preventDefault();
+        }}
+        className="grid w-44 gap-2 rounded-xl border-border bg-popover p-2.5 text-popover-foreground shadow-xl"
+      >
+        <strong className="text-xs font-semibold">自动滚屏速度</strong>
+        <div className="grid grid-cols-3 gap-1">
+          {SCROLL_SPEED_OPTIONS.map(([speed, label]) => (
+            <Button
+              key={speed}
+              type="button"
+              size="xs"
+              variant={practiceScrollSpeed === speed ? "secondary" : "outline"}
+              aria-pressed={practiceScrollSpeed === speed}
+              onClick={() => {
+                setPracticeScrollSpeed(speed);
+                setScrollMenuOpen(false);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+
+  const overflowMenu = (
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="outline"
+          className="practice-dock-button practice-dock-icon"
+          aria-label="更多练琴与伴奏操作"
+          title="更多练琴与伴奏操作"
+          disabled={busy}
+        >
+          <Ellipsis aria-hidden="true" />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          side="top"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          className="library-menu studio-file-menu z-50 min-w-44"
+        >
+          {current && hasBacking && (
+            <>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item"
+                disabled={busy}
+                onSelect={() => triggerAttachBacking()}
+              >
+                <Upload className="size-3.5 text-primary" aria-hidden="true" />
+                更换伴奏
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item"
+                disabled={busy}
+                onSelect={() => onExportPack()}
+              >
+                <Package className="size-3.5 text-primary" aria-hidden="true" />
+                导出练琴包 (.zip)
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item text-destructive"
+                disabled={busy}
+                onSelect={() => onDetachBacking()}
+              >
+                <Link2Off className="size-3.5" aria-hidden="true" />
+                解除伴奏绑定
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+            </>
+          )}
+          {current && !hasBacking && (
+            <>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item"
+                disabled={busy}
+                onSelect={() => triggerAttachBacking()}
+              >
+                <Upload className="size-3.5 text-primary" aria-hidden="true" />
+                绑定伴奏
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+            </>
+          )}
+          <DropdownMenu.Item
+            className="library-menu-item studio-file-menu-item"
+            onSelect={() => onOpenTuner()}
+          >
+            <AudioLines className="size-3.5 text-primary" aria-hidden="true" />
+            调音器
+          </DropdownMenu.Item>
+          {current && onEditFromPractice && (
+            <DropdownMenu.Item
+              className="library-menu-item studio-file-menu-item"
+              disabled={busy}
+              onSelect={() => onEditFromPractice()}
+            >
+              <Pencil className="size-3.5 text-primary" aria-hidden="true" />
+              编辑当前处 / 改谱 (E)
+            </DropdownMenu.Item>
+          )}
+          {onOpenShortcuts && (
+            <DropdownMenu.Item
+              className="library-menu-item studio-file-menu-item"
+              onSelect={() => onOpenShortcuts()}
+            >
+              <Keyboard className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              快捷键速查 (?)
+            </DropdownMenu.Item>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+
+  const desktopSceneControls = (
+    <div className="practice-scene-group">
+      {scrollSplitControl}
+      {rehearsalControls && <div className="practice-scene-item">{rehearsalControls}</div>}
+      {practiceFullscreen && (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="practice-dock-button"
+          title="打开调音器"
+          onClick={onOpenTuner}
+        >
+          <AudioLines aria-hidden="true" />
+          调音
+        </Button>
+      )}
+      {canPracticeFullscreen && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="outline"
+          className="practice-dock-button practice-dock-icon"
+          aria-pressed={practiceFullscreen}
+          aria-label={practiceFullscreen ? "退出全屏" : "全屏看谱"}
+          title={practiceFullscreen ? "退出全屏（F11 / Esc）" : "全屏看谱（F11）"}
+          onClick={() => onChangeFullscreen(!practiceFullscreen)}
+        >
+          {practiceFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+        </Button>
+      )}
+      {overflowMenu}
+      {current && onEditFromPractice && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="outline"
+          className="practice-dock-button practice-dock-icon"
+          disabled={busy}
+          aria-label="编辑当前处 / 改谱"
+          title="改谱 / 编辑当前小节（E）"
+          onClick={onEditFromPractice}
+        >
+          <Pencil aria-hidden="true" />
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className="practice-dock-button"
+        title="回到写谱编曲（F5）"
+        onClick={onExitPractice}
+      >
+        <LogOut aria-hidden="true" />
+        退出
+      </Button>
+    </div>
+  );
+
+  const standaloneMuted = hasMutedPracticeChannel(volumes, { audition: true, metronome: true });
+  const standaloneSoundTooltip = formatPracticeVolumeSummary(volumes, { audition: true, metronome: true });
+
+  const androidScrollSpeedRow = (
+    <label className="flex items-center justify-between gap-2 text-xs">
+      <span>自动滚屏速度</span>
+      <NativeSelect
+        size="sm"
+        aria-label="自动滚屏速度"
+        value={practiceScrollSpeed}
+        onChange={(event) => setPracticeScrollSpeed(Number(event.currentTarget.value))}
+      >
+        {SCROLL_SPEED_OPTIONS.map(([speed, label]) => (
+          <NativeSelectOption key={speed} value={speed}>
+            {label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </label>
+  );
 
   return (
-    <section ref={dockRef} className="practice-dock" data-android-dock={compactAndroid || undefined} aria-label="练琴专注模式">
-      <div className="practice-dock-primary">
-        {practiceTab && score ? <>
-          {score.TabSections.length > 1 && <StudioSelect label="练琴谱段" className="tab-section-select"
-            value={tabSection} disabled={previewing || busy}
-            options={score.TabSections.map((item, index) => [index, (index + 1) + " · " + tabTitle(item)])}
-            onChange={(value) => selectSection(Number(value))} />}
-          <Button type="button" className="practice-dock-button practice-dock-play" disabled={busy}
-            aria-keyshortcuts="Space" title={tabTitle(practiceTab) + "（空格）"} onClick={toggleTab}>
-            {previewing ? <><Square />停止</> : <><Play />播放六线谱</>}
-          </Button>
-        </> : !current?.backing && <span className="practice-dock-caption"><Music aria-hidden="true" />练琴专注模式</span>}
-        <Button type="button" className={practiceTab || current?.backing ? "practice-dock-button" : "practice-dock-button practice-dock-scroll"} variant="outline"
-          disabled={!current} aria-pressed={practiceScroll}
-          title={practiceTab ? "自动滚屏；空格键控制六线谱" : current?.backing ? "自动滚屏；空格键控制伴奏" : "自动滚屏；空格键可开始或暂停"}
-          onClick={() => setPracticeScroll((active) => !active)}>
-          {practiceScroll ? <Pause /> : practiceTab || current?.backing ? <ArrowDownToLine /> : <Play />}
-          {practiceScroll ? "暂停滚屏" : "自动滚屏"}
-        </Button>
-        {current?.backing ? (
-          <div ref={setPracticeMeterButtonPortal} />
-        ) : (
-          <Metronome key={openedVersion} scoreBpm={score?.Bpm} message={message}
-            meterPortal={practiceMeterPortal} volumePortal={practiceVolumePortal} />
-        )}
-        {rehearsalControls}
-        {compactAndroid && <Button type="button" className="practice-dock-button android-practice-more" variant="outline"
-          aria-expanded={moreOpen} aria-label="练琴更多操作" onClick={() => {
-            if (moreOpen) setPracticeMixerOpen(false);
-            setBackingOptions(false);
-            setMoreOpen(!moreOpen);
-          }}><Ellipsis aria-hidden="true" />更多</Button>}
-        <div className="practice-dock-secondary" hidden={compactAndroid && !moreOpen}>
-        <Popover open={practiceMixerOpen} onOpenChange={setPracticeMixerOpen}>
-          <PopoverTrigger asChild>
-            <Button type="button" className="practice-dock-button" variant="outline"
-              aria-expanded={practiceMixerOpen}><Volume2 aria-hidden="true" />音量</Button>
-          </PopoverTrigger>
-          <PopoverContent side="top" align="center" sideOffset={8} collisionPadding={12}
-            className="w-[min(248px,calc(100vw-24px))] rounded-xl border-border bg-card p-3 text-card-foreground shadow-lg"
-            aria-label="练琴音量">
-            <div className="grid gap-2.5">
-              <div className="flex items-center gap-2 text-xs">
-                <Button type="button" size="xs" variant="ghost" className="h-6 w-6 shrink-0 p-0"
-                  aria-label={auditionVolume === 0 ? "取消吉他静音" : "静音吉他"}
-                  onClick={() => {
-                    if (auditionVolume > 0) {
-                      prevAudition.current = auditionVolume;
-                      savePracticeVolume("audition", 0);
-                    } else {
-                      savePracticeVolume("audition", prevAudition.current || practiceVolumeDefaults.audition);
-                    }
-                  }}>
-                  {auditionVolume === 0 ? <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
-                </Button>
-                <span className="w-10 shrink-0">吉他</span>
-                <Slider className="flex-1" aria-label="吉他音量" min={0} max={100} value={[auditionVolume]}
-                  onValueChange={([next]) => {
-                    if (typeof next === "number") {
-                      if (next > 0) prevAudition.current = next;
-                      savePracticeVolume("audition", next);
-                    }
-                  }} />
-                <span className="w-8 text-right font-mono text-[11px] tabular-nums text-muted-foreground">{auditionVolume}%</span>
-              </div>
-              <div className="practice-volume-controls grid gap-2.5 empty:hidden" ref={setPracticeVolumePortal} />
-              <div className="flex justify-end border-t border-border pt-1.5">
-                <Button type="button" size="xs" variant="ghost" className="text-[11px] text-muted-foreground"
-                  onClick={() => {
-                    savePracticeVolume("audition", practiceVolumeDefaults.audition);
-                    savePracticeVolume("backing", practiceVolumeDefaults.backing);
-                    savePracticeVolume("metronome", practiceVolumeDefaults.metronome);
-                    message("已恢复默认音量配比。");
-                  }}>
-                  <RotateCcw className="size-3" aria-hidden="true" />重置默认音量
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
-        {(compactAndroid || practiceFullscreen) && (
-          <Button type="button" className="practice-dock-button" variant="outline" onClick={onOpenTuner}>
-            <AudioLines aria-hidden="true" />调音
-          </Button>
-        )}
-        {current && (
-          <FilePickerButton
-            variant="outline"
-            size="sm"
-            className="practice-dock-button practice-audio-picker"
-            accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
-            disabled={busy}
-            aria-label={current.backing ? "更换伴奏" : "绑定伴奏"}
-            onChange={onAttachBacking}
-          >
-            <Upload aria-hidden="true" />
-            {current.backing ? "更换伴奏" : "绑定伴奏"}
-          </FilePickerButton>
-        )}
-        {canPracticeFullscreen && (
-          <Button type="button" className="practice-dock-button" variant="outline"
-            aria-pressed={practiceFullscreen} title={practiceFullscreen ? "退出全屏（F11 / Esc）" : "全屏看谱（F11）"}
-            onClick={() => onChangeFullscreen(!practiceFullscreen)}>
-            {practiceFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-            {practiceFullscreen ? "退出全屏" : "全屏"}
-          </Button>
-        )}
-        <Button type="button" className="practice-dock-button" variant="outline" title="回到写谱编曲（F5）"
-          onClick={onExitPractice}><LogOut aria-hidden="true" />退出练琴</Button>
-          {extraControls}
-        </div>
-      </div>
+    <section
+      ref={dockRef}
+      className="practice-dock"
+      data-android-dock={compactAndroid || undefined}
+      data-has-backing={hasBacking || undefined}
+      aria-label="练琴专注模式"
+    >
+      {/* Keep the file picker mounted outside menus so closing DropdownMenu never drops onChange. */}
+      <input
+        ref={backingPickerRef}
+        type="file"
+        hidden
+        accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
+        disabled={busy || !current}
+        onChange={onAttachBacking}
+      />
 
-      {current?.backing && (
+      {current?.backing ? (
         <Suspense fallback={null}>
-          <Backing key={openedVersion} compactAndroid={compactAndroid} compactOptionsOpen={backingOptions} onCompactOptionsChange={(open) => {
-            setBackingOptions(open); setMoreOpen(false); setPracticeMixerOpen(false);
-          }} info={current.backing} message={message}
-            scoreId={current.id} revision={current.revision}
+          <Backing
+            key={openedVersion}
+            compactAndroid={compactAndroid}
+            info={current.backing}
+            scoreBpm={current.score.Bpm}
+            message={message}
+            scoreId={current.id}
+            revision={current.revision}
             sections={current.score.ShowTabSections === false ? [] : current.score.TabSections}
             songTitle={current.score.Title.trim() || rows.find((row) => row.id === current.id)?.title}
             defaultTone={composeTone}
-            volumePortal={practiceVolumePortal} meterPortal={practiceMeterPortal} meterButtonPortal={practiceMeterButtonPortal}
-            onDetach={onDetachBacking} autoClick={autoTabClick}
+            onToneChange={onToneChange}
+            mixerOpen={practiceMixerOpen}
+            onMixerOpenChange={setPracticeMixerOpen}
+            sceneControls={desktopSceneControls}
+            practiceScroll={practiceScroll}
+            onTogglePracticeScroll={() => setPracticeScroll((active) => !active)}
+            androidSceneTools={
+              compactAndroid ? (
+                <div className="grid gap-2.5 border-t border-border pt-2.5">
+                  {androidScrollSpeedRow}
+                  {pageControls && <div className="flex items-center justify-between gap-2 text-xs"><span>多页翻页</span>{pageControls}</div>}
+                  {zoomControls && <div className="android-practice-zoom">{zoomControls}</div>}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {rehearsalControls}
+                    {current && onEditFromPractice && (
+                      <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => { setAndroidSheetOpen(false); onEditFromPractice(); }}>
+                        <Pencil aria-hidden="true" />
+                        改谱
+                      </Button>
+                    )}
+                    <Button type="button" size="xs" variant="outline" onClick={onOpenTuner}>
+                      <AudioLines aria-hidden="true" />
+                      调音
+                    </Button>
+                    <Button type="button" size="xs" variant="outline" onClick={onExitPractice}>
+                      <LogOut aria-hidden="true" />
+                      退出练琴
+                    </Button>
+                  </div>
+                </div>
+              ) : undefined
+            }
+            onReplaceBacking={triggerAttachBacking}
+            onDetach={onDetachBacking}
+            autoClick={autoTabClick}
             saveSettings={async (bpm, syncOffset, loopRange, speedRatio) => {
               const saved = await perform(async () => {
                 const selected = useSession.getState().current;
-                if (!selected || selected.id !== current.id || !selected.backing) throw new Error("当前曲谱已切换。");
+                if (!selected || selected.id !== current.id || !selected.backing) {
+                  throw new Error("当前曲谱已切换。");
+                }
                 const [revision, backing] = await invoke<[number, BackingInfo]>("save_practice_settings", {
                   request: { id: selected.id, revision: selected.revision, bpm, syncOffset, loopRange, speedRatio },
                 });
@@ -242,8 +496,170 @@ export function PracticeDock({
               if (!saved) throw new Error("练琴设置未保存，请重试。");
               message("已保存练琴设置。");
             }}
-            exportPack={onExportPack} exportDisabled={busy} />
+            exportPack={onExportPack}
+            exportDisabled={busy}
+          />
         </Suspense>
+      ) : (
+        <div className="practice-dock-primary">
+          {practiceTab && score && (
+            <>
+              {score.TabSections.length > 1 && (
+                <StudioSelect
+                  label="练琴谱段"
+                  className="tab-section-select"
+                  value={tabSection}
+                  disabled={previewing || busy}
+                  options={score.TabSections.map((item, index) => [index, `${index + 1} · ${tabTitle(item)}`])}
+                  onChange={(value) => selectSection(Number(value))}
+                />
+              )}
+              <Button
+                type="button"
+                className="practice-dock-button practice-dock-play"
+                disabled={busy}
+                aria-keyshortcuts="Space"
+                title={`${tabTitle(practiceTab)}（空格）`}
+                onClick={toggleTab}
+              >
+                {previewing ? (
+                  <>
+                    <Square aria-hidden="true" />
+                    停止
+                  </>
+                ) : (
+                  <>
+                    <Play aria-hidden="true" />
+                    播放六线谱
+                  </>
+                )}
+              </Button>
+            </>
+          )}
+
+          <Metronome key={openedVersion} scoreBpm={score?.Bpm} message={message} />
+
+          {!compactAndroid && (
+            <>
+              <Popover open={practiceMixerOpen} onOpenChange={setPracticeMixerOpen}>
+                <PopoverAnchor asChild>
+                  <div ref={mixerAnchorRef} className="inline-flex items-center">
+                    <Button
+                      type="button"
+                      size="xs"
+                      className="practice-dock-button"
+                      variant="outline"
+                      aria-expanded={practiceMixerOpen}
+                      title={standaloneSoundTooltip}
+                      onClick={() => setPracticeMixerOpen((open) => !open)}
+                    >
+                      {standaloneMuted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+                      声音
+                      {standaloneMuted && <span className="practice-status-dot practice-status-dot-muted" aria-hidden="true" />}
+                      <ChevronDown className="size-3 opacity-75" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </PopoverAnchor>
+                <PopoverContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  data-dock-popover="nonmodal"
+                  onPointerDownOutside={(event) => {
+                    if (mixerAnchorRef.current?.contains(event.target as Node)) event.preventDefault();
+                  }}
+                  className="w-[min(264px,calc(100vw-24px))] rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl"
+                  aria-label="练琴声音"
+                >
+                  <PracticeVolumeMixer showAudition showMetronome disabled={busy} message={message} />
+                </PopoverContent>
+              </Popover>
+
+              {current && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="practice-dock-button"
+                  disabled={busy}
+                  onClick={triggerAttachBacking}
+                >
+                  <Upload aria-hidden="true" />
+                  绑定伴奏
+                </Button>
+              )}
+
+              {desktopSceneControls}
+            </>
+          )}
+
+          {compactAndroid && (
+            <>
+              <Button
+                type="button"
+                className="practice-dock-button"
+                variant="outline"
+                disabled={!current}
+                aria-pressed={practiceScroll}
+                onClick={() => setPracticeScroll((active) => !active)}
+              >
+                {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
+                {practiceScroll ? "暂停" : "滚屏"}
+              </Button>
+              <Button
+                type="button"
+                className="practice-dock-button android-practice-more"
+                variant="outline"
+                aria-expanded={androidSheetOpen}
+                onClick={() => setAndroidSheetOpen((open) => !open)}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                设置
+              </Button>
+              <Button
+                type="button"
+                className="practice-dock-button"
+                variant="outline"
+                onClick={onExitPractice}
+              >
+                <LogOut aria-hidden="true" />
+                退出
+              </Button>
+              {androidSheetOpen && (
+                <div className="practice-android-sheet" data-dock-popover="nonmodal" aria-label="练琴设置">
+                  <div className="grid gap-3">
+                    <PracticeVolumeMixer showAudition showMetronome disabled={busy} message={message} />
+                    <div className="grid gap-2 border-t border-border pt-2.5">
+                      {androidScrollSpeedRow}
+                      {pageControls && <div className="flex items-center justify-between gap-2 text-xs"><span>多页翻页</span>{pageControls}</div>}
+                      {zoomControls && <div className="android-practice-zoom">{zoomControls}</div>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
+                      {rehearsalControls}
+                      {current && onEditFromPractice && (
+                        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => { setAndroidSheetOpen(false); onEditFromPractice(); }}>
+                          <Pencil aria-hidden="true" />
+                          改谱
+                        </Button>
+                      )}
+                      {current && (
+                        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={triggerAttachBacking}>
+                          <Upload aria-hidden="true" />
+                          绑定伴奏
+                        </Button>
+                      )}
+                      <Button type="button" size="xs" variant="outline" onClick={onOpenTuner}>
+                        <AudioLines aria-hidden="true" />
+                        调音
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       )}
     </section>
   );

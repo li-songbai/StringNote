@@ -3,6 +3,37 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { scorePageForTabPosition, tabPreviewBoxes, type ScoreLayout } from "@/score";
 import { usePlaybackClock, type GuideVisit } from "@/session";
 import { tabColumnOffset } from "@/tab";
+import { scrollPlayheadElementToAnchor, type PlayheadScrollBounds } from "@/playhead-scroll";
+
+const MANUAL_SCROLL_YIELD_MS = 2600;
+
+function useManualScrollYield(active: boolean, elementRef: { current: HTMLElement | null }) {
+  const pauseUntil = useRef(0);
+  useEffect(() => {
+    if (!active) {
+      pauseUntil.current = 0;
+      return;
+    }
+    const scroller = elementRef.current?.closest("main");
+    if (!scroller) return;
+    const yieldBriefly = () => {
+      pauseUntil.current = performance.now() + MANUAL_SCROLL_YIELD_MS;
+    };
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      // Yield when the user grabs the scrollbar or pans the sheet manually.
+      if (event.target === scroller) yieldBriefly();
+    };
+    scroller.addEventListener("wheel", yieldBriefly, { passive: true });
+    scroller.addEventListener("touchstart", yieldBriefly, { passive: true });
+    scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
+    return () => {
+      scroller.removeEventListener("wheel", yieldBriefly);
+      scroller.removeEventListener("touchstart", yieldBriefly);
+      scroller.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [active, elementRef]);
+  return pauseUntil;
+}
 
 export type TabPreviewStatus = { kind: "countIn" } | { kind: "playing"; bar: number; column: number } | { kind: "finished" };
 
@@ -15,6 +46,8 @@ export function PaperTabPlayhead({ layout, page, section, showPage, finished }: 
 }) {
   const [position, setPosition] = useState<{ bar: number; column: number }>();
   const highlight = useRef<HTMLDivElement>(null);
+  const lastRowKey = useRef<string | null>(null);
+  const manualPauseUntil = useManualScrollYield(position !== undefined, highlight);
   const boxes = useMemo(() => tabPreviewBoxes(layout, section, page), [layout, page, section]);
   useEffect(() => {
     let disposed = false;
@@ -44,9 +77,17 @@ export function PaperTabPlayhead({ layout, page, section, showPage, finished }: 
     const next = scorePageForTabPosition(layout, section, position.bar, position.column);
     if (next >= 0 && next !== page) showPage(next);
   }, [box, layout, page, position, section, showPage]);
+  const rowKey = box ? `${page ?? "c"}:${Math.round(box.yPercent * 100)}` : null;
   useEffect(() => {
-    if (box) highlight.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [box]);
+    if (!rowKey || !highlight.current) {
+      if (!rowKey) lastRowKey.current = null;
+      return;
+    }
+    if (rowKey === lastRowKey.current) return;
+    lastRowKey.current = rowKey;
+    if (performance.now() < manualPauseUntil.current) return;
+    scrollPlayheadElementToAnchor(highlight.current);
+  }, [rowKey, manualPauseUntil]);
   if (!box || !position) return null;
   const cursor = tabColumnOffset(box, position.column) * 100 / box.width;
   return <div className="score-playhead" aria-hidden="true">
@@ -77,6 +118,9 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
   const anchor = useRef<{ visits: GuideVisit[]; index: number } | null>(null);
   const currentBar = useRef<HTMLButtonElement>(null);
   const layer = useRef<HTMLDivElement>(null);
+  const lastRowKey = useRef<string | null>(null);
+  const lastLoopKey = useRef<string | null>(null);
+  const manualPauseUntil = useManualScrollYield(follow && !guide?.idle, layer);
   const gesture = useRef<{ pointer: number; visits: GuideVisit[]; first: number; last: number; x: number; y: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const [selection, setSelection] = useState<{ visits: GuideVisit[]; first: number; last: number } | null>(null);
@@ -96,11 +140,53 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
   useEffect(() => {
     if (nextPage >= 0 && nextPage !== page) showPage(nextPage);
   }, [nextPage, page, showPage]);
-  useEffect(() => {
-    if (follow && !guide?.idle && !dragging && visibleBox) {
-      currentBar.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const activeRowKey = visibleBox ? `${page ?? "c"}:${Math.round(visibleBox.yPercent * 100)}` : null;
+  const loopKey = guide?.loop ? `${guide.loop[0]}:${guide.loop[1]}` : null;
+  const loopVerticalPercents = useMemo(() => {
+    if (!guide?.loop || !boxes.length) return null;
+    const [loopStart, loopEnd] = guide.loop;
+    const ids = new Set(
+      guide.visits
+        .filter((visit) => visit.start < loopEnd && visit.end > loopStart)
+        .map((visit) => `${visit.section}:${visit.bar}`),
+    );
+    let minTop = Infinity;
+    let maxBottom = -Infinity;
+    for (const box of boxes) {
+      if (!ids.has(`${box.section}:${box.bar}`)) continue;
+      minTop = Math.min(minTop, box.yPercent);
+      maxBottom = Math.max(maxBottom, box.yPercent + box.heightPercent);
     }
-  }, [follow, guide?.idle, dragging, visibleBox]);
+    return minTop < maxBottom ? { minTop, maxBottom } : null;
+  }, [boxes, guide]);
+  useEffect(() => {
+    if (!follow || guide?.idle || dragging || !activeRowKey || !currentBar.current) {
+      if (!follow || guide?.idle) {
+        lastRowKey.current = null;
+        lastLoopKey.current = null;
+      }
+      return;
+    }
+    const loopChanged = loopKey !== lastLoopKey.current;
+    if (activeRowKey === lastRowKey.current && !loopChanged) return;
+    lastRowKey.current = activeRowKey;
+    lastLoopKey.current = loopKey;
+    if (!loopChanged && performance.now() < manualPauseUntil.current) return;
+    let loopBounds: PlayheadScrollBounds | null = null;
+    if (loopVerticalPercents && layer.current) {
+      const scroller = layer.current.closest("main");
+      if (scroller) {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const layerRect = layer.current.getBoundingClientRect();
+        const layerOriginTop = layerRect.top - scrollerRect.top + scroller.scrollTop;
+        loopBounds = {
+          top: layerOriginTop + (layerRect.height * loopVerticalPercents.minTop) / 100,
+          bottom: layerOriginTop + (layerRect.height * loopVerticalPercents.maxBottom) / 100,
+        };
+      }
+    }
+    scrollPlayheadElementToAnchor(currentBar.current, loopChanged ? null : loopBounds);
+  }, [follow, guide?.idle, dragging, activeRowKey, loopKey, loopVerticalPercents, manualPauseUntil]);
   useEffect(() => {
     gesture.current = null;
     setSelection(null);

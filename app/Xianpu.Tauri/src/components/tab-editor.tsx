@@ -20,6 +20,7 @@ import { guitarTunings, noteName } from "@/tunings";
 import { exportTabMidi, type TabMidiStep } from "@/midi-export";
 import type { TabBar, TabSection } from "@/tab";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "@/tab-block";
+import { BACKING_MAX_BPM, BACKING_MIN_BPM, clampScoreBpm, SCORE_MAX_BPM, SCORE_MIN_BPM } from "@/backing-tempo";
 import { scorePaletteForTheme } from "@/score-palette";
 import { useDarkTheme } from "@/theme";
 
@@ -47,7 +48,7 @@ const barPatterns: { id: BarPattern; label: string }[] = [
   { id: "arpeggio44", label: "4/4 分解 53231323" },
   { id: "arpeggio34", label: "3/4 分解 532123" },
 ];
-const clampPreviewBpm = (bpm: number) => Math.min(200, Math.max(40, bpm));
+const clampPreviewBpm = clampScoreBpm;
 
 function barSettings(bar?: TabBar): TabBarSettings {
   return {
@@ -65,7 +66,7 @@ type TabSelection = { section: number; bar: number; column: number; string: numb
 type HistoryDirection = "undo" | "redo";
 
 export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHistory, close,
-  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialTone = "steel", hasBacking = false, onBusyChange }: {
+  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialBar = 0, initialTone = "steel", onToneChange, hasBacking = false, onBusyChange }: {
   score: Score;
   busy: boolean;
   commitTab: (edit: TabEdit) => Promise<(ScoreState & { changed: boolean }) | undefined>;
@@ -84,14 +85,16 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   loadMidiSteps: (section: number) => Promise<TabMidiStep[]>;
   message: Message;
   initialSection?: number;
+  initialBar?: number;
   initialTone?: GuitarTone;
+  onToneChange?: (tone: GuitarTone) => void;
   hasBacking?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { androidPractice, macosShell } = usePlatform();
   const shortcutKey = macosShell ? "⌘" : "Ctrl";
   const [section, setSection] = useState(initialSection);
-  const [bar, setBar] = useState(0);
+  const [bar, setBar] = useState(() => Math.max(0, initialBar));
   const [copiedBar, setCopiedBar] = useState<{ source: TabBar; number: number }>();
   const [blockOpen, setBlockOpen] = useState(false);
   const [blockPicks, setBlockPicks] = useState<{ first: number; last?: number }>();
@@ -148,9 +151,8 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
   const [countIn, setCountIn] = useState(false);
   const [previewBpm, setPreviewBpm] = useState(String(clampPreviewBpm(score.Bpm && score.Bpm > 0 ? score.Bpm : 92)));
   const [previewSpeed, setPreviewSpeed] = useState(100);
-  const effectiveBpm = Math.min(220, Math.max(24, Number(previewBpm) * previewSpeed / 100));
-  const [previewTone, setPreviewTone] = useState<GuitarTone>(() =>
-    /solo|电吉他/i.test(score.TabSections[initialSection]?.Title ?? "") ? "overdrive" : initialTone);
+  const effectiveBpm = Math.min(BACKING_MAX_BPM, Math.max(BACKING_MIN_BPM, Number(previewBpm) * previewSpeed / 100));
+  const [previewTone, setPreviewTone] = useState<GuitarTone>(initialTone);
   const [playingSettings, setPlayingSettings] = useState<{ bpm: number; tone: GuitarTone; countIn: boolean }>();
   const loopRequest = useRef<{ session: string; revision: number; bpm: number; tone: GuitarTone } | undefined>(undefined);
   const [pendingLoopRevision, setPendingLoopRevision] = useState<number>();
@@ -519,7 +521,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     }
   }
   const canPreview = !!track?.Bars.length && Number.isInteger(Number(previewBpm))
-    && Number(previewBpm) >= 40 && Number(previewBpm) <= 200;
+    && Number(previewBpm) >= SCORE_MIN_BPM && Number(previewBpm) <= SCORE_MAX_BPM;
   const loopEnabled = !!loopBars;
   const nextPreviewSettings = previewing && playingSettings &&
     (playingSettings.countIn !== countIn || (!loopEnabled &&
@@ -828,7 +830,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
             <label htmlFor="tab-preview-bpm" className="text-xs text-muted-foreground">BPM</label>
             <Button type="button" size="xs" variant="outline" className="h-7 w-7 p-0" aria-label="减慢 5 BPM" disabled={pending}
               onClick={() => setPreviewBpm(String(clampPreviewBpm((Number(previewBpm) || 92) - 5)))}>−</Button>
-            <Input id="tab-preview-bpm" type="number" className="h-7 w-16 px-1.5 text-center text-xs" min="40" max="200" step="1"
+            <Input id="tab-preview-bpm" type="number" className="h-7 w-16 px-1.5 text-center text-xs" min={SCORE_MIN_BPM} max={SCORE_MAX_BPM} step="1"
               value={previewBpm} disabled={pending}
               onChange={(event) => setPreviewBpm(event.target.value)} />
             <Button type="button" size="xs" variant="outline" className="h-7 w-7 p-0" aria-label="加快 5 BPM" disabled={pending}
@@ -844,7 +846,11 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
           {canPreview && <output className="text-xs tabular-nums text-muted-foreground">{Math.round(effectiveBpm)} BPM</output>}
           <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
             options={guitarTones.map(({ value, label }) => [value, label])}
-            onChange={(value) => setPreviewTone(value as GuitarTone)} />
+            onChange={(value) => {
+              const nextTone = value as GuitarTone;
+              setPreviewTone(nextTone);
+              onToneChange?.(nextTone);
+            }} />
           <Button type="button" size="sm" variant={countIn ? "secondary" : "outline"} aria-pressed={countIn} disabled={pending}
             title="开始试听时按首个小节的拍号敲一小节预备拍"
             onClick={() => setCountIn(!countIn)}>预备拍</Button>

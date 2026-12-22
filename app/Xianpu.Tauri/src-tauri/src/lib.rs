@@ -138,18 +138,29 @@ fn edit_score_details(
         .map_err(|error| error.to_string())
 }
 
+#[derive(Serialize)]
+struct HeaderScoreState {
+    #[serde(flatten)]
+    state: ScoreState,
+    backing: Option<BackingInfo>,
+}
+
 #[tauri::command(async)]
 fn edit_score_header(
     library: State<'_, Mutex<Library>>,
     id: &str,
     revision: i64,
     edit: ScoreHeaderEdit,
-) -> Result<ScoreState, String> {
-    library
+) -> Result<HeaderScoreState, String> {
+    let (state, backing) = library
         .lock()
         .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.edit_header(edit))
-        .map_err(|error| error.to_string())
+        .edit_header(id, revision, edit)
+        .map_err(|error| error.to_string())?;
+    Ok(HeaderScoreState {
+        state,
+        backing: backing.map(BackingInfo::from),
+    })
 }
 
 #[tauri::command(async)]
@@ -1004,12 +1015,20 @@ fn search_library(
     library: State<'_, Mutex<Library>>,
     query: &str,
     favorites_only: Option<bool>,
+    backing_only: Option<bool>,
     category: Option<&str>,
+    sort: Option<stringnote_library::LibrarySort>,
 ) -> Result<Vec<Summary>, String> {
     library
         .lock()
         .map_err(|error| error.to_string())?
-        .search_filtered(query, favorites_only.unwrap_or(false), category)
+        .search_with_options(
+            query,
+            favorites_only.unwrap_or(false),
+            backing_only.unwrap_or(false),
+            category,
+            sort.unwrap_or_default(),
+        )
         .map_err(|error| error.to_string())
 }
 
@@ -1519,6 +1538,7 @@ pub fn run() {
             print_pdf::render_pdf,
             backing::begin_backing,
             backing::start_backing,
+            backing::warmup_audio_output,
             backing::set_backing_volume,
             backing::set_backing_click_gain,
             backing::pause_backing,
