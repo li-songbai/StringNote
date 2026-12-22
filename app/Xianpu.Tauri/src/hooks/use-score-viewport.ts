@@ -61,8 +61,9 @@ export function useScoreViewport({
   const lastScoreId = useRef<string | undefined>(undefined);
   const lastDrawRef = useRef<{ canvas: HTMLCanvasElement; layout: ScoreLayout; page: number | undefined; isDark: boolean } | null>(null);
   const minComposeZoom = compactAndroid ? 25 : 50;
-  const practiceDefaultZoom = Math.max(70, Math.min(130, fitZoom));
-  const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : practiceZoom ?? practiceDefaultZoom;
+  const maxZoom = 240;
+  const maxFitZoom = 220;
+  const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : practiceZoom ?? fitZoom;
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
 
@@ -83,11 +84,11 @@ export function useScoreViewport({
 
   const adjustZoom = useCallback((step: number) => {
     if (mode === "compose") {
-      setComposeZoom((manual) => Math.max(minComposeZoom, Math.min(200, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
+      setComposeZoom((manual) => Math.max(minComposeZoom, Math.min(maxZoom, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
     } else {
-      setPracticeZoom((manual) => Math.max(70, Math.min(150, Math.round(((manual ?? practiceDefaultZoom) + step) / 5) * 5)));
+      setPracticeZoom((manual) => Math.max(minComposeZoom, Math.min(maxZoom, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
     }
-  }, [mode, fitZoom, minComposeZoom, practiceDefaultZoom]);
+  }, [mode, fitZoom, minComposeZoom]);
 
   const resetZoom = useCallback(() => {
     if (mode === "compose") setComposeZoom(undefined);
@@ -106,7 +107,7 @@ export function useScoreViewport({
       if (compactAndroid && !viewport.clientWidth) return;
       const available = compactAndroid ? viewport.clientWidth - 2 : Math.max(360, viewport.clientWidth - 24);
       const fraction = available * 100 / scorePaperWidth;
-      setFitZoom(Math.max(minComposeZoom, Math.min(140, compactAndroid ? Math.floor(fraction) : Math.round(fraction))));
+      setFitZoom(Math.max(minComposeZoom, Math.min(maxFitZoom, Math.floor(fraction))));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -122,7 +123,7 @@ export function useScoreViewport({
         Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
         (event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable],[role=slider]"))) return;
       event.preventDefault();
-      const limit = event.deltaY < 0 ? (mode === "compose" ? 200 : 150) : (mode === "compose" ? minComposeZoom : 70);
+      const limit = event.deltaY < 0 ? maxZoom : minComposeZoom;
       if (activeZoom === limit) return;
       const rect = canvas.current?.getBoundingClientRect();
       if (rect?.width && rect.height) {
@@ -317,6 +318,7 @@ export function useScoreViewport({
     composeZoom,
     practiceZoom,
     minComposeZoom,
+    maxZoom,
     activeZoom,
     paged,
     pageIndex,

@@ -885,13 +885,13 @@ export function App() {
 
   const zoomControls = (
             <>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom <= (mode === "compose" ? viewport.minComposeZoom : 70)}
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom <= viewport.minComposeZoom}
                 aria-label="缩小谱面" title="Ctrl/⌘ + -" onClick={() => viewport.adjustZoom(-10)}><ZoomOut className="size-3.5" /></Button>
               <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs tabular-nums"
                 title="Ctrl/⌘ + 0 适应窗口" onClick={viewport.resetZoom}>
                 {(mode === "compose" ? viewport.composeZoom === undefined : viewport.practiceZoom === undefined) ? "适应 " : ""}{Math.round(viewport.activeZoom)}%
               </Button>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom >= (mode === "compose" ? 200 : 150)}
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom >= viewport.maxZoom}
                 aria-label="放大谱面" title="Ctrl/⌘ + +" onClick={() => viewport.adjustZoom(10)}><ZoomIn className="size-3.5" /></Button>
               <Button type="button" size="sm" variant="outline" className="h-6 px-2"
                 onClick={viewport.resetZoom}>适应</Button>
@@ -1139,7 +1139,7 @@ export function App() {
 
             {(mode === "compose" || mode === "practice") && (
               current ? (
-                <div className={`mx-auto flex w-full flex-col gap-2 ${mode === "compose" ? "max-w-[1520px]" : practiceFullscreen ? "max-w-[1680px]" : "max-w-[1440px]"}`}>
+                <div className={`mx-auto flex w-full flex-col gap-2 ${viewport.a4 ? "max-w-[1120px]" : ""}`}>
                   {mode === "compose" && (
                     <AndroidDisclosure key={current.id} compact={mobileTask} label="写谱工具"
                       hint="改词 · 和弦 · 编排 · 排版" forceOpen={composeTab !== "none" || tabToolsOpen || Boolean(lineArrangement)}>

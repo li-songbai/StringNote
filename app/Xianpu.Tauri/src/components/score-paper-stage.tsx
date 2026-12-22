@@ -193,7 +193,7 @@ export function ScorePaperStage({
         )}
         <div className="score-preview mx-auto"
           onPointerLeave={() => setTabHover(undefined)}
-          style={{ width: mode === "compose" ? scorePaperWidth * activeZoom / 100 : `${activeZoom}%` }}>
+          style={{ width: scorePaperWidth * activeZoom / 100 }}>
           <ContextMenu.Root>
             <ContextMenu.Trigger asChild disabled={busy || mode !== "compose"}>
               <canvas ref={canvas} id="score" role="img"
