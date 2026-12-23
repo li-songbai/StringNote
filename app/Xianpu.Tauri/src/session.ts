@@ -11,7 +11,12 @@ export interface BackingInfo {
   trackName?: string;
 }
 
-export type ScoreState = { revision: number; score: Score; history: { step: number; canUndo: boolean; canRedo: boolean } };
+export type ScoreState = {
+  revision: number;
+  score: Score;
+  history: { step: number; canUndo: boolean; canRedo: boolean };
+  backing?: BackingInfo | null;
+};
 export type OpenScore = ScoreState & { id: string; backing: BackingInfo | null };
 export type Message = (text: string, error?: boolean) => void;
 
@@ -115,7 +120,13 @@ export const useSession = create<{
   open: (current) => set({ current }),
   clear: () => set({ current: null }),
   acceptEdit: (id, edited) => set(({ current }) =>
-    current?.id === id ? { current: { ...current, ...edited } } : {},
+    current?.id === id ? {
+      current: {
+        ...current,
+        ...edited,
+        backing: edited.backing !== undefined ? edited.backing : current.backing,
+      },
+    } : {},
   ),
 }));
 

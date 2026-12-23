@@ -2,8 +2,8 @@ use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source, buffer::SamplesB
 use std::{
     num::{NonZeroU16, NonZeroU32},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -17,8 +17,8 @@ mod tab_loop;
 pub use backing_stream::Track;
 pub use soundfont::{
     CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, PreparedCustomSoundFont,
-    apply_prepared_custom_soundfont, prepare_custom_soundfont, render_guitar_note_samples,
-    set_custom_soundfont,
+    apply_prepared_custom_soundfont, custom_soundfont_version, prepare_custom_soundfont,
+    render_guitar_note_samples, set_custom_soundfont,
 };
 pub use tone_shape::{set_studio_tone, studio_tone};
 
@@ -29,6 +29,23 @@ pub struct PreparedTrack {
     samples: Vec<f32>,
     start_seconds: f64,
     end_seconds: f64,
+    clipped_end: bool,
+}
+
+impl PreparedTrack {
+    /// Returns true if this rendered track covers all samples needed to mix `[start, end]`
+    /// on the effective-tempo synthesis timeline.
+    pub fn covers_window(&self, start: f64, end: f64) -> bool {
+        if end <= 0.0 {
+            return true;
+        }
+        let rate = f64::from(self.sample_rate.get());
+        let first_needed = ((start.max(0.0) * rate).floor() as usize).saturating_sub(1);
+        let last_needed = ((end * rate).ceil() as usize).saturating_add(1);
+        let have_first = (self.start_seconds * rate).round() as usize;
+        let have_last = (self.end_seconds * rate).round() as usize;
+        have_first <= first_needed && (!self.clipped_end || have_last >= last_needed)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +81,7 @@ pub struct Playback {
     backing_gain: Option<Arc<AtomicU32>>,
     backing_click_gain: Option<Arc<AtomicU32>>,
     clock: PlaybackClock,
+    position_offset_nanos: Arc<AtomicU64>,
     count_in_seconds: f64,
     tab_loop: Option<tab_loop::TabLoopControl>,
 }
@@ -109,6 +127,19 @@ impl AudioOutput {
         Ok(Player::connect_new(output.as_ref().unwrap().mixer()))
     }
 
+    pub fn warmup(&self) -> Result<(), String> {
+        #[cfg(feature = "test-support")]
+        if self.2.is_some() {
+            return Ok(());
+        }
+        let mut output = self.0.lock().map_err(|error| error.to_string())?;
+        if output.is_none() {
+            *output =
+                Some(DeviceSinkBuilder::open_default_sink().map_err(|error| error.to_string())?);
+        }
+        Ok(())
+    }
+
     pub fn toggle_mute(&self) -> bool { !self.1.fetch_xor(true, Ordering::AcqRel) }
 
     pub fn is_muted(&self) -> bool { self.1.load(Ordering::Acquire) }
@@ -149,11 +180,41 @@ pub struct TabClick {
     pub click_gain: Arc<AtomicU32>,
 }
 
+pub type SharedGuideSlot = Arc<OnceLock<Arc<PreparedTrack>>>;
+
+pub enum BackingGuideInput {
+    Steps(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, Arc<AtomicU32>),
+    Prepared(SharedGuideSlot, Arc<AtomicU32>),
+}
+
 pub struct BackingSync {
     pub bpm: i32,
     pub offset: f64,
     pub click: Option<(u8, f32)>,
-    pub guide: Option<(Vec<stringnote_score::TabPlaybackStep>, GuitarTone, Arc<AtomicU32>)>,
+    pub guide: Option<BackingGuideInput>,
+}
+
+pub fn render_backing_guide_window(
+    steps: Vec<stringnote_score::TabPlaybackStep>,
+    bpm: i32,
+    offset: f64,
+    speed: f32,
+    range: (f64, f64),
+    tone: GuitarTone,
+) -> Result<Option<Arc<PreparedTrack>>, String> {
+    if !steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
+        return Ok(None);
+    }
+    let speed = f64::from(speed);
+    let effective_bpm = f64::from(bpm) * speed;
+    soundfont::render_tab_window(
+        steps,
+        effective_bpm,
+        tone,
+        (range.0 - offset) / speed,
+        (range.1 - offset) / speed,
+    )
+    .map(|opt| opt.map(Arc::new))
 }
 
 fn atomic_gain<S: Source>(source: S, gain: Arc<AtomicU32>) -> impl Source<Item = f32> + use<S> {
@@ -197,8 +258,24 @@ impl Playback {
         sync: Option<BackingSync>,
         paused: bool,
     ) -> Result<Self, String> {
+        Self::start_backing_at(output, track, speed, range, None, volume, sync, paused)
+            .map(|(playback, _)| playback)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_backing_at(
+        output: &AudioOutput,
+        track: &Track,
+        speed: f32,
+        range: Option<(f64, f64)>,
+        initial_position: Option<f64>,
+        volume: f32,
+        sync: Option<BackingSync>,
+        paused: bool,
+    ) -> Result<(Self, f64), String> {
         validate_volume(volume)?;
-        let mut source = track.prepare(speed, range)?;
+        let (mut source, position_offset_nanos, started_position) =
+            track.prepare_at(speed, range, initial_position)?;
         let clock = source.clock();
         let backing_gain = Arc::new(AtomicU32::new(volume.to_bits()));
         let mut mix = practice_mix::BackingMix {
@@ -224,10 +301,22 @@ impl Playback {
                 mix.click = Some((practice_mix::ClickTrack::new(source.sample_rate().get(), beats, 1.0), Arc::clone(&level)));
                 backing_click_gain = Some(level);
             }
-            if let Some((steps, tone, gain)) = sync.guide {
-                validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
-                mix.guide = render_backing_guide(steps, sync.bpm, sync.offset, speed, clock, tone)?
-                    .map(|guide| (guide, gain));
+            if let Some(guide) = sync.guide {
+                match guide {
+                    BackingGuideInput::Steps(steps, tone, gain) => {
+                        validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
+                        mix.guide = render_backing_guide(steps, sync.bpm, sync.offset, speed, clock, tone)?
+                            .map(|guide| {
+                                let slot = Arc::new(OnceLock::new());
+                                let _ = slot.set(Arc::new(guide));
+                                (slot, gain)
+                            });
+                    }
+                    BackingGuideInput::Prepared(slot, gain) => {
+                        validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
+                        mix.guide = Some((slot, gain));
+                    }
+                }
             }
         }
         source.set_mix(mix);
@@ -236,14 +325,18 @@ impl Playback {
             player.pause();
         }
         player.append(output.mute_gate(source));
-        Ok(Self {
-            player,
-            backing_gain: Some(backing_gain),
-            backing_click_gain,
-            clock,
-            count_in_seconds: 0.0,
-            tab_loop: None,
-        })
+        Ok((
+            Self {
+                player,
+                backing_gain: Some(backing_gain),
+                backing_click_gain,
+                clock,
+                position_offset_nanos,
+                count_in_seconds: 0.0,
+                tab_loop: None,
+            },
+            started_position,
+        ))
     }
 
     pub fn preview_tab(
@@ -429,6 +522,7 @@ impl Playback {
             backing_gain: None,
             backing_click_gain: None,
             clock,
+            position_offset_nanos: Arc::new(AtomicU64::new(0)),
             count_in_seconds,
             tab_loop,
         }
@@ -468,8 +562,9 @@ impl Playback {
         if !self.clock.looping && self.finished() {
             self.clock.end
         } else {
+            let offset = self.position_offset_nanos.load(Ordering::Acquire) as f64 / 1_000_000_000.0;
             self.clock
-                .source_position(self.player.get_pos().as_secs_f64())
+                .source_position(self.player.get_pos().as_secs_f64() + offset)
         }
     }
 
@@ -556,6 +651,7 @@ mod tests {
             samples: vec![-0.5; 4_800],
             start_seconds: 0.0,
             end_seconds: 0.05,
+            clipped_end: false,
         };
         let playback = Playback::start(
             &AudioOutput::default(),
@@ -603,6 +699,12 @@ mod tests {
         Track::decode(wav.into()).unwrap()
     }
 
+    fn guide_slot(track: PreparedTrack) -> SharedGuideSlot {
+        let slot = Arc::new(OnceLock::new());
+        let _ = slot.set(Arc::new(track));
+        slot
+    }
+
     #[test]
     fn backing_guide_produces_guitar_after_score_rest_and_alignment_offset() {
         let score: stringnote_score::Score = stringnote_score::decode_json(br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":1,"StringIndex":1,"Fret":"8"}],"ColumnMetas":[{"Column":0,"Duration":"Eighth","IsRest":true}]}]}]}"#).unwrap();
@@ -616,7 +718,7 @@ mod tests {
             sync_offset: 0.3,
             bpm: 120,
             click: None,
-            guide: Some((guide, Arc::clone(&level))),
+            guide: Some((guide_slot(guide), Arc::clone(&level))),
         });
         let mix = source.by_ref();
         let actual: Vec<f32> = mix.by_ref().take(rate * 7 / 10).collect();
@@ -645,7 +747,7 @@ mod tests {
                     bpm: 120,
                     click: click.then(|| (practice_mix::ClickTrack::new(rate, 4, 1.0), Arc::clone(&gain))),
                     guide: guitar.then(|| (
-                        render_backing_guide(steps.clone(), 120, 0.5, speed, stream.clock(), GuitarTone::Electric).unwrap().unwrap(),
+                        guide_slot(render_backing_guide(steps.clone(), 120, 0.5, speed, stream.clock(), GuitarTone::Electric).unwrap().unwrap()),
                         Arc::new(AtomicU32::new(0.7f32.to_bits())),
                     )),
                 });
@@ -696,7 +798,7 @@ mod tests {
                         sync_offset: offset,
                         bpm: 120,
                         click: None,
-                        guide: Some((guide, Arc::new(AtomicU32::new(0.7f32.to_bits())))),
+                        guide: Some((guide_slot(guide), Arc::new(AtomicU32::new(0.7f32.to_bits())))),
                     });
                     stream
                 };
@@ -850,5 +952,79 @@ mod tests {
             .expect("non-looping 0.5x guide clipped to backing span must not exceed cap")
             .unwrap();
         assert!(rendered.end_seconds <= 4.5);
+        assert!(rendered.covers_window(0.0, 4.0));
+        assert!(!rendered.covers_window(0.0, 6.0));
+    }
+
+    #[test]
+    fn start_backing_at_matches_seek_and_resets_offset_after_seek() {
+        let track = tone();
+        let (output, rx) = AudioOutput::in_memory();
+        let (playback, started) = Playback::start_backing_at(
+            &output,
+            &track,
+            1.0,
+            Some((0.25, 1.25)),
+            Some(0.75),
+            0.8,
+            None,
+            false,
+        )
+        .unwrap();
+        assert!((started - 0.75).abs() < 1e-6);
+        assert!((playback.position() - 0.75).abs() < 0.01);
+        let mut samples = rx.recv().unwrap();
+        // Advance 0.25s (4000 frames @ 16 kHz) -> should reach ~1.0s
+        let chunk: Vec<f32> = samples.by_ref().take(4_000).collect();
+        assert_eq!(chunk.len(), 4_000);
+        let pos = playback.position();
+        assert!((pos - 1.0).abs() < 0.02, "expected ~1.0s after 0.25s, got {pos}");
+        // Seeking afterwards resets the initial offset cleanly without double-counting.
+        // Rodio's Player::try_seek blocks until the output consumer polls the queue, so
+        // pump the in-memory output concurrently while seeking.
+        let seek_result = std::thread::scope(|scope| {
+            let drainer = scope.spawn(|| {
+                let _ = samples.by_ref().take(256).count();
+            });
+            let result = playback.seek(0.4);
+            drainer.join().unwrap();
+            result
+        });
+        seek_result.unwrap();
+        let after_seek = playback.position();
+        assert!(
+            (after_seek - 0.4).abs() < 0.04,
+            "expected ~0.4s right after seek, got {after_seek}"
+        );
+    }
+
+    #[test]
+    fn lazy_guide_slot_activates_mid_stream_without_restart() {
+        let score: stringnote_score::Score = stringnote_score::decode_json(
+            br#"{"TabSections":[{"ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":1,"Fret":"8"}],"ColumnMetas":[{"Column":0,"Duration":"Whole","LetRing":true}]}]}]}"#,
+        )
+        .unwrap();
+        let steps = score.tab_editor_preview(0, None).unwrap();
+        let mut stream = tone().prepare(1.0, None).unwrap();
+        let rate = stream.sample_rate().get() as usize;
+        let slot: SharedGuideSlot = Arc::new(OnceLock::new());
+        let level = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        stream.set_mix(practice_mix::BackingMix {
+            backing_gain: Arc::new(AtomicU32::new(0.0f32.to_bits())),
+            sync_offset: 0.0,
+            bpm: 120,
+            click: None,
+            guide: Some((Arc::clone(&slot), Arc::clone(&level))),
+        });
+        // Muted + empty slot produces silence without panicking.
+        assert!(stream.by_ref().take(rate / 10).all(|s| s.abs() < 1e-6));
+        // Unmuting and populating the OnceLock activates guide audio seamlessly.
+        let guide = render_backing_guide_window(steps, 120, 0.0, 1.0, (0.0, 2.0), GuitarTone::Electric)
+            .unwrap()
+            .unwrap();
+        assert!(guide.covers_window(0.0, 100.0), "unclipped short tab covers any later window");
+        let _ = slot.set(guide);
+        level.store(0.8f32.to_bits(), Ordering::Relaxed);
+        assert!(stream.take(rate / 5).any(|s| s.abs() > 0.002));
     }
 }

@@ -1,0 +1,137 @@
+/* Practice controls live below the score viewport, not on top of it. */
+/* Android edge-to-edge content only; desktop layout is unchanged. */
+html[data-platform="android"] #root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+html[data-platform="android"] .practice-dock {
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+}
+
+.practice-dock {
+  align-self: center; flex: none; width: min(1100px, calc(100% - 24px));
+  container: practice-dock / inline-size;
+  margin: 0 12px 6px; padding: 7px 10px;
+  border: 1px solid var(--dock-border); border-radius: var(--radius-lg);
+  background: var(--dock-bg);
+  color: var(--dock-ink); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 55%);
+  position: relative; z-index: 4; font-size: 12px;
+}
+.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; }
+.practice-dock-caption { display: inline-flex; gap: 6px; align-items: center; padding-inline: 4px 16px; border-right: 1px solid var(--dock-control-border); color: var(--dock-ink); font-weight: 600; font-size: 12.5px; }
+.practice-dock-caption svg, .practice-dock-button svg { width: 14px; height: 14px; }
+.practice-dock .practice-dock-button {
+  display: inline-flex; align-items: center; gap: 4px; padding-inline: 8px; height: 28px;
+  border: 1px solid var(--dock-control-border); border-radius: var(--radius-md); color: var(--dock-ink);
+  background: var(--dock-control-bg); font-size: 12px; font-weight: 500;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.practice-dock .practice-dock-chevron { width: 22px; padding-inline: 0; justify-content: center; }
+.practice-dock .practice-dock-icon { width: 28px; padding-inline: 0; justify-content: center; }
+.practice-dock .practice-dock-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); color: white; border-color: rgba(255, 255, 255, 0.28); }
+.practice-dock .practice-dock-button[aria-pressed=true],
+.practice-dock .practice-dock-scroll { border-color: var(--brand); background: var(--brand); color: white; font-weight: 600; }
+.practice-dock .practice-dock-scroll:hover { background: var(--brand-hover); }
+.practice-dock .practice-dock-scroll[aria-pressed=true] { background: var(--tint); color: var(--tint-ink); }
+.practice-dock-divider { width: 1px; height: 18px; background: var(--dock-control-border); margin-inline: 2px; flex: none; }
+.practice-status-dot { width: 6px; height: 6px; border-radius: 9999px; display: inline-block; flex: none; }
+.practice-status-dot-warn { background: #f59e0b; box-shadow: 0 0 0 2px rgb(245 158 11 / 25%); }
+.practice-status-dot-muted { background: #a1a1aa; }
+.practice-status-dot-active { background: #34d399; }
+.practice-dock #backing {
+  display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0;
+  border: 0; background: transparent; color: var(--dock-ink);
+}
+.practice-backing-main, .practice-backing-progress, .practice-backing-seek,
+.practice-backing-controls, .practice-backing-core, .practice-scene-group,
+.practice-backing-loop { display: flex; align-items: center; min-width: 0; }
+.practice-backing-main { gap: 10px; width: 100%; }
+.practice-backing-progress { flex: 1 1 auto; gap: 8px; min-width: 10rem; }
+.practice-backing-seek { position: relative; flex: 1 1 auto; min-width: 64px; }
+.practice-backing-track { position: absolute; inset: 50% 5px auto; height: 4px; transform: translateY(-50%); border-radius: 4px; background: #71717a; pointer-events: none; }
+.practice-backing-loop-span { position: absolute; inset-block: 0; min-width: 2px; border-radius: 4px; background: #77dba7; box-shadow: 0 0 0 1px rgb(119 219 167 / 25%); }
+.practice-backing-scrubber { position: relative; appearance: none; width: 100%; min-width: 0; height: 20px; background: transparent; cursor: pointer; }
+.practice-backing-scrubber:disabled { cursor: default; opacity: .55; }
+.practice-backing-scrubber::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border: 1px solid #d5efdf; border-radius: 50%; background: #ecfdf3; box-shadow: 0 0 0 2px rgb(23 32 28 / 40%); }
+.practice-backing-scrubber:focus-visible { outline: 1px solid #a7ebc7; outline-offset: 1px; border-radius: 3px; }
+.practice-backing-progress output { flex: none; white-space: nowrap; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--dock-ink); }
+.practice-backing-controls {
+  justify-content: space-between; gap: 6px; width: 100%; padding-top: 6px;
+  border-top: 1px solid var(--dock-border);
+}
+.practice-backing-core { gap: 5px; flex-wrap: wrap; }
+.practice-scene-group { gap: 4px; flex: none; }
+.practice-dock .practice-backing button[data-variant=outline]:not([aria-pressed=true]):not([data-dock-popover] *) {
+  border-color: var(--dock-control-border); background: var(--dock-control-bg); color: var(--dock-ink); height: 28px;
+}
+.practice-dock .practice-backing button[data-variant=outline]:not([aria-pressed=true]):not([data-dock-popover] *):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14); color: white; border-color: rgba(255, 255, 255, 0.28);
+}
+.practice-dock .practice-backing button[data-variant=default]:not([data-dock-popover] *) { height: 28px; }
+.practice-dock .practice-backing .practice-dock-button[aria-pressed=true] {
+  border-color: var(--brand); background: var(--brand); color: white; font-weight: 600;
+}
+.practice-dock .practice-backing .practice-dock-button[aria-pressed=true]:hover:not(:disabled) {
+  background: var(--brand-hover); border-color: var(--brand-hover); color: white;
+}
+.practice-dock .practice-backing-loop[data-loop-active] [data-slot="button-group"] > button:not(:disabled) {
+  border-color: rgb(119 219 167 / 50%); background: #244739; color: #d8f8e6;
+}
+.practice-dock .practice-backing-loop[data-loop-active] [data-slot="button-group"] > button:not(:disabled):hover {
+  background: #2d5948; color: white;
+}
+.practice-backing :is(button, output) { white-space: nowrap; }
+.practice-transport { display: flex; align-items: center; gap: 4px; flex: none; }
+.practice-dock #backing-play, .practice-dock .practice-dock-play { background: var(--brand); color: white; min-width: 74px; height: 28px; font-weight: 600; border-color: var(--brand); }
+.practice-dock #backing-play:hover, .practice-dock .practice-dock-play:hover { background: var(--brand-hover); }
+@container practice-dock (max-width: 980px) {
+  .practice-backing-controls { flex-wrap: wrap; justify-content: center; gap: 5px; }
+  .practice-scene-divider { display: none; }
+  .practice-dock .practice-dock-button { padding-inline: 7px; }
+}
+@container practice-dock (max-width: 520px) {
+  .practice-backing-main { flex-wrap: wrap; gap: 6px; }
+  .practice-backing-progress { flex-basis: 100%; }
+}
+@media (max-width: 600px) {
+  .practice-dock { max-width: calc(100% - 12px); margin-inline: 6px; padding-inline: 6px; }
+  .practice-dock-caption { display: none; }
+}
+
+/* Consistent compact controls across composer, practice, theory, and the score workbench. */
+.studio-select-control[data-slot="select-trigger"] {
+  height: 32px; gap: 6px; padding-inline: 10px; border-color: var(--border); border-radius: var(--radius-md);
+  background: var(--paper); color: var(--ink); font-size: 12.5px; box-shadow: none;
+}
+.studio-select-control[data-slot="select-trigger"]:where(:hover, [data-state="open"]):not(:disabled) {
+  border-color: var(--tint-border); background: var(--tint);
+}
+.compose-toolbar .compose-tools { gap: 5px; }
+.compose-toolbar .compose-tools [data-slot="button"] { height: 28px; padding-inline: 8px; border-radius: var(--radius-md); }
+.compose-toolbar .compose-tools > div:has(> button) { align-items: center; }
+.studio-modes .mode-toggle { width: 36px; height: 28px; border-radius: var(--radius-md); }
+.studio-modes[data-compact] { width: 52px; gap: 8px; padding-block: 10px; }
+.studio-modes[data-compact] button:not(.mode-toggle) { width: 38px; height: 38px; border-radius: var(--radius-md); }
+
+.compose-toolbar .compose-tools > label {
+  display: inline-flex; gap: 6px; align-items: center; padding: 2px 3px 2px 9px;
+  border-radius: var(--radius-md); background: var(--canvas); font-size: 12.5px; font-weight: 500;
+}
+.compose-toolbar .compose-tools .studio-select-control[data-slot="select-trigger"] { height: 26px; }
+.practice-dock .studio-select-control { min-width: 77px; }
+.practice-dock .practice-backing-name { letter-spacing: .01em; }
+.studio-dialog-actions { gap: 8px; }
+.studio-dialog-actions button[data-slot="button"] { min-width: 76px; }
+.tab-actions .studio-select-control { min-width: 74px; }
+
+.beat-strip { display: inline-flex; gap: 3px; font-size: 11.5px; font-variant-numeric: tabular-nums; align-items: center; }
+.beat-strip > span { display: grid; place-items: center; width: 17px; height: 18px; border-radius: var(--radius-sm); opacity: .7; }
+.beat-strip > span[data-active] { opacity: 1; background: #ffffff; color: #1A5236; font-weight: 750; }
+.beat-strip > span:first-child { border: 1px solid currentColor; }
+
+@container practice-dock (max-width: 720px) {
+  .practice-dock #backing { position: relative; }
+  .practice-dock .practice-backing-loop { position: static; }
+  .practice-dock .practice-segment-panel { inset-inline: 8px; width: min(320px, calc(100% - 16px)); max-width: none; margin-inline: auto; }
+}

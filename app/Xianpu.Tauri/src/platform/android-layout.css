@@ -143,59 +143,62 @@
 .score-header[data-android-summary] .android-disclosure-trigger { background: var(--subtle); min-height: 38px; }
 
 .practice-dock[data-android-dock] {
-  width: calc(100% - 12px); margin: 0 6px 4px; padding: 3px 5px;
+  width: calc(100% - 12px); margin: 0 6px 4px; padding: 5px 6px;
   border-radius: 12px; bottom: auto;
 }
 .practice-dock[data-android-dock] .practice-dock-caption { display: none; }
-.practice-dock[data-android-dock] .practice-dock-primary { gap: 2px; justify-content: center; }
-.practice-dock[data-android-dock] .practice-dock-button:not(.practice-dock-secondary *) {
-  min-height: 42px; padding-inline: 8px; font-size: 12px;
+.practice-dock[data-android-dock] .practice-dock-primary { gap: 4px; justify-content: center; }
+.practice-dock[data-android-dock] .practice-dock-button:not([data-dock-popover] *) {
+  min-height: 42px; height: 42px; padding-inline: 8px; font-size: 12px;
 }
 .practice-dock[data-android-dock] .tab-section-select { max-width: 118px; }
-.practice-dock[data-android-dock] .practice-dock-secondary:not([hidden]),
-.practice-dock[data-android-dock] .practice-backing-actions:not([hidden]) {
-  position: absolute; z-index: 10; inset-inline: 0; bottom: calc(100% + 5px);
-  align-items: center; display: flex; flex-wrap: wrap; justify-content: start; gap: 5px;
-  padding: 8px; max-height: min(55dvh, 360px); overflow: auto; overscroll-behavior: contain;
-  background: var(--paper); color: var(--ink); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: var(--shadow-card);
+.practice-dock[data-android-dock] .practice-android-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  width: 100%; overflow-x: auto; padding-top: 4px;
+  border-top: 1px solid var(--dock-border);
 }
-.practice-dock[data-android-dock] .practice-dock-secondary[hidden],
-.practice-dock[data-android-dock] .practice-backing-actions[hidden] { display: none; }
-.practice-dock[data-android-dock] .practice-dock-secondary .practice-dock-button,
-.practice-dock[data-android-dock] .practice-backing-actions button[data-variant="outline"]:not([data-dock-popover] *) {
-  min-height: 42px; color: var(--ink); background: var(--subtle); border-color: var(--border);
+.practice-dock[data-android-dock] .practice-android-strip > button { flex: 1 0 auto; justify-content: center; }
+.practice-dock[data-android-dock] .practice-android-sheet {
+  position: absolute; z-index: 15; inset-inline: 0; bottom: calc(100% + 6px);
+  display: flex; flex-direction: column;
+  max-height: min(62dvh, calc(var(--android-overlay-height, 62dvh) - 120px));
+  background: var(--popover); color: var(--popover-foreground);
+  border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-card); overflow: hidden;
 }
-.practice-dock[data-android-dock] .practice-backing-actions [data-dock-popover] button {
-  min-height: 34px;
+.practice-dock[data-android-dock] .practice-android-sheet:not(:has(.practice-android-tabs)) {
+  padding: 12px; overflow-y: auto; overscroll-behavior: contain;
 }
-.practice-dock[data-android-dock] .practice-backing-actions button[aria-pressed="true"] {
-  background: var(--tint); color: var(--tint-ink);
+.practice-dock[data-android-dock] .practice-android-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  padding: 6px; border-bottom: 1px solid var(--border); background: var(--secondary); flex: none;
 }
-.practice-dock[data-android-dock] .practice-backing-loop-state { color: var(--muted); }
-.practice-dock[data-android-dock] .practice-footer-controls { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
-.practice-dock[data-android-dock] .practice-footer-controls [data-slot="native-select"] {
-  height: 36px; min-height: 36px; min-width: 68px; padding: 0 24px 0 9px; font-size: 13px;
+.practice-dock[data-android-dock] .practice-android-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 36px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  color: var(--muted-foreground); background: transparent; border: 1px solid transparent;
 }
-.practice-dock[data-android-dock] .practice-footer-controls [data-slot="native-select-icon"] { right: 7px; width: 14px; }
-.practice-dock[data-android-dock] .practice-footer-controls input[type="number"] {
-  width: 64px; height: 36px; min-height: 36px; padding: 0 8px; font-size: 13px;
+.practice-dock[data-android-dock] .practice-android-tab[aria-selected="true"] {
+  background: var(--card); color: var(--foreground); border-color: var(--border); font-weight: 600;
 }
-.practice-dock[data-android-dock] .practice-meter-controls { flex-wrap: wrap; }
+.practice-dock[data-android-dock] .practice-android-tab-body {
+  overflow-y: auto; overscroll-behavior: contain; padding: 12px; flex: 1 1 auto;
+}
+.practice-dock[data-android-dock] .practice-android-sheet button { min-height: 34px; }
+.practice-dock[data-android-dock] .practice-android-sheet [data-variant="outline"] {
+  color: var(--foreground); background: var(--card); border-color: var(--border);
+}
+.practice-dock[data-android-dock] .practice-android-sheet button[aria-pressed="true"] {
+  background: var(--tint); color: var(--tint-ink); border-color: var(--tint-border);
+}
 .android-practice-zoom { display: flex; flex-wrap: wrap; gap: 4px; }
-.practice-dock #backing[data-android-backing] { position: static; grid-template-columns: minmax(0, 1fr) auto; margin-top: 2px; padding: 3px; gap: 3px; }
-.practice-dock [data-android-backing] .practice-backing-main { min-width: 0; flex-wrap: nowrap; gap: 4px; }
-.practice-dock [data-android-backing] .practice-backing-name { display: none; }
-.practice-dock [data-android-backing] .practice-backing-progress { flex: 1 1 auto; }
-.practice-dock [data-android-backing] .practice-backing-progress output { font-size: 10px; }
-.practice-dock [data-android-backing] #backing-play { min-width: 54px; min-height: 42px; }
+.practice-dock #backing[data-android-backing] { position: static; gap: 4px; }
+.practice-dock [data-android-backing] .practice-backing-main { min-width: 0; flex-wrap: nowrap; gap: 6px; }
+.practice-dock [data-android-backing] .practice-backing-progress { flex: 1 1 auto; min-width: 0; }
+.practice-dock [data-android-backing] .practice-backing-progress output { font-size: 10.5px; }
+.practice-dock [data-android-backing] #backing-play { min-width: 58px; min-height: 42px; height: 42px; }
 .practice-dock [data-android-backing] #backing-restart, .practice-dock [data-android-backing] #backing-stop { display: none; }
-.practice-dock [data-android-backing] .android-backing-more { min-height: 42px; padding-inline: 7px; color: var(--ink); }
-.practice-dock [data-android-backing] .practice-backing-actions :is(.bottom-full, .practice-segment-panel, [data-dock-popover]) {
-  position: static; margin: 0; width: 100%; max-width: 100%; max-height: none; overflow: visible; box-shadow: none;
-}
-.practice-dock [data-android-backing] .practice-backing-loop:has(.practice-segment-panel),
-.practice-dock [data-android-backing] .practice-backing-pair:has(:is(.bottom-full, [data-dock-popover])) { display: flex; flex-wrap: wrap; flex-basis: 100%; }
+.practice-dock [data-android-backing] .android-backing-more { min-height: 42px; padding-inline: 8px; }
 
 [data-mobile-task] .theory-studio { height: auto; min-height: 100%; }
 [data-mobile-task] .theory-board-card { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; gap: 5px; }

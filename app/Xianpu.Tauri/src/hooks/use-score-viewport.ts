@@ -48,7 +48,7 @@ export function useScoreViewport({
 }: UseScoreViewportOptions) {
   const [a4, setA4] = useState(false);
   const [page, setPage] = useState(0);
-  const [zoom, setZoom] = useState(100);
+  const [practiceZoom, setPracticeZoom] = useState<number>();
   const [composeZoom, setComposeZoom] = useState<number>();
   const [fitZoom, setFitZoom] = useState(100);
 
@@ -57,22 +57,42 @@ export function useScoreViewport({
   const scoreScroll = useRef<HTMLElement>(null);
 
   const wheelAnchor = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const modeAnchor = useRef<{ scoreId: string; fraction: number } | null>(null);
+  const lastScoreId = useRef<string | undefined>(undefined);
+  const lastDrawRef = useRef<{ canvas: HTMLCanvasElement; layout: ScoreLayout; page: number | undefined; isDark: boolean } | null>(null);
   const minComposeZoom = compactAndroid ? 25 : 50;
-  const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : zoom;
+  const maxZoom = 240;
+  const maxFitZoom = 220;
+  const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : practiceZoom ?? fitZoom;
   const paged = !!layout && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
 
+  const captureScrollAnchor = useCallback(() => {
+    const scroller = scoreScroll.current;
+    const sheet = canvas.current;
+    if (!scoreId || !scroller || !sheet) return;
+    if (scroller.scrollTop <= 8) {
+      modeAnchor.current = { scoreId, fraction: 0 };
+      return;
+    }
+    const sheetRect = sheet.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    if (sheetRect.height <= 0) return;
+    const fraction = Math.max(0, Math.min(1, (scrollerRect.top - sheetRect.top) / sheetRect.height));
+    modeAnchor.current = { scoreId, fraction };
+  }, [scoreId]);
+
   const adjustZoom = useCallback((step: number) => {
     if (mode === "compose") {
-      setComposeZoom((manual) => Math.max(minComposeZoom, Math.min(200, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
+      setComposeZoom((manual) => Math.max(minComposeZoom, Math.min(maxZoom, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
     } else {
-      setZoom((value) => Math.max(70, Math.min(150, value + step)));
+      setPracticeZoom((manual) => Math.max(minComposeZoom, Math.min(maxZoom, Math.round(((manual ?? fitZoom) + step) / 5) * 5)));
     }
   }, [mode, fitZoom, minComposeZoom]);
 
   const resetZoom = useCallback(() => {
     if (mode === "compose") setComposeZoom(undefined);
-    else setZoom(100);
+    else setPracticeZoom(undefined);
   }, [mode]);
 
   const turnScorePage = useCallback((nextPage: number) => {
@@ -82,12 +102,12 @@ export function useScoreViewport({
 
   useLayoutEffect(() => {
     const viewport = paperViewport.current;
-    if (!hasScore || mode !== "compose" || !viewport) return;
+    if (!hasScore || (mode !== "compose" && mode !== "practice") || !viewport) return;
     const measure = () => {
       if (compactAndroid && !viewport.clientWidth) return;
       const available = compactAndroid ? viewport.clientWidth - 2 : Math.max(360, viewport.clientWidth - 24);
       const fraction = available * 100 / scorePaperWidth;
-      setFitZoom(Math.max(minComposeZoom, Math.min(140, compactAndroid ? Math.floor(fraction) : Math.round(fraction))));
+      setFitZoom(Math.max(minComposeZoom, Math.min(maxFitZoom, Math.floor(fraction))));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -103,7 +123,7 @@ export function useScoreViewport({
         Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
         (event.target instanceof Element && event.target.closest("input,textarea,select,[contenteditable],[role=slider]"))) return;
       event.preventDefault();
-      const limit = event.deltaY < 0 ? (mode === "compose" ? 200 : 150) : (mode === "compose" ? minComposeZoom : 70);
+      const limit = event.deltaY < 0 ? maxZoom : minComposeZoom;
       if (activeZoom === limit) return;
       const rect = canvas.current?.getBoundingClientRect();
       if (rect?.width && rect.height) {
@@ -130,9 +150,32 @@ export function useScoreViewport({
   }, [activeZoom, mode, scoreId]);
 
   useLayoutEffect(() => {
-    if (!scoreId || mode !== "compose") return;
-    if (scoreScroll.current) scoreScroll.current.scrollTop = 0;
-    if (paperViewport.current) paperViewport.current.scrollLeft = 0;
+    if (!scoreId) {
+      lastScoreId.current = undefined;
+      modeAnchor.current = null;
+      return;
+    }
+    const scoreChanged = lastScoreId.current !== scoreId;
+    lastScoreId.current = scoreId;
+    if (scoreChanged) {
+      modeAnchor.current = null;
+      if (scoreScroll.current) scoreScroll.current.scrollTop = 0;
+      if (paperViewport.current) paperViewport.current.scrollLeft = 0;
+      return;
+    }
+    if (mode !== "compose" && mode !== "practice") return;
+    const anchor = modeAnchor.current;
+    modeAnchor.current = null;
+    if (!anchor || anchor.scoreId !== scoreId || !scoreScroll.current || !canvas.current) return;
+    if (anchor.fraction <= 0) {
+      scoreScroll.current.scrollTop = 0;
+      return;
+    }
+    const sheetRect = canvas.current.getBoundingClientRect();
+    const scrollerRect = scoreScroll.current.getBoundingClientRect();
+    if (sheetRect.height > 0) {
+      scoreScroll.current.scrollTop += sheetRect.top + sheetRect.height * anchor.fraction - scrollerRect.top;
+    }
   }, [scoreId, mode]);
 
   useEffect(() => {
@@ -214,7 +257,13 @@ export function useScoreViewport({
 
   useLayoutEffect(() => {
     if (!layout || !canvas.current || (mode !== "compose" && mode !== "practice")) return;
-    drawScore(canvas.current, layout, paged ? pageIndex : undefined, undefined, scorePaletteForTheme(isDark));
+    const targetPage = paged ? pageIndex : undefined;
+    const prev = lastDrawRef.current;
+    if (prev && prev.canvas === canvas.current && prev.layout === layout && prev.page === targetPage && prev.isDark === isDark) {
+      return;
+    }
+    drawScore(canvas.current, layout, targetPage, undefined, scorePaletteForTheme(isDark));
+    lastDrawRef.current = { canvas: canvas.current, layout, page: targetPage, isDark };
   }, [layout, paged, pageIndex, mode, isDark]);
 
   useLayoutEffect(() => {
@@ -267,7 +316,9 @@ export function useScoreViewport({
     page,
     setPage,
     composeZoom,
+    practiceZoom,
     minComposeZoom,
+    maxZoom,
     activeZoom,
     paged,
     pageIndex,
@@ -277,5 +328,6 @@ export function useScoreViewport({
     adjustZoom,
     resetZoom,
     turnScorePage,
+    captureScrollAnchor,
   };
 }

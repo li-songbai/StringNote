@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
+import { isPracticeHotkeyBlocked } from "@/backing-tempo";
 import { guitarTones, type GuitarTone, type Message, type OpenScore } from "@/session";
 import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { setWebAudioMuted } from "@/web-audio-output";
@@ -60,6 +61,8 @@ export interface UseDesktopBridgeOptions {
   onTrayCheckUpdate?: () => void;
   onMacOpenFile?: () => void;
   onStepSong?: (delta: -1 | 1) => void;
+  onEditFromPractice?: () => void;
+  onTurnPracticePage?: (delta: -1 | 1) => void;
   onOpenShortcuts?: () => void;
   message: Message;
 }
@@ -101,6 +104,8 @@ export function useDesktopBridge({
   onTrayCheckUpdate,
   onMacOpenFile,
   onStepSong,
+  onEditFromPractice,
+  onTurnPracticePage,
   onOpenShortcuts,
   message,
 }: UseDesktopBridgeOptions) {
@@ -380,6 +385,24 @@ export function useDesktopBridge({
         onOpenShortcuts?.();
         return;
       }
+      if (mode === "practice" && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing) {
+        const targetIsInteractive = event.target instanceof Element
+          && Boolean(event.target.closest("input, textarea, select, [contenteditable], [role=slider]"));
+        if (!isPracticeHotkeyBlocked(document, targetIsInteractive)) {
+          if (event.key === "PageDown" || event.key === "PageUp") {
+            if (onTurnPracticePage) {
+              event.preventDefault();
+              onTurnPracticePage(event.key === "PageDown" ? 1 : -1);
+              return;
+            }
+          }
+          if ((event.key === "e" || event.key === "E") && !event.repeat && !busyRef.current && onEditFromPractice) {
+            event.preventDefault();
+            onEditFromPractice();
+            return;
+          }
+        }
+      }
       if (!event.defaultPrevented && !event.altKey && !event.shiftKey &&
         !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
         const modifier = event.ctrlKey || event.metaKey;
@@ -447,8 +470,8 @@ export function useDesktopBridge({
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [
-    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, drawer, history, macosShell, onMacOpenFile,
-    menu, mode, onOpenShortcuts, onStepSong, practiceFullscreen, practiceMixerOpen, resetZoom, saveCurrentScore, setCommandOpen,
+    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, drawer, history, macosShell, onEditFromPractice, onMacOpenFile,
+    menu, mode, onOpenShortcuts, onStepSong, onTurnPracticePage, practiceFullscreen, practiceMixerOpen, resetZoom, saveCurrentScore, setCommandOpen,
     setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp,
     switchMode,
   ]);

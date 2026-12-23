@@ -39,7 +39,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use stringnote_score::{BackingMetadata, PracticePack, Score, decode_json};
+use stringnote_score::{BackingMetadata, PracticePack, Score, ScoreHeaderEdit, decode_json};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
@@ -79,11 +79,21 @@ pub struct ScoreMeta {
     pub favorite: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LibrarySort {
+    #[default]
+    Recent,
+    TitleAsc,
+    BackingFirst,
+}
+
 #[derive(Serialize)]
 pub struct CategoryCount {
     pub label: String,
     pub songs: i64,
     pub favorites: i64,
+    pub backing: i64,
 }
 
 #[derive(Serialize)]
@@ -415,6 +425,58 @@ impl Library {
         Ok((revision, backing))
     }
 
+    pub fn edit_header(
+        &mut self,
+        id: &str,
+        revision: i64,
+        edit: ScoreHeaderEdit,
+    ) -> Result<(ScoreState, Option<BackingMetadata>)> {
+        self.ensure_writable()?;
+        let next_bpm = match &edit {
+            ScoreHeaderEdit::Bpm { value } if (24..=240).contains(&i32::from(*value)) => {
+                Some(i32::from(*value))
+            }
+            _ => None,
+        };
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous_bpm = {
+            let (_, original) = history::current_score(&tx, id, revision)?;
+            let score: Score = decode_json(original.as_bytes())?;
+            score.bpm()
+        };
+        let state = Self::edit_in_transaction(&tx, id, revision, |score| score.edit_header(edit))?;
+        let backing_json: Option<String> = tx
+            .query_row(
+                "SELECT backing_json FROM songs WHERE id = ?1 AND audio_sha256 IS NOT NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let backing = match backing_json {
+            Some(json) => {
+                let mut backing: BackingMetadata = serde_json::from_str(&json)?;
+                if let Some(target_bpm) = next_bpm
+                    && backing.base_bpm == previous_bpm.unwrap_or(80)
+                    && backing.base_bpm != target_bpm
+                {
+                    backing.base_bpm = target_bpm;
+                    let updated = serde_json::to_string(&backing)?;
+                    tx.execute(
+                        "UPDATE songs SET backing_json = ?2 WHERE id = ?1",
+                        params![id, updated],
+                    )?;
+                }
+                Some(backing)
+            }
+            None => None,
+        };
+        tx.commit()?;
+        Ok((state, backing))
+    }
+
     pub fn score_meta(&self, id: &str) -> Result<ScoreMeta> {
         let meta = self.conn.query_row(
             "SELECT id, revision, title, COALESCE(json_extract(content_json, '$.Favorite') = 1, 0)
@@ -535,15 +597,17 @@ impl Library {
 
     pub fn category_counts(&self) -> Result<Vec<CategoryCount>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT label, sum(songs), sum(favorites) FROM (
-                SELECT label, 0 AS songs, 0 AS favorites FROM library_categories
+            "SELECT label, sum(songs), sum(favorites), sum(backing) FROM (
+                SELECT label, 0 AS songs, 0 AS favorites, 0 AS backing FROM library_categories
                 UNION ALL
-                SELECT {CATEGORY_LABEL}, 1, COALESCE(json_extract(content_json, '$.Favorite') = 1, 0)
+                SELECT {CATEGORY_LABEL}, 1,
+                       COALESCE(json_extract(content_json, '$.Favorite') = 1, 0),
+                       CASE WHEN audio_sha256 IS NOT NULL AND backing_json IS NOT NULL THEN 1 ELSE 0 END
                 FROM songs
              ) GROUP BY label COLLATE NOCASE ORDER BY label COLLATE NOCASE"
         ))?;
         let rows = statement.query_map([], |row| Ok(CategoryCount {
-            label: row.get(0)?, songs: row.get(1)?, favorites: row.get(2)?,
+            label: row.get(0)?, songs: row.get(1)?, favorites: row.get(2)?, backing: row.get(3)?,
         }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -644,6 +708,17 @@ impl Library {
         favorites_only: bool,
         category: Option<&str>,
     ) -> Result<Vec<Summary>> {
+        self.search_with_options(query, favorites_only, false, category, LibrarySort::Recent)
+    }
+
+    pub fn search_with_options(
+        &self,
+        query: &str,
+        favorites_only: bool,
+        backing_only: bool,
+        category: Option<&str>,
+        sort: LibrarySort,
+    ) -> Result<Vec<Summary>> {
         let query = query.trim();
         let (predicate, parameter) = if query.chars().count() >= 3 && !query.contains('\0') {
             (
@@ -653,21 +728,27 @@ impl Library {
         } else {
             ("instr(lower(search_text), lower(?1)) > 0", query.into())
         };
+        let order_by = match sort {
+            LibrarySort::Recent => "row_id DESC",
+            LibrarySort::TitleAsc => "title COLLATE NOCASE ASC, row_id DESC",
+            LibrarySort::BackingFirst => "has_backing DESC, row_id DESC",
+        };
         let mut statement = self.conn.prepare(&format!(
             "SELECT id, title, artist, {CATEGORY_LABEL},
                     COALESCE(json_extract(content_json, '$.Favorite') = 1, 0) AS favorite,
                     COALESCE(NULLIF(json_extract(content_json, '$.SelectedKey'), ''), json_extract(content_json, '$.OriginalKey'), ''),
                     COALESCE(CAST(json_extract(content_json, '$.Capo') AS TEXT), ''),
-                    audio_sha256 IS NOT NULL AND backing_json IS NOT NULL,
+                    (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL) AS has_backing,
                     CASE WHEN backing_json IS NOT NULL THEN
                         (SELECT size FROM media_assets WHERE sha256 = songs.audio_sha256) END,
                     CASE WHEN json_type(content_json, '$.UpdatedAt') = 'text'
                         THEN json_extract(content_json, '$.UpdatedAt') END
              FROM songs WHERE {predicate} AND (?2 = 0 OR favorite = 1)
                  AND (?3 IS NULL OR {CATEGORY_LABEL} = ?3 COLLATE NOCASE)
-             ORDER BY row_id DESC LIMIT 200"
+                 AND (?4 = 0 OR (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL))
+             ORDER BY {order_by} LIMIT 200"
         ))?;
-        let rows = statement.query_map(params![parameter, favorites_only, category], |row| {
+        let rows = statement.query_map(params![parameter, favorites_only, category, backing_only], |row| {
             Ok(Summary {
                 id: row.get(0)?,
                 title: row.get(1)?,

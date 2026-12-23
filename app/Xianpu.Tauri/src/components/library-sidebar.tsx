@@ -2,7 +2,7 @@ import type { DragEvent, RefObject } from "react";
 import { useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { usePlatform } from "@/platform";
-import { ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
+import { ArrowUpDown, ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StudioDialog } from "@/components/studio-dialog";
@@ -19,9 +19,16 @@ import {
   librarySongDrag,
   revealLibraryRow,
   type LibraryCategoryCount,
+  type LibrarySort,
   type LibrarySummary,
   type StudioMode,
 } from "@/api/studio-types";
+
+const SORT_LABELS: Record<LibrarySort, string> = {
+  recent: "最近添加",
+  titleAsc: "曲名 A–Z",
+  backingFirst: "有伴奏优先",
+};
 
 export interface LibrarySidebarProps {
   mode: StudioMode;
@@ -33,12 +40,17 @@ export interface LibrarySidebarProps {
   onQueryChange: (query: string) => void;
   favoritesOnly: boolean;
   onToggleFavorites: () => void;
+  backingOnly: boolean;
+  onToggleBackingOnly: () => void;
+  sort: LibrarySort;
+  onSortChange: (sort: LibrarySort) => void;
   onResetFilters: () => void;
   category: string;
   onSelectCategory: (category: string) => void;
   categoryCounts: LibraryCategoryCount[];
   libraryCount: number;
   favoriteCount: number;
+  backingCount: number;
   rows: LibrarySummary[];
   recentSongs: { id: string; title: string }[];
   libraryResultsRef: RefObject<HTMLUListElement | null>;
@@ -63,12 +75,17 @@ export function LibrarySidebar({
   onQueryChange,
   favoritesOnly,
   onToggleFavorites,
+  backingOnly,
+  onToggleBackingOnly,
+  sort,
+  onSortChange,
   onResetFilters,
   category,
   onSelectCategory,
   categoryCounts,
   libraryCount,
   favoriteCount,
+  backingCount,
   rows,
   recentSongs,
   libraryResultsRef,
@@ -84,11 +101,9 @@ export function LibrarySidebar({
 }: LibrarySidebarProps) {
   const { androidPractice } = usePlatform();
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
-  const [backingOnly, setBackingOnly] = useState(false);
   const [catMenuOpen, setCatMenuOpen] = useState(false);
   const [catDialog, setCatDialog] = useState<{ kind: "rename" | "delete"; target: string; draft: string; error: string }>();
-  const backingCount = rows.filter((row) => row.has_backing).length;
-  const displayedRows = backingOnly ? rows.filter((row) => row.has_backing) : rows;
+  const displayedRows = rows;
   const hasFilters = Boolean(query.trim() || favoritesOnly || backingOnly || category);
   const activeCategoryCount = category ? categoryCounts.find((c) => c.label === category)?.songs : undefined;
   void onToggleCurrentFavorite;
@@ -129,7 +144,7 @@ export function LibrarySidebar({
           <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1">
             <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
               variant={!favoritesOnly && !category && !backingOnly ? "default" : "outline"}
-              onClick={() => { setBackingOnly(false); onResetFilters(); }}>全部 <span className="opacity-75">{libraryCount}</span></Button>
+              onClick={onResetFilters}>全部 <span className="opacity-75">{libraryCount}</span></Button>
             <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
               variant={favoritesOnly ? "default" : "outline"}
               onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { favorite: true })}
@@ -137,8 +152,8 @@ export function LibrarySidebar({
             {backingCount > 0 && (
               <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
                 variant={backingOnly ? "default" : "outline"}
-                title="只看已绑定伴奏音频的曲谱"
-                onClick={() => setBackingOnly((v) => !v)}>
+                title="只看已绑定伴奏音频的曲谱（全库筛选）"
+                onClick={onToggleBackingOnly}>
                 <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-75">{backingCount}</span>
               </Button>
             )}
@@ -211,6 +226,29 @@ export function LibrarySidebar({
                       </DropdownMenu.Item>
                     </>
                   )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" size="icon-xs" variant={sort !== "recent" ? "secondary" : "ghost"}
+                  className="h-7 w-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                  disabled={busy} aria-label={`排序方式：${SORT_LABELS[sort]}`}
+                  title={`排序：${SORT_LABELS[sort]}`}>
+                  <ArrowUpDown className="size-3.5" aria-hidden="true" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content className="library-menu min-w-32" align="end" sideOffset={4} collisionPadding={8}>
+                  {(Object.keys(SORT_LABELS) as LibrarySort[]).map((option) => (
+                    <DropdownMenu.Item key={option}
+                      className={`library-menu-item flex items-center justify-between gap-2 ${sort === option ? "bg-accent font-semibold text-accent-foreground" : ""}`}
+                      onSelect={() => onSortChange(option)}>
+                      <span>{SORT_LABELS[option]}</span>
+                      {sort === option && <span className="text-xs">✓</span>}
+                    </DropdownMenu.Item>
+                  ))}
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
@@ -302,7 +340,6 @@ export function LibrarySidebar({
               <span>{hasFilters ? "没有匹配的曲谱。" : "本地曲库还没有曲谱"}</span>
               {hasFilters ? (
                 <Button type="button" size="xs" variant="outline" onClick={() => {
-                  setBackingOnly(false);
                   onQueryChange("");
                   onResetFilters();
                 }}>清空筛选条件</Button>

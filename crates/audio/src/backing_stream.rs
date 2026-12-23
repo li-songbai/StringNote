@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -106,11 +106,21 @@ impl Track {
         self.frames as f64 / f64::from(self.sample_rate.get())
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare(
         &self,
         speed: f32,
         range: Option<(f64, f64)>,
     ) -> Result<BackingStream, String> {
+        self.prepare_at(speed, range, None).map(|(stream, _, _)| stream)
+    }
+
+    pub(crate) fn prepare_at(
+        &self,
+        speed: f32,
+        range: Option<(f64, f64)>,
+        initial_position: Option<f64>,
+    ) -> Result<(BackingStream, Arc<AtomicU64>, f64), String> {
         if !(0.5..=1.5).contains(&speed) {
             return Err("播放速度须在 0.5× 至 1.5× 之间。".into());
         }
@@ -123,11 +133,37 @@ impl Track {
         {
             return Err("循环范围须在伴奏时长内，且至少相隔 0.1 秒。".into());
         }
+        let initial_seconds = if let Some(seconds) = initial_position {
+            if !seconds.is_finite() {
+                return Err("跳转位置无效。".into());
+            }
+            seconds.clamp(start, (end - 0.001_f64.min((end - start) / 2.0)).max(start))
+        } else {
+            start
+        };
         let rate = f64::from(self.sample_rate.get());
         let (start_seconds, end_seconds) = (start, end);
         let start = (start_seconds * rate).round() as u64;
         let end = (end_seconds * rate).round() as u64;
         let output_frames = ((end - start) as f64 / f64::from(speed)).round() as u64;
+        let initial_output = if initial_seconds <= start_seconds || end_seconds <= start_seconds {
+            0
+        } else {
+            let fraction = (initial_seconds - start_seconds) / (end_seconds - start_seconds);
+            let target = (output_frames as f64 * fraction).round() as u64;
+            if range.is_some() {
+                target % output_frames.max(1)
+            } else {
+                target.min(output_frames)
+            }
+        };
+        let initial_fraction = if output_frames == 0 {
+            0.0
+        } else {
+            initial_output as f64 / output_frames as f64
+        };
+        let source_frame = start + ((end - start) as f64 * initial_fraction).round() as u64;
+        let remaining_output = output_frames.saturating_sub(initial_output);
         let config = StreamConfig {
             track: self.clone(),
             start,
@@ -139,19 +175,27 @@ impl Track {
             looping: range.is_some(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        let queue = spawn_producer(&config, start, output_frames, Arc::clone(&cancel))?;
-        let block = queue
-            .recv()
-            .map_err(|_| "伴奏没有可播放的音频。")?
-            .into_iter();
-        Ok(BackingStream {
+        let queue = spawn_producer(&config, source_frame, remaining_output, Arc::clone(&cancel))?;
+        let block = if remaining_output == 0 {
+            Vec::new().into_iter()
+        } else {
+            queue
+                .recv()
+                .map_err(|_| "伴奏没有可播放的音频。")?
+                .into_iter()
+        };
+        let initial_offset_nanos = ((initial_output as f64 / rate) * 1_000_000_000.0).round() as u64;
+        let position_offset_nanos = Arc::new(AtomicU64::new(initial_offset_nanos));
+        let stream = BackingStream {
             config,
             queue,
             block,
             mix: None,
-            sample_position: 0,
+            sample_position: initial_output.saturating_mul(u64::from(self.channels.get())),
+            position_offset_nanos: Arc::clone(&position_offset_nanos),
             cancel,
-        })
+        };
+        Ok((stream, position_offset_nanos, initial_seconds))
     }
 }
 
@@ -173,6 +217,7 @@ pub(crate) struct BackingStream {
     block: std::vec::IntoIter<f32>,
     mix: Option<BackingMix>,
     sample_position: u64,
+    position_offset_nanos: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -272,6 +317,7 @@ impl Source for BackingStream {
         self.queue = queue;
         self.block = block.into_iter();
         self.sample_position = output.saturating_mul(u64::from(self.channels().get()));
+        self.position_offset_nanos.store(0, Ordering::Release);
         Ok(())
     }
 }

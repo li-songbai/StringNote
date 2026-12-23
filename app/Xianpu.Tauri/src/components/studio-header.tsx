@@ -2,8 +2,8 @@ import logo from "../../../../assets/icons/logo64.png";
 import { usePlatform } from "@/platform";
 import { DropdownMenu } from "radix-ui";
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, HelpCircle, Moon,
-  Music, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Redo2, Save, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
+  Check, ChevronDown, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, HelpCircle, Moon,
+  Music, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -36,6 +36,8 @@ export interface StudioHeaderProps {
   onOpenAiImport: () => void;
   onCreateBlank: () => void;
   onHistory: (action: "undo" | "redo") => void;
+  undoLabel?: string;
+  redoLabel?: string;
   onSaveCurrent: () => void;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   layout?: ScoreLayout;
@@ -68,6 +70,8 @@ export function StudioHeader({
   onOpenAiImport,
   onCreateBlank,
   onHistory,
+  undoLabel,
+  redoLabel,
   onSaveCurrent,
   perform,
   layout,
@@ -197,12 +201,18 @@ export function StudioHeader({
             {!compactAndroid && <div className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-secondary/50">
               <Button id="undo" type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canUndo}
-                aria-label="撤销"
-                onClick={() => onHistory("undo")} title={`撤销 (${macosShell ? "⌘Z" : "Ctrl+Z"})`}><Undo2 className="size-3.5" aria-hidden="true" /></Button>
+                aria-label={undoLabel ? `撤销：${undoLabel}` : "撤销"}
+                onClick={() => onHistory("undo")}
+                title={undoLabel ? `撤销：${undoLabel} (${macosShell ? "⌘Z" : "Ctrl+Z"})` : `撤销 (${macosShell ? "⌘Z" : "Ctrl+Z"})`}>
+                <Undo2 className="size-3.5" aria-hidden="true" />
+              </Button>
               <Button id="redo" type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canRedo}
-                aria-label="重做"
-                onClick={() => onHistory("redo")} title={`重做 (${macosShell ? "⌘Y" : "Ctrl+Y"})`}><Redo2 className="size-3.5" aria-hidden="true" /></Button>
+                aria-label={redoLabel ? `重做：${redoLabel}` : "重做"}
+                onClick={() => onHistory("redo")}
+                title={redoLabel ? `重做：${redoLabel} (${macosShell ? "⌘Y" : "Ctrl+Y"})` : `重做 (${macosShell ? "⌘Y" : "Ctrl+Y"})`}>
+                <Redo2 className="size-3.5" aria-hidden="true" />
+              </Button>
             </div>}
           </>
         )}
@@ -256,9 +266,9 @@ export function StudioHeader({
           </DropdownMenu.Root>
         ) : <>
         {current && mode === "compose" && (
-          <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg border-border bg-secondary/80 px-2.5 text-[12.5px] font-semibold text-foreground hover:bg-accent"
-            disabled={busy} onClick={onSaveCurrent} title={`保存到曲库并记录快照（${macosShell ? "⌘S" : "Ctrl+S"}）`}>
-            <Save className="size-3.5 text-primary" aria-hidden="true" />保存
+          <Button type="button" size="sm" variant="ghost" className="h-8 rounded-lg px-2.5 text-[12px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"
+            disabled={busy} onClick={onSaveCurrent} title={`编辑已实时自动保存至本地曲库 · 点击或按 ${macosShell ? "⌘S" : "Ctrl+S"} 校验同步`}>
+            <Check className="size-3.5 text-primary" aria-hidden="true" />{busy ? "保存中…" : "已自动保存"}
           </Button>
         )}
         {current && mode === "practice" && (

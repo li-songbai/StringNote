@@ -27,6 +27,7 @@ import {
   type LibraryLocation,
   type LibraryScoreMeta,
   type LibrarySnapshot,
+  type LibrarySort,
   type LibrarySummary,
   type OverlayDrawer,
   type StudioMode,
@@ -40,10 +41,13 @@ export interface UseLibraryAdminOptions {
   libraryVersion: number;
   query: string;
   favoritesOnly: boolean;
+  backingOnly: boolean;
   category: string;
+  sort: LibrarySort;
   autoOpenedRef: MutableRefObject<boolean>;
   setQuery: Dispatch<SetStateAction<string>>;
   setFavoritesOnly: Dispatch<SetStateAction<boolean>>;
+  setBackingOnly: Dispatch<SetStateAction<boolean>>;
   setCategory: Dispatch<SetStateAction<string>>;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setOpenedVersion: Dispatch<SetStateAction<number>>;
@@ -68,10 +72,13 @@ export function useLibraryAdmin({
   libraryVersion,
   query,
   favoritesOnly,
+  backingOnly,
   category,
+  sort,
   autoOpenedRef,
   setQuery,
   setFavoritesOnly,
+  setBackingOnly,
   setCategory,
   setDrawer,
   setOpenedVersion,
@@ -106,6 +113,7 @@ export function useLibraryAdmin({
   const categories = categoryCounts.map((item) => item.label);
   const libraryCount = categoryCounts.reduce((sum, item) => sum + item.songs, 0);
   const favoriteCount = categoryCounts.reduce((sum, item) => sum + item.favorites, 0);
+  const backingCount = categoryCounts.reduce((sum, item) => sum + (item.backing ?? 0), 0);
 
   useEffect(() => {
     let cancelled = false;
@@ -192,14 +200,20 @@ export function useLibraryAdmin({
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const results = await invoke<LibrarySummary[]>("search_library", { query, favoritesOnly, category: category || null });
+        const results = await invoke<LibrarySummary[]>("search_library", {
+          query,
+          favoritesOnly,
+          backingOnly,
+          category: category || null,
+          sort,
+        });
         if (!cancelled) setRows(results);
       } catch (error) {
         if (!cancelled) message(String(error), true);
       }
     }, query ? 150 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, favoritesOnly, category, libraryVersion, message]);
+  }, [query, favoritesOnly, backingOnly, category, sort, libraryVersion, message]);
 
   function createBlankScore() {
     void perform(async () => {
@@ -207,6 +221,7 @@ export function useLibraryAdmin({
       open(await invoke<OpenScore>("create_score", { category: targetCategory }));
       setQuery("");
       setFavoritesOnly(false);
+      setBackingOnly(false);
       setCategory(targetCategory);
       refreshLibrary();
       message(`已在「${targetCategory}」新建曲谱。`);
@@ -589,6 +604,7 @@ export function useLibraryAdmin({
     categories,
     libraryCount,
     favoriteCount,
+    backingCount,
     rows,
     newCategory,
     setNewCategory,
