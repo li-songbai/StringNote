@@ -1,6 +1,6 @@
 # 弦笺 · StringNote 2.x 使用指南
 
-适用于当前公开版本：Windows 2.0.9、Android 2.0.9、macOS 2.0.8 Beta。以下按发布版本的入口编写；Beta 不等于已经完成桌面实机验收。暂无 iOS／iPadOS 客户端。
+适用于当前公开版本：Windows 2.0.10、Android 2.0.10、macOS 2.0.8 Beta。以下按发布版本的入口编写；Beta 不等于已经完成桌面实机验收。暂无 iOS／iPadOS 客户端。
 
 ## 从一首歌开始
 <!-- manual: first | 快速上手, 第一次用, 打开曲库, 新手 -->
@@ -63,7 +63,7 @@ PDF、普通谱图只能作为对照材料。需要可编辑的音符，先找�
 - **Android**：Android 8.0 及以上、ARM64。
 - **macOS**：Mac 13 及以上，按「关于本机」选 Apple 芯片或 Intel 的 DMG。当前是未获 Apple 公证的 Beta，不要关闭系统全局安全设置来尝试安装。
 
-Windows 2.0.9 安装器与 macOS 2.0.8 Beta 双架构 DMG 在下载页默认走经核验的 Gitee 镜像，下载不畅时点「GitHub 备用」；Android 2.0.9 APK 当前走 GitHub 原包（Gitee 镜像核验同步后再补回国内优先下载）；Windows 便携 ZIP 仍走 GitHub。
+macOS 2.0.8 Beta 双架构 DMG 在下载页默认走经核验的 Gitee 镜像，下载不畅时点「GitHub 备用」；Windows 2.0.10 安装器与 Android 2.0.10 APK 当前走 GitHub 原包（Gitee 镜像核验同步后再补回国内优先下载）；Windows 便携 ZIP 仍走 GitHub。
 
 ### 检查新版本
 <!-- section: update | 自动更新, 应用内更新, APK覆盖, 安装失败, 签名冲突 -->

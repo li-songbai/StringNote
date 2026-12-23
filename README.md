@@ -2,11 +2,11 @@
 
 弦笺是一款本地吉他记谱与练琴工具。把歌词、和弦和六线谱排在同一张谱上，也能配上伴奏，圈住几小节慢慢练。
 
-**当前公开版本：Windows 2.0.9 正式版 · Android 2.0.9 正式版 · macOS 2.0.8 Beta。**
+**当前公开版本：Windows 2.0.10 正式版 · Android 2.0.10 正式版 · macOS 2.0.8 Beta。**
 
 [官网下载](https://li-songbai.github.io/StringNote/download.html) · [快速上手](https://li-songbai.github.io/StringNote/start.html) · [曲谱资源](https://li-songbai.github.io/StringNote/resources.html) · [GitHub 发行](https://github.com/li-songbai/StringNote/releases) · [Gitee 镜像](https://gitee.com/li-songbai/stringnote)
 
-**2.0.9（Windows / Android）**：修复伴奏原速 BPM 与倍速/跟拍不同步问题并统一多入口 BPM / 拍号 / 调号联动；重构练琴底部控制坞（高频控制外露、优化节拍器/音量混音/分段与对齐交互）；降低起播延迟并支持光标跟随滚动；统一练琴与写谱连续视图缩放算法，消除宽屏留白并修复适应缩放右侧裁剪；修复暗色主题写谱标题对比度与严格 CSP 下提示条样式。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.9)。
+**2.0.10（Windows / Android）**：优化每日练功三连音止音与采样前置静音裁剪；新增每日练功专注模式（跟练时自动折叠非相关面板并支持 `Esc` 一键停止恢复）；纯六线谱练琴支持暂停/继续、点小节跳转、LRU 合成缓存与后台预热，优化 Android 360px 窄屏单行底栏与绿框上下留白。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.0.10)。
 
 ## 安装与升级
 
@@ -21,7 +21,7 @@
 - **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装；macOS 2.0.8 Beta 起可在「设置 → 关于与更新」手动检查并经浏览器下载，2.0.3 Beta 请先从官网手动覆盖。
 - 设备各用本地曲库，**不会自动同步**。Windows 与 Android 可在同一可互访的局域网内互传曲谱或带伴奏的练琴包。没有 iOS/iPadOS 客户端。
 
-[Windows 2.0.9 安装器](https://li-songbai.github.io/StringNote/download.html#windows)与 [macOS 2.0.8 Beta](https://li-songbai.github.io/StringNote/download.html#macos)（Apple 芯片 / Intel）优先从经核验的 Gitee 镜像下载，保留 GitHub 原包作为备用；[Android 2.0.9 APK](https://li-songbai.github.io/StringNote/download.html#android) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）；Windows 便携 ZIP 仍从 GitHub 下载。
+[macOS 2.0.8 Beta](https://li-songbai.github.io/StringNote/download.html#macos)（Apple 芯片 / Intel）优先从经核验的 Gitee 镜像下载，保留 GitHub 原包作为备用；[Windows 2.0.10 安装器](https://li-songbai.github.io/StringNote/download.html#windows)与 [Android 2.0.10 APK](https://li-songbai.github.io/StringNote/download.html#android) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）；Windows 便携 ZIP 仍从 GitHub 下载。
 
 ## 能做什么
 
