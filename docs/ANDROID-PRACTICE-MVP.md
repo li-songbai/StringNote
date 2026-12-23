@@ -1,6 +1,6 @@
 # Android：手机、平板写谱与练琴
 
-Windows 的托盘、文件关联、旧 .NET 曲库迁移及桌面更新不在 Android 内实现。当前公开版为 Android 2.0.9；历史测试仍按实际测试版本标注。
+Windows 的托盘、文件关联、旧 .NET 曲库迁移及桌面更新不在 Android 内实现。当前公开版为 Android 2.0.10；历史测试仍按实际测试版本标注。
 
 - Android 固定使用原应用私有曲库路径和 SQLite 自带事务锁，不读取桌面迁移控制文件，也不获取桌面实例锁。覆盖升级不会改换曲库路径。
 - Android 原生壳：`app/Xianpu.Tauri/src-tauri/gen/android/`。临时文件、构建输出和签名材料不进版本控制。
