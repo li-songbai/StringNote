@@ -8,7 +8,7 @@ mod tests;
 pub use guide_cache::SyncRequest;
 #[allow(unused_imports)]
 pub use metronome::MetronomeStatus;
-pub use tab_preview::TabPreviewRequest;
+pub use tab_preview::{TabPreviewCacheKey, TabPreviewRequest};
 
 use guide_cache::{CachedGuide, GuideResolveContext, GuideVisit, PendingLazyGuide};
 use metronome::MeterPreferences;
@@ -23,7 +23,7 @@ use std::{
 use stringnote_audio::{AudioOutput, GuitarTone, Metronome, Playback, Track};
 use stringnote_library::Library;
 use stringnote_score::BackingMetadata;
-use tab_preview::TabPreview;
+use tab_preview::{TabPreview, TabPreviewCache};
 #[cfg(target_os = "android")]
 use tauri::{AppHandle, Emitter};
 use tauri::State;
@@ -128,6 +128,7 @@ struct Backing {
     playback: Option<Arc<Playback>>,
     backing_playback_generation: u32,
     guide_cache: Arc<Mutex<Vec<CachedGuide>>>,
+    tab_preview_cache: Arc<TabPreviewCache>,
     pending_guide: Option<PendingLazyGuide>,
     tab_preview: Option<TabPreview>,
     metronome: Option<Metronome>,
@@ -226,12 +227,14 @@ impl Backing {
         } else {
             Arc::default()
         };
+        let tab_preview_cache = Arc::clone(&self.tab_preview_cache);
         *self = Backing {
             backing_generation: PlaybackGeneration(self.backing_generation.advance()),
             tab_generation: PlaybackGeneration(self.tab_generation.advance()),
             score_id,
             audio: audio.map(Arc::new),
             guide_cache,
+            tab_preview_cache,
             metro_prefs,
             metro_from_tray,
             metro_preset_by_tray,

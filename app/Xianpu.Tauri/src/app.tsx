@@ -60,7 +60,7 @@ import { checkGithubReleaseUpdate, type ReleaseUpdateInfo } from "@/update-check
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
 import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferences } from "@/platform/library-layout";
-import { playAndroidTabPreview, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
+import { acquireAndroidAudio, playAndroidTabPreview, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
 import { isSameScoreRevision, revealLibraryRow, type ComposeTab, type LibrarySort, type OverlayDrawer, type ScoreRevision, type StudioMode } from "@/api/studio-types";
 import { useClipboardShare } from "@/hooks/use-clipboard-share";
@@ -163,7 +163,15 @@ export function App() {
   const [fretboardSolo, setFretboardSolo] = useState<FretboardSoloContext>();
   const [chosenSection, setChosenSection] = useState(0);
   const tabSection = Math.min(chosenSection, Math.max(0, (score?.TabSections.length ?? 0) - 1));
-  const [previewedTab, setPreviewedTab] = useState<{ id: string; section: number } | null>(null);
+  const [previewedTab, setPreviewedTab] = useState<{
+    id: string;
+    revision: number;
+    section: number;
+    paused: boolean;
+    bpm: number;
+    tone: GuitarTone;
+  } | null>(null);
+  const [tabPreviewPreparing, setTabPreviewPreparing] = useState(false);
   const [focusLine, setFocusLine] = useState<{ index: number; seq: number }>();
   const [pickedChord, setPickedChord] = useState("");
   const [lyricTool, setLyricTool] = useState(false);
@@ -667,30 +675,154 @@ export function App() {
     return edited?.score;
   }, [mutateState, syncBackingBaseBpm]);
 
-  const togglePaperTabPreview = useCallback(async (section: number) => {
+  const startPaperTabPreview = useCallback(async (section: number, startBar?: number) => {
     await perform(async () => {
       const selected = useSession.getState().current;
       if (!selected) return;
-      if (previewedTab?.id === selected.id && previewedTab.section === section) {
-        await invoke("stop_tab_preview");
-        clearPaperTabPreview();
-        message("已停止六线谱试听。");
-        return;
-      }
       setChosenSection(section);
-      const bpm = selected.score.Bpm ?? 0;
-      await playAndroidTabPreview("paper-tab", selected.id, (generation) => invoke("start_tab_preview", {
-        generation,
-        request: {
-          id: selected.id, revision: selected.revision, section, tone: composeTone,
-          bpm: bpm >= 24 && bpm <= 240 ? bpm : 80,
-          clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
-        },
-      }));
-      setPreviewedTab({ id: selected.id, section });
-      message("正在试听六线谱。");
+      const rawBpm = selected.score.Bpm ?? 0;
+      const safeBpm = rawBpm >= 24 && rawBpm <= 240 ? rawBpm : 80;
+      setTabPreviewPreparing(true);
+      try {
+        await playAndroidTabPreview("paper-tab", selected.id, (generation) => invoke("start_tab_preview", {
+          generation,
+          request: {
+            id: selected.id,
+            revision: selected.revision,
+            section,
+            tone: composeTone,
+            bpm: safeBpm,
+            clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
+            startBar: startBar ?? null,
+          },
+        }));
+        setPreviewedTab({
+          id: selected.id,
+          revision: selected.revision,
+          section,
+          paused: false,
+          bpm: safeBpm,
+          tone: composeTone,
+        });
+        message(startBar !== undefined ? `已从第 ${startBar + 1} 小节开始试听。` : "正在试听六线谱。");
+      } finally {
+        setTabPreviewPreparing(false);
+      }
     });
-  }, [autoTabClick, clearPaperTabPreview, composeTone, message, perform, previewedTab]);
+  }, [autoTabClick, composeTone, message, perform]);
+
+  const stopPaperTabPreview = useCallback(async () => {
+    await perform(async () => {
+      await invoke("stop_tab_preview");
+      clearPaperTabPreview();
+      message("已停止六线谱试听。");
+    });
+  }, [clearPaperTabPreview, message, perform]);
+
+  const togglePaperTabPreview = useCallback(async (section: number) => {
+    const selected = useSession.getState().current;
+    if (!selected) return;
+    if (previewedTab?.id === selected.id && previewedTab.section === section) {
+      await stopPaperTabPreview();
+      return;
+    }
+    await startPaperTabPreview(section);
+  }, [previewedTab, startPaperTabPreview, stopPaperTabPreview]);
+
+  const togglePaperTabPause = useCallback(async (section: number) => {
+    const selected = useSession.getState().current;
+    if (!selected) return;
+    if (previewedTab?.id === selected.id && previewedTab.section === section) {
+      await perform(async () => {
+        const nextPaused = !previewedTab.paused;
+        if (!nextPaused) {
+          await acquireAndroidAudio("paper-tab");
+        }
+        const statusResult = await invoke<{ kind: string; paused?: boolean }>("set_tab_preview_paused", {
+          paused: nextPaused,
+        });
+        if (statusResult.kind === "finished") {
+          clearPaperTabPreview();
+          return;
+        }
+        const resolvedPaused = statusResult.kind === "paused" || (statusResult.kind === "countIn" && Boolean(statusResult.paused));
+        if (resolvedPaused) releaseAndroidAudio("paper-tab");
+        setPreviewedTab((previous) => previous && previous.id === selected.id && previous.section === section
+          ? { ...previous, paused: resolvedPaused } : previous);
+        message(resolvedPaused ? "已暂停六线谱试听。" : "已继续六线谱试听。");
+      });
+      return;
+    }
+    await startPaperTabPreview(section);
+  }, [clearPaperTabPreview, message, perform, previewedTab, startPaperTabPreview]);
+
+  const seekPaperTabBar = useCallback(async (section: number, bar: number) => {
+    const selected = useSession.getState().current;
+    if (!selected) return;
+    if (previewedTab?.id === selected.id && previewedTab.section === section) {
+      return perform(async () => {
+        const statusResult = await invoke<
+          { kind: "playing" | "paused"; bar: number; column: number } | { kind: "finished" } | { kind: "countIn" }
+        >("seek_tab_preview", { bar, column: null });
+        if (statusResult.kind === "finished") {
+          clearPaperTabPreview();
+          return;
+        }
+        if (statusResult.kind === "playing" || statusResult.kind === "paused") {
+          setPreviewedTab((previous) => previous && previous.id === selected.id && previous.section === section
+            ? { ...previous, paused: statusResult.kind === "paused" } : previous);
+          return { bar: statusResult.bar, column: statusResult.column };
+        }
+      });
+    }
+    await startPaperTabPreview(section, bar);
+    return { bar, column: 0 };
+  }, [clearPaperTabPreview, perform, previewedTab, startPaperTabPreview]);
+
+  const syncPaperTabPaused = useCallback((paused: boolean) => {
+    setPreviewedTab((previous) => previous && previous.paused !== paused ? { ...previous, paused } : previous);
+    if (paused) releaseAndroidAudio("paper-tab");
+  }, []);
+
+  // Stop stale pure-TAB preview when the score is edited, BPM changes, tone changes, or song switches.
+  useEffect(() => {
+    if (!previewedTab) return;
+    const rawBpm = current?.score.Bpm ?? 0;
+    const safeBpm = rawBpm >= 24 && rawBpm <= 240 ? rawBpm : 80;
+    const stale = !current
+      || current.id !== previewedTab.id
+      || current.revision !== previewedTab.revision
+      || safeBpm !== previewedTab.bpm
+      || composeTone !== previewedTab.tone;
+    if (!stale) return;
+    void invoke("stop_tab_preview").catch(() => undefined);
+    clearPaperTabPreview();
+  }, [clearPaperTabPreview, composeTone, current, previewedTab]);
+
+  // Silently pre-warm the active pure-TAB section in Practice mode so first play starts instantaneously.
+  useEffect(() => {
+    if (
+      mode !== "practice"
+      || !current
+      || current.backing
+      || current.score.Lines.length > 0
+      || current.score.ShowTabSections === false
+      || !current.score.TabSections[tabSection]
+      || previewedTab
+      || tabTarget !== null
+    ) {
+      return;
+    }
+    const rawBpm = current.score.Bpm ?? 0;
+    const safeBpm = rawBpm >= 24 && rawBpm <= 240 ? rawBpm : 80;
+    const { id, revision } = current;
+    const timer = window.setTimeout(() => {
+      void invoke("prewarm_tab_preview", {
+        request: { id, revision, section: tabSection, bpm: safeBpm, tone: composeTone },
+      }).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [composeTone, current, mode, previewedTab, tabSection, tabTarget]);
 
   const removePaperTab = useCallback(async (section: number, title: string) => {
     setPaperTabDelete({ section, title });
@@ -787,7 +919,8 @@ export function App() {
     perform,
     open,
     refreshLibrary,
-    togglePaperTabPreview,
+    togglePaperTabPreview: togglePaperTabPause,
+    stopPaperTabPreview,
     onTrayCheckUpdate: useCallback(() => {
       setDrawer("settings");
       setJumpToUpdate(true);
@@ -1283,8 +1416,11 @@ export function App() {
                       if (typeof next === "number") setTabInitialBar(0);
                       setTabTarget(next);
                     }}
+                    tabSection={tabSection}
                     previewedTab={previewedTab}
                     clearPaperTabPreview={clearPaperTabPreview}
+                    onSyncPaperTabPaused={syncPaperTabPaused}
+                    onSeekPaperTabBar={seekPaperTabBar}
                     chordToolbar={chordToolbar}
                     pickedChord={pickedChord}
                     setPickedChord={setPickedChord}
@@ -1328,7 +1464,10 @@ export function App() {
               tabSection={tabSection}
               selectSection={setChosenSection}
               previewing={previewedTab?.id === current?.id && !!previewedTab}
-              toggleTab={() => void togglePaperTabPreview(previewedTab?.id === current?.id && previewedTab ? previewedTab.section : tabSection)}
+              previewPaused={previewedTab?.id === current?.id && Boolean(previewedTab?.paused)}
+              tabPreparing={tabPreviewPreparing}
+              toggleTab={() => void togglePaperTabPause(previewedTab?.id === current?.id && previewedTab ? previewedTab.section : tabSection)}
+              stopTab={() => void stopPaperTabPreview()}
               current={current}
               rows={libraryAdmin.rows}
               busy={busy}

@@ -26,13 +26,31 @@ pub struct PreparedTrack {
     tab_mix: Option<practice_mix::TabMix>,
     channels: NonZeroU16,
     sample_rate: NonZeroU32,
-    samples: Vec<f32>,
+    samples: Arc<[f32]>,
     start_seconds: f64,
     end_seconds: f64,
     clipped_end: bool,
 }
 
 impl PreparedTrack {
+    /// Shares the rendered guitar PCM buffer without cloning sample data,
+    /// resetting any runtime click mix so callers can attach fresh click gains.
+    pub fn share_audio_only(&self) -> Self {
+        Self {
+            tab_mix: None,
+            channels: self.channels,
+            sample_rate: self.sample_rate,
+            samples: Arc::clone(&self.samples),
+            start_seconds: self.start_seconds,
+            end_seconds: self.end_seconds,
+            clipped_end: self.clipped_end,
+        }
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.samples.len().saturating_mul(std::mem::size_of::<f32>())
+    }
+
     /// Returns true if this rendered track covers all samples needed to mix `[start, end]`
     /// on the effective-tempo synthesis timeline.
     pub fn covers_window(&self, start: f64, end: f64) -> bool {
@@ -410,6 +428,33 @@ impl Playback {
         switchable: bool,
         paused: bool,
     ) -> Result<Self, String> {
+        Self::create_prepared_tab_at(
+            output,
+            prepared,
+            bpm,
+            looping,
+            count_in,
+            count_in_gain,
+            guitar_gain,
+            switchable,
+            None,
+            paused,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_prepared_tab_at(
+        output: &AudioOutput,
+        prepared: PreparedTrack,
+        bpm: f64,
+        looping: bool,
+        count_in: Option<(u8, u8)>,
+        count_in_gain: Option<Arc<AtomicU32>>,
+        guitar_gain: Option<Arc<AtomicU32>>,
+        switchable: bool,
+        initial_seconds: Option<f64>,
+        paused: bool,
+    ) -> Result<Self, String> {
         if !(24.0..=240.0).contains(&bpm) {
             return Err("节拍须在 24–240 BPM。".into());
         }
@@ -419,7 +464,10 @@ impl Playback {
         if let Some(gain) = &guitar_gain {
             validate_volume(f32::from_bits(gain.load(Ordering::Relaxed)))?;
         }
+        let initial_seconds = initial_seconds
+            .filter(|seconds| !looping && seconds.is_finite() && *seconds > 0.0);
         let count_in = count_in
+            .filter(|_| initial_seconds.is_none())
             .filter(|&(beats, unit)| (1..=16).contains(&beats) && matches!(unit, 1 | 2 | 4 | 8 | 16))
             .map(|(beats, unit)| practice_mix::count_in_samples(prepared.sample_rate.get(), bpm, beats, unit));
         let player = output.player()?;
@@ -435,6 +483,7 @@ impl Playback {
             count_in_gain,
             guitar_gain,
             switchable,
+            initial_seconds,
         ))
     }
 
@@ -449,6 +498,18 @@ impl Playback {
         soundfont::render_tab_preview(steps, bpm, tone)
     }
 
+    pub fn attach_tab_click(
+        prepared: &mut PreparedTrack,
+        steps: &[stringnote_score::TabPlaybackStep],
+        bpm: f64,
+        click: &TabClick,
+    ) -> Result<(), String> {
+        validate_volume(f32::from_bits(click.guitar_gain.load(Ordering::Relaxed)))?;
+        validate_volume(f32::from_bits(click.click_gain.load(Ordering::Relaxed)))?;
+        practice_mix::mix_tab_clicks(prepared, steps, bpm, click);
+        Ok(())
+    }
+
     pub fn prepare_tab_with_click(
         steps: &[stringnote_score::TabPlaybackStep],
         bpm: f64,
@@ -457,9 +518,7 @@ impl Playback {
     ) -> Result<PreparedTrack, String> {
         let mut prepared = Self::prepare_tab(steps.iter().cloned(), bpm, tone)?;
         if let Some(click) = click {
-            validate_volume(f32::from_bits(click.guitar_gain.load(Ordering::Relaxed)))?;
-            validate_volume(f32::from_bits(click.click_gain.load(Ordering::Relaxed)))?;
-            practice_mix::mix_tab_clicks(&mut prepared, steps, bpm, click);
+            Self::attach_tab_click(&mut prepared, steps, bpm, click)?;
         }
         Ok(prepared)
     }
@@ -474,24 +533,37 @@ impl Playback {
         count_in_gain: Option<Arc<AtomicU32>>,
         guitar_gain: Option<Arc<AtomicU32>>,
         switchable: bool,
+        initial_seconds: Option<f64>,
     ) -> Self {
         let has_explicit_gains = count_in_gain.is_some() || guitar_gain.is_some();
         player.set_volume(if has_explicit_gains { 1.0 } else { 0.75 });
         let channels = prepared.channels;
         let rate = prepared.sample_rate;
         let has_tab_mix = prepared.tab_mix.is_some();
+        let total_frames = prepared.samples.len() / usize::from(channels.get());
+        let output_duration = total_frames as f64 / f64::from(rate.get());
         let clock = PlaybackClock {
             start: prepared.start_seconds,
             end: prepared.end_seconds,
-            output_duration: (prepared.samples.len() / usize::from(channels.get())) as f64 / f64::from(rate.get()),
+            output_duration,
             looping,
         };
-        let (tab_loop, raw_source): (_, Box<dyn Source<Item = f32> + Send>) = if (looping && switchable) || has_tab_mix {
-            let (control, source) = tab_loop::TabLoopControl::new(prepared, looping);
+        let initial_frame = initial_seconds
+            .and_then(|seconds| clock.output_position(seconds))
+            .map(|pos| ((pos.as_secs_f64() * f64::from(rate.get())).round() as usize).min(total_frames.saturating_sub(1)))
+            .unwrap_or(0);
+        let initial_offset_secs = initial_frame as f64 / f64::from(rate.get());
+        let position_offset_nanos = Arc::new(AtomicU64::new(
+            (initial_offset_secs * 1_000_000_000.0).round() as u64,
+        ));
+        let (tab_loop, raw_source): (_, Box<dyn Source<Item = f32> + Send>) = {
+            let (control, source) = tab_loop::TabLoopControl::new(
+                prepared,
+                looping,
+                initial_frame,
+                Arc::clone(&position_offset_nanos),
+            );
             ((looping && switchable).then_some(control), Box::new(source))
-        } else {
-            let source = SamplesBuffer::new(channels, rate, prepared.samples);
-            if looping { (None, Box::new(source.repeat_infinite())) } else { (None, Box::new(source)) }
         };
         let source: Box<dyn Source<Item = f32> + Send> = match (has_tab_mix, guitar_gain) {
             (false, Some(gain)) => Box::new(atomic_gain(raw_source, gain)),
@@ -522,7 +594,7 @@ impl Playback {
             backing_gain: None,
             backing_click_gain: None,
             clock,
-            position_offset_nanos: Arc::new(AtomicU64::new(0)),
+            position_offset_nanos,
             count_in_seconds,
             tab_loop,
         }
@@ -533,7 +605,8 @@ impl Playback {
     }
 
     pub fn tab_preview_cursor(&self) -> Option<(f64, u32)> {
-        let elapsed = self.player.get_pos().as_secs_f64() - self.count_in_seconds;
+        let offset = self.position_offset_nanos.load(Ordering::Acquire) as f64 / 1_000_000_000.0;
+        let elapsed = self.player.get_pos().as_secs_f64() + offset - self.count_in_seconds;
         (elapsed >= 0.0).then(|| match &self.tab_loop {
             Some(control) => {
                 let (fraction, revision) = control.position(elapsed);
@@ -591,7 +664,7 @@ impl Playback {
 
     pub fn seek(&self, seconds: f64) -> Result<(), String> {
         if self.finished() {
-            return Err("伴奏已结束，请重新播放。".into());
+            return Err("播放已结束，请重新播放。".into());
         }
         let position = self
             .clock
@@ -600,6 +673,10 @@ impl Playback {
         self.player
             .try_seek(position)
             .map_err(|error| error.to_string())
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.player.is_paused()
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -648,7 +725,7 @@ mod tests {
             tab_mix: None,
             channels: NonZeroU16::new(2).unwrap(),
             sample_rate: NonZeroU32::new(48_000).unwrap(),
-            samples: vec![-0.5; 4_800],
+            samples: Arc::from(vec![-0.5; 4_800]),
             start_seconds: 0.0,
             end_seconds: 0.05,
             clipped_end: false,
@@ -662,6 +739,7 @@ mod tests {
             None,
             None,
             switchable,
+            None,
         );
         assert!(output.by_ref().take(4_800).all(|sample| sample > 0.0));
         assert_eq!(playback.tab_preview_position(), None);
@@ -1026,5 +1104,45 @@ mod tests {
         let _ = slot.set(guide);
         level.store(0.8f32.to_bits(), Ordering::Relaxed);
         assert!(stream.take(rate / 5).any(|s| s.abs() > 0.002));
+    }
+
+    #[test]
+    fn tab_preview_starts_at_offset_and_shares_pcm_without_copy() {
+        let (output, outputs) = AudioOutput::in_memory();
+        let rate = 1_000u32;
+        let samples: Vec<f32> = (0..2_000)
+            .map(|frame| if frame < 1_000 { 0.25 } else { -0.75 })
+            .collect();
+        let base = PreparedTrack {
+            tab_mix: None,
+            channels: NonZeroU16::new(1).unwrap(),
+            sample_rate: NonZeroU32::new(rate).unwrap(),
+            samples: Arc::from(samples),
+            start_seconds: 0.0,
+            end_seconds: 2.0,
+            clipped_end: false,
+        };
+        let shared = base.share_audio_only();
+        assert!(Arc::ptr_eq(&base.samples, &shared.samples));
+        let playback = Playback::create_prepared_tab_at(
+            &output,
+            shared,
+            120.0,
+            false,
+            None,
+            None,
+            None,
+            false,
+            Some(1.0),
+            true,
+        )
+        .unwrap();
+        assert!(playback.is_paused());
+        let cursor = playback.tab_preview_position().unwrap();
+        assert!((cursor - 1.0).abs() < 0.005, "expected paused cursor at 1.0s, got {cursor}");
+        playback.set_paused(false);
+        let mut out = outputs.recv().unwrap();
+        let first_samples: Vec<f32> = out.by_ref().take(64).collect();
+        assert!(first_samples.iter().all(|&s| s < -0.4), "expected audio from 1.0s onward");
     }
 }

@@ -1,10 +1,18 @@
 use crate::PreparedTrack;
-use rodio::Source;
-use std::{num::{NonZeroU16, NonZeroU32}, sync::{Arc, Mutex}, time::Duration};
+use rodio::{Source, source::SeekError};
+use std::{
+    io,
+    num::{NonZeroU16, NonZeroU32},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 struct Take {
     revision: u32,
-    samples: Vec<f32>,
+    samples: Arc<[f32]>,
     mix: Option<crate::practice_mix::TabMix>,
 }
 
@@ -28,21 +36,34 @@ pub(super) struct TabLoopControl {
 }
 
 impl TabLoopControl {
-    pub(super) fn new(prepared: PreparedTrack, looping: bool) -> (Self, impl Source<Item = f32> + Send + 'static) {
+    pub(super) fn new(
+        prepared: PreparedTrack,
+        looping: bool,
+        initial_frame: usize,
+        position_offset_nanos: Arc<AtomicU64>,
+    ) -> (Self, impl Source<Item = f32> + Send + 'static) {
         let channels = prepared.channels;
         let rate = prepared.sample_rate;
+        let total_frames = prepared.samples.len() / usize::from(channels.get());
+        let clamped_frame = initial_frame.min(total_frames);
         let state = Arc::new(Mutex::new(State {
             changes: vec![Change {
                 start: 0,
-                frames: (prepared.samples.len() / usize::from(channels.get())) as u64,
+                frames: total_frames as u64,
                 revision: 0,
             }],
             ..State::default()
         }));
         let source = TabLoopSource {
-            state: Arc::clone(&state), channels, rate, samples: prepared.samples,
-            mix: prepared.tab_mix, looping,
-            offset: 0, frames: 0,
+            state: Arc::clone(&state),
+            channels,
+            rate,
+            samples: prepared.samples,
+            mix: prepared.tab_mix,
+            looping,
+            offset: clamped_frame * usize::from(channels.get()),
+            frames: 0,
+            position_offset_nanos,
         };
         (Self { state, channels, rate }, source)
     }
@@ -79,11 +100,12 @@ struct TabLoopSource {
     state: Arc<Mutex<State>>,
     channels: NonZeroU16,
     rate: NonZeroU32,
-    samples: Vec<f32>,
+    samples: Arc<[f32]>,
     mix: Option<crate::practice_mix::TabMix>,
     looping: bool,
     offset: usize,
     frames: u64,
+    position_offset_nanos: Arc<AtomicU64>,
 }
 
 impl Iterator for TabLoopSource {
@@ -115,7 +137,33 @@ impl Source for TabLoopSource {
     fn current_span_len(&self) -> Option<usize> { None }
     fn channels(&self) -> NonZeroU16 { self.channels }
     fn sample_rate(&self) -> NonZeroU32 { self.rate }
-    fn total_duration(&self) -> Option<Duration> { None }
+    fn total_duration(&self) -> Option<Duration> {
+        if self.looping {
+            None
+        } else {
+            let frames = self.samples.len() / usize::from(self.channels.get());
+            Some(Duration::from_secs_f64(frames as f64 / f64::from(self.rate.get())))
+        }
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        if self.looping {
+            return Err(SeekError::Other(Arc::new(io::Error::other(
+                "循环试听模式不支持直接定位。",
+            ))));
+        }
+        let channels = usize::from(self.channels.get());
+        let total_frames = self.samples.len() / channels;
+        let target_frame = (pos.as_secs_f64() * f64::from(self.rate.get())).round() as usize;
+        if target_frame > total_frames {
+            return Err(SeekError::Other(Arc::new(io::Error::other(
+                "跳转位置超出当前试听范围。",
+            ))));
+        }
+        self.offset = target_frame * channels;
+        self.position_offset_nanos.store(0, Ordering::Release);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -130,13 +178,18 @@ mod tests {
             end_seconds: samples.len() as f64 / 8.0,
             start_seconds: 0.0,
             clipped_end: false,
-            samples,
+            samples: Arc::from(samples),
         }
     }
 
     #[test]
     fn takes_latest_replacement_at_cycle_boundary() {
-        let (control, mut source) = TabLoopControl::new(track(vec![1.0, 2.0, 3.0, 4.0]), true);
+        let (control, mut source) = TabLoopControl::new(
+            track(vec![1.0, 2.0, 3.0, 4.0]),
+            true,
+            0,
+            Arc::new(AtomicU64::new(0)),
+        );
         assert_eq!(source.next(), Some(1.0));
         assert!(control.request(1));
         assert!(control.request(2));

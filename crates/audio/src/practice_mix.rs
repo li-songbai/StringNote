@@ -108,7 +108,7 @@ fn live_tab_levels_are_independent_and_one_shot_ends() {
     let click_gain = Arc::new(AtomicU32::new(1f32.to_bits()));
     let track = PreparedTrack {
         channels: 1.try_into().unwrap(), sample_rate: 48000.try_into().unwrap(),
-        samples: vec![0.5; 400], start_seconds: 0.0, end_seconds: 400.0 / 48000.0,
+        samples: Arc::from(vec![0.5; 400]), start_seconds: 0.0, end_seconds: 400.0 / 48000.0,
         clipped_end: false,
         tab_mix: Some(TabMix {
             settings: crate::TabClick {
@@ -117,7 +117,12 @@ fn live_tab_levels_are_independent_and_one_shot_ends() {
             beats: vec![(0, true)], sounds: ClickTrack::new(48000, 4, 1.0),
         }),
     };
-    let (_, mut source) = crate::tab_loop::TabLoopControl::new(track, false);
+    let (_, mut source) = crate::tab_loop::TabLoopControl::new(
+        track,
+        false,
+        0,
+        Arc::new(std::sync::atomic::AtomicU64::new(0)),
+    );
     assert!(source.by_ref().take(100).map(f32::abs).sum::<f32>() > 1.0);
     click_gain.store(0, Ordering::Relaxed);
     assert_eq!(source.next(), Some(0.0));

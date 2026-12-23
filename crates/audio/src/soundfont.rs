@@ -362,6 +362,50 @@ fn probe_chord_k_rms(
     Ok(k_weighted_rms(&stereo[skip.min(stereo.len())..]))
 }
 
+/// Detects dead leading silence before a plucked note's attack transient so
+/// Web Audio single-note samples across SoundFont zones trigger with uniform
+/// rhythmic onset (within ~2 ms) instead of 5–48 ms per-zone jitter.
+fn leading_silence_frames(samples: &[f32], channels: usize, sample_rate: u32) -> usize {
+    if channels == 0 || samples.len() < channels {
+        return 0;
+    }
+    let total_frames = samples.len() / channels;
+    let peak_frames = ((sample_rate as usize * 250) / 1000).min(total_frames);
+    let mut peak = 0.0_f32;
+    for frame in 0..peak_frames {
+        let mut amp = 0.0_f32;
+        for ch in 0..channels {
+            amp = amp.max(samples[frame * channels + ch].abs());
+        }
+        peak = peak.max(amp);
+    }
+    if !peak.is_finite() || peak < 1e-4 {
+        return 0;
+    }
+    let threshold = peak * 0.12;
+    let max_search = ((sample_rate as usize * 80) / 1000).min(total_frames);
+    let onset = (0..max_search).find(|&frame| {
+        (0..channels).any(|ch| samples[frame * channels + ch].abs() >= threshold)
+    });
+    let Some(onset) = onset else {
+        return 0;
+    };
+    let pre_roll = (sample_rate as usize * 15) / 10_000; // 1.5 ms pre-attack ramp
+    onset.saturating_sub(pre_roll)
+}
+
+fn trim_leading_silence_mono(mono: &mut Vec<f32>, sample_rate: u32) {
+    let trim = leading_silence_frames(mono, 1, sample_rate);
+    if trim == 0 {
+        return;
+    }
+    mono.drain(..trim);
+    let fade_in = ((sample_rate as usize * 15) / 10_000).min(mono.len());
+    for (idx, sample) in mono.iter_mut().take(fade_in).enumerate() {
+        *sample *= (idx as f32) / (fade_in as f32);
+    }
+}
+
 fn probe_note_k_rms(
     bank: &Arc<SoundFont>,
     bank_number: i32,
@@ -371,11 +415,13 @@ fn probe_note_k_rms(
     studio: bool,
 ) -> Result<f32, String> {
     const PROBE_MIDIS: [i32; 3] = [45, 55, 64]; // A2, G3, E4 across guitar register
-    let frames = (SAMPLE_RATE as usize * 45) / 100; // 0.45s active pluck + sustain
+    let active_frames = (SAMPLE_RATE as usize * 45) / 100; // 0.45s active pluck + sustain
+    let extra_frames = (SAMPLE_RATE as usize * 80) / 1000; // headroom for leading-silence trim
+    let total_frames = active_frames + extra_frames;
     let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
     let mut left = [0.0_f32; 1024];
     let mut right = [0.0_f32; 1024];
-    let mut stereo = Vec::with_capacity(frames * 2);
+    let mut stereo = Vec::with_capacity(total_frames * 2);
     let mut sum_sq = 0.0_f64;
     for midi in PROBE_MIDIS {
         let mut synth = Synthesizer::new(bank, &settings).map_err(|error| error.to_string())?;
@@ -384,8 +430,8 @@ fn probe_note_k_rms(
         synth.note_on(0, midi, 112);
         stereo.clear();
         let mut done = 0usize;
-        while done < frames {
-            let chunk = (frames - done).min(left.len());
+        while done < total_frames {
+            let chunk = (total_frames - done).min(left.len());
             synth.render(&mut left[..chunk], &mut right[..chunk]);
             for i in 0..chunk {
                 stereo.push(left[i]);
@@ -394,7 +440,10 @@ fn probe_note_k_rms(
             done += chunk;
         }
         crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
-        let rms = f64::from(k_weighted_rms(&stereo));
+        let trim = leading_silence_frames(&stereo, 2, SAMPLE_RATE);
+        let start = (trim * 2).min(stereo.len());
+        let end = ((trim + active_frames) * 2).min(stereo.len());
+        let rms = f64::from(k_weighted_rms(&stereo[start..end]));
         sum_sq += rms * rms;
     }
     Ok((sum_sq / PROBE_MIDIS.len() as f64).sqrt() as f32)
@@ -861,7 +910,7 @@ fn render_tab(
         tab_mix: None,
         channels: NonZeroU16::new(2).unwrap(),
         sample_rate: NonZeroU32::new(SAMPLE_RATE).unwrap(),
-        samples: pcm,
+        samples: Arc::from(pcm),
         start_seconds: first as f64 / f64::from(SAMPLE_RATE),
         end_seconds: if clipped_end { last as f64 / f64::from(SAMPLE_RATE) } else { elapsed },
         clipped_end,
@@ -926,14 +975,16 @@ pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<
         for pair in stereo.as_chunks::<2>().0 {
             mono.push((pair[0] + pair[1]) * 0.5 * note_gain);
         }
-        let fade = (SAMPLE_RATE as usize / 40).min(mono.len());
-        let tail_start = mono.len().saturating_sub(fade);
+        trim_leading_silence_mono(&mut mono, SAMPLE_RATE);
+        let mono_len = mono.len();
+        let fade = (SAMPLE_RATE as usize / 40).min(mono_len);
+        let tail_start = mono_len.saturating_sub(fade);
 
         out.push(midi);
-        out.extend_from_slice(&(mono.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(mono_len as u32).to_le_bytes());
         for (idx, sample) in mono.into_iter().enumerate() {
             let env = if idx >= tail_start && fade > 0 {
-                (frames.saturating_sub(idx) as f32) / (fade as f32)
+                (mono_len.saturating_sub(idx) as f32) / (fade as f32)
             } else {
                 1.0
             };
@@ -1251,6 +1302,51 @@ mod tests {
             let rate_offset = pos + 8 + 36;
             bad[rate_offset..rate_offset + 4].copy_from_slice(&0_u32.to_le_bytes());
             assert!(CustomSoundFont::parse(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn single_note_samples_trim_leading_silence_across_all_tones() {
+        let midis = [40_u8, 43, 45, 48, 50, 52, 55, 57, 59, 60, 62, 64];
+        for tone in [
+            GuitarTone::Steel,
+            GuitarTone::Nylon,
+            GuitarTone::Electric,
+            GuitarTone::Overdrive,
+        ] {
+            let raw = render_guitar_note_samples(&midis, tone).unwrap();
+            let rate = u32::from_le_bytes(raw[0..4].try_into().unwrap());
+            let count = u32::from_le_bytes(raw[4..8].try_into().unwrap()) as usize;
+            assert_eq!(count, midis.len());
+            let mut cursor = 8;
+            for _ in 0..count {
+                let midi = raw[cursor];
+                let len = u32::from_le_bytes(raw[cursor + 1..cursor + 5].try_into().unwrap()) as usize;
+                cursor += 5;
+                let mut pcm = Vec::with_capacity(len);
+                for _ in 0..len {
+                    let s = i16::from_le_bytes(raw[cursor..cursor + 2].try_into().unwrap()) as f32 / 32768.0;
+                    cursor += 2;
+                    pcm.push(s);
+                }
+                let search = ((rate as usize) / 4).min(pcm.len());
+                let peak = pcm[..search].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+                assert!(peak > 0.05, "{tone:?} midi {midi} silent sample");
+                let onset_idx = pcm[..search]
+                    .iter()
+                    .position(|s| s.abs() >= peak * 0.12)
+                    .unwrap_or(search);
+                let onset_ms = (onset_idx as f64) * 1000.0 / f64::from(rate);
+                assert!(
+                    onset_ms <= 6.0,
+                    "{tone:?} midi {midi} leading silence not trimmed: onset={onset_ms:.2}ms"
+                );
+                assert!(
+                    pcm[0].abs() < 0.05,
+                    "{tone:?} midi {midi} non-zero start click: {}",
+                    pcm[0]
+                );
+            }
         }
     }
 }

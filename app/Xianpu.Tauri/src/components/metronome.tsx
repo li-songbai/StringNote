@@ -10,8 +10,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { usePracticeVolumes, volumePercentToGain, type Message } from "@/session";
 
-export function Metronome({ scoreBpm, message }: {
+export function Metronome({ scoreBpm, compact = false, message }: {
   scoreBpm?: number;
+  compact?: boolean;
   message: Message;
 }) {
   const [bpm, setBpm] = useState(String(scoreBpm && scoreBpm >= 30 && scoreBpm <= 240 ? Math.round(scoreBpm) : 80));
@@ -122,11 +123,11 @@ export function Metronome({ scoreBpm, message }: {
             {playing ? (
               <>
                 <Square aria-hidden="true" />
-                <span className="tabular-nums">{displayedBpm} BPM</span>
+                <span className="tabular-nums">{compact ? displayedBpm : `${displayedBpm} BPM`}</span>
                 <BeatStrip active={activeBeat} beats={beats} />
               </>
             ) : (
-              <><Play aria-hidden="true" />节拍器 · <span className="tabular-nums">{displayedBpm}</span></>
+              <><Play aria-hidden="true" />{compact ? "拍·" : "节拍器 · "}<span className="tabular-nums">{displayedBpm}</span></>
             )}
           </Button>
           <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-chevron"
