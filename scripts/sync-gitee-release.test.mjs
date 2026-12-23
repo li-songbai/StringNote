@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import {
   HttpError, checkSidecar, describeUploadError, isRetryableUploadError,
-  parseGitTag, parseTag, publicResponse, selectAssets, syncMirror, uploadMultipart,
+  parseGitTag, parseTag, publicResponse, selectAssets, syncMirror, uploadMultipart, uploadTimeoutMsFor,
 } from './sync-gitee-release.mjs';
 
 const tag = 'v2.0.5';
@@ -227,6 +227,9 @@ test('uploadMultipart streams exact Content-Length over IPv4 without leaking tok
     assert.equal(Number(capturedOptions.headers['Content-Length']), capturedBody.length);
     assert.ok(!JSON.stringify(capturedOptions.headers).includes('secret-token-value'));
     assert.ok(capturedBody.toString('utf8').includes('hello-installer-bytes'));
+    assert.equal(uploadTimeoutMsFor(1024), 900_000);
+    assert.ok(uploadTimeoutMsFor(24_611_100) >= 2_000_000);
+    assert.ok(uploadTimeoutMsFor(61_341_358) >= 5_000_000);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

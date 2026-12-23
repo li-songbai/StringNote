@@ -18,12 +18,17 @@ const ghApi = 'https://api.github.com/repos/' + githubRepo;
 const gtApi = 'https://gitee.com/api/v5/repos/' + giteeRepo;
 const maxFile = 100_000_000; // Conservative default Gitee attachment cap.
 const maxSidecar = 4096;
-const uploadTimeoutMs = 600_000; // Overall cap per upload.
+const minUploadTimeoutMs = 900_000; // Floor: 15 min per upload.
+const minUploadBytesPerSec = 12_000; // Cross-border US->Gitee often shapes single TCP flows to ~25-30 KB/s.
 const uploadStallTimeoutMs = 90_000; // Abort fast if body upload stalls with zero progress.
 const uploadResponseTimeoutMs = 300_000; // Max wait for Gitee response after body finishes sending.
 const maxUploadAttempts = 2;
 const uploadConfirmDelaysMs = [0, 5_000, 10_000];
 const hashPattern = /^[a-f0-9]{64}$/;
+
+export function uploadTimeoutMsFor(fileSize) {
+  return Math.max(minUploadTimeoutMs, Math.ceil(fileSize / minUploadBytesPerSec) * 1000);
+}
 const oidPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^(android-)?v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 const publicGithubHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
@@ -318,7 +323,7 @@ async function verifiedFile(service, url, asset, file) {
 // cross-border IPv6 stalls while keeping credentials out of URLs, argv, and logs.
 export async function uploadMultipart({
   url, token, filePath, fileName,
-  timeoutMs = uploadTimeoutMs,
+  timeoutMs,
   stallTimeoutMs = uploadStallTimeoutMs,
   responseTimeoutMs = uploadResponseTimeoutMs,
   requestImpl = httpsRequest,
@@ -326,6 +331,7 @@ export async function uploadMultipart({
 }) {
   if (/["\r\n]/.test(fileName)) throw new Error('Invalid upload filename.');
   const { size: fileSize } = await stat(filePath);
+  const effectiveTimeoutMs = timeoutMs ?? uploadTimeoutMsFor(fileSize);
   const boundary = '----StringNoteMirror' + randomBytes(16).toString('hex');
   const preamble = Buffer.from(
     '--' + boundary + '\r\n' +
@@ -416,7 +422,7 @@ export async function uploadMultipart({
       });
     });
 
-    const overallTimer = setTimeout(() => failTimeout('overall timeout'), timeoutMs);
+    const overallTimer = setTimeout(() => failTimeout('overall timeout'), effectiveTimeoutMs);
     bumpStall();
 
     req.on('socket', (socket) => {
