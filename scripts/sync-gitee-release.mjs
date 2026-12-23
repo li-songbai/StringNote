@@ -18,7 +18,9 @@ const ghApi = 'https://api.github.com/repos/' + githubRepo;
 const gtApi = 'https://gitee.com/api/v5/repos/' + giteeRepo;
 const maxFile = 100_000_000; // Conservative default Gitee attachment cap.
 const maxSidecar = 4096;
-const uploadTimeoutMs = 600_000; // 10 min: covers cross-border upload + Gitee .exe scan.
+const uploadTimeoutMs = 600_000; // Overall cap per upload.
+const uploadStallTimeoutMs = 90_000; // Abort fast if body upload stalls with zero progress.
+const uploadResponseTimeoutMs = 300_000; // Max wait for Gitee response after body finishes sending.
 const maxUploadAttempts = 2;
 const uploadConfirmDelaysMs = [0, 5_000, 10_000];
 const hashPattern = /^[a-f0-9]{64}$/;
@@ -314,7 +316,14 @@ async function verifiedFile(service, url, asset, file) {
 // Streaming multipart/form-data over node:https avoids undici's 300s headersTimeout,
 // streams directly from disk with an exact Content-Length, and forces IPv4 to avoid
 // cross-border IPv6 stalls while keeping credentials out of URLs, argv, and logs.
-export async function uploadMultipart({ url, token, filePath, fileName, timeoutMs = uploadTimeoutMs, requestImpl = httpsRequest }) {
+export async function uploadMultipart({
+  url, token, filePath, fileName,
+  timeoutMs = uploadTimeoutMs,
+  stallTimeoutMs = uploadStallTimeoutMs,
+  responseTimeoutMs = uploadResponseTimeoutMs,
+  requestImpl = httpsRequest,
+  log = () => {},
+}) {
   if (/["\r\n]/.test(fileName)) throw new Error('Invalid upload filename.');
   const { size: fileSize } = await stat(filePath);
   const boundary = '----StringNoteMirror' + randomBytes(16).toString('hex');
@@ -333,12 +342,35 @@ export async function uploadMultipart({ url, token, filePath, fileName, timeoutM
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
     let fileStream = null;
+    let phase = 'connecting';
+    let sentBytes = 0;
+    let nextMilestone = 25;
+    let stallTimer = null;
+    let responseTimer = null;
+    const startedAt = Date.now();
+    const elapsedSec = () => ((Date.now() - startedAt) / 1000).toFixed(1);
+    const clearTimers = () => {
+      clearTimeout(overallTimer);
+      clearTimeout(stallTimer);
+      clearTimeout(responseTimer);
+    };
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       if (fileStream && !fileStream.destroyed) fileStream.destroy();
       fn(value);
+    };
+    const failTimeout = (label) => {
+      const err = Object.assign(new Error(label), { name: 'TimeoutError', code: 'ETIMEDOUT' });
+      log('upload ' + fileName + ' ' + label + ' at ' + elapsedSec() + 's (phase=' + phase + ', sent=' + sentBytes + '/' + fileSize + ')');
+      req.destroy(err);
+      finish(rejectPromise, err);
+    };
+    const bumpStall = () => {
+      clearTimeout(stallTimer);
+      if (settled || phase === 'awaiting-response' || phase === 'reading-response') return;
+      stallTimer = setTimeout(() => failTimeout('write stall timeout'), stallTimeoutMs);
     };
 
     const req = requestImpl(url, {
@@ -351,7 +383,11 @@ export async function uploadMultipart({ url, token, filePath, fileName, timeoutM
         'Content-Length': String(contentLength),
       },
     }, (res) => {
+      phase = 'reading-response';
+      clearTimeout(stallTimer);
+      clearTimeout(responseTimer);
       const status = res.statusCode ?? 0;
+      log('upload ' + fileName + ' received HTTP ' + status + ' at ' + elapsedSec() + 's');
       if (status >= 300 && status < 400) {
         res.resume();
         finish(rejectPromise, new HttpError('Gitee', 'release upload redirect', status));
@@ -380,15 +416,42 @@ export async function uploadMultipart({ url, token, filePath, fileName, timeoutM
       });
     });
 
-    const timer = setTimeout(() => {
-      const err = Object.assign(new Error('upload timeout'), { name: 'TimeoutError', code: 'ETIMEDOUT' });
-      req.destroy(err);
-      finish(rejectPromise, err);
-    }, timeoutMs);
+    const overallTimer = setTimeout(() => failTimeout('overall timeout'), timeoutMs);
+    bumpStall();
 
+    req.on('socket', (socket) => {
+      socket.on('connect', () => {
+        phase = 'sending-body';
+        log('upload ' + fileName + ' TCP connected at ' + elapsedSec() + 's');
+        bumpStall();
+      });
+    });
+    req.on('drain', () => bumpStall());
+    req.on('finish', () => {
+      if (settled) return;
+      phase = 'awaiting-response';
+      clearTimeout(stallTimer);
+      const sec = Math.max((Date.now() - startedAt) / 1000, 0.1);
+      const kbps = Math.round(fileSize / 1024 / sec);
+      log('upload ' + fileName + ' body flushed in ' + sec.toFixed(1) + 's (~' + kbps + ' KB/s); awaiting Gitee response');
+      responseTimer = setTimeout(() => failTimeout('response header timeout'), responseTimeoutMs);
+    });
     req.on('error', (err) => finish(rejectPromise, err));
+
     req.write(preamble);
     fileStream = createReadStream(filePath);
+    fileStream.on('data', (chunk) => {
+      sentBytes += chunk.length;
+      bumpStall();
+      if (fileSize >= 1_000_000) {
+        const pct = Math.floor((sentBytes * 100) / fileSize);
+        while (nextMilestone <= 100 && pct >= nextMilestone) {
+          const sec = Math.max((Date.now() - startedAt) / 1000, 0.1);
+          log('upload ' + fileName + ' ' + nextMilestone + '% (' + Math.round(sentBytes / 1024 / sec) + ' KB/s at ' + sec.toFixed(1) + 's)');
+          nextMilestone += 25;
+        }
+      }
+    });
     fileStream.on('error', (err) => {
       req.destroy(err);
       finish(rejectPromise, err);
@@ -512,6 +575,7 @@ function buildClient(work, username, credential, githubToken) {
         token: credential,
         filePath: stage(asset),
         fileName: asset.name,
+        log: console.log,
       });
     },
   };
