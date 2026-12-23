@@ -1,7 +1,14 @@
 
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { checkSidecar, parseGitTag, parseTag, publicResponse, selectAssets, syncMirror } from './sync-gitee-release.mjs';
+import {
+  HttpError, checkSidecar, describeUploadError, isRetryableUploadError,
+  parseGitTag, parseTag, publicResponse, selectAssets, syncMirror, uploadMultipart,
+} from './sync-gitee-release.mjs';
 
 const tag = 'v2.0.5';
 const exe = 'StringNote-Setup-2.0.5-x64.exe';
@@ -147,5 +154,80 @@ test('stale tag, source drift, expected-file duplicates and digest conflicts nev
   for (const [fixture, pattern] of cases) {
     await assert.rejects(() => run(fixture, true), pattern);
     assert.deepEqual(writes(fixture), []);
+  }
+});
+
+test('retryable upload errors poll for late confirmation and retry once when still absent', async () => {
+  const fixture = emulator({ names: [] });
+  let exeAttempts = 0;
+  const origUpload = fixture.client.upload;
+  fixture.client.upload = async (id, asset) => {
+    if (asset.name === exe) {
+      exeAttempts++;
+      if (exeAttempts === 1) throw Object.assign(new Error('timed out'), { name: 'TimeoutError', code: 'ETIMEDOUT' });
+    }
+    return origUpload(id, asset);
+  };
+  const result = await syncMirror({ tag, apply: true, client: fixture.client, log() {}, wait: async () => {} });
+  assert.equal(result.verified, 4);
+  assert.equal(exeAttempts, 2);
+});
+
+test('non-retryable HTTP 4xx upload errors fail immediately with safe HTTP status diagnostic', async () => {
+  const fixture = emulator({ names: [] });
+  let attempts = 0;
+  fixture.client.upload = async () => {
+    attempts++;
+    throw new HttpError('Gitee', 'release upload', 413);
+  };
+  await assert.rejects(
+    () => syncMirror({ tag, apply: true, client: fixture.client, log() {}, wait: async () => {} }),
+    /HTTP 413/,
+  );
+  assert.equal(attempts, 1);
+  assert.equal(describeUploadError(new HttpError('Gitee', 'release upload', 504)), 'HTTP 504');
+  assert.equal(describeUploadError(Object.assign(new Error('x'), { code: 'ETIMEDOUT' })), 'timeout');
+  assert.equal(describeUploadError(Object.assign(new Error('x'), { code: 'ECONNRESET' })), 'network error (ECONNRESET)');
+  assert.equal(isRetryableUploadError(new HttpError('Gitee', 'release upload', 504)), true);
+  assert.equal(isRetryableUploadError(new HttpError('Gitee', 'release upload', 429)), true);
+  assert.equal(isRetryableUploadError(new HttpError('Gitee', 'release upload', 403)), false);
+});
+
+test('uploadMultipart streams exact Content-Length over IPv4 without leaking token in headers or URL', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'stringnote-upload-test-'));
+  const filePath = join(dir, 'sample.bin');
+  await writeFile(filePath, Buffer.from('hello-installer-bytes'));
+  try {
+    let capturedOptions;
+    let capturedBody = Buffer.alloc(0);
+    const fakeRequest = (url, options, callback) => {
+      assert.equal(url, 'https://gitee.com/api/v5/repos/li-songbai/stringnote/releases/1/attach_files');
+      capturedOptions = options;
+      const req = new PassThrough();
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        capturedBody = Buffer.concat(chunks);
+        const res = new PassThrough();
+        res.statusCode = 201;
+        callback(res);
+        res.end(JSON.stringify({ id: 99, name: 'sample.bin' }));
+      });
+      return req;
+    };
+    const result = await uploadMultipart({
+      url: 'https://gitee.com/api/v5/repos/li-songbai/stringnote/releases/1/attach_files',
+      token: 'secret-token-value',
+      filePath,
+      fileName: 'sample.bin',
+      requestImpl: fakeRequest,
+    });
+    assert.deepEqual(result, { id: 99, name: 'sample.bin' });
+    assert.equal(capturedOptions.family, 4);
+    assert.equal(Number(capturedOptions.headers['Content-Length']), capturedBody.length);
+    assert.ok(!JSON.stringify(capturedOptions.headers).includes('secret-token-value'));
+    assert.ok(capturedBody.toString('utf8').includes('hello-installer-bytes'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
