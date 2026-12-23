@@ -1,11 +1,11 @@
 {
-  "version": "2.0.8",
-  "notes": "Release StringNote v2.0.8",
-  "pub_date": "2026-12-21T14:15:56Z",
+  "version": "2.0.9",
+  "notes": "Release StringNote v2.0.9\r\n\r\n- 修复伴奏原速 BPM 与倍速/跟拍不同步问题，并统一多入口 BPM / 拍号 / 调号联动\r\n- 重构练琴底部控制坞（Practice Dock），将高频控制外露并优化节拍器、音量混音、分段与对齐交互\r\n- 降低点击播放与跟拍起播延迟，支持练琴光标跟随滚动与自动跟拍定位\r\n- 统一练琴与写谱连续视图缩放算法，消除宽屏留白并修复适应缩放右侧裁剪\r\n- 修复暗色主题下写谱标题对比度及严格 CSP 下的提示条样式\r\n- 模块化拆分音轨/伴奏/局域网快传/谱面编辑等超大文件，提升可维护性",
+  "pub_date": "2026-12-23T01:16:21Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWYzNmh1UEF6NVZ0YnQ3ZVd3WVhzMVlQUW5sMjcySmYvNFJIeWU2WVExL0UvL1JqeVJjb0xhQ1BoRmVUMmlwQ2tVS08wSVhraTdzZmI5SjdSUWRWa2drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODYyNTQ5CWZpbGU6U3RyaW5nTm90ZV8yLjAuOF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjgKZ1YzbVRnbU9kdFF4YzFTUkNKSVE4YlJPajZtV2pLaHpjQ2JxdmFpTFhocUdzdU9TUnlpdjVyY3o1MElvQXdGTWtBQTllS3lOdVRLS0VmanZKQk9XRGc9PQo=",
-      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.8/StringNote-Setup-2.0.8-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWVNb1hIV29CR0cxZTY4djh5aERHWTc5L1U5S1UvTnBLbnpycGFQSG12YTVJVzNhV3pENHlFa0Q3aXNqb1lmblE0K3E1U0xJQkw5ZytMWDJGZkl5encwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTg4NTc1CWZpbGU6U3RyaW5nTm90ZV8yLjAuOV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4wLjkKQi9wOVdyQ204NW44ZDdaRURTOEhJb3VLZnFNSFUreVdrV3JJVGE0VzFZTE9BTjBkZUZUVWV0anpOUytlVGFaMlRvS0VmMU5aWW5GWk0xb08zS3VPQ1E9PQo=",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.9/StringNote-Setup-2.0.9-x64.exe"
     }
   }
 }
