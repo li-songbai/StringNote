@@ -590,7 +590,7 @@ export function PracticeDock({
                     type="button"
                     size={compactAndroid ? undefined : "icon-xs"}
                     variant="outline"
-                    className={compactAndroid ? "practice-dock-button px-2.5" : "practice-dock-button practice-dock-icon"}
+                    className={compactAndroid ? "practice-dock-button practice-dock-stop-icon" : "practice-dock-button practice-dock-icon"}
                     disabled={busy}
                     aria-label="停止并回到开头"
                     title="停止并回到开头（Esc）"
@@ -603,7 +603,7 @@ export function PracticeDock({
             </>
           )}
 
-          <Metronome key={openedVersion} scoreBpm={score?.Bpm} message={message} />
+          <Metronome key={openedVersion} scoreBpm={score?.Bpm} compact={compactAndroid} message={message} />
 
           {!compactAndroid && (
             <>

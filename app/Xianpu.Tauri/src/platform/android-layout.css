@@ -151,6 +151,8 @@
 .practice-dock[data-android-dock] .practice-dock-button:not([data-dock-popover] *) {
   min-height: 42px; height: 42px; padding-inline: 8px; font-size: 12px;
 }
+.practice-dock[data-android-dock] .practice-dock-play { min-width: 58px; }
+.practice-dock[data-android-dock] .practice-dock-stop-icon { min-width: 36px; padding-inline: 0; justify-content: center; }
 .practice-dock[data-android-dock] .tab-section-select { max-width: 118px; }
 .practice-dock[data-android-dock] .practice-android-strip {
   display: flex; align-items: center; justify-content: space-between; gap: 4px;
@@ -162,7 +164,7 @@
   position: absolute; z-index: 15; inset-inline: 0; bottom: calc(100% + 6px);
   display: flex; flex-direction: column;
   max-height: min(62dvh, calc(var(--android-overlay-height, 62dvh) - 120px));
-  background: var(--popover); color: var(--popover-foreground);
+  background: var(--paper); color: var(--ink);
   border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-card); overflow: hidden;
 }
@@ -171,22 +173,22 @@
 }
 .practice-dock[data-android-dock] .practice-android-tabs {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-  padding: 6px; border-bottom: 1px solid var(--border); background: var(--secondary); flex: none;
+  padding: 6px; border-bottom: 1px solid var(--border); background: var(--subtle); flex: none;
 }
 .practice-dock[data-android-dock] .practice-android-tab {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 36px; border-radius: 8px; font-size: 12px; font-weight: 500;
-  color: var(--muted-foreground); background: transparent; border: 1px solid transparent;
+  color: var(--muted); background: transparent; border: 1px solid transparent;
 }
 .practice-dock[data-android-dock] .practice-android-tab[aria-selected="true"] {
-  background: var(--card); color: var(--foreground); border-color: var(--border); font-weight: 600;
+  background: var(--paper); color: var(--ink); border-color: var(--border); font-weight: 600;
 }
 .practice-dock[data-android-dock] .practice-android-tab-body {
   overflow-y: auto; overscroll-behavior: contain; padding: 12px; flex: 1 1 auto;
 }
 .practice-dock[data-android-dock] .practice-android-sheet button { min-height: 34px; }
 .practice-dock[data-android-dock] .practice-android-sheet [data-variant="outline"] {
-  color: var(--foreground); background: var(--card); border-color: var(--border);
+  color: var(--ink); background: var(--paper); border-color: var(--border);
 }
 .practice-dock[data-android-dock] .practice-android-sheet button[aria-pressed="true"] {
   background: var(--tint); color: var(--tint-ink); border-color: var(--tint-border);
