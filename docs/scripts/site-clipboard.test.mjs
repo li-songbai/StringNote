@@ -223,7 +223,7 @@ test('website documentation is generated from the public guide and is readable w
   }
   for (const [, hash] of html.matchAll(/\shref="#([a-z-]+)"/g)) assert.ok(html.includes('id="' + hash + '"'), hash);
   assert.ok(html.includes('id="manual-index" open'));
-  assert.ok(html.includes('Windows 2.0.8、Android 2.0.8、macOS 2.0.8 Beta'));
+  assert.ok(html.includes('Windows 2.0.9、Android 2.0.8、macOS 2.0.8 Beta'));
 });
 
 test('home and function walkthrough provide stable anchors to the relevant application operations', () => {
