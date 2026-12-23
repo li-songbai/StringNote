@@ -217,6 +217,8 @@ export function TheoryStudio({
   const [drillNext, setDrillNext] = useState<DrillStep | null>(null);
   const [drillBoardLock, setDrillBoardLock] = useState<DrillBoardConstraint>("none");
   const [drillSpotlight, setDrillSpotlight] = useState<DrillBoardSpotlight | null>(null);
+  const [drillFocused, setDrillFocused] = useState(false);
+  const preFocusBoardCollapsed = useRef<boolean | null>(null);
   const showDrillStep = useCallback((step: DrillStep | null, next?: DrillStep | null) => {
     setDrillStep(step);
     setDrillNext(next ?? null);
@@ -231,10 +233,31 @@ export function TheoryStudio({
   const [boardToolsOpen, setBoardToolsOpen] = useState(false);
   const landscapeLearning = useAndroidLearningSplit();
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(false);
+  const drillFocusActive = panel === "drill" && drillFocused;
+  const effectiveCompact = compact || drillFocusActive;
   const boardIsCollapsed = !landscapeLearning && boardCollapsed;
   const [androidBoardChoice, setAndroidBoardChoice] = useState<"auto" | "all" | number>("auto");
   const [androidDrillBoard, setAndroidDrillBoard] = useState<boolean>();
   const showAndroidBoard = mode !== "drill" || (androidDrillBoard ?? !!drillStep);
+  const boardCollapsedRef = useRef(boardCollapsed);
+  boardCollapsedRef.current = boardCollapsed;
+  const drillFocusedRef = useRef(false);
+  const handleDrillFocusChange = useCallback((focused: boolean) => {
+    if (drillFocusedRef.current === focused) return;
+    drillFocusedRef.current = focused;
+    setDrillFocused(focused);
+    if (focused) {
+      preFocusBoardCollapsed.current = boardCollapsedRef.current;
+    } else if (preFocusBoardCollapsed.current !== null) {
+      const restore = preFocusBoardCollapsed.current;
+      preFocusBoardCollapsed.current = null;
+      setBoardCollapsed(restore);
+    }
+  }, []);
+  const toggleFocusBoard = useCallback(() => {
+    if (compactAndroid) setAndroidDrillBoard((current) => !(current ?? !!drillStep));
+    else setBoardCollapsed((current) => !current);
+  }, [compactAndroid, drillStep]);
   const stageRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!compactAndroid) return;
@@ -851,9 +874,9 @@ export function TheoryStudio({
   </>;
 
   return (
-    <section className="theory-studio" data-android-learning={compactAndroid ? mode : undefined} data-android-landscape-learning={landscapeLearning || undefined} aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
-      <div className="theory-board-card" data-android-board={compactAndroid || undefined} hidden={compactAndroid && !showAndroidBoard} id={workbenchId + "-board"}>
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <section className="theory-studio" data-drill-focus={drillFocusActive ? "true" : undefined} data-android-learning={compactAndroid ? mode : undefined} data-android-landscape-learning={landscapeLearning || undefined} aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
+      <div className="theory-board-card" data-android-board={compactAndroid || undefined} hidden={(compactAndroid && !showAndroidBoard) || (drillFocusActive && !landscapeLearning && boardIsCollapsed)} id={workbenchId + "-board"}>
+        {!drillFocusActive && <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
               {pitchNames[boardRoot]} · {scales[boardScale].label}
@@ -913,7 +936,7 @@ export function TheoryStudio({
             }}>{mode === "drill" ? "到练习区" : "到内容区"}</Button>}
           </div>}
           {!landscapeLearning && boardCommands}
-        </div>
+        </div>}
 
         {!landscapeLearning && !boardIsCollapsed && !usesOpenStrings && activeLessonFocus?.hint && (
           <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[var(--tint-border)] bg-accent/85 px-2.5 py-0.5 text-[11px] font-medium text-accent-foreground">
@@ -958,7 +981,7 @@ export function TheoryStudio({
             <button className="android-open-string-full" type="button" onClick={() => setAndroidBoardChoice("all")}>查看全指板</button>
           </div>
         )}
-        {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={compact || undefined}
+        {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={effectiveCompact || undefined}
           data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}
           data-android-fit-wide={androidPractice && fittedFocus && fittedFrets.length > 6 ? "" : undefined}>
           <div className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
@@ -1135,11 +1158,11 @@ export function TheoryStudio({
           </div>
         </div>}
 
-        {!landscapeLearning && !boardIsCollapsed && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
+        {!landscapeLearning && !boardIsCollapsed && !drillFocusActive && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
           hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>}
       </div>
 
-      <div className="theory-workbench-nav">
+      {!drillFocusActive && <div className="theory-workbench-nav">
         <div className="theory-workbench-tabs" role="tablist" aria-label={mode === "drill" ? "每日练功分区" : "扒谱与指板分区"}
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -1174,7 +1197,7 @@ export function TheoryStudio({
           </div>
           : <div className="theory-workbench-actions" hidden={compactAndroid && (!boardToolsOpen || landscapeLearning)}>{theoryActions}
           </div>}
-      </div>
+      </div>}
 
       {landscapeLearning && boardSettingsOpen && (
         <StudioDialog label="指板设置" icon={SlidersHorizontal} className="android-board-settings-dialog" close={() => setBoardSettingsOpen(false)} editor={{ busy: false }}>
@@ -1206,7 +1229,11 @@ export function TheoryStudio({
           setAndroidBoardChoice("auto");
           setGrooveShape(null);
         }}
-        onStep={showDrillStep} save={saveDrill} insert={insertDrill} message={message} />}
+        onStep={showDrillStep}
+        onFocusChange={handleDrillFocusChange}
+        boardVisible={compactAndroid ? showAndroidBoard : !boardIsCollapsed}
+        onToggleBoard={!landscapeLearning ? toggleFocusBoard : undefined}
+        save={saveDrill} insert={insertDrill} message={message} />}
       {grooveMounted && <Card className="studio-groove-pane min-h-0 flex-1 overflow-y-auto rounded-2xl border-border p-5" style={{ boxShadow: "var(--shadow-card)" }} hidden={panel !== "groove"}><TheoryGroove root={root} minor={scales[scale].minor} scaleId={scale} tuning={tuning} tone={tone}
         active={panel === "groove"} addedChord={addedChord} importedChords={importedGrooveChords}
         initialSteps={songGroove?.steps} initialBpm={songGroove?.bpm} insert={insertGroove} canInsertInterlude={canInsertGrooveInterlude}

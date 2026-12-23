@@ -38,8 +38,11 @@ export interface ScorePaperStageProps {
   setRevealTab: Dispatch<SetStateAction<number | undefined>>;
   tabTarget: number | null;
   setTabTarget: Dispatch<SetStateAction<number | null>>;
-  previewedTab: { id: string; section: number } | null;
+  tabSection: number;
+  previewedTab: { id: string; section: number; paused?: boolean } | null;
   clearPaperTabPreview: () => void;
+  onSyncPaperTabPaused?: (paused: boolean) => void;
+  onSeekPaperTabBar?: (section: number, bar: number) => Promise<{ bar: number; column: number } | void>;
   chordToolbar: HTMLDivElement | null;
   pickedChord: string;
   setPickedChord: Dispatch<SetStateAction<string>>;
@@ -89,8 +92,11 @@ export function ScorePaperStage({
   setRevealTab,
   tabTarget,
   setTabTarget,
+  tabSection,
   previewedTab,
   clearPaperTabPreview,
+  onSyncPaperTabPaused,
+  onSeekPaperTabBar,
   chordToolbar,
   pickedChord,
   setPickedChord,
@@ -335,10 +341,29 @@ export function ScorePaperStage({
               showPage={setPage} follow={!practiceScroll && tapMode === "off"}
               tapMode={canTapLoop ? tapMode : "off"} setTapMode={setTapMode} />
           )}
-          {layout && tabTarget === null && previewedTab?.id === current.id && (
-            <PaperTabPlayhead key={`${current.id}:${previewedTab.section}`} layout={layout} page={paged ? pageIndex : undefined}
-              section={previewedTab.section} showPage={setPage} finished={clearPaperTabPreview} />
-          )}
+          {(() => {
+            const activePreview = previewedTab?.id === current.id ? previewedTab : null;
+            const purePracticeTab = mode === "practice" && !current.backing && !current.score.Lines.length
+              && current.score.ShowTabSections !== false && Boolean(current.score.TabSections[tabSection]);
+            if (!layout || tabTarget !== null || (!activePreview && !purePracticeTab)) return null;
+            const section = activePreview ? activePreview.section : tabSection;
+            return (
+              <PaperTabPlayhead
+                key={`${current.id}:${section}`}
+                layout={layout}
+                page={paged ? pageIndex : undefined}
+                section={section}
+                active={Boolean(activePreview)}
+                paused={Boolean(activePreview?.paused)}
+                seekable={mode === "practice" && !current.backing}
+                follow={!practiceScroll}
+                showPage={setPage}
+                onSeekBar={(bar) => onSeekPaperTabBar?.(section, bar)}
+                onStatusChange={onSyncPaperTabPaused}
+                finished={clearPaperTabPreview}
+              />
+            );
+          })()}
         </div>
       </div>
     </section>

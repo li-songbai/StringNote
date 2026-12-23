@@ -731,6 +731,8 @@ function positionedBlocks(layout: ScoreLayout, pageIndex?: number): PlacedBlock[
   });
 }
 
+const TAB_PLAYHEAD_PAD_Y = 8;
+
 export function tabPreviewBoxes(layout: ScoreLayout, section: number, pageIndex?: number) {
   const blocks = pageIndex === undefined ? layout.blocks : layout.pages[pageIndex];
   const height = pageIndex === undefined ? layout.continuousHeight : a4Height;
@@ -739,10 +741,17 @@ export function tabPreviewBoxes(layout: ScoreLayout, section: number, pageIndex?
     const top = y;
     y += block.height;
     if (block.tabSection !== section || !block.boxes) return [];
-    return block.boxes.map((box) => ({
-      ...box, xPercent: box.left * 100 / width, yPercent: (top + box.top) * 100 / height,
-      widthPercent: box.width * 100 / width, heightPercent: box.height * 100 / height,
-    }));
+    return block.boxes.map((box) => {
+      const boxTop = Math.max(0, top + box.top - TAB_PLAYHEAD_PAD_Y);
+      const boxHeight = Math.min(height - boxTop, box.height + TAB_PLAYHEAD_PAD_Y * 2);
+      return {
+        ...box,
+        xPercent: box.left * 100 / width,
+        yPercent: boxTop * 100 / height,
+        widthPercent: box.width * 100 / width,
+        heightPercent: boxHeight * 100 / height,
+      };
+    });
   });
 }
 

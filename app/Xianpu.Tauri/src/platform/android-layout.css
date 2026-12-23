@@ -493,6 +493,8 @@ html[data-platform="android"] .android-paper-chord-dialog {
 .daily-gym-stage[data-android-practice-home] .daily-gym-heading-actions > button { min-height: 36px; padding: 4px 9px; font-size: 12px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-start { min-height: 44px; }
 .daily-gym-stage[data-android-practice-home] .daily-gym-transport-primary { justify-content: flex-start; }
+.daily-gym-stage[data-android-practice-home][data-drill-focus="true"] .daily-gym-session { padding: 8px; gap: 6px; }
+.daily-gym-stage[data-android-practice-home][data-drill-focus="true"] .daily-gym-tab-scroll { max-height: min(68dvh, 560px); }
 [data-mobile-task] .daily-gym-score-title > button,
 [data-mobile-task] .daily-gym-scale-notice > button,
 [data-mobile-task] .daily-gym-tab-toolbar .daily-gym-recipe-reset[data-slot="button"] { min-height: 36px; height: auto; padding-inline: 10px; font-size: 12px; }

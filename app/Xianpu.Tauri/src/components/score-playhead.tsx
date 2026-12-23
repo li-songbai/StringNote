@@ -35,51 +35,85 @@ function useManualScrollYield(active: boolean, elementRef: { current: HTMLElemen
   return pauseUntil;
 }
 
-export type TabPreviewStatus = { kind: "countIn" } | { kind: "playing"; bar: number; column: number } | { kind: "finished" };
+export type TabPreviewStatus =
+  | { kind: "countIn"; beat?: number; total?: number; paused?: boolean }
+  | { kind: "playing"; bar: number; column: number; revision?: number }
+  | { kind: "paused"; bar: number; column: number; revision?: number }
+  | { kind: "finished" };
 
-export function PaperTabPlayhead({ layout, page, section, showPage, finished }: {
+export function PaperTabPlayhead({
+  layout,
+  page,
+  section,
+  active,
+  paused = false,
+  seekable = false,
+  follow = true,
+  showPage,
+  onSeekBar,
+  onStatusChange,
+  finished,
+}: {
   layout: ScoreLayout;
   page?: number;
   section: number;
+  active: boolean;
+  paused?: boolean;
+  seekable?: boolean;
+  follow?: boolean;
   showPage: (page: number) => void;
+  onSeekBar?: (bar: number) => Promise<{ bar: number; column: number } | void> | void;
+  onStatusChange?: (paused: boolean) => void;
   finished: () => void;
 }) {
   const [position, setPosition] = useState<{ bar: number; column: number }>();
   const highlight = useRef<HTMLDivElement>(null);
   const lastRowKey = useRef<string | null>(null);
-  const manualPauseUntil = useManualScrollYield(position !== undefined, highlight);
+  const manualPauseUntil = useManualScrollYield(active && !paused && follow && position !== undefined, highlight);
   const boxes = useMemo(() => tabPreviewBoxes(layout, section, page), [layout, page, section]);
+
   useEffect(() => {
+    if (!active) {
+      setPosition(undefined);
+      lastRowKey.current = null;
+      return;
+    }
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       try {
         const status = await invoke<TabPreviewStatus>("tab_preview_status");
         if (disposed) return;
         if (status.kind === "finished") { finished(); return; }
-        if (status.kind === "playing") {
+        if (status.kind === "playing" || status.kind === "paused") {
           setPosition((previous) => previous?.bar === status.bar && previous.column === status.column
-            ? previous : status);
+            ? previous : { bar: status.bar, column: status.column });
+          if (status.kind === "paused" && !paused) onStatusChange?.(true);
+          if (status.kind === "playing" && paused) onStatusChange?.(false);
+          if (status.kind === "paused") return;
+        } else if (status.kind === "countIn" && status.paused) {
+          return;
         }
-        timer = setTimeout(poll, 35);
+        if (!paused) timer = setTimeout(poll, 35);
       } catch {
         if (!disposed) finished();
       }
     }
     void poll();
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [finished]);
+    return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
+  }, [active, finished, onStatusChange, paused]);
 
-  const box = position && boxes.find((box) =>
-    box.bar === position.bar && box.first <= position.column && position.column < box.end);
+  const box = active && position
+    ? boxes.find((item) => item.bar === position.bar && item.first <= position.column && position.column < item.end)
+    : undefined;
   useEffect(() => {
-    if (!position || box || page === undefined) return;
+    if (!active || !position || box || page === undefined) return;
     const next = scorePageForTabPosition(layout, section, position.bar, position.column);
     if (next >= 0 && next !== page) showPage(next);
-  }, [box, layout, page, position, section, showPage]);
+  }, [active, box, layout, page, position, section, showPage]);
   const rowKey = box ? `${page ?? "c"}:${Math.round(box.yPercent * 100)}` : null;
   useEffect(() => {
-    if (!rowKey || !highlight.current) {
+    if (!active || paused || !follow || !rowKey || !highlight.current) {
       if (!rowKey) lastRowKey.current = null;
       return;
     }
@@ -87,14 +121,37 @@ export function PaperTabPlayhead({ layout, page, section, showPage, finished }: 
     lastRowKey.current = rowKey;
     if (performance.now() < manualPauseUntil.current) return;
     scrollPlayheadElementToAnchor(highlight.current);
-  }, [rowKey, manualPauseUntil]);
-  if (!box || !position) return null;
-  const cursor = tabColumnOffset(box, position.column) * 100 / box.width;
-  return <div className="score-playhead" aria-hidden="true">
-    <div ref={highlight} className="score-tab-playing"
-      style={{ left: `${box.xPercent}%`, top: `${box.yPercent}%`, width: `${box.widthPercent}%`, height: `${box.heightPercent}%` }}>
-      <span className="score-cursor" style={{ left: `${cursor}%` }} />
-    </div>
+  }, [active, follow, manualPauseUntil, paused, rowKey]);
+
+  if (!seekable && (!box || !position)) return null;
+  const cursor = box && position ? tabColumnOffset(box, position.column) * 100 / box.width : 0;
+  return <div className="score-playhead">
+    {seekable && boxes.map((item) => (
+      <button
+        key={`${section}:${item.bar}:${item.first}`}
+        type="button"
+        className="score-bar-hit"
+        aria-label={active ? `跳转到第 ${item.bar + 1} 小节` : `从第 ${item.bar + 1} 小节开始试听`}
+        title={active ? `点击跳转到第 ${item.bar + 1} 小节` : `点击从第 ${item.bar + 1} 小节开始试听`}
+        style={{ left: `${item.xPercent}%`, top: `${item.yPercent}%`, width: `${item.widthPercent}%`, height: `${item.heightPercent}%` }}
+        onClick={() => {
+          void Promise.resolve(onSeekBar?.(item.bar)).then((nextPos) => {
+            if (nextPos) setPosition(nextPos);
+          });
+        }}
+      />
+    ))}
+    {box && position && (
+      <div
+        ref={highlight}
+        className="score-tab-playing"
+        data-paused={paused ? "true" : undefined}
+        aria-hidden="true"
+        style={{ left: `${box.xPercent}%`, top: `${box.yPercent}%`, width: `${box.widthPercent}%`, height: `${box.heightPercent}%` }}
+      >
+        <span className="score-cursor" style={{ left: `${cursor}%` }} />
+      </div>
+    )}
   </div>;
 }
 

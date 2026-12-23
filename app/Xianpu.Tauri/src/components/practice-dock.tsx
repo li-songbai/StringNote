@@ -58,7 +58,10 @@ export interface PracticeDockProps {
   tabSection: number;
   selectSection: (index: number) => void;
   previewing: boolean;
+  previewPaused?: boolean;
+  tabPreparing?: boolean;
   toggleTab: () => void;
+  stopTab?: () => void;
   current: OpenScore | null;
   rows: LibrarySummary[];
   busy: boolean;
@@ -94,7 +97,10 @@ export function PracticeDock({
   tabSection,
   selectSection,
   previewing,
+  previewPaused = false,
+  tabPreparing = false,
   toggleTab,
+  stopTab,
   current,
   rows,
   busy,
@@ -133,6 +139,10 @@ export function PracticeDock({
   const practiceTab = !hasBacking && score && !score.Lines.length && score.ShowTabSections !== false
     ? score.TabSections[tabSection]
     : undefined;
+  const hasTabAutoFollow = Boolean(
+    practiceTab || (hasBacking && score && score.ShowTabSections !== false && score.TabSections.length > 0),
+  );
+  const showPrimaryScroll = !hasTabAutoFollow || practiceScroll;
 
   useEffect(() => {
     if (!compactAndroid || !androidSheetOpen || hasBacking) return;
@@ -301,6 +311,18 @@ export function PracticeDock({
               <DropdownMenu.Separator className="library-menu-separator" />
             </>
           )}
+          {hasTabAutoFollow && current && (
+            <>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item"
+                onSelect={() => setPracticeScroll((active) => !active)}
+              >
+                {practiceScroll ? <Pause className="size-3.5 text-primary" aria-hidden="true" /> : <ArrowDownToLine className="size-3.5 text-primary" aria-hidden="true" />}
+                {practiceScroll ? `暂停定时滚屏（${scrollSpeedLabel}）` : `定时滚屏 · 无声看谱（${scrollSpeedLabel}）`}
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+            </>
+          )}
           <DropdownMenu.Item
             className="library-menu-item studio-file-menu-item"
             onSelect={() => onOpenTuner()}
@@ -334,7 +356,7 @@ export function PracticeDock({
 
   const desktopSceneControls = (
     <div className="practice-scene-group">
-      {scrollSplitControl}
+      {showPrimaryScroll && scrollSplitControl}
       {rehearsalControls && <div className="practice-scene-item">{rehearsalControls}</div>}
       {practiceFullscreen && (
         <Button
@@ -396,21 +418,39 @@ export function PracticeDock({
   const standaloneSoundTooltip = formatPracticeVolumeSummary(volumes, { audition: true, metronome: true });
 
   const androidScrollSpeedRow = (
-    <label className="flex items-center justify-between gap-2 text-xs">
-      <span>自动滚屏速度</span>
-      <NativeSelect
-        size="sm"
-        aria-label="自动滚屏速度"
-        value={practiceScrollSpeed}
-        onChange={(event) => setPracticeScrollSpeed(Number(event.currentTarget.value))}
-      >
-        {SCROLL_SPEED_OPTIONS.map(([speed, label]) => (
-          <NativeSelectOption key={speed} value={speed}>
-            {label}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </label>
+    <div className="grid gap-2">
+      {hasTabAutoFollow && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span>定时滚屏（无声看谱）</span>
+          <Button
+            type="button"
+            size="xs"
+            variant={practiceScroll ? "secondary" : "outline"}
+            disabled={!current}
+            aria-pressed={practiceScroll}
+            onClick={() => setPracticeScroll((active) => !active)}
+          >
+            {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
+            {practiceScroll ? "暂停滚屏" : "开启滚屏"}
+          </Button>
+        </div>
+      )}
+      <label className="flex items-center justify-between gap-2 text-xs">
+        <span>自动滚屏速度</span>
+        <NativeSelect
+          size="sm"
+          aria-label="自动滚屏速度"
+          value={practiceScrollSpeed}
+          onChange={(event) => setPracticeScrollSpeed(Number(event.currentTarget.value))}
+        >
+          {SCROLL_SPEED_OPTIONS.map(([speed, label]) => (
+            <NativeSelectOption key={speed} value={speed}>
+              {label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </label>
+    </div>
   );
 
   return (
@@ -449,7 +489,7 @@ export function PracticeDock({
             onMixerOpenChange={setPracticeMixerOpen}
             sceneControls={desktopSceneControls}
             practiceScroll={practiceScroll}
-            onTogglePracticeScroll={() => setPracticeScroll((active) => !active)}
+            onTogglePracticeScroll={showPrimaryScroll ? () => setPracticeScroll((active) => !active) : undefined}
             androidSceneTools={
               compactAndroid ? (
                 <div className="grid gap-2.5 border-t border-border pt-2.5">
@@ -514,26 +554,52 @@ export function PracticeDock({
                   onChange={(value) => selectSection(Number(value))}
                 />
               )}
-              <Button
-                type="button"
-                className="practice-dock-button practice-dock-play"
-                disabled={busy}
-                aria-keyshortcuts="Space"
-                title={`${tabTitle(practiceTab)}（空格）`}
-                onClick={toggleTab}
-              >
-                {previewing ? (
-                  <>
+              <div className="inline-flex items-center gap-1">
+                <Button
+                  type="button"
+                  className="practice-dock-button practice-dock-play"
+                  disabled={busy}
+                  aria-keyshortcuts="Space"
+                  title={`${tabTitle(practiceTab)}（空格播放/暂停）`}
+                  onClick={toggleTab}
+                >
+                  {tabPreparing ? (
+                    <>
+                      <Play aria-hidden="true" />
+                      准备中…
+                    </>
+                  ) : previewing && !previewPaused ? (
+                    <>
+                      <Pause aria-hidden="true" />
+                      暂停
+                    </>
+                  ) : previewing && previewPaused ? (
+                    <>
+                      <Play aria-hidden="true" />
+                      继续
+                    </>
+                  ) : (
+                    <>
+                      <Play aria-hidden="true" />
+                      {compactAndroid ? "播放" : "播放六线谱"}
+                    </>
+                  )}
+                </Button>
+                {previewing && stopTab && (
+                  <Button
+                    type="button"
+                    size={compactAndroid ? undefined : "icon-xs"}
+                    variant="outline"
+                    className={compactAndroid ? "practice-dock-button px-2.5" : "practice-dock-button practice-dock-icon"}
+                    disabled={busy}
+                    aria-label="停止并回到开头"
+                    title="停止并回到开头（Esc）"
+                    onClick={stopTab}
+                  >
                     <Square aria-hidden="true" />
-                    停止
-                  </>
-                ) : (
-                  <>
-                    <Play aria-hidden="true" />
-                    播放六线谱
-                  </>
+                  </Button>
                 )}
-              </Button>
+              </div>
             </>
           )}
 
@@ -596,17 +662,19 @@ export function PracticeDock({
 
           {compactAndroid && (
             <>
-              <Button
-                type="button"
-                className="practice-dock-button"
-                variant="outline"
-                disabled={!current}
-                aria-pressed={practiceScroll}
-                onClick={() => setPracticeScroll((active) => !active)}
-              >
-                {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
-                {practiceScroll ? "暂停" : "滚屏"}
-              </Button>
+              {showPrimaryScroll && (
+                <Button
+                  type="button"
+                  className="practice-dock-button"
+                  variant="outline"
+                  disabled={!current}
+                  aria-pressed={practiceScroll}
+                  onClick={() => setPracticeScroll((active) => !active)}
+                >
+                  {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
+                  {practiceScroll ? "暂停" : "滚屏"}
+                </Button>
+              )}
               <Button
                 type="button"
                 className="practice-dock-button android-practice-more"

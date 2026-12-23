@@ -9,7 +9,7 @@ import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { AudioLines, ChevronDown, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronUp, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
@@ -38,7 +38,7 @@ import { scorePaletteForTheme } from "@/score-palette";
 import { useDarkTheme } from "@/theme";
 import { noteName } from "@/tunings";
 import { pitchNames, scales, type ScaleId } from "@/theory";
-import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
+import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples, type GuitarVoiceHandle } from "@/guitar-sample-bank";
 import { practiceVolumeDefaults, readPracticeGain, resetPracticeVolumes, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
@@ -95,7 +95,7 @@ function DrillDirectoryDisclosure({ compact, group, label, hint, forceOpen, chil
   return <AndroidDisclosure compact label={label} hint={hint} forceOpen={forceOpen}>{children}</AndroidDisclosure>;
 }
 
-export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel", position, positionBounds, onBoardConstraint, onBoardSpotlight, onSelectLayer, onSyncScale, onSelectShape, onStep, save, insert, message }: {
+export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel", position, positionBounds, onBoardConstraint, onBoardSpotlight, onSelectLayer, onSyncScale, onSelectShape, onStep, onFocusChange, boardVisible = true, onToggleBoard, save, insert, message }: {
   root: number; boardScale?: ScaleId; tuning: number[]; tone?: GuitarTone; position: string; positionBounds?: DrillPositionBounds;
   onBoardConstraint?: (constraint: DrillBoardConstraint) => void;
   onBoardSpotlight?: (spotlight: DrillBoardSpotlight | null) => void;
@@ -103,6 +103,9 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
   onSyncScale?: (scale: ScaleId) => void;
   onSelectShape?: (letter: CagedShapeLetter, scale?: ScaleId) => void;
   onStep: (step: DrillStep | null, next?: DrillStep | null) => void;
+  onFocusChange?: (focused: boolean) => void;
+  boardVisible?: boolean;
+  onToggleBoard?: () => void;
   save: (score: Score) => void; insert?: (section: TabSection) => Promise<void>; message: Message;
 }) {
   const { androidPractice } = usePlatform();
@@ -418,6 +421,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
       let lastVisible = -2;
       let lastAudible = 0;
       let lastCountBeat = 0;
+      const activeStringVoices = new Map<number, GuitarVoiceHandle>();
       function at(time: number) {
         let start = firstNote;
         let tempo = activeBpm;
@@ -452,11 +456,30 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
               playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.92);
             }
             if (demo) {
-              const noteLen = stepDuration(event.tempo) * 0.94;
-              const noteVol = (step.accent ? 0.88 : 0.66) / Math.max(1, Math.sqrt(step.notes.length));
-              for (const note of step.notes) {
-                const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
-                playGuitarSample(audio, channels.demo, sampleMap.get(note.midi), note.midi, time, noteVol, noteLen, target);
+              const stepSec = stepDuration(event.tempo);
+              if (!step.notes.length) {
+                for (const voice of activeStringVoices.values()) voice.choke(time, 0.01);
+                activeStringVoices.clear();
+              } else {
+                const noteLen = stepSec * 0.96;
+                const noteFade = Math.min(0.022, stepSec * 0.14);
+                const noteVol = (step.accent ? 0.88 : 0.66) / Math.max(1, Math.sqrt(step.notes.length));
+                for (const note of step.notes) {
+                  activeStringVoices.get(note.string)?.choke(time, 0.008);
+                  const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
+                  const voice = playGuitarSample(
+                    audio,
+                    channels.demo,
+                    sampleMap.get(note.midi),
+                    note.midi,
+                    time,
+                    noteVol,
+                    noteLen,
+                    target,
+                    { tail: target !== undefined ? 0.025 : 0.008, fade: noteFade },
+                  );
+                  if (voice) activeStringVoices.set(note.string, voice);
+                }
               }
             }
           }
@@ -650,9 +673,25 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
     }
   }
 
+  const focusMode = running || !!workout;
+  useEffect(() => {
+    onFocusChange?.(focusMode);
+  }, [focusMode, onFocusChange]);
+  useEffect(() => () => onFocusChange?.(false), [onFocusChange]);
+
   const onPracticeKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.code !== "Space" || event.repeat || event.defaultPrevented || event.isComposing ||
-      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || workout) return;
+    if (event.repeat || event.defaultPrevented || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "Escape") {
+      if (!running && !workout) return;
+      if (volume || document.querySelector("dialog[open],[role=dialog],[role=alertdialog],[role=menu][data-state=open],[role=listbox][data-state=open]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (workout) setWorkout(null);
+      stop();
+      return;
+    }
+    if (event.code !== "Space" || workout) return;
     if (event.target instanceof Element && event.target.closest("input,textarea,select,button,a,[contenteditable=true],[role=menuitem],[role=tab],[role=option]")) return;
     if (document.querySelector("dialog[open],[role=dialog],[role=menu],[role=listbox]")) return;
     if (!player.current && (!validBpm || !drill.length)) return;
@@ -661,8 +700,8 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
   });
   useEffect(() => {
     const handle = (event: KeyboardEvent) => onPracticeKey(event);
-    window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
+    window.addEventListener("keydown", handle, { capture: true });
+    return () => window.removeEventListener("keydown", handle, { capture: true });
   }, []);
 
   const directoryRef = useRef<HTMLDivElement>(null);
@@ -694,9 +733,17 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
 <div className="daily-gym-transport-primary">
           <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
             className="daily-gym-start"
-            aria-keyshortcuts="Space" title="空格：开始或停止跟练" onClick={togglePractice}>
+            aria-keyshortcuts={running ? "Space Escape" : "Space"}
+            title={running ? "停止跟练（空格 / Esc）" : "空格：开始跟练"} onClick={togglePractice}>
             {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
           </Button>
+          {focusMode && !mobileLearning ? (
+            <div className="daily-gym-focus-summary">
+              <strong className="daily-gym-focus-title">{preset.title}</strong>
+              <span className="daily-gym-focus-bpm">{bpm} BPM</span>
+              <span className="daily-gym-focus-hint">按 <kbd>Esc</kbd> 或 <kbd>Space</kbd> 停止</span>
+            </div>
+          ) : (
           <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm <= 30}
               aria-label="降低 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) - 5, preset.bpm))}><Minus aria-hidden="true" /></Button>
@@ -708,12 +755,13 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
             <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" disabled={running || bpm >= 240}
               aria-label="增加 5 BPM" onClick={() => setBpm((v) => normalizeDrillBpm(normalizeDrillBpm(v, preset.bpm) + 5, preset.bpm))}><Plus aria-hidden="true" /></Button>
           </ButtonGroup>
+          )}
           </div>
   );
 
   return (
-    <div className="daily-gym-stage" data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
-      <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={mobileLearning ? libraryId : undefined}>
+    <div className="daily-gym-stage" data-drill-focus={focusMode ? "true" : undefined} data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
+      {!focusMode && <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={mobileLearning ? libraryId : undefined}>
         <DrillDirectoryDisclosure compact={mobileLearning} label="浏览练习目录" hint={drillPresets.length + " 项"} forceOpen={mobileLearning && !!workout}>
         <div className="daily-gym-directory-heading">
           <strong>练习目录 <span>{drillPresets.length}</span></strong>
@@ -765,9 +813,9 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           <div className="mt-2 flex flex-wrap gap-1.5">
             {plan.stations.map(([presetId, duration], index) => {
               const entry = drillPresets.find((item) => item.id === presetId);
-              return <Button key={presetId} type="button" size="xs" variant={workout?.index === index ? "secondary" : "outline"}
+              return <Button key={presetId} type="button" size="xs" variant="outline"
                 className="h-6.5 rounded-md px-2 text-[11.5px]"
-                title={entry?.title} disabled={!!workout || !entry}
+                title={entry?.title} disabled={!entry}
                 onClick={() => { if (!entry) return; stop(); setId(entry.id); setBpm(entry.bpm); }}>
                 {index + 1} · {duration % 60 === 0 ? `${duration / 60}m` : `${Math.floor(duration / 60)}m${duration % 60}s`}
               </Button>;
@@ -811,10 +859,10 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           ))}
         </div>
         </DrillDirectoryDisclosure>
-      </Card>
+      </Card>}
 
       <Card className="daily-gym-session min-w-0">
-        {mobileLearning && <div className="android-drill-kicker" ref={sessionRef} tabIndex={-1}>
+        {mobileLearning && !focusMode && <div className="android-drill-kicker" ref={sessionRef} tabIndex={-1}>
           <span>{resume?.id === id ? "继续上次练习" : "当前练习"}</span>
           <button type="button" className="android-drill-directory-link" aria-controls={libraryId} onClick={() => {
             const library = document.getElementById(libraryId);
@@ -837,7 +885,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
         </div>}
         {landscapeLearning && <div className="daily-gym-transport android-landscape-primary-transport"
           aria-label="开始和速度" data-running={running || undefined}>{primaryTransport}</div>}
-        <div className="daily-gym-session-heading">
+        {!focusMode && <div className="daily-gym-session-heading">
           <div className="daily-gym-heading-copy">
             <div className="flex flex-wrap items-center gap-2">
               <h3>{preset.title}</h3>
@@ -899,18 +947,20 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
                 </DropdownMenuContent>
             </DropdownMenu>
           </div>
-        </div>
+        </div>}
 
         <div className="daily-gym-transport" aria-label="练习控制" data-running={running || undefined}>
           {!landscapeLearning && primaryTransport}
           <div className="daily-gym-transport-tools">
             <div className="daily-gym-control-group" role="group" aria-label="声音">
+              {!focusMode && <>
               <Toggle type="button" size="sm" className="daily-gym-control" pressed={demo} disabled={running} onPressedChange={setDemo}>
                 <AudioLines aria-hidden="true" />示范音
               </Toggle>
               <Toggle type="button" size="sm" className="daily-gym-control" pressed={metro} disabled={running} onPressedChange={setMetro}>
                 <Metronome aria-hidden="true" />节拍器
               </Toggle>
+              </>}
               <Popover open={volume} onOpenChange={setVolume}>
                 <PopoverTrigger asChild>
                   <Button type="button" size="sm" variant="ghost" className="daily-gym-control"><Volume2 aria-hidden="true" />音量</Button>
@@ -955,8 +1005,17 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
                   </div>
                 </PopoverContent>
               </Popover>
+              {focusMode && onToggleBoard && (
+                <Button type="button" size="sm" variant="ghost" className="daily-gym-control"
+                  aria-pressed={boardVisible}
+                  title={boardVisible ? "收起指板，谱面全屏显示" : "展开紧凑指板"}
+                  onClick={onToggleBoard}>
+                  {boardVisible ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                  {boardVisible ? "收起指板" : "显示指板"}
+                </Button>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            {!focusMode && <div className="flex flex-wrap items-center gap-1.5">
               <div className="daily-gym-control-group" role="group" aria-label="跟练方式">
                 <Toggle type="button" size="sm" className="daily-gym-control" pressed={preRoll} disabled={running}
                   title="开启后先数四拍，再进入第一个示范音" onPressedChange={setPreRoll}>
@@ -973,7 +1032,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
                   <Switch type="button" size="sm" checked={loop} disabled={running} onCheckedChange={setLoop} aria-label="循环跟练" />
                 </label>
               </div>
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -992,7 +1051,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           <div className="daily-gym-score-heading">
             <div className="daily-gym-score-title">
               <ListMusic aria-hidden="true" /><strong>实时六线谱</strong><small>4/4</small>
-              {mobileLearning && (
+              {mobileLearning && !focusMode && (
                 <Button type="button" size="xs" variant={recipeOpen ? "secondary" : "outline"} aria-expanded={recipeOpen}
                   onClick={() => setRecipeOpen(!recipeOpen)}>
                   <SlidersHorizontal aria-hidden="true" />谱面参数
@@ -1009,7 +1068,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
               {barRange && touchRange === "off" && <Button type="button" size="xs" variant="ghost" disabled={!!workout} onClick={() => setRange(null)}>清除选段</Button>}
             </div>
           </div>
-          {(!mobileLearning || recipeOpen) && (
+          {!focusMode && (!mobileLearning || recipeOpen) && (
             <div className="daily-gym-tab-toolbar" aria-label="谱面参数与把位">
               {showPositionModeSelect && (
                 <DrillSelect label="把位" value={preset.position} disabled={running || !!workout}
@@ -1059,7 +1118,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
               )}
             </div>
           )}
-          {scaleMismatch && (
+          {!focusMode && scaleMismatch && (
             <div className="daily-gym-scale-notice" role="status">
               <span>
                 本课固定按 <strong>{scales[preset.scale].label}</strong> 生成（上方指板当前为 {scales[boardScale].label}）
@@ -1121,7 +1180,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           </div>
         </section>
 
-        <div className="daily-gym-below-score">
+        {!focusMode && <div className="daily-gym-below-score">
         <DrillGrowth history={stats.presetHistory} bestBpm={stats.bestBpm} masteredBpm={stats.masteredBpm} />
         {(!progressReady || unsaved) && <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>{unsaved ? "有练功记录尚未保存" : "练功记录未加载"}</span>
@@ -1129,7 +1188,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
             void flushDrillProgress().catch((error) => message("无法保存练功历史：" + String(error), true));
           }}>重试</Button>
         </div>}
-        </div>
+        </div>}
       </Card>
       <DrillWorkbookDialog
         open={workbookOpen}

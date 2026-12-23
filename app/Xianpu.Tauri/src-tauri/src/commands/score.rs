@@ -1,5 +1,5 @@
 use super::{ImportedScore, MAX_IMPORT_BYTES, activate, decode_imported_score, store_import, upload};
-use crate::backing::{self, BackingInfo, BackingState, TabPreviewRequest};
+use crate::backing::{self, BackingInfo, BackingState, TabPreviewCacheKey, TabPreviewRequest};
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -408,6 +408,43 @@ pub(crate) struct StartTabPreviewRequest {
     from_editor: Option<bool>,
     editor_session: Option<String>,
     click_volume: Option<f32>,
+    start_bar: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PrewarmTabPreviewRequest {
+    id: String,
+    revision: i64,
+    section: usize,
+    bpm: f64,
+    tone: Option<String>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn prewarm_tab_preview(
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    request: PrewarmTabPreviewRequest,
+) -> Result<(), String> {
+    let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
+    let json = library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .export_score(&request.id, request.revision)
+        .map_err(|error| error.to_string())?;
+    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let steps = score.tab_editor_preview(request.section, None)?;
+    let cache_key = TabPreviewCacheKey::new(
+        request.id.clone(),
+        request.revision,
+        request.section,
+        None,
+        false,
+        request.bpm,
+        tone,
+    );
+    state.prewarm_tab_preview(&request.id, cache_key, steps, request.bpm, tone)
 }
 
 #[tauri::command(async)]
@@ -441,8 +478,18 @@ pub(crate) fn start_tab_preview(
             .collect();
         (meters, gain)
     });
+    let cache_key = TabPreviewCacheKey::new(
+        request.id,
+        request.revision,
+        request.section,
+        request.loop_bars,
+        from_editor,
+        request.bpm,
+        tone,
+    );
     state.start_tab_preview(
         TabPreviewRequest {
+            cache_key: Some(cache_key),
             steps,
             bpm: request.bpm,
             tone,
@@ -451,6 +498,7 @@ pub(crate) fn start_tab_preview(
             follow_columns: from_editor,
             editor_session: request.editor_session,
             click,
+            start_bar: request.start_bar,
         },
         generation,
     )

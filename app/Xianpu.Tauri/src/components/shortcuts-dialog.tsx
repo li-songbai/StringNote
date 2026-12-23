@@ -30,7 +30,7 @@ function buildGroups(mod: string): ShortcutGroup[] {
     {
       title: "上琴练曲（双手不离琴）",
       items: [
-        ["Space", "播放 / 暂停伴奏（或启停滚屏）"],
+        ["Space", "播放 / 暂停伴奏或六线谱（弹唱谱启停滚屏）"],
         ["R / Home", "回到循环起点 / 伴奏开头"],
         ["[", "将当前位置设为循环 A 点"],
         ["]", "将当前位置设为循环 B 点并循环"],
@@ -38,7 +38,7 @@ function buildGroups(mod: string): ShortcutGroup[] {
         ["E", "直接编辑当前小节 / 改谱"],
         ["PageUp / Down", "多页谱上一页 / 下一页"],
         ["Alt + ← / →", "切换曲库上一首 / 下一首"],
-        ["F11 / Esc", "进入 / 退出练琴全屏"],
+        ["F11 / Esc", "进入 / 退出练琴全屏（Esc 也可停止六线谱试听）"],
       ],
     },
     {
@@ -51,7 +51,7 @@ function buildGroups(mod: string): ShortcutGroup[] {
         ["B / V / T / N", "推弦 / 揉弦 / 点弦 / 泛音"],
         ["M / L / . / > / R", "闷音 / 延音 / 附点 / 重音 / 休止"],
         ["Alt + ↑ / ↓", "同音异弦换把位（保持音高不变）"],
-        ["Space（练功房）", "开始 / 停止指板跟练"],
+        ["Space / Esc（练功房）", "开始 / 停止跟练（Esc 退出专注视图）"],
       ],
     },
   ];

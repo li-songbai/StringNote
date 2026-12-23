@@ -133,6 +133,18 @@ export async function loadGuitarSamples(
   return buffers;
 }
 
+export type GuitarVoiceHandle = {
+  stopAt: number;
+  choke: (atTime: number, fadeSec?: number) => void;
+};
+
+export type GuitarSampleOptions = {
+  /** Extra sustain tail added beyond `length` (default 0.08s for ringing chords; set small for tight drills). */
+  tail?: number;
+  /** Release fade-out duration at the end of the note (default 0.035s). */
+  fade?: number;
+};
+
 export function playGuitarSample(
   audio: AudioContext,
   output: AudioNode,
@@ -142,8 +154,9 @@ export function playGuitarSample(
   volume: number,
   length: number,
   slideTo?: number,
-) {
-  if (volume <= 0 || !buffer) return;
+  options?: GuitarSampleOptions,
+): GuitarVoiceHandle | null {
+  if (volume <= 0 || !buffer) return null;
   const source = audio.createBufferSource();
   const gain = audio.createGain();
   source.buffer = buffer;
@@ -152,14 +165,32 @@ export function playGuitarSample(
     source.playbackRate.setValueAtTime(1, time + length * 0.45);
     source.playbackRate.exponentialRampToValueAtTime(ratio, time + length * 0.92);
   }
-  const stopAt = time + Math.max(0.08, Math.min(length + 0.08, buffer.duration));
-  const releaseStart = Math.max(time + 0.02, stopAt - 0.035);
+  const tail = Math.max(0, options?.tail ?? 0.08);
+  const fade = Math.max(0.008, options?.fade ?? 0.035);
+  const stopAt = time + Math.max(0.04, Math.min(length + tail, buffer.duration));
+  const releaseStart = Math.max(time + 0.015, stopAt - fade);
   gain.gain.setValueAtTime(volume, time);
   gain.gain.setValueAtTime(volume, releaseStart);
   gain.gain.linearRampToValueAtTime(0.0005, stopAt);
   source.connect(gain).connect(output);
   source.start(time);
   source.stop(stopAt + 0.01);
+  let choked = false;
+  return {
+    stopAt,
+    choke(atTime: number, fadeSec = 0.008) {
+      if (choked || atTime >= stopAt) return;
+      choked = true;
+      const start = Math.max(time, atTime);
+      const end = Math.min(stopAt, start + Math.max(0.004, fadeSec));
+      const levelAtStart = start <= releaseStart
+        ? volume
+        : volume * Math.max(0.0005, (stopAt - start) / Math.max(0.001, stopAt - releaseStart));
+      gain.gain.cancelScheduledValues(start);
+      gain.gain.setValueAtTime(levelAtStart, start);
+      gain.gain.linearRampToValueAtTime(0, end);
+    },
+  };
 }
 
 // Match the native practice_mix woodblock amplitudes so metronome loudness aligns

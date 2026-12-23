@@ -35,7 +35,7 @@ export interface UseDesktopBridgeOptions {
   menu: "none" | "import" | "export";
   practiceMixerOpen: boolean;
   tabSection: number;
-  previewedTab: { id: string; section: number } | null;
+  previewedTab: { id: string; section: number; paused?: boolean } | null;
   scoreScroll: RefObject<HTMLElement | null>;
   autoOpenedRef: MutableRefObject<boolean>;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
@@ -58,6 +58,7 @@ export interface UseDesktopBridgeOptions {
   open: (opened: OpenScore) => void;
   refreshLibrary: () => void;
   togglePaperTabPreview: (section: number) => Promise<void>;
+  stopPaperTabPreview?: () => Promise<void>;
   onTrayCheckUpdate?: () => void;
   onMacOpenFile?: () => void;
   onStepSong?: (delta: -1 | 1) => void;
@@ -101,6 +102,7 @@ export function useDesktopBridge({
   open,
   refreshLibrary,
   togglePaperTabPreview,
+  stopPaperTabPreview,
   onTrayCheckUpdate,
   onMacOpenFile,
   onStepSong,
@@ -363,6 +365,13 @@ export function useDesktopBridge({
           changePracticeFullscreen(false);
           return;
         }
+        if (mode === "practice" && !current?.backing && previewedTab?.id === current?.id
+          && drawer === "none" && menu === "none" && !practiceMixerOpen && stopPaperTabPreview
+          && !focus?.closest("input, textarea, select, [contenteditable]")) {
+          event.preventDefault();
+          if (!busyRef.current) void stopPaperTabPreview();
+          return;
+        }
         setDrawer("none");
         setMenu("none");
         setComposeTab("none");
@@ -470,9 +479,9 @@ export function useDesktopBridge({
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [
-    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, drawer, history, macosShell, onEditFromPractice, onMacOpenFile,
-    menu, mode, onOpenShortcuts, onStepSong, onTurnPracticePage, practiceFullscreen, practiceMixerOpen, resetZoom, saveCurrentScore, setCommandOpen,
-    setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp,
+    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, current, drawer, history, macosShell, onEditFromPractice, onMacOpenFile,
+    menu, mode, onOpenShortcuts, onStepSong, onTurnPracticePage, practiceFullscreen, practiceMixerOpen, previewedTab, resetZoom, saveCurrentScore, setCommandOpen,
+    setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp, stopPaperTabPreview,
     switchMode,
   ]);
 
