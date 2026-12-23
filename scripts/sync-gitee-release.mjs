@@ -1,8 +1,9 @@
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createWriteStream, openAsBlob } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -17,6 +18,9 @@ const ghApi = 'https://api.github.com/repos/' + githubRepo;
 const gtApi = 'https://gitee.com/api/v5/repos/' + giteeRepo;
 const maxFile = 100_000_000; // Conservative default Gitee attachment cap.
 const maxSidecar = 4096;
+const uploadTimeoutMs = 600_000; // 10 min: covers cross-border upload + Gitee .exe scan.
+const maxUploadAttempts = 2;
+const uploadConfirmDelaysMs = [0, 5_000, 10_000];
 const hashPattern = /^[a-f0-9]{64}$/;
 const oidPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^(android-)?v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
@@ -24,11 +28,28 @@ const publicGithubHosts = new Set(['github.com', 'release-assets.githubuserconte
 const publicGiteeHosts = new Set(['gitee.com', 'foruda.gitee.com']);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(service, operation, status) {
     super(service + ' ' + operation + ' failed (HTTP ' + status + ')');
     this.status = status;
   }
+}
+
+export function describeUploadError(error) {
+  if (error instanceof HttpError) return 'HTTP ' + error.status;
+  const cause = error?.cause ?? error;
+  const code = typeof cause?.code === 'string' && /^[A-Z0-9_]+$/.test(cause.code) ? cause.code : '';
+  if (error?.name === 'TimeoutError' || code === 'ETIMEDOUT' ||
+      code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') {
+    return 'timeout';
+  }
+  if (code) return 'network error (' + code + ')';
+  return 'network or service error';
+}
+
+export function isRetryableUploadError(error) {
+  if (error instanceof HttpError) return error.status === 429 || error.status >= 500;
+  return true;
 }
 
 export function parseTag(tag) {
@@ -112,7 +133,7 @@ function existingAttachments(record, attachments, assets, tag) {
   return present;
 }
 
-export async function syncMirror({ tag, apply = false, client, log = console.log }) {
+export async function syncMirror({ tag, apply = false, client, log = console.log, wait = pause }) {
   parseTag(tag);
   const upstream = await client.upstream(tag);
   const assets = selectAssets(upstream, tag);
@@ -170,18 +191,38 @@ export async function syncMirror({ tag, apply = false, client, log = console.log
     if (!release) throw new Error('New Gitee release not anonymously visible; rerun.');
   }
   for (const asset of missing) {
-    const visible = existingAttachments(release, await readAttachments(), assets, tag);
-    if (!visible.has(asset.name)) {
-      try { await client.upload(release.id, asset); }
-      catch {
-        if (!existingAttachments(release, await readAttachments(), assets, tag).has(asset.name)) {
-          throw new Error('Gitee upload not confirmed for ' + asset.name + '; check quotas or permissions, then rerun.');
+    let visible = existingAttachments(release, await readAttachments(), assets, tag);
+    let lastError = null;
+    for (let attempt = 1; attempt <= maxUploadAttempts && !visible.has(asset.name); attempt++) {
+      const startedAt = Date.now();
+      log('uploading ' + asset.name + ' (' + asset.size + ' bytes, attempt ' + attempt + '/' + maxUploadAttempts + ')');
+      try {
+        await client.upload(release.id, asset);
+        log('uploaded ' + asset.name + ' in ' + Math.round((Date.now() - startedAt) / 1000) + 's');
+        visible = existingAttachments(release, await readAttachments(), assets, tag);
+        break;
+      } catch (error) {
+        lastError = error;
+        const elapsed = Math.round((Date.now() - startedAt) / 1000);
+        log('upload attempt ' + attempt + ' for ' + asset.name + ' failed after ' + elapsed + 's: ' + describeUploadError(error));
+        // A transport failure or timeout may occur right as Gitee finishes committing the file.
+        for (const delay of uploadConfirmDelaysMs) {
+          if (delay > 0) await wait(delay);
+          visible = existingAttachments(release, await readAttachments(), assets, tag);
+          if (visible.has(asset.name)) break;
         }
+        if (visible.has(asset.name)) break;
+        if (!isRetryableUploadError(error) || attempt === maxUploadAttempts) {
+          throw new Error('Gitee upload not confirmed for ' + asset.name + ' (' + describeUploadError(error) + '); check quotas or permissions, then rerun.');
+        }
+        await wait(5_000);
+        visible = existingAttachments(release, await readAttachments(), assets, tag);
       }
     }
     // A successful POST is not proof of a usable anonymous download.
-    if (!existingAttachments(release, await readAttachments(), assets, tag).has(asset.name)) {
-      throw new Error('Gitee attachment is not anonymously visible yet: ' + asset.name + '; rerun.');
+    if (!visible.has(asset.name)) {
+      const detail = lastError ? ' (' + describeUploadError(lastError) + ')' : '';
+      throw new Error('Gitee attachment is not anonymously visible yet: ' + asset.name + detail + '; rerun.');
     }
     await client.verifyPublic(tag, asset);
     log('verified after sync ' + asset.name);
@@ -268,6 +309,98 @@ async function verifiedFile(service, url, asset, file) {
   if (size !== asset.size || actualDigest !== asset.digest) {
     throw new Error(service + ' size/SHA-256 mismatch for ' + asset.name + '; never replace the destination.');
   }
+}
+
+// Streaming multipart/form-data over node:https avoids undici's 300s headersTimeout,
+// streams directly from disk with an exact Content-Length, and forces IPv4 to avoid
+// cross-border IPv6 stalls while keeping credentials out of URLs, argv, and logs.
+export async function uploadMultipart({ url, token, filePath, fileName, timeoutMs = uploadTimeoutMs, requestImpl = httpsRequest }) {
+  if (/["\r\n]/.test(fileName)) throw new Error('Invalid upload filename.');
+  const { size: fileSize } = await stat(filePath);
+  const boundary = '----StringNoteMirror' + randomBytes(16).toString('hex');
+  const preamble = Buffer.from(
+    '--' + boundary + '\r\n' +
+    'Content-Disposition: form-data; name="access_token"\r\n\r\n' +
+    token + '\r\n' +
+    '--' + boundary + '\r\n' +
+    'Content-Disposition: form-data; name="file"; filename="' + fileName + '"\r\n' +
+    'Content-Type: application/octet-stream\r\n\r\n',
+    'utf8',
+  );
+  const epilogue = Buffer.from('\r\n--' + boundary + '--\r\n', 'utf8');
+  const contentLength = preamble.length + fileSize + epilogue.length;
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false;
+    let fileStream = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (fileStream && !fileStream.destroyed) fileStream.destroy();
+      fn(value);
+    };
+
+    const req = requestImpl(url, {
+      method: 'POST',
+      family: 4,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'StringNote-Release-Mirror',
+        'Content-Type': 'multipart/form-data; boundary=' + boundary,
+        'Content-Length': String(contentLength),
+      },
+    }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        res.resume();
+        finish(rejectPromise, new HttpError('Gitee', 'release upload redirect', status));
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        res.resume();
+        finish(rejectPromise, new HttpError('Gitee', 'release upload', status));
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      res.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > 4_000_000) {
+          res.destroy();
+          finish(rejectPromise, new Error('metadata too large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('error', (err) => finish(rejectPromise, err));
+      res.on('end', () => {
+        try { finish(resolvePromise, JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch { finish(rejectPromise, new Error('invalid json response')); }
+      });
+    });
+
+    const timer = setTimeout(() => {
+      const err = Object.assign(new Error('upload timeout'), { name: 'TimeoutError', code: 'ETIMEDOUT' });
+      req.destroy(err);
+      finish(rejectPromise, err);
+    }, timeoutMs);
+
+    req.on('error', (err) => finish(rejectPromise, err));
+    req.write(preamble);
+    fileStream = createReadStream(filePath);
+    fileStream.on('error', (err) => {
+      req.destroy(err);
+      finish(rejectPromise, err);
+    });
+    fileStream.on('end', () => {
+      if (!settled) {
+        req.write(epilogue);
+        req.end();
+      }
+    });
+    fileStream.pipe(req, { end: false });
+  });
 }
 
 async function api(service, endpoint, { body, token, absent = false } = {}) {
@@ -374,10 +507,12 @@ function buildClient(work, username, credential, githubToken) {
       return api('Gitee', '/releases', { body });
     },
     async upload(id, asset) {
-      const form = new FormData();
-      form.set('access_token', credential);
-      form.set('file', await openAsBlob(stage(asset), { type: 'application/octet-stream' }), asset.name);
-      return api('Gitee', '/releases/' + id + '/attach_files', { body: form });
+      return uploadMultipart({
+        url: gtApi + '/releases/' + id + '/attach_files',
+        token: credential,
+        filePath: stage(asset),
+        fileName: asset.name,
+      });
     },
   };
 }
