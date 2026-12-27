@@ -9,6 +9,7 @@ type CachedRawSample = {
 
 const rawSampleCache = new Map<string, CachedRawSample>();
 const pendingSamples = new Map<string, Promise<void>>();
+const sustainLoopCache = new WeakMap<AudioBuffer, Map<number, readonly [number, number]>>();
 let cacheGeneration = 0;
 const sampleKey = (tone: GuitarTone, midi: number) => `${tone}:${midi}`;
 const uniqueMidis = (midis: readonly number[]) =>
@@ -184,24 +185,38 @@ export function playGuitarSample(
   }
   const tail = Math.max(0, options?.tail ?? 0.08);
   const fade = Math.max(0.008, options?.fade ?? 0.035);
-  // Sustain beyond the SoundFont note-off using a phase-matched loop in the stable body.
+  // Sustain beyond the SoundFont note-off using a cached phase-matched loop in the stable body.
   const sustain = expr && length * 1.14 > buffer.duration * 0.74 && buffer.duration > 0.4;
   if (sustain) {
-    const data = buffer.getChannelData(0);
-    const start = Math.floor(data.length * 0.25);
-    const period = buffer.sampleRate / midiFrequency(midi, 440);
-    const center = start + Math.round(data.length * 0.32 / period) * period;
-    let best = Infinity;
-    for (let end = Math.round(center - period / 2); end <= center + period / 2; end++) {
-      let error = 0;
-      for (let j = -48; j < 48; j++) error += (data[start + j] - data[end + j]) ** 2;
-      if (error < best) {
-        best = error;
-        source.loopEnd = end / buffer.sampleRate;
+    let byMidi = sustainLoopCache.get(buffer);
+    if (!byMidi) {
+      byMidi = new Map();
+      sustainLoopCache.set(buffer, byMidi);
+    }
+    let bounds = byMidi.get(midi);
+    if (!bounds) {
+      const data = buffer.getChannelData(0);
+      const start = Math.floor(data.length * 0.25);
+      const period = buffer.sampleRate / midiFrequency(midi, 440);
+      const center = start + Math.round(data.length * 0.32 / period) * period;
+      let best = Infinity;
+      let bestEnd = Math.round(center);
+      const minEnd = Math.max(start + 48, Math.round(center - period / 2));
+      const maxEnd = Math.min(data.length - 49, Math.round(center + period / 2));
+      for (let end = minEnd; end <= maxEnd; end++) {
+        let error = 0;
+        for (let j = -48; j < 48; j++) error += (data[start + j] - data[end + j]) ** 2;
+        if (error < best) {
+          best = error;
+          bestEnd = end;
+        }
       }
+      bounds = [start / buffer.sampleRate, bestEnd / buffer.sampleRate];
+      byMidi.set(midi, bounds);
     }
     source.loop = true;
-    source.loopStart = start / buffer.sampleRate;
+    source.loopStart = bounds[0];
+    source.loopEnd = bounds[1];
   }
   const stopAt = time + Math.max(0.04, sustain ? length + tail : Math.min(length + tail, buffer.duration));
   const releaseStart = Math.max(time + 0.015, stopAt - fade);

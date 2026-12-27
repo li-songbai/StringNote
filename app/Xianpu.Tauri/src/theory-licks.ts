@@ -68,6 +68,7 @@ const chord = (rootOffset: number, suffix: string, intervals: number[], groove: 
   ({ rootOffset, suffix, intervals, groove });
 
 export const lickDefinitions: Record<string, LickDefinition> = {
+  // === 4 Performance Studies ===
   LickAfterHours: {
     pattern: "LickAfterHours", preferMinFret: 6, preferLowString: 2,
     backing: [
@@ -136,1156 +137,1433 @@ export const lickDefinitions: Record<string, LickDefinition> = {
         9: ev(7), 10: ev(5), 11: ev(3), 12: ev(0, { span: 4, vibrato: 17, accent: true }) }),
     ],
   },
-  // Part 1: Hard-rock chromatic warmup riff (4/4, 16ths, 2 bars = 32 steps)
+
+  // === Part 1: Left/Right Hand Foundation & Sync (3 Licks) ===
+
+  // 1A: Hard-rock chromatic warmup riff (4/4, 16ths, 4 bars)
   LickPart1Warmup: {
-    pattern: "LickPart1Warmup",
-    preferMinFret: 5,
-    preferLowString: 0,
+    pattern: "LickPart1Warmup", preferMinFret: 5, preferLowString: 0,
     backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 10, suffix: "5", intervals: [0, 7, 12], groove: "power" },
+      chord(0, "5", [0, 7, 12], "power"), chord(10, "5", [0, 7, 12], "power"),
+      chord(8, "5", [0, 7, 12], "power"), chord(0, "5", [0, 7, 12], "power"),
     ],
     events: [
-      // Bar 1: chromatic syncopated rock riff with palm mutes & hammer-ons
-      ev(0, { accent: true, pick: "down" }),
-      ev(0, { palmMute: true, pick: "up" }),
-      ev(1, { link: "HammerOn", pick: "down" }),
-      ev(2, { pick: "hammer" }),
-      ev(3, { accent: true, pick: "down" }),
-      null,
-      ev(0, { palmMute: true, pick: "down" }),
-      ev(0, { palmMute: true, pick: "up" }),
-      ev(5, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(6, { link: "PullOff", pick: "hammer" }),
-      ev(5, { pick: "pull" }),
-      ev(3, { pick: "up" }),
-      ev(2, { link: "PullOff", pick: "down" }),
-      ev(1, { link: "PullOff", pick: "pull" }),
-      ev(0, { pick: "pull", accent: true }),
-      null,
-      // Bar 2: climbing four-finger turnaround to high root
-      ev(0, { palmMute: true, pick: "down" }),
-      ev(1, { palmMute: true, pick: "up" }),
-      ev(2, { palmMute: true, pick: "down" }),
-      ev(3, { palmMute: true, pick: "up" }),
-      ev(5, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(6, { pick: "hammer" }),
-      ev(7, { accent: true, pick: "down" }),
-      null,
-      ev(10, { link: "HammerOn", pick: "down" }),
-      ev(11, { link: "HammerOn", pick: "hammer" }),
-      ev(12, { accent: true, pick: "hammer" }),
-      null,
-      ev(10, { link: "PullOff", pick: "down" }),
-      ev(7, { pick: "pull" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
+      ...phraseBar(16, {
+        0: ev(0, { span: 2, accent: true, pick: "down" }),
+        2: ev(0, { palmMute: true, velocity: 0.78, pick: "down" }),
+        3: ev(0, { palmMute: true, velocity: 0.74, pick: "up" }),
+        4: ev(1, { link: "HammerOn", pick: "down" }),
+        5: ev(2, { link: "HammerOn", pick: "hammer" }),
+        6: ev(3, { span: 2, accent: true, gate: 0.72, pick: "hammer" }),
+        10: ev(5, { link: "HammerOn", accent: true, pick: "down" }),
+        11: ev(6, { link: "PullOff", pick: "hammer" }),
+        12: ev(5, { pick: "pull" }),
+        13: ev(3, { gate: 0.62, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(0, { span: 2, accent: true, pick: "down" }),
+        2: ev(0, { palmMute: true, velocity: 0.76, pick: "down" }),
+        4: ev(2, { link: "PullOff", pick: "down" }),
+        5: ev(1, { link: "PullOff", pick: "pull" }),
+        6: ev(0, { span: 2, pick: "pull", gate: 0.75 }),
+        10: ev(5, { velocity: 0.82, pick: "down" }),
+        11: ev(6, { link: "Slide", pick: "up" }),
+        12: ev(7, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(8, { span: 2, accent: true, pick: "down" }),
+        2: ev(7, { palmMute: true, pick: "up" }),
+        3: ev(6, { palmMute: true, pick: "down" }),
+        4: ev(5, { span: 2, gate: 0.7, pick: "down" }),
+        8: ev(10, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        12: ev(10, { link: "PullOff", pick: "down" }),
+        13: ev(7, { pick: "pull" }),
+        14: ev(6, { link: "PullOff", pick: "down" }),
+        15: ev(5, { pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(3, { span: 2, bend: 1, accent: true, pick: "down" }),
+        2: ev(0, { gate: 0.68, pick: "up" }),
+        4: ev(5, { link: "HammerOn", pick: "down" }),
+        5: ev(6, { link: "HammerOn", pick: "hammer" }),
+        6: ev(7, { span: 2, accent: true, pick: "hammer" }),
+        10: ev(11, { velocity: 0.84, link: "Slide", pick: "down" }),
+        11: ev(12, { span: 5, accent: true, vibrato: 26, pick: "up" }),
+      }),
     ],
   },
 
-  // Part 2: Blues-Rock minor blues shuffle solo (4/4, 8ths shuffle 2:1, 4 bars = 32 steps)
-  LickPart2BluesRock: {
-    pattern: "LickPart2BluesRock",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "shuffle" },
-      { rootOffset: 5, suffix: "m7", intervals: [0, 3, 7, 10], groove: "shuffle" },
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "shuffle" },
-      { rootOffset: 7, suffix: "7", intervals: [0, 4, 7, 10], groove: "shuffle" },
-    ],
-    events: [
-      // Bar 1 (i7): pickup slide into minor 3rd + blue note pull-off
-      ev(0, { pick: "down", accent: true }),
-      ev(3, { link: "HammerOn", pick: "up" }),
-      ev(5, { link: "Slide", pick: "hammer" }),
-      ev(7, { accent: true, pick: "up" }),
-      ev(10, { link: "PullOff", pick: "down" }),
-      ev(7, { pick: "pull" }),
-      ev(6, { link: "PullOff", pick: "down" }),
-      ev(5, { pick: "pull" }),
-      // Bar 2 (iv7): upper pentatonic roll & hold
-      ev(7, { link: "Slide", accent: true, pick: "down" }),
-      ev(10, { pick: "up" }),
-      ev(12, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(15, { link: "PullOff", pick: "hammer" }),
-      ev(12, { pick: "pull" }),
-      ev(10, { pick: "up" }),
-      ev(12, { accent: true, pick: "down", span: 2 }),
-      null,
-      // Bar 3 (i7): blue-note cascade descending
-      ev(15, { accent: true, link: "PullOff", pick: "down" }),
-      ev(12, { pick: "pull" }),
-      ev(10, { link: "PullOff", pick: "down" }),
-      ev(7, { pick: "pull" }),
-      ev(6, { link: "PullOff", pick: "down" }),
-      ev(5, { pick: "pull" }),
-      ev(3, { link: "HammerOn", pick: "down" }),
-      ev(5, { pick: "hammer" }),
-      // Bar 4 (V7 -> i): classic rock-blues resolution
-      ev(7, { accent: true, pick: "down" }),
-      null,
-      ev(5, { link: "PullOff", pick: "down" }),
-      ev(3, { pick: "pull" }),
-      ev(0, { accent: true, pick: "down" }),
-      null,
-      ev(10, { link: "Slide", pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-    ],
-  },
-
-  // Part 3: CAGED singing cross-neck melodic line (4/4, 8ths, 4 bars = 32 steps)
-  LickPart3CagedSinging: {
-    pattern: "LickPart3CagedSinging",
-    preferMinFret: 3,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-    ],
-    events: [
-      // Bar 1 (Imaj7): lyrical climb from 3rd -> 5th -> 9th
-      ev(4, { accent: true, pick: "down" }),
-      ev(7, { link: "Slide", pick: "up" }),
-      ev(9, { pick: "down" }),
-      ev(11, { accent: true, pick: "up" }),
-      ev(12, { pick: "down" }),
-      null,
-      ev(14, { link: "Slide", pick: "down" }),
-      ev(16, { accent: true, pick: "up" }),
-      // Bar 2 (vi7): shift into upper CAGED shape
-      ev(16, { link: "PullOff", pick: "down" }),
-      ev(14, { pick: "pull" }),
-      ev(12, { accent: true, pick: "down" }),
-      ev(9, { pick: "up" }),
-      ev(12, { link: "Slide", pick: "down" }),
-      ev(14, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
-      // Bar 3 (IVmaj7): bright Lydian-like 4th-to-6th contour
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(11, { pick: "hammer" }),
-      ev(12, { pick: "down" }),
-      ev(16, { accent: true, pick: "up" }),
-      ev(17, { link: "PullOff", pick: "down" }),
-      ev(16, { pick: "pull" }),
-      ev(14, { pick: "down" }),
-      ev(12, { pick: "up" }),
-      // Bar 4 (V -> I): resolve gracefully to tonic
-      ev(11, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(14, { pick: "hammer" }),
-      ev(11, { link: "PullOff", pick: "down" }),
-      ev(7, { pick: "pull" }),
-      ev(9, { link: "Slide", pick: "down" }),
-      ev(12, { accent: true, pick: "up" }),
-      null,
-      null,
-    ],
-  },
-
-  // Part 4: Fusion 3-over-4 cross-beat displacement lick (4/4, 16ths, 2 bars = 32 steps)
-  LickPart4Crossbeat: {
-    pattern: "LickPart4Crossbeat",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 5, suffix: "7", intervals: [0, 4, 7, 10], groove: "funk" },
-    ],
-    events: [
-      // Bar 1: 3-note pentatonic groupings across 16th-note grid (> on every 3rd)
-      ev(0, { accent: true, pick: "down" }),
-      ev(3, { pick: "up" }),
-      ev(5, { pick: "down" }),
-      ev(3, { accent: true, pick: "up" }),
-      ev(5, { pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(5, { accent: true, pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(10, { pick: "down" }),
-      ev(7, { accent: true, pick: "up" }),
-      ev(10, { pick: "down" }),
-      ev(12, { pick: "up" }),
-      ev(15, { accent: true, link: "PullOff", pick: "down" }),
-      ev(12, { pick: "pull" }),
-      ev(10, { pick: "down" }),
-      null,
-      // Bar 2: syncopated descending 3s into crisp pocket landing
-      ev(12, { accent: true, pick: "down" }),
-      ev(10, { pick: "up" }),
-      ev(7, { pick: "down" }),
-      ev(10, { accent: true, pick: "up" }),
-      ev(7, { pick: "down" }),
-      ev(5, { pick: "up" }),
-      ev(7, { accent: true, pick: "down" }),
-      ev(5, { pick: "up" }),
-      ev(3, { pick: "down" }),
-      ev(5, { accent: true, link: "Slide", pick: "up" }),
-      ev(7, { pick: "down" }),
-      null,
-      ev(10, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, pick: "hammer" }),
-      null,
-      null,
-    ],
-  },
-
-  // Part 5: Modern rock cascading 4-note sequence + 3+3+2 Tresillo hook (4/4, 16ths, 2 bars = 32 steps)
-  LickPart5Cascade: {
-    pattern: "LickPart5Cascade",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "power" },
-      { rootOffset: 10, suffix: "", intervals: [0, 4, 7], groove: "power" },
-    ],
-    events: [
-      // Bar 1: Eric Johnson style 4-note descending pentatonic cascades
-      ev(15, { accent: true, pick: "down" }),
-      ev(12, { pick: "up" }),
-      ev(10, { pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-      ev(10, { pick: "up" }),
-      ev(7, { pick: "down" }),
-      ev(5, { pick: "up" }),
-      ev(10, { accent: true, pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(5, { pick: "down" }),
-      ev(3, { pick: "up" }),
-      ev(5, { accent: true, link: "Slide", pick: "down" }),
-      ev(7, { pick: "up" }),
-      null,
-      null,
-      // Bar 2: punchy 3+3+2 Tresillo rhythmic hook (>1 2 3 >4 5 6 >7 8)
-      ev(7, { accent: true, pick: "down" }),
-      ev(10, { pick: "up" }),
-      ev(12, { pick: "down" }),
-      ev(10, { accent: true, pick: "up" }),
-      ev(12, { pick: "down" }),
-      ev(15, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
-      ev(10, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(12, { pick: "hammer" }),
-      ev(15, { pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "up" }),
-      ev(10, { pick: "pull" }),
-      ev(7, { pick: "down" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
-    ],
-  },
-
-  // Part 6: Modern Fusion 3rds & 4ths wide-interval melody (4/4, 8ths, 4 bars = 32 steps)
-  LickPart6Intervals: {
-    pattern: "LickPart6Intervals",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 2, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 7, suffix: "7", intervals: [0, 4, 7, 10], groove: "pad" },
-    ],
-    events: [
-      // Bar 1 (Imaj7): ascending 3rds + 4th leap
-      ev(0, { accent: true, pick: "down" }),
-      ev(4, { pick: "up" }),
-      ev(2, { pick: "down" }),
-      ev(7, { accent: true, pick: "up" }),
-      ev(4, { pick: "down" }),
-      ev(9, { pick: "up" }),
-      ev(11, { accent: true, pick: "down" }),
-      null,
-      // Bar 2 (IVmaj7): quartal leap (4ths) motif
-      ev(5, { accent: true, pick: "down" }),
-      ev(9, { pick: "up" }),
-      ev(12, { pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(11, { accent: true, pick: "down" }),
-      ev(16, { pick: "up" }),
-      ev(14, { accent: true, pick: "down" }),
-      null,
-      // Bar 3 (ii7): reverse 3rds & 4ths descending
-      ev(17, { accent: true, pick: "down" }),
-      ev(14, { pick: "up" }),
-      ev(16, { pick: "down" }),
-      ev(12, { pick: "up" }),
-      ev(14, { accent: true, pick: "down" }),
-      ev(9, { pick: "up" }),
-      ev(11, { pick: "down" }),
-      ev(7, { pick: "up" }),
-      // Bar 4 (V7 -> I): open 4th resolution to bright 3rd/root
-      ev(9, { accent: true, pick: "down" }),
-      ev(4, { pick: "up" }),
-      ev(7, { pick: "down" }),
-      ev(11, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
-      null,
-      null,
-    ],
-  },
-
-  // Part 7: Instrumental Rock wide string-skipping solo lick (4/4, 16ths, 2 bars = 32 steps)
-  LickPart7StringSkip: {
-    pattern: "LickPart7StringSkip",
-    preferMinFret: 5,
-    preferLowString: 1,
-    backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "power" },
-      { rootOffset: 10, suffix: "", intervals: [0, 4, 7], groove: "power" },
-    ],
-    events: [
-      // Bar 1: Paul Gilbert style wide octave/6th string-skipping phrases
-      ev(0, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(3, { pick: "hammer" }),
-      ev(10, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(12, { pick: "hammer" }),
-      ev(3, { link: "HammerOn", pick: "down" }),
-      ev(5, { pick: "hammer" }),
-      ev(12, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(15, { pick: "hammer" }),
-      ev(5, { link: "HammerOn", pick: "down" }),
-      ev(7, { pick: "hammer" }),
-      ev(15, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(17, { pick: "hammer" }),
-      ev(19, { accent: true, link: "PullOff", pick: "down" }),
-      ev(17, { pick: "pull" }),
-      ev(15, { pick: "down" }),
-      null,
-      // Bar 2: wide descending skips back into power root
-      ev(17, { accent: true, link: "PullOff", pick: "down" }),
-      ev(15, { pick: "pull" }),
-      ev(7, { link: "PullOff", pick: "down" }),
-      ev(5, { pick: "pull" }),
-      ev(15, { accent: true, link: "PullOff", pick: "down" }),
-      ev(12, { pick: "pull" }),
-      ev(5, { link: "PullOff", pick: "down" }),
-      ev(3, { pick: "pull" }),
-      ev(12, { accent: true, link: "PullOff", pick: "down" }),
-      ev(10, { pick: "pull" }),
-      ev(7, { pick: "down" }),
-      ev(10, { link: "Slide", pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
-      null,
-      null,
-      null,
-    ],
-  },
-
-  // Part 8: Neo-Soul / John Mayer double-stop slide & triad fill (4/4, 8ths, 4 bars = 32 steps)
-  LickPart8NeoSoul: {
-    pattern: "LickPart8NeoSoul",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 2, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 7, suffix: "9", intervals: [0, 4, 7, 10, 14], groove: "pad" },
-    ],
-    events: [
-      // Bar 1 (Imaj7): lush 3rd & 6th double-stop slide
-      ev([0, 4], { accent: true }),
-      ev([2, 5], { link: "Slide" }),
-      ev([4, 7], { accent: true }),
-      null,
-      ev([4, 12], {}),
-      ev([7, 16], { accent: true }),
-      ev([5, 14], {}),
-      null,
-      // Bar 2 (vi7): soulful upper double-stops + triad answer
-      ev([9, 12], { accent: true, link: "Slide" }),
-      ev([11, 14], {}),
-      ev([12, 16], { accent: true }),
-      null,
-      ev(12, { pick: "down" }),
-      ev(9, { pick: "up" }),
-      ev([4, 9], { accent: true }),
-      null,
-      // Bar 3 (ii7): warm 6th double-stop walkup
-      ev([2, 9], { accent: true }),
-      ev([4, 11], { link: "Slide" }),
-      ev([5, 12], { accent: true }),
-      null,
-      ev([7, 14], {}),
-      ev([9, 16], { accent: true }),
-      ev([7, 14], {}),
-      ev([5, 12], {}),
-      // Bar 4 (V9 -> I): gospel/R&B 3rd double-stop turnaround
-      ev([7, 11], { accent: true, link: "Slide" }),
-      ev([9, 12], {}),
-      ev([11, 14], { accent: true }),
-      null,
-      ev([12, 16], { accent: true }),
-      null,
-      null,
-      null,
-    ],
-  },
-
-  // Part 9: Neoclassical sweep-picking climax lick (4/4, triplets, 4 bars = 48 steps)
-  LickPart9Sweep: {
-    pattern: "LickPart9Sweep",
-    preferMinFret: 5,
-    preferLowString: 3,
-    backing: [
-      { rootOffset: 0, suffix: "m", intervals: [0, 3, 7], groove: "neoclassical" },
-      { rootOffset: 8, suffix: "", intervals: [0, 4, 7], groove: "neoclassical" },
-      { rootOffset: 5, suffix: "m", intervals: [0, 3, 7], groove: "neoclassical" },
-      { rootOffset: 7, suffix: "7", intervals: [0, 4, 7, 10], groove: "neoclassical" },
-    ],
-    events: [
-      // Bar 1 (im): 3-string minor triad sweep x2
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "down" }), ev(7, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), ev(3, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "down" }), ev(7, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), ev(3, { pick: "up" }),
-      // Bar 2 (bVI): major triad sweep up a half-step color
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "down" }), ev(8, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(8, { pick: "pull" }), ev(3, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "down" }), ev(8, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(8, { pick: "pull" }), ev(3, { pick: "up" }),
-      // Bar 3 (ivm): subdominant minor sweep
-      ev(0, { accent: true, pick: "down" }), ev(5, { pick: "down" }), ev(8, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(8, { pick: "pull" }), ev(5, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(5, { pick: "down" }), ev(8, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(8, { pick: "pull" }), ev(5, { pick: "up" }),
-      // Bar 4 (V7 / vii° -> i): diminished sweep climax landing on high root!
-      ev(2, { accent: true, pick: "down" }), ev(5, { pick: "down" }), ev(11, { link: "HammerOn", pick: "down" }),
-      ev(14, { accent: true, link: "PullOff", pick: "hammer" }), ev(11, { pick: "pull" }), ev(8, { pick: "up" }),
-      ev(11, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null,
-      null, null, null,
-    ],
-  },
-
-  // Part 10: Metal Palm-Mute Gallop + 3NPS Legato Shred Burst (4/4, 16ths, 2 bars = 32 steps)
-  LickPart10ShredCombo: {
-    pattern: "LickPart10ShredCombo",
-    preferMinFret: 5,
-    preferLowString: 0,
-    backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 10, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-    ],
-    events: [
-      // Bar 1: heavy P.M. gallop driving riff
-      ev(0, { accent: true, palmMute: true, pick: "down" }),
-      null,
-      ev(0, { palmMute: true, pick: "down" }),
-      ev(0, { palmMute: true, pick: "up" }),
-      ev(7, { accent: true, pick: "down" }),
-      null,
-      ev(0, { palmMute: true, pick: "down" }),
-      ev(0, { palmMute: true, pick: "up" }),
-      ev(8, { accent: true, pick: "down" }),
-      ev(7, { pick: "up" }),
-      ev(5, { palmMute: true, pick: "down" }),
-      ev(3, { palmMute: true, pick: "up" }),
-      ev(5, { accent: true, pick: "down" }),
-      null,
-      ev(0, { palmMute: true, pick: "down" }),
-      ev(0, { palmMute: true, pick: "up" }),
-      // Bar 2: 3NPS-style high-velocity legato shred run to climax
-      ev(3, { accent: true, link: "HammerOn", pick: "down" }),
-      ev(5, { link: "HammerOn", pick: "hammer" }),
-      ev(7, { pick: "hammer" }),
-      ev(5, { link: "HammerOn", pick: "down" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "hammer" }),
-      ev(8, { pick: "hammer" }),
-      ev(7, { link: "HammerOn", pick: "down" }),
-      ev(8, { link: "HammerOn", pick: "hammer" }),
-      ev(10, { accent: true, pick: "hammer" }),
-      ev(8, { link: "HammerOn", pick: "down" }),
-      ev(10, { link: "HammerOn", pick: "hammer" }),
-      ev(12, { accent: true, pick: "hammer" }),
-      ev(14, { link: "HammerOn", pick: "down" }),
-      ev(15, { link: "Slide", pick: "hammer" }),
-      ev(19, { accent: true, pick: "down" }),
-      null,
-    ],
-  },
-
-  // Part 11: Modern Fusion Dorian + Jazz Chromatic Enclosure Lick (4/4, 16ths, 2 bars = 32 steps)
-  LickPart11DorianJazz: {
-    pattern: "LickPart11DorianJazz",
-    preferMinFret: 5,
-    preferLowString: 2,
-    backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 5, suffix: "9", intervals: [0, 4, 7, 10, 14], groove: "funk" },
-    ],
-    events: [
-      // Bar 1 (i7): chromatic enclosure into ♭3 (3) & Dorian ♮6 (9) spotlight
-      ev(5, { pick: "down" }),
-      ev(4, { pick: "up" }),
-      ev(2, { pick: "down" }),
-      ev(3, { accent: true, pick: "up" }),
-      ev(7, { pick: "down" }),
-      ev(9, { accent: true, link: "HammerOn", pick: "up" }),
-      ev(10, { link: "PullOff", pick: "hammer" }),
-      ev(9, { pick: "pull" }),
-      ev(7, { accent: true, pick: "down" }),
-      null,
-      ev(9, { link: "HammerOn", pick: "down" }),
-      ev(10, { pick: "hammer" }),
-      ev(12, { accent: true, pick: "down" }),
-      ev(14, { pick: "up" }),
-      ev(12, { pick: "down" }),
-      null,
-      // Bar 2 (IV9): enclosure into ♮6 (9) -> 5 (7) -> root (12)
-      ev(11, { pick: "down" }),
-      ev(10, { pick: "up" }),
-      ev(8, { pick: "down" }),
-      ev(9, { accent: true, pick: "up" }),
-      ev(7, { link: "PullOff", pick: "down" }),
-      ev(5, { pick: "pull" }),
-      ev(3, { accent: true, pick: "down" }),
-      null,
-      ev(14, { pick: "down" }),
-      ev(13, { pick: "up" }),
-      ev(11, { pick: "down" }),
-      ev(12, { accent: true, pick: "up" }),
-      ev(9, { accent: true, pick: "down" }),
-      null,
-      null,
-      null,
-    ],
-  },
-
-  // Part 12: Fixed 5-8 fret Circle-of-4ths live modulation solo (4/4, 8ths, 4 bars = 32 steps)
-  LickPart12Modulate: {
-    pattern: "LickPart12Modulate",
-    preferMinFret: 5,
-    fixedWindow: [5, 8],
-    preferLowString: 1,
-    backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 10, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 3, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-    ],
-    events: [
-      // Bar 1 (Key I): 1 - 3 - 5 - 7 - 6 - 5 - 3
-      ev(0, { accent: true, keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
-      ev(4, { keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
-      ev(11, { accent: true, keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(9, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
-      ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(4, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
-      null,
-      // Bar 2 (Key IV, +5): stays in 5-8 frets, outlines IVmaj7 (1-3-5-9-7-5)
-      ev(0, { accent: true, keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
-      ev(4, { keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
-      ev(14, { accent: true, keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(11, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
-      ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(4, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
-      null,
-      // Bar 3 (Key bVII, +10): stays in 5-8 frets, outlines bVIImaj7
-      ev(0, { accent: true, keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
-      ev(4, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(7, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
-      ev(11, { accent: true, keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(9, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
-      ev(7, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(2, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
-      null,
-      // Bar 4 (Key bIII, +3): stays in 5-8 frets, resolves cleanly to root
-      ev(4, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "down" }),
-      ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(11, { keyOffset: 3, nextKeyOffset: 0, pick: "down" }),
-      ev(12, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(9, { keyOffset: 3, nextKeyOffset: 0, pick: "down" }),
-      ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(0, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "down" }),
-      null,
-    ],
-  },
-
-  // === Additional 24 Boss Licks (2 more per Part -> 3 Boss Licks per Part, 36 total) ===
-
-  // Part 1B: Four-finger legato engine phrase (chromatic, triplets, 2 bars = 24 steps)
+  // 1B: Four-finger legato engine phrase (4/4, triplets, 4 bars)
   LickPart1LegatoEngine: {
-    pattern: "LickPart1LegatoEngine",
-    preferMinFret: 5,
-    preferLowString: 1,
+    pattern: "LickPart1LegatoEngine", preferMinFret: 5, preferLowString: 1,
     backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 8, suffix: "5", intervals: [0, 7, 12], groove: "power" },
+      chord(0, "5", [0, 7, 12], "power"), chord(8, "5", [0, 7, 12], "power"),
+      chord(10, "5", [0, 7, 12], "power"), chord(0, "5", [0, 7, 12], "power"),
     ],
     events: [
-      ev(0, { accent: true, link: "HammerOn", pick: "down" }), ev(1, { link: "HammerOn", pick: "hammer" }), ev(3, { pick: "hammer" }),
-      ev(3, { accent: true, link: "PullOff", pick: "down" }), ev(1, { link: "PullOff", pick: "pull" }), ev(0, { pick: "pull" }),
-      ev(5, { accent: true, link: "HammerOn", pick: "down" }), ev(7, { link: "HammerOn", pick: "hammer" }), ev(8, { pick: "hammer" }),
-      ev(7, { accent: true, pick: "down" }), null, ev(5, { pick: "up" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(8, { link: "HammerOn", pick: "hammer" }), ev(10, { pick: "hammer" }),
-      ev(10, { accent: true, link: "PullOff", pick: "down" }), ev(8, { link: "PullOff", pick: "pull" }), ev(7, { pick: "pull" }),
-      ev(10, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null,
-      ev(11, { link: "HammerOn", pick: "down" }), ev(12, { accent: true, pick: "hammer" }), null,
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, link: "HammerOn", pick: "down" }),
+        1: ev(1, { link: "HammerOn", pick: "hammer" }),
+        2: ev(3, { span: 4, vibrato: 18, accent: true, pick: "hammer" }),
+        7: ev(3, { link: "PullOff", pick: "down" }),
+        8: ev(1, { link: "PullOff", pick: "pull" }),
+        9: ev(0, { span: 3, gate: 0.72, pick: "pull" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(5, { accent: true, link: "HammerOn", pick: "down" }),
+        1: ev(7, { link: "HammerOn", pick: "hammer" }),
+        2: ev(8, { span: 4, vibrato: 20, accent: true, pick: "hammer" }),
+        6: ev(8, { link: "PullOff", pick: "down" }),
+        7: ev(7, { link: "PullOff", pick: "pull" }),
+        8: ev(5, { pick: "pull" }),
+        9: ev(7, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(7, { accent: true, link: "HammerOn", pick: "down" }),
+        1: ev(8, { link: "HammerOn", pick: "hammer" }),
+        2: ev(10, { link: "HammerOn", pick: "hammer" }),
+        3: ev(11, { span: 3, accent: true, vibrato: 20, pick: "hammer" }),
+        6: ev(10, { span: 3, bend: 2, release: true, accent: true, pick: "down" }),
+        9: ev(7, { span: 3, gate: 0.75, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(10, { accent: true, link: "PullOff", pick: "down" }),
+        1: ev(8, { link: "PullOff", pick: "pull" }),
+        2: ev(7, { pick: "pull" }),
+        3: ev(10, { link: "Slide", pick: "down" }),
+        4: ev(12, { span: 5, accent: true, vibrato: 28, pick: "up" }),
+      }),
     ],
   },
 
-  // Part 1C: Cross-finger Funk chromatic groove riff (chromatic, 16ths, 2 bars = 32 steps)
+  // 1C: Cross-finger Funk chromatic groove riff (4/4, 16ths, 4 bars)
   LickPart1SpiderGroove: {
-    pattern: "LickPart1SpiderGroove",
-    preferMinFret: 5,
-    preferLowString: 0,
+    pattern: "LickPart1SpiderGroove", preferMinFret: 5, preferLowString: 0,
     backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
+      chord(0, "m9", [3, 10, 14], "funk"), chord(5, "13", [4, 10, 21], "funk"),
+      chord(0, "m9", [3, 10, 14], "funk"), chord(5, "9", [4, 10, 14], "funk"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(2, { palmMute: true, pick: "up" }), ev(1, { palmMute: true, pick: "down" }), ev(3, { accent: true, pick: "up" }),
-      null, ev(0, { palmMute: true, pick: "down" }), ev(5, { accent: true, pick: "up" }), null,
-      ev(5, { pick: "down" }), ev(7, { palmMute: true, pick: "up" }), ev(6, { palmMute: true, pick: "down" }), ev(8, { accent: true, pick: "up" }),
-      ev(7, { link: "PullOff", pick: "down" }), ev(5, { pick: "pull" }), null, ev(3, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "up" }), ev(2, { palmMute: true, pick: "down" }), ev(5, { accent: true, pick: "up" }),
-      ev(7, { link: "HammerOn", pick: "down" }), ev(8, { link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), null,
-      ev(10, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(11, { palmMute: true, pick: "down" }), ev(10, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }), null, null, null,
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, gate: 0.56, pick: "down" }),
+        2: ev(2, { palmMute: true, velocity: 0.74, pick: "down" }),
+        3: ev(1, { palmMute: true, velocity: 0.72, pick: "up" }),
+        4: ev(3, { span: 2, accent: true, gate: 0.62, pick: "down" }),
+        8: ev(5, { velocity: 0.82, pick: "down" }),
+        9: ev(6, { link: "Slide", pick: "up" }),
+        10: ev(7, { span: 3, accent: true, gate: 0.68, pick: "down" }),
+        14: ev(5, { gate: 0.52, velocity: 0.78, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(5, { accent: true, gate: 0.58, pick: "down" }),
+        2: ev(7, { palmMute: true, velocity: 0.74, pick: "down" }),
+        3: ev(8, { link: "Slide", pick: "up" }),
+        4: ev(9, { span: 3, accent: true, vibrato: 15, pick: "down" }),
+        8: ev(7, { link: "PullOff", pick: "down" }),
+        9: ev(5, { gate: 0.55, pick: "pull" }),
+        12: ev(3, { span: 2, bend: 1, accent: true, pick: "down" }),
+        15: ev(0, { velocity: 0.76, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(0, { velocity: 0.76, pick: "down" }),
+        3: ev(3, { pick: "up" }),
+        4: ev(2, { palmMute: true, pick: "down" }),
+        5: ev(5, { accent: true, gate: 0.54, pick: "up" }),
+        8: ev(7, { link: "HammerOn", accent: true, pick: "down" }),
+        9: ev(8, { link: "PullOff", pick: "hammer" }),
+        10: ev(7, { span: 2, pick: "pull" }),
+        13: ev(10, { link: "Slide", pick: "down" }),
+        14: ev(12, { span: 2, accent: true, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(10, { gate: 0.56, pick: "down" }),
+        2: ev(12, { accent: true, gate: 0.52, pick: "down" }),
+        4: ev(11, { palmMute: true, velocity: 0.75, pick: "down" }),
+        5: ev(10, { link: "PullOff", pick: "up" }),
+        6: ev(7, { span: 2, pick: "pull" }),
+        10: ev(10, { velocity: 0.82, pick: "down" }),
+        11: ev(11, { link: "HammerOn", pick: "up" }),
+        12: ev(12, { span: 4, accent: true, vibrato: 18, pick: "hammer" }),
+      }),
     ],
   },
 
-  // Part 2B: Classic straight-16th hard rock minor pentatonic burst (minor_pent, 16ths, 2 bars = 32 steps)
+  // === Part 2: Pentatonic & Blues-Rock (3 Catalog Licks + AfterHours Study) ===
+
+  // 2A: Classic Blues-Rock Shuffle Solo (4/4, 8ths shuffle 2:1, 4 bars)
+  // Flow-inspired Call & Response: sparse 3-note pickup into soaring vibrato bend, generous pocket rests, motif repeat & climax.
+  LickPart2BluesRock: {
+    pattern: "LickPart2BluesRock", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "m7", [3, 7, 10], "shuffle"), chord(5, "m7", [3, 7, 10], "shuffle"),
+      chord(0, "m7", [3, 7, 10], "shuffle"), chord(7, "7", [4, 7, 10], "shuffle"),
+    ],
+    events: [
+      // Bar 1 (i7): Iconic 3-note singing call + huge pocket silence on beat 4
+      ...phraseBar(8, {
+        0: ev(3, { velocity: 0.78, pick: "down" }),
+        1: ev(5, { velocity: 0.86, pick: "up" }),
+        2: ev(10, { span: 4, bend: 2, vibrato: 28, accent: true, pick: "down" }),
+      }),
+      // Bar 2 (iv7): Soft vocal response landing squarely on 4 (root of iv7), leaving breathing space
+      ...phraseBar(8, {
+        1: ev(10, { velocity: 0.80, pick: "up" }),
+        2: ev(7, { link: "PullOff", velocity: 0.84, pick: "down" }),
+        3: ev(5, { span: 3, accent: true, vibrato: 24, pick: "pull" }),
+        6: ev(3, { gate: 0.56, velocity: 0.78, pick: "down" }),
+      }),
+      // Bar 3 (i7): Exact opening hook callback, then climbs into soaring high blues cry
+      ...phraseBar(8, {
+        0: ev(3, { velocity: 0.80, pick: "down" }),
+        1: ev(5, { velocity: 0.86, pick: "up" }),
+        2: ev(10, { span: 3, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        5: ev(12, { velocity: 0.88, pick: "up" }),
+        6: ev(15, { span: 2, bend: 2, vibrato: 28, accent: true, pick: "down" }),
+      }),
+      // Bar 4 (V7 -> i7): Crisp descent locking onto 5 (root of V7), b5 blue-note pull-off, warm root resolution + breath
+      ...phraseBar(8, {
+        0: ev(12, { link: "PullOff", accent: true, pick: "down" }),
+        1: ev(10, { pick: "pull" }),
+        2: ev(7, { link: "PullOff", accent: true, pick: "down" }),
+        3: ev(6, { gate: 0.62, velocity: 0.82, pick: "pull" }),
+        4: ev(3, { bend: 1, velocity: 0.88, pick: "down" }),
+        5: ev(0, { span: 2, accent: true, vibrato: 28, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 2B: Straight-16th hard rock minor pentatonic burst (4/4, 16ths, 4 bars)
   LickPart2ClassicRock: {
-    pattern: "LickPart2ClassicRock",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart2ClassicRock", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 10, suffix: "5", intervals: [0, 7, 12], groove: "power" },
+      chord(0, "5", [0, 7, 12], "power"), chord(10, "5", [0, 7, 12], "power"),
+      chord(8, "5", [0, 7, 12], "power"), chord(10, "5", [0, 7, 12], "power"),
     ],
     events: [
-      ev(10, { accent: true, link: "PullOff", pick: "down" }), ev(7, { pick: "pull" }), ev(10, { pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      ev(10, { link: "PullOff", pick: "down" }), ev(7, { pick: "pull" }), ev(5, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(10, { accent: true, link: "Slide", pick: "down" }), ev(12, { pick: "up" }), ev(15, { accent: true, link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }),
-      ev(15, { accent: true, pick: "down" }), null, ev(12, { pick: "up" }), null,
-      ev(15, { accent: true, link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), ev(10, { link: "PullOff", pick: "down" }), ev(7, { pick: "pull" }),
-      ev(10, { accent: true, link: "PullOff", pick: "down" }), ev(7, { pick: "pull" }), ev(5, { link: "PullOff", pick: "down" }), ev(3, { pick: "pull" }),
-      ev(5, { accent: true, link: "HammerOn", pick: "down" }), ev(7, { pick: "hammer" }), ev(10, { link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(16, {
+        0: ev(10, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        6: ev(10, { link: "PullOff", pick: "down" }),
+        7: ev(7, { pick: "pull" }),
+        8: ev(10, { accent: true, link: "PullOff", pick: "down" }),
+        9: ev(7, { pick: "pull" }),
+        10: ev(5, { link: "Slide", pick: "down" }),
+        11: ev(7, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(7, { velocity: 0.82, link: "Slide", pick: "down" }),
+        3: ev(10, { pick: "up" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 22, pick: "down" }),
+        10: ev(10, { link: "HammerOn", pick: "down" }),
+        11: ev(12, { pick: "hammer" }),
+        12: ev(15, { span: 4, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(15, { accent: true, link: "PullOff", pick: "down" }),
+        1: ev(12, { pick: "pull" }),
+        2: ev(10, { link: "PullOff", pick: "down" }),
+        3: ev(7, { pick: "pull" }),
+        4: ev(10, { accent: true, link: "PullOff", pick: "down" }),
+        5: ev(7, { pick: "pull" }),
+        6: ev(5, { link: "PullOff", pick: "down" }),
+        7: ev(3, { pick: "pull" }),
+        8: ev(5, { span: 4, bend: 2, release: true, accent: true, pick: "down" }),
+        12: ev(3, { span: 2, gate: 0.72, pick: "down" }),
+        15: ev(5, { velocity: 0.82, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(7, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        4: ev(10, { link: "HammerOn", pick: "down" }),
+        5: ev(12, { pick: "hammer" }),
+        6: ev(15, { span: 2, gate: 0.7, accent: true, pick: "down" }),
+        10: ev(10, { span: 6, bend: 2, vibrato: 30, accent: true, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 2C: Bright major pentatonic Southern-Rock / melodic solo (major_pent, 8ths, 4 bars = 32 steps)
+  // 2C: Bright major pentatonic Southern-Rock solo (4/4, 8ths, 4 bars)
   LickPart2MajPent: {
-    pattern: "LickPart2MajPent",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart2MajPent", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 5, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "add9", [4, 7, 14], "pad"), chord(7, "", [4, 7, 12], "pad"),
+      chord(9, "m7", [3, 7, 10], "pad"), chord(5, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, link: "HammerOn", pick: "down" }), ev(2, { link: "Slide", pick: "hammer" }), ev(4, { accent: true, pick: "down" }), ev(7, { pick: "up" }),
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }), ev(12, { pick: "hammer" }), ev(9, { pick: "down" }), null,
-      ev(12, { accent: true, link: "Slide", pick: "down" }), ev(14, { pick: "up" }), ev(16, { accent: true, link: "PullOff", pick: "down" }), ev(14, { pick: "pull" }),
-      ev(12, { pick: "down" }), ev(9, { pick: "up" }), ev(7, { accent: true, pick: "down" }), null,
-      ev(9, { accent: true, link: "Slide", pick: "down" }), ev(12, { pick: "up" }), ev(14, { link: "HammerOn", pick: "down" }), ev(16, { accent: true, pick: "hammer" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(4, { accent: true, link: "Slide", pick: "down" }), ev(7, { pick: "up" }), ev(9, { link: "HammerOn", pick: "down" }), ev(12, { accent: true, pick: "hammer" }),
-      null, null, null, null,
+      ...phraseBar(8, {
+        1: ev(0, { velocity: 0.82, link: "HammerOn", pick: "down" }),
+        2: ev(2, { link: "Slide", pick: "hammer" }),
+        3: ev(4, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        6: ev(7, { link: "Slide", pick: "down" }),
+        7: ev(9, { pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(12, { span: 3, accent: true, vibrato: 20, pick: "down" }),
+        4: ev(9, { link: "PullOff", pick: "down" }),
+        5: ev(7, { pick: "pull" }),
+        6: ev(4, { span: 2, gate: 0.78, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(14, { span: 4, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+        4: ev(12, { link: "PullOff", pick: "down" }),
+        5: ev(9, { pick: "pull" }),
+        6: ev(7, { span: 2, vibrato: 16, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(2, { span: 2, bend: 2, release: true, accent: true, pick: "down" }),
+        2: ev(0, { gate: 0.72, pick: "down" }),
+        3: ev(9, { link: "Slide", velocity: 0.85, pick: "up" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 24, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 3B: Epic natural minor ballad solo climbing across CAGED boxes (natural_minor, 8ths, 4 bars = 32 steps)
+  // === Part 3: CAGED Five Shapes & Full-Neck Flow (3 Catalog Licks + FarShore Study) ===
+
+  // 3A: CAGED singing cross-neck melodic line (4/4, 8ths, 4 bars)
+  LickPart3CagedSinging: {
+    pattern: "LickPart3CagedSinging", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(9, "m9", [3, 10, 14], "pad"),
+      chord(5, "maj7", [4, 7, 11], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
+    ],
+    events: [
+      ...phraseBar(8, {
+        1: ev(4, { velocity: 0.84, pick: "up" }),
+        2: ev(7, { link: "Slide", pick: "down" }),
+        3: ev(9, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        6: ev(11, { link: "HammerOn", pick: "down" }),
+        7: ev(12, { pick: "hammer" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(14, { link: "Slide", velocity: 0.86, pick: "down" }),
+        1: ev(16, { span: 3, accent: true, vibrato: 22, pick: "up" }),
+        5: ev(14, { link: "PullOff", pick: "down" }),
+        6: ev(12, { span: 2, vibrato: 16, pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(11, { span: 4, bend: 1, vibrato: 26, accent: true, pick: "down" }),
+        4: ev(9, { link: "HammerOn", pick: "down" }),
+        5: ev(12, { pick: "hammer" }),
+        6: ev(16, { span: 2, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(14, { span: 2, bend: 2, release: true, accent: true, pick: "down" }),
+        2: ev(11, { link: "PullOff", pick: "down" }),
+        3: ev(9, { pick: "pull" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 24, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 3B: Epic natural minor ballad solo climbing across CAGED boxes (4/4, 8ths, 4 bars)
   LickPart3MinorBallad: {
-    pattern: "LickPart3MinorBallad",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart3MinorBallad", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "m", intervals: [0, 3, 7], groove: "pad" },
-      { rootOffset: 8, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 3, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 10, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "m9", [3, 7, 10, 14], "pad"), chord(8, "maj7", [4, 7, 11], "pad"),
+      chord(3, "add9", [4, 7, 14], "pad"), chord(10, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "up" }), ev(7, { accent: true, link: "Slide", pick: "down" }), ev(8, { pick: "up" }),
-      ev(7, { link: "PullOff", pick: "down" }), ev(5, { pick: "pull" }), ev(3, { accent: true, pick: "down" }), null,
-      ev(8, { accent: true, link: "HammerOn", pick: "down" }), ev(10, { pick: "hammer" }), ev(12, { accent: true, pick: "down" }), ev(15, { pick: "up" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), ev(10, { accent: true, pick: "down" }), null,
-      ev(15, { accent: true, link: "Slide", pick: "down" }), ev(17, { pick: "up" }), ev(15, { link: "PullOff", pick: "down" }), ev(14, { pick: "pull" }),
-      ev(12, { accent: true, pick: "down" }), ev(10, { pick: "up" }), ev(8, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(10, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null, null,
-      ev(10, { link: "HammerOn", pick: "down" }), ev(12, { accent: true, pick: "hammer" }), null, null,
+      ...phraseBar(8, {
+        0: ev(0, { span: 2, velocity: 0.84, pick: "down" }),
+        2: ev(3, { link: "Slide", pick: "down" }),
+        3: ev(7, { span: 4, accent: true, vibrato: 24, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(8, { span: 2, accent: true, vibrato: 18, pick: "down" }),
+        2: ev(7, { link: "PullOff", pick: "down" }),
+        3: ev(5, { pick: "pull" }),
+        4: ev(8, { link: "Slide", pick: "down" }),
+        5: ev(12, { span: 3, accent: true, vibrato: 22, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(14, { span: 4, bend: 1, vibrato: 30, accent: true, pick: "down" }),
+        4: ev(15, { link: "PullOff", pick: "down" }),
+        5: ev(14, { link: "PullOff", pick: "pull" }),
+        6: ev(12, { span: 2, vibrato: 18, pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(10, { span: 2, bend: 2, release: true, accent: true, pick: "down" }),
+        2: ev(7, { link: "PullOff", pick: "down" }),
+        3: ev(5, { pick: "pull" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 28, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 3C: Diagonal CAGED connector run with breath rests (major, 16ths, 2 bars = 32 steps)
+  // 3C: Diagonal CAGED connector run with breath rests (4/4, 16ths, 4 bars)
   LickPart3CagedHighway: {
-    pattern: "LickPart3CagedHighway",
-    preferMinFret: 3,
-    preferLowString: 1,
+    pattern: "LickPart3CagedHighway", preferMinFret: 5, preferLowString: 1,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
+      chord(0, "maj9", [4, 11, 14], "fusion"), chord(5, "maj9", [4, 11, 14], "fusion"),
+      chord(9, "m9", [3, 10, 14], "fusion"), chord(7, "13", [4, 10, 21], "fusion"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(2, { pick: "up" }), ev(4, { link: "Slide", pick: "down" }), ev(5, { pick: "up" }),
-      ev(7, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(11, { link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, ev(14, { pick: "down" }), ev(16, { accent: true, link: "PullOff", pick: "up" }), ev(14, { pick: "pull" }),
-      ev(12, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(9, { pick: "down" }), null,
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }), ev(11, { pick: "hammer" }), ev(12, { link: "Slide", pick: "down" }), ev(14, { pick: "up" }),
-      ev(16, { accent: true, pick: "down" }), ev(17, { pick: "up" }), ev(16, { link: "PullOff", pick: "down" }), ev(14, { pick: "pull" }),
-      ev(12, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }), null, null, null,
+      ...phraseBar(16, {
+        2: ev(0, { velocity: 0.78, pick: "down" }),
+        3: ev(2, { pick: "up" }),
+        4: ev(4, { link: "Slide", pick: "down" }),
+        5: ev(7, { span: 3, accent: true, vibrato: 16, pick: "up" }),
+        10: ev(9, { link: "Slide", pick: "down" }),
+        11: ev(11, { pick: "up" }),
+        12: ev(12, { span: 4, accent: true, vibrato: 18, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(11, { velocity: 0.8, link: "Slide", pick: "down" }),
+        3: ev(14, { pick: "up" }),
+        4: ev(16, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+        10: ev(17, { link: "PullOff", pick: "down" }),
+        11: ev(16, { link: "PullOff", pick: "pull" }),
+        12: ev(14, { span: 3, gate: 0.76, pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(12, { span: 2, accent: true, pick: "down" }),
+        4: ev(9, { link: "HammerOn", pick: "down" }),
+        5: ev(11, { link: "Slide", pick: "hammer" }),
+        6: ev(12, { span: 2, pick: "up" }),
+        10: ev(14, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        14: ev(12, { span: 2, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(11, { link: "PullOff", accent: true, pick: "down" }),
+        1: ev(9, { pick: "pull" }),
+        2: ev(7, { span: 2, gate: 0.72, pick: "down" }),
+        6: ev(9, { link: "Slide", velocity: 0.84, pick: "down" }),
+        7: ev(11, { pick: "up" }),
+        8: ev(12, { span: 6, accent: true, vibrato: 24, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 4B: Offbeat syncopated bounce phrase (major_pent, 16ths, 2 bars = 32 steps)
+  // === Part 4: 3-Note Sequences & Cross-Beat Displacement (3 Licks) ===
+
+  // 4A: Fusion 3-over-4 cross-beat displacement lick (4/4, 16ths, 4 bars)
+  LickPart4Crossbeat: {
+    pattern: "LickPart4Crossbeat", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "13", [4, 10, 21], "fusion"),
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "9", [4, 10, 14], "fusion"),
+    ],
+    events: [
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(3, { pick: "up" }), 2: ev(5, { pick: "down" }),
+        3: ev(3, { accent: true, pick: "up" }), 4: ev(5, { pick: "down" }), 5: ev(7, { pick: "up" }),
+        6: ev(5, { accent: true, pick: "down" }), 7: ev(7, { pick: "up" }), 8: ev(10, { span: 4, accent: true, vibrato: 18, pick: "down" }),
+        14: ev(7, { gate: 0.56, velocity: 0.8, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(10, { accent: true, pick: "down" }), 1: ev(7, { pick: "up" }), 2: ev(5, { pick: "down" }),
+        3: ev(7, { accent: true, pick: "up" }), 4: ev(5, { pick: "down" }), 5: ev(3, { pick: "up" }),
+        6: ev(5, { span: 3, bend: 2, release: true, accent: true, pick: "down" }),
+        10: ev(3, { span: 2, gate: 0.65, pick: "down" }),
+        13: ev(0, { span: 3, vibrato: 14, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(7, { accent: true, pick: "down" }), 3: ev(10, { pick: "up" }), 4: ev(12, { pick: "down" }),
+        5: ev(10, { accent: true, pick: "up" }), 6: ev(12, { pick: "down" }), 7: ev(15, { pick: "up" }),
+        8: ev(15, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        13: ev(12, { link: "PullOff", pick: "down" }), 14: ev(10, { span: 2, pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(12, { accent: true, pick: "down" }), 1: ev(10, { pick: "up" }), 2: ev(7, { pick: "down" }),
+        3: ev(10, { accent: true, pick: "up" }), 4: ev(7, { pick: "down" }), 5: ev(5, { pick: "up" }),
+        6: ev(7, { accent: true, link: "Slide", pick: "down" }), 7: ev(10, { span: 2, pick: "up" }),
+        10: ev(12, { span: 6, accent: true, vibrato: 22, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 4B: Offbeat syncopated bounce phrase (4/4, 16ths, 4 bars)
   LickPart4OffbeatBounce: {
-    pattern: "LickPart4OffbeatBounce",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart4OffbeatBounce", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
-      { rootOffset: 7, suffix: "7", intervals: [0, 4, 7, 10], groove: "funk" },
+      chord(0, "maj9", [4, 11, 14], "funk"), chord(7, "13", [4, 10, 21], "funk"),
+      chord(9, "m9", [3, 10, 14], "funk"), chord(5, "maj9", [4, 11, 14], "funk"),
     ],
     events: [
-      ev(0, { pick: "down" }), ev(2, { pick: "up" }), ev(4, { accent: true, pick: "down" }), ev(2, { pick: "up" }),
-      ev(4, { pick: "down" }), ev(7, { pick: "up" }), ev(9, { accent: true, pick: "down" }), null,
-      ev(7, { pick: "down" }), ev(9, { pick: "up" }), ev(12, { accent: true, pick: "down" }), ev(9, { pick: "up" }),
-      ev(12, { pick: "down" }), ev(14, { pick: "up" }), ev(16, { accent: true, pick: "down" }), null,
-      ev(14, { pick: "down" }), ev(12, { pick: "up" }), ev(14, { accent: true, link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }),
-      ev(9, { pick: "down" }), ev(7, { pick: "up" }), ev(9, { accent: true, pick: "down" }), null,
-      ev(4, { pick: "down" }), ev(7, { pick: "up" }), ev(9, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(16, {
+        2: ev(4, { accent: true, gate: 0.56, pick: "down" }),
+        4: ev(2, { velocity: 0.78, pick: "down" }),
+        6: ev(4, { accent: true, link: "Slide", pick: "down" }),
+        7: ev(7, { span: 3, vibrato: 16, pick: "up" }),
+        12: ev(9, { gate: 0.52, accent: true, pick: "down" }),
+        14: ev(12, { span: 2, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(14, { span: 3, bend: 2, accent: true, vibrato: 20, pick: "down" }),
+        6: ev(12, { gate: 0.55, pick: "down" }),
+        8: ev(9, { link: "PullOff", pick: "down" }),
+        9: ev(7, { pick: "pull" }),
+        10: ev(9, { span: 3, accent: true, vibrato: 15, pick: "down" }),
+        14: ev(7, { gate: 0.54, velocity: 0.78, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        2: ev(9, { accent: true, link: "HammerOn", pick: "down" }),
+        3: ev(12, { pick: "hammer" }),
+        6: ev(14, { accent: true, gate: 0.56, pick: "down" }),
+        8: ev(12, { velocity: 0.8, pick: "down" }),
+        10: ev(16, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        14: ev(14, { link: "PullOff", pick: "down" }),
+        15: ev(12, { pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(9, { span: 2, gate: 0.65, pick: "down" }),
+        4: ev(2, { span: 2, bend: 2, release: true, accent: true, pick: "down" }),
+        7: ev(4, { velocity: 0.82, pick: "up" }),
+        8: ev(7, { link: "Slide", pick: "down" }),
+        9: ev(9, { pick: "up" }),
+        10: ev(12, { span: 6, accent: true, vibrato: 22, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 4C: Driving rock triplet sequence solo (minor_pent, triplets, 2 bars = 24 steps)
+  // 4C: Driving rock triplet sequence solo (4/4, triplets, 4 bars)
   LickPart4TripletRock: {
-    pattern: "LickPart4TripletRock",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart4TripletRock", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 10, suffix: "5", intervals: [0, 7, 12], groove: "power" },
+      chord(0, "5", [0, 7, 12], "power"), chord(10, "5", [0, 7, 12], "power"),
+      chord(8, "5", [0, 7, 12], "power"), chord(7, "5", [0, 7, 12], "power"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(3, { pick: "up" }), ev(5, { pick: "down" }),
-      ev(3, { accent: true, pick: "up" }), ev(5, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(5, { accent: true, pick: "down" }), ev(7, { pick: "up" }), ev(10, { pick: "down" }),
-      ev(7, { accent: true, pick: "up" }), ev(10, { pick: "down" }), ev(12, { pick: "up" }),
-      ev(15, { accent: true, link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), ev(10, { pick: "up" }),
-      ev(12, { accent: true, link: "PullOff", pick: "down" }), ev(10, { pick: "pull" }), ev(7, { pick: "up" }),
-      ev(10, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null,
-      ev(15, { accent: true, pick: "down" }), null, null,
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(3, { pick: "up" }), 2: ev(5, { pick: "down" }),
+        3: ev(7, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+        9: ev(3, { velocity: 0.84, pick: "down" }), 10: ev(5, { pick: "up" }), 11: ev(7, { pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(5, { accent: true, pick: "down" }), 1: ev(7, { pick: "up" }), 2: ev(10, { pick: "down" }),
+        3: ev(7, { accent: true, pick: "up" }), 4: ev(10, { pick: "down" }), 5: ev(12, { pick: "up" }),
+        6: ev(10, { span: 6, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(15, { span: 4, bend: 2, vibrato: 28, accent: true, pick: "down" }),
+        6: ev(15, { accent: true, link: "PullOff", pick: "down" }), 7: ev(12, { pick: "pull" }), 8: ev(10, { pick: "up" }),
+        9: ev(12, { accent: true, link: "PullOff", pick: "down" }), 10: ev(10, { pick: "pull" }), 11: ev(7, { pick: "up" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(10, { span: 3, bend: 2, release: true, accent: true, pick: "down" }),
+        3: ev(7, { link: "PullOff", pick: "down" }), 4: ev(5, { pick: "pull" }), 5: ev(7, { pick: "up" }),
+        6: ev(12, { span: 6, accent: true, vibrato: 28, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 5B: Diatonic 4-note sequence heroic climb (major, 16ths, 2 bars = 32 steps)
+  // === Part 5: 4/5-Note Sequences & Compound Rhythms (3 Licks) ===
+
+  // 5A: Modern rock cascading 4-note sequence + 3+3+2 Tresillo hook (4/4, 16ths, 4 bars)
+  LickPart5Cascade: {
+    pattern: "LickPart5Cascade", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "m7", [3, 7, 10], "power"), chord(10, "add9", [4, 7, 14], "power"),
+      chord(8, "maj7", [4, 7, 11], "power"), chord(10, "", [4, 7, 12], "power"),
+    ],
+    events: [
+      ...phraseBar(16, {
+        0: ev(15, { span: 4, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+        4: ev(15, { accent: true, pick: "down" }), 5: ev(12, { pick: "up" }), 6: ev(10, { pick: "down" }), 7: ev(7, { pick: "up" }),
+        8: ev(12, { accent: true, pick: "down" }), 9: ev(10, { pick: "up" }), 10: ev(7, { pick: "down" }), 11: ev(5, { pick: "up" }),
+        12: ev(7, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(7, { accent: true, gate: 0.65, pick: "down" }), 1: ev(10, { pick: "up" }), 2: ev(12, { pick: "down" }),
+        3: ev(10, { accent: true, gate: 0.65, pick: "up" }), 4: ev(12, { pick: "down" }), 5: ev(15, { pick: "up" }),
+        6: ev(12, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+        12: ev(10, { span: 4, bend: 2, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(12, { accent: true, pick: "down" }), 1: ev(10, { pick: "up" }), 2: ev(7, { pick: "down" }), 3: ev(5, { pick: "up" }),
+        4: ev(10, { accent: true, pick: "down" }), 5: ev(7, { pick: "up" }), 6: ev(5, { pick: "down" }), 7: ev(3, { pick: "up" }),
+        8: ev(5, { span: 4, bend: 2, release: true, accent: true, pick: "down" }),
+        12: ev(3, { span: 2, gate: 0.72, pick: "down" }),
+        15: ev(5, { velocity: 0.82, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(7, { accent: true, pick: "down" }), 1: ev(10, { pick: "up" }), 2: ev(12, { pick: "down" }),
+        3: ev(10, { accent: true, link: "HammerOn", pick: "up" }), 4: ev(12, { pick: "hammer" }), 5: ev(15, { pick: "down" }),
+        6: ev(10, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        10: ev(12, { span: 6, accent: true, vibrato: 26, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 5B: Diatonic 4-note sequence heroic climb (4/4, 16ths, 4 bars)
   LickPart5DiatonicClimb: {
-    pattern: "LickPart5DiatonicClimb",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart5DiatonicClimb", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(5, "maj9", [4, 11, 14], "pad"),
+      chord(9, "m9", [3, 10, 14], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(2, { pick: "up" }), ev(4, { pick: "down" }), ev(5, { pick: "up" }),
-      ev(2, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(5, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(4, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }), ev(9, { pick: "up" }),
-      ev(7, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(11, { pick: "down" }), ev(12, { pick: "up" }),
-      ev(16, { accent: true, pick: "down" }), ev(14, { pick: "up" }), ev(12, { pick: "down" }), ev(11, { pick: "up" }),
-      ev(14, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(11, { pick: "down" }), ev(9, { pick: "up" }),
-      ev(11, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null, null,
-      ev(16, { accent: true, pick: "down" }), null, null, null,
+      ...phraseBar(16, {
+        0: ev(4, { span: 4, accent: true, vibrato: 18, pick: "down" }),
+        4: ev(0, { accent: true, pick: "down" }), 5: ev(2, { pick: "up" }), 6: ev(4, { pick: "down" }), 7: ev(5, { pick: "up" }),
+        8: ev(2, { accent: true, pick: "down" }), 9: ev(4, { pick: "up" }), 10: ev(5, { pick: "down" }), 11: ev(7, { pick: "up" }),
+        12: ev(9, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(5, { accent: true, pick: "down" }), 1: ev(7, { pick: "up" }), 2: ev(9, { pick: "down" }), 3: ev(11, { pick: "up" }),
+        4: ev(7, { accent: true, pick: "down" }), 5: ev(9, { pick: "up" }), 6: ev(11, { pick: "down" }), 7: ev(12, { pick: "up" }),
+        8: ev(16, { span: 5, accent: true, vibrato: 22, pick: "down" }),
+        14: ev(14, { span: 2, velocity: 0.84, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(14, { span: 5, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+        6: ev(16, { link: "PullOff", pick: "down" }), 7: ev(14, { pick: "pull" }),
+        8: ev(16, { accent: true, pick: "down" }), 9: ev(14, { pick: "up" }), 10: ev(12, { pick: "down" }), 11: ev(11, { pick: "up" }),
+        12: ev(12, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(14, { accent: true, pick: "down" }), 1: ev(12, { pick: "up" }), 2: ev(11, { pick: "down" }), 3: ev(9, { pick: "up" }),
+        4: ev(11, { span: 4, bend: 1, vibrato: 24, accent: true, pick: "down" }),
+        8: ev(12, { span: 8, accent: true, vibrato: 26, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 5C: Modern 5-note grouping drifting phrase (major, 16ths, 2 bars = 32 steps)
+  // 5C: Modern 5-note grouping drifting phrase (4/4, 16ths, 4 bars)
   LickPart5Seq5Modern: {
-    pattern: "LickPart5Seq5Modern",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart5Seq5Modern", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
+      chord(0, "maj9", [4, 11, 14], "fusion"), chord(5, "maj9", [4, 11, 14], "fusion"),
+      chord(2, "m9", [3, 10, 14], "fusion"), chord(7, "13", [4, 10, 21], "fusion"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(2, { pick: "up" }), ev(4, { pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }),
-      ev(2, { accent: true, pick: "up" }), ev(4, { pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }), ev(9, { pick: "up" }),
-      ev(4, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }), ev(9, { pick: "up" }), ev(11, { pick: "down" }),
-      null,
-      ev(12, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }), ev(5, { pick: "down" }),
-      ev(11, { accent: true, pick: "up" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }), ev(5, { pick: "down" }), ev(4, { pick: "up" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(9, { pick: "hammer" }), ev(12, { accent: true, pick: "down" }), null,
-      null, null,
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(2, { pick: "up" }), 2: ev(4, { pick: "down" }), 3: ev(5, { pick: "up" }), 4: ev(7, { pick: "down" }),
+        5: ev(2, { accent: true, pick: "up" }), 6: ev(4, { pick: "down" }), 7: ev(5, { pick: "up" }), 8: ev(7, { pick: "down" }), 9: ev(9, { span: 4, accent: true, vibrato: 16, pick: "up" }),
+        14: ev(11, { span: 2, velocity: 0.82, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(5, { accent: true, pick: "down" }), 1: ev(7, { pick: "up" }), 2: ev(9, { pick: "down" }), 3: ev(11, { pick: "up" }), 4: ev(12, { pick: "down" }),
+        5: ev(16, { span: 5, accent: true, vibrato: 20, pick: "up" }),
+        11: ev(14, { link: "PullOff", pick: "down" }), 12: ev(12, { span: 3, gate: 0.78, pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(14, { accent: true, pick: "down" }), 1: ev(12, { pick: "up" }), 2: ev(11, { pick: "down" }), 3: ev(9, { pick: "up" }), 4: ev(7, { pick: "down" }),
+        5: ev(12, { accent: true, pick: "up" }), 6: ev(11, { pick: "down" }), 7: ev(9, { pick: "up" }), 8: ev(7, { pick: "down" }), 9: ev(5, { span: 3, gate: 0.72, pick: "up" }),
+        13: ev(7, { link: "HammerOn", pick: "down" }), 14: ev(9, { span: 2, pick: "hammer" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(11, { span: 3, bend: 1, accent: true, vibrato: 20, pick: "down" }),
+        4: ev(9, { link: "PullOff", pick: "down" }), 5: ev(7, { pick: "pull" }),
+        6: ev(11, { link: "Slide", pick: "down" }), 7: ev(14, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        10: ev(12, { span: 6, accent: true, vibrato: 22, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 6B: Fusion quartal 4th leaps solo (minor_pent, 8ths, 4 bars = 32 steps)
+  // === Part 6: Wide Interval Leaps (3 Licks) ===
+
+  // 6A: Modern Fusion 3rds & 4ths wide-interval melody (4/4, 8ths, 4 bars)
+  LickPart6Intervals: {
+    pattern: "LickPart6Intervals", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "maj9", [4, 11, 14], "fusion"), chord(5, "maj9", [4, 11, 14], "fusion"),
+      chord(2, "m9", [3, 10, 14], "fusion"), chord(7, "13", [4, 10, 21], "fusion"),
+    ],
+    events: [
+      ...phraseBar(8, {
+        1: ev(0, { velocity: 0.82, pick: "up" }),
+        2: ev(4, { pick: "down" }),
+        3: ev(9, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        6: ev(7, { gate: 0.68, pick: "down" }),
+        7: ev(11, { pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(16, { span: 3, accent: true, vibrato: 20, pick: "down" }),
+        3: ev(12, { pick: "up" }),
+        4: ev(7, { pick: "down" }),
+        5: ev(14, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(17, { accent: true, pick: "down" }),
+        1: ev(12, { pick: "up" }),
+        2: ev(14, { span: 2, vibrato: 16, pick: "down" }),
+        4: ev(9, { pick: "down" }),
+        5: ev(11, { link: "PullOff", pick: "up" }),
+        6: ev(7, { span: 2, pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(9, { accent: true, pick: "down" }),
+        1: ev(4, { gate: 0.65, pick: "up" }),
+        2: ev(7, { pick: "down" }),
+        3: ev(11, { velocity: 0.88, pick: "up" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 22, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 6B: Fusion quartal 4th leaps solo (4/4, 16ths, 4 bars)
+  // Syncopated 16th-note quartal motif (A-B-A'-C): stacked 4ths locking against the snare pocket with crisp breathing space.
   LickPart6QuartalFusion: {
-    pattern: "LickPart6QuartalFusion",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart6QuartalFusion", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 5, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 10, suffix: "", intervals: [0, 4, 7], groove: "funk" },
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "m9", [3, 10, 14], "fusion"),
+      chord(10, "add9", [4, 7, 14], "fusion"), chord(0, "m9", [3, 10, 14], "fusion"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(3, { pick: "down" }), ev(7, { accent: true, pick: "up" }),
-      ev(5, { pick: "down" }), ev(10, { accent: true, pick: "up" }), ev(12, { pick: "down" }), null,
-      ev(7, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(10, { pick: "down" }), ev(15, { accent: true, pick: "up" }),
-      ev(12, { pick: "down" }), ev(7, { pick: "up" }), ev(10, { accent: true, pick: "down" }), null,
-      ev(15, { accent: true, pick: "down" }), ev(10, { pick: "up" }), ev(12, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(10, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }), ev(3, { pick: "up" }),
-      ev(5, { accent: true, link: "Slide", pick: "down" }), ev(7, { pick: "up" }), ev(12, { accent: true, pick: "down" }), null,
-      null, null, null, null,
+      // Bar 1 (im9): Syncopated 1-4-b7 stacked 4ths motif A -> short high stab -> quartal slide answer
+      ...phraseBar(16, {
+        2: ev(0, { velocity: 0.80, pick: "down" }),
+        3: ev(5, { pick: "up" }),
+        4: ev(10, { span: 3, accent: true, vibrato: 16, pick: "down" }),
+        8: ev(12, { gate: 0.54, velocity: 0.82, pick: "down" }),
+        10: ev(7, { link: "Slide", velocity: 0.84, pick: "down" }),
+        11: ev(10, { span: 3, accent: true, vibrato: 16, pick: "up" }),
+      }),
+      // Bar 2 (ivm9): Stacked 4ths lifted onto 4-b7-b3' (chord tones of ivm9) -> crisp cascading tail
+      ...phraseBar(16, {
+        2: ev(5, { velocity: 0.82, pick: "down" }),
+        3: ev(10, { pick: "up" }),
+        4: ev(15, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        8: ev(17, { link: "PullOff", accent: true, pick: "down" }),
+        9: ev(15, { pick: "pull" }),
+        10: ev(10, { gate: 0.58, pick: "down" }),
+        12: ev(12, { span: 2, velocity: 0.84, gate: 0.72, pick: "down" }),
+      }),
+      // Bar 3 (bVIIadd9): Motif A' callback on 5-1'-4' -> snappy 16th quartal burst landing on b7 (root of bVII)
+      ...phraseBar(16, {
+        2: ev(7, { velocity: 0.82, pick: "down" }),
+        3: ev(12, { pick: "up" }),
+        4: ev(17, { span: 3, accent: true, vibrato: 20, pick: "down" }),
+        8: ev(15, { accent: true, pick: "down" }),
+        9: ev(10, { pick: "up" }),
+        10: ev(12, { pick: "down" }),
+        11: ev(7, { pick: "up" }),
+        12: ev(10, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      // Bar 4 (im9): Sleek quartal fusion turnaround -> smooth pull-off home to warm root 0 + breath
+      ...phraseBar(16, {
+        0: ev(7, { span: 2, accent: true, vibrato: 16, pick: "down" }),
+        2: ev(12, { gate: 0.56, velocity: 0.82, pick: "down" }),
+        4: ev(5, { span: 2, accent: true, gate: 0.70, pick: "down" }),
+        6: ev(10, { velocity: 0.84, pick: "down" }),
+        7: ev(7, { link: "PullOff", pick: "up" }),
+        8: ev(5, { gate: 0.58, pick: "pull" }),
+        10: ev(3, { link: "PullOff", velocity: 0.84, pick: "down" }),
+        11: ev(0, { span: 4, accent: true, vibrato: 20, pick: "pull" }),
+      }),
     ],
   },
 
-  // Part 6C: Sweet pop ballad alternating 3rds intro (major, 8ths, 4 bars = 32 steps)
+  // 6C: Sweet pop ballad alternating 3rds intro (4/4, 8ths, 4 bars)
   LickPart6SweetThirds: {
-    pattern: "LickPart6SweetThirds",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart6SweetThirds", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(9, "m9", [3, 10, 14], "pad"),
+      chord(5, "maj7", [4, 7, 11], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(5, { pick: "down" }), ev(2, { pick: "up" }),
-      ev(4, { accent: true, pick: "down" }), ev(7, { pick: "up" }), ev(9, { accent: true, pick: "down" }), null,
-      ev(9, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(14, { pick: "down" }), ev(11, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }), ev(16, { pick: "up" }), ev(14, { accent: true, pick: "down" }), null,
-      ev(17, { accent: true, pick: "down" }), ev(14, { pick: "up" }), ev(16, { pick: "down" }), ev(12, { pick: "up" }),
-      ev(14, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(12, { pick: "down" }), ev(9, { pick: "up" }),
-      ev(11, { accent: true, pick: "down" }), ev(7, { pick: "up" }), ev(9, { link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(8, {
+        0: ev(0, { velocity: 0.84, pick: "down" }),
+        1: ev(4, { pick: "up" }),
+        2: ev(2, { pick: "down" }),
+        3: ev(7, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        7: ev(9, { velocity: 0.8, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(12, { span: 2, accent: true, vibrato: 16, pick: "down" }),
+        2: ev(9, { pick: "down" }),
+        3: ev(16, { span: 3, accent: true, vibrato: 20, pick: "up" }),
+        6: ev(14, { span: 2, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(14, { span: 4, bend: 2, vibrato: 24, accent: true, pick: "down" }),
+        4: ev(12, { pick: "down" }),
+        5: ev(16, { pick: "up" }),
+        6: ev(14, { link: "PullOff", pick: "down" }),
+        7: ev(11, { pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(12, { span: 2, accent: true, pick: "down" }),
+        2: ev(9, { pick: "down" }),
+        3: ev(11, { link: "Slide", pick: "up" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 24, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 7B: Country / Soul singing 6th interval melody (major, 8ths, 4 bars = 32 steps)
+  // === Part 7: Wide Intervals & String Skipping (3 Licks) ===
+
+  // 7A: Instrumental Rock wide string-skipping solo lick (4/4, 16ths, 4 bars)
+  LickPart7StringSkip: {
+    pattern: "LickPart7StringSkip", preferMinFret: 5, preferLowString: 1,
+    backing: [
+      chord(0, "m7", [3, 7, 10], "power"), chord(10, "add9", [4, 7, 14], "power"),
+      chord(8, "maj7", [4, 7, 11], "power"), chord(10, "", [4, 7, 12], "power"),
+    ],
+    events: [
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, link: "HammerOn", pick: "down" }), 1: ev(3, { pick: "hammer" }),
+        2: ev(10, { accent: true, link: "HammerOn", pick: "down" }), 3: ev(12, { span: 3, vibrato: 18, pick: "hammer" }),
+        8: ev(3, { link: "HammerOn", pick: "down" }), 9: ev(5, { pick: "hammer" }),
+        10: ev(12, { accent: true, link: "HammerOn", pick: "down" }), 11: ev(15, { span: 5, accent: true, vibrato: 22, pick: "hammer" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(5, { link: "HammerOn", accent: true, pick: "down" }), 1: ev(7, { pick: "hammer" }),
+        2: ev(15, { accent: true, link: "HammerOn", pick: "down" }), 3: ev(17, { span: 3, vibrato: 20, pick: "hammer" }),
+        8: ev(15, { span: 4, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+        13: ev(12, { link: "PullOff", pick: "down" }), 14: ev(10, { span: 2, pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(17, { accent: true, link: "PullOff", pick: "down" }), 1: ev(15, { pick: "pull" }),
+        2: ev(7, { link: "PullOff", pick: "down" }), 3: ev(5, { pick: "pull" }),
+        4: ev(15, { accent: true, link: "PullOff", pick: "down" }), 5: ev(12, { pick: "pull" }),
+        6: ev(5, { link: "PullOff", pick: "down" }), 7: ev(3, { pick: "pull" }),
+        8: ev(12, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+        14: ev(10, { span: 2, velocity: 0.84, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(10, { span: 4, bend: 2, release: true, accent: true, pick: "down" }),
+        4: ev(7, { gate: 0.68, pick: "down" }),
+        6: ev(10, { link: "Slide", pick: "down" }),
+        7: ev(12, { span: 9, accent: true, vibrato: 28, pick: "up" }),
+      }),
+    ],
+  },
+
+  // 7B: Country / Soul singing 6th interval melody (4/4, 8ths, 4 bars)
   LickPart7SixthBallad: {
-    pattern: "LickPart7SixthBallad",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart7SixthBallad", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 5, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "add9", [4, 7, 14], "pad"), chord(5, "maj7", [4, 7, 11], "pad"),
+      chord(9, "m7", [3, 7, 10], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(7, { pick: "down" }), ev(4, { pick: "up" }),
-      ev(2, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(12, { accent: true, pick: "down" }), null,
-      ev(5, { accent: true, pick: "down" }), ev(14, { pick: "up" }), ev(12, { pick: "down" }), ev(9, { pick: "up" }),
-      ev(7, { accent: true, pick: "down" }), ev(16, { pick: "up" }), ev(14, { accent: true, pick: "down" }), null,
-      ev(9, { accent: true, pick: "down" }), ev(17, { pick: "up" }), ev(16, { pick: "down" }), ev(12, { pick: "up" }),
-      ev(14, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(7, { pick: "down" }), ev(11, { pick: "up" }),
-      ev(7, { accent: true, pick: "down" }), ev(16, { pick: "up" }), ev(14, { link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(8, {
+        0: ev(0, { velocity: 0.84, pick: "down" }),
+        1: ev(9, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        5: ev(7, { pick: "down" }),
+        6: ev(4, { span: 2, gate: 0.78, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(5, { pick: "down" }),
+        1: ev(14, { span: 3, accent: true, vibrato: 20, pick: "up" }),
+        4: ev(12, { pick: "down" }),
+        5: ev(9, { pick: "up" }),
+        6: ev(7, { span: 2, vibrato: 16, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(9, { accent: true, pick: "down" }),
+        1: ev(17, { span: 2, pick: "up" }),
+        3: ev(16, { pick: "down" }),
+        4: ev(14, { span: 4, bend: 2, release: true, accent: true, vibrato: 24, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(7, { pick: "down" }),
+        1: ev(16, { span: 2, accent: true, pick: "up" }),
+        3: ev(14, { link: "Slide", pick: "down" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 24, pick: "up" }),
+      }),
     ],
   },
 
-  // Part 7C: Wide string-skipped triad triplet flourish (major, triplets, 2 bars = 24 steps)
+  // 7C: Wide string-skipped triad triplet flourish (4/4, triplets, 4 bars)
   LickPart7SkipArp: {
-    pattern: "LickPart7SkipArp",
-    preferMinFret: 5,
-    preferLowString: 1,
+    pattern: "LickPart7SkipArp", preferMinFret: 5, preferLowString: 1,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "neoclassical" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "neoclassical" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(9, "m9", [3, 10, 14], "pad"),
+      chord(5, "maj9", [4, 11, 14], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(7, { pick: "up" }), ev(16, { pick: "down" }),
-      ev(2, { accent: true, pick: "up" }), ev(9, { pick: "down" }), ev(17, { pick: "up" }),
-      ev(4, { accent: true, pick: "down" }), ev(11, { pick: "up" }), ev(19, { pick: "down" }),
-      ev(16, { accent: true, link: "PullOff", pick: "up" }), ev(12, { pick: "pull" }), ev(7, { pick: "down" }),
-      ev(5, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(17, { pick: "down" }),
-      ev(7, { accent: true, pick: "up" }), ev(14, { pick: "down" }), ev(19, { pick: "up" }),
-      ev(16, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(7, { pick: "down" }),
-      ev(12, { accent: true, pick: "down" }), null, null,
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(7, { pick: "up" }), 2: ev(16, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+        6: ev(2, { pick: "down" }), 7: ev(9, { pick: "up" }), 8: ev(17, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(4, { accent: true, pick: "down" }), 1: ev(11, { pick: "up" }), 2: ev(19, { span: 4, accent: true, vibrato: 24, pick: "down" }),
+        6: ev(16, { link: "PullOff", pick: "down" }), 7: ev(12, { pick: "pull" }), 8: ev(9, { span: 4, vibrato: 18, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(5, { accent: true, pick: "down" }), 1: ev(12, { pick: "up" }), 2: ev(17, { span: 4, accent: true, vibrato: 22, pick: "down" }),
+        6: ev(7, { pick: "down" }), 7: ev(14, { pick: "up" }), 8: ev(19, { span: 4, accent: true, vibrato: 24, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(14, { span: 3, bend: 2, release: true, accent: true, pick: "down" }),
+        3: ev(11, { pick: "down" }), 4: ev(7, { pick: "up" }), 5: ev(11, { pick: "down" }),
+        6: ev(12, { span: 6, accent: true, vibrato: 26, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 8B: Hendrix / R&B double-stop chord embellishment fill (major, 8ths, 4 bars = 32 steps)
+  // === Part 8: Double-Stops & Triad Grids (3 Catalog Licks + SideStreet Study) ===
+
+  // 8A: Neo-Soul / John Mayer double-stop hammer & slide fill (4/4, 16ths, 4 bars)
+  // Gospel-soul A-B-A'-C phrasing: double-stop hammer embellishments, snare-beat pocket air, and silky single-note fills.
+  LickPart8NeoSoul: {
+    pattern: "LickPart8NeoSoul", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "maj9", [4, 11, 14], "funk"), chord(9, "m9", [3, 10, 14], "funk"),
+      chord(2, "m9", [3, 10, 14], "funk"), chord(7, "13", [4, 10, 21], "funk"),
+    ],
+    events: [
+      // Bar 1 (Imaj9): Gospel double-stop hammer hook A -> snare breath -> sweet R&B pull-off into warm I dyad
+      ...phraseBar(16, {
+        0: ev([4, 7], { link: "HammerOn", accent: true }),
+        1: ev([4, 9], { span: 3, vibrato: 14 }),
+        6: ev([4, 7], { gate: 0.52, velocity: 0.80 }),
+        8: ev(9, { link: "PullOff", velocity: 0.84, pick: "down" }),
+        9: ev(7, { pick: "pull" }),
+        10: ev([0, 4], { span: 4, accent: true, vibrato: 14 }),
+      }),
+      // Bar 2 (vim9): Syncopated 3rd slide into vi -> sparkling high melody drop -> warm vi chord stop
+      ...phraseBar(16, {
+        2: ev([7, 11], { link: "Slide", velocity: 0.84 }),
+        3: ev([9, 12], { span: 3, accent: true, vibrato: 16 }),
+        7: ev(16, { velocity: 0.82, pick: "up" }),
+        8: ev(14, { link: "PullOff", accent: true, pick: "down" }),
+        9: ev(12, { pick: "pull" }),
+        10: ev([4, 9], { span: 3, gate: 0.72, accent: true }),
+      }),
+      // Bar 3 (iim9): Parallel gospel hammer callback A' on ii -> warm upward slide -> gentle turnaround
+      ...phraseBar(16, {
+        0: ev([5, 9], { link: "HammerOn", accent: true }),
+        1: ev([5, 11], { span: 3, vibrato: 14 }),
+        6: ev([5, 9], { gate: 0.52, velocity: 0.82 }),
+        8: ev([7, 11], { link: "Slide", velocity: 0.86 }),
+        9: ev([9, 12], { span: 3, accent: true, vibrato: 14 }),
+        13: ev(11, { velocity: 0.78, pick: "down" }),
+        14: ev(9, { gate: 0.60, pick: "up" }),
+      }),
+      // Bar 4 (V13): Soulful tritone guide-tone suspension -> parallel 3rd slide into warm V / Imaj9 shimmer
+      ...phraseBar(16, {
+        0: ev([5, 11], { span: 3, accent: true, vibrato: 14 }),
+        4: ev([4, 9], { gate: 0.54, velocity: 0.82 }),
+        6: ev(7, { link: "HammerOn", velocity: 0.82, pick: "down" }),
+        7: ev(9, { pick: "hammer" }),
+        8: ev([5, 9], { link: "Slide", velocity: 0.86 }),
+        9: ev([7, 11], { span: 5, accent: true, vibrato: 18 }),
+      }),
+    ],
+  },
+
+  // 8B: Hendrix / R&B double-stop chord embellishment fill (4/4, 8ths, 4 bars)
   LickPart8HendrixFill: {
-    pattern: "LickPart8HendrixFill",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart8HendrixFill", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "", intervals: [0, 4, 7], groove: "funk" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "funk" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 5, suffix: "", intervals: [0, 4, 7], groove: "funk" },
+      chord(0, "add9", [4, 7, 14], "funk"), chord(7, "", [4, 7, 12], "funk"),
+      chord(9, "m7", [3, 7, 10], "funk"), chord(5, "add9", [4, 7, 14], "funk"),
     ],
     events: [
-      ev([4, 7], { accent: true, link: "HammerOn" }), ev([4, 9], {}), ev([4, 7], { accent: true }), null,
-      ev([0, 4], {}), ev([2, 5], { link: "Slide" }), ev([4, 7], { accent: true }), null,
-      ev([7, 11], { accent: true, link: "HammerOn" }), ev([7, 12], {}), ev([7, 11], { accent: true }), null,
-      ev([2, 7], {}), ev([4, 9], { link: "Slide" }), ev([7, 11], { accent: true }), null,
-      ev([9, 12], { accent: true, link: "HammerOn" }), ev([9, 14], {}), ev([9, 12], { accent: true }), null,
-      ev([4, 9], {}), ev([7, 12], { accent: true }), ev([9, 14], {}), null,
-      ev([5, 9], { accent: true, link: "HammerOn" }), ev([5, 11], {}), ev([5, 9], {}), ev([4, 7], { accent: true }),
-      ev([0, 4], { accent: true }), null, null, null,
+      ...phraseBar(8, {
+        0: ev([4, 7], { accent: true, link: "HammerOn" }),
+        1: ev([4, 9], { span: 2 }),
+        3: ev([4, 7], { gate: 0.58 }),
+        5: ev([2, 5], { link: "Slide", velocity: 0.85 }),
+        6: ev([4, 7], { span: 2, accent: true }),
+      }),
+      ...phraseBar(8, {
+        0: ev([7, 11], { accent: true, link: "HammerOn" }),
+        1: ev([7, 12], { span: 2 }),
+        3: ev([7, 11], { gate: 0.6 }),
+        5: ev([4, 9], { link: "Slide" }),
+        6: ev([7, 11], { span: 2, accent: true }),
+      }),
+      ...phraseBar(8, {
+        0: ev([9, 12], { accent: true, link: "HammerOn" }),
+        1: ev([9, 14], { span: 2 }),
+        3: ev([9, 12], { gate: 0.6 }),
+        5: ev(12, { link: "PullOff", pick: "down" }),
+        6: ev(9, { span: 2, vibrato: 16, pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev([5, 9], { accent: true, link: "HammerOn" }),
+        1: ev([5, 11], { span: 2 }),
+        3: ev([5, 9], { gate: 0.6 }),
+        4: ev([4, 7], { span: 4, accent: true, vibrato: 18 }),
+      }),
     ],
   },
 
-  // Part 8C: Gospel / Blackbird open 10ths & 6ths ballad intro (major, 8ths, 4 bars = 32 steps)
+  // 8C: Gospel / Blackbird open 10ths & 6ths ballad intro (4/4, 8ths, 4 bars)
   LickPart8GospelTenths: {
-    pattern: "LickPart8GospelTenths",
-    preferMinFret: 3,
-    preferLowString: 0,
+    pattern: "LickPart8GospelTenths", preferMinFret: 3, preferLowString: 0,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(9, "m9", [3, 10, 14], "pad"),
+      chord(5, "maj7", [4, 7, 11], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev([0, 16], { accent: true }), null, ev([2, 17], {}), ev([4, 19], { accent: true }),
-      null, ev([4, 19], {}), ev([2, 17], {}), ev([0, 16], {}),
-      ev([9, 12], { accent: true }), null, ev([7, 16], {}), ev([9, 17], { accent: true }),
-      null, ev([7, 16], {}), ev([4, 12], {}), null,
-      ev([5, 14], { accent: true }), null, ev([7, 16], {}), ev([9, 17], { accent: true }),
-      null, ev([7, 16], {}), ev([5, 14], {}), ev([4, 12], {}),
-      ev([7, 11], { accent: true }), ev([9, 14], {}), ev([11, 16], { accent: true }), null,
-      ev([12, 16], { accent: true }), null, null, null,
+      ...phraseBar(8, {
+        0: ev([0, 16], { span: 2, accent: true }),
+        2: ev([2, 17], { velocity: 0.84 }),
+        3: ev([4, 19], { span: 3, accent: true, vibrato: 16 }),
+        6: ev([2, 17], { span: 2 }),
+      }),
+      ...phraseBar(8, {
+        0: ev([9, 12], { span: 2, accent: true }),
+        2: ev([7, 16], {}),
+        3: ev([9, 17], { span: 3, accent: true, vibrato: 16 }),
+        6: ev([7, 16], { span: 2 }),
+      }),
+      ...phraseBar(8, {
+        0: ev([5, 14], { span: 2, accent: true }),
+        2: ev([7, 16], {}),
+        3: ev([9, 17], { span: 3, accent: true, vibrato: 16 }),
+        6: ev([7, 16], {}),
+        7: ev([5, 14], {}),
+      }),
+      ...phraseBar(8, {
+        0: ev([7, 11], { span: 2, accent: true }),
+        2: ev([9, 14], {}),
+        3: ev([11, 16], { velocity: 0.88 }),
+        4: ev([12, 16], { span: 4, accent: true, vibrato: 20 }),
+      }),
     ],
   },
 
-  // Part 9B: Bright prog-rock major/minor 3-string sweep arpeggios (major, triplets, 4 bars = 48 steps)
+  // === Part 9: Diatonic Arpeggios & Sweep Picking (3 Licks) ===
+
+  // 9A: Neoclassical sweep-picking climax lick (4/4, triplets, 4 bars)
+  LickPart9Sweep: {
+    pattern: "LickPart9Sweep", preferMinFret: 5, preferLowString: 3,
+    backing: [
+      chord(0, "m", [3, 7, 12], "neoclassical"), chord(8, "", [4, 7, 12], "neoclassical"),
+      chord(5, "m", [3, 7, 12], "neoclassical"), chord(7, "7", [4, 7, 10], "neoclassical"),
+    ],
+    events: [
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(3, { pick: "down" }), 2: ev(7, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(7, { pick: "pull" }), 5: ev(3, { pick: "up" }),
+        6: ev(0, { accent: true, pick: "down" }), 7: ev(3, { pick: "down" }), 8: ev(7, { pick: "down" }),
+        9: ev(12, { span: 3, accent: true, vibrato: 24, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(3, { pick: "down" }), 2: ev(8, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(8, { pick: "pull" }), 5: ev(3, { pick: "up" }),
+        6: ev(8, { span: 6, accent: true, vibrato: 26, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(5, { pick: "down" }), 2: ev(8, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(8, { pick: "pull" }), 5: ev(5, { pick: "up" }),
+        6: ev(0, { accent: true, pick: "down" }), 7: ev(5, { pick: "down" }), 8: ev(8, { pick: "down" }),
+        9: ev(12, { span: 3, accent: true, vibrato: 22, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(2, { accent: true, pick: "down" }), 1: ev(5, { pick: "down" }), 2: ev(11, { link: "HammerOn", pick: "down" }),
+        3: ev(14, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(11, { pick: "pull" }), 5: ev(8, { pick: "up" }),
+        6: ev(11, { span: 6, bend: 1, vibrato: 30, accent: true, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 9B: Bright prog-rock major/minor 3-string sweep arpeggios (4/4, triplets, 4 bars)
   LickPart9MajorSweep: {
-    pattern: "LickPart9MajorSweep",
-    preferMinFret: 5,
-    preferLowString: 3,
+    pattern: "LickPart9MajorSweep", preferMinFret: 5, preferLowString: 3,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 9, suffix: "m7", intervals: [0, 3, 7, 10], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(9, "m9", [3, 10, 14], "pad"),
+      chord(5, "maj9", [4, 11, 14], "pad"), chord(7, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      // Bar 1 (I)
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "down" }), ev(7, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), ev(4, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "down" }), ev(7, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), ev(4, { pick: "up" }),
-      // Bar 2 (vi)
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "down" }), ev(9, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(9, { pick: "pull" }), ev(4, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "down" }), ev(9, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(9, { pick: "pull" }), ev(4, { pick: "up" }),
-      // Bar 3 (IV)
-      ev(0, { accent: true, pick: "down" }), ev(5, { pick: "down" }), ev(9, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(9, { pick: "pull" }), ev(5, { pick: "up" }),
-      ev(0, { accent: true, pick: "down" }), ev(5, { pick: "down" }), ev(9, { link: "HammerOn", pick: "down" }),
-      ev(12, { accent: true, link: "PullOff", pick: "hammer" }), ev(9, { pick: "pull" }), ev(5, { pick: "up" }),
-      // Bar 4 (V -> I)
-      ev(2, { accent: true, pick: "down" }), ev(7, { pick: "down" }), ev(11, { link: "HammerOn", pick: "down" }),
-      ev(14, { accent: true, link: "PullOff", pick: "hammer" }), ev(11, { pick: "pull" }), ev(7, { pick: "up" }),
-      ev(11, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }), null,
-      null, null, null,
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(4, { pick: "down" }), 2: ev(7, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(7, { pick: "pull" }), 5: ev(4, { pick: "up" }),
+        6: ev(7, { span: 6, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(4, { pick: "down" }), 2: ev(9, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(9, { pick: "pull" }), 5: ev(4, { pick: "up" }),
+        6: ev(9, { span: 6, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(0, { accent: true, pick: "down" }), 1: ev(5, { pick: "down" }), 2: ev(9, { link: "HammerOn", pick: "down" }),
+        3: ev(12, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(9, { pick: "pull" }), 5: ev(5, { pick: "up" }),
+        6: ev(14, { span: 6, bend: 2, vibrato: 26, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(12, {
+        0: ev(2, { accent: true, pick: "down" }), 1: ev(7, { pick: "down" }), 2: ev(11, { link: "HammerOn", pick: "down" }),
+        3: ev(14, { accent: true, link: "PullOff", pick: "hammer" }), 4: ev(11, { pick: "pull" }), 5: ev(7, { pick: "up" }),
+        6: ev(12, { span: 6, accent: true, vibrato: 24, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 9C: Modern R&B / Jazz alternating 7th-chord arpeggio line (major, 16ths, 2 bars = 32 steps)
+  // 9C: Modern R&B / Jazz alternating 7th-chord arpeggio line (4/4, 16ths, 4 bars)
   LickPart9Jazz7thArp: {
-    pattern: "LickPart9Jazz7thArp",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart9Jazz7thArp", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "funk" },
-      { rootOffset: 2, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
+      chord(0, "maj9", [4, 11, 14], "fusion"), chord(9, "m9", [3, 10, 14], "fusion"),
+      chord(2, "m9", [3, 10, 14], "fusion"), chord(7, "13", [4, 10, 21], "fusion"),
     ],
     events: [
-      // Bar 1: Imaj7 up -> vi7 down -> IVmaj7 up -> hold
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(7, { pick: "down" }), ev(11, { pick: "up" }),
-      ev(16, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(5, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(12, { pick: "down" }), ev(16, { accent: true, pick: "up" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull", span: 3 }), null, null,
-      // Bar 2: ii7 up -> V7 down -> resolve Imaj7
-      ev(2, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(9, { pick: "down" }), ev(12, { pick: "up" }),
-      ev(17, { accent: true, pick: "down" }), ev(14, { pick: "up" }), ev(11, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }), ev(11, { pick: "hammer" }), ev(14, { pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(16, {
+        2: ev(0, { velocity: 0.8, pick: "down" }), 3: ev(4, { pick: "up" }),
+        4: ev(7, { accent: true, pick: "down" }), 5: ev(11, { span: 3, vibrato: 16, pick: "up" }),
+        10: ev(14, { accent: true, pick: "down" }), 11: ev(11, { pick: "up" }),
+        12: ev(7, { span: 3, gate: 0.72, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(9, { accent: true, pick: "down" }), 1: ev(12, { pick: "up" }), 2: ev(16, { pick: "down" }), 3: ev(19, { span: 3, accent: true, vibrato: 18, pick: "up" }),
+        8: ev(16, { pick: "down" }), 9: ev(12, { pick: "up" }), 10: ev(9, { span: 3, gate: 0.72, pick: "down" }),
+        14: ev(7, { span: 2, velocity: 0.82, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(2, { accent: true, pick: "down" }), 1: ev(5, { pick: "up" }), 2: ev(9, { pick: "down" }), 3: ev(12, { pick: "up" }),
+        4: ev(16, { span: 4, accent: true, vibrato: 18, pick: "down" }),
+        10: ev(14, { link: "PullOff", pick: "down" }), 11: ev(12, { pick: "pull" }),
+        12: ev(9, { span: 3, gate: 0.72, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(17, { accent: true, pick: "down" }), 1: ev(14, { pick: "up" }), 2: ev(11, { pick: "down" }), 3: ev(7, { pick: "up" }),
+        6: ev(9, { link: "HammerOn", pick: "down" }), 7: ev(11, { pick: "hammer" }),
+        8: ev(14, { span: 2, accent: true, pick: "down" }),
+        10: ev(12, { span: 6, accent: true, vibrato: 22, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 10B: Satriani-style 3NPS sextuplet legato flight (major, sextuplets 6, 2 bars = 48 steps)
+  // === Part 10: 3NPS Shred, Legato & Metal Rhythm (3 Licks) ===
+
+  // 10A: Metal Palm-Mute Gallop + 3NPS Legato Shred Burst (4/4, 16ths, 4 bars)
+  LickPart10ShredCombo: {
+    pattern: "LickPart10ShredCombo", preferMinFret: 5, preferLowString: 0,
+    backing: [
+      chord(0, "5", [0, 7, 12], "power"), chord(10, "5", [0, 7, 12], "power"),
+      chord(8, "5", [0, 7, 12], "power"), chord(0, "5", [0, 7, 12], "power"),
+    ],
+    events: [
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, palmMute: true, pick: "down" }),
+        2: ev(0, { palmMute: true, velocity: 0.8, pick: "down" }),
+        3: ev(0, { palmMute: true, velocity: 0.78, pick: "up" }),
+        4: ev(7, { span: 2, accent: true, pick: "down" }),
+        6: ev(0, { palmMute: true, pick: "down" }),
+        7: ev(0, { palmMute: true, pick: "up" }),
+        8: ev(8, { accent: true, pick: "down" }),
+        9: ev(7, { span: 2, pick: "up" }),
+        12: ev(5, { span: 2, accent: true, gate: 0.72, pick: "down" }),
+        14: ev(0, { palmMute: true, pick: "down" }),
+        15: ev(0, { palmMute: true, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, palmMute: true, pick: "down" }),
+        2: ev(0, { palmMute: true, pick: "down" }),
+        3: ev(0, { palmMute: true, pick: "up" }),
+        4: ev(10, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        8: ev(7, { link: "PullOff", pick: "down" }),
+        9: ev(5, { pick: "pull" }),
+        10: ev(3, { span: 2, gate: 0.72, pick: "down" }),
+        12: ev(5, { span: 4, bend: 2, vibrato: 22, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(3, { accent: true, link: "HammerOn", pick: "down" }), 1: ev(5, { link: "HammerOn", pick: "hammer" }), 2: ev(7, { pick: "hammer" }),
+        3: ev(5, { link: "HammerOn", pick: "down" }), 4: ev(7, { accent: true, link: "HammerOn", pick: "hammer" }), 5: ev(8, { pick: "hammer" }),
+        6: ev(7, { link: "HammerOn", pick: "down" }), 7: ev(8, { link: "HammerOn", pick: "hammer" }), 8: ev(10, { accent: true, pick: "hammer" }),
+        9: ev(8, { link: "HammerOn", pick: "down" }), 10: ev(10, { link: "HammerOn", pick: "hammer" }), 11: ev(12, { accent: true, pick: "hammer" }),
+        12: ev(14, { span: 4, bend: 1, vibrato: 28, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(15, { link: "PullOff", accent: true, pick: "down" }), 1: ev(14, { link: "PullOff", pick: "pull" }), 2: ev(12, { pick: "pull" }),
+        3: ev(10, { span: 3, vibrato: 18, pick: "down" }),
+        8: ev(14, { span: 3, bend: 1, release: true, accent: true, pick: "down" }),
+        11: ev(12, { span: 5, accent: true, vibrato: 28, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 10B: Satriani-style 3NPS sextuplet legato flight (4/4, sextuplets 6, 2 bars = 48 steps)
   LickPart10LegatoFlight: {
-    pattern: "LickPart10LegatoFlight",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart10LegatoFlight", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 5, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(5, "maj9", [4, 11, 14], "pad"),
     ],
     events: [
-      // Bar 1: silky 6-note legato waves
-      ev(0, { accent: true, link: "HammerOn", pick: "down" }), ev(2, { link: "HammerOn", pick: "hammer" }), ev(4, { pick: "hammer" }),
-      ev(5, { link: "HammerOn", pick: "down" }), ev(7, { link: "HammerOn", pick: "hammer" }), ev(9, { pick: "hammer" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(9, { link: "HammerOn", pick: "hammer" }), ev(11, { pick: "hammer" }),
-      ev(12, { link: "PullOff", pick: "down" }), ev(11, { link: "PullOff", pick: "pull" }), ev(9, { pick: "pull" }),
-      ev(11, { accent: true, link: "HammerOn", pick: "down" }), ev(12, { link: "HammerOn", pick: "hammer" }), ev(14, { pick: "hammer" }),
-      ev(16, { accent: true, pick: "down" }), null, null,
-      ev(14, { accent: true, link: "PullOff", pick: "down" }), ev(12, { link: "PullOff", pick: "pull" }), ev(11, { pick: "pull" }),
-      ev(9, { pick: "down" }), null, null,
-      // Bar 2: soaring climax & smooth descent to 9th/root
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }), ev(11, { link: "HammerOn", pick: "hammer" }), ev(12, { pick: "hammer" }),
-      ev(14, { link: "HammerOn", pick: "down" }), ev(16, { link: "HammerOn", pick: "hammer" }), ev(17, { pick: "hammer" }),
-      ev(19, { accent: true, link: "PullOff", pick: "down" }), ev(17, { link: "PullOff", pick: "pull" }), ev(16, { pick: "pull" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { link: "PullOff", pick: "pull" }), ev(11, { pick: "pull" }),
-      ev(12, { accent: true, link: "Slide", pick: "down" }), ev(14, { accent: true, pick: "up" }), null,
-      null, null, null,
-      ev(12, { accent: true, pick: "down" }), null, null,
-      null, null, null,
+      // Bar 1: singing melody hold -> 1-beat silky 6-tuplet legato burst -> soaring bend
+      ...phraseBar(24, {
+        0: ev(4, { span: 6, accent: true, vibrato: 20, pick: "down" }),
+        6: ev(7, { accent: true, link: "HammerOn", pick: "down" }),
+        7: ev(9, { link: "HammerOn", pick: "hammer" }),
+        8: ev(11, { pick: "hammer" }),
+        9: ev(12, { link: "HammerOn", pick: "down" }),
+        10: ev(14, { link: "HammerOn", pick: "hammer" }),
+        11: ev(16, { pick: "hammer" }),
+        12: ev(14, { span: 9, bend: 2, vibrato: 28, accent: true, pick: "down" }),
+      }),
+      // Bar 2: cascading 6-tuplet legato descent -> warm singing root resolution
+      ...phraseBar(24, {
+        0: ev(19, { accent: true, link: "PullOff", pick: "down" }),
+        1: ev(17, { link: "PullOff", pick: "pull" }),
+        2: ev(16, { pick: "pull" }),
+        3: ev(14, { link: "PullOff", pick: "down" }),
+        4: ev(12, { link: "PullOff", pick: "pull" }),
+        5: ev(11, { pick: "pull" }),
+        6: ev(12, { span: 6, accent: true, vibrato: 22, pick: "down" }),
+        12: ev(11, { span: 3, bend: 1, pick: "down" }),
+        15: ev(12, { span: 9, accent: true, vibrato: 26, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 10C: Heavy metal twin-guitar gallop main riff (natural_minor, 16ths, 2 bars = 32 steps)
+  // 10C: Heavy metal twin-guitar gallop main riff (4/4, 16ths, 4 bars)
   LickPart10MetalGallop: {
-    pattern: "LickPart10MetalGallop",
-    preferMinFret: 5,
-    preferLowString: 0,
+    pattern: "LickPart10MetalGallop", preferMinFret: 5, preferLowString: 0,
     backing: [
-      { rootOffset: 0, suffix: "5", intervals: [0, 7, 12], groove: "power" },
-      { rootOffset: 8, suffix: "5", intervals: [0, 7, 12], groove: "power" },
+      chord(0, "5", [0, 7, 12], "power"), chord(8, "5", [0, 7, 12], "power"),
+      chord(10, "5", [0, 7, 12], "power"), chord(0, "5", [0, 7, 12], "power"),
     ],
     events: [
-      ev(0, { accent: true, palmMute: true, pick: "down" }), null, ev(0, { palmMute: true, pick: "down" }), ev(0, { palmMute: true, pick: "up" }),
-      ev(3, { accent: true, pick: "down" }), null, ev(0, { palmMute: true, pick: "down" }), ev(0, { palmMute: true, pick: "up" }),
-      ev(5, { accent: true, pick: "down" }), null, ev(0, { palmMute: true, pick: "down" }), ev(0, { palmMute: true, pick: "up" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(8, { link: "PullOff", pick: "hammer" }), ev(7, { pick: "pull" }), ev(5, { pick: "up" }),
-      ev(8, { accent: true, palmMute: true, pick: "down" }), null, ev(8, { palmMute: true, pick: "down" }), ev(8, { palmMute: true, pick: "up" }),
-      ev(10, { accent: true, pick: "down" }), null, ev(10, { palmMute: true, pick: "down" }), ev(10, { palmMute: true, pick: "up" }),
-      ev(12, { accent: true, pick: "down" }), ev(10, { pick: "up" }), ev(8, { pick: "down" }), ev(7, { pick: "up" }),
-      ev(5, { link: "PullOff", pick: "down" }), ev(3, { pick: "pull" }), ev(0, { accent: true, pick: "down" }), null,
+      ...phraseBar(16, {
+        0: ev(0, { accent: true, palmMute: true, pick: "down" }),
+        2: ev(0, { palmMute: true, pick: "down" }), 3: ev(0, { palmMute: true, pick: "up" }),
+        4: ev(3, { span: 2, accent: true, pick: "down" }),
+        6: ev(0, { palmMute: true, pick: "down" }), 7: ev(0, { palmMute: true, pick: "up" }),
+        8: ev(5, { span: 2, accent: true, pick: "down" }),
+        10: ev(0, { palmMute: true, pick: "down" }), 11: ev(0, { palmMute: true, pick: "up" }),
+        12: ev(7, { accent: true, link: "HammerOn", pick: "down" }), 13: ev(8, { link: "PullOff", pick: "hammer" }),
+        14: ev(7, { pick: "pull" }), 15: ev(5, { pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(8, { accent: true, palmMute: true, pick: "down" }),
+        2: ev(8, { palmMute: true, pick: "down" }), 3: ev(8, { palmMute: true, pick: "up" }),
+        4: ev(12, { span: 3, accent: true, vibrato: 18, pick: "down" }),
+        8: ev(8, { accent: true, palmMute: true, pick: "down" }),
+        10: ev(8, { palmMute: true, pick: "down" }), 11: ev(8, { palmMute: true, pick: "up" }),
+        12: ev(10, { span: 2, accent: true, pick: "down" }),
+        14: ev(8, { link: "PullOff", pick: "down" }), 15: ev(7, { pick: "pull" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(10, { accent: true, palmMute: true, pick: "down" }),
+        2: ev(10, { palmMute: true, pick: "down" }), 3: ev(10, { palmMute: true, pick: "up" }),
+        4: ev(14, { span: 3, bend: 1, accent: true, vibrato: 22, pick: "down" }),
+        8: ev(12, { accent: true, pick: "down" }), 9: ev(10, { pick: "up" }),
+        10: ev(8, { pick: "down" }), 11: ev(7, { pick: "up" }),
+        12: ev(10, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(7, { accent: true, link: "PullOff", pick: "down" }), 1: ev(5, { pick: "pull" }),
+        2: ev(3, { span: 2, gate: 0.72, pick: "down" }),
+        4: ev(5, { span: 3, bend: 2, release: true, accent: true, pick: "down" }),
+        8: ev(0, { span: 8, accent: true, vibrato: 26, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 11B: Mixolydian Southern-Rock / Blues-Funk shuffle solo (mixolydian, 8ths shuffle 2:1, 4 bars = 32 steps)
+  // === Part 11: Modern Modes & Jazz Enclosures (3 Catalog Licks + NightTrain Study) ===
+
+  // 11A: Modern Fusion Dorian + Jazz Chromatic Enclosure Lick (4/4, 16ths, 4 bars)
+  LickPart11DorianJazz: {
+    pattern: "LickPart11DorianJazz", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "13", [4, 10, 21], "fusion"),
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "9", [4, 10, 14], "fusion"),
+    ],
+    events: [
+      // Non-accented notes may be chromatic approaches; accented notes lock cleanly onto Dorian tones.
+      ...phraseBar(16, {
+        1: ev(5, { velocity: 0.78, pick: "down" }), 2: ev(4, { velocity: 0.76, pick: "up" }), 3: ev(2, { velocity: 0.8, pick: "down" }),
+        4: ev(3, { span: 3, accent: true, vibrato: 14, pick: "up" }),
+        8: ev(7, { pick: "down" }),
+        9: ev(9, { span: 4, accent: true, vibrato: 18, pick: "up" }),
+        14: ev(10, { span: 2, velocity: 0.82, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        1: ev(11, { velocity: 0.76, pick: "down" }), 2: ev(10, { velocity: 0.78, pick: "up" }), 3: ev(8, { velocity: 0.8, pick: "down" }),
+        4: ev(9, { span: 4, accent: true, vibrato: 18, pick: "up" }),
+        9: ev(7, { link: "PullOff", pick: "down" }), 10: ev(5, { span: 2, pick: "pull" }),
+        13: ev(3, { span: 3, accent: true, gate: 0.7, pick: "down" }),
+      }),
+      ...phraseBar(16, {
+        0: ev(7, { accent: true, pick: "down" }), 1: ev(9, { pick: "up" }), 2: ev(10, { pick: "down" }), 3: ev(12, { pick: "up" }),
+        4: ev(14, { span: 4, accent: true, vibrato: 18, pick: "down" }),
+        9: ev(16, { velocity: 0.78, pick: "down" }), 10: ev(14, { pick: "up" }), 11: ev(13, { velocity: 0.78, pick: "down" }),
+        12: ev(12, { span: 4, accent: true, vibrato: 16, pick: "up" }),
+      }),
+      ...phraseBar(16, {
+        1: ev(11, { velocity: 0.76, pick: "down" }), 2: ev(8, { velocity: 0.78, pick: "up" }),
+        3: ev(9, { span: 3, accent: true, vibrato: 16, pick: "down" }),
+        7: ev(7, { pick: "up" }), 8: ev(5, { link: "PullOff", pick: "down" }), 9: ev(3, { pick: "pull" }),
+        10: ev(11, { velocity: 0.78, pick: "down" }), 11: ev(13, { velocity: 0.78, pick: "up" }),
+        12: ev(12, { span: 4, accent: true, vibrato: 20, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 11B: Mixolydian Southern-Rock / Blues-Funk shuffle solo (4/4, 8ths shuffle 2:1, 4 bars)
   LickPart11Mixolydian: {
-    pattern: "LickPart11Mixolydian",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart11Mixolydian", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "7", intervals: [0, 4, 7, 10], groove: "shuffle" },
-      { rootOffset: 10, suffix: "", intervals: [0, 4, 7], groove: "shuffle" },
-      { rootOffset: 5, suffix: "", intervals: [0, 4, 7], groove: "shuffle" },
-      { rootOffset: 0, suffix: "7", intervals: [0, 4, 7, 10], groove: "shuffle" },
+      chord(0, "7", [4, 7, 10], "shuffle"), chord(10, "add9", [4, 7, 14], "shuffle"),
+      chord(5, "add9", [4, 7, 14], "shuffle"), chord(0, "7", [4, 7, 10], "shuffle"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(9, { pick: "hammer" }),
-      ev(10, { accent: true, link: "PullOff", pick: "down" }), ev(9, { pick: "pull" }), ev(7, { pick: "down" }), null,
-      ev(10, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(14, { accent: true, link: "Slide", pick: "down" }), ev(16, { pick: "up" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), ev(10, { accent: true, pick: "down" }), null,
-      ev(9, { accent: true, link: "HammerOn", pick: "down" }), ev(12, { pick: "hammer" }), ev(10, { link: "PullOff", pick: "down" }), ev(9, { pick: "pull" }),
-      ev(7, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(4, { pick: "down" }), ev(2, { pick: "up" }),
-      ev(4, { accent: true, link: "HammerOn", pick: "down" }), ev(7, { pick: "hammer" }), ev(10, { accent: true, link: "Slide", pick: "down" }), ev(12, { accent: true, pick: "up" }),
-      null, null, null, null,
+      ...phraseBar(8, {
+        1: ev(0, { velocity: 0.82, pick: "up" }),
+        2: ev(2, { span: 2, bend: 2, accent: true, vibrato: 18, pick: "down" }),
+        4: ev(7, { link: "HammerOn", pick: "down" }),
+        5: ev(9, { pick: "hammer" }),
+        6: ev(10, { span: 2, accent: true, vibrato: 18, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(10, { span: 2, accent: true, pick: "down" }),
+        2: ev(12, { link: "Slide", pick: "down" }),
+        3: ev(14, { pick: "up" }),
+        4: ev(16, { span: 2, accent: true, vibrato: 20, pick: "down" }),
+        6: ev(14, { link: "PullOff", pick: "down" }),
+        7: ev(12, { pick: "pull" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(10, { span: 2, bend: 2, release: true, accent: true, vibrato: 22, pick: "down" }),
+        2: ev(9, { link: "PullOff", pick: "down" }),
+        3: ev(7, { pick: "pull" }),
+        4: ev(5, { gate: 0.68, pick: "down" }),
+        5: ev(4, { pick: "up" }),
+        6: ev(2, { span: 2, bend: 2, accent: true, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(4, { link: "HammerOn", accent: true, pick: "down" }),
+        1: ev(7, { pick: "hammer" }),
+        2: ev(10, { span: 2, bend: 2, vibrato: 22, accent: true, pick: "down" }),
+        4: ev(12, { span: 4, accent: true, vibrato: 26, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 11C: Lydian #4 dreamy instrumental rock theme (lydian, 8ths, 4 bars = 32 steps)
+  // 11C: Lydian #4 dreamy instrumental rock theme (4/4, 8ths, 4 bars)
+  // Singable A-B-A'-C cinematic theme (Satriani/Vai): 3-#4-5 floating hook, #4 target on II, soaring #4->5 half-step bend.
   LickPart11LydianDream: {
-    pattern: "LickPart11LydianDream",
-    preferMinFret: 5,
-    preferLowString: 2,
+    pattern: "LickPart11LydianDream", preferMinFret: 5, preferLowString: 2,
     backing: [
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 2, suffix: "", intervals: [0, 4, 7], groove: "pad" },
-      { rootOffset: 0, suffix: "maj7", intervals: [0, 4, 7, 11], groove: "pad" },
-      { rootOffset: 2, suffix: "", intervals: [0, 4, 7], groove: "pad" },
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(2, "add9", [4, 7, 14], "pad"),
+      chord(0, "maj9", [4, 11, 14], "pad"), chord(2, "add9", [4, 7, 14], "pad"),
     ],
     events: [
-      ev(0, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(6, { accent: true, link: "Slide", pick: "down" }), ev(7, { pick: "up" }),
-      ev(11, { accent: true, pick: "down" }), null, ev(9, { pick: "down" }), ev(6, { pick: "up" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(9, { pick: "hammer" }), ev(14, { accent: true, pick: "down" }), null,
-      ev(16, { link: "Slide", pick: "down" }), ev(18, { accent: true, pick: "up" }), ev(19, { accent: true, pick: "down" }), null,
-      ev(18, { accent: true, link: "PullOff", pick: "down" }), ev(16, { pick: "pull" }), ev(14, { pick: "down" }), ev(11, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(7, { pick: "down" }), ev(6, { accent: true, pick: "up" }),
-      ev(7, { accent: true, link: "HammerOn", pick: "down" }), ev(11, { pick: "hammer" }), ev(12, { accent: true, pick: "down" }), null,
-      null, null, null, null,
+      // Bar 1 (Imaj9): Pure 3-note singing hook (3 -> #4 slide -> 5) blooming with warm vibrato + breath rest
+      ...phraseBar(8, {
+        0: ev(4, { span: 2, velocity: 0.84, pick: "down" }),
+        2: ev(6, { link: "Slide", velocity: 0.86, pick: "down" }),
+        3: ev(7, { span: 4, accent: true, vibrato: 22, pick: "up" }),
+      }),
+      // Bar 2 (IIadd9): Echoes opening 3 -> climbs to 7 -> gracefully resolves onto #4 (major 3rd of IIadd9!)
+      ...phraseBar(8, {
+        0: ev(4, { span: 2, velocity: 0.84, pick: "down" }),
+        2: ev(7, { pick: "down" }),
+        3: ev(11, { span: 2, accent: true, vibrato: 18, pick: "up" }),
+        5: ev(9, { link: "PullOff", velocity: 0.84, pick: "down" }),
+        6: ev(6, { span: 2, accent: true, vibrato: 22, pick: "pull" }),
+      }),
+      // Bar 3 (Imaj9): Soars into upper register -> signature Lydian #4->5 half-step bend climax!
+      ...phraseBar(8, {
+        0: ev(11, { span: 2, velocity: 0.88, accent: true, pick: "down" }),
+        2: ev(14, { link: "Slide", velocity: 0.88, pick: "down" }),
+        3: ev(16, { span: 2, accent: true, vibrato: 22, pick: "up" }),
+        5: ev(18, { span: 3, bend: 1, vibrato: 28, accent: true, pick: "down" }),
+      }),
+      // Bar 4 (IIadd9): Seamless release off the 5' peak onto #4' (major 3rd of II) -> settles warmly onto 9' (root of II)
+      ...phraseBar(8, {
+        0: ev(19, { link: "PullOff", accent: true, pick: "down" }),
+        1: ev(18, { span: 2, vibrato: 18, pick: "pull" }),
+        3: ev(16, { link: "PullOff", velocity: 0.84, pick: "down" }),
+        4: ev(14, { span: 3, accent: true, vibrato: 24, pick: "pull" }),
+      }),
     ],
   },
 
-  // Part 12B: Fixed 5-8 fret clockwise Circle-of-5ths rock pentatonic modulation (major_pent, 8ths, 4 bars = 32 steps)
+  // === Part 12: Fixed 5-8 Fret Circle of 5ths / 4ths Live Modulation (3 Licks) ===
+
+  // 12A: Fixed 5-8 fret Circle-of-4ths jazz-fusion modulation solo (4/4, 8ths, 4 bars)
+  LickPart12Modulate: {
+    pattern: "LickPart12Modulate", preferMinFret: 5, fixedWindow: [5, 8], preferLowString: 1,
+    backing: [
+      chord(0, "maj9", [4, 11, 14], "fusion"), chord(5, "maj9", [4, 11, 14], "fusion"),
+      chord(10, "maj9", [4, 11, 14], "fusion"), chord(3, "maj9", [4, 11, 14], "fusion"),
+    ],
+    events: [
+      ...phraseBar(8, {
+        1: ev(0, { keyOffset: 0, nextKeyOffset: 5, velocity: 0.82, pick: "up" }),
+        2: ev(4, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
+        3: ev(11, { span: 3, keyOffset: 0, nextKeyOffset: 5, accent: true, vibrato: 16, pick: "up" }),
+        6: ev(9, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
+        7: ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(4, { span: 2, keyOffset: 5, nextKeyOffset: 10, accent: true, pick: "down" }),
+        2: ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
+        3: ev(14, { span: 3, keyOffset: 5, nextKeyOffset: 10, accent: true, vibrato: 18, pick: "up" }),
+        6: ev(11, { span: 2, keyOffset: 5, nextKeyOffset: 10, gate: 0.74, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(4, { keyOffset: 10, nextKeyOffset: 3, accent: true, pick: "down" }),
+        1: ev(7, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
+        2: ev(11, { span: 3, keyOffset: 10, nextKeyOffset: 3, accent: true, vibrato: 18, pick: "down" }),
+        5: ev(9, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
+        6: ev(7, { span: 2, keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(4, { keyOffset: 3, nextKeyOffset: 0, accent: true, pick: "down" }),
+        1: ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
+        2: ev(11, { span: 2, keyOffset: 3, nextKeyOffset: 0, accent: true, pick: "down" }),
+        4: ev(12, { span: 4, keyOffset: 3, nextKeyOffset: 0, accent: true, vibrato: 22, pick: "down" }),
+      }),
+    ],
+  },
+
+  // 12B: Fixed 5-8 fret clockwise Circle-of-5ths rock pentatonic modulation (4/4, 8ths, 4 bars)
   LickPart12Cof5Rock: {
-    pattern: "LickPart12Cof5Rock",
-    preferMinFret: 5,
-    fixedWindow: [5, 8],
-    preferLowString: 1,
+    pattern: "LickPart12Cof5Rock", preferMinFret: 5, fixedWindow: [5, 8], preferLowString: 1,
     backing: [
-      { rootOffset: 0, suffix: "", intervals: [0, 4, 7], groove: "power" },
-      { rootOffset: 7, suffix: "", intervals: [0, 4, 7], groove: "power" },
-      { rootOffset: 2, suffix: "", intervals: [0, 4, 7], groove: "power" },
-      { rootOffset: 9, suffix: "", intervals: [0, 4, 7], groove: "power" },
+      chord(0, "add9", [4, 7, 14], "power"), chord(7, "add9", [4, 7, 14], "power"),
+      chord(2, "add9", [4, 7, 14], "power"), chord(9, "add9", [4, 7, 14], "power"),
     ],
     events: [
-      // Bar 1 (I): 1-2-3-5-6-5-3
-      ev(0, { accent: true, keyOffset: 0, nextKeyOffset: 7, pick: "down" }), ev(2, { keyOffset: 0, nextKeyOffset: 7, pick: "up" }),
-      ev(4, { keyOffset: 0, nextKeyOffset: 7, pick: "down" }), ev(7, { accent: true, keyOffset: 0, nextKeyOffset: 7, pick: "up" }),
-      ev(9, { keyOffset: 0, nextKeyOffset: 7, pick: "down" }), ev(7, { keyOffset: 0, nextKeyOffset: 7, pick: "up" }),
-      ev(4, { keyOffset: 0, nextKeyOffset: 7, pick: "down" }), null,
-      // Bar 2 (V, +7)
-      ev(0, { accent: true, keyOffset: 7, nextKeyOffset: 2, pick: "down" }), ev(4, { keyOffset: 7, nextKeyOffset: 2, pick: "up" }),
-      ev(7, { keyOffset: 7, nextKeyOffset: 2, pick: "down" }), ev(9, { accent: true, keyOffset: 7, nextKeyOffset: 2, pick: "up" }),
-      ev(12, { keyOffset: 7, nextKeyOffset: 2, pick: "down" }), ev(9, { keyOffset: 7, nextKeyOffset: 2, pick: "up" }),
-      ev(7, { keyOffset: 7, nextKeyOffset: 2, pick: "down" }), null,
-      // Bar 3 (II, +2)
-      ev(4, { accent: true, keyOffset: 2, nextKeyOffset: 9, pick: "down" }), ev(7, { keyOffset: 2, nextKeyOffset: 9, pick: "up" }),
-      ev(9, { keyOffset: 2, nextKeyOffset: 9, pick: "down" }), ev(12, { accent: true, keyOffset: 2, nextKeyOffset: 9, pick: "up" }),
-      ev(9, { keyOffset: 2, nextKeyOffset: 9, pick: "down" }), ev(7, { keyOffset: 2, nextKeyOffset: 9, pick: "up" }),
-      ev(2, { keyOffset: 2, nextKeyOffset: 9, pick: "down" }), null,
-      // Bar 4 (VI, +9)
-      ev(0, { accent: true, keyOffset: 9, nextKeyOffset: 0, pick: "down" }), ev(2, { keyOffset: 9, nextKeyOffset: 0, pick: "up" }),
-      ev(4, { keyOffset: 9, nextKeyOffset: 0, pick: "down" }), ev(7, { accent: true, keyOffset: 9, nextKeyOffset: 0, pick: "up" }),
-      ev(9, { keyOffset: 9, nextKeyOffset: 0, pick: "down" }), ev(4, { keyOffset: 9, nextKeyOffset: 0, pick: "up" }),
-      ev(0, { accent: true, keyOffset: 9, nextKeyOffset: 0, pick: "down" }), null,
+      ...phraseBar(8, {
+        0: ev(0, { keyOffset: 0, nextKeyOffset: 7, accent: true, pick: "down" }),
+        1: ev(2, { keyOffset: 0, nextKeyOffset: 7, pick: "up" }),
+        2: ev(4, { span: 2, keyOffset: 0, nextKeyOffset: 7, accent: true, vibrato: 18, pick: "down" }),
+        4: ev(7, { keyOffset: 0, nextKeyOffset: 7, pick: "down" }),
+        5: ev(9, { span: 3, keyOffset: 0, nextKeyOffset: 7, accent: true, vibrato: 20, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(4, { span: 2, keyOffset: 7, nextKeyOffset: 2, accent: true, vibrato: 18, pick: "down" }),
+        2: ev(7, { keyOffset: 7, nextKeyOffset: 2, pick: "down" }),
+        3: ev(9, { keyOffset: 7, nextKeyOffset: 2, pick: "up" }),
+        4: ev(12, { span: 4, keyOffset: 7, nextKeyOffset: 2, accent: true, vibrato: 22, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        1: ev(4, { keyOffset: 2, nextKeyOffset: 9, velocity: 0.84, pick: "up" }),
+        2: ev(7, { keyOffset: 2, nextKeyOffset: 9, pick: "down" }),
+        3: ev(9, { span: 3, keyOffset: 2, nextKeyOffset: 9, accent: true, vibrato: 20, pick: "up" }),
+        6: ev(7, { keyOffset: 2, nextKeyOffset: 9, pick: "down" }),
+        7: ev(4, { keyOffset: 2, nextKeyOffset: 9, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(2, { span: 2, keyOffset: 9, nextKeyOffset: 0, accent: true, pick: "down" }),
+        2: ev(4, { keyOffset: 9, nextKeyOffset: 0, pick: "down" }),
+        3: ev(7, { keyOffset: 9, nextKeyOffset: 0, pick: "up" }),
+        4: ev(0, { span: 4, keyOffset: 9, nextKeyOffset: 0, accent: true, vibrato: 24, pick: "down" }),
+      }),
     ],
   },
 
-  // Part 12C: Fixed 5-8 fret minor Circle-of-4ths Fusion jam (natural_minor, 8ths, 4 bars = 32 steps)
+  // 12C: Fixed 5-8 fret minor Circle-of-4ths Fusion jam (4/4, 8ths, 4 bars)
   LickPart12CofMinor: {
-    pattern: "LickPart12CofMinor",
-    preferMinFret: 5,
-    fixedWindow: [5, 8],
-    preferLowString: 1,
+    pattern: "LickPart12CofMinor", preferMinFret: 5, fixedWindow: [5, 8], preferLowString: 1,
     backing: [
-      { rootOffset: 0, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 5, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 10, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
-      { rootOffset: 3, suffix: "m7", intervals: [0, 3, 7, 10], groove: "funk" },
+      chord(0, "m9", [3, 10, 14], "funk"), chord(5, "m9", [3, 10, 14], "funk"),
+      chord(10, "m9", [3, 10, 14], "funk"), chord(3, "m9", [3, 10, 14], "funk"),
     ],
     events: [
-      // Bar 1 (i): 1-b3-5-b7-5-4-b3
-      ev(0, { accent: true, keyOffset: 0, nextKeyOffset: 5, pick: "down" }), ev(3, { keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }), ev(10, { accent: true, keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }), ev(5, { keyOffset: 0, nextKeyOffset: 5, pick: "up" }),
-      ev(3, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }), null,
-      // Bar 2 (iv, +5)
-      ev(0, { accent: true, keyOffset: 5, nextKeyOffset: 10, pick: "down" }), ev(3, { keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }), ev(10, { accent: true, keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(8, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }), ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
-      ev(3, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }), null,
-      // Bar 3 (bvii, +10)
-      ev(0, { accent: true, keyOffset: 10, nextKeyOffset: 3, pick: "down" }), ev(3, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(5, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }), ev(7, { accent: true, keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(10, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }), ev(7, { keyOffset: 10, nextKeyOffset: 3, pick: "up" }),
-      ev(3, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }), null,
-      // Bar 4 (biii, +3)
-      ev(3, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "down" }), ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(10, { keyOffset: 3, nextKeyOffset: 0, pick: "down" }), ev(12, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(10, { keyOffset: 3, nextKeyOffset: 0, pick: "down" }), ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
-      ev(0, { accent: true, keyOffset: 3, nextKeyOffset: 0, pick: "down" }), null,
+      ...phraseBar(8, {
+        1: ev(0, { keyOffset: 0, nextKeyOffset: 5, velocity: 0.82, pick: "up" }),
+        2: ev(3, { span: 2, keyOffset: 0, nextKeyOffset: 5, accent: true, gate: 0.68, pick: "down" }),
+        4: ev(7, { keyOffset: 0, nextKeyOffset: 5, pick: "down" }),
+        5: ev(10, { span: 3, keyOffset: 0, nextKeyOffset: 5, accent: true, vibrato: 18, pick: "up" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(3, { keyOffset: 5, nextKeyOffset: 10, accent: true, gate: 0.62, pick: "down" }),
+        2: ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "down" }),
+        3: ev(8, { span: 2, keyOffset: 5, nextKeyOffset: 10, accent: true, pick: "up" }),
+        5: ev(7, { keyOffset: 5, nextKeyOffset: 10, pick: "up" }),
+        6: ev(3, { span: 2, keyOffset: 5, nextKeyOffset: 10, gate: 0.72, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        1: ev(0, { keyOffset: 10, nextKeyOffset: 3, velocity: 0.82, pick: "up" }),
+        2: ev(5, { keyOffset: 10, nextKeyOffset: 3, pick: "down" }),
+        3: ev(7, { span: 3, keyOffset: 10, nextKeyOffset: 3, accent: true, vibrato: 18, pick: "up" }),
+        6: ev(10, { span: 2, keyOffset: 10, nextKeyOffset: 3, gate: 0.65, pick: "down" }),
+      }),
+      ...phraseBar(8, {
+        0: ev(3, { keyOffset: 3, nextKeyOffset: 0, accent: true, pick: "down" }),
+        1: ev(7, { keyOffset: 3, nextKeyOffset: 0, pick: "up" }),
+        2: ev(10, { span: 2, keyOffset: 3, nextKeyOffset: 0, accent: true, vibrato: 16, pick: "down" }),
+        4: ev(0, { span: 4, keyOffset: 3, nextKeyOffset: 0, accent: true, vibrato: 22, pick: "down" }),
+      }),
     ],
   },
 };

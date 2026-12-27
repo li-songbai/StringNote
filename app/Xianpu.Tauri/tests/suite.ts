@@ -766,16 +766,17 @@ for (const group of partGroups) {
 }
 const studies = bossLicks.filter(p => ["LickAfterHours", "LickFarShore", "LickSideStreet", "LickNightTrain"].includes(p.pattern));
 assert.equal(studies.length, 4);
-for (const preset of studies) {
+for (const preset of bossLicks) {
   for (let root = 0; root < 12; root++) {
     const steps = generateDrill(preset, root, std);
     const width = 4 * preset.subdivision;
-    assert.equal(steps.length, drillBackingBars(preset, root).length * width);
+    assert.equal(steps.length, drillBackingBars(preset, root).length * width, `${preset.id} bar count matches backing`);
+    assert.ok(steps.some(step => (step.span ?? 1) >= 2), `${preset.id} uses sustained phrasing`);
     const bars = drillScore(preset, root, std, preset.bpm, steps).TabSections![0].Bars;
     steps.forEach((step, i) => {
       const bar = bars[Math.floor(i / width)];
       if (step.bend) {
-        assert.ok(step.notes[0].fret > 0);
+        assert.ok(step.notes[0].fret > 0, `${preset.id} key ${root} step ${i} bend not on open string`);
         assert.match(String(bar.Notes.find(n => n.Column === i % width)?.Technique), /^Bend/);
       }
       if (!step.notes.length) assert.equal(bar.ColumnMetas[i % width].IsRest, !step.heldFrom);

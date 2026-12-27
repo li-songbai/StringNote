@@ -577,7 +577,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
           setCurrent(visible);
           const next = visible < 0 ? sequence[0] : sequence[display.index + 1] ?? (repeating ? sequence[0] : null);
           onStep(
-            visible < 0 ? null : sequence[display.index - (sequence[display.index]?.heldFrom ?? 0)],
+            visible < 0 ? null : sequence[Math.max(0, display.index - (sequence[display.index]?.heldFrom ?? 0))],
             next,
             { preRoll: display.count, highSpeed: display.tempo * activePreset.subdivision > 540 },
           );
@@ -798,11 +798,16 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
     else if (row.bottom > viewport.bottom) directory.scrollTop += row.bottom - viewport.bottom;
   }, [preset.id, mobileLearning]);
 
-  const step = timeline[current];
-  const hoveredStep = !running && hoveredIndex !== null ? timeline[hoveredIndex] : undefined;
+  const rawStep = timeline[current];
+  const step = rawStep?.heldFrom ? timeline[Math.max(0, current - rawStep.heldFrom)] : rawStep;
+  const rawHovered = !running && hoveredIndex !== null ? timeline[hoveredIndex] : undefined;
+  const hoveredStep = rawHovered?.heldFrom && hoveredIndex !== null
+    ? timeline[Math.max(0, hoveredIndex - rawHovered.heldFrom)]
+    : rawHovered;
   const statusIndex = running ? current : (hoveredIndex ?? -1);
+  const statusIsHeld = Boolean(running ? rawStep?.heldFrom : rawHovered?.heldFrom);
   const statusStep = running ? step : hoveredStep;
-  const statusPick = statusStep && statusStep.notes.length > 0 ? drillPickDirection(preset, statusIndex, statusStep) : undefined;
+  const statusPick = !statusIsHeld && statusStep && statusStep.notes.length > 0 ? drillPickDirection(preset, statusIndex, statusStep) : undefined;
   useEffect(() => {
     if (step?.key === undefined) return;
     setVisitedCofKeys((prev) => (prev.includes(step.key!) ? prev : [...prev, step.key!]));
@@ -837,13 +842,15 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
     }
     const idx = box.bar * columns + col;
     if (idx === hoveredIndex) return;
-    const preview = timeline[idx] ?? null;
+    const rawPreview = timeline[idx] ?? null;
+    const previewIdx = rawPreview?.heldFrom ? Math.max(0, idx - rawPreview.heldFrom) : idx;
+    const preview = timeline[previewIdx] ?? null;
     if (!preview || !preview.notes.length) {
       clearTabPreview();
       return;
     }
     setHoveredIndex(idx);
-    onPreviewStep?.(preview, timeline[idx + 1] ?? null);
+    onPreviewStep?.(preview, timeline[previewIdx + (preview.span ?? 1)] ?? null);
   }
 
   const primaryTransport = (
@@ -1505,6 +1512,13 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                       {statusPick === "down" ? "↓ 下拨" : statusPick === "up" ? "↑ 上拨" : statusPick === "hammer" ? "H 击弦" : "P 勾弦"}
                     </span>
                   )}
+                  {statusIsHeld && <span className="daily-gym-status-pill" data-kind="shape">延音</span>}
+                  {statusStep.bend && (
+                    <span className="daily-gym-status-pill" data-kind="slide">
+                      {statusStep.bend === 2 ? (statusStep.release ? "全推回落" : "全音推弦") : (statusStep.release ? "半推回落" : "半音推弦")}
+                    </span>
+                  )}
+                  {statusStep.vibrato && <span className="daily-gym-status-pill" data-kind="accent">~ 揉弦</span>}
                   {statusStep.palmMute && <span className="daily-gym-status-pill" data-kind="pm">P.M. 闷音</span>}
                   {statusStep.accent && <span className="daily-gym-status-pill" data-kind="accent">&gt; 重音</span>}
                   {statusStep.slide && <span className="daily-gym-status-pill" data-kind="slide">S 滑音</span>}
