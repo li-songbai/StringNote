@@ -13,7 +13,7 @@ import { chordAlternatives, detectBarres, hasNonstandardChordTuning, paletteKeyN
 import { resolveChordPickerPrimaryAction, type ActiveLyricDraft } from "@/lyric-draft";
 import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
 import { scorePartStarts, type ChordEdit } from "./score-editor";
-import { StudioDialog, type DialogFeedback } from "./studio-dialog";
+import { ConfirmDialog, StudioDialog, StudioInspector, type DialogFeedback } from "./studio-dialog";
 import { FingeringAssist } from "./fingering-assist";
 
 export const chordDragType = "application/x-stringnote-chord";
@@ -123,6 +123,7 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
   const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
   const [lyric, setLyric] = useState<{ line: number; at: number; text: string; verse?: number }>();
   const [lyricSaveError, setLyricSaveError] = useState(false);
+  const [zoomedLine, setZoomedLine] = useState<number>();
   const [picker, setPicker] = useState<(Slot & {
     x: number; y: number; above: boolean; maxHeight: number; index?: number; anchor: HTMLElement;
   })>();
@@ -573,6 +574,91 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
     </div>
   ) : null;
 
+  useEffect(() => {
+    if (!layout.isReflow) setZoomedLine(undefined);
+  }, [layout.isReflow]);
+
+  const reflowZoomBar = (() => {
+    if (!layout.isReflow || lyric || activeLine === undefined) return null;
+    const line = score.Lines[activeLine];
+    if (!line || line.IsReferenceLine) return null;
+    const expanded = zoomedLine === activeLine;
+    const chars: { position: number; text: string }[] = [];
+    let offset = 0;
+    for (const ch of line.Text) {
+      chars.push({ position: offset, text: ch });
+      offset += ch.length;
+    }
+    chars.push({ position: line.Text.length, text: "" });
+    return (
+      <div
+        data-paper-control
+        className="sticky top-2 z-20 mx-2 my-1.5"
+        role="region"
+        aria-label={`第 ${activeLine + 1} 句放大选字`}
+      >
+        {!expanded ? (
+          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card/95 px-2.5 py-1 text-xs shadow-sm backdrop-blur-xs">
+            <span className="font-medium text-muted-foreground">第 {activeLine + 1} 句</span>
+            <Button type="button" size="xs" variant="secondary" disabled={busy}
+              onClick={() => setZoomedLine(activeLine)}>放大选字</Button>
+            <Button type="button" size="xs" variant="outline" disabled={busy}
+              onClick={() => startLyric(activeLine, 0)}>改词</Button>
+          </div>
+        ) : (
+          <div className="grid gap-2 rounded-xl border border-[var(--tint-border)] bg-card/98 p-2.5 shadow-lg backdrop-blur-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <strong className="font-semibold text-foreground">
+                第 {activeLine + 1} 句 · {stamp && quickChord ? `点字放置 ${quickChord}` : "点字填和弦"}
+              </strong>
+              <div className="flex items-center gap-1">
+                <Button type="button" size="xs" variant="outline" disabled={busy}
+                  onClick={() => { setZoomedLine(undefined); startLyric(activeLine, 0); }}>改词</Button>
+                <Button type="button" size="xs" variant="ghost" onClick={() => setZoomedLine(undefined)}>收起</Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="本句逐字选位">
+              {chars.map(({ position, text }) => {
+                const slotChords = line.Chords
+                  .map((chord, idx) => ({ chord, idx }))
+                  .filter(({ chord }) => chord.Position === position);
+                const primary = slotChords.find(({ chord }) => !chord.BeforeChar) ?? slotChords[0];
+                const labelText = text.trim() || (position >= line.Text.length ? "行末" : "空");
+                return (
+                  <button
+                    key={position}
+                    type="button"
+                    disabled={busy}
+                    aria-label={`第 ${activeLine + 1} 句 ${labelText}${primary ? `，已有 ${primary.chord.Name}` : ""}`}
+                    onClick={(event) => {
+                      if (stamp && quickChord) {
+                        void editChord(activeLine, { kind: "set", name: quickChord, position, beforeChar: false });
+                      } else {
+                        openChord({ line: activeLine, position }, event.currentTarget, primary?.idx);
+                      }
+                    }}
+                    className={`flex min-h-[46px] min-w-[38px] cursor-pointer flex-col items-center justify-between rounded-md border px-1.5 py-1 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      primary
+                        ? "border-[var(--tint-border)] bg-accent/70 text-foreground"
+                        : "border-border bg-secondary/45 text-foreground hover:border-primary/50 hover:bg-accent/40"
+                    }`}
+                  >
+                    <span className="min-h-[14px] text-[11px] font-bold leading-tight text-[var(--brand-ink)]">
+                      {slotChords.map(({ chord }) => (chord.BeforeChar ? `前:${chord.Name}` : chord.Name)).join(" ")}
+                    </span>
+                    <span className={`leading-none ${text.trim() ? "text-base font-medium" : "text-[11px] text-muted-foreground"}`}>
+                      {labelText}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  })();
+
   return <ContextMenu.Root>
     <ContextMenu.Trigger asChild><div ref={editor} onContextMenu={(event) => {
       if (event.defaultPrevented) return;
@@ -596,6 +682,7 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
       setActiveChord(undefined);
       setContextLine(row.line);
     }}>
+    {reflowZoomBar}
     {scoreOverviewTargets(layout, page).map(({ line, index, name, x, width, top, height }, targetIndex) => {
       const editable = line >= 0;
       const chord = editable ? score.Lines[line]?.Chords[index] : { Name: name, Position: 0, BeforeChar: false };
@@ -914,50 +1001,45 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
         title={`将第 ${activeLine + 1} 句的和弦复制到第 ${quickCopyTarget + 1} 句，不修改歌词`}
         onClick={requestCopyNext}>复制到下一句</Button>}
     </div>, chordToolbar)}
-    {copyNextConfirm && <StudioDialog label="替换下一句和弦" appearance="danger" editor={{ busy, feedback }}
+    {copyNextConfirm && <ConfirmDialog
+      label="替换下一句和弦"
+      confirmLabel={`替换第 ${copyNextConfirm.to + 1} 句和弦`}
+      busy={busy}
+      confirmDisabled={copyNextConfirm.score !== score}
+      feedback={feedback}
       close={() => {
-        if (busy) return;
         const focusTarget = copyNextConfirm.returnFocus;
         setCopyNextConfirm(undefined);
         requestAnimationFrame(() => { if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true }); });
-      }}>
-      <section className="grid gap-4 p-5">
-        <div className="studio-dialog-warning m-0 grid gap-1 text-sm">
-          <strong>第 {copyNextConfirm.to + 1} 句已有和弦。</strong>
-          <span>
-            将用第 {copyNextConfirm.from + 1} 句的和弦（{score.Lines[copyNextConfirm.from]?.Chords.map((c) => c.Name).join(" - ") || "无"}）
-            替换第 {copyNextConfirm.to + 1} 句现有的（{score.Lines[copyNextConfirm.to]?.Chords.map((c) => c.Name).join(" - ") || "无"}），不改歌词，可撤销。
-          </span>
-        </div>
+      }}
+      onConfirm={() => {
+        const action = copyNextConfirm;
+        setCopyNextConfirm(undefined);
+        copyToNextLine(action.from, action.returnFocus);
+      }}
+    >
+      <div className="grid gap-1.5">
+        <strong>第 {copyNextConfirm.to + 1} 句已有和弦。</strong>
+        <span className="text-muted-foreground">
+          将用第 {copyNextConfirm.from + 1} 句的和弦（{score.Lines[copyNextConfirm.from]?.Chords.map((c) => c.Name).join(" - ") || "无"}）
+          替换第 {copyNextConfirm.to + 1} 句现有的（{score.Lines[copyNextConfirm.to]?.Chords.map((c) => c.Name).join(" - ") || "无"}），不改歌词，可撤销。
+        </span>
         {copyNextConfirm.score !== score && <p role="alert" className="m-0 text-xs text-destructive">曲谱已变化，请关闭后重新选句。</p>}
-        <div className="studio-dialog-actions">
-          <Button autoFocus type="button" variant="outline" disabled={busy}
-            onClick={() => {
-              const focusTarget = copyNextConfirm.returnFocus;
-              setCopyNextConfirm(undefined);
-              requestAnimationFrame(() => { if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true }); });
-            }}>取消</Button>
-          <Button type="button" variant="destructive" disabled={busy || copyNextConfirm.score !== score} onClick={() => {
-            const action = copyNextConfirm;
-            setCopyNextConfirm(undefined);
-            copyToNextLine(action.from, action.returnFocus);
-          }}>替换第 {copyNextConfirm.to + 1} 句和弦</Button>
-        </div>
-      </section>
-    </StudioDialog>}
-    {clearChords && <StudioDialog label="清空和弦" appearance="danger" editor={{ busy, feedback }} close={() => { if (!busy) setClearChords(false); }}>
-      <div className="grid gap-4 p-5">
-        <p className="studio-dialog-warning m-0 text-sm">
-          确定清空整首歌词上的 <strong>{score.Lines.reduce((count, line) => count + line.Chords.length, 0)}</strong> 处和弦标记？歌词和六线谱会保留。
-        </p>
-        <div className="studio-dialog-actions">
-          <Button autoFocus type="button" variant="outline" disabled={busy} onClick={() => setClearChords(false)}>取消</Button>
-          <Button type="button" variant="destructive" disabled={busy || firstChordLine < 0} onClick={async () => {
-            if (await editChord(firstChordLine, { kind: "clearAll" })) setClearChords(false);
-          }}>确定清空</Button>
-        </div>
       </div>
-    </StudioDialog>}
+    </ConfirmDialog>}
+    {clearChords && <ConfirmDialog
+      label="清空和弦"
+      confirmLabel="确定清空"
+      busy={busy}
+      confirmDisabled={firstChordLine < 0}
+      feedback={feedback}
+      close={() => setClearChords(false)}
+      onConfirm={async () => {
+        if (await editChord(firstChordLine, { kind: "clearAll" })) setClearChords(false);
+      }}
+    >
+      确定清空整首歌词上的 <strong>{score.Lines.reduce((count, line) => count + line.Chords.length, 0)}</strong> 处和弦标记？歌词和六线谱会保留，可撤销。
+    </ConfirmDialog>}
     {assist && assistChord?.Name === assist.name && <FingeringAssist
       key={assist.line + ":" + assist.index + ":" + assist.name}
       name={assist.name} keyName={paletteKeyName(score.SelectedKey || score.OriginalKey || "C")}
@@ -975,9 +1057,16 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
         if (reuse) await saveFingeringSuggestion({ ...entry, fingers });
         return true;
       }} />}
-    {voicingDialog && dialogChord && dialogShape && <StudioDialog label={dialogChord.Name + " · 指法与和声"} description="单击试听，双击应用把位。改和弦只影响当前这一处。"
-      editor={{ busy, feedback }} close={closeVoicingDialog}>
-      <div className="grip-panel">
+    {voicingDialog && dialogChord && dialogShape && <StudioInspector
+      label={dialogChord.Name + " · 指法与和声"}
+      subtitle="单击试听，双击应用把位 · 改和弦只影响当前一处"
+      wide
+      busy={busy}
+      feedback={feedback}
+      mobileClassName="studio-grip-dialog"
+      close={closeVoicingDialog}
+    >
+      <div className="grip-panel studio-dialog-body">
         {alternatives.length > 0 && <section>
           <h3>低音与色彩 <small>{[beforeChord?.name, alternative ?? dialogChord.Name, afterChord?.name].filter(Boolean).join("  →  ")}</small></h3>
           <div className="chord-colors">
@@ -1010,30 +1099,36 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
                 ? "简易按法" : handPosition(shape) + " 品起"}</small>
           </button>)}
         </div>
-        <div className="grip-footer">
+      </div>
+      <div className="grip-footer studio-dialog-footer justify-between">
         {alternative && previewShape ? <div className="grip-preview"><ChordDiagram name={alternative} shape={previewShape} />
-          <strong>{dialogChord.Name} → {alternative} · 仅此处</strong></div> : (!dialogShape.id.startsWith("pinned:") && dialogSameChordCount > 1) ? <label className="flex items-center gap-2 text-sm">
+          <strong>{dialogChord.Name} → {alternative} · 仅此处</strong></div> : (!dialogShape.id.startsWith("pinned:") && dialogSameChordCount > 1) ? <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={voicingDialog.all} disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
             onChange={(event) => setVoicingDialog({ ...voicingDialog, all: event.target.checked })} />
           同步替换全曲同名「{dialogChord.Name}」（共 {dialogSameChordCount} 处）
         </label> : <span className="text-xs text-muted-foreground">仅修改当前这一处把位</span>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy || !previewShape} onClick={() => {
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <Button type="button" size="sm" variant="outline" disabled={busy || !previewShape} onClick={() => {
             const frets = [beforeChord?.shape, previewShape, afterChord?.shape].flatMap(shape => shape ? [shape.frets] : []);
             void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 80 })
               .catch(error => message(String(error), true));
           }}>试听衔接</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={closeVoicingDialog}>取消</Button>
-          <Button type="button" disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={closeVoicingDialog}>取消</Button>
+          <Button type="button" size="sm" disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
             onClick={() => void saveDialogVoicing(dialogShape)}>
             {alternative ? "换为 " + alternative : voicingDialog.all && dialogSameChordCount > 1 ? `应用把位（全曲 ${dialogSameChordCount} 处）` : "应用此把位"}
           </Button>
         </div>
-        </div>
       </div>
-    </StudioDialog>}
-    {replacement && <StudioDialog label="批量替换全曲和弦" editor={{ busy, feedback }} close={() => { if (!busy) setReplacement(undefined); }}>
-      <form className="grid gap-4 p-5" onSubmit={async (event) => {
+    </StudioInspector>}
+    {replacement && <StudioDialog
+      label="批量替换全曲和弦"
+      description="仅替换全曲歌词中的同名和弦标记，保留位置与歌词，支持撤销。"
+      size="confirm"
+      editor={{ busy, feedback }}
+      close={() => { if (!busy) setReplacement(undefined); }}
+    >
+      <form className="grid gap-3.5 p-4" onSubmit={async (event) => {
         event.preventDefault();
         if (busy || !replacement.name.trim() || chordNameKey(replacement.name) === chordNameKey(replacement.source)) return;
         if (await editChord(replacement.line, { kind: "replaceAll", chordIndex: replacement.index, name: replacement.name })) {
@@ -1044,9 +1139,9 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
         <Input autoFocus id="paper-replace-chord" maxLength={32} placeholder="例如 F#7、G#m7"
           value={replacement.name} disabled={busy} onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => setReplacement({ ...replacement, name: event.target.value })} />
-        <div className="studio-dialog-actions">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => setReplacement(undefined)}>取消</Button>
-          <Button type="submit" disabled={busy || !replacement.name.trim() ||
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setReplacement(undefined)}>取消</Button>
+          <Button type="submit" size="sm" disabled={busy || !replacement.name.trim() ||
             chordNameKey(replacement.name) === chordNameKey(replacement.source)}>全曲替换</Button>
         </div>
       </form>

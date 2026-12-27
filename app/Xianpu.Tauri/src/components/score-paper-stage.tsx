@@ -56,6 +56,7 @@ export interface ScorePaperStageProps {
   lyricTool: boolean;
   setLyricTool: Dispatch<SetStateAction<boolean>>;
   practiceScroll: boolean;
+  categories?: string[];
   onOpenHarmony: () => void;
   onOpenTranspose: () => void;
   onOptimizeVoicings: (score: Score) => void;
@@ -114,6 +115,7 @@ export function ScorePaperStage({
   lyricTool,
   setLyricTool,
   practiceScroll,
+  categories,
   onOpenHarmony,
   onOpenTranspose,
   onOptimizeVoicings,
@@ -141,14 +143,16 @@ export function ScorePaperStage({
   return (
     <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-[var(--score-paper)] text-foreground" style={{ boxShadow: "var(--shadow-paper)" }}>
       {mode === "compose" && (
-        <ScoreHeader key={openedVersion} compactAndroid={compactAndroid} score={current.score} busy={busy} paged={paged}
+        <ScoreHeader key={openedVersion} compactAndroid={compactAndroid} categories={categories} score={current.score} busy={busy} paged={paged}
           openHarmony={onOpenHarmony}
           saveText={(field, value) => mutate("edit_score_details", { details: {
             title: field === "title" ? value : current.score.Title,
             artist: field === "artist" ? value : current.score.Artist ?? "",
-            category: current.score.Category ?? "",
-          } }, field === "title" ? "已保存曲名。" : "已保存原唱。")}
+            category: field === "category" ? value : current.score.Category ?? "",
+          } }, field === "title" ? "已保存曲名。" : field === "artist" ? "已保存原唱。" : "已保存曲谱分类。")}
           openTranspose={onOpenTranspose}
+          transposeByKey={(fromKey, toKey) => mutate("transpose_score", { edit: { kind: "keys", fromKey, toKey } },
+            ({ score: updated }) => `已移调至 ${updated.SelectedKey}。`)}
           transposeSemitone={(amount) => void mutate("transpose_score", { edit: { kind: "semitones", amount } },
             ({ score: updated }) => `已移调至 ${updated.SelectedKey}。`)}
           save={(edit) => onSaveHeader ? onSaveHeader(edit) : mutate("edit_score_header", { edit }, {
@@ -208,7 +212,7 @@ export function ScorePaperStage({
         )}
         <div className="score-preview mx-auto"
           onPointerLeave={() => setTabHover(undefined)}
-          style={{ width: scorePaperWidth * activeZoom / 100 }}>
+          style={{ width: (layout?.paperWidth ?? scorePaperWidth) * activeZoom / 100 }}>
           <ContextMenu.Root>
             <ContextMenu.Trigger asChild disabled={busy || mode !== "compose"}>
               <canvas ref={canvas} id="score" role="img"

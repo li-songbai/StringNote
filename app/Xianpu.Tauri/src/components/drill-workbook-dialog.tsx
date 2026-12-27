@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { BookOpenCheck, FileDown, ImageDown, Printer } from "lucide-react";
+import { FileDown, ImageDown, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { StudioDialog } from "@/components/studio-dialog";
+import { StudioInspector } from "@/components/studio-dialog";
 import { drillPresets, type DrillOptions } from "@/theory-drill";
 import { buildWorkbookScore, type DrillWorkbookContext } from "@/theory-drill-log";
 import { drawScore, layoutScore } from "@/score";
@@ -159,11 +159,15 @@ export function DrillWorkbookDialog({
   }
 
   return (
-    <StudioDialog label="打印 / 导出指板练习册" icon={BookOpenCheck}
-      editor={{ busy: busy !== null, feedback: dialogError ? { text: dialogError, error: true } : undefined }}
-      className="studio-workbook-dialog"
-      description={`当前基准：${keyLabel} 调。勾选练习，可打印 A4、导出 PDF 或长图。`}
-      close={() => { if (busy === null) onOpenChange(false); }}>
+    <StudioInspector
+      label="打印 / 导出指板练习册"
+      subtitle={`基准 ${keyLabel} 调 · 勾选后打印或导出`}
+      wide
+      busy={busy !== null}
+      feedback={dialogError ? { text: dialogError, error: true } : undefined}
+      mobileClassName="studio-workbook-dialog"
+      close={() => { if (busy === null) onOpenChange(false); }}
+    >
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -197,15 +201,15 @@ export function DrillWorkbookDialog({
               </Button>
             </div>
             <span className="text-xs font-medium text-muted-foreground">
-              已勾选 <strong className="text-primary">{selectedIds.length}</strong> / {drillPresets.length} 课
+              已勾选 <strong className="text-[var(--brand-ink)]">{selectedIds.length}</strong> / {drillPresets.length} 课
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-xl border border-border bg-secondary/40 p-3">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-lg border border-border bg-secondary/40 p-2.5">
             {groups.map((group) => (
               <div key={group} className="space-y-1">
-                <div className="text-[11px] font-semibold text-primary">{group}</div>
-                <div className="grid gap-1 sm:grid-cols-2">
+                <div className="text-[11px] font-semibold text-[var(--brand-ink)]">{group}</div>
+                <div className="grid gap-1">
                   {drillPresets
                     .filter((preset) => preset.group === group)
                     .map((preset) => {
@@ -215,7 +219,7 @@ export function DrillWorkbookDialog({
                       return (
                         <label
                           key={preset.id}
-                          className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                          className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition ${
                             checked
                               ? "border-primary/40 bg-accent/80 text-foreground"
                               : "border-transparent bg-card hover:border-border"
@@ -233,7 +237,7 @@ export function DrillWorkbookDialog({
                           <span className="min-w-0 flex-1 truncate font-medium">{preset.title}</span>
                           <span
                             className={`shrink-0 text-[10px] font-medium ${
-                              best ? "text-primary" : "text-muted-foreground"
+                              best ? "text-[var(--brand-ink)]" : "text-muted-foreground"
                             }`}
                           >
                             {best ? `★${best}` : `${preset.bpm}`}
@@ -259,7 +263,7 @@ export function DrillWorkbookDialog({
             onClick={() => void handleExportLongPng()}
           >
             <ImageDown className="size-3.5" aria-hidden="true" />
-            {busy === "png" ? "生成长图中…" : "导出合集长图 (PNG)"}
+            {busy === "png" ? "生成长图中…" : "导出长图"}
           </Button>
           <Button
             type="button"
@@ -282,6 +286,6 @@ export function DrillWorkbookDialog({
           </Button>
         </div>
       </section>
-    </StudioDialog>
+    </StudioInspector>
   );
 }

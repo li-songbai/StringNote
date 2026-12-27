@@ -190,6 +190,10 @@ export function CommandPalette({
               </>
             )}
           </CommandList>
+          <div className="flex flex-none items-center justify-between border-t border-border bg-secondary/45 px-3.5 py-2 text-[11px] text-muted-foreground">
+            <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+            <span>输入关键词可直搜全部曲库</span>
+          </div>
         </Command>
     </StudioDialog>
   );

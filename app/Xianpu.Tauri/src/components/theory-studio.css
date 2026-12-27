@@ -230,15 +230,17 @@
 
 /* Studio controls: keep the transport and score in place, with visible groups rather than a row of equal buttons. */
 .studio-control-menu[data-slot="select-content"] {
-  border-color: var(--border); border-radius: 12px; padding: 3px; background: var(--paper); color: var(--ink);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 12%), 0 16px 36px rgb(0 0 0 / 18%);
+  border-color: var(--border); border-radius: var(--radius-lg); padding: 4px; background: var(--paper); color: var(--ink);
+  box-shadow: 0 10px 28px -6px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.dark .studio-control-menu[data-slot="select-content"] {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 .studio-control-menu [data-slot="select-item"] {
-  min-height: 32px; border-radius: 7px; color: var(--ink); font-size: 13px;
+  min-height: 30px; border-radius: var(--radius-md); color: var(--ink); font-size: 12.5px;
 }
-.studio-control-menu [data-slot="select-item"][data-highlighted],
-.studio-control-menu [data-slot="select-item"][data-state="checked"] { color: var(--tint-ink); background: var(--tint); }
-.studio-control-menu [data-slot="select-item"][data-state="checked"] { font-weight: 650; }
+.studio-control-menu [data-slot="select-item"][data-highlighted] { color: var(--tint-ink); background: var(--tint); }
+.studio-control-menu [data-slot="select-item"][data-state="checked"] { color: var(--tint-ink); font-weight: 600; }
 
 .fretboard-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
 .fretboard-command-group {

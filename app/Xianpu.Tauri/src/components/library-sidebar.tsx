@@ -5,7 +5,7 @@ import { usePlatform } from "@/platform";
 import { ArrowUpDown, ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StudioDialog } from "@/components/studio-dialog";
+import { ConfirmDialog, StudioDialog } from "@/components/studio-dialog";
 
 const protectedCategories = new Set(["弹唱", "指弹", "电吉他solo", "未分类", "全部", "收藏"]);
 function isCustomCategory(category: string): boolean {
@@ -141,20 +141,20 @@ export function LibrarySidebar({
                 revealLibraryRow(list, row);
               }} />
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1">
-            <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
-              variant={!favoritesOnly && !category && !backingOnly ? "default" : "outline"}
-              onClick={onResetFilters}>全部 <span className="opacity-75">{libraryCount}</span></Button>
-            <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
-              variant={favoritesOnly ? "default" : "outline"}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-0.5 rounded-lg bg-secondary/80 p-0.5">
+            <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${!favoritesOnly && !category && !backingOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+              variant="ghost"
+              onClick={onResetFilters}>全部 <span className="opacity-70 tabular-nums">{libraryCount}</span></Button>
+            <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${favoritesOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+              variant="ghost"
               onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { favorite: true })}
-              onClick={onToggleFavorites}><Star className="size-3" aria-hidden="true" />收藏 <span className="opacity-75">{favoriteCount}</span></Button>
+              onClick={onToggleFavorites}><Star className="size-3" aria-hidden="true" />收藏 <span className="opacity-70 tabular-nums">{favoriteCount}</span></Button>
             {backingCount > 0 && (
-              <Button type="button" size="sm" className="h-7 rounded-lg px-2 text-xs"
-                variant={backingOnly ? "default" : "outline"}
+              <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${backingOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+                variant="ghost"
                 title="只看已绑定伴奏音频的曲谱（全库筛选）"
                 onClick={onToggleBackingOnly}>
-                <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-75">{backingCount}</span>
+                <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-70 tabular-nums">{backingCount}</span>
               </Button>
             )}
           </div>
@@ -352,39 +352,56 @@ export function LibrarySidebar({
           )}
         </ul>
       </aside>
-      {catDialog && (
+      {catDialog && catDialog.kind === "delete" && (
+        <ConfirmDialog
+          label="删除分类"
+          confirmLabel="删除分类"
+          busy={busy}
+          close={() => setCatDialog(undefined)}
+          onConfirm={async () => {
+            try {
+              const ok = await onChangeCategory(catDialog.target, null);
+              if (ok) setCatDialog(undefined);
+            } catch (reason) {
+              setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
+            }
+          }}
+        >
+          <div className="grid gap-2">
+            <span>删除分类「<strong>{catDialog.target}</strong>」后，分类中的曲谱将移入「弹唱」。</span>
+            {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
+          </div>
+        </ConfirmDialog>
+      )}
+      {catDialog && catDialog.kind === "rename" && (
         <StudioDialog
           close={() => { if (!busy) setCatDialog(undefined); }}
-          label={catDialog.kind === "rename" ? "重命名分类" : "删除分类"}
-          appearance={catDialog.kind === "delete" ? "danger" : undefined}
+          label="重命名分类"
+          size="confirm"
           editor={{ busy }}
         >
-          <form className="grid gap-3 p-4" onSubmit={async (event) => {
+          <form className="grid gap-3.5 p-4" onSubmit={async (event) => {
             event.preventDefault();
             if (busy) return;
             try {
-              const ok = await onChangeCategory(catDialog.target, catDialog.kind === "rename" ? catDialog.draft.trim() : null);
+              const ok = await onChangeCategory(catDialog.target, catDialog.draft.trim());
               if (ok) setCatDialog(undefined);
             } catch (reason) {
               setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
             }
           }}>
-            {catDialog.kind === "rename" ? (
-              <label className="grid gap-1 text-sm">
-                新分类名称
-                <Input autoFocus required value={catDialog.draft} disabled={busy}
-                  onChange={(event) => setCatDialog((prev) => prev ? { ...prev, draft: event.target.value } : prev)} />
-              </label>
-            ) : (
-              <p className="studio-dialog-warning">删除分类「<strong>{catDialog.target}</strong>」后，分类中的曲谱将移入「弹唱」。</p>
-            )}
-            {catDialog.error && <p role="alert" className="text-sm text-destructive">{catDialog.error}</p>}
-            <div className="studio-dialog-actions">
-              <Button type="button" variant="outline" autoFocus={catDialog.kind === "delete"} disabled={busy}
+            <label className="grid gap-1 text-sm">
+              新分类名称
+              <Input autoFocus required value={catDialog.draft} disabled={busy}
+                onChange={(event) => setCatDialog((prev) => prev ? { ...prev, draft: event.target.value } : prev)} />
+            </label>
+            {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" size="sm" variant="outline" disabled={busy}
                 onClick={() => setCatDialog(undefined)}>取消</Button>
-              <Button type="submit" variant={catDialog.kind === "delete" ? "destructive" : "default"}
-                disabled={busy || (catDialog.kind === "rename" && (!catDialog.draft.trim() || catDialog.draft.trim() === catDialog.target))}>
-                {catDialog.kind === "rename" ? "保存名称" : "删除分类"}
+              <Button type="submit" size="sm"
+                disabled={busy || !catDialog.draft.trim() || catDialog.draft.trim() === catDialog.target}>
+                保存名称
               </Button>
             </div>
           </form>

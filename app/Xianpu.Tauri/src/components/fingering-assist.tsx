@@ -5,7 +5,7 @@ import { selectedVoicing, validVoicing, type CustomPaletteChord, type Voicing, t
 import type { GuitarTone } from "@/session";
 import { Button } from "@/components/ui/button";
 import { AddPaletteChord } from "./add-palette-chord";
-import { StudioDialog, type DialogFeedback } from "./studio-dialog";
+import { StudioInspector, type DialogFeedback } from "./studio-dialog";
 
 export function FingeringAssist({ name, keyName, cached, existing, nonstandard, capo, tone,
   busy, feedback, close, apply, preview, manualFirst = false }: {
@@ -62,14 +62,14 @@ export function FingeringAssist({ name, keyName, cached, existing, nonstandard, 
   }
 
   return (
-    <StudioDialog
+    <StudioInspector
       label={name + " · 补指法图"}
-      description="只补当前这一处，不改和弦名称。"
-      layout="fixed"
-      editor={{ busy: locked, feedback }}
+      subtitle="只补当前这一处，不改和弦名称"
+      busy={locked}
+      feedback={feedback}
       close={close}
     >
-      <div className="studio-dialog-body grid gap-3 p-5">
+      <div className="studio-dialog-body grid gap-3 p-4">
         {options.length > 0 ? <>
           <div className="grip-grid mb-0" role="group" aria-label="可用指法">
             {options.map((shape, index) => <button type="button" key={shape.id} disabled={locked}
@@ -79,7 +79,7 @@ export function FingeringAssist({ name, keyName, cached, existing, nonstandard, 
               {preview(shape)}
             </button>)}
           </div>
-          <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+          <label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" className="size-4 shrink-0" checked={reuse} disabled={locked} onChange={event => setReuse(event.target.checked)} />
             同时加入常用候选（不会替换已有指法）
           </label>
@@ -103,6 +103,6 @@ export function FingeringAssist({ name, keyName, cached, existing, nonstandard, 
           }}>应用到这一处</Button>
         )}
       </div>
-    </StudioDialog>
+    </StudioInspector>
   );
 }

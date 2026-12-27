@@ -5,13 +5,14 @@
   overflow-wrap: anywhere;
 }
 .tool-dialog-head h2 { font-size: 16px; font-weight: 680; line-height: 1.35; }
-.studio-dialog > .ai-import { padding: 0; gap: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+:is(.studio-dialog, .studio-inspector) > .ai-import { padding: 0; gap: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: var(--paper); display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .ai-import label { font-weight: 500; line-height: 1.65; }
 .ai-import textarea { margin-top: 6px; border-radius: 10px; padding: 12px; font-weight: 400; }
+.studio-grip-dialog,
 .studio-dialog:has(.grip-panel) {
-  width: min(708px, calc(100vw - 24px)); display: flex; flex-direction: column; overflow: hidden;
+  width: min(708px, calc(100vw - 24px));
 }
-.grip-panel { min-height: 0; overflow: auto; background: var(--canvas); padding: 16px 18px 0; }
+.grip-panel { min-height: 0; overflow: auto; background: var(--canvas); padding: 16px 18px 8px; }
 .grip-panel h3 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 9px; font-size: 14px; font-weight: 650; }
 .grip-panel small { font-size: 11.5px; font-weight: 450; color: var(--muted); }
 .chord-colors, .grip-grid { display: grid; gap: 8px; margin-bottom: 16px; }
@@ -32,14 +33,133 @@
   background: var(--tint); border-color: var(--brand); color: var(--tint-ink); box-shadow: inset 0 0 0 1px var(--brand);
 }
 .grip-footer {
-  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
-  position:sticky; bottom:0; margin-inline:-18px; padding:12px 18px;
-  border-top:1px solid var(--border); background:var(--paper);
+  gap: 10px;
 }
 .grip-footer input { accent-color:var(--brand); }
 .grip-preview { display:flex; align-items:center; gap:10px; }
-.grip-preview svg { height:76px; width:96px; }
-@media (max-height:460px) { .grip-footer { position:static; } }
+.grip-preview svg { height:68px; width:88px; }
+
+/* Realistic interactive guitar neck for AddPaletteChord (UX-24) */
+.custom-chord-form {
+  container: chord-editor / inline-size;
+}
+.custom-chord-visual {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container chord-editor (min-width: 396px) {
+  .custom-chord-visual {
+    grid-template-columns: minmax(0, 1fr) 146px;
+    align-items: start;
+  }
+}
+.custom-chord-neck {
+  border-top: 1.5px solid var(--input-border);
+  border-bottom: 1.5px solid var(--input-border);
+  background: var(--warm-paper);
+  overflow: hidden;
+}
+.custom-chord-neck[data-nut="true"] {
+  border-top: 4px solid color-mix(in srgb, var(--ink) 82%, transparent);
+}
+.custom-chord-neck-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: stretch;
+  border-bottom: 1px solid color-mix(in srgb, var(--input-border) 80%, transparent);
+}
+.custom-chord-neck-row:last-child {
+  border-bottom: 0;
+}
+.custom-chord-fret-label {
+  display: grid;
+  place-items: center;
+  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: var(--subtle);
+}
+.custom-chord-neck-strings {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  min-height: 34px;
+}
+.custom-chord-barre {
+  position: absolute;
+  top: 50%;
+  height: 18px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 28%, transparent);
+  border: 1.5px solid var(--brand);
+  pointer-events: none;
+  z-index: 1;
+}
+.custom-chord-node {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+}
+.custom-chord-node::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: var(--string-gauge, 1.5px);
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--ink) 38%, transparent);
+  pointer-events: none;
+}
+.custom-chord-node:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+.custom-chord-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+  background: transparent;
+  transition: background-color 110ms ease, transform 110ms ease, box-shadow 110ms ease;
+}
+.custom-chord-node:hover:not(:disabled) .custom-chord-dot:not([data-active="true"]) {
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
+}
+.custom-chord-dot[data-active="true"] {
+  background: var(--brand);
+  color: var(--primary-fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+.studio-inspector .grip-panel {
+  padding: 12px 14px 8px;
+}
+.studio-inspector .grip-grid {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+.studio-inspector .grip-grid svg {
+  height: 76px;
+}
+.studio-inspector .tuner-strings {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.studio-inspector .tuner-gauge {
+  padding: 14px 16px;
+}
+.studio-inspector .harmony-chord-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 /* Secondary tools share one paper surface; only their contents scroll. */
 .studio-dialog:focus, .tab-workbench:focus { outline: none; }

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ArrowLeftRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KeyControl } from "@/components/score-header";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
@@ -20,7 +19,7 @@ export function TransposeScoreDialog({ currentKey, busy, close, transpose, feedb
       close={close}
       label="按调名批量移调"
       description="按调性关系同步转换全曲歌词和弦，保留歌词与六线谱排版，支持撤销。"
-      icon={ArrowLeftRight}
+      size="confirm"
       editor={{ busy, feedback }}
     >
       <form className="grid gap-4 p-5" onSubmit={async (event) => {

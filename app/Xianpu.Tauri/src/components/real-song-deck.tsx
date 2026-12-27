@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { FastForward, Pause, Play, Rewind, Volume2 } from "lucide-react";
-import { StudioDialog } from "@/components/studio-dialog";
+import { ConfirmDialog } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -238,24 +238,15 @@ export function RealSongDeck({ message, minor, tone = "steel", fretPick, preview
         </button>}
     </div>
     {pendingRemove && (
-      <StudioDialog
+      <ConfirmDialog
         label="移除真歌"
-        appearance="danger"
-        editor={{ busy: removingTrack }}
-        close={() => { if (!removingTrack) setPendingRemove(null); }}
+        confirmLabel={removingTrack ? "正在移除…" : "移除真歌"}
+        busy={removingTrack}
+        close={() => setPendingRemove(null)}
+        onConfirm={confirmRemove}
       >
-        <div className="grid gap-4 p-5">
-          <p className="studio-dialog-warning m-0 text-sm">
-            从弦笺真歌库移除「<strong>{pendingRemove.name}</strong>」？此操作不会删除硬盘上的原音频文件。
-          </p>
-          <div className="studio-dialog-actions">
-            <Button type="button" variant="outline" autoFocus disabled={removingTrack} onClick={() => setPendingRemove(null)}>取消</Button>
-            <Button type="button" variant="destructive" disabled={removingTrack} onClick={() => void confirmRemove()}>
-              {removingTrack ? "正在移除…" : "移除真歌"}
-            </Button>
-          </div>
-        </div>
-      </StudioDialog>
+        从弦笺真歌库移除「<strong>{pendingRemove.name}</strong>」？此操作不会删除硬盘上的原音频文件。
+      </ConfirmDialog>
     )}
   </section>;
 }

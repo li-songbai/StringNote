@@ -24,7 +24,7 @@ import { RehearsalSetlistDialog, RehearsalTransport } from "@/components/rehears
 import { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
 import { ScorePaperStage } from "@/components/score-paper-stage";
 import type { ScoreHeaderEdit } from "@/components/score-header";
-import { StudioDialog } from "@/components/studio-dialog";
+import { ConfirmDialog, StudioInlineView, StudioInspectorHostProvider } from "@/components/studio-dialog";
 import { StudioDrawerDialog } from "@/components/studio-drawer-dialog";
 import { StudioHeader, WorkspaceNav } from "@/components/studio-header";
 import { StudioWelcome } from "@/components/studio-welcome";
@@ -78,6 +78,7 @@ import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferen
 import { acquireAndroidAudio, playAndroidTabPreview, releaseAndroidAudio, subscribeAndroidBeforePause, syncAndroidSystemBars, useAndroidIncoming } from "@/platform/android";
 import type { scoreGrooveProgression } from "@/theory-groove";
 import { isSameScoreRevision, revealLibraryRow, type ComposeTab, type LibrarySort, type OverlayDrawer, type PracticePrimaryMode, type ScoreRevision, type StudioMode } from "@/api/studio-types";
+import { readReadingMode, resolveScreenReflowWidth, saveReadingMode, type ReadingMode } from "@/reading-mode";
 import { useClipboardShare } from "@/hooks/use-clipboard-share";
 import { useDesktopBridge } from "@/hooks/use-desktop-bridge";
 import { useLibraryAdmin } from "@/hooks/use-library-admin";
@@ -158,12 +159,18 @@ export function App() {
   const platform = usePlatform();
   const androidLayout = useAndroidLayout();
   const androidSettingsOpen = platform.androidPractice && drawer === "settings";
+  const desktopSettingsOpen = !platform.androidPractice && drawer === "settings";
   useAndroidSettingsBack(androidSettingsOpen, () => {
     if (!busy) setDrawer((prev) => prev === "settings" ? "none" : prev);
   }, busy);
   const phoneNav = androidLayout === "phone";
   const mobileTask = phoneNav || androidLayout === "short";
   const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
+  const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
+  const [inspectorCount, setInspectorCount] = useState(0);
+  const autoCollapsedSidebarRef = useRef(false);
+  const prevInspectorCountRef = useRef(0);
+  const closeCompanionInspectorsRef = useRef<() => void>(() => undefined);
   const [libraryPreferences, setLibraryPreferences] = useState<LibraryLayoutPreferences>({
     compact: false, wideCompose: true, wideOther: false,
   });
@@ -175,6 +182,24 @@ export function App() {
       [librarySlot]: typeof value === "function" ? value(previous[librarySlot]) : value,
     }));
   }, [librarySlot]);
+  const setSidebarOpenManual = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
+    autoCollapsedSidebarRef.current = false;
+    setSidebarOpen(value);
+  }, [setSidebarOpen]);
+  useEffect(() => {
+    const prev = prevInspectorCountRef.current;
+    prevInspectorCountRef.current = inspectorCount;
+    if (singlePane) return;
+    if (prev === 0 && inspectorCount > 0) {
+      if (sidebarOpen && window.innerWidth < 1440) {
+        autoCollapsedSidebarRef.current = true;
+        setSidebarOpen(false);
+      }
+    } else if (prev > 0 && inspectorCount === 0 && autoCollapsedSidebarRef.current) {
+      autoCollapsedSidebarRef.current = false;
+      setSidebarOpen(true);
+    }
+  }, [inspectorCount, setSidebarOpen, sidebarOpen, singlePane]);
   useLayoutEffect(() => {
     if (!singlePane) setLibraryPreferences((previous) => previous.compact ? { ...previous, compact: false } : previous);
   }, [singlePane]);
@@ -308,11 +333,25 @@ export function App() {
     ? mergeCustomVoicings(voicings, JSON.parse(voicingRequest), allCustomChords, customKey)
     : voicings, [voicings, voicingRequest, allCustomChords, customKey]);
   const activeVoicings = composeVoicings;
+  const [a4, setA4] = useState(false);
+  const [paperViewportWidth, setPaperViewportWidth] = useState(0);
+  const [readingMode, setReadingModeState] = useState<ReadingMode>(() => readReadingMode(mobileTask ? "reflow" : "original"));
+  const screenReflowWidth = useMemo(
+    () => resolveScreenReflowWidth({ readingMode, viewportWidth: paperViewportWidth, a4 }),
+    [a4, paperViewportWidth, readingMode],
+  );
   const printLayout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score, {
     voicings: activeVoicings, mode: chordDisplay, overview, columnMode: activeColumnMode,
   }) : undefined, [score, activeVoicings, chordDisplay, overview, activeColumnMode]);
-  const layout = useMemo(() => printLayout && mode === "compose" ? editableScoreLayout(printLayout) : printLayout,
-    [printLayout, mode]);
+  const screenLayout = useMemo(() => {
+    if (!score) return undefined;
+    if (screenReflowWidth === undefined) return printLayout;
+    return layoutScore(document.createElement("canvas"), score, {
+      voicings: activeVoicings, mode: chordDisplay, overview, columnMode: 1, screenWidth: screenReflowWidth,
+    });
+  }, [score, screenReflowWidth, printLayout, activeVoicings, chordDisplay, overview]);
+  const layout = useMemo(() => screenLayout && mode === "compose" ? editableScoreLayout(screenLayout) : screenLayout,
+    [screenLayout, mode]);
   const palette = commonChordPalette(paletteLabel);
   for (const entry of allCustomChords) {
     if (entry.key.toLowerCase() === customKey.toLowerCase()
@@ -395,7 +434,7 @@ export function App() {
   const resizeLibrary = useCallback((width: number) => setLibraryWidth(Math.max(170, Math.min(420, width))), []);
 
   const applySwitchMode = useCallback((next: StudioMode) => {
-    if (platform.androidPractice) setDrawer((prev) => prev === "settings" ? "none" : prev);
+    setDrawer((prev) => prev === "settings" ? "none" : prev);
     if (next !== "theory") setSongGroove(undefined);
     if (next === mode) return;
     if ((mode === "compose" || mode === "practice") && (next === "compose" || next === "practice")) {
@@ -409,11 +448,11 @@ export function App() {
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
     setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
-  }, [mode, platform.androidPractice]);
+  }, [mode]);
 
   const switchMode = useCallback((next: StudioMode) => {
     if (next === mode) {
-      if (platform.androidPractice) setDrawer((prev) => prev === "settings" ? "none" : prev);
+      setDrawer((prev) => prev === "settings" ? "none" : prev);
       return;
     }
     if (mode === "compose" && lyricDraftRef.current) {
@@ -421,12 +460,17 @@ export function App() {
       return;
     }
     applySwitchMode(next);
-  }, [applySwitchMode, flushLyricDraft, mode, platform.androidPractice]);
+  }, [applySwitchMode, flushLyricDraft, mode]);
+
+  const closeSideDrawers = useCallback(() => {
+    setDrawer((prev) => (prev === "settings" ? prev : "none"));
+  }, []);
 
   const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" | "lan" = "export") => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
     if (target === "share") setShareInitialTab(shareTab);
     setMenu("none");
+    if (target !== "settings") closeCompanionInspectorsRef.current();
     setDrawer((prev) => prev === target ? "none" : target);
   }, [mode]);
 
@@ -514,6 +558,9 @@ export function App() {
     scoreId: current?.id,
     hasScore: current !== null,
     layout,
+    a4,
+    setA4,
+    onViewportWidthChange: setPaperViewportWidth,
     tabTarget,
     revealLine,
     clearRevealLine,
@@ -525,6 +572,14 @@ export function App() {
     message,
   });
   captureScrollAnchorRef.current = viewport.captureScrollAnchor;
+  const resetViewportZoom = viewport.resetZoom;
+  const handleReadingModeChange = useCallback((next: ReadingMode) => {
+    captureScrollAnchorRef.current();
+    setReadingModeState(next);
+    saveReadingMode(next);
+    if (next === "reflow") setA4(false);
+    resetViewportZoom();
+  }, [resetViewportZoom]);
 
   // Warm up desktop audio output sink upon entering Practice to remove first-play WASAPI cold-start latency.
   useEffect(() => {
@@ -560,6 +615,7 @@ export function App() {
     setStamp(false);
     setPickedChord("");
     setOpenedVersion((version) => version + 1);
+    setDrawer((prev) => (prev === "settings" ? "none" : prev));
     useSession.getState().open(opened);
     setRecentSongs((items) => rememberRecentSong(items, opened.id, opened.score.Title));
     if (mode === "drill" || mode === "theory") switchMode("compose");
@@ -1017,6 +1073,16 @@ export function App() {
   }, [message, perform]);
 
   const rehearsal = useRehearsalSetlist(current?.id, libraryVersion, mode === "practice", message);
+  closeCompanionInspectorsRef.current = () => {
+    setAddingChord(false);
+    setEditingPaletteChord(undefined);
+    rehearsal.setOpen(false);
+    if (libraryAdmin.libraryEdit?.kind === "lyrics") {
+      libraryAdmin.setLibraryEdit(undefined);
+    }
+  };
+  const inlineTabEditorOpen = !mobileTask && tabTarget !== null && Boolean(current);
+  const fullCanvasInlineOpen = desktopSettingsOpen || inlineTabEditorOpen;
   const rehearsalPrev = rehearsal.neighbors.prev;
   const rehearsalNext = rehearsal.neighbors.next;
   const rehearsalActive = rehearsal.active;
@@ -1150,7 +1216,7 @@ export function App() {
     setLyricTool,
     setStamp,
     setCommandOpen,
-    setSidebarOpen,
+    setSidebarOpen: setSidebarOpenManual,
     setComposeTone,
     setAutoTabClick,
     setPracticeScroll,
@@ -1397,8 +1463,80 @@ export function App() {
     </Suspense>
   );
 
+  const tabWorkbenchNode = tabTarget !== null && current ? (
+    <Suspense fallback={lazyFallback}>
+      <TabWorkbench
+        key={`${openedVersion}-${tabTarget}-${tabInitialBar}`}
+        inline={!mobileTask}
+        backLabel={returnToPracticeRef.current ? "返回练琴" : "返回谱面"}
+        initialSection={tabTarget}
+        initialBar={tabInitialBar}
+        initialTone={composeTone}
+        onToneChange={changeGuitarTone}
+        hasBacking={!!current.backing}
+        feedback={mode === "compose" ? status : undefined}
+        history={current.history}
+        moveHistory={history}
+        score={current.score}
+        busy={busy}
+        message={message}
+        close={() => {
+          setTabTarget(null);
+          tabSyncHintShownRef.current = false;
+          if (returnToPracticeRef.current) {
+            returnToPracticeRef.current = false;
+            const returnTarget = practiceReturnTargetRef.current;
+            practiceReturnTargetRef.current = null;
+            const latest = useSession.getState().current;
+            if (latest && returnTarget && returnTarget.id === latest.id && latest.score.TabSections[returnTarget.section]) {
+              const maxBar = Math.max(0, (latest.score.TabSections[returnTarget.section]?.Bars.length ?? 1) - 1);
+              const safeBar = Math.min(returnTarget.bar, maxBar);
+              updatePracticeTabCursor({
+                id: latest.id,
+                revision: latest.revision,
+                section: returnTarget.section,
+                bar: safeBar,
+                column: 0,
+              });
+              setChosenSection(returnTarget.section);
+              setRevealTab(returnTarget.section);
+              switchMode("practice");
+              message(`已返回练琴位置（第 ${safeBar + 1} 小节）。`);
+            } else {
+              switchMode("practice");
+              message("已返回练琴。");
+            }
+          }
+        }}
+        loadMidiSteps={(section) => invoke("tab_midi_steps", { id: current.id, revision: current.revision, section })}
+        startPreview={(options) => perform(async () => {
+          await playAndroidTabPreview("editor-tab", current.id, (generation) => invoke("start_tab_preview", {
+            generation,
+            request: {
+              id: current.id, revision: current.revision, fromEditor: true, ...options,
+              clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
+            },
+          }));
+          return true as const;
+        })}
+        stopPreview={() => perform(async () => { await invoke("stop_tab_preview"); return true as const; })}
+        commitTab={async (edit) => {
+          const selected = useSession.getState().current;
+          const revision = selected?.revision;
+          const edited = await mutateState("edit_tab", { edit }, "已保存六线谱。");
+          if (edited && edited.revision !== revision && selected?.backing && STRUCTURAL_TAB_EDIT_KINDS.has(edit.kind) && !tabSyncHintShownRef.current) {
+            tabSyncHintShownRef.current = true;
+            toast("六线谱结构已变化，练琴时建议核对伴奏对齐。", { duration: 4500 });
+          }
+          return edited && { ...edited, changed: edited.revision !== revision };
+        }}
+      />
+    </Suspense>
+  ) : null;
+
   return (
     <NearbyProvider>
+    <StudioInspectorHostProvider host={inspectorHost} mobile={mobileTask} onCountChange={setInspectorCount}>
     <div className="flex h-full flex-col overflow-clip bg-[var(--canvas)] text-foreground"
       data-android-layout={androidLayout}
       data-mobile-task={mobileTask || undefined}
@@ -1438,7 +1576,7 @@ export function App() {
         hiddenForSettings={androidSettingsOpen}
         compactAndroid={singlePane}
         sidebarOpen={sidebarOpen}
-        setSidebarOpen={setSidebarOpen}
+        setSidebarOpen={setSidebarOpenManual}
         libraryCount={libraryAdmin.libraryCount}
         current={current}
         busy={busy}
@@ -1467,11 +1605,11 @@ export function App() {
         onStepSong={stepSong}
         songScope={songScope}
         onClearSongFilters={clearAllSongFilters}
-        onOpenRehearsalSetlist={() => rehearsal.setOpen(true)}
+        onOpenRehearsalSetlist={() => { closeSideDrawers(); rehearsal.setOpen(true); }}
       />
 
       <div className="studio-workspace-shell flex min-h-0 flex-1 overflow-hidden" data-settings-page={androidSettingsOpen || undefined}>
-        {!phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav compactRail={androidLayout === "short"} openSettings={() => toggleDrawer("settings")} openShortcuts={() => setShortcutsOpen(true)} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} settingsActive={androidSettingsOpen} inlineSettings={platform.androidPractice} />}
+        {!phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav compactRail={androidLayout === "short"} openSettings={() => toggleDrawer("settings")} openShortcuts={() => setShortcutsOpen(true)} update={latestRelease?.hasUpdate ? latestRelease.latestVersion : undefined} mode={mode} switchMode={switchMode} settingsActive={androidSettingsOpen || desktopSettingsOpen} inlineSettings />}
         {sidebarOpen && !(mode === "practice" && practiceFullscreen) && (
           <LibrarySidebar
             mode={mode}
@@ -1513,7 +1651,18 @@ export function App() {
         )}
 
         <div className="studio-workspace-content flex min-h-0 min-w-0 flex-1 flex-col" inert={androidSettingsOpen}>
-          <main ref={viewport.scoreScroll} tabIndex={-1} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : "px-4 py-2.5"}`}>
+          {desktopSettingsOpen ? (
+            <StudioInlineView
+              label="设置与曲库备份"
+              backLabel="返回工作区"
+              busy={busy}
+              feedback={status}
+              onBack={() => { if (!busy) setDrawer("none"); }}
+            >
+              {settingsContent}
+            </StudioInlineView>
+          ) : inlineTabEditorOpen ? tabWorkbenchNode : null}
+          <main ref={viewport.scoreScroll} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();
@@ -1590,12 +1739,13 @@ export function App() {
 
             {(mode === "compose" || mode === "practice") && (
               current ? (
-                <div className={`mx-auto flex w-full flex-col gap-2 ${viewport.a4 ? "max-w-[1120px]" : ""}`}>
+                <div className="mx-auto flex w-full max-w-[1140px] flex-col gap-2.5">
                   {mode === "compose" && (
                     <AndroidDisclosure key={current.id} compact={mobileTask} label="写谱工具"
                       hint="改词 · 和弦 · 编排 · 排版" forceOpen={composeTab !== "none" || tabToolsOpen || Boolean(lineArrangement)}>
                     <ComposeToolbar
                       compactAndroid={mobileTask}
+                      categories={libraryAdmin.categories}
                       arrangementControl={
                         <ScoreArrangement key={`${openedVersion}-${lineArrangement?.seq ?? 0}`}
                           score={current.score} busy={busy} feedback={status} initialPanel={lineArrangement?.panel}
@@ -1625,7 +1775,7 @@ export function App() {
                             return changed;
                           }}
                           action={(action) => {
-                            if (action === "batch") void libraryAdmin.libraryAction(current.id, "lyrics");
+                            if (action === "batch") { closeSideDrawers(); void libraryAdmin.libraryAction(current.id, "lyrics"); }
                             else if (action === "compact") libraryAdmin.compactSongLyrics(current);
                             else if (action === "tab") setTabToolsOpen(true);
                             else setTransposeOpen(true);
@@ -1648,7 +1798,7 @@ export function App() {
                       palette={palette}
                       customChords={allCustomChords}
                       composeVoicings={composeVoicings}
-                      setEditingPaletteChord={setEditingPaletteChord}
+                      setEditingPaletteChord={(entry) => { if (entry) closeSideDrawers(); setEditingPaletteChord(entry); }}
                       onRemoveCustomChord={async (key, name) => {
                         let ok = false;
                         try {
@@ -1664,7 +1814,13 @@ export function App() {
                         }
                         return ok;
                       }}
-                      setAddingChord={setAddingChord}
+                      setAddingChord={(next) => {
+                        setAddingChord((prev) => {
+                          const resolved = typeof next === "function" ? next(prev) : next;
+                          if (resolved) closeSideDrawers();
+                          return resolved;
+                        });
+                      }}
                       columnMode={columnMode}
                       chordDisplay={chordDisplay}
                       overview={overview}
@@ -1689,11 +1845,14 @@ export function App() {
                       onOpenAiSolo={() => { setFretboardSolo(undefined); setArrangeCurrentSong(true); setDrawer("ai"); }}
                       onTogglePaperTabPreview={togglePaperTabPreview}
                       onSelectTabTarget={(section) => openTabEditorAt(section, 0)}
-                      onOpenBulkLyrics={() => void libraryAdmin.libraryAction(current.id, "lyrics")}
+                      onOpenBulkLyrics={() => { closeSideDrawers(); void libraryAdmin.libraryAction(current.id, "lyrics"); }}
                       onEnterPractice={() => switchMode("practice")}
                       composeTab={composeTab}
                       setComposeTab={setComposeTab}
                       layout={layout}
+                      printFitsPng={printLayout?.fitsPng}
+                      readingMode={readingMode}
+                      onChangeReadingMode={handleReadingModeChange}
                       paged={viewport.paged}
                       a4={viewport.a4}
                       setA4={viewport.setA4}
@@ -1704,6 +1863,7 @@ export function App() {
                     </AndroidDisclosure>
                   )}
                   <ScorePaperStage
+                    categories={libraryAdmin.categories}
                     saveFingeringSuggestion={async (entry) => {
                       try {
                         const result = await invoke<CustomPaletteChord[]>("save_library_fingering_suggestion", { entry });
@@ -1758,7 +1918,7 @@ export function App() {
                     onOptimizeVoicings={optimizeComposeVoicings}
                     onInsertTabSection={insertTabSection}
                     onOpenLyricEditor={() => setComposeTab("score")}
-                    onOpenBulkLyricsEditor={() => void libraryAdmin.libraryAction(current.id, "lyrics")}
+                    onOpenBulkLyricsEditor={() => { closeSideDrawers(); void libraryAdmin.libraryAction(current.id, "lyrics"); }}
                     onOpenAiImport={() => { setFretboardSolo(undefined); setArrangeCurrentSong(false); setDrawer("ai"); }}
                     onTogglePaperTabPreview={togglePaperTabPreview}
                     onRemovePaperTab={removePaperTab}
@@ -1779,7 +1939,7 @@ export function App() {
             )}
           </main>
 
-          {mode === "practice" && (
+          {mode === "practice" && !fullCanvasInlineOpen && (
             <PracticeDock
               compactAndroid={mobileTask}
               rehearsalControls={<RehearsalTransport setlist={rehearsal} currentId={current?.id} busy={busy} step={stepSong} />}
@@ -1826,6 +1986,8 @@ export function App() {
               canPracticeFullscreen={canPracticeFullscreen}
               practiceFullscreen={practiceFullscreen}
               onChangeFullscreen={changePracticeFullscreen}
+              readingMode={readingMode}
+              onChangeReadingMode={handleReadingModeChange}
               onOpenTuner={() => toggleDrawer("tuner")}
               onSyncScoreBpm={(bpm) => void saveScoreHeader({ kind: "bpm", value: bpm })}
               onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -1839,6 +2001,7 @@ export function App() {
             />
           )}
         </div>
+        <div ref={setInspectorHost} className={desktopSettingsOpen || androidSettingsOpen ? "hidden" : "studio-inspector-host contents"} />
         {androidSettingsOpen && <AndroidSettingsPage busy={busy} close={() => { if (!busy) setDrawer("none"); }}>{settingsContent}</AndroidSettingsPage>}
       </div>
 
@@ -1977,22 +2140,16 @@ export function App() {
       )}
 
       {paperTabDelete && (
-        <StudioDialog
+        <ConfirmDialog
           label="删除六线谱"
-          appearance="danger"
-          close={() => { if (!busy) setPaperTabDelete(null); }}
-          editor={{ busy, feedback: status }}
+          confirmLabel="删除段落"
+          busy={busy}
+          feedback={status}
+          close={() => setPaperTabDelete(null)}
+          onConfirm={confirmRemovePaperTab}
         >
-          <div className="grid gap-4 p-5">
-            <p className="studio-dialog-warning m-0 text-sm">
-              确定删除六线谱段落「<strong>{paperTabDelete.title || "未命名段落"}</strong>」吗？删除后可通过撤销恢复。
-            </p>
-            <div className="studio-dialog-actions">
-              <Button type="button" variant="outline" autoFocus disabled={busy} onClick={() => setPaperTabDelete(null)}>取消</Button>
-              <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirmRemovePaperTab()}>删除段落</Button>
-            </div>
-          </div>
-        </StudioDialog>
+          确定删除六线谱段落「<strong>{paperTabDelete.title || "未命名段落"}</strong>」吗？删除后可通过撤销恢复。
+        </ConfirmDialog>
       )}
 
       {clipboardShare && (
@@ -2015,64 +2172,7 @@ export function App() {
         />
       )}
 
-      {tabTarget !== null && current && (
-        <Suspense fallback={lazyFallback}>
-          <TabWorkbench key={`${openedVersion}-${tabTarget}-${tabInitialBar}`} initialSection={tabTarget} initialBar={tabInitialBar} initialTone={composeTone} onToneChange={changeGuitarTone} hasBacking={!!current.backing}
-            feedback={mode === "compose" ? status : undefined}
-            history={current.history} moveHistory={history}
-            score={current.score} busy={busy} message={message}
-            close={() => {
-              setTabTarget(null);
-              tabSyncHintShownRef.current = false;
-              if (returnToPracticeRef.current) {
-                returnToPracticeRef.current = false;
-                const returnTarget = practiceReturnTargetRef.current;
-                practiceReturnTargetRef.current = null;
-                const latest = useSession.getState().current;
-                if (latest && returnTarget && returnTarget.id === latest.id && latest.score.TabSections[returnTarget.section]) {
-                  const maxBar = Math.max(0, (latest.score.TabSections[returnTarget.section]?.Bars.length ?? 1) - 1);
-                  const safeBar = Math.min(returnTarget.bar, maxBar);
-                  updatePracticeTabCursor({
-                    id: latest.id,
-                    revision: latest.revision,
-                    section: returnTarget.section,
-                    bar: safeBar,
-                    column: 0,
-                  });
-                  setChosenSection(returnTarget.section);
-                  setRevealTab(returnTarget.section);
-                  switchMode("practice");
-                  message(`已返回练琴位置（第 ${safeBar + 1} 小节）。`);
-                } else {
-                  switchMode("practice");
-                  message("已返回练琴。");
-                }
-              }
-            }}
-            loadMidiSteps={(section) => invoke("tab_midi_steps", { id: current.id, revision: current.revision, section })}
-            startPreview={(options) => perform(async () => {
-              await playAndroidTabPreview("editor-tab", current.id, (generation) => invoke("start_tab_preview", {
-                generation,
-                request: {
-                  id: current.id, revision: current.revision, fromEditor: true, ...options,
-                  clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
-                },
-              }));
-              return true as const;
-            })}
-            stopPreview={() => perform(async () => { await invoke("stop_tab_preview"); return true as const; })}
-            commitTab={async (edit) => {
-              const selected = useSession.getState().current;
-              const revision = selected?.revision;
-              const edited = await mutateState("edit_tab", { edit }, "已保存六线谱。");
-              if (edited && edited.revision !== revision && selected?.backing && STRUCTURAL_TAB_EDIT_KINDS.has(edit.kind) && !tabSyncHintShownRef.current) {
-                tabSyncHintShownRef.current = true;
-                toast("六线谱结构已变化，练琴时建议核对伴奏对齐。", { duration: 4500 });
-              }
-              return edited && { ...edited, changed: edited.revision !== revision };
-            }} />
-        </Suspense>
-      )}
+      {mobileTask && tabWorkbenchNode}
 
       {drawer !== "none" && !androidSettingsOpen && (drawer !== "harmony" || mode === "compose" || mode === "practice") && (
         <StudioDrawerDialog
@@ -2146,13 +2246,14 @@ export function App() {
               下一首：{rehearsal.titles.get(rehearsal.neighbors.next)?.trim() || "未命名曲谱"}
             </span>
           )}
-          {!mobileTask && practicePageControls}
-          {(mode === "compose" || mode === "practice") && (!mobileTask || mode === "compose") && zoomControls}
+          {!mobileTask && !fullCanvasInlineOpen && practicePageControls}
+          {(mode === "compose" || mode === "practice") && !fullCanvasInlineOpen && (!mobileTask || mode === "compose") && zoomControls}
         </div>
       </footer>
       {phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav bottom
         mode={mode} switchMode={switchMode} openSettings={() => toggleDrawer("settings")} inlineSettings settingsActive={androidSettingsOpen} />}
     </div>
+    </StudioInspectorHostProvider>
     </NearbyProvider>
   );
 }

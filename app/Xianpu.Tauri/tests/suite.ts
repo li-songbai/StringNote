@@ -46,7 +46,8 @@ import { computePlayheadScrollTop } from "../src/playhead-scroll";
 import { createSerialQueue, describeComposeCommand } from "../src/command-queue";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
-import { paintScore } from "../src/score";
+import { resolveScreenReflowWidth } from "../src/reading-mode";
+import { hitTestScore, layoutScore, paintScore, scoreEditRows, scoreOverviewTargets, scorePaperWidth, tabPreviewBoxes } from "../src/score";
 import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
@@ -1690,7 +1691,7 @@ function testLyricMidiNativePitches() {
     fillText() {},
     measureText: (t: string) => ({ width: t.length * 8 } as TextMetrics),
   };
-  const emptyLayout = { title: "Test", blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
+  const emptyLayout = { title: "Test", paperWidth: scorePaperWidth, margin: 44, isReflow: false, blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
   paintScore(fakePaint, emptyLayout);
   paintScore(fakePaint, emptyLayout, undefined, darkScorePalette);
   assert.deepEqual(fills, [lightScorePalette.paper, darkScorePalette.paper]);
@@ -2166,6 +2167,128 @@ function testLyricMidiNativePitches() {
     } as unknown as Parameters<typeof block.draw>[0], 0);
   });
   assert.equal(underlineRects.length, 1, "only the on-character chord '等' paints a 6x1 baseline underline; pickup & trailing anchors stay clean");
+
+  // UX-17: Screen reflow reading mode vs original 840px layout & export isolation.
+  assert.equal(resolveScreenReflowWidth({ readingMode: "original", viewportWidth: 390, a4: false }), undefined);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 390, a4: true }), undefined);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 390, a4: false }), 384);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 280, a4: false }), 320);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 900, a4: false }), 640);
+
+  {
+    const mixedScore: Score = {
+      Title: "随屏阅读验证曲",
+      Artist: "测试",
+      SelectedKey: "C",
+      ColumnMode: 2,
+      ShowChordGuide: true,
+      Lines: [
+        {
+          PartTitle: "主歌",
+          RepeatCount: 2,
+          Text: "等待我随时随地在等待做你感情上的依赖没有任何的疑问",
+          AltLyrics: ["这是第二遍叠行歌词在窄屏下仍然按字对齐显示"],
+          Chords: [
+            { Name: "C", Position: 0, BeforeChar: true },
+            { Name: "Am7", Position: 3, BeforeChar: false },
+            { Name: "Fmaj7", Position: 11, BeforeChar: false },
+            { Name: "G7", Position: 19, BeforeChar: false },
+          ],
+        },
+      ],
+      TabSections: [
+        {
+          Title: "前奏",
+          Kind: "Intro",
+          TimeSignature: "4/4",
+          ColumnsPerBar: 8,
+          Bars: [
+            {
+              ColumnCount: 8,
+              RepeatStart: true,
+              Notes: [
+                { Column: 0, StringIndex: 4, Fret: "3", LinkToNext: "HammerOn" },
+                { Column: 1, StringIndex: 4, Fret: "5" },
+                { Column: 4, StringIndex: 2, Fret: "0" },
+              ],
+              ColumnMetas: [],
+            },
+            {
+              ColumnCount: 16,
+              Notes: Array.from({ length: 12 }, (_, col) => ({
+                Column: col,
+                StringIndex: col % 4,
+                Fret: String(5 + (col % 7)),
+                Technique: col === 3 ? "BendFull" : "None",
+              })),
+              ColumnMetas: [],
+            },
+            {
+              ColumnCount: 8,
+              RepeatEnd: true,
+              RepeatCount: 2,
+              Notes: [
+                { Column: 0, StringIndex: 5, Fret: "3" },
+                { Column: 4, StringIndex: 1, Fret: "1" },
+              ],
+              ColumnMetas: [],
+            },
+          ],
+        },
+      ],
+    };
+    const fakeCanvas = { getContext: () => canvasContext } as unknown as HTMLCanvasElement;
+    const sampleVoicings = {
+      C: [{ id: "c-open", frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] }],
+      Am7: [{ id: "am7-open", frets: [null, 0, 2, 0, 1, 0], fingers: [0, 0, 2, 0, 1, 0] }],
+      Fmaj7: [{ id: "fmaj7-open", frets: [null, null, 3, 2, 1, 0], fingers: [0, 0, 3, 2, 1, 0] }],
+      G7: [{ id: "g7-open", frets: [3, 2, 0, 0, 0, 1], fingers: [3, 2, 0, 0, 0, 1] }],
+    };
+    const original = layoutScore(fakeCanvas, mixedScore, {
+      voicings: sampleVoicings, mode: "first-diagram", overview: true, columnMode: 2,
+    });
+    const reflow390 = layoutScore(fakeCanvas, mixedScore, {
+      voicings: sampleVoicings, mode: "first-diagram", overview: true, columnMode: 1, screenWidth: 384,
+    });
+    assert.equal(original.paperWidth, 840);
+    assert.equal(original.isReflow, false);
+    assert.equal(reflow390.paperWidth, 384);
+    assert.equal(reflow390.isReflow, true);
+
+    // 1) Long line wraps into multiple bands on 384px while preserving every chord index & stacked verse.
+    const reflowRows = scoreEditRows(reflow390, undefined, true);
+    const primaryRows = reflowRows.filter((row) => row.verse === 0);
+    const altRows = reflowRows.filter((row) => row.verse === 1);
+    assert.ok(primaryRows.length >= 2, `expected long lyric to wrap on 384px, got ${primaryRows.length} rows`);
+    assert.ok(altRows.length >= 1, "stacked verse rows remain editable in reflow mode");
+    const chordIndices = new Set(primaryRows.flatMap((row) => row.chords.map((c) => c.index)));
+    assert.deepEqual([...chordIndices].sort((a, b) => a - b), [0, 1, 2, 3], "all 4 chords including BeforeChar preserved");
+
+    // 2) Overview chord diagrams fit inside 384px without overflowing right edge.
+    const overviewBoxes = scoreOverviewTargets(reflow390);
+    assert.equal(overviewBoxes.length, 4);
+    assert.ok(overviewBoxes.every((box) => box.x >= 0 && box.x + box.width <= 100.1));
+
+    // 3) TAB reflow packs at most 1–2 bars per visual row and keeps playhead boxes inside 0..100%.
+    const tabBoxes = tabPreviewBoxes(reflow390, 0);
+    assert.ok(tabBoxes.length >= 3, "all 3 TAB bars present in reflow boxes");
+    const rowBuckets = new Map<number, number>();
+    for (const box of tabBoxes) {
+      assert.ok(box.xPercent >= 0 && box.xPercent + box.widthPercent <= 100.2, "TAB box fits inside reflow paper width");
+      const rowKey = Math.round(box.yPercent * 10);
+      rowBuckets.set(rowKey, (rowBuckets.get(rowKey) ?? 0) + 1);
+    }
+    assert.ok([...rowBuckets.values()].every((count) => count <= 2), "reflow TAB packs at most 1–2 bars per row");
+
+    // 4) Hit-testing on reflow layout accurately resolves both TAB and lyric blocks.
+    const firstTabBox = tabBoxes[0];
+    const tabHit = hitTestScore(reflow390, (firstTabBox.yPercent + firstTabBox.heightPercent / 2) / 100, undefined, 0.5);
+    assert.equal(tabHit?.kind, "tab");
+    const firstLyricRow = primaryRows[0];
+    const lyricHit = hitTestScore(reflow390, firstLyricRow.lyricTop / 100, undefined, 0.5);
+    assert.equal(lyricHit?.kind, "line");
+    assert.equal(lyricHit?.lineIndex, 0);
+  }
 
   // C-5 & A-4: Bounded serial queue executes rapid compose edits in order without dropping clicks.
   assert.equal(describeComposeCommand("edit_score_header", { edit: { kind: "bpm", value: 90 } }), "修改 BPM");

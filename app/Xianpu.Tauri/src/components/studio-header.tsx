@@ -116,9 +116,9 @@ export function StudioHeader({
           <Share2 className="size-3.5 text-primary" aria-hidden="true" />分享曲谱
         </DropdownMenu.Item>
         <DropdownMenu.Item id="save-png" className="library-menu-item studio-file-menu-item"
-          disabled={!layout?.fitsPng || diagramsPending} onSelect={() => onExportFile("png")}>导出高清 PNG</DropdownMenu.Item>
+          disabled={!(printLayout ?? layout)?.fitsPng || diagramsPending} onSelect={() => onExportFile("png")}>导出高清 PNG</DropdownMenu.Item>
         <DropdownMenu.Item id="save-pdf" className="library-menu-item studio-file-menu-item"
-          disabled={!layout || diagramsPending} onSelect={() => onExportFile("pdf")}>导出 A4 PDF</DropdownMenu.Item>
+          disabled={!(printLayout ?? layout) || diagramsPending} onSelect={() => onExportFile("pdf")}>导出 A4 PDF</DropdownMenu.Item>
         {mode === "compose" && (
           <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
             disabled={!printLayout || diagramsPending || busy} onSelect={() => {
@@ -142,15 +142,15 @@ export function StudioHeader({
     <header className="studio-header" data-android-compact={compactAndroid || undefined} hidden={hiddenForSettings || (mode === "practice" && practiceFullscreen)}>
       <div className="studio-header-start">
         {!compactAndroid && <div className="studio-brand"><img src={logo} alt="" width="26" height="26" />弦笺</div>}
-        <Button type="button" size="sm" variant="outline"
-          className="h-8 rounded-lg border-border bg-secondary/80 px-3 text-[12.5px] font-semibold text-foreground hover:bg-accent"
+        <Button type="button" size="sm" variant="ghost"
+          className="h-8 rounded-md bg-secondary/75 px-2.5 text-[12.5px] font-semibold text-foreground hover:bg-accent"
           aria-controls="studio-library" aria-expanded={sidebarOpen}
           title={sidebarOpen ? "收起曲库侧栏" : "展开曲库侧栏"}
           onClick={() => setSidebarOpen((v) => !v)}>
           {sidebarOpen
-            ? <PanelLeftClose className="size-3.5 text-primary" aria-hidden="true" />
-            : <PanelLeftOpen className="size-3.5 text-primary" aria-hidden="true" />}
-          曲库 ({libraryCount})
+            ? <PanelLeftClose className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />
+            : <PanelLeftOpen className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />}
+          <span className="studio-header-lib-label">曲库 ({libraryCount})</span>
         </Button>
         {mode === "practice" && score?.Title && (
           <div className="studio-song-switcher flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
@@ -246,15 +246,15 @@ export function StudioHeader({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {!compactAndroid && <div className="inline-flex h-8 items-center rounded-lg border border-border/80 bg-secondary/50">
-              <Button id="undo" type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
+            {!compactAndroid && <div className="studio-header-history inline-flex h-8 items-center gap-0.5">
+              <Button id="undo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-md p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canUndo}
                 aria-label={undoLabel ? `撤销：${undoLabel}` : "撤销"}
                 onClick={() => onHistory("undo")}
                 title={undoLabel ? `撤销：${undoLabel} (${macosShell ? "⌘Z" : "Ctrl+Z"})` : `撤销 (${macosShell ? "⌘Z" : "Ctrl+Z"})`}>
                 <Undo2 className="size-3.5" aria-hidden="true" />
               </Button>
-              <Button id="redo" type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
+              <Button id="redo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-md p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canRedo}
                 aria-label={redoLabel ? `重做：${redoLabel}` : "重做"}
                 onClick={() => onHistory("redo")}
@@ -319,7 +319,7 @@ export function StudioHeader({
           <Button type="button" size="sm"
             variant={saveStatus === "dirty" || saveStatus === "error" ? "outline" : "ghost"}
             data-save-status={saveStatus}
-            className={`h-8 rounded-lg px-2.5 text-[12px] font-medium ${
+            className={`studio-header-save h-8 rounded-md px-2 text-[12px] font-medium ${
               saveStatus === "error"
                 ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
                 : saveStatus === "dirty"
@@ -339,16 +339,16 @@ export function StudioHeader({
             ) : saveStatus === "dirty" ? (
               <PenLine className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
             ) : (
-              <Check className="size-3.5 text-primary" aria-hidden="true" />
+              <Check className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />
             )}
-            {composeSaveBadgeLabel(saveStatus)}
+            <span className="studio-header-save-label">{composeSaveBadgeLabel(saveStatus)}</span>
           </Button>
         )}
         {current && mode === "practice" && (
           <Button type="button" size="sm" variant={drawer === "harmony" ? "secondary" : "ghost"}
-            className="h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground" disabled={busy}
+            className="studio-header-harmony-btn h-8 rounded-md px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground" disabled={busy}
             onClick={() => toggleDrawer("harmony")}>
-            <Sparkles className="size-3.5 text-primary" aria-hidden="true" />选调/和声
+            <Sparkles className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" /><span className="studio-header-action-label">选调/和声</span>
           </Button>
         )}
         {(mode === "compose" || mode === "practice") && (
@@ -376,9 +376,10 @@ export function StudioHeader({
           <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">{modKey}K</kbd>
         </Button>
         <Button type="button" size="sm" variant={drawer === "tuner" ? "secondary" : "ghost"}
-          className="h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
+          className="h-8 rounded-md px-2 text-[12.5px] text-muted-foreground hover:text-foreground"
+          title="吉他实时调音器"
           onClick={() => toggleDrawer("tuner")}>
-          <Guitar className="size-3.5" aria-hidden="true" />调音
+          <Guitar className="size-3.5" aria-hidden="true" /><span className="studio-header-action-label">调音</span>
         </Button>
 
         <Button type="button" size="sm" variant="ghost" className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"

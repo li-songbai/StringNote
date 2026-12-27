@@ -316,7 +316,7 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
             {importError && <p role="alert" className="m-0 text-destructive">{importError}</p>}
             <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void onImageFile(event)} />
             <input ref={fileInputRef} type="file" accept=".xianpu,.json,.xianpupack,.zip" hidden onChange={selectScoreFile} />
-            <button type="button" disabled={disabled} className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md px-1 font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            <button type="button" disabled={disabled} className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md px-1 font-medium text-[var(--brand-ink)] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
               onClick={() => fileInputRef.current?.click()}>
               <FileUp className="size-3.5" aria-hidden="true" />导入曲谱文件 / 练琴包
             </button>

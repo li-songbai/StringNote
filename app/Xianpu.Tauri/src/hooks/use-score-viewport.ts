@@ -19,6 +19,9 @@ export interface UseScoreViewportOptions {
   compactAndroid?: boolean;
   hasScore: boolean;
   layout?: ScoreLayout;
+  a4?: boolean;
+  setA4?: (value: boolean | ((previous: boolean) => boolean)) => void;
+  onViewportWidthChange?: (width: number) => void;
   tabTarget: number | null;
   revealLine?: number;
   clearRevealLine: () => void;
@@ -36,6 +39,9 @@ export function useScoreViewport({
   scoreId,
   hasScore,
   layout,
+  a4: controlledA4,
+  setA4: controlledSetA4,
+  onViewportWidthChange,
   tabTarget,
   revealLine,
   clearRevealLine,
@@ -46,11 +52,14 @@ export function useScoreViewport({
   practiceScrollSpeed,
   message,
 }: UseScoreViewportOptions) {
-  const [a4, setA4] = useState(false);
+  const [internalA4, setInternalA4] = useState(false);
+  const a4 = controlledA4 ?? internalA4;
+  const setA4 = controlledSetA4 ?? setInternalA4;
   const [page, setPage] = useState(0);
   const [practiceZoom, setPracticeZoom] = useState<number>();
   const [composeZoom, setComposeZoom] = useState<number>();
   const [fitZoom, setFitZoom] = useState(100);
+  const layoutPaperWidth = layout?.paperWidth ?? scorePaperWidth;
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const paperViewport = useRef<HTMLDivElement>(null);
@@ -62,9 +71,9 @@ export function useScoreViewport({
   const lastDrawRef = useRef<{ canvas: HTMLCanvasElement; layout: ScoreLayout; page: number | undefined; isDark: boolean } | null>(null);
   const minComposeZoom = compactAndroid ? 25 : 50;
   const maxZoom = 240;
-  const maxFitZoom = 220;
+  const maxFitZoom = compactAndroid ? 140 : 128;
   const activeZoom = mode === "compose" ? composeZoom ?? fitZoom : practiceZoom ?? fitZoom;
-  const paged = !!layout && (a4 || !layout.fitsPng);
+  const paged = !!layout && !layout.isReflow && (a4 || !layout.fitsPng);
   const pageIndex = layout ? Math.min(page, layout.pages.length - 1) : 0;
 
   const captureScrollAnchor = useCallback(() => {
@@ -105,15 +114,17 @@ export function useScoreViewport({
     if (!hasScore || (mode !== "compose" && mode !== "practice") || !viewport) return;
     const measure = () => {
       if (compactAndroid && !viewport.clientWidth) return;
-      const available = compactAndroid ? viewport.clientWidth - 2 : Math.max(360, viewport.clientWidth - 24);
-      const fraction = available * 100 / scorePaperWidth;
-      setFitZoom(Math.max(minComposeZoom, Math.min(maxFitZoom, Math.floor(fraction))));
+      if (viewport.clientWidth > 0) onViewportWidthChange?.(viewport.clientWidth);
+      const available = compactAndroid || layout?.isReflow ? Math.max(300, viewport.clientWidth - 2) : Math.max(360, viewport.clientWidth - 24);
+      const fraction = available * 100 / layoutPaperWidth;
+      const maxFit = layout?.isReflow ? 100 : maxFitZoom;
+      setFitZoom(Math.max(minComposeZoom, Math.min(maxFit, Math.floor(fraction))));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [compactAndroid, hasScore, minComposeZoom, mode]);
+  }, [compactAndroid, hasScore, layout?.isReflow, layoutPaperWidth, minComposeZoom, mode, onViewportWidthChange]);
 
   useEffect(() => {
     const viewport = paperViewport.current;

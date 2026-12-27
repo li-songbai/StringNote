@@ -101,11 +101,14 @@ html[data-platform="android"] .practice-dock {
 
 /* Consistent compact controls across composer, practice, theory, and the score workbench. */
 .studio-select-control[data-slot="select-trigger"] {
-  height: 32px; gap: 6px; padding-inline: 10px; border-color: var(--border); border-radius: var(--radius-md);
-  background: var(--paper); color: var(--ink); font-size: 12.5px; box-shadow: none;
+  height: 30px; gap: 6px; padding-inline: 9px; border-color: var(--border); border-radius: var(--radius-md);
+  background: var(--paper); color: var(--ink); font-size: 12.5px; box-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
 }
 .studio-select-control[data-slot="select-trigger"]:where(:hover, [data-state="open"]):not(:disabled) {
-  border-color: var(--tint-border); background: var(--tint);
+  border-color: var(--input-border); background: var(--subtle);
+}
+.studio-select-control[data-slot="select-trigger"][data-state="open"]:not(:disabled) {
+  border-color: var(--brand); background: var(--paper);
 }
 .compose-toolbar .compose-tools { gap: 5px; }
 .compose-toolbar .compose-tools [data-slot="button"] { height: 28px; padding-inline: 8px; border-radius: var(--radius-md); }

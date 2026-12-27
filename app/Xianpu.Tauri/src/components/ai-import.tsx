@@ -9,15 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useStudioDialogDismiss } from "@/components/studio-dialog";
 import { combineCustomChords, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 import type { ScoreRevision } from "@/api/studio-types";
 import { guitarTunings } from "@/tunings";
 
-export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
+export function AiImport({ busy, onBusyChange, onDirtyChange, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
   busy: boolean;
   onBusyChange?: (busy: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   scoreId?: string;
   revision?: number;
   currentTitle?: string;
@@ -46,10 +48,15 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
   });
   const arranging = mode === "electric_solo";
   const locked = busy || writing;
+  const dismiss = useStudioDialogDismiss(close);
   useEffect(() => {
     onBusyChange?.(writing);
     return () => onBusyChange?.(false);
   }, [onBusyChange, writing]);
+  useEffect(() => {
+    onDirtyChange?.(raw.trim().length > 0);
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange, raw]);
   const previewKey = JSON.stringify([mode, fitPhrases, refinger, options.minFret, options.maxFret, options.reference, scoreId, revision]);
   const checked = preview?.raw === raw && preview.key === previewKey ? preview : undefined;
   const sourceKey = arranging && includeScore && scoreId && revision !== undefined ? `${scoreId}:${revision}` : "";
@@ -269,7 +276,7 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
       </p>}
     </div>
     <div className="studio-dialog-footer">
-      <Button type="button" variant="outline" disabled={locked} onClick={close}>关闭</Button>
+      <Button type="button" variant="outline" disabled={locked} onClick={dismiss}>关闭</Button>
       <Button type="button" disabled={locked || !raw.trim()} onClick={inspect}>预检谱面</Button>
     </div>
   </section>;

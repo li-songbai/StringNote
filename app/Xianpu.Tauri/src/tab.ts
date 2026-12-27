@@ -857,11 +857,22 @@ function drawFragment(
   drawRhythm(context, section, part, cellX, top, bottom, notes, tiedTargets, palette);
 }
 
-export function layoutTabRows(section: TabSection, x: number, width: number, editor = false, maxFragments = editor ? 2 : 4) {
-  if (width <= tabPrefix) return [];
-  const rows = tabRows(section, width - tabPrefix, Math.max(1, Math.floor(maxFragments) || 1));
-  const leftEdge = x + tabPrefix;
-  const rightEdge = x + width;
+export function layoutTabRows(
+  section: TabSection,
+  x: number,
+  width: number,
+  editor = false,
+  maxFragments = editor ? 2 : 4,
+  zoom = 1,
+) {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const scaled = Math.abs(safeZoom - 1) > 1e-4;
+  const originX = scaled ? 0 : x;
+  const innerWidth = width / safeZoom;
+  if (innerWidth <= tabPrefix) return [];
+  const rows = tabRows(section, innerWidth - tabPrefix, Math.max(1, Math.floor(maxFragments) || 1));
+  const leftEdge = originX + tabPrefix;
+  const rightEdge = originX + innerWidth;
   const geometries = rows.map((row, index) => {
     const notes = row.map(visibleNotes);
     const offsets = row.map(columnOffsets);
@@ -952,10 +963,18 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
     }
   }
   return geometries.map(({ row, boxes, notes, staffTop, rowHeight, bends, bendLift }, index) => {
-    return {
-      height: rowHeight + (index === 0 ? sectionHeading : 0),
-      boxes,
-      draw(context: ScorePaint, y: number, palette: ScorePalette = lightScorePalette) {
+    const rawHeight = rowHeight + (index === 0 ? sectionHeading : 0);
+    const outBoxes = scaled
+      ? boxes.map((box): TabStaffBox => ({
+        ...box,
+        left: x + box.left * safeZoom,
+        width: box.width * safeZoom,
+        top: box.top * safeZoom,
+        height: box.height * safeZoom,
+        offsets: box.offsets.map((offset) => offset * safeZoom),
+      }))
+      : boxes;
+    const paintRow = (context: ScorePaint, y: number, palette: ScorePalette) => {
         const rowY = index === 0 ? y + sectionHeading : y;
         const top = rowY + staffTop;
         if (index === 0) {
@@ -963,12 +982,12 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
           context.font = `bold 11px ${sans}`;
           const badge = context.measureText(title).width + 12;
           context.fillStyle = palette.badgeFill;
-          fillRoundedRect(context, x, y + 5, badge, 17, 4.5);
-          label(context, title, x + 6, y + 17, palette.accent, `bold 11px ${sans}`);
+          fillRoundedRect(context, originX, y + 5, badge, 17, 4.5);
+          label(context, title, originX + 6, y + 17, palette.accent, `bold 11px ${sans}`);
           const tuning = tabTuning(section);
           const tuningName = tuning.some((pitch, string) => pitch !== guitarTunings.standard.midi[string])
             ? ` · ${tuning.map(noteName).join(" ")}` : "";
-          label(context, `${section.TimeSignature || "4/4"} · ${section.Bars.length} 小节${tuningName}`, x + badge + 7, y + 17, palette.secondary, `10px ${sans}`);
+          label(context, `${section.TimeSignature || "4/4"} · ${section.Bars.length} 小节${tuningName}`, originX + badge + 7, y + 17, palette.secondary, `10px ${sans}`);
         }
         const left = leftEdge;
         const right = left + row.reduce((occupied, part) => occupied + part.width, 0);
@@ -978,7 +997,7 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
           const lineY = top + string * spacing;
           drawLine(context, left, lineY, right, lineY);
           if (string === 1 || string === 2 || string === 3) {
-            label(context, "TAB"[string - 1], x + 3, lineY + 3, palette.secondary, `bold 9px ${mono}`);
+            label(context, "TAB"[string - 1], originX + 3, lineY + 3, palette.secondary, `bold 9px ${mono}`);
           }
         }
         if (index === 0) drawMeter(context, barMeter(section, 0), left - 11, top, palette);
@@ -1021,6 +1040,20 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
           const box = boxes[partIndex];
           drawFragment(context, section, part, box.left, rowY, top, notes[partIndex], box.offsets, partIndex === 0, tiedTargets, bends[partIndex], bendLift, palette);
         }
+    };
+    return {
+      height: rawHeight * safeZoom,
+      boxes: outBoxes,
+      draw(context: ScorePaint, y: number, palette: ScorePalette = lightScorePalette) {
+        if (!scaled) {
+          paintRow(context, y, palette);
+          return;
+        }
+        context.save();
+        context.translate(x, y);
+        context.scale?.(safeZoom, safeZoom);
+        paintRow(context, 0, palette);
+        context.restore();
       },
     };
   });

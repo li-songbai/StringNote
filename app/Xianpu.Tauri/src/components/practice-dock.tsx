@@ -43,6 +43,7 @@ import {
   type OpenScore,
 } from "@/session";
 import type { LibrarySummary, PracticePrimaryMode } from "@/api/studio-types";
+import type { ReadingMode } from "@/reading-mode";
 
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
@@ -85,6 +86,8 @@ export interface PracticeDockProps {
   canPracticeFullscreen: boolean;
   practiceFullscreen: boolean;
   onChangeFullscreen: (enabled: boolean) => void;
+  readingMode?: ReadingMode;
+  onChangeReadingMode?: (mode: ReadingMode) => void;
   onOpenTuner: () => void;
   onSyncScoreBpm?: (bpm: number) => void;
   onOpenShortcuts?: () => void;
@@ -128,6 +131,8 @@ export function PracticeDock({
   canPracticeFullscreen,
   practiceFullscreen,
   onChangeFullscreen,
+  readingMode = "original",
+  onChangeReadingMode,
   onOpenTuner,
   onSyncScoreBpm,
   onOpenShortcuts,
@@ -367,6 +372,18 @@ export function PracticeDock({
               编辑当前处 / 改谱 (E)
             </DropdownMenu.Item>
           )}
+          {onChangeReadingMode && current && (
+            <>
+              <DropdownMenu.Item
+                className="library-menu-item studio-file-menu-item"
+                onSelect={() => onChangeReadingMode(readingMode === "reflow" ? "original" : "reflow")}
+              >
+                <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                {readingMode === "reflow" ? "切回原版预览（840px）" : "开启随屏阅读（单栏重排）"}
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="library-menu-separator" />
+            </>
+          )}
           {onOpenShortcuts && (
             <DropdownMenu.Item
               className="library-menu-item studio-file-menu-item"
@@ -447,6 +464,33 @@ export function PracticeDock({
 
   const androidScrollSpeedRow = (
     <div className="grid gap-2">
+      {onChangeReadingMode && current && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span>阅读视图</span>
+          <div className="inline-flex rounded-md border border-border bg-secondary/75 p-0.5" role="group" aria-label="练琴阅读视图">
+            <Button
+              type="button"
+              size="xs"
+              variant={readingMode === "reflow" ? "secondary" : "ghost"}
+              className="h-6 rounded-sm px-2 text-[11.5px]"
+              aria-pressed={readingMode === "reflow"}
+              onClick={() => onChangeReadingMode("reflow")}
+            >
+              随屏阅读
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={readingMode === "original" ? "secondary" : "ghost"}
+              className="h-6 rounded-sm px-2 text-[11.5px]"
+              aria-pressed={readingMode === "original"}
+              onClick={() => onChangeReadingMode("original")}
+            >
+              原版预览
+            </Button>
+          </div>
+        </div>
+      )}
       {hasTabAutoFollow && (
         <div className="flex items-center justify-between gap-2 text-xs">
           <span>定时滚屏（无声看谱）</span>
@@ -572,15 +616,19 @@ export function PracticeDock({
         <div className="practice-dock-primary">
           {transport.canChooseMixedMode && setPracticePrimaryMode && (
             <div
-              className="inline-flex shrink-0 items-center rounded-lg border border-border bg-secondary/75 p-0.5"
+              className="inline-flex shrink-0 items-center rounded-lg border border-[var(--dock-border)] bg-[var(--dock-surface)] p-0.5"
               role="group"
               aria-label="练琴主动作（空格与主按钮）"
             >
               <Button
                 type="button"
                 size="xs"
-                variant={practicePrimaryMode === "scroll" ? "secondary" : "ghost"}
-                className="h-6 rounded-md px-2 text-[11.5px] font-medium"
+                variant="ghost"
+                className={`h-6 rounded-md px-2 text-[11.5px] font-medium ${
+                  practicePrimaryMode === "scroll"
+                    ? "bg-[var(--dock-control-bg)] text-[var(--dock-ink)] shadow-2xs hover:bg-[var(--dock-control-bg)] hover:text-[var(--dock-ink)]"
+                    : "text-[var(--dock-muted)] hover:bg-[var(--dock-control-bg)]/55 hover:text-[var(--dock-ink)]"
+                }`}
                 aria-pressed={practicePrimaryMode === "scroll"}
                 title="主按钮与空格执行自动滚屏"
                 onClick={() => {
@@ -593,8 +641,12 @@ export function PracticeDock({
               <Button
                 type="button"
                 size="xs"
-                variant={practicePrimaryMode === "tab" ? "secondary" : "ghost"}
-                className="h-6 rounded-md px-2 text-[11.5px] font-medium"
+                variant="ghost"
+                className={`h-6 rounded-md px-2 text-[11.5px] font-medium ${
+                  practicePrimaryMode === "tab"
+                    ? "bg-[var(--dock-control-bg)] text-[var(--dock-ink)] shadow-2xs hover:bg-[var(--dock-control-bg)] hover:text-[var(--dock-ink)]"
+                    : "text-[var(--dock-muted)] hover:bg-[var(--dock-control-bg)]/55 hover:text-[var(--dock-ink)]"
+                }`}
                 aria-pressed={practicePrimaryMode === "tab"}
                 title="主按钮与空格执行六线谱试听"
                 onClick={() => {

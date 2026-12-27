@@ -2,7 +2,7 @@ export type ScorePaint = Pick<CanvasRenderingContext2D,
   "fillStyle" | "strokeStyle" | "lineWidth" | "font" | "textAlign" |
   "fillRect" | "fillText" | "measureText" | "beginPath" | "moveTo" | "lineTo" |
   "quadraticCurveTo" | "arc" | "rect" | "fill" | "stroke" | "clip" |
-  "save" | "restore" | "translate"> & Partial<Pick<CanvasRenderingContext2D, "roundRect">>;
+  "save" | "restore" | "translate"> & Partial<Pick<CanvasRenderingContext2D, "roundRect" | "scale">>;
 
 export function fillRoundedRect(ctx: ScorePaint, x: number, y: number, width: number, height: number, radius: number) {
   if (width <= 0 || height <= 0) return;

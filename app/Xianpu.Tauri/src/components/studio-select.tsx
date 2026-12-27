@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
+const EMPTY_VALUE = "__studio_select_empty__";
+
 export function StudioSelect({ id, label, value, options, disabled, className, onChange, portalContainer }: {
   id?: string;
   label: string;
@@ -47,16 +49,26 @@ export function StudioSelect({ id, label, value, options, disabled, className, o
       dialog.ownerDocument.removeEventListener("keydown", keydown, true);
     };
   }, [dialog, open]);
-  return <Select value={String(value)} onValueChange={onChange} disabled={disabled} open={open} onOpenChange={setOpen}>
+  const encodedValue = String(value) === "" ? EMPTY_VALUE : String(value);
+  return <Select
+    value={encodedValue}
+    onValueChange={(next) => onChange(next === EMPTY_VALUE ? "" : next)}
+    disabled={disabled}
+    open={open}
+    onOpenChange={setOpen}
+  >
     <SelectTrigger ref={bindTrigger}
       id={id} size="sm" aria-label={label} className={cn("studio-select-control", className)}><SelectValue placeholder="请选择" /></SelectTrigger>
-    <SelectContent portalContainer={portalContainer ?? dialog} position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu"
+    <SelectContent portalContainer={portalContainer ?? dialog} position="popper" sideOffset={5} collisionPadding={10} className="studio-control-menu max-h-72"
       onCloseAutoFocus={(event) => {
         if (!dialog?.open) return;
         event.preventDefault();
         focusTrigger();
       }}>
-      {options.map(([key, text]) => <SelectItem value={String(key)} key={key}>{text}</SelectItem>)}
+      {options.map(([key, text]) => {
+        const encoded = String(key) === "" ? EMPTY_VALUE : String(key);
+        return <SelectItem value={encoded} key={encoded}>{text}</SelectItem>;
+      })}
     </SelectContent>
   </Select>;
 }
