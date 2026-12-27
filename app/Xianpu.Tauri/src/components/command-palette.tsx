@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
 } from "@/components/ui/command";
-import type { LibrarySummary } from "@/api/studio-types";
+import type { LibrarySummary, StudioMode } from "@/api/studio-types";
 
 export type CommandSongItem = {
   id: string;
@@ -24,6 +24,7 @@ const SEARCH_BACKEND_LIMIT = 200;
 export function CommandPalette({
   open,
   onClose,
+  mode = "compose",
   songs,
   hasScore,
   isDark,
@@ -33,11 +34,12 @@ export function CommandPalette({
 }: {
   open: boolean;
   onClose: () => void;
+  mode?: StudioMode;
   songs: CommandSongItem[];
   hasScore: boolean;
   isDark: boolean;
   onSelectSong: (id: string) => void;
-  onSwitchMode: (mode: "compose" | "practice" | "drill" | "theory") => void;
+  onSwitchMode: (mode: StudioMode) => void;
   onAction: (action: "new" | "ai" | "tuner" | "harmony" | "share" | "settings" | "theme" | "shortcuts") => void;
 }) {
   const { macosShell } = usePlatform();
@@ -114,20 +116,20 @@ export function CommandPalette({
 
             <CommandGroup heading="工作区切换">
               <CommandItem onSelect={() => run(() => onSwitchMode("compose"))}>
-                <PenLine className="size-3.5 text-primary" aria-hidden="true" />写谱编曲
+                <PenLine className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />写谱编曲
                 <CommandShortcut>{mod}1</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("practice"))}>
-                <Music className="size-3.5 text-primary" aria-hidden="true" />上琴练曲
-                <CommandShortcut>{mod}2</CommandShortcut>
+                <Music className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />上琴练曲
+                <CommandShortcut>{mod}2 · F5</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("drill"))}>
-                <Flame className="size-3.5 text-primary" aria-hidden="true" />每日练功
-                <CommandShortcut>{mod}3</CommandShortcut>
+                <Flame className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />每日练功
+                <CommandShortcut>{mod}3 · F7</CommandShortcut>
               </CommandItem>
               <CommandItem onSelect={() => run(() => onSwitchMode("theory"))}>
-                <Compass className="size-3.5 text-primary" aria-hidden="true" />扒谱与指板
-                <CommandShortcut>{mod}4</CommandShortcut>
+                <Compass className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />扒谱与指板
+                <CommandShortcut>{mod}4 · F6</CommandShortcut>
               </CommandItem>
             </CommandGroup>
 
@@ -135,14 +137,17 @@ export function CommandPalette({
 
             <CommandGroup heading="常用工具">
               <CommandItem onSelect={() => run(() => onAction("new"))}>
-                <Plus className="size-3.5 text-primary" aria-hidden="true" />新建空白曲谱
+                <Plus className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />新建空白曲谱
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("ai"))}>
-                <Sparkles className="size-3.5 text-primary" aria-hidden="true" />AI 识谱与电吉他编排
+                <Sparkles className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />AI 识谱与电吉他编排
               </CommandItem>
               {hasScore && (
                 <CommandItem onSelect={() => run(() => onAction("harmony"))}>
-                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />智能选调与全曲和声透视
+                  <Sparkles className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />
+                  {mode === "compose" || mode === "practice"
+                    ? "智能选调与全曲和声透视"
+                    : "切回写谱并打开智能选调与和声透视"}
                 </CommandItem>
               )}
               <CommandItem onSelect={() => run(() => onAction("share"))}>
@@ -185,6 +190,10 @@ export function CommandPalette({
               </>
             )}
           </CommandList>
+          <div className="flex flex-none items-center justify-between border-t border-border bg-secondary/45 px-3.5 py-2 text-[11px] text-muted-foreground">
+            <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+            <span>输入关键词可直搜全部曲库</span>
+          </div>
         </Command>
     </StudioDialog>
   );

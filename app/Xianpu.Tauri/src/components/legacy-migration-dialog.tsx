@@ -83,6 +83,7 @@ export function LegacyMigrationDialog({
   return (
     <StudioDialog
       label="欢迎升级到弦笺 v2.0（Rust 原生版）"
+      appearance="notice"
       icon={HardDriveDownload}
       description="检测到本机存在旧版 .NET 弦笺曲库，可一键无损迁移所有数据。"
       close={onDismiss}
@@ -122,7 +123,7 @@ export function LegacyMigrationDialog({
         </div>
 
         <div className="flex items-start gap-2.5 rounded-xl border border-border bg-secondary/50 px-3.5 py-2.5 text-xs text-muted-foreground">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--brand-ink)]" aria-hidden="true" />
           <span>
             迁移全程采用<strong className="font-semibold text-foreground">只读复制</strong>，绝不修改或删除旧版原目录，可随时回退旧版；后续也可在「设置 → 备份与迁移」随时再次触发。
           </span>

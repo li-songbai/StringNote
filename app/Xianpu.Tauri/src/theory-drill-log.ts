@@ -130,7 +130,7 @@ export function buildWorkbookScore(
   const tempos = new Set(lessons.map(({ bpm }) => bpm));
   return {
     Title: "指板练功练习册（" + pitchNames[root] + " 调 · " + lessons.length + " 课）",
-    Category: "指弹",
+    Category: "电吉他solo",
     Bpm: tempos.size === 1 ? lessons[0]?.bpm : undefined,
     OriginalKey: pitchNames[root],
     Lines: [],

@@ -30,12 +30,14 @@ import {
   type LibrarySort,
   type LibrarySummary,
   type OverlayDrawer,
+  type SongNavigation,
   type StudioMode,
   type ToneSource,
 } from "@/api/studio-types";
 
 export interface UseLibraryAdminOptions {
   mode: StudioMode;
+  currentId?: string;
   busy: boolean;
   drawer: OverlayDrawer;
   libraryVersion: number;
@@ -60,13 +62,20 @@ export interface UseLibraryAdminOptions {
     feedback: string | ((edited: ScoreState) => string),
   ) => Promise<Score | undefined>;
   open: (opened: OpenScore) => void;
+  onCreatedBlankScore?: () => void;
+  checkPublishedScore: () => boolean;
+  beforeSwitchSong?: () => Promise<boolean>;
   refreshLibrary: () => void;
-  exportFile: (extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid", selected?: OpenScore | null) => void;
+  exportFile: (
+    extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid",
+    selected?: OpenScore | { id: string; revision: number; title: string } | null,
+  ) => void;
   message: Message;
 }
 
 export function useLibraryAdmin({
   mode,
+  currentId,
   busy,
   drawer,
   libraryVersion,
@@ -87,6 +96,9 @@ export function useLibraryAdmin({
   perform,
   mutate,
   open,
+  onCreatedBlankScore,
+  checkPublishedScore,
+  beforeSwitchSong,
   refreshLibrary,
   exportFile,
   message,
@@ -100,6 +112,12 @@ export function useLibraryAdmin({
   const [selectedSnapshot, setSelectedSnapshot] = useState("");
   const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
   const [rows, setRows] = useState<LibrarySummary[]>([]);
+  // Never reuse previous/next IDs from a different song or a pending filter.
+  const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion]);
+  const [navigation, setNavigation] = useState<{ key: string; value: SongNavigation }>();
+  const songNavigation: SongNavigation = navigation?.key === navigationKey ? navigation.value : {
+    total: 0, position: null, prevId: null, prevTitle: null, nextId: null, nextTitle: null,
+  };
   const [newCategory, setNewCategory] = useState<string>();
   const [libraryEdit, setLibraryEditState] = useState<LibraryEditModal>();
   const libraryEditRef = useRef<LibraryEditModal | undefined>(undefined);
@@ -200,32 +218,50 @@ export function useLibraryAdmin({
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const results = await invoke<LibrarySummary[]>("search_library", {
-          query,
-          favoritesOnly,
-          backingOnly,
-          category: category || null,
-          sort,
-        });
-        if (!cancelled) setRows(results);
+        const [results, nav] = await Promise.all([
+          invoke<LibrarySummary[]>("search_library", {
+            query,
+            favoritesOnly,
+            backingOnly,
+            category: category || null,
+            sort,
+          }),
+          invoke<SongNavigation>("library_song_navigation", {
+            currentId: currentId ?? null,
+            query,
+            favoritesOnly,
+            backingOnly,
+            category: category || null,
+            sort,
+          }),
+        ]);
+        if (!cancelled) {
+          setRows(results);
+          setNavigation({ key: navigationKey, value: nav });
+        }
       } catch (error) {
         if (!cancelled) message(String(error), true);
       }
     }, query ? 150 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, favoritesOnly, backingOnly, category, sort, libraryVersion, message]);
+  }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message]);
 
   function createBlankScore() {
-    void perform(async () => {
-      const targetCategory = categories.includes(category) && category !== "未分类" ? category : "弹唱";
-      open(await invoke<OpenScore>("create_score", { category: targetCategory }));
-      setQuery("");
-      setFavoritesOnly(false);
-      setBackingOnly(false);
-      setCategory(targetCategory);
-      refreshLibrary();
-      message(`已在「${targetCategory}」新建曲谱。`);
-    });
+    void (async () => {
+      if (beforeSwitchSong && !(await beforeSwitchSong())) return;
+      await perform(async () => {
+        const targetCategory = categories.includes(category) && category !== "未分类" ? category : "弹唱";
+        const created = await invoke<OpenScore>("create_score", { category: targetCategory });
+        open(created);
+        setQuery("");
+        setFavoritesOnly(false);
+        setBackingOnly(false);
+        setCategory(targetCategory);
+        refreshLibrary();
+        onCreatedBlankScore?.();
+        message(`已在「${targetCategory}」新建曲谱。`);
+      });
+    })();
   }
 
   function scheduleLibraryDirectory(action: "choose" | "default" | "cancel") {
@@ -436,7 +472,10 @@ export function useLibraryAdmin({
       invokeBinary<BackupSummary>("restore_library_backup", await upload(file, 512))));
   }
 
-  function openLibraryScore(id: string) {
+  async function openLibraryScore(id: string) {
+    if (useSession.getState().current?.id !== id && beforeSwitchSong && !(await beforeSwitchSong())) {
+      return false;
+    }
     return perform(async () => {
       open(await invoke<OpenScore>("open_library_score", { id }));
       message("已打开曲库曲谱。");
@@ -481,18 +520,29 @@ export function useLibraryAdmin({
     event.preventDefault();
     void perform(async () => {
       const active = useSession.getState().current;
-      const target = active?.id === id ? active : await invoke<OpenScore>("open_library_score", { id });
-      if (target !== active) open(target);
-      const args = { id, revision: target.revision };
+      const meta: LibraryScoreMeta = active?.id === id
+        ? {
+            id: active.id,
+            revision: active.revision,
+            title: active.score.Title,
+            artist: active.score.Artist ?? "",
+            category: active.score.Category ?? "",
+            favorite: Boolean(active.score.Favorite),
+          }
+        : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+      const args = { id, revision: meta.revision };
       const edited = "favorite" in destination
         ? await invoke<ScoreState>("set_score_favorite", { ...args, favorite: true })
         : await invoke<ScoreState>("edit_score_details", { ...args, details: {
-          title: target.score.Title, artist: target.score.Artist ?? "",
+          title: meta.title,
+          artist: meta.artist ?? "",
           category: destination.category === "未分类" ? "" : destination.category,
         } });
-      useSession.getState().acceptEdit(id, edited);
+      if (useSession.getState().current?.id === id) {
+        useSession.getState().acceptEdit(id, edited);
+      }
       refreshLibrary();
-      message("favorite" in destination ? "已收藏曲谱。" : `已移动到「${destination.category}」。`);
+      message("favorite" in destination ? `已收藏《${meta.title || "未命名歌曲"}》。` : `已将《${meta.title || "未命名歌曲"}》移动到「${destination.category}」。`);
     });
   }
 
@@ -502,7 +552,10 @@ export function useLibraryAdmin({
       id: opened.id,
       revision: opened.revision,
       title: opened.score.Title,
+      artist: opened.score.Artist ?? "",
+      category: opened.score.Category ?? "",
       favorite: Boolean(opened.score.Favorite),
+      hasBacking: Boolean(opened.backing),
     });
     if (action === "delete" && !deleteConfirmed) {
       const target = active?.id === id
@@ -544,6 +597,7 @@ export function useLibraryAdmin({
       return;
     }
     if (action === "shareCode") {
+      if (active?.id === id && !checkPublishedScore()) return;
       await perform(async () => {
         await writeShareClipboard(async () => {
           if (active?.id === id) return encodeStealthMessage(active.score);
@@ -555,21 +609,91 @@ export function useLibraryAdmin({
       });
       return;
     }
-    const target = active?.id === id ? active : await perform(async () => {
+    if ((action === "rename" || action === "category") && active?.id !== id) {
+      const meta = await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      if (!meta) return;
+      const initialText = action === "rename" ? meta.title : (meta.category ?? "");
+      setLibraryEdit({
+        id: meta.id,
+        revision: meta.revision,
+        title: meta.title,
+        artist: meta.artist ?? "",
+        category: meta.category ?? "",
+        kind: action,
+        text: initialText,
+        initialText,
+      });
+      return;
+    }
+    if ((action === "json" || action === "pack") && active?.id !== id) {
+      const meta = await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      if (!meta) return;
+      exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", {
+        id: meta.id,
+        revision: meta.revision,
+        title: meta.title,
+      });
+      return;
+    }
+    if (action === "lyrics" && active?.id !== id) {
+      const loaded = await perform(async () => {
+        const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+        const json = await invoke<string>("export_score", { id: meta.id, revision: meta.revision });
+        const parsed = JSON.parse(json) as Score;
+        return { meta, parsed };
+      });
+      if (!loaded) return;
+      const nonEmptyExisting = loaded.parsed.Lines.filter((line) => line.Text.trim() || line.Chords.length).length;
+      const initialText = loaded.parsed.Lines.map((line) =>
+        line.PartTitle?.trim() ? `--- ${line.PartTitle.trim()} ---\n${line.Text}` : line.Text).join("\n");
+      setLibraryEdit({
+        id: loaded.meta.id,
+        revision: loaded.meta.revision,
+        title: loaded.meta.title,
+        existingLineCount: nonEmptyExisting,
+        kind: "lyrics",
+        text: initialText,
+        initialText,
+      });
+      return;
+    }
+    // Flushing inside perform would block editLyric on the same busy guard.
+    // Re-read the revision after the draft has been committed.
+    const needsDraft = active?.id !== id || action === "duplicate" || action === "lyrics"
+      || action === "compact" || action === "shareCard" || action === "json" || action === "pack";
+    if (needsDraft && beforeSwitchSong && !(await beforeSwitchSong())) return;
+    const current = useSession.getState().current;
+    if (current?.id !== active?.id) return;
+    if (action === "duplicate") {
+      await perform(async () => {
+        const source = current?.id === id ? current : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+        open(await invoke<OpenScore>("duplicate_library_score", { id, revision: source.revision }));
+        refreshLibrary();
+        message("已创建曲谱副本。");
+      });
+      return;
+    }
+    const target = current?.id === id ? current : await perform(async () => {
       const selected = await invoke<OpenScore>("open_library_score", { id });
       open(selected);
       return selected;
     });
     if (!target) return;
     if (action === "rename" || action === "category" || action === "lyrics") {
+      const nonEmptyExisting = target.score.Lines.filter((line) => line.Text.trim() || line.Chords.length).length;
+      const initialText = action === "rename" ? target.score.Title
+        : action === "category" ? target.score.Category ?? "" : target.score.Lines.map((line) =>
+          line.PartTitle?.trim() ? `--- ${line.PartTitle.trim()} ---\n${line.Text}` : line.Text).join("\n");
       setLibraryEdit({
         id: target.id,
         revision: target.revision,
         title: target.score.Title,
+        artist: target.score.Artist ?? "",
+        category: target.score.Category ?? "",
+        existingLineCount: nonEmptyExisting,
         kind: action,
-        text: action === "rename" ? target.score.Title
-          : action === "category" ? target.score.Category ?? "" : target.score.Lines.map((line) =>
-            line.PartTitle?.trim() ? `--- ${line.PartTitle.trim()} ---\n${line.Text}` : line.Text).join("\n"),
+        text: initialText,
+        initialText,
       });
     } else if (action === "favorite") {
       await mutate("set_score_favorite", { favorite: !target.score.Favorite }, target.score.Favorite ? "已取消收藏。" : "已收藏曲谱。");
@@ -579,15 +703,6 @@ export function useLibraryAdmin({
       exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", target);
     } else if (action === "shareCard") {
       setDrawer("share");
-    } else {
-      await perform(async () => {
-        const args = { id: target.id, revision: target.revision };
-        if (action === "duplicate") {
-          open(await invoke<OpenScore>("duplicate_library_score", args));
-          refreshLibrary();
-          message("已创建曲谱副本。");
-        }
-      });
     }
   }
 
@@ -606,6 +721,7 @@ export function useLibraryAdmin({
     favoriteCount,
     backingCount,
     rows,
+    songNavigation,
     newCategory,
     setNewCategory,
     libraryEdit,

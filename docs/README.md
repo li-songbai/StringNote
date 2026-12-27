@@ -12,7 +12,7 @@
 | 设计与功能回归 | [界面交互准则](ENGINEERING-STANDARDS.md#35-谱面布局与乐手交互准则)、[跨端及局域网功能验收](FUNCTIONAL-ACCEPTANCE.md) |
 | 正式发包、应用更新与镜像同步 | [发布手册](RELEASING.md) |
 | 官网内容、体验验收及曲谱资源 | [官网维护](WEBSITE.md)、[官网验收](WEBSITE-ACCEPTANCE.md)、[曲谱资源维护](MANAGE-SCORE-RESOURCES.md) |
-| 未交付事项 | [多端路线图](MULTIPLATFORM-ROADMAP.md) |
+| 未交付事项 | [界面与操作体验改进计划](UX-ROADMAP.md) · [多端路线图](MULTIPLATFORM-ROADMAP.md) |
 
 ## 如何判断一条说明是否仍有效
 

@@ -51,6 +51,7 @@ export function PaperTabPlayhead({
   follow = true,
   showPage,
   onSeekBar,
+  onPositionChange,
   onStatusChange,
   finished,
 }: {
@@ -63,6 +64,7 @@ export function PaperTabPlayhead({
   follow?: boolean;
   showPage: (page: number) => void;
   onSeekBar?: (bar: number) => Promise<{ bar: number; column: number } | void> | void;
+  onPositionChange?: (position: { bar: number; column: number }) => void;
   onStatusChange?: (paused: boolean) => void;
   finished: () => void;
 }) {
@@ -88,6 +90,7 @@ export function PaperTabPlayhead({
         if (status.kind === "playing" || status.kind === "paused") {
           setPosition((previous) => previous?.bar === status.bar && previous.column === status.column
             ? previous : { bar: status.bar, column: status.column });
+          onPositionChange?.({ bar: status.bar, column: status.column });
           if (status.kind === "paused" && !paused) onStatusChange?.(true);
           if (status.kind === "playing" && paused) onStatusChange?.(false);
           if (status.kind === "paused") return;
@@ -101,7 +104,7 @@ export function PaperTabPlayhead({
     }
     void poll();
     return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
-  }, [active, finished, onStatusChange, paused]);
+  }, [active, finished, onPositionChange, onStatusChange, paused]);
 
   const box = active && position
     ? boxes.find((item) => item.bar === position.bar && item.first <= position.column && position.column < item.end)

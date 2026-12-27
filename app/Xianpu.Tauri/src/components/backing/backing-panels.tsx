@@ -332,6 +332,7 @@ export function BackingAlignPanel({
   disabled,
   settingsDisabled,
   guideFirstNote,
+  committedOffset,
   offset,
   setOffset,
   bpmDraft,
@@ -344,7 +345,8 @@ export function BackingAlignPanel({
   alignToPosition,
   updateOffset,
   applyBaseBpm,
-  persistSettings,
+  persistAlignSettings,
+  cancelAlignDraft,
   exactLoopEditor,
 }: {
   status: "stopped" | "playing" | "paused";
@@ -352,6 +354,7 @@ export function BackingAlignPanel({
   disabled: boolean;
   settingsDisabled: boolean;
   guideFirstNote: number | null;
+  committedOffset: number;
   offset: string;
   setOffset: (value: string) => void;
   bpmDraft: string;
@@ -364,7 +367,8 @@ export function BackingAlignPanel({
   alignToPosition: (firstNote: boolean) => void;
   updateOffset: (value: number) => void;
   applyBaseBpm: (nextBpm: number) => void;
-  persistSettings: () => void;
+  persistAlignSettings: () => void;
+  cancelAlignDraft: () => void;
   exactLoopEditor: ReactNode;
 }) {
   return (
@@ -394,15 +398,15 @@ export function BackingAlignPanel({
       </div>
       <div className="grid grid-cols-4 gap-1">
         <Button type="button" size="xs" variant="outline" disabled={disabled}
-          onClick={() => updateOffset(Number(offset) - 0.1)}>−0.10s</Button>
+          onClick={() => updateOffset(committedOffset - 0.1)}>−0.10s</Button>
         <Button type="button" size="xs" variant="outline" disabled={disabled}
-          onClick={() => updateOffset(Number(offset) - 0.02)}>−0.02s</Button>
+          onClick={() => updateOffset(committedOffset - 0.02)}>−0.02s</Button>
         <Button type="button" size="xs" variant="outline" disabled={disabled}
-          onClick={() => updateOffset(Number(offset) + 0.02)}>+0.02s</Button>
+          onClick={() => updateOffset(committedOffset + 0.02)}>+0.02s</Button>
         <Button type="button" size="xs" variant="outline" disabled={disabled}
-          onClick={() => updateOffset(Number(offset) + 0.1)}>+0.10s</Button>
+          onClick={() => updateOffset(committedOffset + 0.1)}>+0.10s</Button>
       </div>
-      <form className="grid gap-2 border-t border-border pt-2" onSubmit={(event) => { event.preventDefault(); persistSettings(); }}>
+      <form className="grid gap-2 border-t border-border pt-2" onSubmit={(event) => { event.preventDefault(); persistAlignSettings(); }}>
         <div className="grid grid-cols-2 gap-2">
           <label className="grid gap-1 text-xs">同步偏移（秒）
             <Input className="h-7 text-xs tabular-nums" type="number" min="-600" max="36000" step="0.001"
@@ -422,15 +426,22 @@ export function BackingAlignPanel({
             按曲谱原速恢复（{mismatchedScoreBpm} BPM）
           </Button>
         )}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {alignDirty ? (
-            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">有未保存更改</span>
+            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">有未保存更改（不会随变速写入）</span>
           ) : (
             <span className="text-[11px] text-muted-foreground">微调与一键对齐会自动保存</span>
           )}
-          <Button variant="outline" size="xs" type="submit" disabled={settingsDisabled}>
-            保存对齐与原速
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {alignDirty && (
+              <Button variant="ghost" size="xs" type="button" disabled={settingsDisabled} onClick={cancelAlignDraft}>
+                取消
+              </Button>
+            )}
+            <Button variant={alignDirty ? "default" : "outline"} size="xs" type="submit" disabled={settingsDisabled}>
+              保存对齐与原速
+            </Button>
+          </div>
         </div>
       </form>
       {!hasGuideSections && exactLoopEditor}

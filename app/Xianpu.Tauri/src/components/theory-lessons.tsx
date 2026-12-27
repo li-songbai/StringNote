@@ -1,10 +1,11 @@
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { useAndroidLayout } from "@/platform/android-layout";
 import { useId, useLayoutEffect, useMemo, useState } from "react";
-import { AudioLines, ArrowRight, Play } from "lucide-react";
+import { AudioLines, ArrowRight, Play, Search, X } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
   gradeLessonPick, lessonView, loadCompletedLessons, saveCompletedLessons, theoryLessons,
   type LessonPick, type LessonProgression, type LessonTier,
@@ -43,12 +44,24 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
   onOpenTuner?: () => void;
 }) {
   const [tier, setTier] = useState<LessonTier | "all">("all");
-  const visible = tier === "all" ? theoryLessons : theoryLessons.filter((item) => item.tier === tier);
+  const [lessonSearch, setLessonSearch] = useState("");
+  const [unmasteredOnly, setUnmasteredOnly] = useState(false);
+  const [completed, setCompleted] = useState<string[]>(() => loadCompletedLessons());
+  const visible = useMemo(() => {
+    const needle = lessonSearch.trim().toLowerCase();
+    return theoryLessons.filter((item) => {
+      if (tier !== "all" && item.tier !== tier) return false;
+      if (unmasteredOnly && completed.includes(item.id)) return false;
+      if (!needle) return true;
+      const glossaryText = item.glossary.map((g) => `${g.cn} ${g.en}`).join(" ");
+      const hay = `${item.code} ${item.title} ${item.unit} ${item.summary} ${glossaryText}`.toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [completed, lessonSearch, tier, unmasteredOnly]);
   const [lessonId, setLessonId] = useState(theoryLessons[0].id);
-  const lesson = visible.find((item) => item.id === lessonId) ?? visible[0];
+  const lesson = visible.find((item) => item.id === lessonId) ?? theoryLessons.find((item) => item.id === lessonId) ?? theoryLessons[0];
   const [stepIndex, setStepIndex] = useState(0);
   const [compareIdx, setCompareIdx] = useState<number | null>(null);
-  const [completed, setCompleted] = useState<string[]>(() => loadCompletedLessons());
   const [visit, setVisit] = useState(0);
   const mountedId = useId();
   const step = lesson.steps[stepIndex] ?? lesson.steps[0];
@@ -96,13 +109,53 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
             }}>
             {tierTabs.map((item) => <ToggleGroupItem key={item.id} value={item.id} className="flex-1">{item.label}</ToggleGroupItem>)}
           </ToggleGroup>
-          <div className="mt-2.5 flex items-center justify-between px-1 text-xs text-muted-foreground">
-            <span>已掌握 <strong className="font-semibold text-primary">{completed.length}</strong> / {theoryLessons.length} 课</span>
-            <span>共 {visible.length} 课</span>
+          <div className="mt-2 flex items-center gap-1.5">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="search"
+                aria-label="搜索乐理课程"
+                placeholder="搜课名、术语…"
+                className="h-7.5 pl-7 pr-6 text-xs"
+                value={lessonSearch}
+                onChange={(event) => setLessonSearch(event.target.value)}
+              />
+              {lessonSearch && (
+                <button
+                  type="button"
+                  aria-label="清空课程搜索"
+                  onClick={() => setLessonSearch("")}
+                  className="absolute right-1.5 top-1.5 inline-flex size-4.5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant={unmasteredOnly ? "secondary" : "outline"}
+              aria-pressed={unmasteredOnly}
+              className="h-7.5 shrink-0 px-2 text-[11px]"
+              onClick={() => setUnmasteredOnly((prev) => !prev)}
+            >
+              未掌握
+            </Button>
+          </div>
+          <div className="mt-2 flex items-center justify-between px-1 text-xs text-muted-foreground">
+            <span>已掌握 <strong className="font-semibold text-[var(--brand-ink)]">{completed.length}</strong> / {theoryLessons.length} 课</span>
+            <span>显示 {visible.length} 课</span>
           </div>
         </div>
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5">
-          {visible.map((item) => {
+          {visible.length === 0 ? (
+            <div className="grid justify-items-center gap-2 rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              <span>当前筛选无匹配课程</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => { setLessonSearch(""); setUnmasteredOnly(false); setTier("all"); }}>
+                显示全部课程
+              </Button>
+            </div>
+          ) : visible.map((item) => {
             const active = item.id === lesson.id;
             const isDone = completed.includes(item.id);
             return (
@@ -111,7 +164,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
                   active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
                 }`}>
                 <span className={`mt-0.5 inline-flex h-5 w-6 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold ${
-                  isDone ? "bg-primary text-primary-foreground" : active ? "bg-card text-primary" : "bg-secondary text-muted-foreground"
+                  isDone ? "bg-primary text-primary-foreground" : active ? "bg-card text-[var(--brand-ink)]" : "bg-secondary text-muted-foreground"
                 }`}>{isDone ? "✓" : item.code}</span>
                 <span className="line-clamp-2 leading-snug">{item.title}</span>
               </button>
@@ -150,7 +203,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
               <button key={s.title} type="button" onClick={() => goTo(lesson.id, idx)} aria-current={idx === stepIndex ? "step" : undefined} title={s.title}
                 className={`theory-lesson-step cursor-pointer border-b-2 text-[13px] ${
                   idx === stepIndex
-                    ? "border-primary font-semibold text-primary"
+                    ? "border-[var(--brand-ink)] font-semibold text-[var(--brand-ink)]"
                     : "border-transparent text-muted-foreground hover:text-foreground"
                 }`}>
                 <span aria-hidden="true">{String(idx + 1).padStart(2, "0")}</span><span>{s.title}</span>
@@ -197,7 +250,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
               {compare && <Button type="button" size="sm" variant="outline" onClick={() => setCompareIdx(null)}>回到本步指板</Button>}
               {compareIdx !== null && step.compare[compareIdx] && (
                 <div className="rounded-lg border border-[var(--tint-border)] bg-card px-3.5 py-2.5 text-[13px] leading-relaxed text-foreground">
-                  <strong className="mr-1.5 text-primary">{step.compare[compareIdx].label}：</strong>
+                  <strong className="mr-1.5 text-[var(--brand-ink)]">{step.compare[compareIdx].label}：</strong>
                   <LessonText text={step.compare[compareIdx].hint} />
                 </div>
               )}
@@ -255,7 +308,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           {lesson.glossary.length > 0 ? lesson.glossary.map((term) => (
             <div key={term.cn} className="theory-glossary-term py-2.5">
               <div className="text-[13px] font-bold text-foreground">
-                {term.cn} <span className="font-medium text-primary">{term.en}</span>
+                {term.cn} <span className="font-medium text-[var(--brand-ink)]">{term.en}</span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{term.meaning}</p>
             </div>
@@ -268,7 +321,7 @@ export function TheoryLessons({ tuning, lastClick, onSync, onPlayScale, onPlayCh
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-foreground">全课程掌握进度</span>
-              <span className="font-mono font-semibold text-primary">{completed.length}/{theoryLessons.length} ({masteryPct}%)</span>
+              <span className="font-mono font-semibold text-[var(--brand-ink)]">{completed.length}/{theoryLessons.length} ({masteryPct}%)</span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-border">
               <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${masteryPct}%` }} />

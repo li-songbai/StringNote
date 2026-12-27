@@ -19,6 +19,8 @@ import { scoreExportExtension } from "@/platform/macos";
 
 export interface UseScoreIoOptions {
   current: OpenScore | null;
+  beforeImport: () => Promise<boolean>;
+  checkPublishedScore: () => boolean;
   printLayout?: ScoreLayout;
   diagramsPending: boolean;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
@@ -35,6 +37,8 @@ export interface UseScoreIoOptions {
 }
 
 export function useScoreIo({
+  checkPublishedScore,
+  beforeImport,
   current,
   printLayout,
   diagramsPending,
@@ -83,7 +87,8 @@ export function useScoreIo({
     message([`已导入 ${opened.score.Title || imported.name}。点击小节，再按住 Shift 点击另一小节即可选取循环。`, ...warnings].join(" "));
   }
 
-  function importFile(file: File) {
+  async function importFile(file: File) {
+    if (!(await beforeImport())) return;
     void perform(async () => {
       setGuitarPro(undefined);
       if (/\.(gp[345]|gpx|gp)$/i.test(file.name)) {
@@ -147,9 +152,9 @@ export function useScoreIo({
     if (file) importFile(file);
   }
 
-  function importBackup(event: ChangeEvent<HTMLInputElement>) {
+  async function importBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
-    if (!file) return;
+    if (!file || !(await beforeImport())) return;
     void perform(async () => importLegacyBytes(await upload(file, 128)));
   }
 
@@ -225,12 +230,19 @@ export function useScoreIo({
     });
   }
 
-  function exportFile(extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid", selected = current) {
+  function exportFile(
+    extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid",
+    selected: OpenScore | { id: string; revision: number; title: string } | null = current,
+  ) {
     setMenu("none");
+    if (selected && selected.id === current?.id && !checkPublishedScore()) return;
     void perform(async () => {
       if (!selected || (extension === "png" && !printLayout?.fitsPng) || (extension === "pdf" && !printLayout)
         || (diagramsPending && (extension === "png" || extension === "pdf"))) return;
-      const title = selected.score.Title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
+      const isFullScore = "score" in selected;
+      if (!isFullScore && extension !== "xianpu.json" && extension !== "xianpu.zip") return;
+      const rawTitle = isFullScore ? selected.score.Title : selected.title;
+      const title = rawTitle.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
       if (extension === "xianpu.zip" && isAndroidUi()) {
         await invoke("android_share_pack", { id: selected.id, revision: selected.revision });
         message("已打开练琴包的系统分享。");
@@ -251,14 +263,14 @@ export function useScoreIo({
       if (!path) return;
       let bytes: Uint8Array;
       let midiWarning = "";
-      if (extension === "pdf" && printLayout) {
+      if (extension === "pdf" && printLayout && isFullScore) {
         bytes = await renderPdf(printLayout, (index) => message(`正在生成第 ${index} / ${printLayout.pages.length} 页…`));
-      } else if (extension === "png" && printLayout) {
+      } else if (extension === "png" && printLayout && isFullScore) {
         const output = document.createElement("canvas");
         drawScore(output, printLayout);
         const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
         bytes = await embedScoreInPng(rawPng, selected.score);
-      } else if (extension === "mid") {
+      } else if (extension === "mid" && isFullScore) {
         const playback: TabMidiStep[][] = [];
         for (const [section, tab] of selected.score.TabSections.entries()) {
           playback[section] = tab.Bars?.length

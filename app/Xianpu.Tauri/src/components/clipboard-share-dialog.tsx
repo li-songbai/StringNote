@@ -20,6 +20,7 @@ export function ClipboardShareDialog({
   return (
     <StudioDialog
       label="检测到剪贴板中的弦笺分享曲谱"
+      appearance="notice"
       icon={QrCode}
       description="来自微信/QQ 或其他设备的分享口令，可直接导入本地曲库并打开编辑。"
       close={() => { if (!busy) onClose(); }}

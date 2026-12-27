@@ -26,8 +26,22 @@ export type LibraryScoreMeta = {
   id: string;
   revision: number;
   title: string;
+  artist?: string;
+  category?: string;
   favorite: boolean;
+  hasBacking?: boolean;
 };
+
+export type SongNavigation = {
+  total: number;
+  position: number | null;
+  prevId: string | null;
+  prevTitle: string | null;
+  nextId: string | null;
+  nextTitle: string | null;
+};
+
+export type PracticePrimaryMode = "scroll" | "tab";
 
 export type StudioMode = "compose" | "practice" | "drill" | "theory";
 export type ComposeTab = "none" | "score" | "details";
@@ -38,7 +52,11 @@ export type ScoreRevision = { id: string; revision: number };
 export type LibraryEditModal = ScoreRevision & {
   kind: "rename" | "category" | "lyrics";
   title: string;
+  artist?: string;
+  category?: string;
+  existingLineCount?: number;
   text: string;
+  initialText?: string;
 };
 
 export function isSameScoreRevision(expected: ScoreRevision, current: ScoreRevision | null): boolean {

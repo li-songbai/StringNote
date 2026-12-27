@@ -79,6 +79,30 @@ fn semitone_moves_prefer_target_key_accidentals_and_support_minor_keys() {
 }
 
 #[test]
+fn prefix_accidental_keys_normalize_and_choose_matching_spelling() {
+    let mut prefix_flat = score();
+    prefix_flat
+        .transpose(Transpose::Keys {
+            from_key: "C".into(),
+            to_key: "bE 大调".into(),
+        })
+        .unwrap();
+    assert_eq!(prefix_flat.selected_key, "Eb");
+    assert_eq!(prefix_flat.lines[0].chords[0].name, "Eb/G");
+    assert_eq!(prefix_flat.lines[0].chords[1].name, "Cm7");
+
+    let mut prefix_sharp = score();
+    prefix_sharp
+        .transpose(Transpose::Keys {
+            from_key: "Am".into(),
+            to_key: "#Fm".into(),
+        })
+        .unwrap();
+    assert_eq!(prefix_sharp.selected_key, "F#m");
+    assert_eq!(prefix_sharp.lines[0].chords[1].name, "F#m7");
+}
+
+#[test]
 fn invalid_named_keys_leave_the_score_unchanged() {
     let mut score = score();
     let baseline: Value = serde_json::to_value(&score).unwrap();

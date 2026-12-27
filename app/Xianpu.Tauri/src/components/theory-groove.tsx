@@ -397,7 +397,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
           <Target className="size-3.5" aria-hidden="true" />四色靶向音
         </Toggle>
         {onInspectChord && focusedChord && (
-          <Button type="button" size="xs" variant="ghost" className="ml-auto text-primary"
+          <Button type="button" size="xs" variant="ghost" className="ml-auto text-[var(--brand-ink)]"
             title={`在和弦解剖台查看 ${focusedChord} 的全指板把位、三弦组与壳和弦`}
             onClick={() => onInspectChord(focusedChord)}>
             解剖 {focusedChord} 指法 →
@@ -435,7 +435,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
                 <div className={`my-1.5 text-lg font-bold ${playing ? "text-accent-foreground" : "text-foreground"}`}>
                   {step.chord}
                   {step.voicing && progressionVoicing(step, {}, tuning) && (
-                    <span className="ml-1 align-middle text-[10px] font-medium text-primary">已选把位</span>
+                    <span className="ml-1 align-middle text-[10px] font-medium text-[var(--brand-ink)]">已选把位</span>
                   )}
                 </div>
                 <div className="flex items-center justify-between">
@@ -490,7 +490,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
       {/* 16 Groove Pattern Workshop */}
       <div className="space-y-2.5 rounded-xl border border-border bg-secondary/70 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <strong className="text-xs text-primary">右手伴奏律动工坊 · 16 套织体</strong>
+          <strong className="text-xs text-[var(--brand-ink)]">右手伴奏律动工坊 · 16 套织体</strong>
           <div className="flex flex-wrap gap-1">
             {categoryFilters.map((cat) => (
               <button key={cat} type="button" onClick={() => setCatFilter(cat)}

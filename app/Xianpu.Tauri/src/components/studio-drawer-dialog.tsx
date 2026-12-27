@@ -1,7 +1,6 @@
-import { Suspense, lazy, type ReactNode } from "react";
+import { Suspense, lazy, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Mic, QrCode, Sparkles } from "lucide-react";
-import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
+import { StudioInspector, type DialogFeedback } from "@/components/studio-dialog";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { selectedVoicing, type Voicings } from "@/chord-diagram";
 import type { CapoRecommendation } from "@/harmony";
@@ -74,46 +73,32 @@ export function StudioDrawerDialog({
   onExportScore: () => void;
   message: Message;
 }) {
+  const [aiDirty, setAiDirty] = useState(false);
+  if (drawer === "settings") return null;
+  void settingsContent;
   return (
-    <StudioDialog
+    <StudioInspector
       key={drawer}
       label={{
         tuner: "吉他调音器",
         share: "分享与导入曲谱",
         harmony: `选调与和声 · ${current?.score.Title || "当前曲谱"}`,
         ai: "AI 识谱与编排",
-        settings: "设置",
       }[drawer]}
-      icon={{
-        tuner: Mic,
-        share: QrCode,
-        harmony: Sparkles,
-        ai: Sparkles,
-        settings: undefined,
-      }[drawer]}
-      size={drawer === "settings" ? undefined : drawer === "ai" ? "score" : "tool"}
-      layout={drawer === "settings" ? "scroll" : "fixed"}
-      editor={{
-        busy: busy || drawerBusy,
-        feedback: drawer === "settings" || drawer === "ai" || drawer === "harmony" ? status : undefined,
-      }}
-      appearance={drawer === "settings" ? "settings" : undefined}
-      className={drawer === "tuner" ? "android-tuner-dialog" : ["ai", "share", "harmony"].includes(drawer) ? "android-tool-dialog" : undefined}
-      description={{
-        tuner: mobileTask ? undefined : "选择调弦方式，自动识弦或点击单弦锁定并试听基准音。",
-        share: mobileTask ? undefined : "通过口令、二维码、曲谱文件或局域网与好友互传曲谱。",
-        harmony: "比较变调夹位置和横按次数，查看各段和弦的调内功能与借用关系。",
-        ai: "① 选模式并复制提示词 → ② 发给外部 AI → ③ 粘贴谱面 JSON，预检后再确认导入。",
-        settings: "管理曲库、备份、声音和窗口偏好。",
-      }[drawer]}
-      close={() => { if (!busy && !drawerBusy) { setDrawerBusy(false); setDrawer("none"); } }}
+      mobile={mobileTask}
+      wide={drawer === "ai" || drawer === "harmony"}
+      busy={busy || drawerBusy}
+      dirty={drawer === "ai" && aiDirty}
+      dirtyPrompt="AI 导入框里还有未导入的内容，确定放弃并关闭吗？"
+      feedback={drawer === "ai" || drawer === "harmony" ? status : undefined}
+      mobileClassName={drawer === "tuner" ? "android-tuner-dialog" : "android-tool-dialog"}
+      close={() => { if (!busy && !drawerBusy) { setAiDirty(false); setDrawerBusy(false); setDrawer("none"); } }}
     >
       {drawer === "tuner" && (
         <Suspense fallback={lazyFallback}>
           <Tuner compactAndroid={mobileTask} onClose={() => { if (!busy) setDrawer("none"); }} />
         </Suspense>
       )}
-      {drawer === "settings" && settingsContent}
       {drawer === "share" && (
         <Suspense fallback={lazyFallback}>
           <SharePanel
@@ -158,7 +143,7 @@ export function StudioDrawerDialog({
               });
               if (!frets.length) { message("没有可试听的和弦指法。", true); return; }
               if (frets.length === 1) await invoke("audition_score_chord", { frets: frets[0], capo, tone: composeTone });
-              else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 92 });
+              else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 80 });
             }) : undefined}
             onApplyCapo={(rec: CapoRecommendation) => {
               void perform(async () => {
@@ -183,6 +168,7 @@ export function StudioDrawerDialog({
             initialArrangement={fretboardSolo}
             busy={busy}
             onBusyChange={setDrawerBusy}
+            onDirtyChange={setAiDirty}
             scoreId={current?.id}
             revision={current?.revision}
             currentTitle={current?.score.Title}
@@ -212,6 +198,6 @@ export function StudioDrawerDialog({
           />
         </Suspense>
       )}
-    </StudioDialog>
+    </StudioInspector>
   );
 }

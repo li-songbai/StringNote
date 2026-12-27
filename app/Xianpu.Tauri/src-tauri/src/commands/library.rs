@@ -81,6 +81,30 @@ pub(crate) fn search_library(
 }
 
 #[tauri::command(async)]
+pub(crate) fn library_song_navigation(
+    library: State<'_, Mutex<Library>>,
+    current_id: Option<&str>,
+    query: &str,
+    favorites_only: Option<bool>,
+    backing_only: Option<bool>,
+    category: Option<&str>,
+    sort: Option<stringnote_library::LibrarySort>,
+) -> Result<stringnote_library::SongNavigation, String> {
+    library
+        .lock()
+        .map_err(|error| error.to_string())?
+        .song_navigation(
+            current_id,
+            query,
+            favorites_only.unwrap_or(false),
+            backing_only.unwrap_or(false),
+            category,
+            sort.unwrap_or_default(),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
 pub(crate) fn peek_library_score_meta(
     library: State<'_, Mutex<Library>>,
     id: &str,

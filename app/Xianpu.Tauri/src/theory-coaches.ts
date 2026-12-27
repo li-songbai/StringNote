@@ -72,7 +72,20 @@ export function noteLabel(pc: number, useFlats: boolean): string {
 }
 
 export function normalizeChordSymbol(raw: string): string {
-  return raw.trim().replaceAll("♯", "#").replaceAll("♭", "b").replace(/\s+/g, "");
+  const clean = raw.trim().replaceAll("♯", "#").replaceAll("♭", "b").replace(/\s+/g, "");
+  const normLead = (part: string) => {
+    const prefix = /^(#([A-Ga-g])|b([A-G]))(.*)$/.exec(part);
+    if (!prefix) return part;
+    return `${(prefix[2] ?? prefix[3]).toUpperCase()}${part[0] === "#" ? "#" : "b"}${prefix[4]}`;
+  };
+  const slash = clean.lastIndexOf("/");
+  if (slash > 0) {
+    const tail = clean.slice(slash + 1);
+    if (/^(?:[A-Ga-g][#b]?|#[A-Ga-g]|b[A-G])$/.test(tail)) {
+      return `${normLead(clean.slice(0, slash))}/${normLead(tail)}`;
+    }
+  }
+  return normLead(clean);
 }
 
 export function parseChordPitches(raw: string): ParsedChordInfo | null {
@@ -109,13 +122,13 @@ export function parseChordPitches(raw: string): ParsedChordInfo | null {
   if (thirdInterval !== null) intervals.add(thirdInterval);
   if (fifthInterval !== null) intervals.add(fifthInterval);
 
-  if (qLower.includes("maj7") || qLower.includes("maj9") || qLower.includes("maj13")) intervals.add(11);
+  if (qLower.includes("maj7") || qLower.includes("maj9") || qLower.includes("maj11") || qLower.includes("maj13")) intervals.add(11);
   else if (qLower.includes("dim7") || qLower.includes("°7")) intervals.add(9);
-  else if (qLower.includes("7") || qLower.includes("9") || qLower.includes("11") || qLower.includes("13") || isHalfDim) intervals.add(10);
+  else if (qLower.includes("7") || (!qLower.includes("add") && (qLower.includes("9") || qLower.includes("11") || qLower.includes("13"))) || isHalfDim) intervals.add(10);
 
   if (qLower.includes("6")) intervals.add(9);
-  if (qLower.includes("add9") || qLower.includes("9") || qLower.includes("add2")) intervals.add(2);
-  if (qLower.includes("11")) intervals.add(5);
+  if (qLower.includes("add9") || (!qLower.includes("6/9") && qLower.includes("9")) || qLower.includes("6/9") || qLower.includes("add2")) intervals.add(2);
+  if (qLower.includes("11") || qLower.includes("add4") || qLower.includes("7-4")) intervals.add(5);
   if (qLower.includes("13")) intervals.add(9);
 
   const allPitches = [...intervals].map((iv) => pitchClass(rootPitch + iv));

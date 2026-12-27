@@ -2,21 +2,24 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { aiModes, scorePrompt, type AiMode } from "@/ai-score";
 import { arrangementPrompt, guitaristPresets, type ArrangementOptions, type ArrangementSource } from "@/ai-arrangement";
-import { prepareAiImport } from "@/ai-import-preview";
+import { buildLyricChordPreview, prepareAiImport, missingDiagramWarning, unpinnedChordNames } from "@/ai-import-preview";
 import { fitAiVocalPhrases } from "@/ai-lyrics";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useStudioDialogDismiss } from "@/components/studio-dialog";
+import { combineCustomChords, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 import type { ScoreRevision } from "@/api/studio-types";
 import { guitarTunings } from "@/tunings";
 
-export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
+export function AiImport({ busy, onBusyChange, onDirtyChange, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
   busy: boolean;
   onBusyChange?: (busy: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   scoreId?: string;
   revision?: number;
   currentTitle?: string;
@@ -35,6 +38,7 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
   const [refinger, setRefinger] = useState(true);
   const [fitPhrases, setFitPhrases] = useState(true);
   const [preview, setPreview] = useState<(ReturnType<typeof prepareAiImport> & { raw: string; key: string; joined: number; target?: ScoreRevision })>();
+  const [missingChordsWarning, setMissingChordsWarning] = useState<{ raw: string; key: string; text: string }>();
   const [previewError, setPreviewError] = useState("");
   const [writing, setWriting] = useState(false);
   const writeLock = useRef(false);
@@ -44,10 +48,15 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
   });
   const arranging = mode === "electric_solo";
   const locked = busy || writing;
+  const dismiss = useStudioDialogDismiss(close);
   useEffect(() => {
     onBusyChange?.(writing);
     return () => onBusyChange?.(false);
   }, [onBusyChange, writing]);
+  useEffect(() => {
+    onDirtyChange?.(raw.trim().length > 0);
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange, raw]);
   const previewKey = JSON.stringify([mode, fitPhrases, refinger, options.minFret, options.maxFret, options.reference, scoreId, revision]);
   const checked = preview?.raw === raw && preview.key === previewKey ? preview : undefined;
   const sourceKey = arranging && includeScore && scoreId && revision !== undefined ? `${scoreId}:${revision}` : "";
@@ -63,6 +72,30 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
       .catch((error) => { if (active) setSourceState({ key: sourceKey, error: String(error) }); });
     return () => { active = false; };
   }, [sourceKey, scoreId, revision]);
+
+  useEffect(() => {
+    if (!checked || arranging) return;
+    const names = unpinnedChordNames(checked.score);
+    if (!names.length) return;
+    let cancelled = false;
+    const snapshotRaw = checked.raw;
+    const snapshotKey = checked.key;
+    Promise.all([
+      invoke<Voicings>("score_chord_voicings", { names }),
+      invoke<CustomPaletteChord[]>("list_library_custom_chords").catch(() => [] as CustomPaletteChord[]),
+    ])
+      .then(([voicings, libraryChords]) => {
+        if (cancelled) return;
+        const custom = combineCustomChords(libraryChords, checked.score.CustomChordPalette);
+        const hasCustom = (chordName: string) =>
+          custom.some((entry) => !entry.suggestionOnly && entry.frets && entry.name.toLowerCase() === chordName.toLowerCase());
+        const missing = names.filter((name) => !voicings[name]?.length && !hasCustom(name));
+        const text = missingDiagramWarning(missing);
+        setMissingChordsWarning(text ? { raw: snapshotRaw, key: snapshotKey, text } : undefined);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [checked, arranging]);
 
   function option<K extends keyof ArrangementOptions>(key: K, value: ArrangementOptions[K]) {
     setOptions((previous) => ({ ...previous, [key]: value }));
@@ -113,7 +146,10 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
 
   if (checked) {
     const { score, lines, chords, bars, notes, joined, refingered, warnings, target } = checked;
-    const lyricPreview = score.Lines.filter((line) => line.Text.trim()).slice(0, 2);
+    const extraWarning = missingChordsWarning?.raw === checked.raw && missingChordsWarning.key === checked.key
+      ? [missingChordsWarning.text] : [];
+    const allWarnings = [...warnings, ...extraWarning];
+    const lyricPreview = score.Lines.filter((line) => line.Text.trim() || line.Chords.length).slice(0, 2);
     return <section className="ai-import" aria-label="AI 导入预检" aria-busy={locked}>
       <div className="studio-dialog-body grid gap-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -127,7 +163,27 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
           <p className="m-0 text-xs text-muted-foreground">原调 {score.OriginalKey || "未设"} · 指法调 {score.SelectedKey || "未设"}{score.Bpm ? ` · ${score.Bpm} BPM` : ""}</p>
           <p className="m-0 text-xs font-medium text-foreground">{lines} 句歌词 · {chords} 个歌词和弦 · {bars} 小节六线谱 · {notes} 个谱面音符</p>
           {lyricPreview.length > 0
-            ? lyricPreview.map((line, index) => <p key={index} className="m-0 truncate text-xs text-muted-foreground">{line.Text}</p>)
+            ? <div className="mt-1 grid gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 py-2" aria-label="和弦与歌词落点预览">
+              {lyricPreview.map((line, index) => (
+                <div key={index} className="flex flex-wrap items-end gap-x-0.5 gap-y-1 text-xs leading-snug text-foreground">
+                  {line.PartTitle?.trim() && (
+                    <span className="mr-1.5 self-center rounded bg-accent px-1.5 py-0.5 text-[10.5px] font-semibold text-primary">
+                      {line.PartTitle.trim()}
+                    </span>
+                  )}
+                  {buildLyricChordPreview(line).map((seg, segIdx) => (
+                    <span key={segIdx} className="inline-flex flex-col">
+                      {seg.chord && (
+                        <span className="font-bold text-[11px] leading-tight text-primary">
+                          {seg.beforeChar ? `^${seg.chord}` : seg.chord}
+                        </span>
+                      )}
+                      <span className="whitespace-pre">{seg.text || (seg.chord ? "\u00A0\u00A0" : "")}</span>
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
             : score.TabSections.slice(0, 2).map((section, index) => <p key={index} className="m-0 truncate text-xs text-muted-foreground">
               {section.Title || `六线谱段 ${index + 1}`} · {section.Bars.length} 小节{section.TimeSignature ? ` · ${section.TimeSignature}` : ""}
             </p>)}
@@ -135,9 +191,9 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
             {[joined > 0 && `合并了 ${joined} 处短句`, refingered > 0 && `同音换把 ${refingered} 处`].filter(Boolean).join(" · ")}
           </p>}
         </article>
-        {warnings.length > 0 && <details className="rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-medium">有 {warnings.length} 项需要人工核对</summary>
-          <ul className="m-0 mt-1.5 list-disc pl-4">{warnings.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        {allWarnings.length > 0 && <details className="rounded-lg border border-border bg-card px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-medium">有 {allWarnings.length} 项需要人工核对</summary>
+          <ul className="m-0 mt-1.5 list-disc pl-4">{allWarnings.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </details>}
         {target && <p className="m-0 break-all text-xs text-muted-foreground">选择追加会修改「{currentTitle || "当前曲谱"}」，可撤销；导入新曲谱不会改原谱。</p>}
         {previewError && <p className="m-0 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">{previewError}</p>}
@@ -220,7 +276,7 @@ export function AiImport({ busy, onBusyChange, scoreId, revision, currentTitle, 
       </p>}
     </div>
     <div className="studio-dialog-footer">
-      <Button type="button" variant="outline" disabled={locked} onClick={close}>关闭</Button>
+      <Button type="button" variant="outline" disabled={locked} onClick={dismiss}>关闭</Button>
       <Button type="button" disabled={locked || !raw.trim()} onClick={inspect}>预检谱面</Button>
     </div>
   </section>;

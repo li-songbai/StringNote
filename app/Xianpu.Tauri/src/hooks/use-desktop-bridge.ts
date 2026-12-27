@@ -53,12 +53,14 @@ export interface UseDesktopBridgeOptions {
   adjustZoom: (step: number) => void;
   resetZoom: () => void;
   saveCurrentScore: () => void;
+  flushComposeDraft?: () => Promise<boolean>;
   history: (action: "undo" | "redo") => Promise<unknown>;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   open: (opened: OpenScore) => void;
   refreshLibrary: () => void;
   togglePaperTabPreview: (section: number) => Promise<void>;
   stopPaperTabPreview?: () => Promise<void>;
+  onPracticePrimaryAction?: () => void;
   onTrayCheckUpdate?: () => void;
   onMacOpenFile?: () => void;
   onStepSong?: (delta: -1 | 1) => void;
@@ -97,12 +99,14 @@ export function useDesktopBridge({
   adjustZoom,
   resetZoom,
   saveCurrentScore,
+  flushComposeDraft,
   history,
   perform,
   open,
   refreshLibrary,
   togglePaperTabPreview,
   stopPaperTabPreview,
+  onPracticePrimaryAction,
   onTrayCheckUpdate,
   onMacOpenFile,
   onStepSong,
@@ -157,6 +161,12 @@ export function useDesktopBridge({
     useNotebook.setState({ locked: true });
     try {
       await freezeForDesktopAction(() => persistBeforeDesktopAction([
+        ...(flushComposeDraft ? [{
+          name: "歌词草稿",
+          save: async () => {
+            if (!(await flushComposeDraft())) throw new Error("原位歌词尚未保存成功");
+          },
+        }] : []),
         { name: "收集本", save: flushNotebook },
         { name: "练功历史", save: settleDrillProgress },
         { name: "真歌库设置", save: settleRealSongDeck },
@@ -487,20 +497,25 @@ export function useDesktopBridge({
 
   // Practice mode Space key (auto-scroll / tab preview)
   const practiceSpace = useEffectEvent((event: KeyboardEvent) => {
+    const targetInteractive = Boolean(
+      event.target instanceof Element
+        && event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"),
+    );
     if (mode !== "practice" || !current || current.backing || event.defaultPrevented || event.repeat ||
       event.code !== "Space" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.isComposing ||
-      document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]") ||
-      (event.target instanceof Element && event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"))) return;
+      isPracticeHotkeyBlocked(document, targetInteractive)) return;
     event.preventDefault();
     if (busyRef.current) return;
+    if (onPracticePrimaryAction) {
+      onPracticePrimaryAction();
+      return;
+    }
     if (previewedTab?.id === current.id) {
       void togglePaperTabPreview(previewedTab.section);
       return;
     }
-    const paper = scoreScroll.current;
     const selectedTab = current.score.TabSections[tabSection];
-    if (selectedTab && current.score.ShowTabSections !== false && paper &&
-      (!current.score.Lines.length || paper.scrollHeight - paper.clientHeight <= 2)) {
+    if (selectedTab && current.score.ShowTabSections !== false && !current.score.Lines.length) {
       void togglePaperTabPreview(tabSection);
     } else {
       setPracticeScroll((active) => !active);

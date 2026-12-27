@@ -11,13 +11,13 @@ const noteOffsets: Record<string, number> = {
 
 // Open-position friendly chords requiring no full barre on standard tuning.
 const openFriendly = new Set([
-  "C", "Cmaj7", "Cadd9", "C7", "Csus4",
-  "D", "Dm", "Dm7", "D7", "Dmaj7", "Dsus2", "Dsus4", "Dadd9",
-  "E", "Em", "Em7", "E7", "Esus4",
-  "Fmaj7",
-  "G", "G6", "G7", "Gmaj7", "Gadd9", "Gsus4",
-  "A", "Am", "Am7", "A7", "Amaj7", "Asus2", "Asus4", "Aadd9",
-  "B7", "Bm7",
+  "C", "Cmaj7", "Cmaj9", "Cadd9", "C6", "C7", "Csus2", "Csus4",
+  "D", "Dm", "Dm7", "D6", "D7", "D7sus4", "Dmaj7", "Dsus2", "Dsus4", "Dadd9",
+  "E", "Em", "Em7", "Em9", "Emadd9", "Eadd9", "E6", "E7", "E7sus4", "E9", "Emaj7", "Esus4",
+  "Fmaj7", "Fadd9", "F#m11", "F#m7-5", "F#m7b5",
+  "G", "G6", "G7", "G7sus4", "Gmaj7", "Gadd9", "Gsus4",
+  "A", "Am", "Am7", "Am9", "A6", "A7", "A7sus4", "Amaj7", "Asus2", "Asus4", "Aadd9",
+  "B7", "Bm7", "Bm7-5", "Bm7b5", "Bsus4", "B7sus4",
 ]);
 
 // Playable guitar keys (major) for capo recommendations.
@@ -53,26 +53,43 @@ export type HarmonyAnalysis = {
   recommendations: CapoRecommendation[];
 };
 
+function extractLeadingNote(text: string): { note: string; rest: string } | null {
+  const prefix = /^(#([A-Ga-g])|b([A-G]))(.*)$/.exec(text);
+  if (prefix) {
+    const letter = (prefix[2] ?? prefix[3]).toUpperCase();
+    return { note: `${letter}${text[0] === "#" ? "#" : "b"}`, rest: prefix[4] };
+  }
+  const standard = /^([A-Ga-g][#b]?)(.*)$/.exec(text);
+  if (!standard) return null;
+  return { note: standard[1][0].toUpperCase() + standard[1].slice(1), rest: standard[2] };
+}
+
 export function parseKeyName(keyText: string | undefined): { root: number; minor: boolean; label: string } {
-  const clean = (keyText ?? "").trim();
-  const match = /^([A-Ga-g][#b♯♭]?)\s*(m|min|minor|小调)?/i.exec(clean);
-  if (!match) return { root: 0, minor: false, label: "C" };
-  const raw = match[1].replace("♯", "#").replace("♭", "b");
-  const norm = raw[0].toUpperCase() + (raw[1] ?? "");
-  const root = noteOffsets[norm] ?? 0;
-  const minor = Boolean(match[2]);
+  const clean = (keyText ?? "").trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  const lead = extractLeadingNote(clean);
+  if (!lead) return { root: 0, minor: false, label: "C" };
+  const root = noteOffsets[lead.note] ?? 0;
+  const minor = /^\s*(?:m|min|minor|小调)/i.test(lead.rest);
   return { root, minor, label: (minor ? sharpNames[root] + "m" : sharpNames[root]) };
 }
 
 function parseChordRoot(symbol: string): { root: number; quality: string; bass?: number } | null {
-  const clean = symbol.trim().replace("♯", "#").replace("♭", "b");
-  const [main, bassStr] = clean.split("/");
-  const match = /^([A-G][#b]?)(.*)$/.exec(main);
-  if (!match) return null;
-  const root = noteOffsets[match[1]];
+  const clean = symbol.trim().replaceAll("♯", "#").replaceAll("♭", "b");
+  const slash = clean.lastIndexOf("/");
+  let main = clean;
+  let bass: number | undefined;
+  if (slash > 0) {
+    const bassLead = extractLeadingNote(clean.slice(slash + 1));
+    if (bassLead && bassLead.rest === "" && noteOffsets[bassLead.note] !== undefined) {
+      main = clean.slice(0, slash);
+      bass = noteOffsets[bassLead.note];
+    }
+  }
+  const lead = extractLeadingNote(main);
+  if (!lead) return null;
+  const root = noteOffsets[lead.note];
   if (root === undefined) return null;
-  const bass = bassStr ? noteOffsets[bassStr] : undefined;
-  return { root, quality: match[2], bass };
+  return { root, quality: lead.rest, bass };
 }
 
 export function transposeChordName(symbol: string, semitones: number, preferFlats = false): string {
@@ -95,21 +112,23 @@ export function commonChordPalette(key: string): string[] {
 }
 
 export function isBarreChord(symbol: string): boolean {
-  const base = symbol.trim().split("/")[0].replace("♯", "#").replace("♭", "b");
-  return !openFriendly.has(base);
+  const parsed = parseChordRoot(symbol);
+  if (!parsed) return true;
+  const quality = /^(?:m7-4|m7add4|m7add11|m7\(11\))$/i.test(parsed.quality) ? "m11" : parsed.quality;
+  return !openFriendly.has(`${sharpNames[parsed.root]}${quality}`);
 }
 
 export function chordDegreeName(name: string, key: string) {
-  const normalize = (text: string) => text.trim().replaceAll("♯", "#").replaceAll("♭", "b");
-  const match = /^([A-Ga-g][#b]?)(.*)$/.exec(normalize(name));
-  if (!match) return name;
+  const parsed = parseChordRoot(name);
+  if (!parsed) return name;
   const { root, minor } = parseKeyName(key);
   const majorRoot = root + (minor ? 3 : 0);
   const flats = /b|♭/.test(key) || /^(F|Dm|Gm|Cm|Fm)$/i.test(key.trim());
   const scale = flats ? ["1", "b2", "2", "b3", "3", "4", "b5", "5", "b6", "6", "b7", "7"]
     : ["1", "#1", "2", "b3", "3", "4", "#4", "5", "#5", "6", "b7", "7"];
-  const degree = (note: string) => scale[pitchClass(noteOffsets[note[0].toUpperCase() + note.slice(1)] - majorRoot)];
-  return degree(match[1]) + match[2].replace(/\/([A-Ga-g][#b]?)$/, (_, bass: string) => "/" + degree(bass));
+  const degree = (pitch: number) => scale[pitchClass(pitch - majorRoot)];
+  const bassSuffix = parsed.bass !== undefined ? `/${degree(parsed.bass)}` : "";
+  return `${degree(parsed.root)}${parsed.quality}${bassSuffix}`;
 }
 
 function classifyChord(

@@ -75,6 +75,38 @@ export function scoreBaseBpmMismatch(
   return normalized !== baseBpm ? normalized : null;
 }
 
+export function isBackingAlignDirty(
+  offsetDraft: string,
+  bpmDraft: string,
+  committedOffset: number,
+  committedBpm: number,
+): boolean {
+  const cleanOffset = offsetDraft.trim();
+  const cleanBpm = bpmDraft.trim();
+  if (!cleanOffset || !cleanBpm) return true;
+  const parsedOffset = Number(cleanOffset);
+  const parsedBpm = Number(cleanBpm);
+  if (!Number.isFinite(parsedOffset) || !Number.isFinite(parsedBpm)) return true;
+  return Math.abs(parsedOffset - committedOffset) > 0.0005 || parsedBpm !== committedBpm;
+}
+
+export function parseBackingAlignDraft(
+  offsetDraft: string,
+  bpmDraft: string,
+): { ok: true; syncOffset: number; bpm: number } | { ok: false; error: string } {
+  const cleanBpm = bpmDraft.trim();
+  const parsedBpm = Number(cleanBpm);
+  if (!cleanBpm || !isValidBackingBpm(parsedBpm)) {
+    return { ok: false, error: "伴奏原速须在 24 至 240 BPM 之间。" };
+  }
+  const cleanOffset = offsetDraft.trim();
+  const parsedOffset = Number(cleanOffset);
+  if (!cleanOffset || !Number.isFinite(parsedOffset) || parsedOffset < -600 || parsedOffset > 36_000) {
+    return { ok: false, error: "请填写有效的同步偏移（-600 至 36000 秒），不能留空。" };
+  }
+  return { ok: true, syncOffset: Math.round(parsedOffset * 1000) / 1000, bpm: parsedBpm };
+}
+
 /** Compact M:SS display for loop A/B buttons to prevent Row 2 width jump when marking points. */
 export function formatCompactLoopTime(value: number): string {
   const totalSeconds = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
@@ -154,6 +186,73 @@ export function findActiveGuideBar(
   }
   const fallback = visits[Math.max(0, Math.min(visits.length - 1, low - 1))];
   return fallback ? { section: fallback.section, bar: fallback.bar } : null;
+}
+
+export interface PracticeTabCursor {
+  id: string;
+  revision: number;
+  section: number;
+  bar: number;
+  column: number;
+}
+
+export function resolvePracticeEditTarget(options: {
+  scoreId: string;
+  revision: number;
+  hasBacking: boolean;
+  tabSectionCount: number;
+  showTabs: boolean;
+  hasLyricContent: boolean;
+  defaultTabSection: number;
+  guideVisits?: readonly GuideVisitRange[];
+  clockSeconds: number | null;
+  tabCursor: PracticeTabCursor | null;
+  primaryMode?: "scroll" | "tab";
+}): { kind: "tab"; section: number; bar: number } | { kind: "compose" } {
+  if (!options.showTabs || options.tabSectionCount <= 0) {
+    return { kind: "compose" };
+  }
+  if (options.hasBacking) {
+    const hit = findActiveGuideBar(options.guideVisits, options.clockSeconds);
+    if (hit && hit.section >= 0 && hit.section < options.tabSectionCount) {
+      return { kind: "tab", section: hit.section, bar: Math.max(0, hit.bar) };
+    }
+  } else if (
+    options.tabCursor
+    && options.tabCursor.id === options.scoreId
+    && options.tabCursor.revision === options.revision
+    && options.tabCursor.section >= 0
+    && options.tabCursor.section < options.tabSectionCount
+  ) {
+    return {
+      kind: "tab",
+      section: options.tabCursor.section,
+      bar: Math.max(0, options.tabCursor.bar),
+    };
+  }
+  if (!options.hasLyricContent || (!options.hasBacking && options.primaryMode === "tab")) {
+    const section = Math.max(0, Math.min(options.tabSectionCount - 1, options.defaultTabSection));
+    return { kind: "tab", section, bar: 0 };
+  }
+  return { kind: "compose" };
+}
+
+export function resolvePracticeTransportKind(options: {
+  hasBacking: boolean;
+  hasLyricContent: boolean;
+  hasVisibleTabs: boolean;
+  preferredMixedMode: "scroll" | "tab";
+}): { kind: "backing" | "tab" | "scroll"; canChooseMixedMode: boolean } {
+  if (options.hasBacking) {
+    return { kind: "backing", canChooseMixedMode: false };
+  }
+  if (options.hasLyricContent && options.hasVisibleTabs) {
+    return { kind: options.preferredMixedMode, canChooseMixedMode: true };
+  }
+  if (options.hasVisibleTabs) {
+    return { kind: "tab", canChooseMixedMode: false };
+  }
+  return { kind: "scroll", canChooseMixedMode: false };
 }
 
 export interface BackingClockAnchor {

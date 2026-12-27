@@ -1,7 +1,15 @@
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";
-import { prepareAiImport } from "../src/ai-import-preview";
+import { buildLyricChordPreview, missingDiagramWarning, prepareAiImport, unpinnedChordNames } from "../src/ai-import-preview";
+import {
+  composeSaveBadgeLabel,
+  describeSongNavigationScope,
+  resolveChordPickerPrimaryAction,
+  resolveComposeSaveStatus,
+  resolveWorkspaceStatusText,
+  summarizeBulkLyricsDraft,
+} from "../src/lyric-draft";
 import { addRehearsalSong, moveRehearsalSong, parseRehearsalSetlist, rehearsalNeighbors } from "../src/rehearsal-setlist";
 import { normalizeTabBlock, remapTabLoopForInsertion } from "../src/tab-block";
 import "./ear-trainer";
@@ -26,20 +34,27 @@ import {
   formatPracticeVolumeSummary,
   hasMutedPracticeChannel,
   interpolateBackingSeconds,
+  isBackingAlignDirty,
   isPracticeHotkeyBlocked,
+  parseBackingAlignDraft,
   PRACTICE_MODAL_BLOCKER_SELECTOR,
+  resolvePracticeEditTarget,
+  resolvePracticeTransportKind,
   scoreBaseBpmMismatch,
 } from "../src/backing-tempo";
 import { computePlayheadScrollTop } from "../src/playhead-scroll";
 import { createSerialQueue, describeComposeCommand } from "../src/command-queue";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
-import { paintScore } from "../src/score";
+import { resolveScreenReflowWidth } from "../src/reading-mode";
+import { hitTestScore, layoutScore, paintScore, scoreEditRows, scoreOverviewTargets, scorePaperWidth, tabPreviewBoxes } from "../src/score";
 import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
-import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
+import { lickDefinitions } from "../src/theory-licks";
+import { noteSeconds } from "../src/drill-performance";
+import { defaultDrillPosition, drillBackingBars, drillFingerLabel, drillPickDirection, drillPresets, drillScore, drillStepBeatBounds, generateDrill, isLickPreset, normalizeDrillBpm } from "../src/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
 import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
 import { diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate } from "../src/theory-groove";
@@ -50,6 +65,7 @@ import {
   computeShellVoicings,
   computeVoiceLedProgression,
   getJamTargetPitchClasses,
+  parseChordPitches,
   suggestChordReharmonizations,
   suggestProgressionUpgrades,
 } from "../src/theory-coaches";
@@ -58,15 +74,16 @@ import { confirmedDeckKey, deckLoopFromDrag } from "../src/real-song-deck";
 import { checkLessonQuiz, gradeLessonPick, lessonQuizWindow, lessonView, normalizeScaleId, theoryLessons } from "../src/theory-lessons";
 import { guitarTunings } from "../src/tunings";
 import { androidLearningFretWindow } from "../src/platform/android-fretboard";
-import { analyzeSongHarmony, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
+import { analyzeSongHarmony, chordDegreeName, commonChordPalette, isBarreChord, transposeChordName } from "../src/harmony";
 import QRCode from "qrcode";
 import { exportScoreMidi, exportTabMidi } from "../src/midi-export";
 import { decodeShareInput, embedScoreInPng, encodeShareToken, encodeStealthMessage, extractScoreFromPng, looksLikeShareInput, prepareShare, writeShareClipboard } from "../src/share-code";
 import { chatQrOptions, decodeQrFromRgba, MAX_QR_TOKEN_LENGTH } from "../src/share-card";
 import { drawScore, editableScoreLayout, hitTestScore, layoutScore, nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, scorePageForLine, scorePageForTabPosition, tabPreviewBoxes, type Score } from "../src/score";
 import { hitTabStaff, layoutTabRows, tabColumnOffset, tabRhythmGroups, tabRhythmMarks, type TabSection } from "../src/tab";
-import { planWrittenLyricsCompaction } from "../src/ai-lyrics";
-import { mergeCustomVoicings, parsePaletteFrets, selectedVoicing } from "../src/chord-diagram";
+import { fitAiVocalPhrases, planWrittenLyricsCompaction } from "../src/ai-lyrics";
+import { parseAiPinnedShapeId, parseAiScore, scorePrompt } from "../src/ai-score";
+import { detectBarres, drawChordDiagram, mergeCustomVoicings, paletteKeyName, parsePaletteFrets, pinnedVoicing, selectedVoicing } from "../src/chord-diagram";
 
 // A reference result or an unconfirmed manual preview cannot supply a new score's key.
 assert.equal(confirmedDeckKey({}), undefined);
@@ -263,6 +280,9 @@ const canvasContext = {
   beginPath() {},
   moveTo() {},
   lineTo() {},
+  quadraticCurveTo() {},
+  rect() {},
+  clip() {},
   stroke() {},
   arc() { paintedNotes++; },
   fill() {},
@@ -731,20 +751,120 @@ for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 
-// 2. 48 drill presets x 12 keys
-assert.equal(drillPresets.length, 48, "48 drill presets");
+// 2. 108 drill & Boss Lick presets (12 micro-Parts, 3 or 4 Boss Licks each) x 12 keys
+assert.equal(drillPresets.length, 108, "108 drill & lick presets across 12 parts");
+const partGroups = [...new Set(drillPresets.map((preset) => preset.group))];
+assert.equal(partGroups.length, 12, "12 micro-Parts");
+const bossLicks = drillPresets.filter((preset) => isLickPreset(preset));
+assert.equal(bossLicks.length, 40, "36 catalog licks plus four performance studies");
+for (const group of partGroups) {
+  const items = drillPresets.filter((preset) => preset.group === group);
+  const licks = items.filter((preset) => isLickPreset(preset));
+  assert.ok(items.some((preset) => !isLickPreset(preset)), `Part ${group} has foundational drills`);
+  assert.equal(licks.length, /^Part (2|3|8|11) ·/.test(group) ? 4 : 3, `Part ${group} has expected Boss Licks`);
+  assert.ok(items.slice(-licks.length).every((preset) => isLickPreset(preset)), `Part ${group} ends with its Boss Licks`);
+}
+const studies = bossLicks.filter(p => ["LickAfterHours", "LickFarShore", "LickSideStreet", "LickNightTrain"].includes(p.pattern));
+assert.equal(studies.length, 4);
+for (const preset of bossLicks) {
+  for (let root = 0; root < 12; root++) {
+    const steps = generateDrill(preset, root, std);
+    const width = 4 * preset.subdivision;
+    assert.equal(steps.length, drillBackingBars(preset, root).length * width, `${preset.id} bar count matches backing`);
+    assert.ok(steps.some(step => (step.span ?? 1) >= 2), `${preset.id} uses sustained phrasing`);
+    const bars = drillScore(preset, root, std, preset.bpm, steps).TabSections![0].Bars;
+    steps.forEach((step, i) => {
+      const bar = bars[Math.floor(i / width)];
+      if (step.bend) {
+        assert.ok(step.notes[0].fret > 0, `${preset.id} key ${root} step ${i} bend not on open string`);
+        assert.match(String(bar.Notes.find(n => n.Column === i % width)?.Technique), /^Bend/);
+      }
+      if (!step.notes.length) assert.equal(bar.ColumnMetas[i % width].IsRest, !step.heldFrom);
+      for (let j = 1; j < (step.span ?? 1); j++) assert.equal(steps[i + j].heldFrom, j);
+    });
+  }
+}
+const shuffleStudy = studies.find(p => p.pattern === "LickAfterHours")!;
+const shuffleSteps = generateDrill(shuffleStudy, 9, std);
+assert.ok(Math.abs(noteSeconds(shuffleSteps, 2, shuffleStudy, 60) - 5 / 3) < 1e-8);
+assert.ok(Math.abs(noteSeconds(shuffleSteps, 2, shuffleStudy, 120) - 5 / 6) < 1e-8);
+assert.equal(noteSeconds(shuffleSteps.slice(0, 4), 2, shuffleStudy, 60), 1);
 let drillChecks = 0;
 for (const preset of drillPresets) {
   for (let root = 0; root < 12; root++) {
     const steps = generateDrill(preset, root, std);
     assert.ok(steps.length > 0, `drill ${preset.id} key ${root}`);
+    for (const step of steps) {
+      for (const note of step.notes) {
+        assert.ok(note.fret >= 0 && note.fret <= 17, `valid fret for ${preset.id} key ${root}: ${note.fret}`);
+      }
+    }
+    if (isLickPreset(preset)) {
+      const events = lickDefinitions[preset.pattern].events;
+      const bars = drillScore(preset, root, std, preset.bpm, steps).TabSections![0].Bars;
+      const width = 4 * preset.subdivision;
+      for (const [i, step] of steps.entries()) {
+        assert.equal(step.link, events[i]?.link, [preset.id, root, i].join("/"));
+        if (!step.link) continue;
+        for (const note of step.notes) {
+          const target = steps[i + 1].notes.find(n => n.string === note.string);
+          assert.ok(target);
+          const written = bars[Math.floor(i / width)].Notes.find(n =>
+            n.Column === i % width && n.StringIndex === 5 - note.string);
+          assert.equal(written?.LinkToNext, note.midi === target.midi ? "Tie" : step.link);
+        }
+      }
+      for (const bar of bars) {
+        let elapsed = 0;
+        for (const mark of bar.ColumnMetas) {
+          if (!mark.Duration) continue;
+          const start = drillStepBeatBounds(mark.Column, preset.subdivision, preset.feel)[0];
+          assert.ok(Math.abs(elapsed - start) < 1e-8, preset.id);
+          const scale = mark.TupletGroup ? 2 / 3 : 1;
+          elapsed += 4 / Number(mark.Duration) * scale * (mark.Dotted ? 1.5 : 1);
+        }
+        assert.ok(Math.abs(elapsed - 4) < 1e-8, preset.id);
+      }
+      const backing = drillBackingBars(preset, root);
+      assert.ok(backing.length >= 2, `Boss Lick ${preset.id} has synced backing chords`);
+    }
     if (root === 0) {
       const score = drillScore(preset, root, std, preset.bpm, steps);
       assert.ok(score.TabSections && score.TabSections[0].Bars.length > 0);
+      assert.equal(score.Category, "电吉他solo");
     }
     drillChecks++;
   }
 }
+const chainPreset = drillPresets.find((preset) => preset.pattern === "CagedFiveShapesChain")!;
+const chainSteps = generateDrill(chainPreset, 0, std);
+assert.ok(chainSteps.length > 0 && chainSteps.every((step) => step.shape && /^[CAGED]$/.test(step.shape)), "CAGED chain tags every step with active shape");
+const legatoPreset = drillPresets.find((preset) => preset.id === "u7_68_legato_3nps_maj")!;
+const legatoScore = drillScore(legatoPreset, 0, std, legatoPreset.bpm, generateDrill(legatoPreset, 0, std));
+const legatoLinks = new Set(legatoScore.TabSections![0].Bars.flatMap((bar) => bar.Notes.map((n) => n.LinkToNext)));
+assert.ok(legatoLinks.has("HammerOn") && legatoLinks.has("PullOff"), "3NPS legato emits HammerOn and PullOff links");
+assert.equal(legatoScore.TabSections![0].ColumnsPerBar, 24, "sextuplet uses 24 columns per bar");
+assert.equal(legatoScore.TabSections![0].Bars[0].ColumnMetas[0].TupletGroup, 6, "sextuplet emits TupletGroup 6");
+const pmPreset = drillPresets.find((preset) => preset.id === "u8_77_pm_gallop")!;
+const pmScore = drillScore(pmPreset, 0, std, pmPreset.bpm, generateDrill(pmPreset, 0, std));
+assert.ok(pmScore.TabSections![0].Bars[0].ColumnMetas.some((m) => m.PalmMute), "PalmMuteGallop emits PalmMute column meta");
+assert.ok(pmScore.TabSections![0].Bars[0].ColumnMetas.some((m) => m.IsRest), "PalmMuteGallop emits gallop rests");
+const sweepPreset = drillPresets.find((preset) => preset.id === "u8_74_sweep_3str_maj")!;
+const sweepSteps = generateDrill(sweepPreset, 0, std);
+assert.deepEqual(sweepSteps.slice(0, 6).map((step, i) => drillPickDirection(sweepPreset, i, step)), ["down", "down", "down", "hammer", "pull", "up"]);
+const shufflePreset = drillPresets.find((preset) => preset.id === "u7_71_legato_blues_shuffle")!;
+const shuffleScore = drillScore(shufflePreset, 0, std, shufflePreset.bpm, generateDrill(shufflePreset, 0, std));
+assert.ok(shuffleScore.TabSections![0].Bars[0].Marker?.includes("Shuffle"), "Shuffle preset annotates bar 0");
+assert.deepEqual(drillStepBeatBounds(0, 2, "shuffle"), [0, 2 / 3]);
+assert.deepEqual(drillStepBeatBounds(1, 2, "shuffle"), [2 / 3, 1]);
+assert.equal(drillPickDirection(drillPresets[0], 0), "down");
+assert.equal(drillPickDirection(drillPresets[0], 1), "up");
+assert.equal(drillPickDirection({ pattern: "DoubleStop3rds_12" }, 0), undefined);
+assert.equal(drillFingerLabel(0, 5), "0");
+assert.deepEqual([5, 6, 7, 8].map((fret) => drillFingerLabel(fret, 5)), ["1", "2", "3", "4"]);
+assert.deepEqual([5, 7, 9].map((fret) => drillFingerLabel(fret, 5, [5, 7, 9])), ["1", "2", "4"]);
+assert.deepEqual([5, 7, 8].map((fret) => drillFingerLabel(fret, 5, [5, 7, 8])), ["1", "3", "4"]);
+assert.deepEqual([5, 6, 8].map((fret) => drillFingerLabel(fret, 5, [5, 6, 8])), ["1", "2", "4"]);
 results.drillChecks = drillChecks;
 
 // 3. Daily drill log & workbook
@@ -783,6 +903,7 @@ assert.equal(oldWithNew.todaySeconds, 120);
 assert.equal(oldWithNew.presetHistory.find((record) => record.kind === "legacy")?.date, "2026-12-10");
 const workbook = buildWorkbookScore([drillPresets[0].id, drillPresets[1].id, drillPresets[2].id], 0, std);
 assert.equal(workbook.TabSections?.length, 3);
+assert.equal(workbook.Category, "电吉他solo");
 results.workbookSections = workbook.TabSections!.length;
 
 // 4. 16 groove presets x 8 progressions + 2-beat split bar
@@ -1673,7 +1794,7 @@ function testLyricMidiNativePitches() {
     fillText() {},
     measureText: (t: string) => ({ width: t.length * 8 } as TextMetrics),
   };
-  const emptyLayout = { title: "Test", blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
+  const emptyLayout = { title: "Test", paperWidth: scorePaperWidth, margin: 44, isReflow: false, blocks: [], pages: [[]], continuousHeight: 100, fitsPng: true };
   paintScore(fakePaint, emptyLayout);
   paintScore(fakePaint, emptyLayout, undefined, darkScorePalette);
   assert.deepEqual(fills, [lightScorePalette.paper, darkScorePalette.paper]);
@@ -1802,6 +1923,485 @@ function testLyricMidiNativePitches() {
     }),
     580, // headroom = min(147, 140, 336) = 140 -> 720 - 140 = 580
   );
+
+  // AI vocal import & diagram-aware phrase fitting regressions:
+  // 1) Dense chord phrases (e.g. 《普通朋友》 verse with 9 chord diagrams) must stop merging before
+  //    diagram footprints (56px + gap) force an orphan trailing character ("渊") onto a wrapped band.
+  const denseVocalJson = JSON.stringify({
+    mode: "vocal",
+    title: "普通朋友",
+    originalKey: "F",
+    selectedKey: "E",
+    capo: "1",
+    parts: [{
+      title: "主歌",
+      lines: [
+        { main: "[F#m7]这是爱" },
+        { main: "[^B7sus4]我[E]猜你[Am]早就想要说明白" },
+        { main: "[^E]我[Am]觉得自己好失败" },
+        { main: "[^E]从[Am]天堂掉落到深渊[F#m11]" },
+      ],
+    }],
+  });
+  const preparedVocal = prepareAiImport(denseVocalJson, {
+    arranging: false,
+    compactPhrases: (score, boundaries) => { fitAiVocalPhrases(score, boundaries, canvas); },
+  });
+  assert.ok(preparedVocal.score.Lines.length >= 2, "4 dense chord phrases split into >=2 lines instead of over-merging into 1");
+  const sampleVoicing = { id: "v", frets: [2, null, 2, 2, 0, 0], fingers: [1, 0, 2, 3, 0, 0] };
+  const denseVoicings = Object.fromEntries(
+    ["F#m7", "B7sus4", "E", "Am", "F#m11"].map((name) => [name, [sampleVoicing]]),
+  );
+  const denseDiagramLayout = layoutScore(canvas, preparedVocal.score, {
+    mode: "diagram",
+    overview: false,
+    voicings: denseVoicings,
+  });
+  const denseRows = scoreEditRows(denseDiagramLayout);
+  assert.equal(denseRows.length, preparedVocal.score.Lines.length,
+    "every merged line fits in a single diagram band with zero orphan wrap");
+
+  // 2) Inline pinned voicings ([Am7:xx5555], [F#m:x-9-11-11-10-9]), prefix accidentals ([#Fm7-4], [bEm7-5]),
+  //    and safety against colon text tags ([Bridge: 2]).
+  assert.equal(parseAiPinnedShapeId("xx5555"), "pinned:x-x-5-5-5-5:000000");
+  assert.equal(parseAiPinnedShapeId("x-9-11-11-10-9", "013421"), "pinned:x-9-11-11-10-9:013421");
+  const pinnedParsed = parseAiScore(JSON.stringify({
+    mode: "vocal",
+    title: "把位保留",
+    parts: [{
+      title: "主歌",
+      lines: [
+        { main: "[#Fm7-4]多无奈 [Am7:xx5555]愿意改变 [F#m:x-9-11-11-10-9]重新 [Bridge: 2]结尾" },
+        { main: "纯文本", chords: [{ position: 0, name: "bEm7-5", frets: [null, 6, 7, 6, 7, null], fingers: [0, 1, 3, 2, 4, 0] }] },
+        { main: "[Fmaj7#11]" },
+      ],
+    }],
+  }));
+  assert.equal(pinnedParsed.Lines[0].Chords.length, 3);
+  assert.equal(pinnedParsed.Lines[0].Chords[0].Name, "#Fm7-4");
+  assert.equal(pinnedParsed.Lines[0].Chords[1].Name, "Am7");
+  assert.equal(pinnedParsed.Lines[0].Chords[1].ShapeId, "pinned:x-x-5-5-5-5:000000");
+  assert.deepEqual(pinnedVoicing(pinnedParsed.Lines[0].Chords[1].ShapeId)?.frets, [null, null, 5, 5, 5, 5]);
+  assert.equal(pinnedParsed.Lines[0].Chords[2].ShapeId, "pinned:x-9-11-11-10-9:000000");
+  assert.ok(pinnedParsed.Lines[0].Text.includes("[Bridge: 2]"));
+  assert.equal(pinnedParsed.Lines[1].Chords[0].Name, "bEm7-5");
+  assert.equal(pinnedParsed.Lines[1].Chords[0].ShapeId, "pinned:x-6-7-6-7-x:013240");
+  assert.deepEqual(unpinnedChordNames(pinnedParsed), ["#Fm7-4", "Fmaj7#11"]);
+  assert.ok(missingDiagramWarning(["Fmaj7#11"])?.includes("Fmaj7#11"));
+  assert.ok(scorePrompt("vocal").includes("||:") && scorePrompt("vocal").includes("[Am7:xx5555]") && scorePrompt("vocal").includes("arpeggio"));
+
+  // 3) Frontend harmony, degree mode, alternatives, theory parser, barre capsule, blank-slot anchor, & tab overview:
+  assert.equal(chordDegreeName("#Fm7-4", "E"), "2m7-4");
+  assert.equal(chordDegreeName("bEm7-5", "E"), "7m7-5");
+  assert.equal(chordDegreeName("E/#G", "E"), "1/3");
+  assert.equal(isBarreChord("#Fm7-4"), false);
+  assert.equal(isBarreChord("F#m11"), false);
+  assert.equal(isBarreChord("B7sus4"), false);
+  const prefixHarmony = analyzeSongHarmony({
+    Title: "前置升降号和声", OriginalKey: "E", SelectedKey: "E", Lines: [
+      { Text: "测试", AltLyrics: [], Chords: [{ Name: "#Fm7-4", Position: 0, BeforeChar: false }, { Name: "bEm7-5", Position: 1, BeforeChar: false }] },
+    ], TabSections: [],
+  });
+  assert.equal(prefixHarmony.items[0].roman, "ii");
+  assert.equal(prefixHarmony.items[1].roman, "vii°");
+  assert.ok(chordAlternatives("F#m11").some((item) => item.name === "F#m7"));
+  assert.ok(chordAlternatives("#Fm7-4").some((item) => item.name === "F#m7"));
+  assert.ok(chordAlternatives("B7sus4").some((item) => item.name === "Bsus4" && item.name !== "B7sus4"));
+  assert.ok(chordAlternatives("C#m7b5").some((item) => item.name === "Em/C#" || item.name === "C#dim"));
+  const fm74Pitches = parseChordPitches("#Fm7-4");
+  assert.ok(fm74Pitches && fm74Pitches.rootPitch === 6 && fm74Pitches.allPitches.includes(11), "#Fm7-4 includes B (11th)");
+  const cadd9Pitches = parseChordPitches("Cadd9");
+  assert.ok(cadd9Pitches && !cadd9Pitches.allPitches.includes(10), "Cadd9 does not include flat-7");
+
+  // Barre capsule drawing consolidates same-finger barre notes into 2 semicircle arcs + 1 dot instead of 6 separate circles.
+  let barreArcs = 0;
+  drawChordDiagram({ ...canvasContext, arc() { barreArcs++; } } as unknown as Parameters<typeof drawChordDiagram>[0],
+    { id: "F#m7", frets: [2, 4, 2, 2, 2, 2], fingers: [1, 3, 1, 1, 1, 1] }, 0, 0, 7);
+  assert.equal(barreArcs, 3, "F#m7 draws 1 barre capsule (2 semicircle arcs) + 1 fretted circle on 5th string");
+
+  // Blank/pickup/trailing chord anchors do not paint floating baseline underline ticks, while on-glyph chords still do.
+  const underlineRects: number[] = [];
+  const anchorTestLayout = layoutScore(canvas, {
+    Title: "锚点横线", TabSections: [{
+      Kind: "Intro", Bars: [{ Notes: [], ColumnMetas: [], ChordMarks: [{ Column: 0, Text: "E9" }] }],
+    }],
+    Lines: [{
+      Text: "等待 做", AltLyrics: [],
+      Chords: [
+        { Name: "E", Position: 0, BeforeChar: false },
+        { Name: "Am", Position: 3, BeforeChar: true },
+        { Name: "F#m11", Position: 4, BeforeChar: false },
+      ],
+    }],
+  }, {
+    mode: "diagram",
+    overview: true,
+    voicings: { E: [sampleVoicing], Am: [open], "F#m11": [{ id: "m11", frets: [2, null, 2, 2, 0, 0], fingers: [1, 0, 2, 3, 0, 0] }], E9: [{ id: "E9", frets: [0, 2, 0, 1, 0, 2], fingers: [0, 2, 0, 1, 0, 3] }] },
+  });
+  const overviewItems = scoreOverviewTargets(anchorTestLayout);
+  assert.equal(overviewItems.length, 4, "overview includes intro TabSection E9 alongside lyric chords");
+  assert.equal(overviewItems[3].line, -1);
+  assert.equal(overviewItems[3].name, "E9");
+  const dropDOverviewLayout = layoutScore(canvas, {
+    Title: "Drop D 总览守卫",
+    TabSections: [{
+      Kind: "Intro",
+      OpenStringMidi: [38, 45, 50, 55, 59, 64],
+      Bars: [{ Notes: [], ColumnMetas: [], ChordMarks: [{ Column: 0, Text: "E9" }] }],
+    }],
+    Lines: [{ Text: "词", AltLyrics: [], Chords: [] }],
+  }, {
+    mode: "diagram",
+    overview: true,
+    voicings: { E9: [{ id: "E9", frets: [0, 2, 0, 1, 0, 2], fingers: [0, 2, 0, 1, 0, 3] }] },
+  });
+  assert.equal(scoreOverviewTargets(dropDOverviewLayout).length, 0,
+    "non-standard tuning TabSection ChordMarks must not guess standard-tuned overview diagrams");
+  assert.equal(paletteKeyName("#Fm"), "F#m");
+  assert.equal(paletteKeyName("bE 大调"), "Eb");
+  assert.equal(paletteKeyName("F# 小调"), "F#");
+
+  // 4) UI polish regressions: shared detectBarres (SVG + Canvas parity) & adjacent TAB Slap coalescing:
+  assert.deepEqual(detectBarres({ frets: [2, 4, 2, 2, 2, 2], fingers: [1, 3, 1, 1, 1, 1] }),
+    [{ fret: 2, from: 0, to: 5, finger: 1 }]);
+  assert.deepEqual(detectBarres({ frets: [null, null, 5, 5, 5, 5], fingers: [0, 0, 0, 0, 0, 0] }),
+    [{ fret: 5, from: 2, to: 5, finger: 0 }]);
+  assert.deepEqual(detectBarres({ frets: [null, 0, 2, 2, 0, 0], fingers: [0, 0, 0, 0, 0, 0] }), []);
+  const slapLabels: [string, number][] = [];
+  const roundedPills: number[] = [];
+  let slapDots = 0;
+  const slapTabRows = layoutTabRows({
+    ColumnsPerBar: 16,
+    Bars: [{
+      ColumnCount: 16,
+      Notes: [{ Column: 12, StringIndex: 5, Fret: "x" }, { Column: 14, StringIndex: 5, Fret: "x" }],
+      ColumnMetas: [{ Column: 12, Strum: "Slap" }, { Column: 14, Strum: "Slap" }],
+    }],
+  }, 0, 320);
+  slapTabRows[0].draw({
+    ...tabContext,
+    fillText: (text: string, x: number) => { if (text === "打板") slapLabels.push([text, x]); },
+    roundRect: (_x: number, _y: number, _w: number, _h: number, r?: number | DOMPointInit | (number | DOMPointInit)[]) => {
+      if (typeof r === "number") roundedPills.push(r);
+    },
+    arc: (_x: number, _y: number, radius: number) => { if (Math.abs(radius - 2.1) < 0.01) slapDots++; },
+  }, 0);
+  assert.equal(slapLabels.length, 1, "closely spaced consecutive Slap beats coalesce into one centered '打板' label");
+  assert.equal(slapDots, 2, "each consecutive Slap beat renders its own centered strike dot");
+  assert.deepEqual(roundedPills, [4.5], "TAB section heading badge renders as a rounded pill via roundRect");
+  assert.ok(slapLabels[0][1] + 40 <= 320, "coalesced '打板' label stays safely inside the right barline");
+
+  // 5) UX-01 .. UX-05 Batch 1 regressions:
+  // UX-01: Compose header save badge distinguishes saved, dirty, saving, and failed states.
+  assert.equal(composeSaveBadgeLabel(resolveComposeSaveStatus({ busy: false, draft: null })), "已保存");
+  assert.equal(composeSaveBadgeLabel(resolveComposeSaveStatus({ busy: false, draft: { dirty: true, error: false } })), "歌词待保存");
+  assert.equal(composeSaveBadgeLabel(resolveComposeSaveStatus({ busy: true, draft: { dirty: true, error: false } })), "保存中…");
+  assert.equal(composeSaveBadgeLabel(resolveComposeSaveStatus({ busy: false, draft: { dirty: true, error: true } })), "保存失败 · 重试");
+
+  // UX-02: Legacy/native JSON preflight pinpoints malformed chord entries instead of throwing TypeError on Name.trim().
+  assert.throws(
+    () => prepareAiImport('{"Lines":[{"Text":"test","Chords":[{"name":"C","Position":0}]}]}', { arranging: false }),
+    /第 1 句 · 第 1 个和弦缺少 Name（检测到小写 name，请改为 Name）/,
+  );
+  assert.throws(
+    () => prepareAiImport('{"Lines":[{"Text":"test","Chords":[null]}]}', { arranging: false }),
+    /第 1 句 · 第 1 个和弦：和弦项应为对象且不能为空/,
+  );
+  assert.throws(
+    () => prepareAiImport('{"Lines":[{"Text":"test","Chords":[{"Name":"C","Position":9}]}]}', { arranging: false }),
+    /第 1 句 · 第 1 个和弦的位置 Position 无效/,
+  );
+  const nativeTab = (bar: object) => parseAiScore(JSON.stringify({
+    TabSections: [{ ColumnsPerBar: 12, Bars: [bar] }],
+  }));
+  assert.equal(nativeTab({}).TabSections![0].Bars[0].ColumnCount, 12);
+  assert.equal(nativeTab({ columnCount: 6 }).TabSections![0].Bars[0].ColumnCount, 6);
+  assert.throws(() => nativeTab({ ColumnMetas: [null] }), /第 1 小节 · 第 1 个节奏标记/);
+  assert.throws(() => nativeTab({ ColumnCount: 4, ColumnMetas: [{ Column: 4 }] }), /Column 超出/);
+  assert.throws(() => nativeTab({ Notes: [{ Column: 12, StringIndex: 1, Fret: "3" }] }), /第 1 个音符/);
+  assert.deepEqual(nativeTab({ ColumnMetas: [{ column: 11, isRest: true, Duration: 8 }] })
+    .TabSections![0].Bars[0].ColumnMetas, [{ Column: 11, IsRest: true, Duration: 8 }]);
+  const validLegacyImport = prepareAiImport(
+    '{"Title":"旧谱","Lines":[{"Text":"好😀啊","Chords":[{"Name":"G","Position":0,"BeforeChar":true},{"Name":"Am","Position":1},{"Name":"F","Position":4}]}]}',
+    { arranging: false },
+  );
+  assert.equal(validLegacyImport.chords, 3);
+  assert.deepEqual(buildLyricChordPreview(validLegacyImport.score.Lines[0]), [
+    { chord: "G", beforeChar: true, text: "" },
+    { text: "好" },
+    { chord: "Am", beforeChar: false, text: "😀" },
+    { text: "啊" },
+    { chord: "F", beforeChar: false, text: "" },
+  ]);
+
+  // UX-03: Backing alignment draft isolation & empty-input zero-overwrite prevention.
+  assert.equal(isBackingAlignDirty("1.2", "88", 1.2, 88), false);
+  assert.equal(isBackingAlignDirty("3", "88", 1.2, 88), true);
+  assert.equal(isBackingAlignDirty("", "88", 0, 88), true, "clearing a 0s offset input must be flagged dirty");
+  assert.equal(parseBackingAlignDraft("", "88").ok, false, "empty offset input must not silently coerce to 0");
+  assert.equal(parseBackingAlignDraft("1.2", "").ok, false);
+  assert.deepEqual(parseBackingAlignDraft("3", "88"), { ok: true, syncOffset: 3, bpm: 88 });
+
+  // UX-04: Chord picker single primary action distinguishes voicing change vs chord rename vs whole-song scope.
+  assert.deepEqual(
+    resolveChordPickerPrimaryAction({ existingName: undefined, draftName: "C", hasSelectedVoicing: false, applyAll: false, sameChordCount: 0 }),
+    { kind: "insert", label: "保存和弦" },
+  );
+  assert.deepEqual(
+    resolveChordPickerPrimaryAction({ existingName: "C", draftName: "C", hasSelectedVoicing: true, selectedShapeId: "barre-A-C", applyAll: false, sameChordCount: 4 }),
+    { kind: "voicing", all: false, label: "应用此把位" },
+  );
+  assert.deepEqual(
+    resolveChordPickerPrimaryAction({ existingName: "C", draftName: "C", hasSelectedVoicing: true, selectedShapeId: "barre-A-C", applyAll: true, sameChordCount: 4 }),
+    { kind: "voicing", all: true, label: "应用把位（全曲 4 处）" },
+  );
+  assert.deepEqual(
+    resolveChordPickerPrimaryAction({ existingName: "C", draftName: "C", hasSelectedVoicing: true, selectedShapeId: "pinned:x-3-2-0-1-0:032010", applyAll: true, sameChordCount: 4 }),
+    { kind: "voicing", all: false, label: "应用此把位" },
+  );
+  assert.deepEqual(
+    resolveChordPickerPrimaryAction({ existingName: "Cmaj7", draftName: "Cmaj7", hasSelectedVoicing: false, applyAll: false, sameChordCount: 1 }),
+    { kind: "keep", label: "保存和弦" },
+  );
+
+  // 6) UX-06 .. UX-16 Batch 2 & mobile regressions:
+  // UX-06: Practice -> Edit locates paused pure-TAB bar and rejects stale song/revision cursors.
+  assert.deepEqual(
+    resolvePracticeEditTarget({
+      scoreId: "song-a",
+      revision: 3,
+      hasBacking: false,
+      tabSectionCount: 2,
+      showTabs: true,
+      hasLyricContent: false,
+      defaultTabSection: 0,
+      clockSeconds: null,
+      tabCursor: { id: "song-a", revision: 3, section: 0, bar: 7, column: 2 },
+    }),
+    { kind: "tab", section: 0, bar: 7 },
+  );
+  assert.deepEqual(
+    resolvePracticeEditTarget({
+      scoreId: "song-b",
+      revision: 1,
+      hasBacking: false,
+      tabSectionCount: 1,
+      showTabs: true,
+      hasLyricContent: false,
+      defaultTabSection: 0,
+      clockSeconds: null,
+      tabCursor: { id: "song-a", revision: 3, section: 0, bar: 7, column: 0 },
+    }),
+    { kind: "tab", section: 0, bar: 0 },
+    "switching songs must never reuse the previous song's TAB bar cursor",
+  );
+  assert.deepEqual(
+    resolvePracticeEditTarget({
+      scoreId: "song-a",
+      revision: 4,
+      hasBacking: true,
+      tabSectionCount: 1,
+      showTabs: true,
+      hasLyricContent: true,
+      defaultTabSection: 0,
+      guideVisits: [{ section: 0, bar: 5, start: 10, end: 14 }],
+      clockSeconds: 12.5,
+      tabCursor: { id: "song-a", revision: 4, section: 0, bar: 1, column: 0 },
+    }),
+    { kind: "tab", section: 0, bar: 5 },
+    "scores with backing continue to use the shared audio clock guide",
+  );
+
+  // UX-07: Explicit mixed-score primary transport mode stays independent of window/scroll height.
+  assert.deepEqual(
+    resolvePracticeTransportKind({ hasBacking: false, hasLyricContent: true, hasVisibleTabs: true, preferredMixedMode: "scroll" }),
+    { kind: "scroll", canChooseMixedMode: true },
+  );
+  assert.deepEqual(
+    resolvePracticeTransportKind({ hasBacking: false, hasLyricContent: true, hasVisibleTabs: true, preferredMixedMode: "tab" }),
+    { kind: "tab", canChooseMixedMode: true },
+  );
+  assert.deepEqual(
+    resolvePracticeTransportKind({ hasBacking: false, hasLyricContent: false, hasVisibleTabs: true, preferredMixedMode: "scroll" }),
+    { kind: "tab", canChooseMixedMode: false },
+  );
+  assert.deepEqual(
+    resolvePracticeTransportKind({ hasBacking: true, hasLyricContent: true, hasVisibleTabs: true, preferredMixedMode: "tab" }),
+    { kind: "backing", canChooseMixedMode: false },
+  );
+
+  // UX-09: Bulk multi-line lyrics preview accurately counts lyric lines and section headers.
+  assert.deepEqual(
+    summarizeBulkLyricsDraft("[ti:样例]\n作词：测试\n[主歌]\n第一句\n[00:12.00]第二句\n\n--- 副歌 ---\n第三句\n第四句\n"),
+    { lineCount: 4, sectionCount: 2, sections: ["主歌", "副歌"] },
+  );
+
+  // UX-11: Contextual footer status accurately reflects workspace & active position.
+  assert.equal(resolveWorkspaceStatusText({ mode: "compose" }), "就绪 · 请选择曲谱或新建、导入曲目。");
+  assert.equal(
+    resolveWorkspaceStatusText({ mode: "compose", scoreTitle: "普通朋友", totalLineCount: 12, nonEmptyLineCount: 12, selectedLineIndex: 2, selectedPartTitle: "主歌一" }),
+    "写谱 · 《普通朋友》 · 主歌一 · 第 3/12 句",
+  );
+  assert.equal(
+    resolveWorkspaceStatusText({ mode: "practice", scoreTitle: "指弹独奏", practiceTabLabel: "前奏", practiceTabBar: 7, practiceTabPaused: true }),
+    "练琴 · 《指弹独奏》 · 前奏 · 第 8 小节（已暂停）",
+  );
+  assert.ok(resolveWorkspaceStatusText({ mode: "drill" }).startsWith("每日练功"));
+
+  // UX-14: Practice song-stepping scope badge prioritizes setlist and explains filter/boundary limits.
+  const setlistScope = describeSongNavigationScope({
+    rehearsalActive: true, rehearsalIndex: 1, rehearsalCount: 5,
+    rehearsalPrevTitle: "第一首", rehearsalNextTitle: "第三首",
+    query: "测试", favoritesOnly: true, backingOnly: false, category: "弹唱",
+    total: 1, position: 1,
+  });
+  assert.equal(setlistScope.badge, "曲单 · 2/5");
+  assert.equal(setlistScope.filtered, false);
+  const singleSearchScope = describeSongNavigationScope({
+    rehearsalActive: false, rehearsalIndex: -1, rehearsalCount: 0,
+    query: "普通朋友", favoritesOnly: false, backingOnly: false, category: "",
+    total: 1, position: 1,
+  });
+  assert.equal(singleSearchScope.badge, "搜索 · 1/1");
+  assert.equal(singleSearchScope.filtered, true);
+  assert.match(singleSearchScope.nextHint, /清除筛选/);
+  const outsideFilterScope = describeSongNavigationScope({
+    rehearsalActive: false, rehearsalIndex: -1, rehearsalCount: 0,
+    query: "", favoritesOnly: true, backingOnly: false, category: "",
+    total: 12, position: null,
+  });
+  assert.equal(outsideFilterScope.badge, "收藏外 · 共 12 首");
+  assert.equal(outsideFilterScope.outsideScope, true);
+  anchorTestLayout.pages[0].forEach((block) => {
+    if (!block.lyricRow) return;
+    block.draw({
+      ...canvasContext,
+      fillRect(_x: number, _y: number, w: number, h: number) { if (w === 6 && h === 1) underlineRects.push(w); },
+    } as unknown as Parameters<typeof block.draw>[0], 0);
+  });
+  assert.equal(underlineRects.length, 1, "only the on-character chord '等' paints a 6x1 baseline underline; pickup & trailing anchors stay clean");
+
+  // UX-17: Screen reflow reading mode vs original 840px layout & export isolation.
+  assert.equal(resolveScreenReflowWidth({ readingMode: "original", viewportWidth: 390, a4: false }), undefined);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 390, a4: true }), undefined);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 390, a4: false }), 384);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 280, a4: false }), 320);
+  assert.equal(resolveScreenReflowWidth({ readingMode: "reflow", viewportWidth: 900, a4: false }), 640);
+
+  {
+    const mixedScore: Score = {
+      Title: "随屏阅读验证曲",
+      Artist: "测试",
+      SelectedKey: "C",
+      ColumnMode: 2,
+      ShowChordGuide: true,
+      Lines: [
+        {
+          PartTitle: "主歌",
+          RepeatCount: 2,
+          Text: "等待我随时随地在等待做你感情上的依赖没有任何的疑问",
+          AltLyrics: ["这是第二遍叠行歌词在窄屏下仍然按字对齐显示"],
+          Chords: [
+            { Name: "C", Position: 0, BeforeChar: true },
+            { Name: "Am7", Position: 3, BeforeChar: false },
+            { Name: "Fmaj7", Position: 11, BeforeChar: false },
+            { Name: "G7", Position: 19, BeforeChar: false },
+          ],
+        },
+      ],
+      TabSections: [
+        {
+          Title: "前奏",
+          Kind: "Intro",
+          TimeSignature: "4/4",
+          ColumnsPerBar: 8,
+          Bars: [
+            {
+              ColumnCount: 8,
+              RepeatStart: true,
+              Notes: [
+                { Column: 0, StringIndex: 4, Fret: "3", LinkToNext: "HammerOn" },
+                { Column: 1, StringIndex: 4, Fret: "5" },
+                { Column: 4, StringIndex: 2, Fret: "0" },
+              ],
+              ColumnMetas: [],
+            },
+            {
+              ColumnCount: 16,
+              Notes: Array.from({ length: 12 }, (_, col) => ({
+                Column: col,
+                StringIndex: col % 4,
+                Fret: String(5 + (col % 7)),
+                Technique: col === 3 ? "BendFull" : "None",
+              })),
+              ColumnMetas: [],
+            },
+            {
+              ColumnCount: 8,
+              RepeatEnd: true,
+              RepeatCount: 2,
+              Notes: [
+                { Column: 0, StringIndex: 5, Fret: "3" },
+                { Column: 4, StringIndex: 1, Fret: "1" },
+              ],
+              ColumnMetas: [],
+            },
+          ],
+        },
+      ],
+    };
+    const fakeCanvas = { getContext: () => canvasContext } as unknown as HTMLCanvasElement;
+    const sampleVoicings = {
+      C: [{ id: "c-open", frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] }],
+      Am7: [{ id: "am7-open", frets: [null, 0, 2, 0, 1, 0], fingers: [0, 0, 2, 0, 1, 0] }],
+      Fmaj7: [{ id: "fmaj7-open", frets: [null, null, 3, 2, 1, 0], fingers: [0, 0, 3, 2, 1, 0] }],
+      G7: [{ id: "g7-open", frets: [3, 2, 0, 0, 0, 1], fingers: [3, 2, 0, 0, 0, 1] }],
+    };
+    const original = layoutScore(fakeCanvas, mixedScore, {
+      voicings: sampleVoicings, mode: "first-diagram", overview: true, columnMode: 2,
+    });
+    const reflow390 = layoutScore(fakeCanvas, mixedScore, {
+      voicings: sampleVoicings, mode: "first-diagram", overview: true, columnMode: 1, screenWidth: 384,
+    });
+    assert.equal(original.paperWidth, 840);
+    assert.equal(original.isReflow, false);
+    assert.equal(reflow390.paperWidth, 384);
+    assert.equal(reflow390.isReflow, true);
+
+    // 1) Long line wraps into multiple bands on 384px while preserving every chord index & stacked verse.
+    const reflowRows = scoreEditRows(reflow390, undefined, true);
+    const primaryRows = reflowRows.filter((row) => row.verse === 0);
+    const altRows = reflowRows.filter((row) => row.verse === 1);
+    assert.ok(primaryRows.length >= 2, `expected long lyric to wrap on 384px, got ${primaryRows.length} rows`);
+    assert.ok(altRows.length >= 1, "stacked verse rows remain editable in reflow mode");
+    const chordIndices = new Set(primaryRows.flatMap((row) => row.chords.map((c) => c.index)));
+    assert.deepEqual([...chordIndices].sort((a, b) => a - b), [0, 1, 2, 3], "all 4 chords including BeforeChar preserved");
+
+    // 2) Overview chord diagrams fit inside 384px without overflowing right edge.
+    const overviewBoxes = scoreOverviewTargets(reflow390);
+    assert.equal(overviewBoxes.length, 4);
+    assert.ok(overviewBoxes.every((box) => box.x >= 0 && box.x + box.width <= 100.1));
+
+    // 3) TAB reflow packs at most 1–2 bars per visual row and keeps playhead boxes inside 0..100%.
+    const tabBoxes = tabPreviewBoxes(reflow390, 0);
+    assert.ok(tabBoxes.length >= 3, "all 3 TAB bars present in reflow boxes");
+    const rowBuckets = new Map<number, number>();
+    for (const box of tabBoxes) {
+      assert.ok(box.xPercent >= 0 && box.xPercent + box.widthPercent <= 100.2, "TAB box fits inside reflow paper width");
+      const rowKey = Math.round(box.yPercent * 10);
+      rowBuckets.set(rowKey, (rowBuckets.get(rowKey) ?? 0) + 1);
+    }
+    assert.ok([...rowBuckets.values()].every((count) => count <= 2), "reflow TAB packs at most 1–2 bars per row");
+
+    // 4) Hit-testing on reflow layout accurately resolves both TAB and lyric blocks.
+    const firstTabBox = tabBoxes[0];
+    const tabHit = hitTestScore(reflow390, (firstTabBox.yPercent + firstTabBox.heightPercent / 2) / 100, undefined, 0.5);
+    assert.equal(tabHit?.kind, "tab");
+    const firstLyricRow = primaryRows[0];
+    const lyricHit = hitTestScore(reflow390, firstLyricRow.lyricTop / 100, undefined, 0.5);
+    assert.equal(lyricHit?.kind, "line");
+    assert.equal(lyricHit?.lineIndex, 0);
+  }
 
   // C-5 & A-4: Bounded serial queue executes rapid compose edits in order without dropping clicks.
   assert.equal(describeComposeCommand("edit_score_header", { edit: { kind: "bpm", value: 90 } }), "修改 BPM");

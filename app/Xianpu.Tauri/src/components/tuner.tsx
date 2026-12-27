@@ -583,7 +583,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
               onChange={(event) => { setA4(event.target.value); resetReading(); }} />
             <span>Hz</span>
             {a4 !== "440" && (
-              <Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-[11px] text-primary"
+              <Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-[11px] text-[var(--brand-ink)]"
                 onClick={() => { setA4("440"); resetReading(); }}>440</Button>
             )}
           </label>
@@ -642,7 +642,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
               </span>
             )}
             <span className={`text-3xl font-bold tabular-nums ${
-              !reading ? "text-foreground" : tuned ? "text-primary" : close ? "text-amber-600 dark:text-amber-400" : "text-destructive"
+              !reading ? "text-foreground" : tuned ? "text-[var(--brand-ink)]" : close ? "text-amber-600 dark:text-amber-400" : "text-destructive"
             }`}>
               {reading ? noteName(reading.midi) : "— —"}
             </span>
@@ -653,9 +653,9 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
             )}
           </div>
           <div className={`mt-1 text-xs font-medium ${
-            tuned ? "text-primary" : close ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+            tuned ? "text-[var(--brand-ink)]" : close ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
           }`}>
-            {status === "listening" ? guidance : status === "starting" ? "正在启动麦克风..." : compactAndroid ? "开启麦克风后拨弦" : "点击左下角「开启麦克风」，或点击下方琴弦听基准音"}
+            {status === "listening" ? guidance : status === "starting" ? "正在启动麦克风..." : compactAndroid ? "开启麦克风后拨弦" : "点击下方「开启麦克风」，或点击下方琴弦听基准音"}
           </div>
           <div className="mt-0.5 min-h-[16px] text-[11px] tabular-nums text-muted-foreground">
             {reading
@@ -678,10 +678,10 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <span>
-                  {compactAndroid ? "点弦锁定／再点解锁" : "点击卡片锁定并听基准音，再点取消锁定"} · 已调准 <strong className="text-primary">{tunedStrings.length}/{strings.length}</strong>
+                  {compactAndroid ? "点弦锁定／再点解锁" : "点击卡片锁定并听基准音，再点取消锁定"} · 已调准 <strong className="text-[var(--brand-ink)]">{tunedStrings.length}/{strings.length}</strong>
                 </span>
                 {allTuned && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--brand-ink)]">
                     <Check className="size-3" aria-hidden="true" />全部调准
                   </span>
                 )}
@@ -700,7 +700,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
                   </Button>
                 )}
                 {locked !== null && (
-                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-primary"
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-[var(--brand-ink)]"
                     onClick={() => { setLocked(null); resetReading(); }}>恢复自动识弦</Button>
                 )}
               </div>
@@ -728,7 +728,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
                             : "border-border bg-card text-foreground hover:border-primary/40"
                     }`}>
                     {isLocked && (
-                      <span className="absolute left-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-primary/15 text-primary" title="已锁定单弦">
+                      <span className="absolute left-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-primary/15 text-[var(--brand-ink)]" title="已锁定单弦">
                         <Lock className="size-2.5" aria-hidden="true" />
                       </span>
                     )}

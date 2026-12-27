@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ListMusic, Plus, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { LibrarySummary } from "@/api/studio-types";
-import { StudioDialog } from "@/components/studio-dialog";
+import { StudioInspector } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
@@ -104,16 +104,13 @@ export function RehearsalSetlistDialog({ setlist, currentId, busy, openSong }: {
   const hits = results?.query === term ? results.rows.filter(({ id }) => !ids.includes(id)) : undefined;
 
   return (
-    <StudioDialog
+    <StudioInspector
       label="排练曲单"
-      description="顺序只保存在本机。手动切歌，不会自动播放。"
-      icon={ListMusic}
-      size="editor"
-      layout="fixed"
-      editor={{ busy: locked }}
+      subtitle="手动切歌，顺序保存在本机"
+      busy={locked}
       close={close}
     >
-      <section className="studio-dialog-body grid min-w-0 gap-3 bg-card p-5" aria-label="排练曲单">
+      <section className="studio-dialog-body grid min-w-0 content-start gap-3 bg-card p-4" aria-label="排练曲单">
         {adding ? <>
           <div className="flex min-w-0 items-center gap-1.5">
             <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => setAdding(false)}>
@@ -178,6 +175,6 @@ export function RehearsalSetlistDialog({ setlist, currentId, busy, openSong }: {
           </div>}
         </>}
       </section>
-    </StudioDialog>
+    </StudioInspector>
   );
 }

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { degreeLabel, pitchClass, pitchNames } from "@/theory";
+import { detectBarres } from "@/chord-diagram";
 import { computeCloseVoiceTriads, computeShellVoicings, type VoicingLensKind } from "@/theory-coaches";
 import type { TheoryNote } from "@/theory-notebook";
 
@@ -38,19 +39,30 @@ export function StudioPills<T extends string>({ options, value, onChange, label 
 
 function VoicingDiagram({ shape }: { shape: Shape }) {
   const fretted = shape.filter((fret): fret is number => fret !== null && fret > 0);
-  const low = Math.min(...fretted);
-  const start = low > 3 && fretted.length ? low : 1;
-  const rows = Math.max(4, Math.max(0, ...fretted) - start + 1);
+  const high = Math.max(0, ...fretted);
+  const low = fretted.length ? Math.min(...fretted) : 1;
+  const start = high <= 4 ? 1 : low;
+  const rows = Math.max(4, high - start + 1);
+  const barres = detectBarres({ frets: shape, fingers: [0, 0, 0, 0, 0, 0] });
   const x = (index: number) => 16 + index * 10;
   const y = (fret: number) => 17 + fret * 44 / rows;
   return <svg viewBox="0 0 78 68" width="70" height="62" aria-hidden="true">
-    {shape.map((fret, index) => <g key={index}>
+    {shape.map((fret, index) => <g key={`s-${index}`}>
       <line x1={x(index)} y1={y(0)} x2={x(index)} y2={y(rows)} stroke="var(--muted)" opacity="0.5" />
-      {fret === null || fret === 0 ? <text x={x(index)} y="13" textAnchor="middle" fill="var(--muted)" fontSize="8">{fret === null ? "×" : "○"}</text>
-        : <circle cx={x(index)} cy={y(fret - start + .5)} r="3.5" fill="var(--brand)" />}
+      {(fret === null || fret === 0) && <text x={x(index)} y="12.5" textAnchor="middle"
+        fill={fret === 0 ? "var(--brand-ink, var(--brand))" : "var(--muted)"} fontSize="8">{fret === null ? "×" : "○"}</text>}
     </g>)}
-    {Array.from({ length: rows + 1 }, (_, row) => <line key={row} x1={x(0)} y1={y(row)} x2={x(5)} y2={y(row)} stroke="var(--muted)" strokeWidth={row === 0 && start === 1 ? 2 : 1} />)}
-    {start > 1 && <text x="1" y={y(.7)} fill="var(--muted)" fontSize="7">{start}</text>}
+    {Array.from({ length: rows + 1 }, (_, row) => <line key={row} x1={x(0)} y1={y(row)} x2={x(5)} y2={y(row)} stroke="var(--muted)" strokeWidth={row === 0 && start === 1 ? 2.2 : 1} />)}
+    {barres.map((barre) => {
+      const cy = y(barre.fret - start + .5);
+      return <rect key={`b-${barre.fret}-${barre.from}`} x={x(barre.from) - 3.1} y={cy - 3.1}
+        width={x(barre.to) - x(barre.from) + 6.2} height="6.2" rx="3.1" fill="var(--brand)" />;
+    })}
+    {shape.map((fret, index) => {
+      if (!fret || barres.some((barre) => barre.fret === fret && index >= barre.from && index <= barre.to)) return null;
+      return <circle key={`d-${index}`} cx={x(index)} cy={y(fret - start + .5)} r="3.5" fill="var(--brand)" />;
+    })}
+    {start > 1 && <text x="11" y={y(.68)} textAnchor="end" fill="var(--muted)" fontSize="7.5" fontWeight="600">{start}</text>}
   </svg>;
 }
 
@@ -143,7 +155,7 @@ export function ChordAnatomy({ root, degrees, tuning, reverse, onReverse, chord,
             onClick={() => fret !== null && play([{ string: index, fret }], "single")}>
             <span className="text-muted-foreground">{6-index}弦</span><strong>{fret === null ? "×" : pitchNames[pitchClass(tuning[index] + fret)]}</strong>
             <span>{fret === null ? "哑音" : fret === 0 ? "空弦" : fret + " 品"}</span>
-            {fret !== null && shownRoot >= 0 && <span className="text-primary">{degreeLabel(tuning[index] + fret, shownRoot)}</span>}
+            {fret !== null && shownRoot >= 0 && <span className="text-[var(--brand-ink)]">{degreeLabel(tuning[index] + fret, shownRoot)}</span>}
           </button>)}
         </div></div>
       </>}

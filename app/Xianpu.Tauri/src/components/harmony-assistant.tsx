@@ -81,7 +81,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                         }`}>
                           {best ? "★ 最佳省力选调" : `备选方案 ${idx + 1}`}
                         </span>
-                        <span className="text-xs font-medium text-primary">
+                        <span className="text-xs font-medium text-[var(--brand-ink)]">
                           谱面和弦：{rec.sampleChords.join(" → ")}
                         </span>
                       </div>
@@ -96,7 +96,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                       String(rec.capo))}>{firstChords.length ? "试听首句" : "试听和弦"}</Button>}
                     <Button type="button" size="sm"
                       variant={best && !isCurrent ? "default" : "secondary"}
-                      className={best && !isCurrent ? "rounded-full px-4" : "rounded-full border border-[var(--tint-border)] bg-accent px-4 text-accent-foreground hover:bg-accent/80"}
+                      className={best && !isCurrent ? "rounded-lg px-3.5" : "rounded-lg border border-[var(--tint-border)] bg-accent px-3.5 text-accent-foreground hover:bg-accent/80"}
                       disabled={busy || isCurrent} onClick={() => onApplyCapo(rec)}>
                       {isCurrent ? "当前已应用" : "应用此方案"}
                     </Button>
@@ -109,7 +109,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
             {/* Harmonic Function Breakdown */}
             <div className="space-y-2">
               <div className="text-xs font-bold text-foreground">全曲和声功能透视（按当前 {analysis.sourceKey} 调解析）</div>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="harmony-chord-grid grid gap-2 sm:grid-cols-2">
                 {analysis.items.map((item) => {
                   const badgeStyle = item.role === "顺阶"
                     ? "bg-accent text-accent-foreground"
@@ -123,7 +123,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <strong className="min-w-[44px] text-sm text-foreground">{item.chord}</strong>
-                          <span className="font-mono text-xs font-semibold text-primary">{item.roman}</span>
+                          <span className="font-mono text-xs font-semibold text-[var(--brand-ink)]">{item.roman}</span>
                           <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badgeStyle}`}>{item.role}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -133,7 +133,7 @@ export function HarmonyAssistant({ score, busy, onApplyCapo, onAudition, onInspe
                           {onAudition && <Button type="button" size="xs" variant="outline" disabled={busy}
                             onClick={() => onAudition([item.chord], String(score.Capo ?? ""))}>试听</Button>}
                           {onInspectChord && <Button type="button" size="xs" variant="ghost"
-                            className="text-primary" onClick={() => onInspectChord(item.chord)}>解剖指板 →</Button>}
+                            className="text-[var(--brand-ink)]" onClick={() => onInspectChord(item.chord)}>解剖指板 →</Button>}
                         </div>
                       </div>
                       <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">{item.explanation}</p>

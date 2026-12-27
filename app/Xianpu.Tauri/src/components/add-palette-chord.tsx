@@ -3,13 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
-import { chordNotes, parsePaletteFrets, type CustomPaletteChord } from "@/chord-diagram";
+import { StudioInspector, useStudioDialogDismiss, type DialogFeedback } from "@/components/studio-dialog";
+import { chordNotes, detectBarres, parsePaletteFrets, type CustomPaletteChord } from "@/chord-diagram";
 import type { GuitarTone } from "@/session";
 import { usePlatform } from "@/platform";
 import { useAndroidLayout } from "@/platform/android-layout";
 
 const stringNames = ["6E", "5A", "4D", "3G", "2B", "1e"];
+const stringGauges = [2.2, 1.95, 1.7, 1.45, 1.2, 1];
 const visibleRows = 5;
 
 function fretsToText(frets: (number | null)[]): string {
@@ -30,10 +31,13 @@ function ChordPreviewSvg({ name, frets, fingers, baseFret }: {
   baseFret: number;
 }) {
   const anyFret = frets.some((f) => f !== null);
+  const barres = detectBarres({ frets, fingers });
+  const coveredByBarre = (stringIdx: number, fret: number) =>
+    barres.some((b) => b.fret === fret && stringIdx >= b.from && stringIdx <= b.to);
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-secondary/50 p-3">
-      <div className="mb-1 text-sm font-bold text-foreground">{name.trim() || "和弦预览"}</div>
-      <svg width="136" height="148" viewBox="0 0 136 148" role="img" aria-label={`${name || "自定义和弦"} 指法图预览`}>
+    <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-secondary/45 px-2.5 py-2.5">
+      <div className="mb-0.5 text-xs font-bold text-foreground">{name.trim() || "谱面预览"}</div>
+      <svg width="118" height="128" viewBox="0 0 136 148" role="img" aria-label={`${name || "自定义和弦"} 指法图预览`}>
         {baseFret > 1 && (
           <text x="14" y="42" textAnchor="middle" fontSize="11" fontWeight="600" fill="currentColor" opacity="0.75">
             {baseFret}品
@@ -53,31 +57,69 @@ function ChordPreviewSvg({ name, frets, fingers, baseFret }: {
         ))}
         {frets.map((fret, idx) => {
           const x = 32 + idx * 17;
-          const rel = fret !== null && fret > 0 ? fret - baseFret : -1;
           return (
-            <g key={idx}>
+            <g key={`str-${idx}`}>
               <line x1={x} x2={x} y1="28" y2={28 + visibleRows * 22} stroke="currentColor" strokeOpacity="0.4" strokeWidth="1" />
-              {fret === null || fret === 0 ? (
+              {(fret === null || fret === 0) && (
                 <text x={x} y="18" textAnchor="middle" fontSize="12" fontWeight="600" fill={fret === 0 ? "var(--brand-ink)" : "currentColor"} opacity={fret === 0 ? 1 : 0.65}>
                   {fret === null ? "×" : "○"}
                 </text>
-              ) : rel >= 0 && rel < visibleRows ? (
-                <>
-                  <circle cx={x} cy={28 + (rel + 0.5) * 22} r="7.5" fill="var(--brand)" />
-                  {fingers[idx] > 0 && (
-                    <text x={x} y={28 + (rel + 0.5) * 22 + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--primary-fg)">
-                      {fingers[idx]}
-                    </text>
-                  )}
-                </>
-              ) : null}
+              )}
+            </g>
+          );
+        })}
+        {barres.map((barre) => {
+          const rel = barre.fret - baseFret;
+          if (rel < 0 || rel >= visibleRows) return null;
+          const x1 = 32 + barre.from * 17;
+          const x2 = 32 + barre.to * 17;
+          const cy = 28 + (rel + 0.5) * 22;
+          return (
+            <g key={`barre-${barre.fret}-${barre.from}-${barre.to}`}>
+              <rect x={x1 - 7.5} y={cy - 7.5} width={x2 - x1 + 15} height="15" rx="7.5" fill="var(--brand)" />
+              {barre.finger && barre.finger > 0 && (
+                <text x={(x1 + x2) / 2} y={cy + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--primary-fg)">
+                  {barre.finger}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {frets.map((fret, idx) => {
+          if (fret === null || fret <= 0 || coveredByBarre(idx, fret)) return null;
+          const x = 32 + idx * 17;
+          const rel = fret - baseFret;
+          if (rel < 0 || rel >= visibleRows) return null;
+          return (
+            <g key={`dot-${idx}`}>
+              <circle cx={x} cy={28 + (rel + 0.5) * 22} r="7.5" fill="var(--brand)" />
+              {fingers[idx] > 0 && (
+                <text x={x} y={28 + (rel + 0.5) * 22 + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="var(--primary-fg)">
+                  {fingers[idx]}
+                </text>
+              )}
             </g>
           );
         })}
       </svg>
-      <span className="mt-1 font-mono text-[11px] text-muted-foreground">
-        {anyFret ? fretsToText(frets) : "未设指法（仅加和弦名）"}
+      <span className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+        {anyFret ? fretsToText(frets) : "未设指法"}
       </span>
+    </div>
+  );
+}
+
+function AddChordFooter({ busy, disabledSave, label, fallbackClose }: {
+  busy: boolean;
+  disabledSave: boolean;
+  label: string;
+  fallbackClose: () => void;
+}) {
+  const dismiss = useStudioDialogDismiss(fallbackClose);
+  return (
+    <div className="custom-chord-actions studio-dialog-footer">
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={dismiss}>取消</Button>
+      <Button type="submit" size="sm" disabled={disabledSave}>{label}</Button>
     </div>
   );
 }
@@ -124,6 +166,18 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
   const chordNames = analysis?.names ?? [];
 
   const hasSoundingString = useMemo(() => frets.some((fret) => fret !== null), [frets]);
+  const barres = useMemo(() => detectBarres({ frets, fingers }), [frets, fingers]);
+  const initialFretsSnapshot = useMemo(
+    () => (initial?.frets?.length === 6 ? fretsToText(initial.frets) : ""),
+    [initial?.frets],
+  );
+  const initialFingersSnapshot = useMemo(
+    () => (initial?.fingers?.length === 6 ? initial.fingers.join(",") : "0,0,0,0,0,0"),
+    [initial?.fingers],
+  );
+  const isDirty = name.trim() !== (initial?.name ?? "").trim()
+    || (hasSoundingString ? fretsToText(frets) : "") !== initialFretsSnapshot
+    || fingers.join(",") !== initialFingersSnapshot;
 
   function applyFrets(next: (number | null)[]) {
     setError("");
@@ -155,15 +209,20 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
   }
 
   return (
-    <StudioDialog
+    <StudioInspector
       label={placementOnly ? initial?.name + " · 手画指法图" : initial ? `自定义「${initial.name}」左手按法` : `添加 ${keyName} 调自定义和弦`}
-      description={placementOnly ? "只修改选中的一处指法，不改谱上的和弦名称。" : `将同步保存到本地整库「${keyName}」调常用和弦，换歌自动复用。`}
+      subtitle={placementOnly ? "只修改选中的一处指法，不改谱上和弦名" : `同步保存到整库「${keyName}」调常用和弦`}
+      wide
+      busy={busy}
+      dirty={isDirty}
+      dirtyPrompt="自定义指法尚未保存，确定放弃当前按法吗？"
+      feedback={feedback}
+      className="custom-chord-inspector"
+      mobileClassName="custom-chord-dialog"
       close={close}
-      editor={{ busy, feedback }}
-      className="custom-chord-dialog"
     >
       <form
-        className="custom-chord-form grid gap-4 px-5 pt-4 pb-0"
+        className="custom-chord-form flex min-h-0 flex-auto flex-col overflow-hidden"
         onSubmit={async (event) => {
           event.preventDefault();
           if (busy || !name.trim()) return;
@@ -188,8 +247,9 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
           }
         }}
       >
-        <div className="custom-chord-fields grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <label className="grid gap-1.5 text-xs">
+        <div className="studio-dialog-body grid gap-3.5 p-4">
+        <div className="custom-chord-fields grid items-end gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <label className="grid gap-1 text-xs">
             <span className="font-semibold text-foreground">和弦名称</span>
             <Input
               autoFocus={!initial && !androidPractice}
@@ -202,24 +262,24 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <div className="flex flex-col justify-end gap-1.5">
+          <div className="flex flex-col justify-end gap-1">
             <span className="text-xs font-semibold text-foreground">起始品位</span>
-            <div className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-secondary/60 px-1.5">
+            <div className="inline-flex h-9 items-center gap-1 rounded-md border border-border bg-secondary/60 px-1.5">
               <Button type="button" size="xs" variant="ghost" aria-label="降低起始品位" className="h-7 w-7 p-0 sm:h-6 sm:w-6" disabled={busy || baseFret <= 1}
                 onClick={() => setBaseFret((v) => Math.max(1, v - 1))}>−</Button>
-              <span className="min-w-11 text-center font-mono text-xs font-semibold tabular-nums">{baseFret} 品</span>
+              <span className="min-w-10 text-center font-mono text-xs font-semibold tabular-nums">{baseFret} 品</span>
               <Button type="button" size="xs" variant="ghost" aria-label="提高起始品位" className="h-7 w-7 p-0 sm:h-6 sm:w-6" disabled={busy || baseFret >= 15}
                 onClick={() => setBaseFret((v) => Math.min(15, v + 1))}>＋</Button>
             </div>
           </div>
         </div>
 
-        {/* Visual Interactive 6-String Editor + Live SVG Preview */}
-        <div className="custom-chord-visual grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_168px]">
-          <div className="custom-chord-frets rounded-xl border border-border bg-card p-3">
-            <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-              <span>点击指板点按品位 · 顶部切空弦/静音</span>
-              <Button type="button" size="xs" variant="ghost" className="h-7 px-2 text-[11px] sm:h-6"
+        {/* Realistic Interactive 6-String Guitar Neck + Compact Print Preview */}
+        <div className="custom-chord-visual grid gap-3">
+          <div className="custom-chord-frets rounded-lg border border-border bg-card p-3">
+            <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>点弦位按品 · 弦头切空弦/静音</span>
+              <Button type="button" size="xs" variant="ghost" className="h-6 px-2 text-[11px]"
                 disabled={busy || !hasSoundingString}
                 onClick={() => applyFrets([null, null, null, null, null, null])}>
                 <RotateCcw className="size-3" aria-hidden="true" />清空
@@ -234,7 +294,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               if (!hiddenFrets.length) return null;
               const minHidden = Math.min(...hiddenFrets.map((x) => x.f));
               return (
-                <div role="status" className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-300">
+                <div role="status" className="mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-300">
                   <span>视窗外已按：{hiddenFrets.map((x) => `${x.s}弦${x.f}品`).join("、")}</span>
                   <Button type="button" size="xs" variant="ghost" className="h-6 px-1.5 text-[11px]"
                     onClick={() => setBaseFret(Math.max(1, Math.min(12, minHidden)))}>跳到该把位</Button>
@@ -242,9 +302,9 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               );
             })()}
 
-            {/* Top Open/Mute row */}
-            <div className="grid grid-cols-[34px_repeat(6,minmax(0,1fr))] items-center gap-1 pb-1.5">
-              <span className="text-center text-[11px] text-muted-foreground">弦</span>
+            {/* Top Open/Mute String Header */}
+            <div className="grid grid-cols-[26px_repeat(6,minmax(0,1fr))] items-center pb-1">
+              <span className="text-center text-[10px] font-medium text-muted-foreground">弦</span>
               {stringNames.map((label, sIdx) => {
                 const state = frets[sIdx];
                 return (
@@ -254,60 +314,73 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                     disabled={busy}
                     title={`点击切换 ${label} 弦为空弦(○)或静音(×)`}
                     onClick={() => toggleOpenMute(sIdx)}
-                    className={`flex h-8 cursor-pointer flex-col items-center justify-center rounded-md border text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    className={`mx-auto flex h-8 w-full max-w-[38px] cursor-pointer flex-col items-center justify-center rounded-md border text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       state === 0
                         ? "border-[var(--tint-border)] bg-accent text-accent-foreground"
                         : state === null
-                          ? "border-border bg-secondary/70 text-muted-foreground hover:bg-secondary"
-                          : "border-transparent bg-transparent text-foreground/75 hover:bg-secondary"
+                          ? "border-transparent bg-transparent text-muted-foreground hover:border-border hover:bg-secondary/70"
+                          : "border-transparent bg-transparent text-foreground/75 hover:border-border hover:bg-secondary/70"
                     }`}
                   >
                     <span className="leading-none">{state === 0 ? "○" : state === null ? "×" : "•"}</span>
-                    <span className="text-[10px] font-normal opacity-75">{label}</span>
+                    <span className="mt-0.5 text-[10px] font-normal opacity-75">{label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* 5-Fret Click Grid */}
-            <div className={`grid gap-1 rounded-lg border-t-[3px] bg-secondary/35 p-1.5 ${baseFret === 1 ? "border-t-foreground/80" : "border-t-border"}`}>
+            {/* Interactive Guitar Neck Grid (Nut + 6 Tapered Strings + 5 Fret Wires + Barre Capsules) */}
+            <div className="custom-chord-neck" data-nut={baseFret === 1 ? "true" : undefined}>
               {Array.from({ length: visibleRows }, (_, rIdx) => {
                 const fretNum = baseFret + rIdx;
+                const rowBarres = barres.filter((b) => b.fret === fretNum);
                 return (
-                  <div key={fretNum} className="grid grid-cols-[30px_repeat(6,minmax(0,1fr))] items-center gap-1">
-                    <span className="text-center font-mono text-[11px] text-muted-foreground">{fretNum}</span>
-                    {stringNames.map((_, sIdx) => {
-                      const active = frets[sIdx] === fretNum;
-                      return (
-                        <button
-                          key={sIdx}
-                          type="button"
-                          disabled={busy}
-                          aria-pressed={active}
-                          aria-label={`${stringNames[sIdx]} ${fretNum} 品`}
-                          onClick={() => toggleCell(sIdx, fretNum)}
-                          className={`relative flex h-8 cursor-pointer items-center justify-center rounded-md border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                            active
-                              ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                              : "border-border/60 bg-card/80 hover:border-primary/40 hover:bg-accent/50"
-                          }`}
-                        >
-                          {active && (
-                            <span className="text-xs font-bold leading-none">
-                              {fingers[sIdx] > 0 ? fingers[sIdx] : fretNum}
+                  <div key={fretNum} className="custom-chord-neck-row">
+                    <span className="custom-chord-fret-label font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {fretNum}
+                    </span>
+                    <div className="custom-chord-neck-strings">
+                      {rowBarres.map((barre) => {
+                        const leftPct = ((barre.from + 0.5) / 6) * 100;
+                        const widthPct = ((barre.to - barre.from) / 6) * 100;
+                        return (
+                          <span
+                            key={`barre-${barre.fret}-${barre.from}-${barre.to}`}
+                            aria-hidden="true"
+                            className="custom-chord-barre"
+                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          />
+                        );
+                      })}
+                      {stringNames.map((_, sIdx) => {
+                        const active = frets[sIdx] === fretNum;
+                        const inBarre = rowBarres.some((b) => sIdx >= b.from && sIdx <= b.to);
+                        return (
+                          <button
+                            key={sIdx}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={active}
+                            aria-label={`${stringNames[sIdx]} ${fretNum} 品`}
+                            onClick={() => toggleCell(sIdx, fretNum)}
+                            className="custom-chord-node"
+                            style={{ "--string-gauge": `${stringGauges[sIdx]}px` } as React.CSSProperties}
+                          >
+                            <span className="custom-chord-dot" data-active={active || undefined} data-barre={inBarre || undefined}>
+                              {active && (fingers[sIdx] > 0 ? fingers[sIdx] : "")}
                             </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}
             </div>
 
             {/* Finger Number Picker Row */}
-            <div className="mt-2 grid grid-cols-[34px_repeat(6,minmax(0,1fr))] items-center gap-1">
-              <span className="text-center text-[11px] text-muted-foreground">指法</span>
+            <div className="mt-2 grid grid-cols-[26px_repeat(6,minmax(0,1fr))] items-center gap-0.5">
+              <span className="text-center text-[10px] text-muted-foreground">指</span>
               {stringNames.map((label, sIdx) => {
                 const fretted = frets[sIdx] !== null && frets[sIdx]! > 0;
                 return (
@@ -317,7 +390,7 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
                     disabled={busy || !fretted}
                     title={fretted ? "点击循环设置左手指法编号（1食/2中/3无名/4小）" : "先在该弦点按品位"}
                     onClick={() => cycleFinger(sIdx)}
-                    className={`h-7 rounded-md border font-mono text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    className={`mx-auto h-6 w-full max-w-[38px] rounded-sm border font-mono text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       fretted
                         ? "cursor-pointer border-border bg-card text-foreground hover:border-primary/40 hover:bg-accent"
                         : "border-transparent bg-transparent text-muted-foreground/35"
@@ -340,28 +413,28 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
               disabled={busy || !hasSoundingString || nonstandardTuning}
               onClick={auditionCurrent}
             >
-              <Volume2 className="size-3.5 text-primary" aria-hidden="true" />试听按法
+              <Volume2 className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />试听按法
             </Button>
           </div>
         </div>
 
         {/* Power-user quick text entry synced with visual grid */}
         <div className="custom-chord-identify grid gap-1.5 text-xs" aria-label="按发声音辨认和弦">
-          <p className="text-muted-foreground" role="status">
+          <p className="m-0 text-muted-foreground" role="status">
             {nonstandardTuning ? "本曲含非标准调弦。这里不按标准调弦猜名称或试听。"
               : !noteKey.includes(",") ? "先点要发声的弦和品位，即可按标准调弦识别名称。"
               : !analysis ? "正在辨认和弦…"
               : analysis.failed ? "暂时无法识别，仍可以手动填写名称。"
               : !chordNames.length ? "没有精确匹配，仍可以使用自己的和弦名称。"
               : initial ? "以下是按法可能的名称，谱上的名称不变。"
-              : "选择一个名称。也可以保留自己输入的名字。"}
+              : "选择一个名称，或保留自己输入的名字："}
           </p>
           {!!chordNames.length && <div className="flex flex-wrap gap-1.5">
             {chordNames.map(candidate => initial ? <span key={candidate} className="rounded border border-border px-2 py-1">{candidate}</span> :
-              <Button key={candidate} type="button" size="sm" variant={name === candidate ? "default" : "outline"}
+              <Button key={candidate} type="button" size="xs" variant={name === candidate ? "default" : "outline"}
                 aria-pressed={name === candidate} disabled={busy} onClick={() => setName(candidate)}>{candidate}</Button>)}
           </div>}
-          {placementOnly && !nonstandardTuning && <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+          {placementOnly && !nonstandardTuning && <label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" className="size-4 shrink-0" checked={reuse} disabled={busy} onChange={e => setReuse(e.target.checked)} />
             同时加入常用候选（不会替换已有指法）
           </label>}
@@ -401,12 +474,15 @@ export function AddPaletteChord({ keyName, initial, tone = "steel", busy, close,
         </div>
 
         {error && <p role="alert" className="custom-chord-error m-0 text-xs text-destructive">{error}</p>}
-
-        <div className="custom-chord-actions studio-dialog-actions sticky bottom-0 -mx-5 border-t border-border bg-card/95 px-5 py-3 backdrop-blur-xs">
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
-          <Button type="submit" disabled={busy || !name.trim() || (placementOnly && !hasSoundingString)}>{placementOnly ? "应用到这一处" : "保存到整库与当前谱"}</Button>
         </div>
+
+        <AddChordFooter
+          busy={busy}
+          disabledSave={busy || !name.trim() || Boolean(placementOnly && !hasSoundingString)}
+          label={placementOnly ? "应用到这一处" : "保存到整库与当前谱"}
+          fallbackClose={close}
+        />
       </form>
-    </StudioDialog>
+    </StudioInspector>
   );
 }

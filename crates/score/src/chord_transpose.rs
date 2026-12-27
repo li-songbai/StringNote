@@ -63,7 +63,25 @@ impl Symbol {
     }
 
     pub(super) fn catalog_key(mut self) -> Self {
-        self.quality = self.quality.to_ascii_lowercase().replace("m7-5", "m7b5");
+        let lower = self
+            .quality
+            .to_ascii_lowercase()
+            .replace("m7-5", "m7b5");
+        self.quality = match lower.as_str() {
+            "sus" => "sus4".into(),
+            "ø" | "ø7" => "m7b5".into(),
+            "°" => "dim".into(),
+            "°7" => "dim7".into(),
+            "m7-4" | "m7add4" | "m7add11" | "m7(11)" => "m11".into(),
+            "add4" => "add11".into(),
+            "madd4" => "madd11".into(),
+            "69" => "6/9".into(),
+            "7-9" => "7b9".into(),
+            "7+9" => "7#9".into(),
+            "7-5" => "7b5".into(),
+            "7+5" => "7#5".into(),
+            _ => lower,
+        };
         self
     }
 
@@ -159,19 +177,27 @@ fn shift_pitch(pitch: usize, amount: i32) -> usize {
 
 fn read_key(raw: &str) -> Option<Key> {
     let cleaned = normalize(raw);
-    let name = ["大调", "小调", "调"]
+    let raw_name = ["大调", "小调", "调"]
         .iter()
         .find_map(|suffix| cleaned.strip_suffix(suffix))
         .unwrap_or(&cleaned)
         .trim();
-    let (pitch, rest) = note_prefix(name)?;
+    let (pitch, rest) = note_prefix(raw_name)?;
     let minor = match rest {
         "" => false,
         "m" => true,
         _ => return None,
     };
-    let mut name = name.to_owned();
-    name[..1].make_ascii_uppercase();
+    let bytes = raw_name.as_bytes();
+    let name = if matches!(bytes.first(), Some(b'#' | b'b')) && bytes.len() >= 2 {
+        let letter = char::from(bytes[1].to_ascii_uppercase());
+        let accidental = char::from(bytes[0]);
+        format!("{letter}{accidental}{rest}")
+    } else {
+        let mut standard = raw_name.to_owned();
+        standard[..1].make_ascii_uppercase();
+        standard
+    };
     Some(Key { pitch, minor, name })
 }
 
@@ -186,7 +212,26 @@ pub(super) fn prefers_flats(key: &str) -> bool {
 }
 
 fn note_prefix(text: &str) -> Option<(usize, &str)> {
-    let root = match text.as_bytes().first()?.to_ascii_uppercase() {
+    let bytes = text.as_bytes();
+    if let Some(&accidental @ (b'#' | b'b')) = bytes.first()
+        && let Some(&letter) = bytes.get(1)
+        && (accidental == b'#' && letter.to_ascii_uppercase().is_ascii_alphabetic()
+            || accidental == b'b' && (b'A'..=b'G').contains(&letter))
+    {
+        let base = match letter.to_ascii_uppercase() {
+            b'C' => 0,
+            b'D' => 2,
+            b'E' => 4,
+            b'F' => 5,
+            b'G' => 7,
+            b'A' => 9,
+            b'B' => 11,
+            _ => return None,
+        };
+        let shift = if accidental == b'#' { 1 } else { 11 };
+        return Some(((base + shift) % 12, &text[2..]));
+    }
+    let root = match bytes.first()?.to_ascii_uppercase() {
         b'C' => 0,
         b'D' => 2,
         b'E' => 4,

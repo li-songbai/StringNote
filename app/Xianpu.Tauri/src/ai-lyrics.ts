@@ -3,7 +3,7 @@ import { fitsSingleLyricRow, layoutScore, type Chord, type Line, type Score } fr
 const horizontal = /^[ \t\u3000]+$/u;
 const cjk = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
 const cjkEdge = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3001-\u303F\uFF01-\uFF60]$/u;
-export const isChordToken = (token: string) => /^[A-G]/i.test(token.trim());
+export const isChordToken = (token: string) => /^(?:[A-Ga-g]|[#♯][A-Ga-g]|[b♭][A-G])/.test(token.trim());
 
 function compact(input: string) {
   const tokens = input.match(/[ \t\u3000]+|[^ \t\u3000]/gu) ?? [];
@@ -99,7 +99,7 @@ export function fitAiVocalPhrases(score: Score, boundaries: Set<Line>, canvas: H
     }
     const endAnchor = left.Chords.some((chord) => chord.Position === left.Text.length);
     const pickup = right.Chords.some((chord) => chord.Position === 0 && chord.BeforeChar);
-    const separator = endAnchor || pickup ? "  " : /[，。！？；、]$/u.test(left.Text) ? "" : " ";
+    const separator = endAnchor && pickup ? "  " : /[，。！？；、]$/u.test(left.Text) ? "" : " ";
     const offset = left.Text.length + separator.length;
     const merged = {
       ...left,

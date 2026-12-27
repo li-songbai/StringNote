@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
+import { StudioInspector, useStudioDialogDismiss, type DialogFeedback } from "@/components/studio-dialog";
 import { scorePartStarts, type LyricStructureEdit, type PartSource } from "@/components/score-editor";
 import type { Score } from "@/score";
 
@@ -124,6 +124,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
       !earlier[0].IsReferenceLine && earlier.length === part.length &&
       earlier.every((line, offset) => line.Text === part[offset].Text) ? [index] : []));
   const splitIndex = splitLines.includes(splitAt) ? splitAt : splitLines[0];
+  const dismiss = useStudioDialogDismiss(close);
   async function move(position: number, delta: number) {
     const left = Math.min(position, position + delta);
     const start = starts[left];
@@ -253,7 +254,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
     </ol>
     </div>
     <div className="studio-dialog-footer">
-      <Button type="button" variant="outline" disabled={busy} onClick={close}>取消</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>取消</Button>
       <Button type="button" disabled={busy || !changed} onClick={apply}>应用到曲谱</Button>
     </div>
   </div>;
@@ -439,14 +440,21 @@ export function ScoreArrangement(props: Props) {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
-    {panel && <StudioDialog label={panels.find(({ id }) => id === panel)!.label} layout="fixed" close={close}
-      editor={{ busy: props.busy, feedback: props.feedback }}>
+    {panel && <StudioInspector
+      label={panels.find(({ id }) => id === panel)!.label}
+      wide={panel === "order" || panel === "stack"}
+      busy={props.busy}
+      dirty={panel === "order" && !!draft}
+      dirtyPrompt="段落编排改动尚未应用，确定放弃本次编排吗？"
+      feedback={props.feedback}
+      close={close}
+    >
       {panel === "insert" ? <InsertPart {...props} close={close} />
         : panel === "order" ? <ArrangeParts {...props} score={draft?.score ?? props.score} edit={editDraft}
           close={close} changed={!!draft} apply={async () => {
             if (draft && await props.edit({ kind: "batch", edits: draft.edits }, draft.reveal)) close();
           }} />
         : panel === "merge" ? <MergeStackedParts {...props} close={close} /> : <StackedLyrics {...props} close={close} />}
-    </StudioDialog>}
+    </StudioInspector>}
   </>;
 }
