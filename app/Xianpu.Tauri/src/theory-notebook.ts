@@ -8,7 +8,7 @@ export type NotebookSnapshot = {
   layer: "scale" | "caged" | "3nps" | "chord" | "identify";
   positionId: string;
   capo: number;
-  labels: "degree" | "name" | "interval";
+  labels: "degree" | "name" | "interval" | "finger";
   chord: string;
   picked: (number | null)[];
   shapeIndex: number;

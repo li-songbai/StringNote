@@ -186,9 +186,11 @@ for (const preset of drillPresets) for (let root = 0; root < 12; root++) for (co
   ];
   for (const choice of choices) {
     const steps = generateDrill(choice, root, tuning, board?.id, board && boundsOf(board.frets.flat()), { fixedWindowStartFret: 7 });
-    for (const step of steps) for (const note of step.notes) {
+    for (const [stepIdx, step] of steps.entries()) for (const note of step.notes) {
       assert.equal(note.midi, tuning[note.string] + note.fret);
       assert.ok(note.fret >= 0 && note.fret <= MAX_FRET);
+      if (choice.pattern === "EnclosureTriad" && stepIdx % 4 !== 3) continue;
+      if (choice.pattern === "LickPart11DorianJazz" && !step.accent) continue;
       assert.ok(scalePitches(step.key ?? root, choice.scale).has(pitchClass(note.midi)), choice.id);
     }
     const timeline = drillTimeline(choice, steps);

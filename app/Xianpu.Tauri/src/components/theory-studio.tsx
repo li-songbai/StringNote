@@ -32,7 +32,7 @@ import type { DeckBridge, DeckKeyChoice } from "@/real-song-deck";
 import { TheoryLessons, type LessonSync } from "@/components/theory-lessons";
 import { lessonQuizWindow, type LessonProgression } from "@/theory-lessons";
 import type { JamTargetPitchClasses } from "@/theory-coaches";
-import { cagedShapeColors, cagedShapeMeta, drillPresets, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
+import { cagedShapeColors, cagedShapeMeta, drillFingerLabel, drillPresets, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillPositionBounds, type DrillStep } from "@/theory-drill";
 import { chordDegreeName, parseKeyName } from "@/harmony";
 import { ChordAnatomy, StudioPills, TheoryNotebook, type AnatomyNote, type AnatomyPlayback } from "@/components/theory-workbench";
 import { legacyNotebookCards, mergeNotebookCards, notebookSummary, type NotebookSnapshot as Snapshot } from "@/theory-notebook";
@@ -51,7 +51,7 @@ function cagedLetter(positionId: string): CagedLetter | undefined {
 
 type Layer = "scale" | "caged" | "3nps" | "chord" | "identify";
 type Panel = "none" | "drill" | "groove" | "ear" | "lessons" | "anatomy" | "deck" | "notebook";
-type LabelMode = "degree" | "name" | "interval";
+type LabelMode = "degree" | "name" | "interval" | "finger";
 const recentWorkbenchPanel: Record<"drill" | "theory", Panel | undefined> = { drill: undefined, theory: undefined };
 export type FretboardSoloContext = { key: string; tuning: Tuning; minFret: number; maxFret: number };
 const intervalLabels = ["纯一", "小二", "大二", "小三", "大三", "纯四", "增四", "纯五", "小六", "大六", "小七", "大七"];
@@ -119,7 +119,7 @@ export function TheoryStudio({
   const [capsules, setCapsules] = useState(false);
   const [importingNotes, setImportingNotes] = useState(false);
   const notesImport = useRef(false);
-  const [compact, setCompact] = useState(() => window.innerHeight <= 780);
+  const [compact, setCompact] = useState(() => window.innerHeight <= 860);
   const [boardCollapsed, setBoardCollapsed] = useState(false);
   const boardViewTouchedRef = useRef(false);
   const boardView: "full" | "compact" | "hidden" = boardCollapsed ? "hidden" : compact ? "compact" : "full";
@@ -229,13 +229,32 @@ export function TheoryStudio({
   const [deckFretPick, setDeckFretPick] = useState<{ pc: number }>();
   const [drillStep, setDrillStep] = useState<DrillStep | null>(null);
   const [drillNext, setDrillNext] = useState<DrillStep | null>(null);
+  const [drillPreRoll, setDrillPreRoll] = useState(false);
+  const [drillHighSpeed, setDrillHighSpeed] = useState(false);
+  const [drillPreviewStep, setDrillPreviewStep] = useState<DrillStep | null>(null);
+  const [drillPreviewNext, setDrillPreviewNext] = useState<DrillStep | null>(null);
+  const [showTrajectory, setShowTrajectory] = useState(true);
   const [drillBoardLock, setDrillBoardLock] = useState<DrillBoardConstraint>("none");
   const [drillSpotlight, setDrillSpotlight] = useState<DrillBoardSpotlight | null>(null);
   const [drillFocused, setDrillFocused] = useState(false);
   const preFocusBoardCollapsed = useRef<boolean | null>(null);
-  const showDrillStep = useCallback((step: DrillStep | null, next?: DrillStep | null) => {
+  const showDrillStep = useCallback((
+    step: DrillStep | null,
+    next?: DrillStep | null,
+    meta?: { preRoll?: boolean; highSpeed?: boolean },
+  ) => {
     setDrillStep(step);
     setDrillNext(next ?? null);
+    setDrillPreRoll(Boolean(meta?.preRoll));
+    setDrillHighSpeed(Boolean(meta?.highSpeed));
+    if (step || next) {
+      setDrillPreviewStep(null);
+      setDrillPreviewNext(null);
+    }
+  }, []);
+  const showDrillPreview = useCallback((step: DrillStep | null, next?: DrillStep | null) => {
+    setDrillPreviewStep(step);
+    setDrillPreviewNext(next ?? null);
   }, []);
   const [grooveShape, setGrooveShape] = useState<Shape | null>(null);
   const audio = useRef<AudioContext | null>(null);
@@ -282,8 +301,14 @@ export function TheoryStudio({
   const boardKey = panel === "deck" ? deckKey : undefined;
   const boardRoot = boardKey?.root ?? root;
   const boardScale = boardKey ? (boardKey.minor ? "natural_minor" : "major") : scale;
+  const displayDrillStep = panel === "drill" ? (drillStep ?? drillPreviewStep) : null;
+  const displayDrillNext = panel === "drill" ? ((drillStep || drillNext) ? drillNext : drillPreviewNext) : null;
+  const isDrillPreviewing = panel === "drill" && !drillStep && !drillNext && Boolean(drillPreviewStep);
+  const liveDrillKey = displayDrillStep?.key;
+  const effectiveBoardRoot = liveDrillKey ?? boardRoot;
   const drillLock: DrillBoardConstraint = panel === "drill" ? drillBoardLock : "none";
   const activeDrillSpotlight = panel === "drill" ? drillSpotlight : null;
+  const activeChainShape = panel === "drill" && drillLock === "caged-all" ? displayDrillStep?.shape : undefined;
   const boardLayer = drillLock === "off" ? "scale"
     : drillLock === "caged-all" ? "caged"
     : panel === "deck" && (layer === "chord" || layer === "identify") ? "scale" : layer;
@@ -352,7 +377,8 @@ export function TheoryStudio({
     const marker = isNps ? `${Number(position.id) + 1} 把` : `${letter} 形`;
     const color = isNps ? npsColors[Number(position.id)] : cagedColors[letter!];
     const label = isNps ? `第 ${Number(position.id) + 1} 把 · ${position.label}` : position.label;
-    return [{ position, marker, label, color, path: [...rightEdge, ...leftEdge].map((pair) => pair.join(",")).join(" "),
+    const chainState = activeChainShape && !isNps ? (letter === activeChainShape ? "active" : "dim") : undefined;
+    return [{ position, marker, label, color, chainState, path: [...rightEdge, ...leftEdge].map((pair) => pair.join(",")).join(" "),
       center: Math.max(4, Math.min(96, (((fretLeft(low) + fretRight(high)) / 2 - xStart) / xWidth) * 100)) }];
   }) : [];
   const drillWindowOutline = useMemo(() => {
@@ -362,33 +388,67 @@ export function TheoryStudio({
     const high = Math.min(lastFret, activeDrillSpotlight.maxFret);
     const x1 = fretLeft(low) + 0.35;
     const x2 = fretRight(high) - 0.35;
+    const keySuffix = liveDrillKey !== undefined
+      ? ` · ${pitchNames[liveDrillKey]} 调${displayDrillStep?.nextKey !== undefined ? ` → ${pitchNames[displayDrillStep.nextKey]}` : ""}`
+      : "";
     return {
       x: x1,
       w: Math.max(1, x2 - x1),
-      label: activeDrillSpotlight.label,
+      label: activeDrillSpotlight.label + keySuffix,
       center: Math.max(4, Math.min(96, (((x1 + x2) / 2 - xStart) / xWidth) * 100)),
     };
-  }, [activeDrillSpotlight, firstFret, lastFret, xStart, xWidth]);
+  }, [activeDrillSpotlight, displayDrillStep?.nextKey, firstFret, lastFret, liveDrillKey, xStart, xWidth]);
   const practiceFrets = panel === "drill" ? active?.frets.flat() : undefined;
   const practiceLow = practiceFrets?.length ? Math.min(...practiceFrets) : undefined;
   const practiceHigh = practiceFrets?.length ? Math.max(...practiceFrets) : undefined;
   const practiceBounds = useMemo<DrillPositionBounds | undefined>(() => practiceLow === undefined || practiceHigh === undefined
     ? undefined : [practiceLow, practiceHigh], [practiceLow, practiceHigh]);
-  const allowed = scalePitches(boardRoot, boardScale);
+  const allowed = scalePitches(effectiveBoardRoot, boardScale);
   const activeJam = panel === "groove" ? jamTarget : null;
-  const drillTrajectory = useMemo(() => {
-    if (panel !== "drill" || !drillStep?.notes[0] || !drillNext?.notes[0]) return null;
-    const cur = drillStep.notes[0];
-    const nxt = drillNext.notes[0];
-    if (cur.string === nxt.string && cur.fret === nxt.fret) return null;
-    const x1 = fretCenter(cur.fret);
-    const y1 = (5 - cur.string) * 10 + 5;
-    const x2 = fretCenter(nxt.fret);
-    const y2 = (5 - nxt.string) * 10 + 5;
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2 - (Math.abs(y1 - y2) < 2 ? 4.5 : 2.5);
-    return { d: `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`, x2, y2 };
-  }, [panel, drillStep, drillNext]);
+  const fingerPosition = useMemo(() => {
+    if (active) return active;
+    if (activeChainShape) return positions.find((p) => p.id.startsWith(`${activeChainShape}:`));
+    if (panel === "drill" && (boardLayer === "3nps" || boardLayer === "caged")) return positions[0];
+    return undefined;
+  }, [active, activeChainShape, boardLayer, panel, positions]);
+  const fingerAnchorFret = useMemo(() => {
+    if (activeDrillSpotlight?.kind === "window") return Math.max(1, activeDrillSpotlight.minFret);
+    if (fingerPosition) {
+      const nonOpen = fingerPosition.frets.flat().filter((f) => f > 0);
+      if (nonOpen.length) return Math.min(...nonOpen);
+    }
+    return undefined;
+  }, [activeDrillSpotlight, fingerPosition]);
+  const drillTrajectories = useMemo(() => {
+    if (panel !== "drill" || !showTrajectory || (drillHighSpeed && !isDrillPreviewing)) return [];
+    if (!displayDrillStep?.notes.length || !displayDrillNext?.notes.length) return [];
+    const curNotes = displayDrillStep.notes;
+    const nxtNotes = displayDrillNext.notes;
+    const count = Math.min(curNotes.length, nxtNotes.length);
+    const paths: { key: string; d: string; kind: "move" | "slide" | "legato" }[] = [];
+    for (let i = 0; i < count; i++) {
+      const cur = curNotes[i];
+      const nxt = nxtNotes[i];
+      if (!cur || !nxt || (cur.string === nxt.string && cur.fret === nxt.fret)) continue;
+      const x1 = fretCenter(cur.fret);
+      const y1 = (5 - cur.string) * 10 + 5;
+      const x2 = fretCenter(nxt.fret);
+      const y2 = (5 - nxt.string) * 10 + 5;
+      const sameString = cur.string === nxt.string;
+      const link = displayDrillStep.link ?? (displayDrillStep.slide ? "Slide" : undefined);
+      const kind: "move" | "slide" | "legato" = sameString && link === "Slide" ? "slide"
+        : sameString && (link === "HammerOn" || link === "PullOff") ? "legato"
+        : "move";
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 - (sameString ? (kind === "move" ? 4.6 : 4.2) : 2.5);
+      paths.push({
+        key: `${cur.string}:${cur.fret}->${nxt.string}:${nxt.fret}:${i}`,
+        d: `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`,
+        kind,
+      });
+    }
+    return paths;
+  }, [panel, showTrajectory, drillHighSpeed, isDrillPreviewing, displayDrillStep, displayDrillNext]);
   const lessonSpotlightRect = useMemo(() => {
     if (!activeLessonFocus) return null;
     const hasFrets = activeLessonFocus.minFret !== undefined || activeLessonFocus.maxFret !== undefined;
@@ -508,6 +568,10 @@ export function TheoryStudio({
     cancelAudition();
     setDrillStep(null);
     setDrillNext(null);
+    setDrillPreRoll(false);
+    setDrillHighSpeed(false);
+    setDrillPreviewStep(null);
+    setDrillPreviewNext(null);
     setGrooveShape(null);
     setCustomAnatomyShape(null);
     if (target !== "lessons") setLessonBoard(null);
@@ -736,6 +800,11 @@ export function TheoryStudio({
           <Button type="button" size="xs" variant={capsules ? "secondary" : "outline"}
             aria-pressed={capsules} onClick={() => setCapsules(!capsules)}>双音胶囊</Button>
         )}
+        {mode === "drill" && (
+          <Button type="button" size="xs" variant={showTrajectory ? "secondary" : "outline"}
+            aria-pressed={showTrajectory} onClick={() => setShowTrajectory(!showTrajectory)}
+            title="播放或悬停六线谱时，在指板上显示音符移动/滑音轨迹线">轨迹线</Button>
+        )}
         <Button type="button" size="xs" variant="outline" disabled={!songContext?.key || !!currentLesson} onClick={syncScore}>
           <RefreshCw className="size-3.5" aria-hidden="true" />同步曲谱调号
         </Button>
@@ -836,7 +905,7 @@ export function TheoryStudio({
               const nextScale = value as ScaleId;
               setScale(nextScale); setPositionId(preservePosition(freeRoot, nextScale, tuning));
             }} /></>}
-          <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"]]} />
+          <StudioPills<LabelMode> label="指板标注" value={labels} onChange={setLabels} options={[["degree", "音级"], ["name", "音名"], ["interval", "音程"], ["finger", "指法"]]} />
           <ToggleGroup type="single" size="sm" variant="outline" aria-label="指板坐标" value={boardLayer === "3nps" ? "3nps" : "caged"} disabled={!!currentLesson || drillLock !== "none"}>
             <ToggleGroupItem value="caged" className="h-7 text-[11px]" title={drillLock === "off" ? "当前练习不按把位手型生成" : drillLock === "caged-all" ? "全颈串联依次经过全部五个手型" : "显示 CAGED 五把位"}
               onClick={() => { if (drillLock === "none" && boardLayer !== "caged") { setLayer("caged"); setPositionId(""); setGrooveShape(null); } }}>CAGED</ToggleGroupItem>
@@ -905,8 +974,13 @@ export function TheoryStudio({
         {!drillFocusActive && <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
-              {pitchNames[boardRoot]} · {scales[boardScale].label}
+              {pitchNames[effectiveBoardRoot]} · {scales[boardScale].label}
             </h2>
+            {liveDrillKey !== undefined && displayDrillStep?.nextKey !== undefined && (
+              <span className="rounded-full border border-[var(--tint-border)] bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                原地转调 · 下一调 {pitchNames[displayDrillStep.nextKey]}
+              </span>
+            )}
             {currentLesson && lessonShape && boardLayer !== "chord" && <span className="text-xs font-medium text-muted-foreground">
               {currentLesson.chord} · {lessonChordPitches ? "内音" : "指型"}有外圈
             </span>}
@@ -920,6 +994,11 @@ export function TheoryStudio({
             {activeDrillSpotlight && (
               <span className="fretboard-caged-focus" style={{ color: "var(--brand-ink)" }}>
                 练习把位 · {activeDrillSpotlight.label}
+              </span>
+            )}
+            {labels === "finger" && fingerAnchorFret === undefined && (
+              <span className="fretboard-caged-focus text-amber-700 dark:text-amber-300">
+                指法模式 · 请选择单一把位或固定品窗查看 1–4 指
               </span>
             )}
             <div className="fretboard-legend relative flex flex-wrap items-center gap-3 text-xs text-muted-foreground" hidden={compactAndroid && (!boardToolsOpen || landscapeLearning)}>
@@ -1015,16 +1094,17 @@ export function TheoryStudio({
             aria-label="六弦指板（方向键移动品位，回车或空格试听）">
             {(!!coordinateOutlines.length || !!drillWindowOutline) && <div className="fretboard-caged-overlay" aria-label="可见指板把位">
               <svg viewBox={boardViewBox} preserveAspectRatio="none" aria-hidden="true">
-                {coordinateOutlines.map(({ position, color, path }) => <polygon key={position.id} points={path}
-                  fill={color} fillOpacity={focusedCoordinate ? .14 : .065}
-                  stroke={color} strokeOpacity={focusedCoordinate ? .8 : .5}
-                  strokeWidth={focusedCoordinate ? 1.65 : 1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />)}
+                {coordinateOutlines.map(({ position, color, path, chainState }) => <polygon key={position.id} points={path}
+                  fill={color} fillOpacity={chainState === "active" ? .22 : chainState === "dim" ? .03 : focusedCoordinate ? .14 : .065}
+                  stroke={color} strokeOpacity={chainState === "active" ? .95 : chainState === "dim" ? .24 : focusedCoordinate ? .8 : .5}
+                  strokeWidth={chainState === "active" ? 2.2 : chainState === "dim" ? 1 : focusedCoordinate ? 1.65 : 1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />)}
                 {drillWindowOutline && <rect x={drillWindowOutline.x} y={0.5} width={drillWindowOutline.w} height={59}
                   rx={0.6} fill="#2F855A" fillOpacity={0.13}
                   stroke="#3DA870" strokeOpacity={0.82} strokeWidth={1.65} vectorEffect="non-scaling-stroke" />}
               </svg>
-              {coordinateOutlines.map(({ position, marker, color, label, center }) => <button key={position.id} type="button" className="fretboard-caged-mark"
+              {coordinateOutlines.map(({ position, marker, color, label, center, chainState }) => <button key={position.id} type="button" className="fretboard-caged-mark"
                 disabled={drillLock !== "none"}
+                data-chain-state={chainState}
                 title={label} aria-label={label} aria-pressed={boardPositionId === position.id}
                 style={{ left: `clamp(24px, ${center}%, calc(100% - 24px))`, backgroundColor: color }}
                 onClick={() => { if (drillLock === "none") setBoardPosition(boardPositionId === position.id ? "" : position.id); }}>{marker}</button>)}
@@ -1051,23 +1131,32 @@ export function TheoryStudio({
                 </svg>
               </div>
             )}
-            {drillTrajectory && (
+            {drillTrajectories.length > 0 && (
               <div className="fretboard-trajectory-overlay" aria-hidden="true">
                 <svg viewBox={boardViewBox} preserveAspectRatio="none">
                   <defs>
                     <marker id="drill-arrow-head" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
                       <path d="M 0 1 L 7 4 L 0 7 z" fill="#2563eb" />
                     </marker>
+                    <marker id="drill-arrow-slide" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                      <path d="M 0 1 L 7 4 L 0 7 z" fill="#d97706" />
+                    </marker>
+                    <marker id="drill-arrow-legato" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                      <path d="M 0 1 L 7 4 L 0 7 z" fill="#16a34a" />
+                    </marker>
                   </defs>
-                  <path
-                    d={drillTrajectory.d}
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth="1.7"
-                    strokeDasharray="3.5 2.2"
-                    markerEnd="url(#drill-arrow-head)"
-                    vectorEffect="non-scaling-stroke"
-                  />
+                  {drillTrajectories.map((traj) => (
+                    <path
+                      key={traj.key}
+                      d={traj.d}
+                      fill="none"
+                      stroke={traj.kind === "slide" ? "#d97706" : traj.kind === "legato" ? "#16a34a" : "#2563eb"}
+                      strokeWidth={traj.kind === "move" ? "1.65" : "2.1"}
+                      strokeDasharray={traj.kind === "move" ? "3.5 2.2" : undefined}
+                      markerEnd={traj.kind === "slide" ? "url(#drill-arrow-slide)" : traj.kind === "legato" ? "url(#drill-arrow-legato)" : "url(#drill-arrow-head)"}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
                 </svg>
               </div>
             )}
@@ -1112,7 +1201,7 @@ export function TheoryStudio({
                     : !focusedCoordinate || !coordinateOutlines.length ||
                       coordinateOutlines.some(({ position }) => position.frets[string].includes(fret)));
                   const chordName = boardLayer === "chord" ? chord : boardLayer === "identify" ? identified[0] : undefined;
-                  const displayRoot = drillStep?.key ?? (chordName ? parseKeyName(chordName).root : boardRoot);
+                  const displayRoot = displayDrillStep?.key ?? (chordName ? parseKeyName(chordName).root : boardRoot);
                   const semi = pitchClass(midi - displayRoot);
                   const role = !visible ? undefined : semi === 0 ? "root" : (semi === 3 || semi === 4) ? "third" : semi === 7 ? "fifth" : "scale";
                   const jamRole = activeJam && visible
@@ -1123,21 +1212,27 @@ export function TheoryStudio({
                     (activeLessonFocus.minFret !== undefined && fret < activeLessonFocus.minFret) ||
                     (activeLessonFocus.maxFret !== undefined && fret > activeLessonFocus.maxFret)
                   ));
-                  const playing = (animated?.string === string && animated.fret === fret) || drillStep?.notes.some((note) => note.string === string && note.fret === fret);
-                  const nextUp = !playing && drillNext?.notes.some((note) => note.string === string && note.fret === fret);
+                  const playing = (animated?.string === string && animated.fret === fret) || displayDrillStep?.notes.some((note) => note.string === string && note.fret === fret);
+                  const nextUp = !playing && displayDrillNext?.notes.some((note) => note.string === string && note.fret === fret);
+                  const fingerText = labels === "finger" && fingerAnchorFret !== undefined
+                    ? drillFingerLabel(fret, fingerAnchorFret, boardLayer === "3nps" ? fingerPosition?.frets[string] : undefined)
+                    : undefined;
                   return <button type="button" className="theory-cell" key={fret}
                     tabIndex={activeFretCell.string === string && activeFretCell.fret === fret ? 0 : -1}
                     data-cell-string={string} data-cell-fret={fret}
                     aria-label={`${index + 1} 弦 ${fret} 品 ${noteName(midi)}`}
-                    title={`${index + 1} 弦 ${fret} 品 · ${noteName(midi)} · ${intervalLabels[semi]}（按住拖动可滑音试听）`}
+                    title={`${index + 1} 弦 ${fret} 品 · ${noteName(midi)} · ${intervalLabels[semi]}${fingerText ? ` · 建议 ${fingerText} 指` : ""}（按住拖动可滑音试听）`}
                     aria-pressed={boardLayer === "identify" ? visible : selected?.string === string && selected.fret === fret}
                     data-scale={visible || undefined} data-role={role} data-jam-role={jamRole} data-open={fret === 0 || undefined}
                     data-string-row={index} data-last-fret={fret === MAX_FRET || undefined}
                     data-inlay={(fret === 12 ? index === 1 || index === 3 : fretMarkers.has(fret) && index === 2) || undefined}
                     data-caged-context={!activeShape && !focusedFret || undefined}
                     data-lesson-dim={lessonDim || undefined} data-lesson-voicing={lessonVoicing || undefined}
-                    data-practice={playing || undefined} data-practice-accent={playing && drillStep?.accent ? "" : undefined}
-                    data-practice-next={nextUp || undefined} data-caged-capsule={capsuleEdge}
+                    data-practice={playing || undefined} data-practice-accent={playing && displayDrillStep?.accent ? "" : undefined}
+                    data-practice-preview={playing && isDrillPreviewing ? "" : undefined}
+                    data-practice-next={nextUp || undefined}
+                    data-practice-preroll={nextUp && drillPreRoll ? "" : undefined}
+                    data-caged-capsule={capsuleEdge}
                     data-anatomy-voicing={panel === "anatomy" && activeShape && visible ? "" : undefined}
                     onFocus={() => setFocusedFretCell({ string, fret })}
                     onKeyDown={(event) => {
@@ -1194,7 +1289,7 @@ export function TheoryStudio({
                       if (panel === "deck") setDeckFretPick({ pc });
                       if (panel === "ear") setEarFretPick((prev) => ({ pc, seq: (prev?.seq ?? 0) + 1 }));
                     }}>
-                    {(visible || playing || nextUp) && <span>{labels === "name" ? pitchNames[pc] : labels === "interval" ? (compactAndroid && (!fittedFocus || landscapeLearning) ? compactIntervalLabels[semi] : intervalLabels[semi]) : degreeLabel(midi, displayRoot)}</span>}
+                    {(visible || playing || nextUp) && <span>{labels === "name" ? pitchNames[pc] : labels === "interval" ? (compactAndroid && (!fittedFocus || landscapeLearning) ? compactIntervalLabels[semi] : intervalLabels[semi]) : fingerText ?? degreeLabel(midi, displayRoot)}</span>}
                   </button>;
                 })}
               </div>;
@@ -1257,12 +1352,12 @@ export function TheoryStudio({
         </StudioDialog>
       )}
       <div className="theory-workbench-stage" data-android-landscape-stage={landscapeLearning || undefined} ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
-      {panel === "drill" && <TheoryDrill root={root} boardScale={boardScale} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds}
+      {panel === "drill" && <TheoryDrill root={root} boardScale={boardScale} boardLayer={boardLayer === "3nps" ? "3nps" : "caged"} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds}
         onBoardConstraint={setDrillBoardLock}
         onBoardSpotlight={setDrillSpotlight}
         onSelectLayer={(nextLayer) => {
           setLayer(nextLayer);
-          setPositionId("");
+          setPositionId(nextLayer === "3nps" ? "0" : "");
           setAndroidBoardChoice("auto");
           setGrooveShape(null);
           if (nextLayer === "3nps") setCapsules(false);
@@ -1280,6 +1375,7 @@ export function TheoryStudio({
           setGrooveShape(null);
         }}
         onStep={showDrillStep}
+        onPreviewStep={showDrillPreview}
         onFocusChange={handleDrillFocusChange}
         boardVisible={compactAndroid ? showAndroidBoard : !boardIsCollapsed}
         onToggleBoard={!landscapeLearning ? toggleFocusBoard : undefined}

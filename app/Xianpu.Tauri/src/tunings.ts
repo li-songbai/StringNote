@@ -18,3 +18,10 @@ export function noteName(midi: number) {
   const names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
   return `${names[(midi % 12 + 12) % 12]}${Math.floor(midi / 12) - 1}`;
 }
+
+export function noteNameForKey(midi: number, keyRoot: number) {
+  const flatKey = keyRoot === 1 || keyRoot === 3 || keyRoot === 5 || keyRoot === 8 || keyRoot === 10;
+  if (!flatKey) return noteName(midi);
+  const names = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
+  return `${names[(midi % 12 + 12) % 12]}${Math.floor(midi / 12) - 1}`;
+}

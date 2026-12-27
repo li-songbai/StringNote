@@ -52,7 +52,7 @@ import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
-import { defaultDrillPosition, drillPresets, drillScore, generateDrill, normalizeDrillBpm } from "../src/theory-drill";
+import { defaultDrillPosition, drillBackingBars, drillFingerLabel, drillPickDirection, drillPresets, drillScore, drillStepBeatBounds, generateDrill, isLickPreset, normalizeDrillBpm } from "../src/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
 import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
 import { diatonicChords, groovePlaybackSteps, groovePresets, grooveScore, progressionTemplates, progressionVoicing, resolveTemplate } from "../src/theory-groove";
@@ -749,20 +749,70 @@ for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 
-// 2. 48 drill presets x 12 keys
-assert.equal(drillPresets.length, 48, "48 drill presets");
+// 2. 104 drill & Boss Lick presets (12 micro-Parts, 3 Boss Licks each) x 12 keys
+assert.equal(drillPresets.length, 104, "104 drill & lick presets across 12 parts");
+const partGroups = [...new Set(drillPresets.map((preset) => preset.group))];
+assert.equal(partGroups.length, 12, "12 micro-Parts");
+const bossLicks = drillPresets.filter((preset) => isLickPreset(preset));
+assert.equal(bossLicks.length, 36, "36 Boss Licks (3 per Part)");
+for (const group of partGroups) {
+  const items = drillPresets.filter((preset) => preset.group === group);
+  const licks = items.filter((preset) => isLickPreset(preset));
+  assert.ok(items.some((preset) => !isLickPreset(preset)), `Part ${group} has foundational drills`);
+  assert.equal(licks.length, 3, `Part ${group} has 3 Boss Licks`);
+  assert.ok(items.slice(-3).every((preset) => isLickPreset(preset)), `Part ${group} ends with its 3 Boss Licks`);
+}
 let drillChecks = 0;
 for (const preset of drillPresets) {
   for (let root = 0; root < 12; root++) {
     const steps = generateDrill(preset, root, std);
     assert.ok(steps.length > 0, `drill ${preset.id} key ${root}`);
+    for (const step of steps) {
+      for (const note of step.notes) {
+        assert.ok(note.fret >= 0 && note.fret <= 17, `valid fret for ${preset.id} key ${root}: ${note.fret}`);
+      }
+    }
+    if (isLickPreset(preset)) {
+      const backing = drillBackingBars(preset, root);
+      assert.ok(backing.length >= 2, `Boss Lick ${preset.id} has synced backing chords`);
+    }
     if (root === 0) {
       const score = drillScore(preset, root, std, preset.bpm, steps);
       assert.ok(score.TabSections && score.TabSections[0].Bars.length > 0);
+      assert.equal(score.Category, "电吉他solo");
     }
     drillChecks++;
   }
 }
+const chainPreset = drillPresets.find((preset) => preset.pattern === "CagedFiveShapesChain")!;
+const chainSteps = generateDrill(chainPreset, 0, std);
+assert.ok(chainSteps.length > 0 && chainSteps.every((step) => step.shape && /^[CAGED]$/.test(step.shape)), "CAGED chain tags every step with active shape");
+const legatoPreset = drillPresets.find((preset) => preset.id === "u7_68_legato_3nps_maj")!;
+const legatoScore = drillScore(legatoPreset, 0, std, legatoPreset.bpm, generateDrill(legatoPreset, 0, std));
+const legatoLinks = new Set(legatoScore.TabSections![0].Bars.flatMap((bar) => bar.Notes.map((n) => n.LinkToNext)));
+assert.ok(legatoLinks.has("HammerOn") && legatoLinks.has("PullOff"), "3NPS legato emits HammerOn and PullOff links");
+assert.equal(legatoScore.TabSections![0].ColumnsPerBar, 24, "sextuplet uses 24 columns per bar");
+assert.equal(legatoScore.TabSections![0].Bars[0].ColumnMetas[0].TupletGroup, 6, "sextuplet emits TupletGroup 6");
+const pmPreset = drillPresets.find((preset) => preset.id === "u8_77_pm_gallop")!;
+const pmScore = drillScore(pmPreset, 0, std, pmPreset.bpm, generateDrill(pmPreset, 0, std));
+assert.ok(pmScore.TabSections![0].Bars[0].ColumnMetas.some((m) => m.PalmMute), "PalmMuteGallop emits PalmMute column meta");
+assert.ok(pmScore.TabSections![0].Bars[0].ColumnMetas.some((m) => m.IsRest), "PalmMuteGallop emits gallop rests");
+const sweepPreset = drillPresets.find((preset) => preset.id === "u8_74_sweep_3str_maj")!;
+const sweepSteps = generateDrill(sweepPreset, 0, std);
+assert.deepEqual(sweepSteps.slice(0, 6).map((step, i) => drillPickDirection(sweepPreset, i, step)), ["down", "down", "down", "hammer", "pull", "up"]);
+const shufflePreset = drillPresets.find((preset) => preset.id === "u7_71_legato_blues_shuffle")!;
+const shuffleScore = drillScore(shufflePreset, 0, std, shufflePreset.bpm, generateDrill(shufflePreset, 0, std));
+assert.ok(shuffleScore.TabSections![0].Bars[0].Marker?.includes("Shuffle"), "Shuffle preset annotates bar 0");
+assert.deepEqual(drillStepBeatBounds(0, 2, "shuffle"), [0, 2 / 3]);
+assert.deepEqual(drillStepBeatBounds(1, 2, "shuffle"), [2 / 3, 1]);
+assert.equal(drillPickDirection(drillPresets[0], 0), "down");
+assert.equal(drillPickDirection(drillPresets[0], 1), "up");
+assert.equal(drillPickDirection({ pattern: "DoubleStop3rds_12" }, 0), undefined);
+assert.equal(drillFingerLabel(0, 5), "0");
+assert.deepEqual([5, 6, 7, 8].map((fret) => drillFingerLabel(fret, 5)), ["1", "2", "3", "4"]);
+assert.deepEqual([5, 7, 9].map((fret) => drillFingerLabel(fret, 5, [5, 7, 9])), ["1", "2", "4"]);
+assert.deepEqual([5, 7, 8].map((fret) => drillFingerLabel(fret, 5, [5, 7, 8])), ["1", "3", "4"]);
+assert.deepEqual([5, 6, 8].map((fret) => drillFingerLabel(fret, 5, [5, 6, 8])), ["1", "2", "4"]);
 results.drillChecks = drillChecks;
 
 // 3. Daily drill log & workbook
@@ -801,6 +851,7 @@ assert.equal(oldWithNew.todaySeconds, 120);
 assert.equal(oldWithNew.presetHistory.find((record) => record.kind === "legacy")?.date, "2026-12-10");
 const workbook = buildWorkbookScore([drillPresets[0].id, drillPresets[1].id, drillPresets[2].id], 0, std);
 assert.equal(workbook.TabSections?.length, 3);
+assert.equal(workbook.Category, "电吉他solo");
 results.workbookSections = workbook.TabSections!.length;
 
 // 4. 16 groove presets x 8 progressions + 2-beat split bar
