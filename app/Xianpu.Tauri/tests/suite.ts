@@ -52,6 +52,8 @@ import { resolveFretboardWood, resolveThemedFretboardWood } from "../src/theme";
 import { practiceVolumeDefaults, readPracticeGain, readPracticeVolume, resetPracticeVolumes, savePracticeVolume, volumePercentToGain } from "../src/session";
 import { audibleAudioTime, drillElapsedSeconds, drillStartTimes, metronomeBeatIndex } from "../src/audio-output-clock";
 import { MAX_FRET, cagedPositionBands, cagedPositions, scales, threeNotePositions } from "../src/theory";
+import { lickDefinitions } from "../src/theory-licks";
+import { noteSeconds } from "../src/drill-performance";
 import { defaultDrillPosition, drillBackingBars, drillFingerLabel, drillPickDirection, drillPresets, drillScore, drillStepBeatBounds, generateDrill, isLickPreset, normalizeDrillBpm } from "../src/theory-drill";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "../src/theory-drill-log";
 import { checkedLegacyDrillLog, mergeLegacyDrillLog } from "../src/legacy-drill-log";
@@ -749,19 +751,43 @@ for (const scaleId of Object.keys(scales) as (keyof typeof scales)[]) {
 assert.equal(threeNotePositions(0, "major", std).length, 7, "7 3NPS positions in C major");
 results.scales = Object.keys(scales).length;
 
-// 2. 104 drill & Boss Lick presets (12 micro-Parts, 3 Boss Licks each) x 12 keys
-assert.equal(drillPresets.length, 104, "104 drill & lick presets across 12 parts");
+// 2. 108 drill & Boss Lick presets (12 micro-Parts, 3 or 4 Boss Licks each) x 12 keys
+assert.equal(drillPresets.length, 108, "108 drill & lick presets across 12 parts");
 const partGroups = [...new Set(drillPresets.map((preset) => preset.group))];
 assert.equal(partGroups.length, 12, "12 micro-Parts");
 const bossLicks = drillPresets.filter((preset) => isLickPreset(preset));
-assert.equal(bossLicks.length, 36, "36 Boss Licks (3 per Part)");
+assert.equal(bossLicks.length, 40, "36 catalog licks plus four performance studies");
 for (const group of partGroups) {
   const items = drillPresets.filter((preset) => preset.group === group);
   const licks = items.filter((preset) => isLickPreset(preset));
   assert.ok(items.some((preset) => !isLickPreset(preset)), `Part ${group} has foundational drills`);
-  assert.equal(licks.length, 3, `Part ${group} has 3 Boss Licks`);
-  assert.ok(items.slice(-3).every((preset) => isLickPreset(preset)), `Part ${group} ends with its 3 Boss Licks`);
+  assert.equal(licks.length, /^Part (2|3|8|11) ·/.test(group) ? 4 : 3, `Part ${group} has expected Boss Licks`);
+  assert.ok(items.slice(-licks.length).every((preset) => isLickPreset(preset)), `Part ${group} ends with its Boss Licks`);
 }
+const studies = bossLicks.filter(p => ["LickAfterHours", "LickFarShore", "LickSideStreet", "LickNightTrain"].includes(p.pattern));
+assert.equal(studies.length, 4);
+for (const preset of studies) {
+  for (let root = 0; root < 12; root++) {
+    const steps = generateDrill(preset, root, std);
+    const width = 4 * preset.subdivision;
+    assert.equal(steps.length, drillBackingBars(preset, root).length * width);
+    const bars = drillScore(preset, root, std, preset.bpm, steps).TabSections![0].Bars;
+    steps.forEach((step, i) => {
+      const bar = bars[Math.floor(i / width)];
+      if (step.bend) {
+        assert.ok(step.notes[0].fret > 0);
+        assert.match(String(bar.Notes.find(n => n.Column === i % width)?.Technique), /^Bend/);
+      }
+      if (!step.notes.length) assert.equal(bar.ColumnMetas[i % width].IsRest, !step.heldFrom);
+      for (let j = 1; j < (step.span ?? 1); j++) assert.equal(steps[i + j].heldFrom, j);
+    });
+  }
+}
+const shuffleStudy = studies.find(p => p.pattern === "LickAfterHours")!;
+const shuffleSteps = generateDrill(shuffleStudy, 9, std);
+assert.ok(Math.abs(noteSeconds(shuffleSteps, 2, shuffleStudy, 60) - 5 / 3) < 1e-8);
+assert.ok(Math.abs(noteSeconds(shuffleSteps, 2, shuffleStudy, 120) - 5 / 6) < 1e-8);
+assert.equal(noteSeconds(shuffleSteps.slice(0, 4), 2, shuffleStudy, 60), 1);
 let drillChecks = 0;
 for (const preset of drillPresets) {
   for (let root = 0; root < 12; root++) {
@@ -773,6 +799,31 @@ for (const preset of drillPresets) {
       }
     }
     if (isLickPreset(preset)) {
+      const events = lickDefinitions[preset.pattern].events;
+      const bars = drillScore(preset, root, std, preset.bpm, steps).TabSections![0].Bars;
+      const width = 4 * preset.subdivision;
+      for (const [i, step] of steps.entries()) {
+        assert.equal(step.link, events[i]?.link, [preset.id, root, i].join("/"));
+        if (!step.link) continue;
+        for (const note of step.notes) {
+          const target = steps[i + 1].notes.find(n => n.string === note.string);
+          assert.ok(target);
+          const written = bars[Math.floor(i / width)].Notes.find(n =>
+            n.Column === i % width && n.StringIndex === 5 - note.string);
+          assert.equal(written?.LinkToNext, note.midi === target.midi ? "Tie" : step.link);
+        }
+      }
+      for (const bar of bars) {
+        let elapsed = 0;
+        for (const mark of bar.ColumnMetas) {
+          if (!mark.Duration) continue;
+          const start = drillStepBeatBounds(mark.Column, preset.subdivision, preset.feel)[0];
+          assert.ok(Math.abs(elapsed - start) < 1e-8, preset.id);
+          const scale = mark.TupletGroup ? 2 / 3 : 1;
+          elapsed += 4 / Number(mark.Duration) * scale * (mark.Dotted ? 1.5 : 1);
+        }
+        assert.ok(Math.abs(elapsed - 4) < 1e-8, preset.id);
+      }
       const backing = drillBackingBars(preset, root);
       assert.ok(backing.length >= 2, `Boss Lick ${preset.id} has synced backing chords`);
     }
@@ -2059,6 +2110,16 @@ function testLyricMidiNativePitches() {
     () => prepareAiImport('{"Lines":[{"Text":"test","Chords":[{"Name":"C","Position":9}]}]}', { arranging: false }),
     /第 1 句 · 第 1 个和弦的位置 Position 无效/,
   );
+  const nativeTab = (bar: object) => parseAiScore(JSON.stringify({
+    TabSections: [{ ColumnsPerBar: 12, Bars: [bar] }],
+  }));
+  assert.equal(nativeTab({}).TabSections![0].Bars[0].ColumnCount, 12);
+  assert.equal(nativeTab({ columnCount: 6 }).TabSections![0].Bars[0].ColumnCount, 6);
+  assert.throws(() => nativeTab({ ColumnMetas: [null] }), /第 1 小节 · 第 1 个节奏标记/);
+  assert.throws(() => nativeTab({ ColumnCount: 4, ColumnMetas: [{ Column: 4 }] }), /Column 超出/);
+  assert.throws(() => nativeTab({ Notes: [{ Column: 12, StringIndex: 1, Fret: "3" }] }), /第 1 个音符/);
+  assert.deepEqual(nativeTab({ ColumnMetas: [{ column: 11, isRest: true, Duration: 8 }] })
+    .TabSections![0].Bars[0].ColumnMetas, [{ Column: 11, IsRest: true, Duration: 8 }]);
   const validLegacyImport = prepareAiImport(
     '{"Title":"旧谱","Lines":[{"Text":"好😀啊","Chords":[{"Name":"G","Position":0,"BeforeChar":true},{"Name":"Am","Position":1},{"Name":"F","Position":4}]}]}',
     { arranging: false },

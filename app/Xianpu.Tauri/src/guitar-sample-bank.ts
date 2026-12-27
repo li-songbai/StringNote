@@ -143,10 +143,12 @@ export type GuitarSampleOptions = {
   tail?: number;
   /** Release fade-out duration at the end of the note (default 0.035s). */
   fade?: number;
+  expression?: import("./theory-licks").LickExpression;
+  legato?: boolean;
 };
 
 export function playGuitarSample(
-  audio: AudioContext,
+  audio: BaseAudioContext,
   output: AudioNode,
   buffer: AudioBuffer | undefined,
   midi: number,
@@ -165,12 +167,47 @@ export function playGuitarSample(
     source.playbackRate.setValueAtTime(1, time + length * 0.45);
     source.playbackRate.exponentialRampToValueAtTime(ratio, time + length * 0.92);
   }
+  const expr = options?.expression;
+  if (expr?.bend || expr?.vibrato) {
+    const points = new Float32Array(Math.ceil(length * 100) + 2);
+    const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
+    for (let i = 0; i < points.length; i++) {
+      const phase = i / (points.length - 1);
+      const seconds = phase * length;
+      const rise = smooth((seconds - 0.024) / Math.min(0.23, length * 0.37));
+      const fall = expr.release ? smooth((phase - 0.61) / 0.32) : 0;
+      const late = seconds - Math.min(0.34, length * 0.47);
+      points[i] = 100 * (expr.bend ?? 0) * rise * (1 - fall)
+        + (expr.vibrato ?? 0) * smooth(late / 0.16) * Math.sin(2 * Math.PI * 5.35 * late);
+    }
+    source.detune.setValueCurveAtTime(points, time, length);
+  }
   const tail = Math.max(0, options?.tail ?? 0.08);
   const fade = Math.max(0.008, options?.fade ?? 0.035);
-  const stopAt = time + Math.max(0.04, Math.min(length + tail, buffer.duration));
+  // Sustain beyond the SoundFont note-off using a phase-matched loop in the stable body.
+  const sustain = expr && length * 1.14 > buffer.duration * 0.74 && buffer.duration > 0.4;
+  if (sustain) {
+    const data = buffer.getChannelData(0);
+    const start = Math.floor(data.length * 0.25);
+    const period = buffer.sampleRate / midiFrequency(midi, 440);
+    const center = start + Math.round(data.length * 0.32 / period) * period;
+    let best = Infinity;
+    for (let end = Math.round(center - period / 2); end <= center + period / 2; end++) {
+      let error = 0;
+      for (let j = -48; j < 48; j++) error += (data[start + j] - data[end + j]) ** 2;
+      if (error < best) {
+        best = error;
+        source.loopEnd = end / buffer.sampleRate;
+      }
+    }
+    source.loop = true;
+    source.loopStart = start / buffer.sampleRate;
+  }
+  const stopAt = time + Math.max(0.04, sustain ? length + tail : Math.min(length + tail, buffer.duration));
   const releaseStart = Math.max(time + 0.015, stopAt - fade);
-  gain.gain.setValueAtTime(volume, time);
-  gain.gain.setValueAtTime(volume, releaseStart);
+  gain.gain.setValueAtTime(options?.legato ? 0 : volume, time);
+  if (options?.legato) gain.gain.linearRampToValueAtTime(volume, time + 0.012);
+  gain.gain.linearRampToValueAtTime(sustain ? volume * 0.72 : volume, releaseStart);
   gain.gain.linearRampToValueAtTime(0.0005, stopAt);
   source.connect(gain).connect(output);
   source.start(time);

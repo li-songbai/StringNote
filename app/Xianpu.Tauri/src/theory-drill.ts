@@ -1,6 +1,6 @@
 import catalog from "./theory-drill-presets.json";
 import { cagedPositions, MAX_FRET, pitchClass, pitchNames, scalePitches, scales, threeNotePositions, type ScaleId } from "./theory";
-import { compileLickSteps, getLickBackingBars, isLickPattern, type LickBackingBar } from "./theory-licks";
+import { compileLickSteps, getLickBackingBars, isLickPattern, type LickExpression, type LickBackingBar } from "./theory-licks";
 import type { Score } from "./score";
 import type { TabBar } from "./tab";
 
@@ -131,7 +131,8 @@ export type DrillOptions = {
 export type DrillNote = { string: number; fret: number; midi: number };
 export type DrillLink = "HammerOn" | "PullOff" | "Slide";
 export type DrillPickDirection = "down" | "up" | "hammer" | "pull";
-type Group = {
+type Group = LickExpression & {
+  heldFrom?: number;
   notes: DrillNote[];
   key?: number;
   nextKey?: number;
@@ -996,10 +997,32 @@ export function drillPlaybackRange(preset: Preset, steps: DrillStep[], range?: r
   return { first, perBar, sequence: range ? timeline.slice(first, (range[1] + 1) * perBar) : timeline };
 }
 
+// Native TAB playback sums explicit note/rest durations. Blank grid columns
+// carry no time, so write long values and tie any remainder across the grid.
+function writtenRhythm(preset: Preset, column: number, cells: number) {
+  const shuffle = preset.feel === "shuffle" && preset.subdivision === 2;
+  if (shuffle && cells < 2) {
+    return { cells: 1, Duration: column % 2 ? 8 : 4, TupletGroup: 3 };
+  }
+  const division = preset.subdivision;
+  const triplet = division === 3 || division === 6;
+  const unit = triplet ? division * 8 / 3 : division * 4;
+  for (const count of [16, 12, 8, 6, 4, 3, 2, 1]) {
+    if (count > cells || (shuffle && count % 2)) continue;
+    const dotted = count % 3 === 0;
+    const duration = unit * (dotted ? 1.5 : 1) / count;
+    if (duration >= 1) return { cells: count, Duration: duration, Dotted: dotted || undefined,
+      TupletGroup: triplet ? division : undefined };
+  }
+  return { cells: 1, Duration: unit };
+}
+
 export function drillScore(preset: Preset, root: number, tuning: number[], bpm: number, steps: DrillStep[]): Score {
   const columns = 4 * preset.subdivision;
   const bars: TabBar[] = [];
-  for (const [index, event] of drillTimeline(preset, steps).entries()) {
+  const timeline = drillTimeline(preset, steps);
+  let nextAttack = 0;
+  for (const [index, event] of timeline.entries()) {
     const column = index % columns;
     if (column === 0) {
       const baseMarker = event.key !== undefined ? pitchNames[event.key] : event.marker;
@@ -1011,21 +1034,32 @@ export function drillScore(preset: Preset, root: number, tuning: number[], bpm: 
     }
     const bar = bars[bars.length - 1];
     if (!bar.Marker && event.marker) bar.Marker = event.marker;
-    for (const note of event.notes) {
+    const source = timeline[index - (event.heldFrom ?? 0)];
+    const remaining = (source.span ?? 1) - (event.heldFrom ?? 0);
+    const { cells, ...rhythm } = writtenRhythm(preset, column, Math.min(remaining, columns - column));
+    const written = index >= nextAttack;
+    if (written) nextAttack = index + cells;
+    for (const note of written ? source.notes : []) {
+      const tied = cells < remaining || (event.link && timeline[index + 1]?.notes.some(
+        target => target.string === note.string && target.midi === note.midi,
+      ));
       bar.Notes.push({
         StringIndex: 5 - note.string,
         Column: column,
         Fret: String(note.fret),
-        LinkToNext: event.link ?? (event.slide ? "Slide" : undefined),
+        Technique: event.bend === 2
+          ? event.release ? "BendRelease" : event.vibrato ? "BendFullVibrato" : "BendFull"
+          : event.bend === 1 ? event.release ? "BendHalfRelease" : "BendHalf"
+          : event.vibrato ? "Vibrato" : undefined,
+        LinkToNext: tied ? "Tie" : event.link ?? (event.slide ? "Slide" : undefined),
       });
     }
     bar.ColumnMetas.push({
       Column: column,
-      IsRest: !event.notes.length,
+      IsRest: !event.notes.length && !event.heldFrom,
+      ...(written ? rhythm : {}),
       Accent: event.accent,
       PalmMute: event.palmMute || undefined,
-      Duration: preset.subdivision === 6 || preset.subdivision === 4 ? 16 : 8,
-      TupletGroup: preset.subdivision === 3 ? 3 : preset.subdivision === 6 ? 6 : undefined,
     });
   }
   return {

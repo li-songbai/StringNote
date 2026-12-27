@@ -38,7 +38,8 @@ import { scorePaletteForTheme } from "@/score-palette";
 import { useDarkTheme } from "@/theme";
 import { noteNameForKey } from "@/tunings";
 import { pitchNames, scales, type ScaleId } from "@/theory";
-import { loadGuitarSamples, playGuitarSample, playWoodblockClick, warmGuitarSamples, type GuitarVoiceHandle } from "@/guitar-sample-bank";
+import { createDrillPerformance } from "@/drill-performance";
+import { loadGuitarSamples, playWoodblockClick, warmGuitarSamples } from "@/guitar-sample-bank";
 import { practiceVolumeDefaults, readPracticeGain, resetPracticeVolumes, savePracticeVolume, usePracticeVolumes, volumePercentToGain, type GuitarTone, type Message } from "@/session";
 
 function DrillSelect({ label, value, options, disabled, onChange }: {
@@ -164,8 +165,11 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   const [barRange, setBarRange] = useState<BarRange | null>(null);
   const barAnchor = useRef<number | undefined>(undefined);
   const [demo, setDemo] = useState(true);
-  const [metro, setMetro] = useState(true);
+  const [clickWithBand, setClickWithBand] = useState(false);
+  const [clickSolo, setClickSolo] = useState(true);
   const [backingOn, setBackingOn] = useState(true);
+  const metro = backingOn && hasBacking ? clickWithBand : clickSolo;
+  const setMetro = backingOn && hasBacking ? setClickWithBand : setClickSolo;
   const [preRoll, setPreRoll] = useState(() => {
     // The previous version wrote its default "off" even without a user choice.
     try { return localStorage.getItem("stringnote.drill.count-in.v2") !== "off"; }
@@ -408,7 +412,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   useEffect(() => {
     setPreparingAudio(false);
     setRunning(false);
-    setWorkout(null);
+    setWorkout(current => current?.phase === "preparing" ? current : null);
     setCurrent(-1);
     setCountBeat(0);
     return () => {
@@ -457,17 +461,13 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
     try {
       const audio = new AudioContext({ latencyHint: "interactive" });
       const output = webAudioOutput(audio);
-      const backingFilter = audio.createBiquadFilter();
-      backingFilter.type = "lowpass";
-      backingFilter.frequency.value = 1750;
-      backingFilter.Q.value = 0.7;
       const channels = { demo: audio.createGain(), metro: audio.createGain(), backing: audio.createGain() };
       channels.demo.gain.value = readPracticeGain("audition");
       channels.metro.gain.value = readPracticeGain("metronome");
       channels.backing.gain.value = readPracticeGain("backing") * 0.52;
       channels.demo.connect(output);
       channels.metro.connect(output);
-      channels.backing.connect(backingFilter).connect(output);
+      channels.backing.connect(output);
       const focus = createDrillAudioLease(() => player.current?.audio === audio,
         () => acquireAndroidAudio("drill"), () => releaseAndroidAudio("drill"));
       active = { audio, channels, focus, audible: 0, presetId: activePreset.id, title: activePreset.title, bpm: activeBpm };
@@ -484,7 +484,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
         activeBackingBars.length > 0
           ? loadGuitarSamples(
             audio,
-            activeBackingBars.flatMap((bar) => [bar.rootMidi, ...bar.chordMidis]),
+            activeBackingBars.flatMap((bar) => [bar.rootMidi, bar.rootMidi + 7, ...bar.chordMidis]),
             "electric",
           )
           : Promise.resolve(new Map<number, AudioBuffer>()),
@@ -508,36 +508,8 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
       let lastVisible = -2;
       let lastAudible = 0;
       let lastCountBeat = 0;
-      const activeStringVoices = new Map<number, GuitarVoiceHandle>();
-      const activeBackingVoices: GuitarVoiceHandle[] = [];
-      function playBackingChord(
-        midis: readonly number[],
-        startTime: number,
-        lenSec: number,
-        vol: number,
-        staggerSec = 0.016,
-        chokePrev = false,
-      ) {
-        if (chokePrev) {
-          for (const voice of activeBackingVoices) voice.choke(startTime, 0.025);
-          activeBackingVoices.length = 0;
-        }
-        const perNoteVol = vol / Math.max(1, Math.sqrt(midis.length));
-        midis.forEach((midi, idx) => {
-          const voice = playGuitarSample(
-            audio,
-            channels.backing,
-            backingSampleMap.get(midi),
-            midi,
-            startTime + idx * staggerSec,
-            perNoteVol,
-            lenSec,
-            undefined,
-            { tail: 0.04, fade: Math.min(0.08, lenSec * 0.25) },
-          );
-          if (voice) activeBackingVoices.push(voice);
-        });
-      }
+      const playStep = createDrillPerformance(audio, channels, sampleMap, backingSampleMap,
+        activePreset, sequence, first, demo, activeBackingBars);
       function at(time: number) {
         let start = firstNote;
         let tempo = activeBpm;
@@ -570,68 +542,10 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
           const time = Math.max(now, nextAt);
           const index = event.index;
           if (!event.count) {
-            const step = sequence[index];
-            const next = sequence[index + 1];
-            if (metro && step.beat) {
+            if (metro && sequence[index].beat) {
               playWoodblockClick(audio, channels.metro, time, index % perBar === 0, 0.92);
             }
-            if (activeBackingBars.length > 0 && step.beat) {
-              const barIdx = Math.floor((first + index) / perBar) % activeBackingBars.length;
-              const beatInBar = Math.floor((index % perBar) / activePreset.subdivision);
-              const barChord = activeBackingBars[barIdx];
-              const bSec = beatSec(event.tempo);
-              const fullVoicing = [barChord.rootMidi, ...barChord.chordMidis];
-              if (barChord.groove === "pad") {
-                if (beatInBar === 0) playBackingChord(fullVoicing, time, bSec * 1.9, 0.44, 0.022, true);
-                else if (beatInBar === 2) playBackingChord(barChord.chordMidis, time, bSec * 1.85, 0.30, 0.018, false);
-              } else if (barChord.groove === "neoclassical") {
-                if (beatInBar === 0) playBackingChord(fullVoicing, time, bSec * 3.8, 0.46, 0.02, true);
-                else if (beatInBar === 2) playBackingChord([barChord.rootMidi], time, bSec * 1.8, 0.30, 0, false);
-              } else if (barChord.groove === "power") {
-                const power = [barChord.rootMidi, barChord.rootMidi + 7];
-                if (beatInBar === 0) playBackingChord(fullVoicing, time, bSec * 0.72, 0.46, 0.008, true);
-                else if (beatInBar === 2) playBackingChord(power, time, bSec * 0.65, 0.40, 0.008, true);
-                else playBackingChord(power, time, bSec * 0.36, 0.28, 0.006, true);
-              } else if (barChord.groove === "shuffle") {
-                if (beatInBar === 0) playBackingChord(fullVoicing, time, bSec * 0.62, 0.44, 0.012, true);
-                else if (beatInBar === 1) playBackingChord(barChord.chordMidis, time + bSec * (2 / 3), bSec * 0.28, 0.30, 0.008, false);
-                else if (beatInBar === 2) playBackingChord(fullVoicing, time, bSec * 0.62, 0.38, 0.012, true);
-                else if (beatInBar === 3) playBackingChord(barChord.chordMidis, time + bSec * (2 / 3), bSec * 0.28, 0.28, 0.008, false);
-              } else if (barChord.groove === "funk") {
-                if (beatInBar === 0) playBackingChord(fullVoicing, time, bSec * 0.38, 0.44, 0.01, true);
-                else if (beatInBar === 1) playBackingChord(barChord.chordMidis, time + bSec * 0.5, bSec * 0.28, 0.34, 0.008, false);
-                else if (beatInBar === 3) playBackingChord(barChord.chordMidis, time, bSec * 0.34, 0.36, 0.008, true);
-              }
-            }
-            if (demo) {
-              const stepSec = Math.max(0.03, event.end - event.start);
-              if (!step.notes.length) {
-                for (const voice of activeStringVoices.values()) voice.choke(time, 0.01);
-                activeStringVoices.clear();
-              } else {
-                const isLegato = step.pick === "hammer" || step.pick === "pull";
-                const noteLen = step.palmMute ? Math.max(0.035, stepSec * 0.44) : stepSec * 0.96;
-                const noteFade = step.palmMute ? Math.min(0.016, noteLen * 0.35) : Math.min(0.022, stepSec * 0.14);
-                const baseVol = (step.accent ? 0.88 : 0.66) * (isLegato ? 0.84 : 1) * (step.palmMute ? 0.86 : 1);
-                const noteVol = baseVol / Math.max(1, Math.sqrt(step.notes.length));
-                for (const note of step.notes) {
-                  activeStringVoices.get(note.string)?.choke(time, isLegato ? 0.004 : 0.008);
-                  const target = step.slide ? next?.notes.find((item) => item.string === note.string)?.midi : undefined;
-                  const voice = playGuitarSample(
-                    audio,
-                    channels.demo,
-                    sampleMap.get(note.midi),
-                    note.midi,
-                    time,
-                    noteVol,
-                    noteLen,
-                    target,
-                    { tail: step.palmMute ? 0.004 : target !== undefined ? 0.025 : 0.008, fade: noteFade },
-                  );
-                  if (voice) activeStringVoices.set(note.string, voice);
-                }
-              }
-            }
+            playStep(index, time, event.tempo);
           }
           nextAt = event.end;
         }
@@ -663,7 +577,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
           setCurrent(visible);
           const next = visible < 0 ? sequence[0] : sequence[display.index + 1] ?? (repeating ? sequence[0] : null);
           onStep(
-            visible < 0 ? null : sequence[display.index],
+            visible < 0 ? null : sequence[display.index - (sequence[display.index]?.heldFrom ?? 0)],
             next,
             { preRoll: display.count, highSpeed: display.tempo * activePreset.subdivision > 540 },
           );
@@ -705,8 +619,18 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
     setBpm(entry.bpm);
     setTimeLeft(station[1]);
     setWorkout({ index, phase: "preparing" });
-    void start(resolveDrillPreset(entry), entry.bpm, true, null, preRoll, false, { index, seconds: station[1] });
   }
+
+  // Board synchronization can change position and tear down the previous player.
+  // Start only after React has committed the new station's visible timeline.
+  const playPreparedStation = useEffectEvent((index: number) => {
+    const station = plan.stations[index];
+    if (!station || station[0] !== preset.id || player.current) return;
+    void start(preset, preset.bpm, true, null, preRoll, false, { index, seconds: station[1] });
+  });
+  useEffect(() => {
+    if (workout?.phase === "preparing") playPreparedStation(workout.index);
+  }, [workout, position, positionBounds, root, tuning, onStep]);
 
   function nextStation() {
     if (!workout) return;
@@ -815,7 +739,11 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   }
 
   function togglePractice() {
-    if (workout) return;
+    if (workout) {
+      setWorkout(null);
+      stop();
+      return;
+    }
     setTouchRange("off");
     if (player.current) stop();
     else if (validBpm && drill.length) {
@@ -920,17 +848,17 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
 
   const primaryTransport = (
 <div className="daily-gym-transport-primary">
-          <Button type="button" disabled={!!workout || (!running && (!validBpm || !drill.length))}
+          <Button type="button" disabled={!focusMode && (!validBpm || !drill.length)}
             className="daily-gym-start"
-            aria-keyshortcuts={running ? "Space Escape" : "Space"}
-            title={running ? "停止跟练（空格 / Esc）" : "空格：开始跟练"} onClick={togglePractice}>
-            {running ? <><Square aria-hidden="true" /> 停止跟练</> : <><Play aria-hidden="true" /> 开始跟练</>}
+            aria-keyshortcuts={workout ? "Escape" : running ? "Space Escape" : "Space"}
+            title={workout ? "结束日课（Esc）" : running ? "停止跟练（空格 / Esc）" : "空格：开始跟练"} onClick={togglePractice}>
+            {focusMode ? <><Square aria-hidden="true" /> {workout ? "结束日课" : "停止跟练"}</> : <><Play aria-hidden="true" /> 开始跟练</>}
           </Button>
           {focusMode && !mobileLearning ? (
             <div className="daily-gym-focus-summary">
-              <strong className="daily-gym-focus-title">{preset.title}</strong>
-              <span className="daily-gym-focus-bpm">{bpm} BPM</span>
-              <span className="daily-gym-focus-hint">按 <kbd>Esc</kbd> 或 <kbd>Space</kbd> 停止</span>
+              <strong className="daily-gym-focus-title">{workout?.phase === "rest" ? "站间休息" : preset.title}</strong>
+              {workout?.phase !== "rest" && <span className="daily-gym-focus-bpm">{bpm} BPM</span>}
+              <span className="daily-gym-focus-hint">按 <kbd>Esc</kbd>{!workout && <> 或 <kbd>Space</kbd></>} 停止</span>
             </div>
           ) : (
           <ButtonGroup className="daily-gym-bpm" aria-label="跟练速度">
@@ -1191,7 +1119,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
             <Button type="button" size="xs" variant="outline" onClick={() => workout.phase === "rest" ? launchStation(workout.index) : nextStation()}>
               {workout.phase === "rest" ? "继续开练" : "下一站 →"}
             </Button>
-            <Button type="button" size="xs" variant="outline" onClick={() => { setWorkout(null); stop(); }}>结束日课</Button>
+            {mobileLearning && <Button type="button" size="xs" variant="outline" onClick={togglePractice}>结束日课</Button>}
           </div>
         </div>}
         {landscapeLearning && <div className="daily-gym-transport android-landscape-primary-transport"
@@ -1352,9 +1280,9 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
               </Toggle>
               {hasBacking && (
                 <Toggle type="button" size="sm" className="daily-gym-control" pressed={backingOn} disabled={running}
-                  title="开启后，底层同步铺设柔和电吉他和弦伴奏"
+                  title="同步播放鼓、贝斯和节奏吉他"
                   onPressedChange={setBackingOn}>
-                  <Music2 aria-hidden="true" />和弦伴奏
+                  <Music2 aria-hidden="true" />乐队伴奏
                 </Toggle>
               )}
               <Toggle type="button" size="sm" className="daily-gym-control" pressed={metro} disabled={running} onPressedChange={setMetro}>
@@ -1372,7 +1300,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                   </PopoverHeader>
                   {([
                     ["audition", "示范音", demoVolume],
-                    ...(hasBacking ? [["backing", "和弦伴奏", backingVolume] as const] : []),
+                    ...(hasBacking ? [["backing", "乐队伴奏", backingVolume] as const] : []),
                     ["metronome", "节拍器", metroVolume],
                   ] as const).map(([channel, label, value]) => (
                     <div key={channel} className="daily-gym-volume-row">
@@ -1460,7 +1388,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
               )}
             </div>
             <div className="daily-gym-score-range flex-wrap">
-              <span role={androidPractice ? "status" : undefined}>{touchRange === "start" ? "点起始小节" : typeof touchRange === "number"
+              <span role={androidPractice ? "status" : undefined}>{workout ? "日课按整段循环" : touchRange === "start" ? "点起始小节" : typeof touchRange === "number"
                 ? `已选第 ${touchRange + 1} 小节，再点结束小节` : barRange ? `循环第 ${barRange[0] + 1}–${barRange[1] + 1} 小节`
                   : androidPractice ? "点小节循环" : "点小节循环 · Shift 扩选"}</span>
               {androidPractice && <Button type="button" size="sm" variant="outline" aria-pressed={touchRange !== "off"}
@@ -1616,7 +1544,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                     <button type="button" className="daily-gym-select-measure" disabled={!!workout}
                       data-selectable={!workout || undefined} aria-pressed={picked}
                       style={{ left: box.left, width: box.width, top: Math.max(0, box.top - 19), height: box.height + 38 }}
-                      title={`第 ${box.bar + 1} 小节${androidPractice ? "" : " · 悬停预览指板，点击选段，Shift 扩选"}`}
+                      title={`第 ${box.bar + 1} 小节${workout || androidPractice ? "" : " · 悬停预览指板，点击选段，Shift 扩选"}`}
                       onPointerMove={(event) => hoverTabMeasure(box, event.clientX, event.currentTarget.getBoundingClientRect().left)}
                       onClick={(event) => {
                         pickBar(box.bar, event.shiftKey);

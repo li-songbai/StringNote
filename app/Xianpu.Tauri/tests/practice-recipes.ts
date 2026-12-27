@@ -175,6 +175,12 @@ assert.ok(playingWindow[0] <= 1 && playingWindow[1] >= 3);
 assert.deepEqual(androidLearningFretWindow(12, follow, undefined, MAX_FRET), [12, 17]);
 assert.equal(drillPreferredFrets(focus, { notes: [{ fret: 16 }] }), focus);
 
+// Borrowed chord tones and chromatic approaches, indexed by their grid position.
+const outside: Record<string, Record<number, number>> = {
+  LickAfterHours: { 12: 8, 13: 9, 19: 11, 22: 2 },
+  LickNightTrain: { 17: 8, 31: 11, 42: 4, 52: 8 },
+};
+
 let cases = 0;
 for (const preset of drillPresets) for (let root = 0; root < 12; root++) for (const { midi: tuning } of Object.values(guitarTunings)) {
   const board = cagedPositions(root, "major", tuning)[0];
@@ -191,6 +197,11 @@ for (const preset of drillPresets) for (let root = 0; root < 12; root++) for (co
       assert.ok(note.fret >= 0 && note.fret <= MAX_FRET);
       if (choice.pattern === "EnclosureTriad" && stepIdx % 4 !== 3) continue;
       if (choice.pattern === "LickPart11DorianJazz" && !step.accent) continue;
+      const interval = outside[choice.pattern]?.[stepIdx];
+      if (interval !== undefined) {
+        assert.equal(pitchClass(note.midi - root), interval);
+        continue;
+      }
       assert.ok(scalePitches(step.key ?? root, choice.scale).has(pitchClass(note.midi)), choice.id);
     }
     const timeline = drillTimeline(choice, steps);

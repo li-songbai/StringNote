@@ -466,13 +466,25 @@ export function App() {
     setDrawer((prev) => (prev === "settings" ? prev : "none"));
   }, []);
 
+  // Clipboard writes require the original user gesture. A PDF/PNG also needs
+  // the post-save layout, which isn't available in the current render.
+  const checkPublishedScore = useCallback(() => {
+    const draft = lyricDraftRef.current;
+    if (!draft?.dirty && !draft?.error) return true;
+    message("歌词尚未保存，请先保存或取消修改，再分享或导出。", true);
+    return false;
+  }, [message]);
+
   const toggleDrawer = useCallback((target: Exclude<OverlayDrawer, "none">, shareTab: "export" | "import" | "lan" = "export") => {
     if (target === "harmony" && mode !== "compose" && mode !== "practice") return;
-    if (target === "share") setShareInitialTab(shareTab);
+    if (target === "share") {
+      if (drawer !== "share" && !checkPublishedScore()) return;
+      setShareInitialTab(shareTab);
+    }
     setMenu("none");
     if (target !== "settings") closeCompanionInspectorsRef.current();
     setDrawer((prev) => prev === target ? "none" : target);
-  }, [mode]);
+  }, [mode, drawer, checkPublishedScore]);
 
   // Core transaction helpers
   const perform = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
@@ -624,6 +636,8 @@ export function App() {
 
   // 2. Score I/O (import, export, Guitar Pro, backing, deck bridge)
   const scoreIo = useScoreIo({
+    beforeImport: flushLyricDraft,
+    checkPublishedScore,
     current,
     printLayout,
     diagramsPending,
@@ -676,6 +690,7 @@ export function App() {
       if (singlePane) setSidebarOpen(false);
     }, [setSidebarOpen, singlePane, switchMode]),
     beforeSwitchSong: flushLyricDraft,
+    checkPublishedScore,
     refreshLibrary,
     exportFile: scoreIo.exportFile,
     message,
@@ -2158,8 +2173,9 @@ export function App() {
           busy={busy}
           feedback={status}
           onClose={() => setClipboardShare(null)}
-          onImport={() => {
+          onImport={async () => {
             const target = clipboardShare.score;
+            if (!(await flushLyricDraft())) return;
             void perform(async () => {
               const bytes = new TextEncoder().encode(JSON.stringify(target));
               open(await invokeBinary<OpenScore>("import_score", bytes));
@@ -2233,7 +2249,7 @@ export function App() {
         </Suspense>
       )}
       <NearbyIncomingPrompt busy={busy} shareDialogOpen={drawer === "share"}
-        onOpenLanShare={() => { setShareInitialTab("lan"); setDrawer("share"); }}
+        onOpenLanShare={() => { if (!checkPublishedScore()) return; setShareInitialTab("lan"); setDrawer("share"); }}
         onImported={refreshLibrary} message={message} />
       <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
 

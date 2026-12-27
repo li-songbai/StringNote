@@ -19,6 +19,8 @@ import { scoreExportExtension } from "@/platform/macos";
 
 export interface UseScoreIoOptions {
   current: OpenScore | null;
+  beforeImport: () => Promise<boolean>;
+  checkPublishedScore: () => boolean;
   printLayout?: ScoreLayout;
   diagramsPending: boolean;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
@@ -35,6 +37,8 @@ export interface UseScoreIoOptions {
 }
 
 export function useScoreIo({
+  checkPublishedScore,
+  beforeImport,
   current,
   printLayout,
   diagramsPending,
@@ -83,7 +87,8 @@ export function useScoreIo({
     message([`已导入 ${opened.score.Title || imported.name}。点击小节，再按住 Shift 点击另一小节即可选取循环。`, ...warnings].join(" "));
   }
 
-  function importFile(file: File) {
+  async function importFile(file: File) {
+    if (!(await beforeImport())) return;
     void perform(async () => {
       setGuitarPro(undefined);
       if (/\.(gp[345]|gpx|gp)$/i.test(file.name)) {
@@ -147,9 +152,9 @@ export function useScoreIo({
     if (file) importFile(file);
   }
 
-  function importBackup(event: ChangeEvent<HTMLInputElement>) {
+  async function importBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
-    if (!file) return;
+    if (!file || !(await beforeImport())) return;
     void perform(async () => importLegacyBytes(await upload(file, 128)));
   }
 
@@ -230,6 +235,7 @@ export function useScoreIo({
     selected: OpenScore | { id: string; revision: number; title: string } | null = current,
   ) {
     setMenu("none");
+    if (selected && selected.id === current?.id && !checkPublishedScore()) return;
     void perform(async () => {
       if (!selected || (extension === "png" && !printLayout?.fitsPng) || (extension === "pdf" && !printLayout)
         || (diagramsPending && (extension === "png" || extension === "pdf"))) return;

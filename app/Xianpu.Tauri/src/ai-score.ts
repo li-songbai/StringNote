@@ -126,6 +126,14 @@ function validateNativeChord(raw: unknown, lineText: string, lineNumber: number,
   };
 }
 
+function nativeColumns(value: unknown, fallback: number, location: string) {
+  if (value === undefined || value === 0) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 64) {
+    throw new Error(location + "：列数须为 1–64 的整数。");
+  }
+  return value;
+}
+
 function validateNativeScore(parsed: Record<string, unknown>): Score {
   const rawLines = parsed.Lines;
   if (rawLines !== undefined && !Array.isArray(rawLines)) {
@@ -166,12 +174,31 @@ function validateNativeScore(parsed: Record<string, unknown>): Score {
     if (secObj.Bars !== undefined && !Array.isArray(secObj.Bars)) {
       throw new Error(`六线谱段 ${secNo}：小节列表 Bars 须为数组。`);
     }
+    const baseColumns = Math.max(4, nativeColumns(secObj.ColumnsPerBar, 8, "六线谱段 " + secNo));
     const Bars: TabBar[] = (secObj.Bars ?? []).map((rawBar, barIdx) => {
       const barNo = barIdx + 1;
       if (!rawBar || typeof rawBar !== "object" || Array.isArray(rawBar)) {
         throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节：小节应为对象。`);
       }
       const barObj = rawBar as Record<string, unknown>;
+      const location = "六线谱段 " + secNo + " · 第 " + barNo + " 小节";
+      const columns = nativeColumns(barObj.ColumnCount ?? barObj.columnCount, baseColumns, location);
+      if (barObj.ColumnMetas != null && !Array.isArray(barObj.ColumnMetas)) {
+        throw new Error(location + "：ColumnMetas 须为数组。");
+      }
+      const ColumnMetas = ((barObj.ColumnMetas ?? []) as unknown[]).map((raw, idx) => {
+        const mark = raw as Record<string, unknown> | null;
+        const at = location + " · 第 " + (idx + 1) + " 个节奏标记";
+        if (!mark || typeof mark !== "object" || Array.isArray(mark)) throw new Error(at + "：标记应为对象。");
+        const column = mark.Column ?? mark.column ?? 0;
+        const rest = mark.IsRest ?? mark.isRest ?? false;
+        if (typeof column !== "number" || !Number.isInteger(column) || column < 0 || column >= columns) {
+          throw new Error(at + "：Column 超出小节范围。");
+        }
+        if (typeof rest !== "boolean") throw new Error(at + "：IsRest 须为布尔值。");
+        const { column: _column, isRest: _rest, ...other } = mark;
+        return { ...other, Column: column, IsRest: rest };
+      });
       if (barObj.Notes !== undefined && !Array.isArray(barObj.Notes)) {
         throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节：音符列表 Notes 须为数组。`);
       }
@@ -180,14 +207,16 @@ function validateNativeScore(parsed: Record<string, unknown>): Score {
           throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节 · 第 ${noteIdx + 1} 个音符：音符项应为对象。`);
         }
         const n = rawNote as Record<string, unknown>;
-        if (typeof n.Column !== "number" || !Number.isInteger(n.Column) || n.Column < 0
+        if (typeof n.Column !== "number" || !Number.isInteger(n.Column) || n.Column < 0 || n.Column >= columns
           || typeof n.StringIndex !== "number" || !Number.isInteger(n.StringIndex) || n.StringIndex < 0 || n.StringIndex > 5
           || typeof n.Fret !== "string" || !n.Fret.trim()) {
           throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节 · 第 ${noteIdx + 1} 个音符：缺少有效的 Column、StringIndex 或 Fret。`);
         }
         return rawNote as TabNote;
       });
-      return { ...(barObj as unknown as TabBar), Notes, ColumnMetas: Array.isArray(barObj.ColumnMetas) ? barObj.ColumnMetas as TabBar["ColumnMetas"] : [] };
+      // Rust defaults an omitted bar width to 8, even for a 12-column section.
+      const { columnCount: _width, ...bar } = barObj;
+      return { ...(bar as unknown as TabBar), ColumnCount: columns, Notes, ColumnMetas };
     });
     return { ...(secObj as unknown as TabSection), Bars };
   });

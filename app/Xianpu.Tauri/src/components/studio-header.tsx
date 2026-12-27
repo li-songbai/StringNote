@@ -121,11 +121,11 @@ export function StudioHeader({
           disabled={!(printLayout ?? layout) || diagramsPending} onSelect={() => onExportFile("pdf")}>导出 A4 PDF</DropdownMenu.Item>
         {mode === "compose" && (
           <DropdownMenu.Item className="library-menu-item studio-file-menu-item"
-            disabled={!printLayout || diagramsPending || busy} onSelect={() => {
-              if (!printLayout) return;
+            disabled={!printLayout || diagramsPending || busy || saveStatus !== "saved"} onSelect={() => {
+              if (!printLayout || saveStatus !== "saved") return;
               setMenu("none");
               void perform(async () => printScore(printLayout));
-            }}>打印 A4 谱面（矢量）…</DropdownMenu.Item>
+            }}>{saveStatus === "dirty" || saveStatus === "error" ? "打印 A4 谱面（请先保存歌词）" : "打印 A4 谱面（矢量）…"}</DropdownMenu.Item>
         )}
         <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"
           onSelect={() => onExportFile("mid")}>导出标准 MIDI</DropdownMenu.Item>

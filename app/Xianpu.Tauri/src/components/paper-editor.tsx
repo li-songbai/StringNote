@@ -316,8 +316,15 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
     return true;
   }
 
+  function keepPendingLyric() {
+    if (!lyricDirty && !lyricSaveError) return false;
+    message("本句歌词尚未保存，请先保存或取消本次修改。", true);
+    return true;
+  }
+
   function openChord(slot: Slot, anchor: HTMLElement, index?: number, seed = quickChord) {
     if (busy || (index === undefined && score.Lines[slot.line].IsReferenceLine)) return;
+    if (keepPendingLyric()) return;
     const rect = visibleChordAnchor(anchor);
     if (!rect) return;
     selectLine(slot.line);
@@ -370,6 +377,10 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
   }, [picker, busy, androidPractice]);
 
   function startLyric(line: number, at: number, verse = 0) {
+    if (!keepPendingLyric()) beginLyric(line, at, verse);
+  }
+
+  function beginLyric(line: number, at: number, verse = 0) {
     if (busy || score.Lines[line].IsReferenceLine) return;
     selectLine(line);
     setPicker(undefined);
@@ -847,7 +858,7 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
                   return;
                 }
                 setLyricSaveError(false);
-                startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
+                beginLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
               }}>＋ 叠行</Button>}
             <Button size="sm" type="button" variant="outline" disabled={busy} onClick={cancelLyricDraft}>取消</Button>
             <Button size="sm" type="submit" disabled={busy}>保存</Button>
@@ -886,7 +897,7 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
             }
             setLyricSaveError(false);
             revealLyricLine(line);
-            startLyric(line, 0);
+            beginLyric(line, 0);
           }
         }} />
       <div className="flex shrink-0 items-center gap-1">
@@ -897,7 +908,7 @@ export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy,
               return;
             }
             setLyricSaveError(false);
-            startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
+            beginLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
           }}>＋ 叠行</Button>}
         <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={cancelLyricDraft}>取消</Button>
         <Button size="sm" type="submit" disabled={busy}>保存</Button>

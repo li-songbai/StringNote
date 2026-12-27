@@ -63,6 +63,7 @@ export interface UseLibraryAdminOptions {
   ) => Promise<Score | undefined>;
   open: (opened: OpenScore) => void;
   onCreatedBlankScore?: () => void;
+  checkPublishedScore: () => boolean;
   beforeSwitchSong?: () => Promise<boolean>;
   refreshLibrary: () => void;
   exportFile: (
@@ -96,6 +97,7 @@ export function useLibraryAdmin({
   mutate,
   open,
   onCreatedBlankScore,
+  checkPublishedScore,
   beforeSwitchSong,
   refreshLibrary,
   exportFile,
@@ -110,14 +112,12 @@ export function useLibraryAdmin({
   const [selectedSnapshot, setSelectedSnapshot] = useState("");
   const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
   const [rows, setRows] = useState<LibrarySummary[]>([]);
-  const [songNavigation, setSongNavigation] = useState<SongNavigation>({
-    total: 0,
-    position: null,
-    prevId: null,
-    prevTitle: null,
-    nextId: null,
-    nextTitle: null,
-  });
+  // Never reuse previous/next IDs from a different song or a pending filter.
+  const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion]);
+  const [navigation, setNavigation] = useState<{ key: string; value: SongNavigation }>();
+  const songNavigation: SongNavigation = navigation?.key === navigationKey ? navigation.value : {
+    total: 0, position: null, prevId: null, prevTitle: null, nextId: null, nextTitle: null,
+  };
   const [newCategory, setNewCategory] = useState<string>();
   const [libraryEdit, setLibraryEditState] = useState<LibraryEditModal>();
   const libraryEditRef = useRef<LibraryEditModal | undefined>(undefined);
@@ -237,14 +237,14 @@ export function useLibraryAdmin({
         ]);
         if (!cancelled) {
           setRows(results);
-          setSongNavigation(nav);
+          setNavigation({ key: navigationKey, value: nav });
         }
       } catch (error) {
         if (!cancelled) message(String(error), true);
       }
     }, query ? 150 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion, message]);
+  }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message]);
 
   function createBlankScore() {
     void (async () => {
@@ -597,6 +597,7 @@ export function useLibraryAdmin({
       return;
     }
     if (action === "shareCode") {
+      if (active?.id === id && !checkPublishedScore()) return;
       await perform(async () => {
         await writeShareClipboard(async () => {
           if (active?.id === id) return encodeStealthMessage(active.score);
@@ -656,18 +657,23 @@ export function useLibraryAdmin({
       });
       return;
     }
-    if (action === "duplicate" && active?.id !== id) {
-      if (beforeSwitchSong && !(await beforeSwitchSong())) return;
+    // Flushing inside perform would block editLyric on the same busy guard.
+    // Re-read the revision after the draft has been committed.
+    const needsDraft = active?.id !== id || action === "duplicate" || action === "lyrics"
+      || action === "compact" || action === "shareCard" || action === "json" || action === "pack";
+    if (needsDraft && beforeSwitchSong && !(await beforeSwitchSong())) return;
+    const current = useSession.getState().current;
+    if (current?.id !== active?.id) return;
+    if (action === "duplicate") {
       await perform(async () => {
-        const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-        open(await invoke<OpenScore>("duplicate_library_score", { id: meta.id, revision: meta.revision }));
+        const source = current?.id === id ? current : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+        open(await invoke<OpenScore>("duplicate_library_score", { id, revision: source.revision }));
         refreshLibrary();
         message("已创建曲谱副本。");
       });
       return;
     }
-    const target = active?.id === id ? active : await perform(async () => {
-      if (beforeSwitchSong && !(await beforeSwitchSong())) return undefined;
+    const target = current?.id === id ? current : await perform(async () => {
       const selected = await invoke<OpenScore>("open_library_score", { id });
       open(selected);
       return selected;
@@ -697,15 +703,6 @@ export function useLibraryAdmin({
       exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", target);
     } else if (action === "shareCard") {
       setDrawer("share");
-    } else {
-      await perform(async () => {
-        const args = { id: target.id, revision: target.revision };
-        if (action === "duplicate") {
-          open(await invoke<OpenScore>("duplicate_library_score", args));
-          refreshLibrary();
-          message("已创建曲谱副本。");
-        }
-      });
     }
   }
 

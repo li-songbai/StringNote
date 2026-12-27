@@ -1,7 +1,7 @@
 import { MAX_FRET, pitchClass, pitchNames } from "./theory";
 import type { DrillLink, DrillNote, DrillPickDirection } from "./theory-drill";
 
-export type LickBackingGroove = "pad" | "shuffle" | "power" | "funk" | "neoclassical";
+export type LickBackingGroove = "pad" | "shuffle" | "power" | "funk" | "fusion" | "neoclassical";
 
 export type LickBackingBar = {
   chordName: string;
@@ -10,9 +10,18 @@ export type LickBackingBar = {
   groove: LickBackingGroove;
 };
 
+export type LickExpression = {
+  span?: number;
+  bend?: 1 | 2;
+  release?: boolean;
+  vibrato?: number; // peak depth in cents
+  velocity?: number;
+  gate?: number;
+};
+
 type LickEvent =
   | null
-  | {
+  | LickExpression & {
     semi: number | readonly [number, number];
     link?: DrillLink;
     palmMute?: boolean;
@@ -51,7 +60,82 @@ const ev = (
 const backingLabel = (root: number, def: BackingChordDef) =>
   pitchNames[pitchClass(root + def.rootOffset)] + def.suffix;
 
+// Cell numbers are zero-based. Unwritten cells are silent unless covered by a span.
+function phraseBar(size: number, attacks: Record<number, NonNullable<LickEvent>>): LickEvent[] {
+  return Array.from({ length: size }, (_, i) => attacks[i] ?? null);
+}
+const chord = (rootOffset: number, suffix: string, intervals: number[], groove: LickBackingGroove) =>
+  ({ rootOffset, suffix, intervals, groove });
+
 export const lickDefinitions: Record<string, LickDefinition> = {
+  LickAfterHours: {
+    pattern: "LickAfterHours", preferMinFret: 6, preferLowString: 2,
+    backing: [
+      chord(0, "7", [4, 7, 10], "shuffle"), chord(5, "7", [4, 7, 10], "shuffle"),
+      chord(7, "7", [4, 7, 10], "shuffle"), chord(0, "7", [4, 7, 10], "shuffle"),
+    ],
+    events: [
+      ...phraseBar(8, { 1: ev(3, { velocity: 0.8 }), 2: ev(5, { span: 3, bend: 2, vibrato: 24, accent: true }),
+        5: ev(3, { bend: 1 }), 6: ev(0, { gate: 0.66 }) }),
+      ...phraseBar(8, { 1: ev(3), 2: ev(5, { span: 2, accent: true }), 4: ev(8, { link: "Slide" }),
+        5: ev(9), 6: ev(10, { span: 2, vibrato: 21 }) }),
+      ...phraseBar(8, { 0: ev(12, { span: 3, bend: 2, release: true, accent: true }), 3: ev(11),
+        4: ev(7, { gate: 0.65 }), 5: ev(5, { link: "PullOff" }), 6: ev(2, { pick: "pull" }), 7: ev(3, { velocity: 0.78 }) }),
+      ...phraseBar(8, { 0: ev(5, { span: 2, bend: 2, release: true }), 2: ev(3, { bend: 1 }),
+        3: ev(0, { span: 4, accent: true, vibrato: 30 }) }),
+    ],
+  },
+  LickFarShore: {
+    pattern: "LickFarShore", preferMinFret: 7, preferLowString: 2,
+    backing: [
+      chord(0, "m9", [3, 7, 10, 14], "pad"), chord(8, "maj7", [4, 7, 11], "pad"),
+      chord(3, "add9", [4, 7, 14], "pad"), chord(0, "m", [3, 7, 12], "pad"),
+    ],
+    events: [
+      ...phraseBar(8, { 0: ev(3, { span: 2, velocity: 0.85 }), 2: ev(5, { link: "Slide" }),
+        3: ev(7, { span: 4, vibrato: 18, accent: true }) }),
+      ...phraseBar(8, { 0: ev(3, { span: 2 }), 2: ev(5), 3: ev(7, { span: 2 }),
+        5: ev(10, { velocity: 0.8 }), 6: ev(12, { span: 2, accent: true }) }),
+      ...phraseBar(8, { 0: ev(14, { span: 5, bend: 1, vibrato: 31, accent: true }),
+        5: ev(12, { link: "PullOff" }), 6: ev(10, { pick: "pull" }), 7: ev(7) }),
+      ...phraseBar(8, { 0: ev(5, { span: 2, bend: 2, release: true }), 2: ev(3),
+        3: ev(0, { span: 5, vibrato: 22, accent: true }) }),
+    ],
+  },
+  LickSideStreet: {
+    pattern: "LickSideStreet", preferMinFret: 5, preferLowString: 2,
+    backing: [
+      chord(0, "maj9", [4, 11, 14], "funk"), chord(9, "m7", [3, 7, 10], "funk"),
+      chord(2, "m9", [3, 10, 14], "funk"), chord(7, "13", [4, 10, 21], "funk"),
+    ],
+    events: [
+      ...phraseBar(16, { 2: ev([4, 11], { span: 3, accent: true }), 6: ev(7, { link: "Slide" }),
+        7: ev(9, { span: 2 }), 10: ev([4, 7], { gate: 0.52 }), 13: ev([2, 5], { span: 2 }) }),
+      ...phraseBar(16, { 0: ev([0, 4], { span: 4 }), 6: ev(4, { link: "HammerOn" }), 7: ev(7, { pick: "hammer" }),
+        9: ev([7, 12], { span: 3, accent: true }), 14: ev(11, { velocity: 0.76 }) }),
+      ...phraseBar(16, { 2: ev([5, 12], { span: 3, accent: true }), 6: ev(9, { link: "Slide" }),
+        7: ev(11, { span: 2 }), 10: ev([5, 9], { gate: 0.6 }), 13: ev(7, { link: "PullOff" }), 14: ev(5, { pick: "pull" }) }),
+      ...phraseBar(16, { 0: ev([2, 5], { span: 3 }), 5: ev([5, 11], { span: 2 }),
+        8: ev(9, { velocity: 0.8 }), 10: ev([4, 7], { span: 4, accent: true }) }),
+    ],
+  },
+  LickNightTrain: {
+    pattern: "LickNightTrain", preferMinFret: 6, preferLowString: 2,
+    backing: [
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "13", [4, 10, 21], "fusion"),
+      chord(0, "m9", [3, 10, 14], "fusion"), chord(5, "9", [4, 10, 14], "fusion"),
+    ],
+    events: [
+      ...phraseBar(16, { 2: ev(5), 3: ev(2, { velocity: 0.76 }), 4: ev(3, { span: 3, accent: true }),
+        7: ev(7), 9: ev(10, { span: 2 }), 12: ev(14, { span: 2, gate: 0.78 }) }),
+      ...phraseBar(16, { 0: ev(10), 1: ev(8), 2: ev(9, { span: 4, vibrato: 13, accent: true }),
+        7: ev(7), 8: ev(5, { span: 2 }), 11: ev(3), 12: ev(2, { span: 2 }), 15: ev(-1) }),
+      ...phraseBar(16, { 0: ev(0, { span: 2 }), 2: ev(5), 3: ev(2), 4: ev(3, { span: 2, accent: true }),
+        6: ev(7), 7: ev(10), 8: ev(14, { span: 2 }), 10: ev(16), 11: ev(14), 12: ev(15, { span: 3, accent: true }) }),
+      ...phraseBar(16, { 0: ev(12, { span: 2 }), 3: ev(10), 4: ev(8), 5: ev(9, { span: 3 }),
+        9: ev(7), 10: ev(5), 11: ev(3), 12: ev(0, { span: 4, vibrato: 17, accent: true }) }),
+    ],
+  },
   // Part 1: Hard-rock chromatic warmup riff (4/4, 16ths, 2 bars = 32 steps)
   LickPart1Warmup: {
     pattern: "LickPart1Warmup",
@@ -127,7 +211,7 @@ export const lickDefinitions: Record<string, LickDefinition> = {
       ev(15, { link: "PullOff", pick: "hammer" }),
       ev(12, { pick: "pull" }),
       ev(10, { pick: "up" }),
-      ev(12, { accent: true, pick: "down" }),
+      ev(12, { accent: true, pick: "down", span: 2 }),
       null,
       // Bar 3 (i7): blue-note cascade descending
       ev(15, { accent: true, link: "PullOff", pick: "down" }),
@@ -1026,7 +1110,7 @@ export const lickDefinitions: Record<string, LickDefinition> = {
       ev(0, { accent: true, pick: "down" }), ev(4, { pick: "up" }), ev(7, { pick: "down" }), ev(11, { pick: "up" }),
       ev(16, { accent: true, pick: "down" }), ev(12, { pick: "up" }), ev(9, { pick: "down" }), ev(7, { pick: "up" }),
       ev(5, { accent: true, pick: "down" }), ev(9, { pick: "up" }), ev(12, { pick: "down" }), ev(16, { accent: true, pick: "up" }),
-      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull" }), null, null,
+      ev(14, { link: "PullOff", pick: "down" }), ev(12, { pick: "pull", span: 3 }), null, null,
       // Bar 2: ii7 up -> V7 down -> resolve Imaj7
       ev(2, { accent: true, pick: "down" }), ev(5, { pick: "up" }), ev(9, { pick: "down" }), ev(12, { pick: "up" }),
       ev(17, { accent: true, pick: "down" }), ev(14, { pick: "up" }), ev(11, { pick: "down" }), ev(7, { pick: "up" }),
@@ -1257,7 +1341,8 @@ export function compileLickSteps(
   root: number,
   tuning: number[],
   fixedStartFret?: number,
-): {
+): (LickExpression & {
+  heldFrom?: number;
   notes: DrillNote[];
   key?: number;
   nextKey?: number;
@@ -1267,7 +1352,7 @@ export function compileLickSteps(
   pick?: DrillPickDirection;
   accent?: boolean;
   marker?: string;
-}[] {
+})[] {
   const def = lickDefinitions[pattern];
   if (!def) return [];
 
@@ -1306,13 +1391,18 @@ export function compileLickSteps(
   let prevNote: DrillNote | undefined;
   let forceNextNote: DrillNote | undefined;
 
-  return def.events.map((item, index) => {
+  let previousPair: [DrillNote, DrillNote] | undefined;
+  let attack = -1;
+  const steps: ReturnType<typeof compileLickSteps> = def.events.map((item, index) => {
     const barIndex = Math.floor(index / stepsPerBar);
     const barMarker = index % stepsPerBar === 0 ? backingBars[barIndex]?.chordName : undefined;
     if (!item) {
       forceNextNote = undefined;
-      return { notes: [], marker: barMarker };
+      return { notes: [], marker: barMarker, heldFrom: index < attack + (def.events[attack]?.span ?? 1) ? index - attack : undefined };
     }
+    attack = index;
+    const { span, velocity, gate, bend, release, vibrato } = item;
+    const expression = { span, velocity, gate, bend, release, vibrato };
     const eventKey = item.keyOffset !== undefined ? pitchClass(root + item.keyOffset) : undefined;
     const eventNextKey = item.nextKeyOffset !== undefined ? pitchClass(root + item.nextKeyOffset) : undefined;
 
@@ -1336,7 +1426,17 @@ export function compileLickSteps(
           const fretSpan = Math.abs(b.fret - a.fret);
           if (fretSpan > 4) continue;
           const anchorDist = prevNote ? Math.abs(a.fret - prevNote.fret) + Math.abs(a.string - prevNote.string) * 1.4 : Math.abs(a.fret - def.preferMinFret);
-          const score = fretSpan * 3 + (b.string - a.string) * 2 + anchorDist;
+          const previous = def.events[index - 1];
+          const following = def.events[index + 1];
+          const fromPair = !!previous?.link && Array.isArray(previous.semi);
+          const toPair = !!item.link && following && Array.isArray(following.semi);
+          const canLink = !toPair || (following.semi as readonly number[]).every((offset, i) => {
+            const fret = baseMidi + offset - tuning[i ? b.string : a.string];
+            return fret >= 0 && fret <= MAX_FRET;
+          });
+          const samePair = !fromPair || (previousPair?.[0].string === a.string && previousPair[1].string === b.string);
+          const score = fretSpan * 3 + (b.string - a.string) * 2 + anchorDist
+            + (samePair ? 0 : 200) + (canLink ? 0 : 100);
           if (score < bestPairScore) {
             bestPairScore = score;
             pair = [a, b];
@@ -1355,9 +1455,11 @@ export function compileLickSteps(
           }
         }
       }
+      previousPair = pair;
       const chosen: DrillNote[] = pair ?? (loCands[0] ? [loCands[0]] : hiCands[0] ? [hiCands[0]] : []);
       if (chosen[0]) prevNote = chosen[0];
       return {
+        ...expression,
         notes: chosen,
         key: eventKey,
         nextKey: eventNextKey,
@@ -1374,7 +1476,7 @@ export function compileLickSteps(
     let chosen: DrillNote | undefined = forceNextNote;
     forceNextNote = undefined;
 
-    if (!chosen) {
+    if (!chosen || item.link) {
       let cands: DrillNote[];
       if (strictWindow && eventKey !== undefined) {
         const targetPc = pitchClass(eventKey + item.semi);
@@ -1395,15 +1497,24 @@ export function compileLickSteps(
         while (nextMidi > highMidi) nextMidi -= 12;
         let bestPair: [DrillNote, DrillNote] | undefined;
         let bestScore = Infinity;
-        for (const a of cands) {
+        // Keep an incoming link on its string. Prefer a position that fits the
+        // entire run so the middle note can also start the next transition.
+        for (const a of chosen ? [chosen] : cands) {
           const nextFret = nextMidi - tuning[a.string];
           if (nextFret < 0 || nextFret > MAX_FRET || Math.abs(nextFret - a.fret) > 6) continue;
           const b: DrillNote = { string: a.string, fret: nextFret, midi: nextMidi };
           const dist = prevNote
             ? Math.abs(a.fret - prevNote.fret) * 1.4 + Math.abs(a.string - prevNote.string) * 2
             : Math.abs(a.fret - def.preferMinFret) + Math.abs(a.string - def.preferLowString) * 1.2;
-          if (dist < bestScore) {
-            bestScore = dist;
+          let score = dist;
+          for (let j = index + 1; def.events[j]?.link; j++) {
+            const target = def.events[j + 1]?.semi;
+            if (typeof target !== "number") break;
+            const fret = baseMidi + target - tuning[a.string];
+            if (fret < 0 || fret > MAX_FRET) { score += 100; break; }
+          }
+          if (score < bestScore) {
+            bestScore = score;
             bestPair = [a, b];
           }
         }
@@ -1413,6 +1524,7 @@ export function compileLickSteps(
         }
       }
 
+      if (item.bend && cands.some(n => n.fret > 0)) cands = cands.filter(n => n.fret > 0);
       if (!chosen && cands.length) {
         chosen = cands.reduce((best, cand) => {
           const scoreOf = (n: DrillNote) => prevNote
@@ -1427,6 +1539,7 @@ export function compileLickSteps(
     prevNote = chosen;
     const effectiveLink = item.link && forceNextNote && forceNextNote.string === chosen.string ? item.link : undefined;
     return {
+      ...expression,
       notes: [chosen],
       key: eventKey,
       nextKey: eventNextKey,
@@ -1438,4 +1551,15 @@ export function compileLickSteps(
       marker: barMarker,
     };
   });
+  for (const [index, step] of steps.entries()) {
+    const next = steps[index + 1];
+    if (step.link && !step.notes.every(n => next?.notes.some(m => m.string === n.string))) {
+      step.link = undefined;
+      step.slide = undefined;
+    }
+    if ((step.pick === "hammer" || step.pick === "pull") && !steps[index - 1]?.link) {
+      step.pick = undefined;
+    }
+  }
+  return steps;
 }
