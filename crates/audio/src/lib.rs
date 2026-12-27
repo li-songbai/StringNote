@@ -628,7 +628,7 @@ impl Playback {
 
     pub fn tab_count_in_progress(&self) -> Option<f64> {
         let elapsed = self.player.get_pos().as_secs_f64();
-        (elapsed < self.count_in_seconds).then(|| elapsed / self.count_in_seconds)
+        (elapsed < self.count_in_seconds).then_some(elapsed / self.count_in_seconds)
     }
 
     pub fn position(&self) -> f64 {
