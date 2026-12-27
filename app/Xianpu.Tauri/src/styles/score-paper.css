@@ -72,24 +72,47 @@
 .score-header { padding: 16px 20px 12px; border-bottom: 1px solid var(--border); text-align: center; color: var(--ink); }
 .score-header h1 { margin: 0 0 10px; font-size: clamp(22px, 2.35vw, 28px); font-weight: 750; letter-spacing: -.012em; line-height: 1.3; overflow-wrap: anywhere; color: var(--ink); }
 .score-header h1 input { width: min(100%, 32em); text-align: center; outline-offset: 4px; color: var(--ink); font-weight: inherit; letter-spacing: inherit; }
-.score-header-paged { padding: 10px 16px; }
-.score-header-fields { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 7px; }
+.score-header-compact { padding: 6px 14px; text-align: left; }
+.score-header-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.score-header-identity { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 260px; }
+.score-header-compact h1 { margin: 0; font-size: 16.5px; font-weight: 750; line-height: 1.25; min-width: 0; flex: 0 1 auto; }
+.score-header-compact h1 input {
+  width: clamp(6em, 15vw, 15em); max-width: 100%; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px;
+  text-align: left; background: transparent; transition: border-color .14s ease, background-color .14s ease;
+}
+.score-header-compact h1 input:hover { border-color: var(--input-border); background: var(--subtle); }
+.score-header-compact h1 input:focus-visible { outline: none; border-color: var(--brand); background: var(--paper); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 14%, transparent); }
+.score-header-summary-trigger {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 28px;
+  padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--subtle); color: var(--muted); font-size: 12px; font-weight: 550; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
+}
+.score-header-summary-trigger:hover { border-color: var(--input-border); background: var(--canvas); color: var(--ink); }
+.score-header-summary-trigger:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.score-header-popover-input { width: 100%; min-height: 36px; border-radius: 8px; padding: 0 10px; border-color: var(--input-border); background: var(--paper); }
+.score-header-popover-input input { width: 100%; text-align: left; font-size: 13px; }
+.score-header-dot { color: var(--muted); font-weight: 600; user-select: none; }
+.score-header-paged { padding: 7px 14px; }
+.score-header-fields { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.score-header-compact .score-header-fields { justify-content: flex-end; gap: 5px; }
 .score-header-field {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--subtle);
   transition: border-color .14s ease, background-color .14s ease;
 }
 .score-header-field:hover { border-color: var(--input-border); }
-.score-header-field > span { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.score-header-field input { border: 0; color: var(--ink); background: transparent; font: inherit; font-size: 13px; font-weight: 600; }
-.score-header-field input { width: 3.4em; text-align: center; font-variant-numeric: tabular-nums; }
-.score-header-artist input { width: 7.5em; }
+.score-header-field > span { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.score-header-field input { border: 0; color: var(--ink); background: transparent; font: inherit; font-size: 12.5px; font-weight: 600; }
+.score-header-field input { width: 3.1em; text-align: center; font-variant-numeric: tabular-nums; }
+.score-header-artist input { width: 6.5em; text-align: left; }
 .score-header-field:focus-within { border-color: var(--brand); background: var(--paper); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 14%, transparent); }
 .score-header-field input:focus-visible { outline: 0; }
 .score-header-select[data-slot="select-trigger"] {
-  height: 26px; min-width: 44px; padding: 0 2px 0 4px; gap: 3px;
+  height: 24px; min-width: 40px; padding: 0 2px 0 3px; gap: 2px;
   border: 0; border-radius: 999px; background: transparent; color: var(--ink);
-  font-size: 13px; font-weight: 650; box-shadow: none;
+  font-size: 12.5px; font-weight: 650; box-shadow: none;
 }
 .score-header-select[data-slot="select-trigger"]:hover { background: transparent; color: var(--brand); }
 .score-header .score-header-field { border-color: transparent; background: var(--subtle); border-radius: 7px; }
@@ -99,7 +122,7 @@
 .score-header .score-header-select[data-slot="select-trigger"] { color: var(--ink); }
 .score-header .score-header-field:focus-within { border-color: var(--brand); background: var(--paper); }
 .score-header-harmony {
-  height: 30px; padding-inline: 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  height: 28px; padding-inline: 9px; border-radius: 7px; font-size: 12px; font-weight: 600;
   color: var(--tint-ink); border-color: var(--tint-border); background: var(--tint);
 }
 .score-header-harmony:hover { filter: brightness(0.96); }
@@ -121,7 +144,20 @@
 .library-menu-item[data-disabled] { color: var(--muted); }
 .library-menu-separator { height: 1px; margin: 4px 5px; background: var(--border); }
 .paper-slot { position: absolute; z-index: 1; padding: 0; border: 0; background: transparent; }
-.paper-slot[data-needs-fingering] { cursor: pointer; border-bottom: 1px dashed color-mix(in srgb, var(--brand) 70%, transparent); }
+.paper-slot[data-needs-fingering] {
+  cursor: pointer;
+  border-radius: 5px;
+  border: 1px dashed color-mix(in srgb, var(--brand) 52%, transparent);
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.paper-slot[data-needs-fingering]:hover,
+.paper-slot[data-needs-fingering]:focus-visible {
+  border-style: solid;
+  border-color: var(--brand);
+  outline: none;
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
 .paper-slot:hover, .paper-slot:focus-visible, .paper-drop-slot {
   border-radius: 3px;
   outline: 1px solid var(--brand);

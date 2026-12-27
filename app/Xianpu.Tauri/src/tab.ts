@@ -1,4 +1,4 @@
-import type { ScorePaint } from "./score-paint";
+import { fillRoundedRect, type ScorePaint } from "./score-paint";
 import { lightScorePalette, type ScorePalette } from "./score-palette";
 import { guitarTunings, noteName } from "./tunings";
 
@@ -522,10 +522,11 @@ function drawMeter(context: ScorePaint, meter: string, center: number, top: numb
 }
 
 function drawColumnTechniques(context: ScorePaint, part: Fragment, notes: TabNote[], top: number,
-  cellX: (column: number) => number, bendLift: number, palette: ScorePalette) {
+  cellX: (column: number) => number, bendLift: number, palette: ScorePalette, partRight?: number) {
   const metas = part.bar.ColumnMetas.filter((mark) => !mark.IsRest && mark.Column >= part.first && mark.Column < part.end)
     .sort((a,b) => a.Column - b.Column);
   context.save();
+  const slaps: number[] = [];
   for (const mark of metas) {
     const center = cellX(mark.Column);
     const { strum, accent } = tabColumnExpression(mark);
@@ -535,8 +536,14 @@ function drawColumnTechniques(context: ScorePaint, part: Fragment, notes: TabNot
       drawLine(context, center - 3.2, top - 28 - bendLift, center + 3.2, top - 25.6 - bendLift);
       drawLine(context, center + 3.2, top - 25.6 - bendLift, center - 3.2, top - 23 - bendLift);
     }
-    if (strum === 3 || strum === 5) label(context, strum === 3 ? "×" : "打板", center - 3, top - 12, palette.ink, `bold 9px ${sans}`);
-    else if (strum) {
+    if (strum === 3) {
+      const font = `bold 9.5px ${sans}`;
+      context.font = font;
+      const w = context.measureText("×").width;
+      label(context, "×", center - w / 2, top - 11, palette.emphasis, font);
+    } else if (strum === 5) {
+      slaps.push(mark.Column);
+    } else if (strum) {
       const strings = notes.filter((note) => note.Column === mark.Column).map((note) => note.StringIndex);
       const upper = strings.length > 1 ? Math.min(...strings) : 0, lower = strings.length > 1 ? Math.max(...strings) : 5;
       const arrowX = (center + cellX(mark.Column - .5)) / 2;
@@ -556,6 +563,29 @@ function drawColumnTechniques(context: ScorePaint, part: Fragment, notes: TabNot
         drawLine(context, arrowX + 2.5, tip + direction * 4, arrowX, tip);
       }
     }
+  }
+  const hasBetween = (leftCol: number, rightCol: number) =>
+    notes.some((n) => n.Column > leftCol && n.Column < rightCol) ||
+    part.bar.ColumnMetas.some((m) => m.Column > leftCol && m.Column < rightCol && (m.IsRest || tabColumnExpression(m).strum !== 5));
+  for (let at = 0; at < slaps.length;) {
+    const startIdx = at;
+    const firstCol = slaps[at++];
+    let lastCol = firstCol;
+    while (at < slaps.length && !hasBetween(lastCol, slaps[at]) && cellX(slaps[at]) - cellX(lastCol) <= 68) lastCol = slaps[at++];
+    context.fillStyle = palette.emphasis;
+    for (let idx = startIdx; idx < at; idx++) {
+      const cx = cellX(slaps[idx]);
+      context.beginPath();
+      context.arc(cx, top - 8.5, 2.1, 0, Math.PI * 2);
+      context.fill();
+    }
+    const captionFont = `bold 8.5px ${sans}`;
+    context.font = captionFont;
+    const captionWidth = context.measureText("打板").width;
+    const midX = (cellX(firstCol) + cellX(lastCol)) / 2;
+    const maxLeft = partRight !== undefined ? partRight - captionWidth - 2 : midX - captionWidth / 2;
+    const textX = Math.min(maxLeft, midX - captionWidth / 2);
+    label(context, "打板", textX, top - 14.2, palette.emphasis, captionFont);
   }
   for (const [text, predicate, color] of [
     ["P.M.", (mark: TabColumnMeta) => mark.PalmMute, palette.secondary],
@@ -804,7 +834,7 @@ function drawFragment(
     context.restore();
   }
   drawPitchMarks(context, part, notes, x, top, cellX, bends, palette);
-  drawColumnTechniques(context, part, notes, top, cellX, bendLift, palette);
+  drawColumnTechniques(context, part, notes, top, cellX, bendLift, palette, right);
   for (const note of notes) {
     const center = cellX(note.Column);
     const stringY = top + note.StringIndex * spacing;
@@ -812,7 +842,7 @@ function drawFragment(
     const fret = displayFret(note);
     const fretWidth = context.measureText(fret).width;
     context.fillStyle = palette.paper;
-    context.fillRect(center - fretWidth / 2 - 1, stringY - 5, fretWidth + 2, 10);
+    context.fillRect(center - fretWidth / 2 - 1.8, stringY - 5.2, fretWidth + 3.6, 10.4);
     label(context, fret, center - fretWidth / 2, stringY + 3, palette.ink, `bold 10px ${mono}`);
     const { technique } = tabArticulation(note);
     if (technique === 11) label(context, "T", center + fretWidth / 2 + 1, stringY - 3, palette.accent, `bold 8px ${sans}`);
@@ -933,7 +963,7 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
           context.font = `bold 11px ${sans}`;
           const badge = context.measureText(title).width + 12;
           context.fillStyle = palette.badgeFill;
-          context.fillRect(x, y + 5, badge, 17);
+          fillRoundedRect(context, x, y + 5, badge, 17, 4.5);
           label(context, title, x + 6, y + 17, palette.accent, `bold 11px ${sans}`);
           const tuning = tabTuning(section);
           const tuningName = tuning.some((pitch, string) => pitch !== guitarTunings.standard.midi[string])
@@ -962,8 +992,9 @@ export function layoutTabRows(section: TabSection, x: number, width: number, edi
             continue;
           }
           if (slide) {
+            const pad = !edge && to - from > 4.5 ? .8 : 0;
             const rise = slide * Math.min(2.6, (to - from) * .32);
-            drawLine(context, from, stringY + (edge === "incoming" ? 0 : rise), to,
+            drawLine(context, from + pad, stringY + (edge === "incoming" ? 0 : rise), to - pad,
               stringY - (edge === "outgoing" ? 0 : rise));
           } else {
             const base = stringY - 3.6;

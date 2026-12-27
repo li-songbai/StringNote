@@ -1,6 +1,6 @@
 import { layoutTabRows, tabKind, type TabSection } from "./tab";
-import { drawChordDiagram, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "./chord-diagram";
-import type { ScorePaint } from "./score-paint";
+import { drawChordDiagram, hasNonstandardChordTuning, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "./chord-diagram";
+import { fillRoundedRect, type ScorePaint } from "./score-paint";
 import { lightScorePalette, type ScorePalette } from "./score-palette";
 import { chordDegreeName } from "./harmony";
 
@@ -63,7 +63,7 @@ type Block = {
     slots: { position: number; x: number; width: number }[];
     chords: { index: number; x: number; width: number; y: number; height: number }[];
   };
-  overview?: { line: number; index: number; x: number; width: number }[];
+  overview?: { line: number; index: number; name: string; x: number; width: number }[];
   tabSection?: number;
   boxes?: ReturnType<typeof layoutTabRows>[number]["boxes"];
 };
@@ -93,19 +93,30 @@ function wrap(text: string, context: CanvasRenderingContext2D, available: number
   return rows;
 }
 
+const placeholderDiagramShape: Voicing = { id: "fit", frets: [0, 0, 0, 0, 0, 0], fingers: [0, 0, 0, 0, 0, 0] };
+
 export function fitsSingleLyricRow(context: CanvasRenderingContext2D, line: Line) {
   const available = width - 2 * margin;
+  const isStacked = !line.IsReferenceLine && line.AltLyrics.length > 0;
+  const textLimit = available - (isStacked ? verseGutter : 0);
   context.font = lyricFont;
-  if ([line.Text, ...line.AltLyrics].some((text) => context.measureText(text).width > available)) return false;
-  let occupied = -2;
-  return line.Chords.every((chord) => {
-    context.font = lyricFont;
-    const x = Math.max(0, context.measureText(line.Text.slice(0, chord.Position)).width - (chord.BeforeChar ? 8 : 0));
-    context.font = `bold 14px ${typeface}`;
-    if (x < occupied + 2) return false;
-    occupied = x + context.measureText(chord.Name).width;
-    return occupied <= available;
-  });
+  if ([line.Text, ...line.AltLyrics].some((text) => context.measureText(text).width > textLimit)) return false;
+  if (isStacked && line.AltLyrics.some((text) => [...text].reduce((cells, glyph) => cells + halfCells(glyph), 0) * stackedHalfCell > textLimit)) {
+    return false;
+  }
+  const markers = new Map<number, LyricMarker[]>();
+  const sorted = line.Chords.map((chord, index) => ({ chord, index }))
+    .sort((a, b) => a.chord.Position - b.chord.Position || Number(b.chord.BeforeChar) - Number(a.chord.BeforeChar));
+  for (const { chord, index } of sorted) {
+    const position = Math.max(0, Math.min(chord.Position, line.Text.length));
+    const offset = position > 0 && /[\uDC00-\uDFFF]/.test(line.Text[position] ?? "") ? position - 1 : position;
+    context.font = chordFont;
+    const labelWidth = Math.max(12, context.measureText(chord.Name).width);
+    const marker: LyricMarker = { index, label: chord.Name, width: labelWidth, shape: placeholderDiagramShape, before: chord.BeforeChar };
+    if (!markers.has(offset)) markers.set(offset, []);
+    markers.get(offset)!.push(marker);
+  }
+  return spacedLyricBands(line, context, markers, available, isStacked).length === 1;
 }
 
 function textBlock(height: number, runs: TextRun[], group?: symbol): Block {
@@ -372,14 +383,14 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
       if (top) {
         if (partWidth) {
           ctx.fillStyle = palette.badgeFill;
-          ctx.fillRect(margin, y + 3, partWidth, 20);
+          fillRoundedRect(ctx, margin, y + 3, partWidth, 20, 5);
         }
         if (repeatWidth) {
           ctx.fillStyle = palette.repeatFill;
-          ctx.fillRect(repeatX, y + 4, repeatWidth, 18);
+          fillRoundedRect(ctx, repeatX, y + 4, repeatWidth, 18, 4.5);
         }
         const ruleX = repeatWidth ? repeatX + repeatWidth + 9 : margin + partWidth + 8;
-        ctx.fillStyle = palette.refFill;
+        ctx.fillStyle = palette.divider;
         ctx.fillRect(ruleX, y + 13, Math.max(0, margin + available - ruleX), 1);
       }
       if (isStacked) {
@@ -389,8 +400,12 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
       block.draw(ctx, y, palette);
       for (const marker of row.placements) {
         if (row.text === undefined) {
-          ctx.fillStyle = palette.underline;
-          ctx.fillRect(Math.max(margin, marker.anchor - 3), y + lyricBaseline + 2, 6, 1);
+          const onGlyph = row.slots.some((slot) =>
+            slot.text.trim().length > 0 && marker.anchor >= slot.x - 0.5 && marker.anchor <= slot.x + slot.width + 0.5);
+          if (onGlyph) {
+            ctx.fillStyle = palette.underline;
+            ctx.fillRect(Math.max(margin, marker.anchor - 3), y + lyricBaseline + 2, 6, 1);
+          }
         }
         if (!marker.shape) continue;
         const diagramX = marker.x - 3;
@@ -662,6 +677,23 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options?
     }
     return diagramShapes;
   });
+  if (score.ShowTabSections !== false && !hasNonstandardChordTuning(score)) {
+    for (const section of score.TabSections ?? []) {
+      for (const bar of section.Bars ?? []) {
+        for (const mark of bar.ChordMarks ?? []) {
+          const name = mark.Text.trim();
+          if (!name) continue;
+          const shape = selectedVoicing(options?.voicings[name]);
+          if (!shape) continue;
+          const overviewId = shape.id.toLowerCase();
+          if (!seenOverviewShapes.has(overviewId)) {
+            seenOverviewShapes.add(overviewId);
+            overview.push({ line: -1, index: -1, name, shape });
+          }
+        }
+      }
+    }
+  }
   if (options?.overview) {
     const columns = 10;
     for (let offset = 0; offset < overview.length; offset += columns) {
@@ -673,7 +705,14 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options?
         if (top) ctx.fillText("谱首和弦图", margin, y + 15);
         for (const entry of entries) {
           ctx.fillStyle = palette.accent;
-          ctx.fillText(entry.name, entry.x + 5, y + top + 14);
+          ctx.font = `bold 13px ${typeface}`;
+          let labelWidth = ctx.measureText(entry.name).width;
+          if (labelWidth > 64) {
+            ctx.font = `bold 11px ${typeface}`;
+            labelWidth = ctx.measureText(entry.name).width;
+          }
+          const labelX = entry.x + Math.max(0, (72 - labelWidth) / 2);
+          ctx.fillText(entry.name, labelX, y + top + 14);
           drawChordDiagram(ctx, entry.shape, entry.x, y + top + 20, 8, palette);
         }
       } });

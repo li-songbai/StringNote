@@ -19,6 +19,14 @@ fn recognises_add9_and_sus2_without_guessing_an_inversion() {
     assert!(!score_chord_voicings("Cadd9").is_empty());
     assert!(!score_chord_voicings("Gsus2/D").is_empty());
     assert!(score_chord_voicings("Fmaj7#11").is_empty());
+
+    let f_sharp_m11 = score_chord_voicings("F#m11");
+    assert!(!f_sharp_m11.is_empty());
+    assert_eq!(f_sharp_m11[0].frets, [Some(2), None, Some(2), Some(2), Some(0), Some(0)]);
+    assert_eq!(score_chord_voicings("#Fm7-4")[0].frets, f_sharp_m11[0].frets);
+    for chord in ["Bm11", "A11", "Cmaj11", "Cadd11", "Cmadd11", "B9sus4", "E13", "Em13", "Cmaj13", "C6/9", "bEm7-5", "#G7"] {
+        assert!(!score_chord_voicings(chord).is_empty(), "{chord}");
+    }
 }
 
 #[test]

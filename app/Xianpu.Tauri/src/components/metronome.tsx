@@ -10,12 +10,14 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { usePracticeVolumes, volumePercentToGain, type Message } from "@/session";
 
-export function Metronome({ scoreBpm, compact = false, message }: {
+export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }: {
   scoreBpm?: number;
   compact?: boolean;
+  onSyncScoreBpm?: (bpm: number) => void;
   message: Message;
 }) {
-  const [bpm, setBpm] = useState(String(scoreBpm && scoreBpm >= 30 && scoreBpm <= 240 ? Math.round(scoreBpm) : 80));
+  const normalizedScoreBpm = scoreBpm && scoreBpm >= 30 && scoreBpm <= 240 ? Math.round(scoreBpm) : undefined;
+  const [bpm, setBpm] = useState(String(normalizedScoreBpm ?? 80));
   const [beats, setBeats] = useState(4);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -112,6 +114,20 @@ export function Metronome({ scoreBpm, compact = false, message }: {
 
   const displayedBpm = validTempo ? tempo : activeConfig.current.bpm;
   const meterLabel = beats === 6 ? "6/8" : `${beats}/4`;
+  const isDefaultFallback = normalizedScoreBpm === undefined && displayedBpm === 80;
+  const isTemporaryBpm = normalizedScoreBpm === undefined || displayedBpm !== normalizedScoreBpm;
+  const buttonTooltip = normalizedScoreBpm === undefined
+    ? `独立节拍器（曲谱未设 BPM，当前使用${isDefaultFallback ? "默认" : "临时"}速度 ${displayedBpm} BPM · ${meterLabel}）`
+    : isTemporaryBpm
+      ? `独立节拍器（曲谱 ${normalizedScoreBpm} BPM，当前临时速度 ${displayedBpm} BPM · ${meterLabel}）`
+      : `独立节拍器（与曲谱同步 ${displayedBpm} BPM · ${meterLabel}）`;
+  const idleBpmLabel = compact
+    ? String(displayedBpm)
+    : normalizedScoreBpm === undefined
+      ? (isDefaultFallback ? `默认 ${displayedBpm}` : `临时 ${displayedBpm}`)
+      : isTemporaryBpm
+        ? `临时 ${displayedBpm}`
+        : String(displayedBpm);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -119,15 +135,15 @@ export function Metronome({ scoreBpm, compact = false, message }: {
         <div ref={anchorRef} className="inline-flex items-center gap-0.5">
           <Button type="button" className="practice-dock-button" aria-pressed={playing} variant="outline"
             disabled={busy || (!playing && !validTempo)} onClick={() => void toggle()}
-            title={`独立节拍器（${displayedBpm} BPM · ${meterLabel}）`}>
+            title={buttonTooltip}>
             {playing ? (
               <>
                 <Square aria-hidden="true" />
-                <span className="tabular-nums">{compact ? displayedBpm : `${displayedBpm} BPM`}</span>
+                <span className="tabular-nums">{compact ? displayedBpm : `${isTemporaryBpm ? "临时 " : ""}${displayedBpm} BPM`}</span>
                 <BeatStrip active={activeBeat} beats={beats} />
               </>
             ) : (
-              <><Play aria-hidden="true" />{compact ? "拍·" : "节拍器 · "}<span className="tabular-nums">{displayedBpm}</span></>
+              <><Play aria-hidden="true" />{compact ? "拍·" : "节拍器 · "}<span className="tabular-nums">{idleBpmLabel}</span></>
             )}
           </Button>
           <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-chevron"
@@ -139,8 +155,13 @@ export function Metronome({ scoreBpm, compact = false, message }: {
       </PopoverAnchor>
       <PopoverContent side="top" align="center" sideOffset={8} collisionPadding={12} data-dock-popover="nonmodal"
         onPointerDownOutside={(event) => { if (anchorRef.current?.contains(event.target as Node)) event.preventDefault(); }}
-        className="grid w-[min(248px,calc(100vw-24px))] gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
-        <strong className="text-xs font-semibold">节拍器设置</strong>
+        className="grid w-[min(264px,calc(100vw-24px))] gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <strong className="text-xs font-semibold">练琴节拍器（临时速度）</strong>
+          <span className="text-[11px] text-muted-foreground">
+            {normalizedScoreBpm !== undefined ? `曲谱 ${normalizedScoreBpm}` : "曲谱未设"}
+          </span>
+        </div>
         <div className="flex items-center gap-1.5 text-xs">
           <span className="shrink-0">BPM</span>
           <Button type="button" size="xs" variant="outline" disabled={busy || displayedBpm <= 30}
@@ -150,6 +171,27 @@ export function Metronome({ scoreBpm, compact = false, message }: {
             disabled={busy} onChange={(event) => setBpm(event.target.value)} />
           <Button type="button" size="xs" variant="outline" disabled={busy || displayedBpm >= 240}
             onClick={() => setBpm(String(Math.min(240, displayedBpm + 5)))}>+5</Button>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>
+            {normalizedScoreBpm === undefined
+              ? "曲谱未设 BPM，此处调速不会改写原谱。"
+              : isTemporaryBpm
+                ? `临时调速，原谱仍为 ${normalizedScoreBpm} BPM。`
+                : "当前与曲谱 BPM 一致。"}
+          </span>
+          {onSyncScoreBpm && validTempo && isTemporaryBpm && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              className="h-6 shrink-0 px-2 text-[11px]"
+              onClick={() => onSyncScoreBpm(tempo)}
+            >
+              写入曲谱
+            </Button>
+          )}
         </div>
         <label className="flex items-center justify-between gap-2 text-xs">
           <span>拍号</span>

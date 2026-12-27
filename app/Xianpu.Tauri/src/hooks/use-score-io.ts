@@ -225,12 +225,18 @@ export function useScoreIo({
     });
   }
 
-  function exportFile(extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid", selected = current) {
+  function exportFile(
+    extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid",
+    selected: OpenScore | { id: string; revision: number; title: string } | null = current,
+  ) {
     setMenu("none");
     void perform(async () => {
       if (!selected || (extension === "png" && !printLayout?.fitsPng) || (extension === "pdf" && !printLayout)
         || (diagramsPending && (extension === "png" || extension === "pdf"))) return;
-      const title = selected.score.Title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
+      const isFullScore = "score" in selected;
+      if (!isFullScore && extension !== "xianpu.json" && extension !== "xianpu.zip") return;
+      const rawTitle = isFullScore ? selected.score.Title : selected.title;
+      const title = rawTitle.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
       if (extension === "xianpu.zip" && isAndroidUi()) {
         await invoke("android_share_pack", { id: selected.id, revision: selected.revision });
         message("已打开练琴包的系统分享。");
@@ -251,14 +257,14 @@ export function useScoreIo({
       if (!path) return;
       let bytes: Uint8Array;
       let midiWarning = "";
-      if (extension === "pdf" && printLayout) {
+      if (extension === "pdf" && printLayout && isFullScore) {
         bytes = await renderPdf(printLayout, (index) => message(`正在生成第 ${index} / ${printLayout.pages.length} 页…`));
-      } else if (extension === "png" && printLayout) {
+      } else if (extension === "png" && printLayout && isFullScore) {
         const output = document.createElement("canvas");
         drawScore(output, printLayout);
         const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
         bytes = await embedScoreInPng(rawPng, selected.score);
-      } else if (extension === "mid") {
+      } else if (extension === "mid" && isFullScore) {
         const playback: TabMidiStep[][] = [];
         for (const [section, tab] of selected.score.TabSections.entries()) {
           playback[section] = tab.Bars?.length

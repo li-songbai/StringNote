@@ -2,9 +2,10 @@ import logo from "../../../../assets/icons/logo64.png";
 import { usePlatform } from "@/platform";
 import { DropdownMenu } from "radix-ui";
 import {
-  Check, ChevronDown, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, HelpCircle, Moon,
-  Music, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload,
+  AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, Compass, Download, Ellipsis, Flame, FolderOpen, Guitar, HelpCircle, Moon,
+  Music, PanelLeftClose, PanelLeftOpen, PenLine, Plus, Redo2, Search, Settings, Share2, Sparkles, Sun, Undo2, Upload, X,
 } from "lucide-react";
+import { composeSaveBadgeLabel, type ComposeSaveStatus, type SongNavigationScopeInfo } from "@/lyric-draft";
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ export interface StudioHeaderProps {
   onHistory: (action: "undo" | "redo") => void;
   undoLabel?: string;
   redoLabel?: string;
+  saveStatus?: ComposeSaveStatus;
   onSaveCurrent: () => void;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   layout?: ScoreLayout;
@@ -46,6 +48,9 @@ export interface StudioHeaderProps {
   onExportFile: (extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid") => void;
   canStepSong?: { prev: boolean; next: boolean };
   onStepSong?: (delta: -1 | 1) => void;
+  songScope?: SongNavigationScopeInfo;
+  onClearSongFilters?: () => void;
+  onOpenRehearsalSetlist?: () => void;
 }
 
 export function StudioHeader({
@@ -72,6 +77,7 @@ export function StudioHeader({
   onHistory,
   undoLabel,
   redoLabel,
+  saveStatus = "saved",
   onSaveCurrent,
   perform,
   layout,
@@ -80,6 +86,9 @@ export function StudioHeader({
   onExportFile,
   canStepSong,
   onStepSong,
+  songScope,
+  onClearSongFilters,
+  onOpenRehearsalSetlist,
 }: StudioHeaderProps) {
   const { androidPractice, macosShell } = usePlatform();
   const modKey = macosShell ? "⌘" : "Ctrl ";
@@ -146,16 +155,55 @@ export function StudioHeader({
         {mode === "practice" && score?.Title && (
           <div className="studio-song-switcher flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-md p-0 text-muted-foreground hover:text-foreground"
-                disabled={busy || !canStepSong?.prev} title="上一首（Alt+←）" aria-label="上一首"
+              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+                disabled={busy || !canStepSong?.prev} title={songScope?.prevHint ?? "上一首（Alt+←）"} aria-label="上一首"
                 onClick={() => onStepSong(-1)}>
                 <ChevronLeft className="size-3.5" aria-hidden="true" />
               </Button>
             )}
-            <span className="studio-header-song px-1" title={score.Title}>{score.Title}</span>
+            <span className="studio-header-song truncate px-1" title={score.Title}>{score.Title}</span>
+            {songScope && (
+              songScope.scopeName === "曲单" && onOpenRehearsalSetlist ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onOpenRehearsalSetlist}
+                  title="查看或编辑排练曲单"
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition hover:bg-accent ${
+                    songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
+                  }`}
+                >
+                  {songScope.badge}
+                </button>
+              ) : (
+                <span
+                  title={songScope.outsideScope ? songScope.prevHint : `当前切歌范围：${songScope.badge}`}
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                    songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
+                  }`}
+                >
+                  {songScope.badge}
+                </span>
+              )
+            )}
+            {songScope?.filtered && onClearSongFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={onClearSongFilters}
+                title="清除曲库筛选，恢复在全部曲谱中切歌"
+                aria-label="清除曲库筛选"
+                className="h-5 shrink-0 gap-0.5 rounded px-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden="true" />
+                {!compactAndroid && "全部"}
+              </Button>
+            )}
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 rounded-md p-0 text-muted-foreground hover:text-foreground"
-                disabled={busy || !canStepSong?.next} title="下一首（Alt+→）" aria-label="下一首"
+              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+                disabled={busy || !canStepSong?.next} title={songScope?.nextHint ?? "下一首（Alt+→）"} aria-label="下一首"
                 onClick={() => onStepSong(1)}>
                 <ChevronRight className="size-3.5" aria-hidden="true" />
               </Button>
@@ -247,7 +295,9 @@ export function StudioHeader({
                   {exportItems}
                 </> : <>
                 {mode === "compose" && <>
-                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current} onSelect={onSaveCurrent}>保存曲谱</DropdownMenu.Item>
+                  <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current} onSelect={onSaveCurrent}>
+                    {saveStatus === "dirty" ? "保存当前歌词草稿" : saveStatus === "error" ? "重试保存歌词" : "保存曲谱"}
+                  </DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canUndo} onSelect={() => onHistory("undo")}>撤销</DropdownMenu.Item>
                   <DropdownMenu.Item className="library-menu-item studio-file-menu-item" disabled={busy || !current?.history.canRedo} onSelect={() => onHistory("redo")}>重做</DropdownMenu.Item>
                 </>}
@@ -266,9 +316,32 @@ export function StudioHeader({
           </DropdownMenu.Root>
         ) : <>
         {current && mode === "compose" && (
-          <Button type="button" size="sm" variant="ghost" className="h-8 rounded-lg px-2.5 text-[12px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground"
-            disabled={busy} onClick={onSaveCurrent} title={`编辑已实时自动保存至本地曲库 · 点击或按 ${macosShell ? "⌘S" : "Ctrl+S"} 校验同步`}>
-            <Check className="size-3.5 text-primary" aria-hidden="true" />{busy ? "保存中…" : "已自动保存"}
+          <Button type="button" size="sm"
+            variant={saveStatus === "dirty" || saveStatus === "error" ? "outline" : "ghost"}
+            data-save-status={saveStatus}
+            className={`h-8 rounded-lg px-2.5 text-[12px] font-medium ${
+              saveStatus === "error"
+                ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
+                : saveStatus === "dirty"
+                  ? "border-amber-500/45 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+            }`}
+            disabled={busy} onClick={onSaveCurrent}
+            title={
+              saveStatus === "error"
+                ? `歌词保存失败，草稿仍保留在输入框 · 点击或按 ${macosShell ? "⌘S" : "Ctrl+S"} 重试`
+                : saveStatus === "dirty"
+                  ? `原位歌词尚未提交 · 点击或按 ${macosShell ? "⌘S" : "Ctrl+S"} 保存`
+                  : `编辑已保存至本地曲库 · 点击或按 ${macosShell ? "⌘S" : "Ctrl+S"} 校验同步`
+            }>
+            {saveStatus === "error" ? (
+              <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+            ) : saveStatus === "dirty" ? (
+              <PenLine className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            ) : (
+              <Check className="size-3.5 text-primary" aria-hidden="true" />
+            )}
+            {composeSaveBadgeLabel(saveStatus)}
           </Button>
         )}
         {current && mode === "practice" && (
@@ -320,11 +393,11 @@ export function StudioHeader({
 }
 
 const workspaces = {
-  compose: { label: "写谱编曲", short: "写谱", icon: PenLine },
-  practice: { label: "上琴练曲", short: "练琴", icon: Music },
-  drill: { label: "每日练功", short: "练功", icon: Flame },
-  theory: { label: "扒谱与指板", short: "指板", icon: Compass },
-} satisfies Record<StudioMode, { label: string; short: string; icon: typeof Music }>;
+  compose: { label: "写谱编曲", short: "写谱", icon: PenLine, toggleKey: "" },
+  practice: { label: "上琴练曲", short: "练琴", icon: Music, toggleKey: "F5" },
+  drill: { label: "每日练功", short: "练功", icon: Flame, toggleKey: "F7" },
+  theory: { label: "扒谱与指板", short: "指板", icon: Compass, toggleKey: "F6" },
+} satisfies Record<StudioMode, { label: string; short: string; icon: typeof Music; toggleKey: string }>;
 
 export function WorkspaceNav({ mode, switchMode, openSettings, openShortcuts, update, bottom = false, compactRail = false, settingsActive = false, inlineSettings = false }: {
   openSettings: () => void;
@@ -351,10 +424,11 @@ export function WorkspaceNav({ mode, switchMode, openSettings, openShortcuts, up
           setCompact(!compact);
         }}><Toggle size={17} aria-hidden="true" /></button>}
       {(Object.keys(workspaces) as StudioMode[]).map((id, idx) => {
-        const { label, short, icon: Icon } = workspaces[id];
+        const { label, short, icon: Icon, toggleKey } = workspaces[id];
+        const shortcutHint = toggleKey ? `${mod}${idx + 1} · 单键 ${toggleKey} 进出` : `${mod}${idx + 1}`;
         return (
           <button key={id} type="button" aria-pressed={!settingsActive && mode === id} aria-label={label}
-            title={`${label} (${mod}${idx + 1})`} onClick={() => switchMode(id)}>
+            title={`${label} (${shortcutHint})`} onClick={() => switchMode(id)}>
             <Icon aria-hidden="true" size={20} strokeWidth={1.75} />
             {(bottom || !iconOnly) && <span>{short}</span>}
           </button>

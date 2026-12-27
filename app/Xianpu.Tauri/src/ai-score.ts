@@ -7,9 +7,9 @@ export const aiModes = { vocal: "弹唱谱", fingerstyle: "指弹谱", electric_
 export type AiMode = keyof typeof aiModes;
 
 export const tabPromptRules = [
-  "六线谱音符为 [col, str, fret, tech?, link?]。col 从 0 开始，str 为 1–6，1 是最细弦，fret 为品位、x 或倚音（如 5s7）。同拍多弦用同一列。复杂小节可单独指定 cols，上限 64。",
-  "技巧 tech 可用 b、b0.5、br、b0.5r、pb、pbr、b~、~、w~、nh、ah、ph、t、()、/ 或反斜线。连音 link 可用 h（击弦）、p（勾弦）、s（滑音）、tie。明确的推弦曲线可用对象 {col,str,fret,tech,bendCurve:[{position,semitones}]}。",
-  "metas 可填 dur（音符分母）、dot、rest、accent、pm、letRing、tuplet、strum（down/up/mute/slap/arpeggio）。小节可填 repeatStart、repeatEnd、repeatCount、ending（1 或 2）。标明拍号与调弦。",
+  "六线谱音符为 [col, str, fret, tech?, link?]。col 从 0 开始，str 为 1–6，1 是最细弦，fret 为品位、x 或倚音（如 5s7）。同拍垂直对齐的多弦音（含低音与高音闷音 x）必须共用同一 col。复杂小节可单独指定 cols，上限 64。",
+  "技巧 tech 可用 b、b0.5、br、b0.5r、pb、pbr、b~、~、w~、nh、ah、ph、t、()、/ 或反斜线。连音 link 可用 h（击弦）、p（勾弦）、s（滑音）、tie（同弦延音弧线，含跨拍与跨小节延音）。明确的推弦曲线可用对象 {col,str,fret,tech,bendCurve:[{position,semitones}]}。",
+  "metas 可填 dur（音符分母）、dot、rest、accent、pm、letRing、tuplet、strum（down/up/mute/slap/arpeggio；带方框的 x 切音扫弦填 mute，实心黑圆点击板/拍弦填 slap，竖向波浪箭头填 arpeggio）。小节可填 repeatStart、repeatEnd、repeatCount、ending（1 或 2）。标明拍号与调弦。",
 ];
 
 export function scorePrompt(mode: AiMode) {
@@ -26,7 +26,7 @@ export function scorePrompt(mode: AiMode) {
   return [
     `请忠实识别上传的吉他${aiModes[mode]}，仅返回一个 JSON 对象。不要补写原图没有的歌词、音符、和弦或演奏技巧。`,
     JSON.stringify(example, null, 2),
-    lyrics ? "和弦放在歌词对应字前，[C]爱表示在字上，[^C]爱表示在字前，行尾可标延音和弦。叠行歌词写在 alt。tabs 只录独立前奏、间奏、尾奏。间奏填 kind: interlude 和 insertAfterLine（从 0 开始的全局歌词行号）。" : "",
+    lyrics ? "和弦放在歌词对应字前，[C]爱表示在字上，[^C]爱表示在字前；句尾或句间无歌词的过渡/拖腔和弦标在该句行尾（不要压在上一句末尾实词字上）。和弦升降号后置（如 #Fm7 记为 F#m7，bEm7-5 记为 Ebm7b5，#Fm7-4 记为 F#m11）；若原图明确画出高把位或非常规和弦指法图，可用 [Am7:xx5555]（双位数用连字符如 [F#m:x-9-11-11-10-9]）附带六弦到一弦品位。按反复记号 ||:、段落标题或主副歌结构分段，不要把原图单纯的版面换行当成新段落。叠行歌词写在 alt。tabs 录独立前奏、间奏、尾奏（段落交界处独立的单音华彩/过门小节也可录为 kind: interlude，普通重复伴奏型不录进 tabs）。间奏填 kind: interlude 和 insertAfterLine（从 0 开始的全局歌词行号）。" : "",
     ...tabPromptRules,
   ].filter(Boolean).join("\n\n");
 }
@@ -46,7 +46,164 @@ function integer(value: unknown, fallback: number, min: number, max: number) {
   return number;
 }
 
-function parseLine(value: unknown): Line {
+export function parseAiPinnedShapeId(fretsRaw: unknown, fingersRaw?: unknown): string | undefined {
+  let tokens: (string | number | null)[] | undefined;
+  if (Array.isArray(fretsRaw) && fretsRaw.length === 6) {
+    tokens = fretsRaw as (string | number | null)[];
+  } else if (typeof fretsRaw === "string") {
+    const clean = fretsRaw.trim();
+    if (/^[x×\d]{6}$/i.test(clean)) tokens = [...clean];
+    else {
+      const split = clean.split(/[-\s,，]+/).filter(Boolean);
+      if (split.length === 6) tokens = split;
+    }
+  }
+  if (!tokens) return undefined;
+  const frets: (number | null)[] = [];
+  for (const item of tokens) {
+    if (item === null || item === undefined || (typeof item === "number" && item < 0) || /^[x×]$/i.test(String(item).trim())) {
+      frets.push(null);
+      continue;
+    }
+    const raw = String(item).trim();
+    if (!/^(?:0|[1-9]\d?)$/.test(raw)) return undefined;
+    const fret = Number(raw);
+    if (!Number.isInteger(fret) || fret < 0 || fret > 36) return undefined;
+    frets.push(fret);
+  }
+  if (frets.every((fret) => fret === null)) return undefined;
+  let fingerDigits = [0, 0, 0, 0, 0, 0];
+  if (Array.isArray(fingersRaw) && fingersRaw.length === 6 && fingersRaw.every((v) => Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 4)) {
+    fingerDigits = fingersRaw.map(Number);
+  } else if (typeof fingersRaw === "string" && /^[0-4]{6}$/.test(fingersRaw.trim())) {
+    fingerDigits = [...fingersRaw.trim()].map(Number);
+  }
+  const fretSpec = frets.map((fret) => fret === null ? "x" : String(fret)).join("-");
+  const fingerSpec = frets.map((fret, index) => (fret ?? 0) > 0 ? String(fingerDigits[index]) : "0").join("");
+  return `pinned:${fretSpec}:${fingerSpec}`;
+}
+
+function splitInlineChordToken(rawToken: string): { name: string; shapeId?: string } | undefined {
+  const trimmed = rawToken.trim();
+  const colon = trimmed.indexOf(":");
+  if (colon > 0) {
+    const candidateName = trimmed.slice(0, colon).trim();
+    const shapeId = parseAiPinnedShapeId(trimmed.slice(colon + 1));
+    return isChordToken(candidateName) && shapeId ? { name: candidateName, shapeId } : undefined;
+  }
+  return isChordToken(trimmed) ? { name: trimmed } : undefined;
+}
+
+function validateNativeChord(raw: unknown, lineText: string, lineNumber: number, chordNumber: number): Chord {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦：和弦项应为对象且不能为空。`);
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.Name !== "string" || !obj.Name.trim()) {
+    const hint = typeof obj.name === "string" && obj.name.trim() ? "（检测到小写 name，请改为 Name）" : "";
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦缺少 Name${hint}。`);
+  }
+  const posRaw = obj.Position;
+  if (posRaw !== undefined && (typeof posRaw !== "number" || !Number.isInteger(posRaw) || posRaw < 0 || posRaw > lineText.length)) {
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦的位置 Position 无效（须为 0–${lineText.length} 的整数）。`);
+  }
+  const position = typeof posRaw === "number" ? posRaw : 0;
+  if (position > 0 && position < lineText.length && /[\uDC00-\uDFFF]/.test(lineText[position])) {
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦的位置 Position 不能切分一个字符。`);
+  }
+  if (obj.BeforeChar !== undefined && typeof obj.BeforeChar !== "boolean") {
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦的 BeforeChar 须为布尔值。`);
+  }
+  if (obj.ShapeId !== undefined && typeof obj.ShapeId !== "string") {
+    throw new Error(`第 ${lineNumber} 句 · 第 ${chordNumber} 个和弦的 ShapeId 须为字符串。`);
+  }
+  return {
+    ...(obj as unknown as Chord),
+    Name: obj.Name.trim(),
+    Position: position,
+    BeforeChar: obj.BeforeChar === true,
+    ...(typeof obj.ShapeId === "string" ? { ShapeId: obj.ShapeId } : {}),
+  };
+}
+
+function validateNativeScore(parsed: Record<string, unknown>): Score {
+  const rawLines = parsed.Lines;
+  if (rawLines !== undefined && !Array.isArray(rawLines)) {
+    throw new Error("谱面 Lines 字段须为数组。");
+  }
+  const Lines: Line[] = (rawLines ?? []).map((rawLine, lineIdx) => {
+    const lineNo = lineIdx + 1;
+    if (!rawLine || typeof rawLine !== "object" || Array.isArray(rawLine)) {
+      throw new Error(`第 ${lineNo} 句：歌词行应为对象。`);
+    }
+    const lineObj = rawLine as Record<string, unknown>;
+    if (lineObj.Text !== undefined && typeof lineObj.Text !== "string") {
+      throw new Error(`第 ${lineNo} 句：歌词 Text 须为字符串。`);
+    }
+    const lineText = typeof lineObj.Text === "string" ? lineObj.Text : "";
+    if (lineObj.Chords !== undefined && !Array.isArray(lineObj.Chords)) {
+      throw new Error(`第 ${lineNo} 句：和弦列表 Chords 须为数组。`);
+    }
+    const Chords = (lineObj.Chords ?? []).map((item, chordIdx) =>
+      validateNativeChord(item, lineText, lineNo, chordIdx + 1));
+    if (lineObj.AltLyrics !== undefined && (!Array.isArray(lineObj.AltLyrics) || lineObj.AltLyrics.some((v) => typeof v !== "string"))) {
+      throw new Error(`第 ${lineNo} 句：叠行歌词 AltLyrics 须为字符串数组。`);
+    }
+    const AltLyrics = Array.isArray(lineObj.AltLyrics) ? (lineObj.AltLyrics as string[]) : [];
+    return { ...(lineObj as unknown as Line), Text: lineText, AltLyrics, Chords };
+  });
+
+  const rawTabs = parsed.TabSections;
+  if (rawTabs !== undefined && !Array.isArray(rawTabs)) {
+    throw new Error("谱面 TabSections 字段须为数组。");
+  }
+  const TabSections: TabSection[] = (rawTabs ?? []).map((rawSec, secIdx) => {
+    const secNo = secIdx + 1;
+    if (!rawSec || typeof rawSec !== "object" || Array.isArray(rawSec)) {
+      throw new Error(`六线谱段 ${secNo}：段落应为对象。`);
+    }
+    const secObj = rawSec as Record<string, unknown>;
+    if (secObj.Bars !== undefined && !Array.isArray(secObj.Bars)) {
+      throw new Error(`六线谱段 ${secNo}：小节列表 Bars 须为数组。`);
+    }
+    const Bars: TabBar[] = (secObj.Bars ?? []).map((rawBar, barIdx) => {
+      const barNo = barIdx + 1;
+      if (!rawBar || typeof rawBar !== "object" || Array.isArray(rawBar)) {
+        throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节：小节应为对象。`);
+      }
+      const barObj = rawBar as Record<string, unknown>;
+      if (barObj.Notes !== undefined && !Array.isArray(barObj.Notes)) {
+        throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节：音符列表 Notes 须为数组。`);
+      }
+      const Notes = ((barObj.Notes ?? []) as unknown[]).map((rawNote, noteIdx) => {
+        if (!rawNote || typeof rawNote !== "object" || Array.isArray(rawNote)) {
+          throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节 · 第 ${noteIdx + 1} 个音符：音符项应为对象。`);
+        }
+        const n = rawNote as Record<string, unknown>;
+        if (typeof n.Column !== "number" || !Number.isInteger(n.Column) || n.Column < 0
+          || typeof n.StringIndex !== "number" || !Number.isInteger(n.StringIndex) || n.StringIndex < 0 || n.StringIndex > 5
+          || typeof n.Fret !== "string" || !n.Fret.trim()) {
+          throw new Error(`六线谱段 ${secNo} · 第 ${barNo} 小节 · 第 ${noteIdx + 1} 个音符：缺少有效的 Column、StringIndex 或 Fret。`);
+        }
+        return rawNote as TabNote;
+      });
+      return { ...(barObj as unknown as TabBar), Notes, ColumnMetas: Array.isArray(barObj.ColumnMetas) ? barObj.ColumnMetas as TabBar["ColumnMetas"] : [] };
+    });
+    return { ...(secObj as unknown as TabSection), Bars };
+  });
+
+  return {
+    ...(parsed as unknown as Score),
+    Title: typeof parsed.Title === "string" ? parsed.Title : "",
+    Lines,
+    TabSections,
+  };
+}
+
+function parseLine(value: unknown, lineNumber = 1): Line {
+  if (!value || (typeof value !== "string" && (typeof value !== "object" || Array.isArray(value)))) {
+    throw new Error(`第 ${lineNumber} 句：歌词行格式无效。`);
+  }
   const line = typeof value === "string" ? { main: value } : record(value);
   const main = text(line.main ?? line.text ?? line.lyric).replace(/[\r\n]/g, "");
   let lyrics = "";
@@ -54,19 +211,38 @@ function parseLine(value: unknown): Line {
   const chords: Chord[] = [];
   for (const match of main.matchAll(/\[(\^?)([^\[\]\r\n]+)\]/g)) {
     lyrics += main.slice(cursor, match.index);
-    if (isChordToken(match[2])) chords.push({ Position: lyrics.length, Name: match[2].trim(), BeforeChar: match[1] === "^" });
-    else lyrics += match[0];
+    const parsedChord = splitInlineChordToken(match[2]);
+    if (parsedChord) {
+      chords.push({
+        Position: lyrics.length,
+        Name: parsedChord.name,
+        BeforeChar: match[1] === "^",
+        ...(parsedChord.shapeId ? { ShapeId: parsedChord.shapeId } : {}),
+      });
+    } else lyrics += match[0];
     cursor = match.index + match[0].length;
   }
   lyrics += main.slice(cursor);
-  if (!chords.length) {
-    for (const item of list(line.chords)) {
-      const chord: Record<string, unknown> = Array.isArray(item) ? { position: item[0], name: item[1] } : record(item);
-      const position = integer(chord.position ?? chord.pos, -1, 0, lyrics.length);
+  if (!chords.length && line.chords !== undefined) {
+    if (!Array.isArray(line.chords)) throw new Error(`第 ${lineNumber} 句：chords 须为数组。`);
+    for (const [chordIdx, item] of line.chords.entries()) {
+      const chordLabel = `第 ${lineNumber} 句 · 第 ${chordIdx + 1} 个和弦`;
+      if (!item || (typeof item !== "object")) throw new Error(`${chordLabel}：和弦项不能为空。`);
+      const chord: Record<string, unknown> = Array.isArray(item) ? { position: item[0], name: item[1], frets: item[2] } : record(item);
+      const rawName = text(chord.name).trim();
+      if (!rawName) throw new Error(`${chordLabel}缺少 Name。`);
+      const position = atScoreLocation(chordLabel, () => integer(chord.position ?? chord.pos, -1, 0, lyrics.length));
       if (position > 0 && position < lyrics.length && /[\uDC00-\uDFFF]/.test(lyrics[position])) {
-        throw new Error("和弦字位不能切分一个字符。");
+        throw new Error(`${chordLabel}：和弦字位不能切分一个字符。`);
       }
-      chords.push({ Position: position, Name: text(chord.name).trim(), BeforeChar: (chord.beforechar ?? chord.before) === true });
+      const inline = splitInlineChordToken(rawName);
+      const shapeId = parseAiPinnedShapeId(chord.frets, chord.fingers) ?? inline?.shapeId;
+      chords.push({
+        Position: position,
+        Name: inline?.name ?? rawName,
+        BeforeChar: (chord.beforechar ?? chord.before) === true,
+        ...(shapeId ? { ShapeId: shapeId } : {}),
+      });
     }
   }
   const alt = line.alt ?? line.altlyrics;
@@ -155,23 +331,26 @@ export function parseAiScore(raw: string, compactPhrases?: (score: Score, bounda
   const root = record(parsed);
   if (!root.mode && !root.parts && !root.sections && !root.tabs && (Object.hasOwn(root, "tabsections")
       || list(root.lines).some((line) => line && typeof line === "object" && (Object.hasOwn(line, "Text") || Object.hasOwn(line, "Chords"))))) {
-    return parsed as Score;
+    return validateNativeScore(parsed as Record<string, unknown>);
   }
   const mode = text(root.mode).toLowerCase();
   const arranged = mode === "electric_solo";
   const capo = text(root.capo).trim();
   const capoFret = Number(capo.match(/\d+/)?.[0] ?? 0);
   const boundaries = new Set<Line>();
-  const Lines = root.parts === undefined ? list(root.lines).map(parseLine) : list(root.parts).flatMap((value) => {
-    const part = record(value);
-    const lines = list(part.lines).map(parseLine);
-    if (lines[0]) {
-      lines[0].PartTitle = text(part.title).trim();
-      lines[0].RepeatCount = integer(part.repeat, 1, 1, 16);
-      boundaries.add(lines[0]);
-    }
-    return lines;
-  });
+  let globalLineNo = 0;
+  const Lines = root.parts === undefined
+    ? list(root.lines).map((item) => parseLine(item, ++globalLineNo))
+    : list(root.parts).flatMap((value) => {
+      const part = record(value);
+      const lines = list(part.lines).map((item) => parseLine(item, ++globalLineNo));
+      if (lines[0]) {
+        lines[0].PartTitle = text(part.title).trim();
+        lines[0].RepeatCount = integer(part.repeat, 1, 1, 16);
+        boundaries.add(lines[0]);
+      }
+      return lines;
+    });
   const TabSections = [...list(root.tabs), ...list(root.sections)].map((value, index): TabSection => {
     const section = record(value);
     const kind = text(section.kind).toLowerCase() || (arranged ? "interlude" : "");

@@ -9,7 +9,7 @@ import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { chooseSaveDestination as saveDialog } from "@/platform/file-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { AudioLines, ChevronDown, ChevronUp, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronUp, Download, Flame, Layers2, ListMusic, Metronome, Minus, Play, Plus, Repeat2, RotateCcw, Search, SlidersHorizontal, Square, Star, TimerReset, TrendingUp, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { checkedLegacyDrillLog } from "@/legacy-drill-log";
@@ -126,6 +126,8 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
   const libraryId = useId();
   const [planOpen, setPlanOpen] = useState(() => !mobileLearning && window.innerHeight > 800);
   const [planIndex, setPlanIndex] = useState(0);
+  const [drillSearch, setDrillSearch] = useState("");
+  const [drillGroupFilter, setDrillGroupFilter] = useState("");
   const [workout, setWorkout] = useState<Workout | null>(null);
   const [timeLeft, setTimeLeft] = useState(0);
   const transition = useRef<() => void>(() => {});
@@ -785,12 +787,12 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
         </div>
         <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">
-            <Flame className="size-3.5 text-primary" aria-hidden="true" />
+            <Flame className="size-3.5 text-[var(--brand-ink)]" aria-hidden="true" />
             <span>连续 {stats.streak} 天 · 今日 {stats.todaySessions} 次 · 打卡 {stats.todayStamps} 次</span>
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
             今日累计 <strong className="font-semibold text-foreground">{Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟</strong>
-            {stats.bestBpm > 0 ? <> · 本课最高 <strong className="font-semibold text-primary">{stats.bestBpm} BPM</strong></> : ""}
+            {stats.bestBpm > 0 ? <> · 本课最高 <strong className="font-semibold text-[var(--brand-ink)]">{stats.bestBpm} BPM</strong></> : ""}
           </div>
           {(stats.legacyTodayMinutes > 0 || stats.legacyTodayDrills > 0) && <div className="mt-1 text-[11.5px] text-muted-foreground">
             今日旧版记录：{stats.legacyTodayMinutes} 分钟 · {stats.legacyTodayDrills} 项
@@ -823,40 +825,107 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           </div>
           </div>}
         </div>
+        <div className="grid gap-1.5 border-b border-border bg-secondary/35 px-3 py-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="搜索练习目录"
+              placeholder={`搜索 ${drillPresets.length} 项练习…`}
+              className="h-7.5 pl-7.5 pr-7 text-xs"
+              value={drillSearch}
+              onChange={(event) => setDrillSearch(event.target.value)}
+            />
+            {drillSearch && (
+              <button
+                type="button"
+                aria-label="清空练习搜索"
+                onClick={() => setDrillSearch("")}
+                className="absolute right-1.5 top-1.5 inline-flex size-4.5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <StudioSelect
+              label="按练习分组筛选"
+              className="min-w-0 flex-1"
+              value={drillGroupFilter}
+              options={[["", `全部分组 (${drillPresets.length})`], ...groups.map((g) => [g, `${g} (${drillPresets.filter((entry) => entry.group === g).length})`] as const)]}
+              onChange={setDrillGroupFilter}
+            />
+            {(drillSearch.trim() || drillGroupFilter) && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="h-6.5 shrink-0 px-2 text-[11px]"
+                onClick={() => { setDrillSearch(""); setDrillGroupFilter(""); }}
+              >
+                重置
+              </Button>
+            )}
+          </div>
+        </div>
         <div ref={directoryRef} className="min-h-0 min-w-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-3" aria-label="练习目录">
-          {groups.map((group) => (
-            <DrillDirectoryDisclosure key={group} compact={mobileLearning} group label={group} hint={String(drillPresets.filter((entry) => entry.group === group).length)}>
-              <div hidden={mobileLearning} className="px-2 pb-1.5 text-[11.5px] font-semibold tracking-wide text-muted-foreground">{group}</div>
-              <div className="grid gap-1">
-                {drillPresets.filter((entry) => entry.group === group).map((entry) => {
-                  const active = entry.id === preset.id;
-                  const idx = drillPresets.indexOf(entry) + 1;
-                  return (
-                    <button key={entry.id} type="button" disabled={running || !!workout}
-                      ref={active ? activePresetRef : undefined} aria-current={active ? "true" : undefined} title={entry.title}
-                      onClick={() => {
-                        setId(entry.id); setBpm(entry.bpm);
-                        syncPresetBoard(entry);
-                        if (mobileLearning) {
-                          sessionRef.current?.focus({ preventScroll: true });
-                          scrollWithinViewport(sessionRef.current);
-                        }
-                      }}
-                      className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
-                        active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
-                      }`}>
-                      <span className={`inline-flex h-5.5 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums ${
-                        active ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
-                      }`}>
-                        {String(idx).padStart(2, "0")}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </DrillDirectoryDisclosure>
-          ))}
+          {(() => {
+            const needle = drillSearch.trim().toLowerCase();
+            const filteredEntries = drillPresets.filter((entry, idx) => {
+              if (drillGroupFilter && entry.group !== drillGroupFilter) return false;
+              if (!needle) return true;
+              const num = String(idx + 1).padStart(2, "0");
+              const hay = `${num} ${entry.title} ${entry.group} ${entry.tip}`.toLowerCase();
+              return hay.includes(needle);
+            });
+            const visibleGroups = groups.filter((group) => filteredEntries.some((entry) => entry.group === group));
+            if (!visibleGroups.length) {
+              return (
+                <div className="grid justify-items-center gap-2 rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                  <span>没有匹配的练习条目</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => { setDrillSearch(""); setDrillGroupFilter(""); }}>
+                    清除筛选
+                  </Button>
+                </div>
+              );
+            }
+            return visibleGroups.map((group) => {
+              const items = filteredEntries.filter((entry) => entry.group === group);
+              return (
+                <DrillDirectoryDisclosure key={group} compact={mobileLearning} group label={group} hint={String(items.length)}>
+                  <div hidden={mobileLearning} className="px-2 pb-1.5 text-[11.5px] font-semibold tracking-wide text-muted-foreground">{group}</div>
+                  <div className="grid gap-1">
+                    {items.map((entry) => {
+                      const active = entry.id === preset.id;
+                      const idx = drillPresets.indexOf(entry) + 1;
+                      return (
+                        <button key={entry.id} type="button" disabled={running || !!workout}
+                          ref={active ? activePresetRef : undefined} aria-current={active ? "true" : undefined} title={entry.title}
+                          onClick={() => {
+                            setId(entry.id); setBpm(entry.bpm);
+                            syncPresetBoard(entry);
+                            if (mobileLearning) {
+                              sessionRef.current?.focus({ preventScroll: true });
+                              scrollWithinViewport(sessionRef.current);
+                            }
+                          }}
+                          className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                            active ? "bg-accent font-semibold text-accent-foreground shadow-2xs ring-1 ring-[var(--tint-border)]" : "text-foreground/85 hover:bg-secondary"
+                          }`}>
+                          <span className={`inline-flex h-5.5 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums ${
+                            active ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
+                          }`}>
+                            {String(idx).padStart(2, "0")}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </DrillDirectoryDisclosure>
+              );
+            });
+          })()}
         </div>
         </DrillDirectoryDisclosure>
       </Card>}
@@ -1134,7 +1203,7 @@ export function TheoryDrill({ root, boardScale = "major", tuning, tone = "steel"
           </p>}
           <div className="daily-gym-play-status" data-playing={running || undefined}>
           {running ? (
-            <output className="text-sm font-semibold text-primary">
+            <output className="text-sm font-semibold text-[var(--brand-ink)]">
               {!step
                 ? (countBeat > 0 ? `预备第 ${countBeat} / 4 拍 · 第 4 拍后开始跟练` : preparingAudio ? "准备音色…" : "准备跟练…")
                 : `第 ${Math.floor(current / (4 * preset.subdivision)) + 1} 小节 · ${step.key === undefined ? "" : pitchNames[step.key] + " 调 · "}${step.notes.length ? step.notes.map((note) => noteName(note.midi)).join(" / ") : "休止"}`}

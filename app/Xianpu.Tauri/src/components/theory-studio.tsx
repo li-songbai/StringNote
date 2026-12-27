@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { AudioLines, BookOpen, Bookmark, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Clock3, Grid2X2, Guitar, Headphones, ListMusic, Play, RefreshCw, SlidersHorizontal, Sparkles, Volume2, VolumeX, Zap } from "lucide-react";
+import { AudioLines, BookOpen, Bookmark, ChevronDown, Clock3, Grid2X2, Guitar, Headphones, ListMusic, Play, RefreshCw, SlidersHorizontal, Sparkles, Volume2, VolumeX, Zap } from "lucide-react";
 import { initializeDrillProgress, useDrillProgress } from "@/drill-progress-store";
 import { drillStats } from "@/theory-drill-log";
 import { Button } from "@/components/ui/button";
@@ -119,8 +119,15 @@ export function TheoryStudio({
   const [capsules, setCapsules] = useState(false);
   const [importingNotes, setImportingNotes] = useState(false);
   const notesImport = useRef(false);
-  const [compact, setCompact] = useState(() => window.innerHeight <= 760);
+  const [compact, setCompact] = useState(() => window.innerHeight <= 780);
   const [boardCollapsed, setBoardCollapsed] = useState(false);
+  const boardViewTouchedRef = useRef(false);
+  const boardView: "full" | "compact" | "hidden" = boardCollapsed ? "hidden" : compact ? "compact" : "full";
+  const selectBoardView = useCallback((next: "full" | "compact" | "hidden") => {
+    boardViewTouchedRef.current = true;
+    setBoardCollapsed(next === "hidden");
+    if (next !== "hidden") setCompact(next === "compact");
+  }, []);
   const [muted, setMuted] = useState(false);
   const [tone, setTone] = useState<GuitarTone>(initialTone);
   useEffect(() => { setTone(initialTone); }, [initialTone]);
@@ -181,6 +188,8 @@ export function TheoryStudio({
   }
   const [earFretPick, setEarFretPick] = useState<{ pc: number; seq: number }>();
   const [hoveredCell, setHoveredCell] = useState<{ string: number; fret: number; midi: number } | null>(null);
+  const [focusedFretCell, setFocusedFretCell] = useState<{ string: number; fret: number }>({ string: 5, fret: 0 });
+  const fretboardGridRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const lastDragKey = useRef("");
   useEffect(() => {
@@ -203,6 +212,11 @@ export function TheoryStudio({
     };
   }, []);
   useEffect(() => { recentWorkbenchPanel[mode] = panel; }, [mode, panel]);
+  useEffect(() => {
+    if (panel === "lessons" && !boardViewTouchedRef.current && window.innerHeight <= 780) {
+      setCompact(true);
+    }
+  }, [panel]);
   useEffect(() => { if (panel === "anatomy") setLayer((current) => current === "identify" ? current : "chord"); }, [panel]);
   const drillRecords = useDrillProgress((state) => state.sessions);
   const oldDrillRecords = useDrillProgress((state) => state.legacy);
@@ -307,6 +321,10 @@ export function TheoryStudio({
     ? androidLearningFretWindow(androidBoardChoice, boardFocusFrets, anatomyWindowShape, MAX_FRET)
     : androidFretWindow(androidPractice ? boardFocusFrets : undefined, MAX_FRET);
   const fittedFrets = androidPractice ? fretNumbers.slice(firstFret, lastFret + 1) : fretNumbers;
+  const activeFretCell = {
+    string: Math.max(0, Math.min(5, focusedFretCell.string)),
+    fret: fittedFrets.includes(focusedFretCell.fret) ? focusedFretCell.fret : (fittedFrets[0] ?? 0),
+  };
   const fittedFocus = androidPractice && (firstFret > 0 || lastFret < MAX_FRET);
   const selectFretWindow = mobileFretControls && !fittedFocus && !currentLesson?.quiz
     && boardLayer !== "identify" && panel !== "deck" && panel !== "ear";
@@ -776,16 +794,24 @@ export function TheoryStudio({
             <Button type="button" size="sm" variant="ghost" disabled={!songContext?.key || !!currentLesson} onClick={syncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
           </div>
         )}
-        {!landscapeLearning && <>
-          <Toggle type="button" size="sm" pressed={compact} disabled={boardCollapsed} onPressedChange={setCompact} aria-label="精简指板"
-            title={compact ? "展开指板高度" : "精简指板高度"}>
-            {compact ? <ChevronsUpDown aria-hidden="true" /> : <ChevronsDownUp aria-hidden="true" />}{compact ? "展开" : "精简"}
-          </Toggle>
-          <Toggle type="button" size="sm" pressed={boardCollapsed} onPressedChange={setBoardCollapsed} aria-label="收起指板"
-            title={boardCollapsed ? "显示 0–17 品指板" : "收起指板，腾出整屏下方工作区"}>
-            {boardCollapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}{boardCollapsed ? "显示指板" : "收起"}
-          </Toggle>
-        </>}
+        {!landscapeLearning && (
+          <ToggleGroup
+            type="single"
+            size="sm"
+            className="studio-segmented"
+            aria-label="指板高度视图"
+            value={boardView}
+            onValueChange={(value) => {
+              if (value === "full" || value === "compact" || value === "hidden") {
+                selectBoardView(value);
+              }
+            }}
+          >
+            <ToggleGroupItem value="full" title="显示完整高度指板">完整</ToggleGroupItem>
+            <ToggleGroupItem value="compact" title="紧凑指板高度，留出更多下方内容空间">紧凑</ToggleGroupItem>
+            <ToggleGroupItem value="hidden" title="隐藏指板，专注下方课程或练功区">隐藏</ToggleGroupItem>
+          </ToggleGroup>
+        )}
         {(muted || compactAndroid) && (
           <Toggle type="button" size="sm" pressed={muted} onPressedChange={(value) => { cancelAudition(); setMuted(value); }}
             aria-label={muted ? "取消静音" : "指板静音"} title={muted ? "取消静音" : "静音"}>
@@ -875,7 +901,7 @@ export function TheoryStudio({
 
   return (
     <section className="theory-studio" data-drill-focus={drillFocusActive ? "true" : undefined} data-android-learning={compactAndroid ? mode : undefined} data-android-landscape-learning={landscapeLearning || undefined} aria-label={mode === "theory" ? "扒谱与指板" : "每日练功"}>
-      <div className="theory-board-card" data-android-board={compactAndroid || undefined} hidden={(compactAndroid && !showAndroidBoard) || (drillFocusActive && !landscapeLearning && boardIsCollapsed)} id={workbenchId + "-board"}>
+      <div className="theory-board-card" data-board-view={boardView} data-android-board={compactAndroid || undefined} hidden={(compactAndroid && !showAndroidBoard) || (drillFocusActive && !landscapeLearning && boardIsCollapsed)} id={workbenchId + "-board"}>
         {!drillFocusActive && <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="m-0 text-[17px] font-bold tracking-[-0.015em] text-foreground">
@@ -984,8 +1010,9 @@ export function TheoryStudio({
         {!boardIsCollapsed && !usesOpenStrings && <div className="fretboard-scroll" data-compact={effectiveCompact || undefined}
           data-android-fit={androidPractice ? (fittedFocus ? "position" : "all") : undefined}
           data-android-fit-wide={androidPractice && fittedFocus && fittedFrets.length > 6 ? "" : undefined}>
-          <div className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
-            data-wood={wood} data-caged={coordinateOutlines.length > 0 || !!drillWindowOutline || undefined} aria-label="六弦指板">
+          <div ref={fretboardGridRef} className="theory-fretboard" style={{ gridTemplateColumns: fittedGrid }}
+            role="grid" data-wood={wood} data-caged={coordinateOutlines.length > 0 || !!drillWindowOutline || undefined}
+            aria-label="六弦指板（方向键移动品位，回车或空格试听）">
             {(!!coordinateOutlines.length || !!drillWindowOutline) && <div className="fretboard-caged-overlay" aria-label="可见指板把位">
               <svg viewBox={boardViewBox} preserveAspectRatio="none" aria-hidden="true">
                 {coordinateOutlines.map(({ position, color, path }) => <polygon key={position.id} points={path}
@@ -1099,6 +1126,8 @@ export function TheoryStudio({
                   const playing = (animated?.string === string && animated.fret === fret) || drillStep?.notes.some((note) => note.string === string && note.fret === fret);
                   const nextUp = !playing && drillNext?.notes.some((note) => note.string === string && note.fret === fret);
                   return <button type="button" className="theory-cell" key={fret}
+                    tabIndex={activeFretCell.string === string && activeFretCell.fret === fret ? 0 : -1}
+                    data-cell-string={string} data-cell-fret={fret}
                     aria-label={`${index + 1} 弦 ${fret} 品 ${noteName(midi)}`}
                     title={`${index + 1} 弦 ${fret} 品 · ${noteName(midi)} · ${intervalLabels[semi]}（按住拖动可滑音试听）`}
                     aria-pressed={boardLayer === "identify" ? visible : selected?.string === string && selected.fret === fret}
@@ -1110,6 +1139,27 @@ export function TheoryStudio({
                     data-practice={playing || undefined} data-practice-accent={playing && drillStep?.accent ? "" : undefined}
                     data-practice-next={nextUp || undefined} data-caged-capsule={capsuleEdge}
                     data-anatomy-voicing={panel === "anatomy" && activeShape && visible ? "" : undefined}
+                    onFocus={() => setFocusedFretCell({ string, fret })}
+                    onKeyDown={(event) => {
+                      if (event.altKey || event.ctrlKey || event.metaKey) return;
+                      const fretIdx = fittedFrets.indexOf(fret);
+                      let nextString = string;
+                      let nextFretIdx = fretIdx;
+                      if (event.key === "ArrowLeft") nextFretIdx = Math.max(0, fretIdx - 1);
+                      else if (event.key === "ArrowRight") nextFretIdx = Math.min(fittedFrets.length - 1, fretIdx + 1);
+                      else if (event.key === "ArrowUp") nextString = Math.min(5, string + 1);
+                      else if (event.key === "ArrowDown") nextString = Math.max(0, string - 1);
+                      else if (event.key === "Home") nextFretIdx = 0;
+                      else if (event.key === "End") nextFretIdx = fittedFrets.length - 1;
+                      else return;
+                      const nextFret = fittedFrets[nextFretIdx];
+                      if (nextFret === undefined || (nextString === string && nextFret === fret)) return;
+                      event.preventDefault();
+                      setFocusedFretCell({ string: nextString, fret: nextFret });
+                      fretboardGridRef.current
+                        ?.querySelector<HTMLButtonElement>(`button[data-cell-string="${nextString}"][data-cell-fret="${nextFret}"]`)
+                        ?.focus();
+                    }}
                     onPointerDown={(event) => {
                       if (selectFretWindow) return;
                       if (event.button !== 0 || boardLayer === "identify") return;

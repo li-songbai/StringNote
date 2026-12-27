@@ -14,8 +14,8 @@ function buildGroups(mod: string): ShortcutGroup[] {
       title: "全局与写谱编曲",
       items: [
         [`${mod}K`, "打开快捷命令面板"],
-        [`${mod}1 ~ 4`, "切换 写谱 / 练曲 / 练功 / 指板"],
-        ["F5 ~ F8", "快速进入或退出对应工作区"],
+        [`${mod}1 ~ 4`, "主切换：直达 写谱 / 练曲 / 练功 / 指板"],
+        ["F5 / F6 / F7", "单键进出：练曲(F5) / 指板(F6) / 练功(F7)，再按回写谱"],
         [`${mod}S`, "保存到本地曲库"],
         [`${mod}Z / Y`, "撤销 / 重做谱面编辑"],
         ["F2 / Shift+Enter", "原位改词 / 光标处断句"],
@@ -30,7 +30,7 @@ function buildGroups(mod: string): ShortcutGroup[] {
     {
       title: "上琴练曲（双手不离琴）",
       items: [
-        ["Space", "播放 / 暂停伴奏或六线谱（弹唱谱启停滚屏）"],
+        ["Space", "执行练琴主动作（伴奏 / 滚屏 / 试听谱段）"],
         ["R / Home", "回到循环起点 / 伴奏开头"],
         ["[", "将当前位置设为循环 A 点"],
         ["]", "将当前位置设为循环 B 点并循环"],
@@ -75,7 +75,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       <div className="studio-dialog-body grid gap-4 bg-secondary/40 p-5 sm:grid-cols-2 lg:grid-cols-3">
         {groups.map((group) => (
           <div key={group.title} className="space-y-2 rounded-xl border border-border bg-card p-3.5">
-            <h3 className="m-0 border-b border-border pb-2 text-xs font-bold text-primary">{group.title}</h3>
+            <h3 className="m-0 border-b border-border pb-2 text-xs font-bold text-[var(--brand-ink)]">{group.title}</h3>
             <dl className="m-0 space-y-2 text-xs">
               {group.items.map(([keys, desc]) => (
                 <div key={keys} className="flex items-start justify-between gap-2.5">

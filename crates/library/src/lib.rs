@@ -72,11 +72,26 @@ pub struct Summary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScoreMeta {
     pub id: String,
     pub revision: i64,
     pub title: String,
+    pub artist: String,
+    pub category: String,
     pub favorite: bool,
+    pub has_backing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongNavigation {
+    pub total: usize,
+    pub position: Option<usize>,
+    pub prev_id: Option<String>,
+    pub prev_title: Option<String>,
+    pub next_id: Option<String>,
+    pub next_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
@@ -479,7 +494,9 @@ impl Library {
 
     pub fn score_meta(&self, id: &str) -> Result<ScoreMeta> {
         let meta = self.conn.query_row(
-            "SELECT id, revision, title, COALESCE(json_extract(content_json, '$.Favorite') = 1, 0)
+            "SELECT id, revision, title, artist, trim(category),
+                    COALESCE(json_extract(content_json, '$.Favorite') = 1, 0),
+                    (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL)
              FROM songs WHERE id = ?1",
             [id],
             |row| {
@@ -487,7 +504,10 @@ impl Library {
                     id: row.get(0)?,
                     revision: row.get(1)?,
                     title: row.get(2)?,
-                    favorite: row.get(3)?,
+                    artist: row.get(3)?,
+                    category: row.get(4)?,
+                    favorite: row.get(5)?,
+                    has_backing: row.get(6)?,
                 })
             },
         )?;
@@ -719,20 +739,7 @@ impl Library {
         category: Option<&str>,
         sort: LibrarySort,
     ) -> Result<Vec<Summary>> {
-        let query = query.trim();
-        let (predicate, parameter) = if query.chars().count() >= 3 && !query.contains('\0') {
-            (
-                "row_id IN (SELECT rowid FROM songs_fts WHERE songs_fts MATCH ?1)",
-                format!("\"{}\"", query.replace('"', "\"\"")),
-            )
-        } else {
-            ("instr(lower(search_text), lower(?1)) > 0", query.into())
-        };
-        let order_by = match sort {
-            LibrarySort::Recent => "row_id DESC",
-            LibrarySort::TitleAsc => "title COLLATE NOCASE ASC, row_id DESC",
-            LibrarySort::BackingFirst => "has_backing DESC, row_id DESC",
-        };
+        let (predicate, parameter, order_by) = search_filter_sql(query, sort);
         let mut statement = self.conn.prepare(&format!(
             "SELECT id, title, artist, {CATEGORY_LABEL},
                     COALESCE(json_extract(content_json, '$.Favorite') = 1, 0) AS favorite,
@@ -764,6 +771,101 @@ impl Library {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    pub fn song_navigation(
+        &self,
+        current_id: Option<&str>,
+        query: &str,
+        favorites_only: bool,
+        backing_only: bool,
+        category: Option<&str>,
+        sort: LibrarySort,
+    ) -> Result<SongNavigation> {
+        let (predicate, parameter, order_by) = search_filter_sql(query, sort);
+        if let Some(target_id) = current_id.map(str::trim).filter(|id| !id.is_empty()) {
+            let hit = self
+                .conn
+                .query_row(
+                    &format!(
+                        "WITH filtered AS (
+                             SELECT id, title, row_id,
+                                    (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL) AS has_backing
+                             FROM songs
+                             WHERE {predicate}
+                                 AND (?2 = 0 OR COALESCE(json_extract(content_json, '$.Favorite') = 1, 0))
+                                 AND (?3 IS NULL OR {CATEGORY_LABEL} = ?3 COLLATE NOCASE)
+                                 AND (?4 = 0 OR (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL))
+                         ),
+                         numbered AS (
+                             SELECT id,
+                                    ROW_NUMBER() OVER (ORDER BY {order_by}) AS pos,
+                                    COUNT(*) OVER () AS total,
+                                    LAG(id) OVER (ORDER BY {order_by}) AS prev_id,
+                                    LAG(title) OVER (ORDER BY {order_by}) AS prev_title,
+                                    LEAD(id) OVER (ORDER BY {order_by}) AS next_id,
+                                    LEAD(title) OVER (ORDER BY {order_by}) AS next_title
+                             FROM filtered
+                         )
+                         SELECT total, pos, prev_id, prev_title, next_id, next_title
+                         FROM numbered WHERE id = ?5"
+                    ),
+                    params![parameter, favorites_only, category, backing_only, target_id],
+                    |row| {
+                        let total: i64 = row.get(0)?;
+                        let pos: i64 = row.get(1)?;
+                        Ok(SongNavigation {
+                            total: usize::try_from(total).unwrap_or(0),
+                            position: usize::try_from(pos).ok(),
+                            prev_id: row.get(2)?,
+                            prev_title: row.get(3)?,
+                            next_id: row.get(4)?,
+                            next_title: row.get(5)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if let Some(found) = hit {
+                return Ok(found);
+            }
+        }
+        let total: i64 = self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM songs
+                 WHERE {predicate}
+                     AND (?2 = 0 OR COALESCE(json_extract(content_json, '$.Favorite') = 1, 0))
+                     AND (?3 IS NULL OR {CATEGORY_LABEL} = ?3 COLLATE NOCASE)
+                     AND (?4 = 0 OR (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL))"
+            ),
+            params![parameter, favorites_only, category, backing_only],
+            |row| row.get(0),
+        )?;
+        Ok(SongNavigation {
+            total: usize::try_from(total).unwrap_or(0),
+            position: None,
+            prev_id: None,
+            prev_title: None,
+            next_id: None,
+            next_title: None,
+        })
+    }
+}
+
+fn search_filter_sql(query: &str, sort: LibrarySort) -> (&'static str, String, &'static str) {
+    let query = query.trim();
+    let (predicate, parameter) = if query.chars().count() >= 3 && !query.contains('\0') {
+        (
+            "row_id IN (SELECT rowid FROM songs_fts WHERE songs_fts MATCH ?1)",
+            format!("\"{}\"", query.replace('"', "\"\"")),
+        )
+    } else {
+        ("instr(lower(search_text), lower(?1)) > 0", query.into())
+    };
+    let order_by = match sort {
+        LibrarySort::Recent => "row_id DESC",
+        LibrarySort::TitleAsc => "title COLLATE NOCASE ASC, row_id DESC",
+        LibrarySort::BackingFirst => "has_backing DESC, row_id DESC",
+    };
+    (predicate, parameter, order_by)
 }
 
 fn insert_song(

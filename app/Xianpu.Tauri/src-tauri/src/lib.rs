@@ -202,6 +202,7 @@ pub fn run() {
             commands::score::export_score,
             commands::score::export_practice_pack,
             commands::library::search_library,
+            commands::library::library_song_navigation,
             commands::library::list_library_categories,
             commands::library::create_library_category,
             commands::library::change_library_category,

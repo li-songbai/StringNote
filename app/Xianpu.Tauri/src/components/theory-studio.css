@@ -8,6 +8,8 @@
   flex: none; display: grid; gap: 8px; padding: 10px 18px 9px;
   background: var(--paper); border-bottom: 1px solid var(--border);
 }
+.theory-board-card[data-board-view="compact"] { gap: 6px; padding: 7px 18px 7px; }
+.theory-board-card[data-board-view="hidden"] { gap: 0; padding: 6px 18px; }
 .theory-board-card[hidden] { display: none; }
 .theory-workbench-nav {
   flex: none; position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center;
@@ -309,7 +311,7 @@
   min-height: 36px; border-bottom: 1px solid var(--border); padding: 5px 12px; color: var(--ink); background: var(--subtle);
 }
 .daily-gym-score-title, .daily-gym-score-range { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; }
-.daily-gym-score-title > svg { color: var(--brand); }
+.daily-gym-score-title > svg { color: var(--brand-ink); }
 .daily-gym-score-title small { border-radius: 5px; background: var(--canvas); color: var(--muted); padding: 2px 6px; font-variant-numeric: tabular-nums; }
 .daily-gym-score-range { color: var(--muted); }
 .daily-gym-tablature .daily-gym-play-status { background: var(--paper); border-bottom: 1px solid var(--border); padding: 5px 12px; }

@@ -11,13 +11,82 @@ fn real_library_count_is_not_capped_by_search_result_limit() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path()).unwrap();
     let songs = (0..205)
-        .map(|n| serde_json::json!({"Id": format!("number-{n}"), "Title": format!("Song {n}")}))
+        .map(|n| serde_json::json!({"Id": format!("number-{n}"), "Title": format!("Song {n:03}")}))
         .collect::<Vec<_>>();
     let json = serde_json::to_vec(&serde_json::json!({"Songs": songs})).unwrap();
     assert_eq!(library.import_legacy_json(&json).unwrap().added, 205);
-    assert_eq!(library.search("").unwrap().len(), 200);
+    let visible = library.search("").unwrap();
+    assert_eq!(visible.len(), 200);
     assert_eq!(library.song_count().unwrap(), 205);
     assert_eq!(library.recent_scores_for_listening(usize::MAX).unwrap().len(), 32);
+
+    // UX-14: Stepping across the 200th song boundary works without being truncated by search's 200-row cap.
+    let at_200 = library
+        .song_navigation(
+            Some(&visible[199].id),
+            "",
+            false,
+            false,
+            None,
+            stringnote_library::LibrarySort::Recent,
+        )
+        .unwrap();
+    assert_eq!(at_200.total, 205);
+    assert_eq!(at_200.position, Some(200));
+    assert!(at_200.prev_id.is_some());
+    let song_201_id = at_200.next_id.clone().expect("200th song should step into 201st song");
+    assert_eq!(at_200.next_title.as_deref(), Some("Song 004"));
+
+    let at_201 = library
+        .song_navigation(
+            Some(&song_201_id),
+            "",
+            false,
+            false,
+            None,
+            stringnote_library::LibrarySort::Recent,
+        )
+        .unwrap();
+    assert_eq!(at_201.total, 205);
+    assert_eq!(at_201.position, Some(201));
+    assert_eq!(at_201.prev_id.as_deref(), Some(visible[199].id.as_str()));
+    assert!(at_201.next_id.is_some());
+
+    // Single search match & outside-filter song report accurate totals and boundaries.
+    let single = library
+        .song_navigation(
+            Some(&song_201_id),
+            "Song 004",
+            false,
+            false,
+            None,
+            stringnote_library::LibrarySort::Recent,
+        )
+        .unwrap();
+    assert_eq!(single.total, 1);
+    assert_eq!(single.position, Some(1));
+    assert_eq!(single.prev_id, None);
+    assert_eq!(single.next_id, None);
+
+    let outside = library
+        .song_navigation(
+            Some(&visible[0].id),
+            "Song 004",
+            false,
+            false,
+            None,
+            stringnote_library::LibrarySort::Recent,
+        )
+        .unwrap();
+    assert_eq!(outside.total, 1);
+    assert_eq!(outside.position, None);
+    assert_eq!(outside.prev_id, None);
+    assert_eq!(outside.next_id, None);
+
+    // UX-08: score_meta exposes artist/category/has_backing for non-current song management without opening.
+    let meta = library.score_meta(&song_201_id).unwrap();
+    assert_eq!(meta.title, "Song 004");
+    assert!(!meta.has_backing);
 }
 
 #[test]

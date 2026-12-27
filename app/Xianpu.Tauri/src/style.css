@@ -559,9 +559,18 @@ input[type="checkbox"] {
   background: var(--brand); color: var(--primary-fg); border-color: var(--tint-ink);
 }
 .compose-palette-scroller {
-  position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 100%;
+  position: relative; display: flex; align-items: center; flex: 1 1 0; min-width: 0; max-width: 100%;
 }
-.compose-palette-chords { gap: 5px; flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-block: 1px; }
+.compose-palette-chords { gap: 5px; flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-block: 1px; }
+.compose-palette-scroller[data-overflow-left]:not([data-overflow-right]) .compose-palette-chords {
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+}
+.compose-palette-scroller[data-overflow-right]:not([data-overflow-left]) .compose-palette-chords {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+.compose-palette-scroller[data-overflow-left][data-overflow-right] .compose-palette-chords {
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
 .compose-palette-scroller[data-overflow-left] .compose-palette-chords { padding-inline-start: 24px; }
 .compose-palette-scroller[data-overflow-right] .compose-palette-chords { padding-inline-end: 24px; }
 .compose-palette-nudge {

@@ -14,6 +14,7 @@ const QUALITIES: &[(&str, &[u8])] = &[
     ("sus4", &[0, 5, 7]),
     ("6", &[0, 4, 7, 9]),
     ("m6", &[0, 3, 7, 9]),
+    ("6/9", &[0, 4, 7, 9, 14]),
     ("7", &[0, 4, 7, 10]),
     ("maj7", &[0, 4, 7, 11]),
     ("m7", &[0, 3, 7, 10]),
@@ -22,9 +23,18 @@ const QUALITIES: &[(&str, &[u8])] = &[
     ("mmaj7", &[0, 3, 7, 11]),
     ("add9", &[0, 4, 7, 14]),
     ("madd9", &[0, 3, 7, 14]),
+    ("add11", &[0, 4, 7, 17]),
+    ("madd11", &[0, 3, 7, 17]),
     ("9", &[0, 4, 7, 10, 14]),
     ("maj9", &[0, 4, 7, 11, 14]),
     ("m9", &[0, 3, 7, 10, 14]),
+    ("9sus4", &[0, 5, 7, 10, 14]),
+    ("11", &[0, 4, 7, 10, 14, 17]),
+    ("maj11", &[0, 4, 7, 11, 14, 17]),
+    ("m11", &[0, 3, 7, 10, 14, 17]),
+    ("13", &[0, 4, 7, 10, 14, 21]),
+    ("maj13", &[0, 4, 7, 11, 14, 21]),
+    ("m13", &[0, 3, 7, 10, 14, 17, 21]),
     ("7sus4", &[0, 5, 7, 10]),
     ("7b9", &[0, 4, 7, 10, 13]),
     ("7#9", &[0, 4, 7, 10, 15]),
@@ -50,14 +60,7 @@ impl crate::Score {
 
 fn lyric_symbol_pitches(name: &str, capo: u8) -> Vec<u8> {
     let Some(symbol) = Symbol::read(name).map(Symbol::catalog_key) else { return Vec::new(); };
-    let quality = match symbol.quality.as_str() {
-        "sus" => "sus4",
-        "ø" | "ø7" => "m7b5",
-        "°" => "dim",
-        "°7" => "dim7",
-        other => other,
-    };
-    let Some((_, steps)) = QUALITIES.iter().find(|(q, _)| *q == quality) else {
+    let Some((_, steps)) = QUALITIES.iter().find(|(q, _)| *q == symbol.quality) else {
         // Parsing a root doesn't establish the harmonic quality. Do not
         // export a default major triad for annotations or unsupported names.
         return Vec::new();
@@ -193,9 +196,28 @@ pub fn chord_fingerings(name: &str, tuning: [u8; 6]) -> Vec<Fingering> {
     };
     let wanted = mask(symbol.root, intervals) | symbol.bass.map_or(0, |pitch| 1 << pitch);
     let mut required = wanted;
-    if intervals.len() >= 4 && intervals.contains(&7) && symbol.bass != Some((symbol.root + 7) % 12)
-    {
-        required &= !(1 << ((symbol.root + 7) % 12));
+    let omit = |semitone: u8, required: &mut u16| {
+        let pitch = (symbol.root + usize::from(semitone)) % 12;
+        if symbol.bass != Some(pitch) {
+            *required &= !(1 << pitch);
+        }
+    };
+    if intervals.len() >= 4 && intervals.contains(&7) {
+        omit(7, &mut required);
+    }
+    if intervals.contains(&17) && intervals.contains(&14) {
+        omit(14, &mut required);
+    }
+    if symbol.quality == "11" {
+        omit(4, &mut required);
+    }
+    if intervals.contains(&21) {
+        if intervals.contains(&14) {
+            omit(14, &mut required);
+        }
+        if intervals.contains(&17) {
+            omit(17, &mut required);
+        }
     }
     let mut search = VoicingSearch {
         tuning,

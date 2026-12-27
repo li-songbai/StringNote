@@ -29,7 +29,11 @@ import { StudioSelect } from "@/components/studio-select";
 import { tabTitle } from "@/tab";
 import { Metronome } from "@/components/metronome";
 import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
-import { formatPracticeVolumeSummary, hasMutedPracticeChannel } from "@/backing-tempo";
+import {
+  formatPracticeVolumeSummary,
+  hasMutedPracticeChannel,
+  resolvePracticeTransportKind,
+} from "@/backing-tempo";
 import {
   usePracticeVolumes,
   useSession,
@@ -38,7 +42,7 @@ import {
   type Message,
   type OpenScore,
 } from "@/session";
-import type { LibrarySummary } from "@/api/studio-types";
+import type { LibrarySummary, PracticePrimaryMode } from "@/api/studio-types";
 
 const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
@@ -69,6 +73,9 @@ export interface PracticeDockProps {
   composeTone: GuitarTone;
   onToneChange?: (tone: GuitarTone) => void;
   autoTabClick: boolean;
+  practicePrimaryMode?: PracticePrimaryMode;
+  setPracticePrimaryMode?: (mode: PracticePrimaryMode) => void;
+  onTogglePrimaryScroll?: () => void;
   practiceScroll: boolean;
   setPracticeScroll: Dispatch<SetStateAction<boolean>>;
   practiceScrollSpeed: number;
@@ -79,6 +86,7 @@ export interface PracticeDockProps {
   practiceFullscreen: boolean;
   onChangeFullscreen: (enabled: boolean) => void;
   onOpenTuner: () => void;
+  onSyncScoreBpm?: (bpm: number) => void;
   onOpenShortcuts?: () => void;
   onEditFromPractice?: () => void;
   onAttachBacking: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -108,6 +116,9 @@ export function PracticeDock({
   composeTone,
   onToneChange,
   autoTabClick,
+  practicePrimaryMode = "scroll",
+  setPracticePrimaryMode,
+  onTogglePrimaryScroll,
   practiceScroll,
   setPracticeScroll,
   practiceScrollSpeed,
@@ -118,6 +129,7 @@ export function PracticeDock({
   practiceFullscreen,
   onChangeFullscreen,
   onOpenTuner,
+  onSyncScoreBpm,
   onOpenShortcuts,
   onEditFromPractice,
   onAttachBacking,
@@ -136,13 +148,27 @@ export function PracticeDock({
   const volumes = usePracticeVolumes();
   const score = current?.score;
   const hasBacking = Boolean(current?.backing);
-  const practiceTab = !hasBacking && score && !score.Lines.length && score.ShowTabSections !== false
+  const hasLyricContent = Boolean(
+    score && score.Lines.some((line) => line.Text.trim().length > 0 || line.Chords.length > 0 || Boolean(line.PartTitle?.trim())),
+  );
+  const hasVisibleTabs = Boolean(score && score.ShowTabSections !== false && score.TabSections.length > 0);
+  const transport = resolvePracticeTransportKind({
+    hasBacking,
+    hasLyricContent,
+    hasVisibleTabs,
+    preferredMixedMode: practicePrimaryMode,
+  });
+  const practiceTab = transport.kind === "tab" && score
     ? score.TabSections[tabSection]
     : undefined;
   const hasTabAutoFollow = Boolean(
-    practiceTab || (hasBacking && score && score.ShowTabSections !== false && score.TabSections.length > 0),
+    practiceTab || (hasBacking && hasVisibleTabs),
   );
-  const showPrimaryScroll = !hasTabAutoFollow || practiceScroll;
+  const showPrimaryScroll = transport.kind === "scroll" || practiceScroll;
+  const togglePrimaryScroll = () => {
+    if (onTogglePrimaryScroll) onTogglePrimaryScroll();
+    else setPracticeScroll((active) => !active);
+  };
 
   useEffect(() => {
     if (!compactAndroid || !androidSheetOpen || hasBacking) return;
@@ -189,14 +215,15 @@ export function PracticeDock({
             type="button"
             size="xs"
             className={practiceTab || hasBacking ? "practice-dock-button" : "practice-dock-button practice-dock-scroll"}
-            variant="outline"
+            variant={transport.kind === "scroll" && !practiceScroll ? "default" : "outline"}
             disabled={!current}
             aria-pressed={practiceScroll}
-            title={`${practiceScroll ? "暂停" : "开启"}自动滚屏（当前：${scrollSpeedLabel}）`}
-            onClick={() => setPracticeScroll((active) => !active)}
+            aria-keyshortcuts={transport.kind === "scroll" ? "Space" : undefined}
+            title={`${practiceScroll ? "暂停" : "开启"}自动滚屏（当前：${scrollSpeedLabel}${transport.kind === "scroll" ? " · 空格" : ""}）`}
+            onClick={togglePrimaryScroll}
           >
             {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
-            {practiceScroll ? "暂停" : "滚屏"}
+            {practiceScroll ? "暂停滚屏" : "滚屏"}
           </Button>
           <Button
             type="button"
@@ -356,7 +383,8 @@ export function PracticeDock({
 
   const desktopSceneControls = (
     <div className="practice-scene-group">
-      {showPrimaryScroll && scrollSplitControl}
+      {hasBacking && showPrimaryScroll && scrollSplitControl}
+      {!hasBacking && transport.kind === "tab" && practiceScroll && scrollSplitControl}
       {rehearsalControls && <div className="practice-scene-item">{rehearsalControls}</div>}
       {practiceFullscreen && (
         <Button
@@ -542,6 +570,43 @@ export function PracticeDock({
         </Suspense>
       ) : (
         <div className="practice-dock-primary">
+          {transport.canChooseMixedMode && setPracticePrimaryMode && (
+            <div
+              className="inline-flex shrink-0 items-center rounded-lg border border-border bg-secondary/75 p-0.5"
+              role="group"
+              aria-label="练琴主动作（空格与主按钮）"
+            >
+              <Button
+                type="button"
+                size="xs"
+                variant={practicePrimaryMode === "scroll" ? "secondary" : "ghost"}
+                className="h-6 rounded-md px-2 text-[11.5px] font-medium"
+                aria-pressed={practicePrimaryMode === "scroll"}
+                title="主按钮与空格执行自动滚屏"
+                onClick={() => {
+                  if (previewing && stopTab) stopTab();
+                  setPracticePrimaryMode("scroll");
+                }}
+              >
+                滚屏
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={practicePrimaryMode === "tab" ? "secondary" : "ghost"}
+                className="h-6 rounded-md px-2 text-[11.5px] font-medium"
+                aria-pressed={practicePrimaryMode === "tab"}
+                title="主按钮与空格执行六线谱试听"
+                onClick={() => {
+                  if (practiceScroll) setPracticeScroll(false);
+                  setPracticePrimaryMode("tab");
+                }}
+              >
+                试听谱段
+              </Button>
+            </div>
+          )}
+          {!compactAndroid && transport.kind === "scroll" && scrollSplitControl}
           {practiceTab && score && (
             <>
               {score.TabSections.length > 1 && (
@@ -603,7 +668,7 @@ export function PracticeDock({
             </>
           )}
 
-          <Metronome key={openedVersion} scoreBpm={score?.Bpm} compact={compactAndroid} message={message} />
+          <Metronome key={openedVersion} scoreBpm={score?.Bpm} compact={compactAndroid} onSyncScoreBpm={onSyncScoreBpm} message={message} />
 
           {!compactAndroid && (
             <>
@@ -666,10 +731,11 @@ export function PracticeDock({
                 <Button
                   type="button"
                   className="practice-dock-button"
-                  variant="outline"
+                  variant={transport.kind === "scroll" && !practiceScroll ? "default" : "outline"}
                   disabled={!current}
                   aria-pressed={practiceScroll}
-                  onClick={() => setPracticeScroll((active) => !active)}
+                  aria-keyshortcuts={transport.kind === "scroll" ? "Space" : undefined}
+                  onClick={togglePrimaryScroll}
                 >
                   {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
                   {practiceScroll ? "暂停" : "滚屏"}

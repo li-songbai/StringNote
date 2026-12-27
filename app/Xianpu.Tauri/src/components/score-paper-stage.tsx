@@ -14,6 +14,7 @@ import type { Voicings } from "@/chord-diagram";
 import { hitTestScore, scorePaperWidth, type Score, type ScoreLayout } from "@/score";
 import type { GuitarTone, Message, OpenScore, ScoreState, TabPlacement } from "@/session";
 import { tabTitle } from "@/tab";
+import type { ActiveLyricDraft } from "@/lyric-draft";
 import type { StudioMode } from "@/api/studio-types";
 
 export interface ScorePaperStageProps {
@@ -39,9 +40,11 @@ export interface ScorePaperStageProps {
   tabTarget: number | null;
   setTabTarget: Dispatch<SetStateAction<number | null>>;
   tabSection: number;
+  practiceTabActive?: boolean;
   previewedTab: { id: string; section: number; paused?: boolean } | null;
   clearPaperTabPreview: () => void;
   onSyncPaperTabPaused?: (paused: boolean) => void;
+  onTabPositionChange?: (section: number, position: { bar: number; column: number }) => void;
   onSeekPaperTabBar?: (section: number, bar: number) => Promise<{ bar: number; column: number } | void>;
   chordToolbar: HTMLDivElement | null;
   pickedChord: string;
@@ -58,10 +61,12 @@ export interface ScorePaperStageProps {
   onOptimizeVoicings: (score: Score) => void;
   onInsertTabSection: (placement: TabPlacement) => Promise<void>;
   onOpenLyricEditor?: () => void;
+  onOpenBulkLyricsEditor?: () => void;
   onOpenAiImport?: () => void;
   onTogglePaperTabPreview: (section: number) => Promise<void>;
   onRemovePaperTab: (section: number, title: string) => Promise<void>;
   onSaveHeader?: (edit: ScoreHeaderEdit) => Promise<Score | undefined>;
+  onLyricDraftChange?: (draft: ActiveLyricDraft | null) => void;
   mutate: (
     command: string,
     args: Record<string, unknown>,
@@ -93,9 +98,11 @@ export function ScorePaperStage({
   tabTarget,
   setTabTarget,
   tabSection,
+  practiceTabActive,
   previewedTab,
   clearPaperTabPreview,
   onSyncPaperTabPaused,
+  onTabPositionChange,
   onSeekPaperTabBar,
   chordToolbar,
   pickedChord,
@@ -112,10 +119,12 @@ export function ScorePaperStage({
   onOptimizeVoicings,
   onInsertTabSection,
   onOpenLyricEditor,
+  onOpenBulkLyricsEditor,
   onOpenAiImport,
   onTogglePaperTabPreview,
   onRemovePaperTab,
   onSaveHeader,
+  onLyricDraftChange,
   mutate,
   message,
 }: ScorePaperStageProps) {
@@ -166,12 +175,12 @@ export function ScorePaperStage({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onOpenLyricEditor?.()}
+                  onClick={() => (onOpenBulkLyricsEditor ?? onOpenLyricEditor)?.()}
                   className="flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-4 text-center transition hover:border-primary hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <FileText className="size-5 text-[var(--brand-ink)]" aria-hidden="true" />
                   <strong className="text-xs text-foreground">粘贴 / 输入歌词</strong>
-                  <span className="text-[11px] text-muted-foreground">弹唱词谱与左手和弦标注</span>
+                  <span className="text-[11px] text-muted-foreground">支持多行粘贴、分段标记与 LRC 歌词</span>
                 </button>
                 <button
                   type="button"
@@ -291,6 +300,8 @@ export function ScorePaperStage({
           {layout && mode === "compose" && (
             <PaperEditor feedback={status}
               key={openedVersion}
+              scoreId={current.id}
+              onLyricDraftChange={onLyricDraftChange}
               score={current.score} layout={layout} page={paged ? pageIndex : undefined} busy={busy}
               activeLine={focusLine?.index} chordToolbar={chordToolbar}
               optimizeVoicings={() => onOptimizeVoicings(current.score)}
@@ -343,9 +354,10 @@ export function ScorePaperStage({
           )}
           {(() => {
             const activePreview = previewedTab?.id === current.id ? previewedTab : null;
-            const purePracticeTab = mode === "practice" && !current.backing && !current.score.Lines.length
+            const seekablePracticeTab = mode === "practice" && !current.backing
+              && (practiceTabActive ?? !current.score.Lines.length)
               && current.score.ShowTabSections !== false && Boolean(current.score.TabSections[tabSection]);
-            if (!layout || tabTarget !== null || (!activePreview && !purePracticeTab)) return null;
+            if (!layout || tabTarget !== null || (!activePreview && !seekablePracticeTab)) return null;
             const section = activePreview ? activePreview.section : tabSection;
             return (
               <PaperTabPlayhead
@@ -359,6 +371,7 @@ export function ScorePaperStage({
                 follow={!practiceScroll}
                 showPage={setPage}
                 onSeekBar={(bar) => onSeekPaperTabBar?.(section, bar)}
+                onPositionChange={(pos) => onTabPositionChange?.(section, pos)}
                 onStatusChange={onSyncPaperTabPaused}
                 finished={clearPaperTabPreview}
               />

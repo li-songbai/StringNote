@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { readPracticeGain, usePlaybackClock, usePracticeVolumes, volumePercentToGain, type BackingInfo, type GuideAction, type GuideVisit, type GuitarTone, type Message } from "@/session";
-import { backingBpmBounds, computeCoupledBackingSpeed, effectiveBackingBpm, formatCompactLoopTime, formatPracticeVolumeSummary, hasMutedPracticeChannel, interpolateBackingSeconds, isPracticeHotkeyBlocked, isValidBackingBpm, roundBackingSpeed, scoreBaseBpmMismatch, type BackingClockAnchor } from "@/backing-tempo";
+import { backingBpmBounds, computeCoupledBackingSpeed, effectiveBackingBpm, formatCompactLoopTime, formatPracticeVolumeSummary, hasMutedPracticeChannel, interpolateBackingSeconds, isBackingAlignDirty, isPracticeHotkeyBlocked, isValidBackingBpm, parseBackingAlignDraft, roundBackingSpeed, scoreBaseBpmMismatch, type BackingClockAnchor } from "@/backing-tempo";
 import { tabTitle, type TabSection } from "@/tab";
 import { practiceSegmentBounds, practiceSegmentKey, practiceSegmentScoreKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments, type PracticeSegment } from "@/practice-segments";
 import { BackingProgress } from "@/components/backing/backing-progress";
@@ -98,6 +98,7 @@ export function Backing({
   const [offset, setOffset] = useState(String(info.syncOffset));
   const [tempoDraft, setTempoDraft] = useState("");
   const baseBpm = info.bpm;
+  const committedOffset = info.syncOffset;
   const baseIsValid = isValidBackingBpm(baseBpm);
   const effectiveBpm = effectiveBackingBpm(baseBpm, speed);
   const bpmBounds = backingBpmBounds(baseBpm);
@@ -125,9 +126,7 @@ export function Backing({
     : follow.section === "all"
       ? "整谱"
       : (sections[Number(follow.section)] ? tabTitle(sections[Number(follow.section)]) : "六线谱");
-  const alignDirty =
-    Math.abs(Number(offset) - info.syncOffset) > 0.0005 ||
-    Number(bpmDraft) !== baseBpm;
+  const alignDirty = isBackingAlignDirty(offset, bpmDraft, committedOffset, baseBpm);
   const soundChannels = { audition: guideSections.length > 0, backing: true, metronome: true };
   const soundHasMuted = hasMutedPracticeChannel(volumes, soundChannels);
   const soundSummary = formatPracticeVolumeSummary(volumes, soundChannels);
@@ -157,7 +156,7 @@ export function Backing({
   const playing = status === "playing";
   const shownLoop = status === "stopped" ? storedLoop : activeLoop;
   const segmentScope = JSON.stringify([info.trackName ?? "", duration === undefined ? null : Math.round(duration * 1000),
-    segmentScoreKey, follow.section, baseBpm, Number(offset)]);
+    segmentScoreKey, follow.section, baseBpm, committedOffset]);
   const segment = shownLoop && segmentVisits
     ? practiceSegmentBounds(segmentVisits, shownLoop, index => sections[index] ? tabTitle(sections[index]) : "六线谱")
     : null;
@@ -340,9 +339,9 @@ export function Backing({
     const generation = await claimPlayback(operation, status === "playing");
     if (!paused) await acquireAndroidAudio("backing", backgroundTitle);
     requireCurrent(operation);
-    const offsetValue = offsetOverride ?? Number(offset);
+    const offsetValue = offsetOverride ?? committedOffset;
     const canSync = isValidBackingBpm(bpmOverride)
-      && (offsetOverride !== undefined || offset.trim() !== "") && Number.isFinite(offsetValue) && offsetValue >= -600 && offsetValue <= 36_000;
+      && Number.isFinite(offsetValue) && offsetValue >= -600 && offsetValue <= 36_000;
     const wantsClick = config.click;
     const wantsGuide = config.enabled && canFollowSection(config.section);
     const hasGuide = canSync && wantsGuide;
@@ -378,9 +377,12 @@ export function Backing({
   }
 
   const previewRef = useRef<{ key: string; visits: GuideVisit[]; firstNote: number | null } | null>(null);
-  const previewOffset = Number(offset);
+  const alignPanelVisible = options === "align" || (compactAndroid && androidTab === "align");
+  const draftOffsetNum = Number(offset);
+  const previewOffset = alignPanelVisible && offset.trim() !== "" && Number.isFinite(draftOffsetNum)
+    ? draftOffsetNum : committedOffset;
   const idlePreview = status === "stopped" && following && guideEnabled
-    && baseIsValid && offset.trim() !== "" && previewOffset >= -600 && previewOffset <= 36_000;
+    && baseIsValid && Number.isFinite(previewOffset) && previewOffset >= -600 && previewOffset <= 36_000;
   const idleA = storedLoop?.[0];
   const idleB = storedLoop?.[1];
 
@@ -491,7 +493,7 @@ export function Backing({
     }
     void change(async () => {
       const range = entry.range;
-      await saveSettings(baseBpm, Number(offset), range, entry.speed);
+      await saveSettings(baseBpm, committedOffset, range, entry.speed);
       if (!mounted.current) return;
       setStart(String(range[0]));
       setEnd(String(range[1]));
@@ -557,7 +559,7 @@ export function Backing({
         if (point === "A") {
           const range: [number, number] | null = previousB !== undefined && previousB - here >= 0.1
             ? [here, previousB] : null;
-          if (range || storedLoop) await saveSettings(baseBpm, Number(offset), range);
+          if (range || storedLoop) await saveSettings(baseBpm, committedOffset, range);
           if (!mounted.current) return;
           setStart(String(here));
           if (!range) setEnd("");
@@ -568,7 +570,7 @@ export function Backing({
           if (previousA === undefined) throw new Error("请先在进度条上定位并设置 A 点。");
           if (here - previousA < 0.1) throw new Error("B 点需在 A 点之后至少 0.1 秒。");
           const range: [number, number] = [previousA, here];
-          await saveSettings(baseBpm, Number(offset), range);
+          await saveSettings(baseBpm, committedOffset, range);
           if (!mounted.current) return;
           setEnd(String(here));
           setLoop(true);
@@ -593,7 +595,7 @@ export function Backing({
         setStart(String(here));
         if (!keepB) setEnd("");
         setLoop(keepB);
-        if (range || activeLoop) await saveSettings(baseBpm, Number(offset), range);
+        if (range || activeLoop) await saveSettings(baseBpm, committedOffset, range);
         message(`已设置循环起点 A：${formatTime(here)}。`);
         return;
       }
@@ -607,7 +609,7 @@ export function Backing({
       setStart(String(a));
       setEnd(String(b));
       setLoop(true);
-      await saveSettings(baseBpm, Number(offset), range);
+      await saveSettings(baseBpm, committedOffset, range);
       message(`已开启 A–B 循环：${formatTime(a)} → ${formatTime(b)}。`);
     });
   }
@@ -640,7 +642,7 @@ export function Backing({
     void change(async (operation) => {
       if (status !== "stopped" && (following || nextActive || patch.meter !== undefined)) {
         const { position } = await invoke<{ position: number }>("backing_position");
-        await resumeAt(operation, position, Number(offset), speed, baseBpm, next);
+        await resumeAt(operation, position, committedOffset, speed, baseBpm, next);
       }
       if (!mounted.current) return;
       setFollow(next);
@@ -659,7 +661,7 @@ export function Backing({
 
   function setClick(next: boolean) {
     if (busy || exportDisabled) return;
-    if (next && (!baseIsValid || offset.trim() === "" || !Number.isFinite(previewOffset) || previewOffset < -600 || previewOffset > 36_000)) {
+    if (next && (!baseIsValid || !Number.isFinite(committedOffset) || committedOffset < -600 || committedOffset > 36_000)) {
       if (compactAndroid) setAndroidTab("align");
       else openPanel("align");
       message("请先设置有效的伴奏原速 BPM 和对齐偏移。", true);
@@ -686,12 +688,12 @@ export function Backing({
       const range = settingsRange();
       if (status !== "stopped" && next !== speed) {
         const { position } = await invoke<{ position: number }>("backing_position");
-        await resumeAt(operation, position, Number(offset), next, baseBpm);
+        await resumeAt(operation, position, committedOffset, next, baseBpm);
       }
       if (!mounted.current) return;
       setSpeed(next);
       setSpeedDraft(String(next));
-      await saveSettings(baseBpm, Number(offset), range, next);
+      await saveSettings(baseBpm, committedOffset, range, next);
       if (mounted.current) {
         setTempoDraft("");
         message(feedback ?? `伴奏速度已设为 ${next.toFixed(2)}x（约 ${Math.round(baseBpm * next)} BPM）。`);
@@ -729,11 +731,11 @@ export function Backing({
       const range = settingsRange();
       if (status !== "stopped") {
         const { position } = await invoke<{ position: number }>("backing_position");
-        await resumeAt(operation, position, Number(offset), speed, nextBpm);
+        await resumeAt(operation, position, committedOffset, speed, nextBpm);
       }
       if (!mounted.current) return;
       setBpmDraft(String(nextBpm));
-      await saveSettings(nextBpm, Number(offset), range, speed);
+      await saveSettings(nextBpm, committedOffset, range, speed);
       if (mounted.current) {
         setTempoDraft("");
         message(`已将伴奏原速恢复为 ${nextBpm} BPM（当前 ${speed.toFixed(2)}x · 约 ${Math.round(nextBpm * speed)} BPM）。`);
@@ -763,17 +765,41 @@ export function Backing({
     updateOffset(0, firstNote);
   }
 
-  function persistSettings() {
-    const nextBpm = Number(bpmDraft);
-    if (!bpmDraft.trim() || !isValidBackingBpm(nextBpm)) {
+  function persistAlignSettings() {
+    const parsed = parseBackingAlignDraft(offset, bpmDraft);
+    if (!parsed.ok) {
+      message(parsed.error, true);
+      return;
+    }
+    if (loop && (!start.trim() || !end.trim())) {
+      message("请填写启用的循环 A 点和 B 点。", true);
+      return;
+    }
+    void change(async () => {
+      await saveSettings(parsed.bpm, parsed.syncOffset, loop ? [Number(start), Number(end)] : null, speed);
+      if (mounted.current) {
+        setOffset(String(parsed.syncOffset));
+        setBpmDraft(String(parsed.bpm));
+      }
+    });
+  }
+
+  function cancelAlignDraft() {
+    setOffset(String(committedOffset));
+    setBpmDraft(String(baseBpm));
+    message("已还原未保存的对齐与原速修改。");
+  }
+
+  function persistLoopSettings() {
+    if (!baseIsValid) {
       message("伴奏原速须在 24 至 240 BPM 之间。", true);
       return;
     }
-    if (!offset.trim() || !Number.isFinite(Number(offset)) || (loop && (!start.trim() || !end.trim()))) {
-      message("请填写节拍、同步偏移和启用的循环点。", true);
+    if (loop && (!start.trim() || !end.trim())) {
+      message("请填写启用的循环 A 点和 B 点。", true);
       return;
     }
-    void change(() => saveSettings(nextBpm, Number(offset), loop ? [Number(start), Number(end)] : null, speed));
+    void change(() => saveSettings(baseBpm, committedOffset, loop ? [Number(start), Number(end)] : null, speed));
   }
 
   const toggleHotkey = useEffectEvent(() => {
@@ -896,7 +922,7 @@ export function Backing({
       setLoop(false);
       setStart("");
       setEnd("");
-      await saveSettings(baseBpm, Number(offset), null);
+      await saveSettings(baseBpm, committedOffset, null);
       message("已清除 A–B 循环。");
     });
   }
@@ -912,7 +938,7 @@ export function Backing({
       setEnd={setEnd}
       duration={duration}
       settingsDisabled={settingsDisabled}
-      persistSettings={persistSettings}
+      persistSettings={persistLoopSettings}
     />
   );
 
@@ -990,6 +1016,7 @@ export function Backing({
       disabled={controlsDisabled}
       settingsDisabled={settingsDisabled}
       guideFirstNote={guideFirstNote}
+      committedOffset={committedOffset}
       offset={offset}
       setOffset={setOffset}
       bpmDraft={bpmDraft}
@@ -1002,7 +1029,8 @@ export function Backing({
       alignToPosition={alignToPosition}
       updateOffset={updateOffset}
       applyBaseBpm={applyBaseBpm}
-      persistSettings={persistSettings}
+      persistAlignSettings={persistAlignSettings}
+      cancelAlignDraft={cancelAlignDraft}
       exactLoopEditor={exactLoopEditor}
     />
   );
@@ -1038,7 +1066,7 @@ export function Backing({
     <Button type="button" size="xs" className="practice-dock-button" aria-pressed={follow.click} variant="outline"
       disabled={busy || exportDisabled} onClick={() => setClick(!follow.click)}
       title={`伴奏同步跟拍（${follow.meter === 6 ? "6/8" : `${follow.meter}/4`}），暂停和循环与伴奏同步`}>
-      {follow.click && status === "playing" && <BackingBeat beats={follow.meter} bpm={baseBpm} offset={Number(offset)} />}
+      {follow.click && status === "playing" && <BackingBeat beats={follow.meter} bpm={baseBpm} offset={committedOffset} />}
       <span>{follow.click ? (status === "playing" ? `${follow.meter === 6 ? "6/8" : `${follow.meter}/4`}` : "跟拍 ✓") : "节拍器"}</span>
     </Button>
   );

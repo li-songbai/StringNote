@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { nextScorePageSlot, nextScoreSlot, scoreEditRows, scoreOverviewTargets, type Chord, type Score, type ScoreLayout } from "@/score";
 import type { GuitarTone, Message } from "@/session";
-import { chordAlternatives, hasNonstandardChordTuning, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "@/chord-diagram";
+import { chordAlternatives, detectBarres, hasNonstandardChordTuning, paletteKeyName, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "@/chord-diagram";
+import { resolveChordPickerPrimaryAction, type ActiveLyricDraft } from "@/lyric-draft";
 import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
 import { scorePartStarts, type ChordEdit } from "./score-editor";
 import { StudioDialog, type DialogFeedback } from "./studio-dialog";
@@ -41,29 +42,46 @@ function ChordDiagram({ name, shape }: { name: string; shape: Voicing }) {
   const base = Math.max(1, Math.min(...frets.filter((fret): fret is number => fret !== null && fret > 0)));
   const first = Math.max(...frets.map((fret) => fret ?? 0)) <= 4 ? 1 : base;
   const rows = Math.max(4, Math.max(...frets.map((fret) => fret ?? 0)) - first + 1);
+  const barres = detectBarres(shape);
   return <svg role="img" aria-label={`${name} 左手指法，从六弦到一弦`} width="124" height={32 + rows * 16}
     viewBox={`0 0 124 ${32 + rows * 16}`}>
-    <text fill="currentColor" x="0" y="33" fontSize="10">{first}品</text>
+    {first > 1 && <text fill="var(--muted)" x="22" y="34" textAnchor="end" fontSize="10" fontWeight="600">{first}品</text>}
     {Array.from({ length: rows + 1 }, (_, row) =>
       <line key={row} x1="30" x2="105" y1={22 + row * 16} y2={22 + row * 16}
         stroke="currentColor" strokeWidth={row === 0 && first === 1 ? 3 : 1} />)}
     {frets.map((fret, index) => {
       const x = 30 + index * 15;
-      return <g key={index}>
+      return <g key={`str-${index}`}>
         <line x1={x} x2={x} y1="22" y2={22 + rows * 16} stroke="currentColor" />
-        {fret === null || fret === 0
-          ? <text fill={fret === 0 ? "var(--brand-ink)" : "currentColor"} x={x} y="14" textAnchor="middle" fontSize="12">{fret === null ? "×" : "○"}</text>
-          : <circle cx={x} cy={30 + (fret - first) * 16} r="5" fill="var(--brand)" />}
-        {!!fret && !!fingers[index] && <text x={x} y={33 + (fret - first) * 16}
-          textAnchor="middle" fill="var(--primary-fg)" fontSize="8">{fingers[index]}</text>}
+        {(fret === null || fret === 0) && <text fill={fret === 0 ? "var(--brand-ink)" : "var(--muted)"} x={x} y="13"
+          textAnchor="middle" fontSize="11.5">{fret === null ? "×" : "○"}</text>}
+      </g>;
+    })}
+    {barres.map((barre) => {
+      const x1 = 30 + barre.from * 15;
+      const x2 = 30 + barre.to * 15;
+      const cy = 30 + (barre.fret - first) * 16;
+      return <g key={`barre-${barre.fret}-${barre.from}`}>
+        <rect x={x1 - 4.4} y={cy - 4.4} width={x2 - x1 + 8.8} height="8.8" rx="4.4" fill="var(--brand)" />
+        {barre.finger > 0 && <text x={(x1 + x2) / 2} y={cy + 2.8} textAnchor="middle" fill="var(--primary-fg)" fontSize="8" fontWeight="600">{barre.finger}</text>}
+      </g>;
+    })}
+    {frets.map((fret, index) => {
+      if (!fret || barres.some((barre) => barre.fret === fret && index >= barre.from && index <= barre.to)) return null;
+      const x = 30 + index * 15;
+      const cy = 30 + (fret - first) * 16;
+      return <g key={`dot-${index}`}>
+        <circle cx={x} cy={cy} r="5" fill="var(--brand)" />
+        {!!fingers[index] && <text x={x} y={cy + 3} textAnchor="middle" fill="var(--primary-fg)" fontSize="8" fontWeight="600">{fingers[index]}</text>}
       </g>;
     })}
   </svg>;
 }
 
-export function PaperEditor({ score, layout, page, showPage, busy, quickChord, setQuickChord, palette, stamp, voicings, message, tone, arrangeAt, insertTabAt, feedback,
+export function PaperEditor({ scoreId = "", score, layout, page, showPage, busy, quickChord, setQuickChord, palette, stamp, voicings, message, tone, arrangeAt, insertTabAt, feedback,
   lyricTool, finishLyricTool, revealLyricLine, selectLine, editLyric, splitLyric, mergeLyric, editChord, moveChord,
-  activeLine, chordToolbar, optimizeVoicings, editAlternate, saveFingeringSuggestion }: {
+  activeLine, chordToolbar, optimizeVoicings, editAlternate, saveFingeringSuggestion, onLyricDraftChange }: {
+  scoreId?: string;
   score: Score;
   layout: ScoreLayout;
   page?: number;
@@ -93,6 +111,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
   saveFingeringSuggestion: (entry: CustomPaletteChord) => Promise<void>;
   moveChord: (line: number, index: number, position: number, before: boolean, targetLine?: number) => Promise<Score | undefined>;
+  onLyricDraftChange?: (draft: ActiveLyricDraft | null) => void;
 }) {
   const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
   const alternateRows = useMemo(() => scoreEditRows(layout, page, true).filter((row) => row.verse), [layout, page]);
@@ -103,10 +122,12 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const pickerFeedback = useRef(feedback);
   const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
   const [lyric, setLyric] = useState<{ line: number; at: number; text: string; verse?: number }>();
+  const [lyricSaveError, setLyricSaveError] = useState(false);
   const [picker, setPicker] = useState<(Slot & {
     x: number; y: number; above: boolean; maxHeight: number; index?: number; anchor: HTMLElement;
   })>();
   const [shapeId, setShapeId] = useState("");
+  const [applyAllVoicings, setApplyAllVoicings] = useState(false);
   const [name, setName] = useState("");
   const [before, setBefore] = useState(false);
   const [dropSlot, setDropSlot] = useState<Slot>();
@@ -179,9 +200,13 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
   const nearest = dialogShapes?.length && neighborPositions.length
     ? Math.min(...dialogShapes.map(shiftedFrets)) : undefined;
   const sameChordCount = menuChord ? score.Lines.reduce((count, row) =>
-    count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(menuChord.Name)).length, 0) : 0;
+    row.IsReferenceLine ? count : count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(menuChord.Name)).length, 0) : 0;
+  const dialogSameChordCount = dialogChord ? score.Lines.reduce((count, row) =>
+    row.IsReferenceLine ? count : count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(dialogChord.Name)).length, 0) : 0;
   const [copiedLine, setCopiedLine] = useState<Score["Lines"][number]>();
-  const [copyNextConfirm, setCopyNextConfirm] = useState<{ from: number; to: number; score: Score }>();
+  const [copyNextConfirm, setCopyNextConfirm] = useState<{ from: number; to: number; score: Score; returnFocus?: HTMLElement | null }>();
+  const [focusedSlot, setFocusedSlot] = useState<{ row: number; slot: number }>({ row: 0, slot: 0 });
+  const [focusedChordKey, setFocusedChordKey] = useState<string | null>(null);
   function showVoicingDialog(line: number, index: number, anchor: HTMLElement) {
     const chord = score.Lines[line]?.Chords[index];
     if (busy || !chord) return;
@@ -245,12 +270,26 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     setPicker(undefined);
   }
 
-  function copyToNextLine(index: number) {
+  function copyToNextLine(index: number, returnFocus?: HTMLElement | null) {
     const next = nextEditableLine(index);
     if (next < 0 || !canCopyLine(index) || busy) return;
     const source = score.Lines[index];
     setCopiedLine(source);
-    void pasteLineChords(next, source);
+    void pasteLineChords(next, source).then(() => {
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    });
+  }
+
+  function requestCopyToNextLine(fromLine: number, trigger?: HTMLElement | null) {
+    if (busy || !canCopyLine(fromLine)) return;
+    const targetLine = nextEditableLine(fromLine);
+    if (targetLine < 0) return;
+    const returnFocus = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (score.Lines[targetLine].Chords.length > 0) {
+      setCopyNextConfirm({ from: fromLine, to: targetLine, score, returnFocus });
+    } else {
+      copyToNextLine(fromLine, returnFocus);
+    }
   }
 
   const quickCopyTarget = activeLine === undefined || lyricTool || stamp || !canCopyLine(activeLine)
@@ -259,11 +298,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
 
   function requestCopyNext() {
     if (busy || !showQuickCopy || activeLine === undefined) return;
-    if (score.Lines[quickCopyTarget].Chords.length) {
-      setCopyNextConfirm({ from: activeLine, to: quickCopyTarget, score });
-    } else {
-      copyToNextLine(activeLine);
-    }
+    requestCopyToNextLine(activeLine);
   }
 
   function handleLineChordShortcut(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
@@ -274,7 +309,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     } else if (key === "v" && copiedLine && !score.Lines[index]?.IsReferenceLine) {
       if (!event.repeat) void pasteLineChords(index);
     } else if (key === "d" && canCopyLine(index) && nextEditableLine(index) >= 0) {
-      if (!event.repeat) copyToNextLine(index);
+      if (!event.repeat) requestCopyToNextLine(index, event.currentTarget);
     } else return false;
     event.preventDefault();
     return true;
@@ -288,9 +323,11 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     const chord = index === undefined ? undefined : score.Lines[slot.line].Chords[index];
     setActiveChord(chord ? { line: slot.line, position: chord.Position, before: !!chord.BeforeChar } : undefined);
     setLyric(undefined);
+    setLyricSaveError(false);
     setName(chord?.Name ?? seed);
     setBefore(chord?.BeforeChar ?? false);
     setShapeId(chord?.ShapeId ?? "");
+    setApplyAllVoicings(false);
     pickerFeedback.current = feedback;
     setPicker({ ...slot, index, anchor, ...paperPopupPosition(rect,
       { width: window.innerWidth, height: window.innerHeight }, chord ? 420 : 260) });
@@ -335,9 +372,58 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     if (busy || score.Lines[line].IsReferenceLine) return;
     selectLine(line);
     setPicker(undefined);
+    setLyricSaveError(false);
     setLyric({ line, at, verse, text: verse ? score.Lines[line].AltLyrics[verse - 1] ?? "" : score.Lines[line].Text });
     finishLyricTool();
   }
+
+  function cancelLyricDraft() {
+    setLyricSaveError(false);
+    setLyric(undefined);
+  }
+
+  const lyricBaseline = lyric
+    ? (lyric.verse ? score.Lines[lyric.line]?.AltLyrics[lyric.verse - 1] ?? "" : score.Lines[lyric.line]?.Text ?? "")
+    : "";
+  const lyricDirty = Boolean(lyric && lyric.text !== lyricBaseline);
+
+  const lyricSubmitRef = useRef<() => Promise<boolean>>(async () => true);
+  lyricSubmitRef.current = async () => {
+    if (!lyric) return true;
+    if (!lyricDirty) {
+      setLyricSaveError(false);
+      setLyric(undefined);
+      return true;
+    }
+    const saved = lyric.verse
+      ? await editAlternate(lyric.line, lyric.verse, lyric.text)
+      : await editLyric(lyric.line, lyric.text);
+    if (saved) {
+      setLyricSaveError(false);
+      setLyric(undefined);
+      return true;
+    }
+    setLyricSaveError(true);
+    return false;
+  };
+
+  useEffect(() => {
+    if (!onLyricDraftChange) return;
+    if (!lyric) {
+      onLyricDraftChange(null);
+      return;
+    }
+    onLyricDraftChange({
+      scoreId,
+      line: lyric.line,
+      verse: lyric.verse ?? 0,
+      dirty: lyricDirty,
+      error: lyricSaveError,
+      flush: () => lyricSubmitRef.current(),
+    });
+  }, [onLyricDraftChange, scoreId, lyric, lyricDirty, lyricSaveError]);
+
+  useEffect(() => () => { onLyricDraftChange?.(null); }, [onLyricDraftChange]);
 
   async function dropChord(event: DragEvent, slot: Slot) {
     if (!event.dataTransfer.types.includes(chordDragType)) return;
@@ -445,18 +531,47 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         return shape ? [shape.frets] : [];
       });
     if (!frets.length) { message("本句暂无可试听的和弦。", true); return; }
-    void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 85 })
+    void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 80 })
       .then(() => message(`试听第 ${index + 1} 句和弦进行。`))
       .catch((error) => message(String(error), true));
   }
-  const pickerIsRenaming = androidPractice && !!existing && !!name.trim() && name.trim() !== existing.Name;
-  const pickerVoicingActions = picker && existing && selected ? <>
-<Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
-          <Button size="sm" type="button" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            variant={pickerIsRenaming ? "outline" : "default"} onClick={() => void applyVoicing(false)}>仅替换此处</Button>
-          {!selected.id.startsWith("pinned:") && <Button size="sm" type="button" variant="outline" disabled={busy || score.Lines[picker.line].IsReferenceLine}
-            onClick={() => void applyVoicing(true)}>全曲同名替换</Button>}
-  </> : null;
+  const pickerSameChordCount = existing ? score.Lines.reduce((count, row) =>
+    row.IsReferenceLine ? count : count + row.Chords.filter((chord) => chordNameKey(chord.Name) === chordNameKey(existing.Name)).length, 0) : 0;
+  const pickerPrimaryAction = resolveChordPickerPrimaryAction({
+    existingName: existing?.Name,
+    draftName: name,
+    hasSelectedVoicing: Boolean(existing && selected),
+    selectedShapeId: selected?.id,
+    applyAll: applyAllVoicings,
+    sameChordCount: pickerSameChordCount,
+  });
+
+  async function submitPickerForm() {
+    if (pickerPrimaryAction.kind === "voicing") {
+      await applyVoicing(pickerPrimaryAction.all);
+      return;
+    }
+    await savePickerChord(name);
+  }
+
+  const pickerCanApplyAll = Boolean(
+    picker && existing && selected && pickerPrimaryAction.kind === "voicing"
+    && !selected.id.startsWith("pinned:") && pickerSameChordCount > 1,
+  );
+  const pickerVoicingControls = picker && existing && selected && pickerPrimaryAction.kind === "voicing" ? (
+    <div className="grid gap-1.5">
+      <Button size="sm" type="button" variant="outline" onClick={() => audition(existing, selected)}>试听当前把位</Button>
+      {pickerCanApplyAll && (
+        <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-secondary/40 px-2.5 py-1.5 text-xs">
+          <input type="checkbox" className="size-3.5 shrink-0 accent-[var(--brand)]"
+            disabled={busy || score.Lines[picker.line].IsReferenceLine}
+            checked={applyAllVoicings}
+            onChange={(event) => setApplyAllVoicings(event.target.checked)} />
+          <span>同步替换全曲同名「{existing.Name}」（共 {pickerSameChordCount} 处）</span>
+        </label>
+      )}
+    </div>
+  ) : null;
 
   return <ContextMenu.Root>
     <ContextMenu.Trigger asChild><div ref={editor} onContextMenu={(event) => {
@@ -481,19 +596,33 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       setActiveChord(undefined);
       setContextLine(row.line);
     }}>
-    {scoreOverviewTargets(layout, page).map(({ line, index, x, width, top, height }) => {
-      const chord = score.Lines[line].Chords[index];
-      return <button key={`${line}-${index}`} type="button" data-paper-control className="paper-slot cursor-pointer"
+    {scoreOverviewTargets(layout, page).map(({ line, index, name, x, width, top, height }, targetIndex) => {
+      const editable = line >= 0;
+      const chord = editable ? score.Lines[line]?.Chords[index] : { Name: name, Position: 0, BeforeChar: false };
+      if (!chord) return null;
+      return <button key={`${line}-${index}-${name}-${targetIndex}`} type="button" data-paper-control data-overview-chord={targetIndex}
+        tabIndex={targetIndex === 0 ? 0 : -1}
+        className="paper-slot cursor-pointer"
         style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
-        aria-label={`谱首 ${chord.Name} · 试听`} title="单击试听，右键选择把位"
+        aria-label={`谱首 ${chord.Name} · 试听`} title={editable ? "单击试听，右键选择把位（方向键切换谱首和弦）" : "单击试听（六线谱段落和弦）"}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          const items = Array.from(editor.current?.querySelectorAll<HTMLButtonElement>("button[data-overview-chord]") ?? []);
+          const currentIdx = items.indexOf(event.currentTarget);
+          if (currentIdx < 0) return;
+          const nextItem = items[event.key === "ArrowLeft" ? currentIdx - 1 : currentIdx + 1];
+          if (!nextItem) return;
+          event.preventDefault();
+          nextItem.focus();
+        }}
         onClick={() => audition(chord)}
         onContextMenu={(event) => {
           event.preventDefault();
-          showVoicingDialog(line, index, event.currentTarget);
+          if (editable) showVoicingDialog(line, index, event.currentTarget);
         }} />;
     })}
     {alternateRows.map((row) => <button key={`${row.line}-${row.verse}-${row.slots[0]?.position}`}
-      type="button" className="paper-slot" data-paper-control aria-label={`原位编辑第 ${row.verse + 1} 遍歌词`}
+      type="button" className="paper-slot" data-paper-control tabIndex={-1} aria-label={`原位编辑第 ${row.verse + 1} 遍歌词`}
       style={{ left: `${row.left}%`, right: `${row.right}%`, top: `${row.lyricTop}%`, height: `${row.lyricHeight}%` }}
       onClick={() => { if (lyricTool) startLyric(row.line, row.slots[0].position, row.verse); }}
       onDoubleClick={() => startLyric(row.line, row.slots[0].position, row.verse)}
@@ -503,18 +632,51 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           startLyric(row.line, row.slots[0].position, row.verse);
         }
       }} />)}
-    {rows.map((row, rowIndex) => <div key={`${row.line}-${row.slots[0]?.position}`}>
+    {(() => {
+      const firstPrimaryChordKey = (() => {
+        for (const r of rows) {
+          const hit = r.chords.find((c) => c.height === r.chordHeight);
+          if (hit) return `${r.line}-${hit.index}`;
+        }
+        return null;
+      })();
+      const hasFocusedChord = Boolean(
+        focusedChordKey && rows.some((r) => r.chords.some((c) => c.height === r.chordHeight && `${r.line}-${c.index}` === focusedChordKey)),
+      );
+      const activeChordTabKey = hasFocusedChord ? focusedChordKey : firstPrimaryChordKey;
+      const activeSlotRow = rows[focusedSlot.row] ? focusedSlot.row : 0;
+      const activeSlotCol = rows[activeSlotRow]?.slots[focusedSlot.slot] ? focusedSlot.slot : 0;
+      return rows.map((row, rowIndex) => <div key={`${row.line}-${row.slots[0]?.position}`}>
       {row.chords.map(({ index, x, width, top, height }) => {
         const chord = score.Lines[row.line].Chords[index];
         const missing = !score.Lines[row.line].IsReferenceLine && !selectedVoicing(voicings[chord.Name], chord.ShapeId);
+        const chordKey = `${row.line}-${index}`;
+        const isPrimaryBox = height === row.chordHeight;
         return <button key={`${index}-${height}`} type="button" data-paper-control data-score-shortcut-scope
-          data-chord-line={row.line} data-chord-index={index} data-needs-fingering={missing || undefined}
-          tabIndex={height === row.chordHeight ? 0 : -1}
+          data-chord-line={row.line} data-chord-index={index} data-chord-primary={isPrimaryBox || undefined}
+          data-needs-fingering={missing || undefined}
+          tabIndex={isPrimaryBox && chordKey === activeChordTabKey ? 0 : -1}
           className="paper-slot cursor-grab" style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
           title={missing ? chord.Name + " · 点击补指法图" : chord.Name + " · Alt+单击试听，右键打开菜单，拖动换位"}
           aria-label={chord.Name + (missing ? " · 补指法图" : " 左手指法")}
           draggable={!busy} onDragStart={(event) => dragChord(event, { line: row.line, index })}
+          onFocus={() => {
+            if (isPrimaryBox) setFocusedChordKey(chordKey);
+            selectLine(row.line);
+          }}
           onKeyDown={(event) => {
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              const items = Array.from(editor.current?.querySelectorAll<HTMLButtonElement>("button[data-chord-primary]") ?? []);
+              const currentIdx = items.indexOf(event.currentTarget);
+              if (currentIdx >= 0) {
+                const nextItem = items[event.key === "ArrowLeft" ? currentIdx - 1 : currentIdx + 1];
+                if (nextItem) {
+                  event.preventDefault();
+                  nextItem.focus();
+                  return;
+                }
+              }
+            }
             if (!handleLineChordShortcut(event, row.line)) removeChordFromKeyboard(event, row.line, index, chord.Position);
           }}
           onClick={(event) => {
@@ -529,10 +691,14 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         const slot = { line: row.line, position };
         return <button key={position} type="button" data-paper-control data-lyric-slot data-score-shortcut-scope
           data-row={rowIndex} data-slot={index} data-line={row.line} data-position={position}
-          tabIndex={rowIndex === 0 && index === 0 ? 0 : -1}
+          tabIndex={rowIndex === activeSlotRow && index === activeSlotCol ? 0 : -1}
           aria-label={`第 ${row.line + 1} 行 ${label}，填和弦，F2 改词`}
           className={`paper-slot ${dropSlot?.line === row.line && dropSlot.position === position ? "paper-drop-slot" : ""}`}
           style={{ left: `${x}%`, width: `${width}%`, top: `${row.lyricTop}%`, height: `${row.lyricHeight}%` }}
+          onFocus={() => {
+            setFocusedSlot({ row: rowIndex, slot: index });
+            selectLine(row.line);
+          }}
           onClick={(event) => {
             if (lyricTool) startLyric(row.line, position);
             else if (stamp && quickChord && !busy && !line.IsReferenceLine) {
@@ -574,25 +740,29 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           onDragLeave={() => setDropSlot(undefined)}
           onDrop={(event) => void dropChord(event, slot)} />;
       })}
-    </div>)}
+    </div>);
+    })()}
     {lyric && lyricRow && (androidPractice ? (
       <StudioDialog label={lyric.verse ? `编辑第 ${lyric.verse + 1} 遍叠行歌词` : "编辑本句歌词"} editor={{ busy, feedback }}
-        close={() => { if (!busy) setLyric(undefined); }}>
+        close={() => { if (!busy) cancelLyricDraft(); }}>
         <form className="grid gap-3 p-5" onSubmit={async (event) => {
           event.preventDefault();
           if (busy) return;
-          if (lyric.verse ? await editAlternate(lyric.line, lyric.verse, lyric.text)
-            : lyric.text === score.Lines[lyric.line].Text || await editLyric(lyric.line, lyric.text)) setLyric(undefined);
+          await lyricSubmitRef.current();
         }}>
           <Input autoFocus aria-label="原位歌词" value={lyric.text} disabled={busy}
-            onChange={(event) => setLyric({ ...lyric, text: event.target.value })} />
+            onChange={(event) => { if (lyricSaveError) setLyricSaveError(false); setLyric({ ...lyric, text: event.target.value }); }} />
           <div className="studio-dialog-actions">
             {!lyric.verse && <Button size="sm" type="button" variant="outline" className="mr-auto" disabled={busy || !lyric.text.trim()}
               onClick={async () => {
-                if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+                if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) {
+                  setLyricSaveError(true);
+                  return;
+                }
+                setLyricSaveError(false);
                 startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
               }}>＋ 叠行</Button>}
-            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setLyric(undefined)}>取消</Button>
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={cancelLyricDraft}>取消</Button>
             <Button size="sm" type="submit" disabled={busy}>保存</Button>
           </div>
         </form>
@@ -603,25 +773,31 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
     }} onSubmit={async (event) => {
       event.preventDefault();
       if (busy) return;
-      if (lyric.verse ? await editAlternate(lyric.line, lyric.verse, lyric.text)
-        : lyric.text === score.Lines[lyric.line].Text || await editLyric(lyric.line, lyric.text)) setLyric(undefined);
+      await lyricSubmitRef.current();
     }} onKeyDown={(event) => {
-      if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) setLyric(undefined);
+      if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) cancelLyricDraft();
       if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
     }}>
       <Input autoFocus aria-label="原位歌词" title="Shift+Enter 断句，↑/↓ 切句" className="min-w-[140px] flex-1" value={lyric.text} readOnly={busy}
-        onChange={(event) => setLyric({ ...lyric, text: event.target.value })}
+        onChange={(event) => { if (lyricSaveError) setLyricSaveError(false); setLyric({ ...lyric, text: event.target.value }); }}
         onKeyDown={async (event) => {
           if (busy || lyric.verse || event.nativeEvent.isComposing) return;
           if (event.key === "Enter" && event.shiftKey) {
             event.preventDefault();
             const next = await splitLyric(lyric.line, lyric.text, event.currentTarget.selectionStart ?? lyric.text.length);
-            if (next) setLyric({ line: lyric.line + 1, at: 0, text: next.Lines[lyric.line + 1].Text });
+            if (next) {
+              setLyricSaveError(false);
+              setLyric({ line: lyric.line + 1, at: 0, text: next.Lines[lyric.line + 1].Text });
+            } else setLyricSaveError(true);
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             const line = lyric.line + (event.key === "ArrowUp" ? -1 : 1);
             if (!score.Lines[line] || score.Lines[line].IsReferenceLine) return;
             event.preventDefault();
-            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) {
+              setLyricSaveError(true);
+              return;
+            }
+            setLyricSaveError(false);
             revealLyricLine(line);
             startLyric(line, 0);
           }
@@ -629,10 +805,14 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
       <div className="flex shrink-0 items-center gap-1">
         {!lyric.verse && <Button size="sm" type="button" variant="outline" disabled={busy || !lyric.text.trim()}
           onClick={async () => {
-            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) return;
+            if (lyric.text !== score.Lines[lyric.line].Text && !await editLyric(lyric.line, lyric.text)) {
+              setLyricSaveError(true);
+              return;
+            }
+            setLyricSaveError(false);
             startLyric(lyric.line, 0, score.Lines[lyric.line].AltLyrics.length + 1);
           }}>＋ 叠行</Button>}
-        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setLyric(undefined)}>取消</Button>
+        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={cancelLyricDraft}>取消</Button>
         <Button size="sm" type="submit" disabled={busy}>保存</Button>
       </div>
     </form>)}
@@ -649,7 +829,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         style={pickerAsModal ? undefined : { left: picker.x, maxHeight: picker.maxHeight, ...(picker.above ? { bottom: picker.y } : { top: picker.y }) }}
         onSubmit={(event) => {
           event.preventDefault();
-          void savePickerChord(name);
+          void submitPickerForm();
         }} onKeyDown={(event) => {
           if (!pickerAsModal && !busy && event.key === "Escape" && !event.nativeEvent.isComposing) closePicker();
         }}>
@@ -686,7 +866,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
           {picker.index !== undefined && !score.Lines[picker.line].IsReferenceLine &&
             <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() =>
               openFingeringAssist(picker.line, picker.index!, picker.anchor)}>自选或手画指法</Button>}
-          {!androidPractice && <div className="flex flex-wrap gap-2">{pickerVoicingActions}</div>}
+          {pickerVoicingControls}
         </> : !score.Lines[picker.line].IsReferenceLine && picker.index !== undefined ?
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() =>
             openFingeringAssist(picker.line, picker.index!, picker.anchor)}>补指法图</Button> :
@@ -695,7 +875,6 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             onChange={(event) => setBefore(event.target.checked)} />放在字前</label>}
         </div>
         <div className={androidPractice ? "android-paper-footer" : "flex shrink-0 flex-wrap items-center justify-end gap-1.5 border-t border-border bg-card px-3 py-2"}>
-          {androidPractice && pickerVoicingActions}
           {picker.index !== undefined && <Button size="sm" type="button" variant="ghost" className={androidPractice ? "android-paper-delete" : "mr-auto text-destructive hover:bg-destructive/10 hover:text-destructive"} disabled={busy || score.Lines[picker.line].IsReferenceLine}
             onClick={async () => {
               if (picker.index !== undefined && await editChord(picker.line, { kind: "remove", chordIndex: picker.index })) {
@@ -704,7 +883,9 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
               }
             }}>删除</Button>}
           {!androidPractice && <Button size="sm" type="button" variant="outline" disabled={busy} onClick={closePicker}>关闭</Button>}
-          <Button size="sm" type="submit" variant={androidPractice && pickerVoicingActions && !pickerIsRenaming ? "ghost" : "default"} disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>保存和弦</Button>
+          <Button size="sm" type="submit" disabled={busy || score.Lines[picker.line].IsReferenceLine || !name.trim()}>
+            {pickerPrimaryAction.label}
+          </Button>
         </div>
       </form></PaperPickerSurface>, document.body);
     })()}
@@ -734,20 +915,33 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         onClick={requestCopyNext}>复制到下一句</Button>}
     </div>, chordToolbar)}
     {copyNextConfirm && <StudioDialog label="替换下一句和弦" appearance="danger" editor={{ busy, feedback }}
-      close={() => { if (!busy) setCopyNextConfirm(undefined); }}>
+      close={() => {
+        if (busy) return;
+        const focusTarget = copyNextConfirm.returnFocus;
+        setCopyNextConfirm(undefined);
+        requestAnimationFrame(() => { if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true }); });
+      }}>
       <section className="grid gap-4 p-5">
-        <p className="studio-dialog-warning m-0 text-sm">
-          <strong>第 {copyNextConfirm.to + 1} 句已有和弦。</strong>将用第 {copyNextConfirm.from + 1} 句的和弦替换，不改歌词，可撤销。
-        </p>
+        <div className="studio-dialog-warning m-0 grid gap-1 text-sm">
+          <strong>第 {copyNextConfirm.to + 1} 句已有和弦。</strong>
+          <span>
+            将用第 {copyNextConfirm.from + 1} 句的和弦（{score.Lines[copyNextConfirm.from]?.Chords.map((c) => c.Name).join(" - ") || "无"}）
+            替换第 {copyNextConfirm.to + 1} 句现有的（{score.Lines[copyNextConfirm.to]?.Chords.map((c) => c.Name).join(" - ") || "无"}），不改歌词，可撤销。
+          </span>
+        </div>
         {copyNextConfirm.score !== score && <p role="alert" className="m-0 text-xs text-destructive">曲谱已变化，请关闭后重新选句。</p>}
         <div className="studio-dialog-actions">
           <Button autoFocus type="button" variant="outline" disabled={busy}
-            onClick={() => setCopyNextConfirm(undefined)}>取消</Button>
+            onClick={() => {
+              const focusTarget = copyNextConfirm.returnFocus;
+              setCopyNextConfirm(undefined);
+              requestAnimationFrame(() => { if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: true }); });
+            }}>取消</Button>
           <Button type="button" variant="destructive" disabled={busy || copyNextConfirm.score !== score} onClick={() => {
             const action = copyNextConfirm;
             setCopyNextConfirm(undefined);
-            copyToNextLine(action.from);
-          }}>替换下一句和弦</Button>
+            copyToNextLine(action.from, action.returnFocus);
+          }}>替换第 {copyNextConfirm.to + 1} 句和弦</Button>
         </div>
       </section>
     </StudioDialog>}
@@ -818,20 +1012,22 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
         </div>
         <div className="grip-footer">
         {alternative && previewShape ? <div className="grip-preview"><ChordDiagram name={alternative} shape={previewShape} />
-          <strong>{dialogChord.Name} → {alternative} · 仅此处</strong></div> : <label className="flex items-center gap-2 text-sm">
+          <strong>{dialogChord.Name} → {alternative} · 仅此处</strong></div> : (!dialogShape.id.startsWith("pinned:") && dialogSameChordCount > 1) ? <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={voicingDialog.all} disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
             onChange={(event) => setVoicingDialog({ ...voicingDialog, all: event.target.checked })} />
-          同步替换全曲同名和弦
-        </label>}
+          同步替换全曲同名「{dialogChord.Name}」（共 {dialogSameChordCount} 处）
+        </label> : <span className="text-xs text-muted-foreground">仅修改当前这一处把位</span>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" disabled={busy || !previewShape} onClick={() => {
             const frets = [beforeChord?.shape, previewShape, afterChord?.shape].flatMap(shape => shape ? [shape.frets] : []);
-            void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 85 })
+            void invoke("audition_score_progression", { frets, capo: String(score.Capo ?? ""), tone, bpm: score.Bpm || 80 })
               .catch(error => message(String(error), true));
           }}>试听衔接</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={closeVoicingDialog}>取消</Button>
           <Button type="button" disabled={busy || score.Lines[voicingDialog.line]?.IsReferenceLine}
-            onClick={() => void saveDialogVoicing(dialogShape)}>{alternative ? "换为 " + alternative : "应用把位"}</Button>
+            onClick={() => void saveDialogVoicing(dialogShape)}>
+            {alternative ? "换为 " + alternative : voicingDialog.all && dialogSameChordCount > 1 ? `应用把位（全曲 ${dialogSameChordCount} 处）` : "应用此把位"}
+          </Button>
         </div>
         </div>
       </div>
@@ -894,7 +1090,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
             <span className="block truncate">复制本句和弦（{menuLineSummary}）</span>
           </ContextMenu.Item>
           {nextEditableLine(contextChord.line) >= 0 && <ContextMenu.Item className="library-menu-item"
-            disabled={!canCopyLine(contextChord.line)} onSelect={() => copyToNextLine(contextChord.line)}>
+            disabled={!canCopyLine(contextChord.line)} onSelect={() => requestCopyToNextLine(contextChord.line, contextChord.anchor)}>
             复制本句和弦到下一句（{shortcutKey}+D）
           </ContextMenu.Item>}
         </>}
@@ -909,7 +1105,7 @@ export function PaperEditor({ score, layout, page, showPage, busy, quickChord, s
               粘贴和弦到本段全部句（{contextPartTitle} · {contextPartLength} 句）
             </ContextMenu.Item>}
           <ContextMenu.Item className="library-menu-item" disabled={busy || !canCopyLine(contextLine) || nextEditableLine(contextLine) < 0}
-            onSelect={() => copyToNextLine(contextLine)}>复制本句和弦到下一句</ContextMenu.Item>
+            onSelect={() => requestCopyToNextLine(contextLine)}>复制本句和弦到下一句</ContextMenu.Item>
           <ContextMenu.Separator className="library-menu-separator" />
           <ContextMenu.Item className="library-menu-item" disabled={busy || !score.Lines[contextLine]?.Chords.length}
             onSelect={() => auditionLine(contextLine)}>试听本句和弦进行</ContextMenu.Item>
