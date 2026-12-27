@@ -1,11 +1,11 @@
 {
-  "version": "2.0.10",
-  "notes": "StringNote v2.0.10 (Windows x64 & Android ARM64)",
-  "pub_date": "2026-12-23T07:10:47Z",
+  "version": "2.0.11",
+  "notes": "弦笺 v2.0.11（Windows x64 & Android ARM64）\r\n\r\n- 每日练功电吉他体系大升级：重组为 12 个微阶段（68 专项练习 + 40 实战乐句，含 4 首示范级乐句与精修标杆乐句），新增真实 Web Audio 伴奏合奏、推弦/回落/揉弦/长音循环与延音状态显示、指板五度圈联动及滑音/连奏轨迹。\r\n- 工作区与谱面体验升级：支持窄屏「随屏阅读 / 原版排布」切换（导出保持隔离）、二级弹窗与下拉控件统一精简、BPM 语义区分、练功与课程筛选检索。\r\n- 和弦推导、导入与编辑保护：增强复杂和弦目录与移调支持，新增桌面内联歌词草稿保护与 JSON 列越界校验。",
+  "pub_date": "2026-12-27T13:39:49Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWVHL0F4aFFmaTRhYU5SSkllZmIzSFRqbVNRcXF3OHVmcDFPdFpGUU1RYWhnS2w2Z2ZaSXdXTXBVakV4OFFFZ0JqVjdaV2NhU01OKzd2VCtOSElSdlFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDA5ODQwCWZpbGU6U3RyaW5nTm90ZV8yLjAuMTBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4xMApsL0lKWVFIU3lCSDEzTHQ1cWpIR3RnU0FWeTdoeVoweCtJaWlTYWlCa0U3eTJ0UHJUTU9aeFdFOFhzTi8rbkczcTlXR1A5TVl3bGgrK2hINURjVm5BUT09Cg==",
-      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.10/StringNote-Setup-2.0.10-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdVZEclRQWFF0ZWRldVBFaUcxMmxHZUkzNFVKUDQrUE1pMzVQTTZqenU3RnR2bkxlc0lvNXU1NHRXaWRkRVpac0RzR3hEZ2pQbzF5UEltVEc5RmhxaUFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Mzc4NzgyCWZpbGU6U3RyaW5nTm90ZV8yLjAuMTFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4xMQpGNzBhQkh0eUE5MStIYlIyQTUrWHpXMUo3TzZBSVFGWGh3V3d4VXhDeDRNU01PUHpBWEg2WlNkMEFOOHpuajZkbitDZTJNSTVRWHljU2g3MjR3Z1FBdz09Cg==",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.0.11/StringNote-Setup-2.0.11-x64.exe"
     }
   }
 }
