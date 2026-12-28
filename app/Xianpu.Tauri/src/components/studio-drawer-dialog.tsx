@@ -1,8 +1,10 @@
 import type { MutateScore } from "@/services/score-edits";
+import { createLatestQuery } from "@/services/concurrency";
 import { classifyIoError } from "@/services/io-errors";
 import type { ImportPipelineOutcome } from "@/services/score-import";
-import { Suspense, lazy, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import { StudioInspector, type DialogFeedback } from "@/components/studio-dialog";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { selectedVoicing, type Voicings } from "@/chord-diagram";
@@ -11,10 +13,10 @@ import type { Score } from "@/score";
 import { useSession, type GuitarTone, type Message, type OpenScore } from "@/session";
 import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
 
-const AiImport = lazy(() => import("@/components/ai-import").then((m) => ({ default: m.AiImport })));
-const HarmonyAssistant = lazy(() => import("@/components/harmony-assistant").then((m) => ({ default: m.HarmonyAssistant })));
-const SharePanel = lazy(() => import("@/components/share-panel").then((m) => ({ default: m.SharePanel })));
-const Tuner = lazy(() => import("@/components/tuner").then((m) => ({ default: m.Tuner })));
+const AiImport = lazyWithRetry(() => import("@/components/ai-import").then((m) => ({ default: m.AiImport })));
+const HarmonyAssistant = lazyWithRetry(() => import("@/components/harmony-assistant").then((m) => ({ default: m.HarmonyAssistant })));
+const SharePanel = lazyWithRetry(() => import("@/components/share-panel").then((m) => ({ default: m.SharePanel })));
+const Tuner = lazyWithRetry(() => import("@/components/tuner").then((m) => ({ default: m.Tuner })));
 const lazyFallback = <div className="flex items-center justify-center p-8 text-xs text-muted-foreground">正在加载模块…</div>;
 
 export function StudioDrawerDialog({
@@ -36,7 +38,6 @@ export function StudioDrawerDialog({
   setInspectChord,
   setRevealTab,
   switchMode,
-  perform,
   mutate,
   flushLyricDraft,
   importScoreObject,
@@ -63,7 +64,6 @@ export function StudioDrawerDialog({
   setInspectChord: (chord: string) => void;
   setRevealTab: (section: number) => void;
   switchMode: (next: StudioMode) => void;
-  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   mutate: MutateScore;
   flushLyricDraft: () => Promise<boolean>;
   importScoreObject: (score: Score, options: {
@@ -78,6 +78,7 @@ export function StudioDrawerDialog({
   message: Message;
 }) {
   const [aiDirty, setAiDirty] = useState(false);
+  const harmonyAuditionQuery = useMemo(() => createLatestQuery<Voicings>(), []);
   if (drawer === "settings") return null;
   void settingsContent;
   return (
@@ -99,12 +100,12 @@ export function StudioDrawerDialog({
       close={() => { if (!busy && !drawerBusy) { setAiDirty(false); setDrawerBusy(false); setDrawer("none"); } }}
     >
       {drawer === "tuner" && (
-        <Suspense fallback={lazyFallback}>
+        <LazyModuleBoundary label="吉他调音器" fallback={lazyFallback}>
           <Tuner compactAndroid={mobileTask} onClose={() => { if (!busy) setDrawer("none"); }} />
-        </Suspense>
+        </LazyModuleBoundary>
       )}
       {drawer === "share" && (
-        <Suspense fallback={lazyFallback}>
+        <LazyModuleBoundary label="分享与导入" fallback={lazyFallback}>
           <SharePanel
             score={current?.score}
             initialTab={shareInitialTab}
@@ -122,10 +123,10 @@ export function StudioDrawerDialog({
               inlineErrors: true,
             })}
           />
-        </Suspense>
+        </LazyModuleBoundary>
       )}
       {drawer === "harmony" && current && (
-        <Suspense fallback={lazyFallback}>
+        <LazyModuleBoundary label="选调与和声" fallback={lazyFallback}>
           <HarmonyAssistant
             score={current.score}
             busy={busy}
@@ -136,25 +137,34 @@ export function StudioDrawerDialog({
               setInspectChord(chordName);
               switchMode("theory");
             }}
-            onAudition={mode === "compose" ? (names, capo) => void perform(async () => {
-              const candidates = await invoke<Voicings>("score_chord_voicings", { names: [...new Set(names)] });
-              const frets = names.flatMap((name) => {
-                const shape = selectedVoicing(candidates[name]);
-                return shape ? [shape.frets] : [];
-              });
-              if (!frets.length) { message("没有可试听的和弦指法。", true); return; }
-              if (frets.length === 1) await invoke("audition_score_chord", { frets: frets[0], capo, tone: composeTone });
-              else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 80 });
-            }) : undefined}
+            onAudition={mode === "compose" ? (names, capo) => {
+              void harmonyAuditionQuery
+                .run(() => invoke<Voicings>("score_chord_voicings", { names: [...new Set(names)] }))
+                .then(async (result) => {
+                  if (result.stale) return;
+                  if (!result.ok) { message(String(result.error), true); return; }
+                  const frets = names.flatMap((name) => {
+                    const shape = selectedVoicing(result.value[name]);
+                    return shape ? [shape.frets] : [];
+                  });
+                  if (!frets.length) { message("没有可试听的和弦指法。", true); return; }
+                  try {
+                    if (frets.length === 1) await invoke("audition_score_chord", { frets: frets[0], capo, tone: composeTone });
+                    else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 80 });
+                  } catch (error) {
+                    message(String(error), true);
+                  }
+                });
+            } : undefined}
             onApplyCapo={(rec: CapoRecommendation) => {
               void mutate("apply_capo_recommendation", { toKey: rec.playKey, capo: rec.capo },
                 `已切换为 ${rec.playKey} 调指法 · 变调夹 ${rec.capo} 品（可撤销）。`, current);
             }}
           />
-        </Suspense>
+        </LazyModuleBoundary>
       )}
       {drawer === "ai" && (
-        <Suspense fallback={lazyFallback}>
+        <LazyModuleBoundary label="AI 识谱与编排" fallback={lazyFallback}>
           <AiImport
             key={JSON.stringify([arrangeCurrentSong, fretboardSolo])}
             arrangeCurrentSong={arrangeCurrentSong}
@@ -204,7 +214,7 @@ export function StudioDrawerDialog({
               return { ok: false, error: outcome.error };
             }}
           />
-        </Suspense>
+        </LazyModuleBoundary>
       )}
     </StudioInspector>
   );

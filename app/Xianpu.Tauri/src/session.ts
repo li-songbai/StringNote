@@ -64,7 +64,8 @@ export const useSession = Object.assign(
   { getState: scoreSession.getState },
 );
 
-export type GuideVisit = { section: number; bar: number; start: number; end: number; columns: [number, number, number, number][] };
+import type { GuideVisit } from "./api/ipc-types";
+export type { GuideVisit };
 export type GuideTimeline = { visits: GuideVisit[]; loop: [number, number] | null; idle?: boolean };
 export type GuideAction = { kind: "seek"; seconds: number } | { kind: "loop"; range: [number, number] };
 

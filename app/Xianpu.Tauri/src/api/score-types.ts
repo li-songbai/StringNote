@@ -2,6 +2,8 @@ import type { CustomPaletteChord } from "../chord-diagram";
 import type { Score } from "../score";
 import type { TabBar, TabSection, tabColumnExpression } from "../tab";
 
+export type ScoreRevision = { id: string; revision: number };
+
 export interface BackingInfo {
   bpm: number;
   syncOffset: number;
@@ -11,11 +13,20 @@ export interface BackingInfo {
   trackName?: string;
 }
 
+export type HistoryState = { step: number; canUndo: boolean; canRedo: boolean };
+export type HistoryAction = "undo" | "redo";
+
 export type ScoreState = {
   revision: number;
   score: Score;
-  history: { step: number; canUndo: boolean; canRedo: boolean };
+  history: HistoryState;
   backing?: BackingInfo | null;
+};
+export type HeaderScoreState = {
+  revision: number;
+  score: Score;
+  history: HistoryState;
+  backing: BackingInfo | null;
 };
 export type OpenScore = ScoreState & { id: string; backing: BackingInfo | null; activated?: boolean };
 export type ActiveScoreSnapshot = { scoreId: string | null; activationSeq: number; nativeEpoch: number };
@@ -98,12 +109,12 @@ export type ScoreHeaderEdit =
 
 export type ScoreCommands = {
   edit_score_header: { edit: ScoreHeaderEdit };
-  move_score_history: { action: "undo" | "redo" };
+  move_score_history: { action: HistoryAction };
   apply_capo_recommendation: { toKey: string; capo: number };
   edit_tab: { edit: TabEdit };
   edit_chord: { lineIndex: number; edit: ChordEdit };
   move_chord: { request: { lineIndex: number; chordIndex: number; position: number; beforeChar: boolean; targetLineIndex?: number } };
-  edit_lyric: { lineIndex: number; text: string; alternate: string[] | null };
+  edit_lyric: { lineIndex: number; text: string; alternate: string | null };
   edit_lyric_structure: { edit: LyricStructureEdit };
   transpose_score: { edit: Transpose };
   set_score_column_mode: { mode: number };
@@ -119,6 +130,8 @@ export type ScoreCommands = {
 export type PracticeSettings = {
   bpm: number;
   syncOffset: number;
+  /** `null` explicitly clears the saved A–B loop. */
   loopRange: [number, number] | null;
+  /** `null` or omitted preserves the previously persisted speed ratio in Rust. */
   speedRatio?: number | null;
 };

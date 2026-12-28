@@ -247,18 +247,18 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             commands::library::restore_library_backup_from_path,
             print_pdf::render_pdf,
-            backing::active_playback_score,
-            backing::begin_backing,
-            backing::start_backing,
-            backing::warmup_audio_output,
-            backing::set_backing_volume,
-            backing::set_backing_click_gain,
-            backing::pause_backing,
-            backing::stop_backing,
-            backing::seek_backing,
-            backing::backing_duration,
+            backing::coordinator::active_playback_score,
+            backing::backing_track::begin_backing,
+            backing::backing_track::start_backing,
+            backing::coordinator::warmup_audio_output,
+            backing::backing_track::set_backing_volume,
+            backing::backing_track::set_backing_click_gain,
+            backing::backing_track::pause_backing,
+            backing::backing_track::stop_backing,
+            backing::backing_track::seek_backing,
+            backing::backing_track::backing_duration,
             backing::guide_cache::preview_backing_guide,
-            backing::backing_position
+            backing::backing_track::backing_position
         ])
         .build(tauri::generate_context!())
         .expect("could not start StringNote");

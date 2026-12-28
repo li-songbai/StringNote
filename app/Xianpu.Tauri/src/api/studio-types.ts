@@ -1,4 +1,5 @@
-import type { ChangeEvent } from "react";
+import { encodeNamedBinaryFrame } from "./binary-framing";
+export type { ScoreRevision } from "./score-types";
 
 export type LibrarySummary = {
   id: string;
@@ -47,9 +48,7 @@ export type StudioMode = "compose" | "practice" | "drill" | "theory";
 export type ComposeTab = "none" | "score" | "details";
 export type OverlayDrawer = "none" | "ai" | "tuner" | "harmony" | "share" | "settings";
 
-export type ScoreRevision = { id: string; revision: number };
-
-export type LibraryEditModal = ScoreRevision & {
+export type LibraryEditModal = { id: string; revision: number } & {
   kind: "rename" | "category" | "lyrics";
   title: string;
   artist?: string;
@@ -59,7 +58,10 @@ export type LibraryEditModal = ScoreRevision & {
   initialText?: string;
 };
 
-export function isSameScoreRevision(expected: ScoreRevision, current: ScoreRevision | null): boolean {
+export function isSameScoreRevision(
+  expected: { id: string; revision: number },
+  current: { id: string; revision: number } | null,
+): boolean {
   return current?.id === expected.id && current.revision === expected.revision;
 }
 
@@ -121,7 +123,7 @@ export function revealLibraryRow(list: HTMLUListElement, row: HTMLButtonElement)
   else if (item.bottom > bottom) list.scrollTop += item.bottom - bottom;
 }
 
-export function takeFile(event: ChangeEvent<HTMLInputElement>) {
+export function takeFile(event: { currentTarget: { files: FileList | null; value: string } }) {
   const file = event.currentTarget.files?.item(0);
   event.currentTarget.value = "";
   return file;
@@ -133,10 +135,5 @@ export async function upload(file: File, limit: number) {
 }
 
 export function namedUpload(name: string, bytes: ArrayBuffer | Uint8Array) {
-  const prefix = new TextEncoder().encode(name.replaceAll("\0", ""));
-  const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const payload = new Uint8Array(prefix.length + 1 + body.byteLength);
-  payload.set(prefix);
-  payload.set(body, prefix.length + 1);
-  return payload;
+  return encodeNamedBinaryFrame(name, bytes);
 }

@@ -11,7 +11,7 @@ use stringnote_score::{
     ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails,
     ScoreHeaderEdit, TabEdit, Transpose, decode_json,
 };
-use tauri::{State, ipc::Request};
+use tauri::{AppHandle, Emitter, State, ipc::Request};
 
 #[tauri::command(async)]
 pub(crate) fn create_score(
@@ -55,8 +55,8 @@ pub(crate) fn edit_score_details(
 #[derive(Serialize)]
 pub(crate) struct HeaderScoreState {
     #[serde(flatten)]
-    state: ScoreState,
-    backing: Option<BackingInfo>,
+    pub(super) state: ScoreState,
+    pub(super) backing: Option<BackingInfo>,
 }
 
 #[tauri::command(async)]
@@ -263,11 +263,11 @@ pub(crate) fn import_lyrics(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MoveChordRequest {
-    line_index: usize,
-    chord_index: usize,
-    position: i32,
-    before_char: bool,
-    target_line_index: Option<usize>,
+    pub(super) line_index: usize,
+    pub(super) chord_index: usize,
+    pub(super) position: i32,
+    pub(super) before_char: bool,
+    pub(super) target_line_index: Option<usize>,
 }
 
 #[tauri::command(async)]
@@ -418,27 +418,27 @@ pub(crate) fn preview_lyric_structure(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StartTabPreviewRequest {
-    id: String,
-    revision: i64,
-    section: usize,
-    bpm: f64,
-    tone: Option<String>,
-    loop_bars: Option<[usize; 2]>,
-    count_in: Option<bool>,
-    from_editor: Option<bool>,
-    editor_session: Option<String>,
-    click_volume: Option<f32>,
-    start_bar: Option<usize>,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) section: usize,
+    pub(super) bpm: f64,
+    pub(super) tone: Option<String>,
+    pub(super) loop_bars: Option<[usize; 2]>,
+    pub(super) count_in: Option<bool>,
+    pub(super) from_editor: Option<bool>,
+    pub(super) editor_session: Option<String>,
+    pub(super) click_volume: Option<f32>,
+    pub(super) start_bar: Option<usize>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PrewarmTabPreviewRequest {
-    id: String,
-    revision: i64,
-    section: usize,
-    bpm: f64,
-    tone: Option<String>,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) section: usize,
+    pub(super) bpm: f64,
+    pub(super) tone: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -469,6 +469,7 @@ pub(crate) fn prewarm_tab_preview(
 
 #[tauri::command(async)]
 pub(crate) fn start_tab_preview(
+    app: AppHandle,
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     request: StartTabPreviewRequest,
@@ -507,7 +508,7 @@ pub(crate) fn start_tab_preview(
         request.bpm,
         tone,
     );
-    state.start_tab_preview(
+    let stopped_metro = state.start_tab_preview(
         TabPreviewRequest {
             cache_key: Some(cache_key),
             steps,
@@ -521,7 +522,12 @@ pub(crate) fn start_tab_preview(
             start_bar: request.start_bar,
         },
         generation,
-    )
+    )?;
+    if let Some(status) = stopped_metro {
+        let _ = app.emit("stringnote-metronome-changed", status);
+        crate::platform::sync_tray_tooltip(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]

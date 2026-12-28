@@ -1,6 +1,19 @@
-use super::guide_cache::GuideRequest;
-use super::*;
-use stringnote_score::{Score, decode_json};
+use super::{
+    backing_track::{BackingRequest, start_backing_for_state},
+    coordinator::Backing,
+    guide_cache::{GuideRequest, SyncRequest},
+    *,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+use stringnote_audio::{AudioOutput, GuitarTone};
+use stringnote_library::Library;
+use stringnote_score::{BackingMetadata, Score, decode_json};
 
 mod backing_ownership_tests {
     use super::*;
@@ -182,7 +195,7 @@ mod backing_ownership_tests {
                 .unwrap()
                 .claim_backing(id, "practice-view", None)
                 .unwrap();
-            let started = start_backing_for_state(
+            let (started, _) = start_backing_for_state(
                 &state,
                 &library,
                 BackingRequest {
@@ -879,6 +892,482 @@ mod backing_ownership_tests {
             "unexpected missing-backing error: {play_err}"
         );
     }
+
+    #[test]
+    fn coexistence_matrix_enforces_mutual_exclusion_and_safe_mixing() {
+        let dir = IsolatedDir::new("p11-coexistence");
+        let mut lib = Library::open(&dir.0).expect("open isolated library");
+        let raw_score = br#"{"Title":"Coexistence","Bpm":120,"TabSections":[{"Title":"Solo","ColumnsPerBar":4,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}],"ColumnMetas":[{"Column":0,"Duration":"Whole"}]}]}]}"#;
+        let score: Score = decode_json(raw_score).expect("decode score");
+        let entry = lib
+            .import(stringnote_score::PracticePack {
+                score,
+                audio: Some(make_pcm_wav(|_| 7_000)),
+                backing: Some(sample_meta("coexist.wav")),
+            })
+            .expect("import song");
+        let song_id = entry.id.clone();
+        let revision = entry.revision;
+        let steps = entry.pack.score.tab_editor_preview(0, None).unwrap();
+        let library = Mutex::new(lib);
+
+        let (output, _rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+        let opened = library.lock().unwrap().load_for_playback(&song_id).unwrap();
+        crate::activate(opened, &state).expect("activate song");
+
+        // 1. Standalone metronome + short guitar audition may coexist,
+        //    and starting backing stops BOTH standalone metronome and audition!
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard
+                .ensure_metronome_may_start("blocked")
+                .expect("metronome allowed when idle");
+            guard.metronome = Some(state.1.metronome(100, 4, 0.5).unwrap());
+        }
+        state
+            .audition_chords(steps.clone(), 120, GuitarTone::Steel)
+            .expect("audition allowed alongside metronome");
+        assert!(state.resource_snapshot().has_metronome);
+        assert!(state.resource_snapshot().has_audition);
+
+        let gen1 = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_id, "practice", None)
+            .unwrap();
+        let (_started, stopped_metro) = start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen1,
+                speed: 1.0,
+                loop_range: None,
+                volume: 0.8,
+                sync: None,
+                paused: false,
+                position: Some(0.0),
+            },
+        )
+        .expect("start backing");
+        assert!(
+            stopped_metro.is_some_and(|s| !s.playing),
+            "starting backing must stop standalone metronome and emit updated status"
+        );
+        let snap_after_backing = state.resource_snapshot();
+        assert!(snap_after_backing.has_backing_playback);
+        assert!(!snap_after_backing.has_metronome);
+        assert!(!snap_after_backing.has_audition);
+
+        // 2. While backing is active, standalone/tray metronome is rejected without disturbing backing;
+        //    short chord audition is allowed to mix without stopping backing.
+        assert!(
+            state
+                .0
+                .lock()
+                .unwrap()
+                .ensure_metronome_may_start("伴奏播放中拒绝独立节拍器")
+                .is_err()
+        );
+        assert!(state.resource_snapshot().has_backing_playback);
+        state
+            .audition_chords(steps.clone(), 120, GuitarTone::Steel)
+            .expect("short chord audition may mix during backing");
+        assert!(state.resource_snapshot().has_backing_playback);
+        assert!(state.resource_snapshot().has_audition);
+
+        // 3. Starting Tab Preview must stop active backing AND clear audition (no overlapping clocks).
+        let tab_gen = state.0.lock().unwrap().tab_generation.advance();
+        let tab_stopped_metro = state
+            .start_tab_preview(
+                TabPreviewRequest {
+                    cache_key: Some(TabPreviewCacheKey::new(
+                        song_id.clone(),
+                        revision,
+                        0,
+                        None,
+                        false,
+                        120.0,
+                        GuitarTone::Steel,
+                    )),
+                    steps: steps.clone(),
+                    bpm: 120.0,
+                    tone: GuitarTone::Steel,
+                    looping: false,
+                    count_in: None,
+                    follow_columns: false,
+                    editor_session: None,
+                    click: None,
+                    start_bar: None,
+                },
+                tab_gen,
+            )
+            .expect("start tab preview");
+        assert!(tab_stopped_metro.is_none());
+        let snap_after_tab = state.resource_snapshot();
+        assert!(snap_after_tab.has_tab_preview);
+        assert!(!snap_after_tab.has_backing_playback);
+        assert!(!snap_after_tab.has_audition);
+        assert!(
+            state
+                .backing_position_for(Some(&song_id), Some(gen1))
+                .is_err(),
+            "old backing generation must be invalidated once tab preview takes over"
+        );
+
+        // 4. Starting standalone metronome stops active tab preview cleanly.
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard
+                .ensure_metronome_may_start("blocked")
+                .expect("metronome may stop tab preview");
+            guard.metronome = Some(state.1.metronome(96, 4, 0.5).unwrap());
+        }
+        let snap_after_metro = state.resource_snapshot();
+        assert!(snap_after_metro.has_metronome);
+        assert!(!snap_after_metro.has_tab_preview);
+    }
+
+    #[test]
+    fn stale_position_polls_paused_seek_stop_during_prepare_and_interrupt_recovery() {
+        let dir = IsolatedDir::new("p11-races");
+        let mut lib = Library::open(&dir.0).expect("open isolated library");
+        let make_song = |lib: &mut Library, title: &str, marker: i16| {
+            let mut s = Score::new_lyric_score();
+            s.title = title.into();
+            lib.import(stringnote_score::PracticePack {
+                score: s,
+                audio: Some(make_pcm_wav(move |_| marker)),
+                backing: Some(sample_meta(&format!("{title}.wav"))),
+            })
+            .unwrap()
+        };
+        let song_a = make_song(&mut lib, "竞态曲A", 6_000);
+        let song_b = make_song(&mut lib, "竞态曲B", -11_000);
+        let library = Mutex::new(lib);
+
+        let (output, rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+
+        // 1. Start A, then switch rapidly to B -> stale A poll/duration MUST fail, never move B's cursor!
+        crate::commands::library::open_score_with_seq(&library, &state, &song_a.id, Some(1))
+            .unwrap();
+        let gen_a = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_a.id, "owner-a", None)
+            .unwrap();
+        start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen_a,
+                speed: 1.0,
+                loop_range: None,
+                volume: 0.8,
+                sync: None,
+                paused: false,
+                position: Some(0.25),
+            },
+        )
+        .unwrap();
+        let _stream_a = rx.recv().unwrap();
+        let pos_a = state
+            .backing_position_for(Some(&song_a.id), Some(gen_a))
+            .unwrap();
+        assert_eq!(pos_a.score_id.as_deref(), Some(song_a.id.as_str()));
+        assert_eq!(pos_a.generation, gen_a);
+
+        // Switch to B and start paused at 0.3s.
+        crate::commands::library::open_score_with_seq(&library, &state, &song_b.id, Some(2))
+            .unwrap();
+        let gen_b = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_b.id, "owner-b", None)
+            .unwrap();
+        start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen_b,
+                speed: 0.75,
+                loop_range: Some((0.2, 1.4)),
+                volume: 0.8,
+                sync: None,
+                paused: true,
+                position: Some(0.3),
+            },
+        )
+        .unwrap();
+        let mut stream_b = rx.recv().unwrap();
+
+        assert!(
+            state
+                .backing_position_for(Some(&song_a.id), Some(gen_a))
+                .is_err(),
+            "stale song A poll must be rejected after switching to song B"
+        );
+        assert!(
+            state.track_duration_for(Some(&song_a.id)).is_err(),
+            "stale song A duration lookup must be rejected after switching to song B"
+        );
+        assert!(
+            state
+                .seek_backing_for(&song_b.id, "owner-b", Some(gen_a), 0.9)
+                .is_err(),
+            "stale generation seek must be rejected"
+        );
+
+        // 2. Seeking while paused moves position and stays paused.
+        std::thread::scope(|scope| {
+            let drainer = scope.spawn(|| {
+                let _ = stream_b.by_ref().take(512).count();
+            });
+            state
+                .seek_backing_for(&song_b.id, "owner-b", Some(gen_b), 0.95)
+                .unwrap();
+            drainer.join().unwrap();
+        });
+        let pos_b = state
+            .backing_position_for(Some(&song_b.id), Some(gen_b))
+            .unwrap();
+        assert!(pos_b.paused, "seeking while paused must remain paused");
+        assert!(
+            (pos_b.position - 0.95).abs() < 0.05,
+            "expected paused seek near 0.95s, got {}",
+            pos_b.position
+        );
+
+        // 3. Interrupt (headphone unplug / Android focus loss) vs background keep:
+        //    keep_backing=true retains active backing; keep_backing=false pauses & invalidates old generation.
+        state
+            .0
+            .lock()
+            .unwrap()
+            .playback
+            .as_ref()
+            .unwrap()
+            .set_paused(false);
+        assert!(state.0.lock().unwrap().interrupt(true).is_none());
+        assert!(
+            !state
+                .0
+                .lock()
+                .unwrap()
+                .playback
+                .as_ref()
+                .unwrap()
+                .is_paused()
+        );
+        let paused_at = state
+            .0
+            .lock()
+            .unwrap()
+            .interrupt(false)
+            .expect("interrupt(false) must return paused position");
+        assert!(
+            (paused_at - 0.95).abs() < 0.08,
+            "interrupt must preserve paused position, got {paused_at}"
+        );
+        assert!(
+            state
+                .0
+                .lock()
+                .unwrap()
+                .playback
+                .as_ref()
+                .unwrap()
+                .is_paused()
+        );
+        assert!(
+            state
+                .0
+                .lock()
+                .unwrap()
+                .backing_generation
+                .check(gen_b)
+                .is_err(),
+            "interrupt(false) must invalidate in-flight pre-interrupt generation"
+        );
+
+        // 4. Stop during prepare: stop_backing before start_backing commits cancels cleanly.
+        let gen_cancel = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_b.id, "owner-b", None)
+            .unwrap();
+        state
+            .0
+            .lock()
+            .unwrap()
+            .stop_backing_if_owner(&song_b.id, "owner-b");
+        let cancelled = start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen_cancel,
+                speed: 1.0,
+                loop_range: None,
+                volume: 0.8,
+                sync: None,
+                paused: false,
+                position: None,
+            },
+        );
+        assert!(cancelled.is_err(), "stop during prepare must cancel commit");
+        assert!(!state.resource_snapshot().has_backing_playback);
+    }
+
+    #[test]
+    fn repeated_multi_song_open_play_stop_close_keeps_threads_caches_and_device_bounded() {
+        let dir = IsolatedDir::new("p11-resources");
+        let mut lib = Library::open(&dir.0).expect("open isolated library");
+        let mut songs = Vec::new();
+        for idx in 0..8 {
+            let json = format!(
+                r#"{{"Title":"资源曲{idx}","Bpm":120,"TabSections":[{{"Title":"Intro","ColumnsPerBar":4,"Bars":[{{"Notes":[{{"Column":0,"StringIndex":0,"Fret":"{idx}"}}],"ColumnMetas":[{{"Column":0,"Duration":"Whole"}}]}}]}}]}}"#
+            );
+            let score: Score = decode_json(json.as_bytes()).unwrap();
+            let entry = lib
+                .import(stringnote_score::PracticePack {
+                    score,
+                    audio: Some(make_pcm_wav(move |_| 5_000 + (idx as i16) * 200)),
+                    backing: Some(sample_meta(&format!("res-{idx}.wav"))),
+                })
+                .unwrap();
+            let steps = entry.pack.score.tab_editor_preview(0, None).unwrap();
+            songs.push((entry.id, entry.revision, steps));
+        }
+        let library = Mutex::new(lib);
+
+        let (output, rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+
+        for (seq, (song_id, revision, steps)) in songs.iter().enumerate() {
+            crate::commands::library::open_score_with_seq(
+                &library,
+                &state,
+                song_id,
+                Some((seq + 1) as u64),
+            )
+            .unwrap();
+            let generation = state
+                .0
+                .lock()
+                .unwrap()
+                .claim_backing(song_id, "cycle", None)
+                .unwrap();
+            start_backing_for_state(
+                &state,
+                &library,
+                BackingRequest {
+                    generation,
+                    speed: 1.0,
+                    loop_range: Some((0.2, 1.0)),
+                    volume: 0.8,
+                    sync: None,
+                    paused: false,
+                    position: None,
+                },
+            )
+            .unwrap();
+            let mut stream = rx.recv().unwrap();
+            let _ = stream.by_ref().take(128).count();
+            drop(stream);
+
+            // Start a tab preview (stops backing and exercises bounded LRU preview cache).
+            let tab_gen = state.0.lock().unwrap().tab_generation.advance();
+            state
+                .start_tab_preview(
+                    TabPreviewRequest {
+                        cache_key: Some(TabPreviewCacheKey::new(
+                            song_id.clone(),
+                            *revision,
+                            0,
+                            None,
+                            false,
+                            120.0,
+                            GuitarTone::Steel,
+                        )),
+                        steps: steps.clone(),
+                        bpm: 120.0,
+                        tone: GuitarTone::Steel,
+                        looping: false,
+                        count_in: None,
+                        follow_columns: false,
+                        editor_session: None,
+                        click: None,
+                        start_bar: None,
+                    },
+                    tab_gen,
+                )
+                .unwrap();
+            let _tab_stream = rx.recv().unwrap();
+            state.0.lock().unwrap().stop_tab_preview();
+
+            let mid = state.resource_snapshot();
+            assert!(
+                mid.tab_preview_cache_entries <= 3,
+                "tab preview cache must stay bounded at <= 3 entries, got {}",
+                mid.tab_preview_cache_entries
+            );
+            assert!(
+                mid.tab_preview_cache_bytes <= 96 * 1024 * 1024,
+                "tab preview cache bytes exceeded cap"
+            );
+            assert!(mid.guide_cache_entries <= 2);
+            assert!(!mid.has_backing_playback);
+            assert!(!mid.has_tab_preview);
+        }
+
+        // Clearing/closing releases score, track, caches, idle device, and all decode threads.
+        state
+            .clear_for_library_restore(Some(99))
+            .expect("clear on close/restore");
+        assert!(state.release_idle_device().expect("release idle device"));
+        let final_snap = state.resource_snapshot();
+        assert!(!final_snap.has_score);
+        assert!(!final_snap.has_track);
+        assert!(!final_snap.has_backing_playback);
+        assert!(!final_snap.has_tab_preview);
+        assert!(!final_snap.has_metronome);
+        assert!(!final_snap.has_audition);
+        assert!(!final_snap.has_pending_guide);
+        assert_eq!(final_snap.guide_cache_entries, 0);
+        assert_eq!(final_snap.tab_preview_cache_entries, 0);
+        assert_eq!(final_snap.tab_preview_cache_bytes, 0);
+        assert!(!final_snap.has_open_device);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while stringnote_audio::active_backing_streams() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "leaked backing threads after closing all songs: {}",
+                stringnote_audio::active_backing_streams()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 }
 
 mod playback_generation_tests {
@@ -1077,7 +1566,7 @@ mod playback_generation_tests {
             .unwrap()
             .claim_backing(&opened.id, "ui", Some(gen1))
             .unwrap();
-        let started = start_backing_for_state(
+        let (started, _) = start_backing_for_state(
             &state,
             &library,
             BackingRequest {

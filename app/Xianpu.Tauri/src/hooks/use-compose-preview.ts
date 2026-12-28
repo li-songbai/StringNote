@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  prewarmTabPreviewCommand,
+  seekTabPreviewCommand,
+  setTabPreviewPausedCommand,
+  startTabPreviewCommand,
+  stopTabPreviewCommand,
+} from "@/api/score-commands";
 import { acquireAndroidAudio, playAndroidTabPreview, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import { readPracticeGain, useSession, type GuitarTone, type Message, type OpenScore } from "@/session";
 import type { PracticeTabCursor } from "@/backing-tempo";
@@ -44,7 +50,7 @@ export function useComposePreview({
       && (bpm >= 24 && bpm <= 240 ? bpm : 80) === previewedTab.bpm;
     if (valid) return;
     clearPaperTabPreview();
-    void invoke("stop_tab_preview", { generation: previewedTab.generation }).catch((error) => message(String(error), true));
+    void stopTabPreviewCommand(previewedTab.generation).catch((error) => message(String(error), true));
   }, [previewedTab, current, mode, tabTarget, composeTone, clearPaperTabPreview, message]);
 
   const startPaperTabPreview = useCallback(async (section: number, startBar?: number) => {
@@ -57,22 +63,19 @@ export function useComposePreview({
       const safeBpm = hasValidScoreBpm ? rawBpm : 80;
       setTabPreviewPreparing(true);
       try {
-        const generation = await playAndroidTabPreview("paper-tab", selected.id, (generation) => invoke("start_tab_preview", {
-          generation,
-          request: {
-            id: selected.id,
-            revision: selected.revision,
-            section,
-            tone: composeTone,
-            bpm: safeBpm,
-            clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
-            startBar: startBar ?? null,
-          },
+        const generation = await playAndroidTabPreview("paper-tab", selected.id, (generation) => startTabPreviewCommand(generation, {
+          id: selected.id,
+          revision: selected.revision,
+          section,
+          tone: composeTone,
+          bpm: safeBpm,
+          clickVolume: autoTabClick ? readPracticeGain("metronome") : null,
+          startBar: startBar ?? null,
         }));
         const active = useSession.getState().current;
         if (active?.id !== selected.id || active.revision !== selected.revision) {
           releaseAndroidAudio("paper-tab");
-          await invoke("stop_tab_preview", { generation });
+          await stopTabPreviewCommand(generation);
           return;
         }
         setPreviewedTab({
@@ -110,7 +113,7 @@ export function useComposePreview({
   const stopPaperTabPreview = useCallback(async () => {
     await perform(async () => {
       if (!previewedTab) return;
-      await invoke("stop_tab_preview", { generation: previewedTab.generation });
+      await stopTabPreviewCommand(previewedTab.generation);
       clearPaperTabPreview();
       message("已停止六线谱试听。");
     });
@@ -135,9 +138,7 @@ export function useComposePreview({
         if (!nextPaused) {
           await acquireAndroidAudio("paper-tab");
         }
-        const statusResult = await invoke<{ kind: string; paused?: boolean }>("set_tab_preview_paused", {
-          generation: previewedTab.generation, paused: nextPaused,
-        });
+        const statusResult = await setTabPreviewPausedCommand(previewedTab.generation, nextPaused);
         if (statusResult.kind === "finished") {
           clearPaperTabPreview();
           return;
@@ -158,9 +159,7 @@ export function useComposePreview({
     if (!selected) return;
     if (previewedTab?.id === selected.id && previewedTab.section === section) {
       return perform(async () => {
-        const statusResult = await invoke<
-          { kind: "playing" | "paused"; bar: number; column: number } | { kind: "finished" } | { kind: "countIn" }
-        >("seek_tab_preview", { generation: previewedTab.generation, bar, column: null });
+        const statusResult = await seekTabPreviewCommand(previewedTab.generation, bar, null);
         if (statusResult.kind === "finished") {
           clearPaperTabPreview();
           return;
@@ -217,8 +216,8 @@ export function useComposePreview({
     const safeBpm = rawBpm >= 24 && rawBpm <= 240 ? rawBpm : 80;
     const { id, revision } = current;
     const timer = window.setTimeout(() => {
-      void invoke("prewarm_tab_preview", {
-        request: { id, revision, section: tabSection, bpm: safeBpm, tone: composeTone },
+      void prewarmTabPreviewCommand({
+        id, revision, section: tabSection, bpm: safeBpm, tone: composeTone,
       }).catch(() => undefined);
     }, 400);
     return () => window.clearTimeout(timer);

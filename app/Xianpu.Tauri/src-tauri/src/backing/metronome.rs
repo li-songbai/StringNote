@@ -23,10 +23,10 @@ impl Default for MeterPreferences {
 #[derive(Copy, Clone, Serialize)]
 pub struct MetronomeStatus {
     pub(crate) bpm: i32,
-    pub(super) beats: u8,
-    pub(super) volume: f32,
+    pub(crate) beats: u8,
+    pub(crate) volume: f32,
     pub(crate) playing: bool,
-    pub(super) tray_preset: bool,
+    pub(crate) tray_preset: bool,
 }
 
 impl BackingState {
@@ -60,9 +60,9 @@ impl BackingState {
         if backing.metronome.take().is_some() {
             backing.metro_from_tray = false;
         } else {
-            if backing.has_active_backing() {
-                return Err("伴奏播放或暂停时，只能从练琴页开启同步节拍器。".into());
-            }
+            backing.ensure_metronome_may_start(
+                "伴奏播放或暂停时，只能从练琴页开启同步节拍器。",
+            )?;
             let MeterPreferences { bpm, beats, volume } = backing.metro_prefs;
             backing.metronome = Some(self.1.metronome(bpm, beats, volume)?);
             backing.metro_from_tray = true;
@@ -90,9 +90,9 @@ pub fn start_metronome(
 ) -> Result<(), String> {
     let status = {
         let mut backing = state.0.lock().map_err(|error| error.to_string())?;
-        if backing.has_active_backing() {
-            return Err("伴奏播放或暂停时，请在练琴页控制同步节拍器。".into());
-        }
+        backing.ensure_metronome_may_start(
+            "伴奏播放或暂停时，请在练琴页控制同步节拍器。",
+        )?;
         backing.metronome = Some(state.1.metronome(bpm, beats, volume)?);
         backing.metro_prefs = MeterPreferences { bpm, beats, volume };
         backing.metro_preset_by_tray = false;

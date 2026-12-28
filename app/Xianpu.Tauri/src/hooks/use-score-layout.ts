@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { resolveScreenReflowWidth, type ReadingMode } from "@/reading-mode";
-import { editableScoreLayout, layoutScore, type Score } from "@/score";
+import { editableScoreLayout, layoutScore, type Score, type ScoreLayout } from "@/score";
 
 export function useScoreLayout(
   score: Score | undefined,
@@ -12,19 +12,48 @@ export function useScoreLayout(
     composing: boolean;
   },
 ) {
+  const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevPrintLayoutRef = useRef<ScoreLayout | undefined>(undefined);
+  const prevScreenLayoutRef = useRef<ScoreLayout | undefined>(undefined);
+  if (!measureCanvasRef.current) {
+    measureCanvasRef.current = document.createElement("canvas");
+  }
+
   const screenReflowWidth = useMemo(
     () => resolveScreenReflowWidth({ readingMode, viewportWidth: paperViewportWidth, a4 }),
     [a4, paperViewportWidth, readingMode],
   );
-  const printLayout = useMemo(() => score ? layoutScore(document.createElement("canvas"), score, {
-    voicings: activeVoicings, mode: chordDisplay, overview, columnMode: activeColumnMode,
-  }) : undefined, [score, activeVoicings, chordDisplay, overview, activeColumnMode]);
+  const printLayout = useMemo(() => {
+    if (!score) {
+      prevPrintLayoutRef.current = undefined;
+      return undefined;
+    }
+    const next = layoutScore(
+      measureCanvasRef.current!,
+      score,
+      { voicings: activeVoicings, mode: chordDisplay, overview, columnMode: activeColumnMode },
+      prevPrintLayoutRef.current,
+    );
+    prevPrintLayoutRef.current = next;
+    return next;
+  }, [score, activeVoicings, chordDisplay, overview, activeColumnMode]);
   const screenLayout = useMemo(() => {
-    if (!score) return undefined;
-    if (screenReflowWidth === undefined) return printLayout;
-    return layoutScore(document.createElement("canvas"), score, {
-      voicings: activeVoicings, mode: chordDisplay, overview, columnMode: 1, screenWidth: screenReflowWidth,
-    });
+    if (!score) {
+      prevScreenLayoutRef.current = undefined;
+      return undefined;
+    }
+    if (screenReflowWidth === undefined) {
+      prevScreenLayoutRef.current = undefined;
+      return printLayout;
+    }
+    const next = layoutScore(
+      measureCanvasRef.current!,
+      score,
+      { voicings: activeVoicings, mode: chordDisplay, overview, columnMode: 1, screenWidth: screenReflowWidth },
+      prevScreenLayoutRef.current,
+    );
+    prevScreenLayoutRef.current = next;
+    return next;
   }, [score, screenReflowWidth, printLayout, activeVoicings, chordDisplay, overview]);
   const layout = useMemo(() => screenLayout && composing ? editableScoreLayout(screenLayout) : screenLayout,
     [screenLayout, composing]);

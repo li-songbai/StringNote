@@ -1,4 +1,4 @@
-use super::{BackingState, guitar_tone};
+use super::{BackingState, guitar_tone, metronome::MetronomeStatus};
 use serde::Serialize;
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -101,6 +101,18 @@ enum Lookup {
 }
 
 impl TabPreviewCache {
+    pub(super) fn clear(&self) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn stats(&self) -> (usize, usize) {
+        let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = inner.entries.iter().map(|entry| entry.track.byte_len()).sum();
+        (inner.entries.len(), bytes)
+    }
+
     pub(super) fn get_or_render(
         &self,
         key: TabPreviewCacheKey,
@@ -304,7 +316,7 @@ impl BackingState {
         &self,
         request: TabPreviewRequest,
         generation: u32,
-    ) -> Result<(), String> {
+    ) -> Result<Option<MetronomeStatus>, String> {
         let (metro_volume, cache) = {
             let backing = self.0.lock().map_err(|error| error.to_string())?;
             backing.tab_generation.check(generation)?;
@@ -369,10 +381,7 @@ impl BackingState {
             initial_seconds,
             true,
         )?;
-        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
-        backing.tab_generation.check(generation)?;
-        playback.set_paused(false);
-        backing.tab_preview = Some(TabPreview {
+        let preview = TabPreview {
             generation,
             playback,
             prepared: base_track,
@@ -388,8 +397,13 @@ impl BackingState {
                 .map(|(beats, _)| beats)
                 .filter(|beats| *beats > 0),
             editor_loop,
-        });
-        Ok(())
+        };
+        let stopped_metro = {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            backing.commit_tab_preview(generation, preview)?
+        };
+        self.clear_audition()?;
+        Ok(stopped_metro)
     }
     fn stop_preview_request(&self, generation: Option<u32>) -> Result<(), String> {
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;

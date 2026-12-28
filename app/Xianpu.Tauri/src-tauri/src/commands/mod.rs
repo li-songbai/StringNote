@@ -1,4 +1,6 @@
 pub(crate) mod backing_bind;
+#[cfg(test)]
+mod ipc_contract_tests;
 pub(crate) mod library;
 pub(crate) mod migration_share;
 pub(crate) mod score;
@@ -92,7 +94,7 @@ pub(crate) fn upload<'a>(
     upload_body(request.body(), limit)
 }
 
-fn upload_body(body: &InvokeBody, limit: usize) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+pub(super) fn upload_body(body: &InvokeBody, limit: usize) -> Result<std::borrow::Cow<'_, [u8]>, String> {
     use std::borrow::Cow;
     let limit_error = || format!("请选择 {} MiB 以内的非空文件。", limit / (1024 * 1024));
     let bytes: Cow<'_, [u8]> = match body {

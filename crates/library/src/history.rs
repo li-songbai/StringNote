@@ -285,27 +285,153 @@ mod tests {
     use crate::{SCHEMA, insert_song};
 
     #[test]
-    #[ignore = "synthetic CPU timing, excludes SQLite and IPC"]
+    #[ignore = "synthetic CPU + SQLite timing baseline (run with --release for production numbers)"]
     fn measure_edit_stages() {
-        use std::{hint::black_box, time::Instant};
-        let lines = (0..1000).map(|i| serde_json::json!({
-            "Text": format!("合成歌词第{i}行"), "Chords": [{"Name":"Am","Position":1}]
-        })).collect::<Vec<_>>();
-        let score: Score = serde_json::from_value(serde_json::json!({
-            "Title": "Synthetic", "Lines": lines
-        })).unwrap();
-        let json = serde_json::to_string(&score).unwrap();
-        fn measure<T>(name: &str, task: impl Fn() -> T) {
-            let start = Instant::now();
-            for _ in 0..20 {
-                black_box(task());
-            }
-            eprintln!("{name} x20: {:?}", start.elapsed());
+        use std::{hint::black_box, time::{Duration, Instant}};
+        use stringnote_score::{PracticePack, ScoreHeaderEdit};
+
+        fn build_synthetic(line_count: usize) -> Score {
+            let lines = (0..line_count)
+                .map(|i| {
+                    serde_json::json!({
+                        "Text": format!("合成歌词第{i}行等待我随时随地"),
+                        "PartTitle": if i % 16 == 0 { Some(format!("段落{}", i / 16 + 1)) } else { None },
+                        "Chords": [
+                            {"Name":"Am","Position":1,"BeforeChar":false},
+                            {"Name":"G","Position":6,"BeforeChar":false}
+                        ],
+                        "AltLyrics": if i % 10 == 0 { vec![format!("二遍叠行歌词第{i}句")] } else { vec![] }
+                    })
+                })
+                .collect::<Vec<_>>();
+            let tab_bars = (0..8)
+                .map(|b| {
+                    serde_json::json!({
+                        "Notes": [
+                            {"Column":0,"StringIndex":0,"Fret":format!("{}", b % 7)},
+                            {"Column":4,"StringIndex":2,"Fret":"2"}
+                        ],
+                        "ColumnMetas": [
+                            {"Column":0,"Duration":"Quarter"},
+                            {"Column":4,"Duration":"Quarter"}
+                        ]
+                    })
+                })
+                .collect::<Vec<_>>();
+            let tab_sections = (0..4)
+                .map(|s| {
+                    serde_json::json!({
+                        "Name": format!("谱段{}", s + 1),
+                        "ColumnsPerBar": 8,
+                        "Bars": tab_bars
+                    })
+                })
+                .collect::<Vec<_>>();
+            serde_json::from_value(serde_json::json!({
+                "Title": "Synthetic",
+                "Artist": "Benchmark",
+                "Bpm": 92,
+                "Lines": lines,
+                "TabSections": tab_sections
+            }))
+            .unwrap()
         }
-        measure("search_text", || search_text(&score));
-        measure("snapshot", || compress_snapshot(&json).unwrap());
-        measure("encode", || serde_json::to_string(&score).unwrap());
-        measure("decode", || decode_json::<Score>(json.as_bytes()).unwrap());
+
+        fn stats(samples: &[Duration]) -> (f64, f64, f64) {
+            let cold = samples[0].as_secs_f64() * 1000.0;
+            let mut warmed: Vec<f64> = samples[1..].iter().map(|d| d.as_secs_f64() * 1000.0).collect();
+            warmed.sort_by(|a, b| a.total_cmp(b));
+            let median = warmed[warmed.len() / 2];
+            let max = *warmed.last().unwrap_or(&cold);
+            (cold, median, max)
+        }
+
+        fn bench<T>(label: &str, mut task: impl FnMut() -> T) {
+            let mut samples = Vec::with_capacity(21);
+            for _ in 0..21 {
+                let start = Instant::now();
+                black_box(task());
+                samples.push(start.elapsed());
+            }
+            let (cold, median, max) = stats(&samples);
+            eprintln!("  {label:<24} cold={cold:6.3}ms  median={median:6.3}ms  max={max:6.3}ms");
+        }
+
+        for line_count in [60_usize, 1000_usize] {
+            let score = build_synthetic(line_count);
+            let json = serde_json::to_string(&score).unwrap();
+            let compressed = compress_snapshot(&json).unwrap();
+            eprintln!(
+                "=== Rust History/Index Profile ({line_count} lines + 4x8-bar tabs, json={} KiB, zlib={} KiB) ===",
+                json.len() / 1024,
+                compressed.len() / 1024
+            );
+            bench("decode_json", || decode_json::<Score>(json.as_bytes()).unwrap());
+            bench("encode_json", || serde_json::to_string(&score).unwrap());
+            bench("clone_and_eq", || {
+                let copy = score.clone();
+                copy == score
+            });
+            bench("snapshot_compress", || compress_snapshot(&json).unwrap());
+            bench("snapshot_decompress", || {
+                let mut out = String::new();
+                ZlibDecoder::new(compressed.as_slice())
+                    .read_to_string(&mut out)
+                    .unwrap();
+                out
+            });
+            bench("search_text", || search_text(&score));
+
+            // Full SQLite WAL transaction measurements
+            let dir = tempfile::tempdir().unwrap();
+            let mut library = Library::open(dir.path()).unwrap();
+            let entry = library
+                .import(PracticePack {
+                    score: score.clone(),
+                    backing: None,
+                    audio: None,
+                })
+                .unwrap();
+            let id = entry.id;
+            let mut rev = entry.revision;
+            let mut toggle = 0_usize;
+            bench("sqlite_edit_lyric", || {
+                toggle += 1;
+                let text = format!("修改后的第{toggle}次歌词文本");
+                let state = library
+                    .edit(&id, rev, |s| {
+                        s.lines[line_count / 2].edit_text(&text);
+                        Ok(())
+                    })
+                    .unwrap();
+                rev = state.revision;
+            });
+            bench("sqlite_edit_noop", || {
+                let state = library.edit(&id, rev, |_s| Ok(())).unwrap();
+                rev = state.revision;
+            });
+            let mut bpm = 80_u16;
+            bench("sqlite_edit_header", || {
+                bpm = if bpm >= 140 { 80 } else { bpm + 1 };
+                let (state, _) = library
+                    .edit_header(&id, rev, ScoreHeaderEdit::Bpm { value: bpm })
+                    .unwrap();
+                rev = state.revision;
+            });
+            let mut undo_next = true;
+            bench("sqlite_undo_redo", || {
+                let action = if undo_next {
+                    HistoryAction::Undo
+                } else {
+                    HistoryAction::Redo
+                };
+                undo_next = !undo_next;
+                let (state, _) = library
+                    .move_history_with_backing(&id, rev, action)
+                    .unwrap();
+                rev = state.revision;
+            });
+        }
     }
 
     #[test]

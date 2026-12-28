@@ -1,6 +1,6 @@
 import type { MutateScore } from "@/services/score-edits";
 import type { CustomPaletteChord } from "@/chord-diagram";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { usePlatform } from "@/platform";
 import { usePlaybackClock } from "@/session";
 import type { Dispatch, RefObject, SetStateAction } from "react";
@@ -73,7 +73,7 @@ export interface ScorePaperStageProps {
   message: Message;
 }
 
-export function ScorePaperStage({
+export const ScorePaperStage = memo(function ScorePaperStage({
   compactAndroid,
   mode,
   current,
@@ -383,4 +383,4 @@ export function ScorePaperStage({
       </div>
     </section>
   );
-}
+});

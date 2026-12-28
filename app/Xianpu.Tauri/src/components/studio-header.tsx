@@ -9,7 +9,7 @@ import { composeSaveBadgeLabel, type ComposeSaveStatus, type SongNavigationScope
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
-import { printScore } from "@/print";
+import { retryDynamicImport } from "@/services/lazy-module";
 import type { ScoreLayout } from "@/score";
 import type { OpenScore } from "@/session";
 import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
@@ -124,7 +124,10 @@ export function StudioHeader({
             disabled={!printLayout || diagramsPending || busy || saveStatus !== "saved"} onSelect={() => {
               if (!printLayout || saveStatus !== "saved") return;
               setMenu("none");
-              void perform(async () => printScore(printLayout));
+              void perform(async () => {
+                const { printScore } = await retryDynamicImport(() => import("@/print"));
+                printScore(printLayout);
+              });
             }}>{saveStatus === "dirty" || saveStatus === "error" ? "打印 A4 谱面（请先保存歌词）" : "打印 A4 谱面（矢量）…"}</DropdownMenu.Item>
         )}
         <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"

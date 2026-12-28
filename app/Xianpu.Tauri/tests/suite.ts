@@ -1,6 +1,9 @@
 import "./score-session";
 import "./score-activation";
 import "./score-io-p02";
+import "./workspace-concurrency";
+import "./ipc-contract";
+import "./layout-perf";
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";

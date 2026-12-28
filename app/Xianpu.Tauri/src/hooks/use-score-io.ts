@@ -1,16 +1,24 @@
 import {
-  activationHeaders,
   androidImportIncomingCommand,
+  androidSharePackCommand,
+  attachBackingCommand,
+  bindDeckTrackCommand,
+  detachBackingCommand,
+  exportPracticePackCommand,
+  exportScoreCommand,
+  importLegacyBackingCommand,
+  importLegacyLibraryCommand,
   importLyricsBytesCommand,
   importScoreBytesCommand,
+  lyricMidiPitchesCommand,
   openLibraryScoreCommand,
+  tabMidiStepsCommand,
 } from "@/api/score-commands";
 import { scoreSession } from "@/services/score-session";
 import type { ScoreActivation } from "@/services/score-activation";
 import {
   createBackingBinding,
   type BackingBindingService,
-  type LegacyBackingImportResult,
 } from "@/services/backing-binding";
 import { classifyIoError } from "@/services/io-errors";
 import {
@@ -24,8 +32,6 @@ import {
   type ScoreImportService,
 } from "@/services/score-import";
 import { rememberedCueByScore } from "@/components/backing/backing-utils";
-import { invokeBinary } from "@/platform/binary-ipc";
-import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
@@ -33,8 +39,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, RefObject, SetStateAction } from "react";
 import type { GuitarProImport } from "@/guitar-pro";
 import type { DeckBridgeInput } from "@/real-song-deck";
-import type { LyricMidiPitches, TabMidiStep } from "@/midi-export";
-import { canvasPng, renderPdf } from "@/print";
+import { retryDynamicImport } from "@/services/lazy-module";
 import { drawScore, type Score, type ScoreLayout } from "@/score";
 import { useSession, type Message, type OpenScore } from "@/session";
 import { decodeShareInput, embedScoreInPng, looksLikeShareInput } from "@/share-code";
@@ -123,57 +128,47 @@ export function useScoreIo({
       return picked || null;
     },
     writeFile: (path, bytes) => writeFile(path, bytes),
-    exportScoreJson: (id, revision) => invoke<string>("export_score", { id, revision }),
-    exportPracticePack: (id, revision) => invoke<ArrayBuffer>("export_practice_pack", { id, revision }),
-    androidSharePack: (id, revision) => invoke<void>("android_share_pack", { id, revision }),
-    loadTabMidiSteps: (id, revision, section) => invoke<TabMidiStep[]>("tab_midi_steps", { id, revision, section }),
-    loadLyricMidiPitches: (id, revision) => invoke<LyricMidiPitches>("lyric_midi_pitches", { id, revision }),
+    exportScoreJson: (id, revision) => exportScoreCommand(id, revision),
+    exportPracticePack: (id, revision) => exportPracticePackCommand(id, revision),
+    androidSharePack: (id, revision) => androidSharePackCommand(id, revision),
+    loadTabMidiSteps: (id, revision, section) => tabMidiStepsCommand(id, revision, section),
+    loadLyricMidiPitches: (id, revision) => lyricMidiPitchesCommand(id, revision),
     encodeMidi: async (score, playback, pitches) => {
-      const { exportScoreMidi, unrecognizedLyricChords } = await import("@/midi-export");
+      const { exportScoreMidi, unrecognizedLyricChords } = await retryDynamicImport(() => import("@/midi-export"));
       return {
         bytes: exportScoreMidi(score, playback, pitches),
         missingChords: unrecognizedLyricChords(score, pitches),
       };
     },
     renderPng: async (layout, score) => {
+      const { canvasPng } = await retryDynamicImport(() => import("@/print"));
       const output = document.createElement("canvas");
       drawScore(output, layout);
       const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
       return embedScoreInPng(rawPng, score);
     },
-    renderPdf: (layout, onProgress) => renderPdf(layout, (index) => onProgress(index, layout.pages.length)),
+    renderPdf: async (layout, onProgress) => {
+      const { renderPdf } = await retryDynamicImport(() => import("@/print"));
+      return renderPdf(layout, (index) => onProgress(index, layout.pages.length));
+    },
     message: (text, error) => servicePortsRef.current.message(text, error),
   }), []);
 
   const backingBinding: BackingBindingService = useMemo(() => createBackingBinding({
     session: scoreSession,
     confirm: (text, title) => confirm(text, { title, kind: "warning" }),
-    attachBacking: (target, filename, bytes) => invokeBinary<OpenScore>(
-      "attach_backing",
-      namedUpload(filename, bytes),
-      { headers: { "x-score-id": target.id, "x-score-revision": String(target.revision) } },
-    ),
-    detachBacking: (target) => invoke<OpenScore>("detach_backing", {
-      id: target.id,
-      revision: target.revision,
-    }),
-    bindDeckBacking: (target, payload) => {
-      const header = JSON.stringify({
-        filename: payload.filename,
-        target: { id: target.id, revision: target.revision },
-        loopRange: payload.loopRange,
-        speed: payload.speed,
-        tonic: payload.tonic ?? null,
-        minor: payload.minor,
-      });
-      return invokeBinary<OpenScore>("bind_deck_track", namedUpload(header, payload.bytes));
-    },
+    attachBacking: (target, filename, bytes) => attachBackingCommand(target, filename, bytes),
+    detachBacking: (target) => detachBackingCommand(target),
+    bindDeckBacking: (target, payload) => bindDeckTrackCommand({
+      filename: payload.filename,
+      target: { id: target.id, revision: target.revision },
+      loopRange: payload.loopRange,
+      speed: payload.speed,
+      tonic: payload.tonic ?? null,
+      minor: payload.minor,
+    }, payload.bytes),
     importLegacyBacking: (dbPath, sourceDirectory, songId) => {
-      const migrate = () => invoke<LegacyBackingImportResult>("import_legacy_backing", {
-        dbPath,
-        sourceDirectory,
-        songId,
-      });
+      const migrate = () => importLegacyBackingCommand(dbPath, sourceDirectory, songId);
       return songId === null ? maintainRealSongDeck(migrate, true) : migrate();
     },
     reloadActiveScore: async (base) => {
@@ -214,13 +209,7 @@ export function useScoreIo({
   }), [scoreImport]);
 
   async function importLegacyBytes(bytes: Awaited<ReturnType<typeof upload>>) {
-    const result = await invokeBinary<{
-      added: number;
-      skipped: number;
-      backing_tracks: number;
-      first_added_id: string | null;
-      wal_mode?: boolean;
-    }>("import_legacy_library", bytes);
+    const result = await importLegacyLibraryCommand(bytes);
     setQuery("");
     setFavoritesOnly(false);
     setCategory("");
@@ -243,7 +232,7 @@ export function useScoreIo({
       reason: "import",
       parseStage: "parse",
       preflight: async () => {
-        const { convertGuitarPro } = await import("@/guitar-pro");
+        const { convertGuitarPro } = await retryDynamicImport(() => import("@/guitar-pro"));
         return convertGuitarPro(imported, imported.tracks[index]);
       },
       persist: (converted, seq) => importScoreBytesCommand(converted.bytes, seq),
@@ -268,7 +257,7 @@ export function useScoreIo({
       const loaded = await perform(async () => {
         setGuitarPro(undefined);
         const bytes = await upload(file, 16);
-        const { loadGuitarPro } = await import("@/guitar-pro");
+        const { loadGuitarPro } = await retryDynamicImport(() => import("@/guitar-pro"));
         return loadGuitarPro(bytes, file.name);
       });
       if (!loaded) return;
@@ -328,7 +317,7 @@ export function useScoreIo({
         preflight: async () => {
           setGuitarPro(undefined);
           const bytes = new Uint8Array(await upload(file, 32));
-          const { decodeScoreFromImageBytes } = await import("@/share-card");
+          const { decodeScoreFromImageBytes } = await retryDynamicImport(() => import("@/share-card"));
           return decodeScoreFromImageBytes(bytes, file.type || "image/png");
         },
         persist: (extracted, seq) => importScoreBytesCommand(
@@ -426,24 +415,19 @@ export function useScoreIo({
           parseStage: "read",
           preflight: async () => {
             const bytes = await upload(input.file, 64);
-            const header = JSON.stringify({
-              filename: input.file.name,
-              target: null,
-              loopRange: input.loopRange,
-              speed: input.speed,
-              tonic: input.tonic ?? null,
-              minor: input.minor,
-            });
-            return namedUpload(header, bytes);
+            return {
+              header: {
+                filename: input.file.name,
+                target: null,
+                loopRange: input.loopRange,
+                speed: input.speed,
+                tonic: input.tonic ?? null,
+                minor: input.minor,
+              },
+              bytes,
+            };
           },
-          persist: (payload, seq) => {
-            const headers = activationHeaders(seq);
-            return invokeBinary<OpenScore>(
-              "bind_deck_track",
-              payload,
-              headers ? { headers } : undefined,
-            );
-          },
+          persist: (prepared, seq) => bindDeckTrackCommand(prepared.header, prepared.bytes, seq),
           onCommitted: () => {
             setQuery("");
             setFavoritesOnly(false);

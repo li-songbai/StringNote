@@ -1,5 +1,5 @@
 import type { DragEvent, RefObject } from "react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { usePlatform } from "@/platform";
 import { ArrowUpDown, ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
@@ -65,7 +65,7 @@ export interface LibrarySidebarProps {
   onDropSong: (event: DragEvent, destination: { category: string } | { favorite: true }) => void;
 }
 
-export function LibrarySidebar({
+export const LibrarySidebar = memo(function LibrarySidebar({
   mode,
   busy,
   current,
@@ -434,4 +434,4 @@ export function LibrarySidebar({
         }} />
     </>
   );
-}
+});

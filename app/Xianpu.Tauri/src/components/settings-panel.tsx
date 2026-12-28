@@ -621,14 +621,15 @@ export function SettingsPanel({
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 pt-0.5">
-                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
-                          onClick={() => void perform(async () => {
+                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs"
+                          onClick={() => {
                             if (readPracticeVolume("audition") === 0) {
                               message("吉他当前已静音，请先调高上方「吉他」音量后再试听。");
                               return;
                             }
-                            await invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value });
-                          })}>
+                            void invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value })
+                              .catch((error) => message(String(error), true));
+                          }}>
                           <Play className="size-3" aria-hidden="true" />试听
                         </Button>
                         <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
@@ -695,8 +696,8 @@ export function SettingsPanel({
                     {libraryLocation.current}
                   </div>
                   {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
-                  <Button type="button" size="sm" variant="outline" disabled={busy}
-                    onClick={() => void perform(() => invoke("open_library_directory"))}>
+                  <Button type="button" size="sm" variant="outline"
+                    onClick={() => void invoke("open_library_directory").catch((error) => message(String(error), true))}>
                     <FolderOpen className="size-3.5" aria-hidden="true" />在访达中打开
                   </Button>
                 </div>
@@ -716,8 +717,8 @@ export function SettingsPanel({
                   )}
                   {libraryLocation.lockedByEnv && <p className="text-xs">当前使用隔离曲库目录（环境变量指定），不能从这里切换。</p>}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={busy}
-                      onClick={() => void perform(() => invoke("open_library_directory"))}>
+                    <Button type="button" size="sm" variant="outline"
+                      onClick={() => void invoke("open_library_directory").catch((error) => message(String(error), true))}>
                       <FolderOpen className="size-3.5" aria-hidden="true" />打开目录
                     </Button>
                     <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}

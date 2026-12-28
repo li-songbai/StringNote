@@ -1,15 +1,9 @@
+import type { LegacyBackingImportResult } from "../api/ipc-types";
 import type { Message, OpenScore } from "../api/score-types";
 import type { ScoreSession } from "./score-session";
 import { classifyIoError, createErrorDeduper, type IoErrorInfo } from "./io-errors";
 
-export interface LegacyBackingImportResult {
-  boundIds: string[];
-  alreadyBound: number;
-  unmatched: number;
-  unavailable: number;
-  independentAdded: number;
-  independentExisting: number;
-}
+export type { LegacyBackingImportResult };
 
 export type BackingBindOutcome =
   | { status: "bound" | "detached"; score: OpenScore }

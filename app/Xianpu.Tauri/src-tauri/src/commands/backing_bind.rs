@@ -63,19 +63,19 @@ pub(crate) fn detach_backing(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DeckBridgeUpload {
-    filename: String,
-    target: Option<DeckBridgeTarget>,
-    loop_range: Option<(f64, f64)>,
-    speed: Option<f64>,
-    tonic: Option<u8>,
-    minor: bool,
+pub(super) struct DeckBridgeUpload {
+    pub(super) filename: String,
+    pub(super) target: Option<DeckBridgeTarget>,
+    pub(super) loop_range: Option<(f64, f64)>,
+    pub(super) speed: Option<f64>,
+    pub(super) tonic: Option<u8>,
+    pub(super) minor: bool,
 }
 
 #[derive(Deserialize)]
-struct DeckBridgeTarget {
-    id: String,
-    revision: i64,
+pub(super) struct DeckBridgeTarget {
+    pub(super) id: String,
+    pub(super) revision: i64,
 }
 
 #[tauri::command(async)]
@@ -139,12 +139,12 @@ pub(crate) fn bind_deck_track(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SavePracticeSettingsRequest {
-    id: String,
-    revision: i64,
-    bpm: i32,
-    sync_offset: f64,
-    loop_range: Option<(f64, f64)>,
-    speed_ratio: Option<f64>,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) bpm: i32,
+    pub(super) sync_offset: f64,
+    pub(super) loop_range: Option<(f64, f64)>,
+    pub(super) speed_ratio: Option<f64>,
 }
 
 #[tauri::command(async)]

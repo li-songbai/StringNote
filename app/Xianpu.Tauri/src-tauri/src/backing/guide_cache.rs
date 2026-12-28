@@ -2,7 +2,7 @@ use super::{BackingState, guitar_tone};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex, OnceLock,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use stringnote_audio::{
     BackingGuideInput, BackingSync, GuitarTone, PreparedTrack, SharedGuideSlot,
@@ -41,6 +41,13 @@ pub(super) struct PendingLazyGuide {
     pub(super) tone: GuitarTone,
     pub(super) slot: SharedGuideSlot,
     pub(super) spawned: bool,
+    pub(super) cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for PendingLazyGuide {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 pub(super) fn lookup_cached_guide(
@@ -102,15 +109,22 @@ impl BackingState {
                 pending.range,
                 pending.tone,
                 Arc::clone(&pending.slot),
+                Arc::clone(&pending.cancelled),
             )
         };
-        let (cache, key, steps, bpm, offset, speed, range, tone, slot) = job;
+        let (cache, key, steps, bpm, offset, speed, range, tone, slot, cancelled) = job;
         let _ = std::thread::Builder::new()
             .name("stringnote-guide-lazy".into())
             .spawn(move || {
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
                 if let Ok(rendered) =
                     render_backing_guide_window(steps, bpm, offset, speed, range, tone)
                 {
+                    if cancelled.load(Ordering::Acquire) {
+                        return;
+                    }
                     if let Some(track) = &rendered {
                         let _ = slot.set(Arc::clone(track));
                     }
@@ -123,28 +137,28 @@ impl BackingState {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRequest {
-    pub(super) bpm: i32,
-    pub(super) offset: f64,
-    pub(super) click: Option<(u8, f32)>,
-    pub(super) guide: Option<GuideRequest>,
+    pub(crate) bpm: i32,
+    pub(crate) offset: f64,
+    pub(crate) click: Option<(u8, f32)>,
+    pub(crate) guide: Option<GuideRequest>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct GuideRequest {
-    pub(super) score_id: String,
-    pub(super) revision: i64,
-    pub(super) section: Option<usize>,
-    pub(super) tone: String,
+pub(crate) struct GuideRequest {
+    pub(crate) score_id: String,
+    pub(crate) revision: i64,
+    pub(crate) section: Option<usize>,
+    pub(crate) tone: String,
 }
 
 #[derive(Serialize)]
-pub(super) struct GuideVisit {
-    section: usize,
-    bar: usize,
-    start: f64,
-    end: f64,
-    columns: Vec<(f64, f64, f64, f64)>,
+pub(crate) struct GuideVisit {
+    pub(crate) section: usize,
+    pub(crate) bar: usize,
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    pub(crate) columns: Vec<(f64, f64, f64, f64)>,
 }
 
 fn guide_timeline(
@@ -190,8 +204,8 @@ fn guide_timeline(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackingGuidePreview {
-    guide_visits: Vec<GuideVisit>,
-    guide_first_note: Option<f64>,
+    pub(crate) guide_visits: Vec<GuideVisit>,
+    pub(crate) guide_first_note: Option<f64>,
 }
 
 #[tauri::command(async)]
@@ -299,6 +313,7 @@ impl SyncRequest {
                             tone,
                             slot: Arc::clone(&slot),
                             spawned: false,
+                            cancelled: Arc::new(AtomicBool::new(false)),
                         });
                         Some(BackingGuideInput::Prepared(slot, guitar_gain))
                     } else {

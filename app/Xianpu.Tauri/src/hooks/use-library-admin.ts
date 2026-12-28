@@ -5,6 +5,7 @@ import {
   sendEdit,
 } from "@/api/score-commands";
 import { scoreSession } from "@/services/score-session";
+import { createLatestQuery, type ScopedRunResult } from "@/services/concurrency";
 import type { ActivationReason, ScoreActivation } from "@/services/score-activation";
 import type { BackingBindingService } from "@/services/backing-binding";
 import type { MutateScore } from "../services/score-edits";
@@ -14,7 +15,7 @@ import { confirm, open as selectPath } from "@tauri-apps/plugin-dialog";
 import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { isAndroidUi } from "@/platform/android";
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { desktopSaveInProgress } from "@/desktop-save";
 import type { ChangeEvent, Dispatch, DragEvent, RefObject, SetStateAction } from "react";
 import { planWrittenLyricsCompaction } from "@/ai-lyrics";
@@ -66,6 +67,7 @@ export interface UseLibraryAdminOptions {
   setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
   runExclusive: <T>(action: () => Promise<T>) => Promise<{ ran: false } | { ran: true; value: T }>;
+  runScoped: <T>(resourceKey: string, action: () => Promise<T>) => Promise<ScopedRunResult<T>>;
   mutate: MutateScore;
   scoreActivation: ScoreActivation;
   backingBinding: BackingBindingService;
@@ -101,6 +103,7 @@ export function useLibraryAdmin({
   setRecentSongs,
   perform,
   runExclusive,
+  runScoped,
   mutate,
   scoreActivation,
   backingBinding,
@@ -120,6 +123,15 @@ export function useLibraryAdmin({
   const [selectedSnapshot, setSelectedSnapshot] = useState("");
   const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
   const [rows, setRows] = useState<LibrarySummary[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchQuery = useMemo(
+    () => createLatestQuery<[LibrarySummary[], SongNavigation]>(setSearching),
+    [],
+  );
+  const runReadOnly = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    try { return await action(); }
+    catch (error) { message(String(error), true); return undefined; }
+  }, [message]);
   // Never reuse previous/next IDs from a different song or a pending filter.
   const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion]);
   const [navigation, setNavigation] = useState<{ key: string; value: SongNavigation }>();
@@ -223,36 +235,39 @@ export function useLibraryAdmin({
   }, [libraryVersion, message, setCategory]);
 
   useEffect(() => {
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const [results, nav] = await Promise.all([
-          invoke<LibrarySummary[]>("search_library", {
-            query,
-            favoritesOnly,
-            backingOnly,
-            category: category || null,
-            sort,
-          }),
-          invoke<SongNavigation>("library_song_navigation", {
-            currentId: currentId ?? null,
-            query,
-            favoritesOnly,
-            backingOnly,
-            category: category || null,
-            sort,
-          }),
-        ]);
-        if (!cancelled) {
+    const timer = setTimeout(() => {
+      void searchQuery.run(() => Promise.all([
+        invoke<LibrarySummary[]>("search_library", {
+          query,
+          favoritesOnly,
+          backingOnly,
+          category: category || null,
+          sort,
+        }),
+        invoke<SongNavigation>("library_song_navigation", {
+          currentId: currentId ?? null,
+          query,
+          favoritesOnly,
+          backingOnly,
+          category: category || null,
+          sort,
+        }),
+      ])).then((result) => {
+        if (result.stale) return;
+        if (result.ok) {
+          const [results, nav] = result.value;
           setRows(results);
           setNavigation({ key: navigationKey, value: nav });
+        } else {
+          message(String(result.error), true);
         }
-      } catch (error) {
-        if (!cancelled) message(String(error), true);
-      }
+      });
     }, query ? 150 : 0);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message]);
+    return () => {
+      clearTimeout(timer);
+      searchQuery.cancel();
+    };
+  }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message, searchQuery]);
 
   function createBlankScore() {
     if (busyRef.current) {
@@ -553,23 +568,32 @@ export function useLibraryAdmin({
       }
       return;
     }
-    void perform(async () => {
-      const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-      const args = { id, revision: meta.revision };
-      const base = scoreSession.getState().current;
-      const edited = "favorite" in destination
-        ? await sendEdit("set_score_favorite", { ...args, favorite: true })
-        : await sendEdit("edit_score_details", { ...args, details: {
-          title: meta.title,
-          artist: meta.artist ?? "",
-          category: destination.category === "未分类" ? "" : destination.category,
-        } });
-      if (base?.id === id && base.revision === meta.revision) {
-        scoreSession.applyEdit(base, edited, { label: "favorite" in destination ? "收藏曲谱" : "修改分类" });
+    void (async () => {
+      try {
+        const scoped = await runScoped(`song-meta:${id}`, async () => {
+          const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+          const args = { id, revision: meta.revision };
+          const base = scoreSession.getState().current;
+          const edited = "favorite" in destination
+            ? await sendEdit("set_score_favorite", { ...args, favorite: true })
+            : await sendEdit("edit_score_details", { ...args, details: {
+              title: meta.title,
+              artist: meta.artist ?? "",
+              category: destination.category === "未分类" ? "" : destination.category,
+            } });
+          if (base?.id === id && base.revision === meta.revision) {
+            scoreSession.applyEdit(base, edited, { label: "favorite" in destination ? "收藏曲谱" : "修改分类" });
+          }
+          refreshLibrary();
+          message(feedback(meta.title));
+        });
+        if (!scoped.ran) {
+          message(scoped.reason === "exclusive" ? "正在执行曲库维护，请稍后重试。" : "该曲谱信息正在保存，请稍等。", true);
+        }
+      } catch (error) {
+        message(String(error), true);
       }
-      refreshLibrary();
-      message(feedback(meta.title));
-    });
+    })();
   }
 
   async function libraryAction(id: string, action: LibraryAction, deleteConfirmed = false) {
@@ -586,7 +610,7 @@ export function useLibraryAdmin({
     if (action === "delete" && !deleteConfirmed) {
       const target = active?.id === id
         ? toMeta(active)
-        : await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+        : await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (target) setLibraryDelete(target);
       return;
     }
@@ -595,7 +619,7 @@ export function useLibraryAdmin({
         ? libraryDelete
         : active?.id === id
           ? toMeta(active)
-          : await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+          : await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!target) return;
       const res = await runExclusive(() => scoreActivation.deleteScore(
         { id: target.id, revision: target.revision, title: target.title },
@@ -611,18 +635,25 @@ export function useLibraryAdmin({
       return;
     }
     if (action === "favorite" && active?.id !== id) {
-      await perform(async () => {
-        const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-        const nextFav = !target.favorite;
-        await sendEdit("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
-        refreshLibrary();
-        message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
-      });
+      try {
+        const scoped = await runScoped(`song-meta:${id}`, async () => {
+          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+          const nextFav = !target.favorite;
+          await sendEdit("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
+          refreshLibrary();
+          message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
+        });
+        if (!scoped.ran) {
+          message(scoped.reason === "exclusive" ? "正在执行曲库维护，请稍后重试。" : "该曲谱信息正在保存，请稍等。", true);
+        }
+      } catch (error) {
+        message(String(error), true);
+      }
       return;
     }
     if (action === "shareCode") {
       if (active?.id === id && !checkPublishedScore()) return;
-      await perform(async () => {
+      await runReadOnly(async () => {
         await writeShareClipboard(async () => {
           if (active?.id === id) return encodeStealthMessage(active.score);
           const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
@@ -634,7 +665,7 @@ export function useLibraryAdmin({
       return;
     }
     if ((action === "rename" || action === "category") && active?.id !== id) {
-      const meta = await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      const meta = await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!meta) return;
       const initialText = action === "rename" ? meta.title : (meta.category ?? "");
       setLibraryEdit({
@@ -650,7 +681,7 @@ export function useLibraryAdmin({
       return;
     }
     if ((action === "json" || action === "pack") && active?.id !== id) {
-      const meta = await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
+      const meta = await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!meta) return;
       exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", {
         id: meta.id,
@@ -660,7 +691,7 @@ export function useLibraryAdmin({
       return;
     }
     if (action === "lyrics" && active?.id !== id) {
-      const loaded = await perform(async () => {
+      const loaded = await runReadOnly(async () => {
         const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
         const json = await invoke<string>("export_score", { id: meta.id, revision: meta.revision });
         const parsed = JSON.parse(json) as Score;
@@ -762,6 +793,7 @@ export function useLibraryAdmin({
     favoriteCount,
     backingCount,
     rows,
+    searching,
     songNavigation,
     newCategory,
     setNewCategory,

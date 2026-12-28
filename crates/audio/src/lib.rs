@@ -15,6 +15,8 @@ mod tone_shape;
 mod tab_expression;
 mod tab_loop;
 pub use backing_stream::Track;
+#[cfg(any(test, feature = "test-support"))]
+pub use backing_stream::active_backing_streams;
 pub use soundfont::{
     CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, PreparedCustomSoundFont,
     apply_prepared_custom_soundfont, custom_soundfont_version, prepare_custom_soundfont,
@@ -156,6 +158,21 @@ impl AudioOutput {
                 Some(DeviceSinkBuilder::open_default_sink().map_err(|error| error.to_string())?);
         }
         Ok(())
+    }
+
+    /// Release the underlying OS mixer sink when callers have verified all audio sources are idle.
+    /// Subsequent playback lazily reopens the default output device.
+    pub fn release_device(&self) {
+        if let Ok(mut output) = self.0.lock() {
+            *output = None;
+        }
+    }
+
+    pub fn has_open_device(&self) -> bool {
+        self.0
+            .lock()
+            .map(|output| output.is_some())
+            .unwrap_or(false)
     }
 
     pub fn toggle_mute(&self) -> bool { !self.1.fetch_xor(true, Ordering::AcqRel) }
@@ -1144,5 +1161,147 @@ mod tests {
         let mut out = outputs.recv().unwrap();
         let first_samples: Vec<f32> = out.by_ref().take(64).collect();
         assert!(first_samples.iter().all(|&s| s < -0.4), "expected audio from 1.0s onward");
+    }
+
+    #[test]
+    fn paused_backing_seek_stays_paused_and_count_in_first_note_aligns() {
+        let rate = 16_000u32;
+        let frames = rate * 2;
+        let pcm: Vec<u8> = (0..frames)
+            .flat_map(|frame| {
+                let sample: i16 = if frame < rate { 8_000 } else { -14_000 };
+                sample.to_le_bytes()
+            })
+            .collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + pcm.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 2).to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+        let track = Track::decode(wav.into()).unwrap();
+
+        let (output, rx) = AudioOutput::in_memory();
+        let (playback, _) = Playback::start_backing_at(
+            &output,
+            &track,
+            1.0,
+            None,
+            Some(0.1),
+            1.0,
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(playback.is_paused());
+        let mut samples = rx.recv().unwrap();
+
+        // Seek while paused: pump the paused consumer concurrently so Rodio processes the seek
+        // command while emitting silence and staying paused.
+        let (seek_res, paused_silence) = std::thread::scope(|scope| {
+            let drainer = scope.spawn(|| samples.by_ref().take(512).collect::<Vec<f32>>());
+            let res = playback.seek(1.25);
+            (res, drainer.join().unwrap())
+        });
+        seek_res.unwrap();
+        assert!(playback.is_paused(), "seeking while paused must remain paused");
+        assert!(
+            paused_silence.iter().all(|&s| s.abs() < 1e-6),
+            "paused playback must not leak audio during seek"
+        );
+        let pos = playback.position();
+        assert!(
+            (pos - 1.25).abs() < 0.04,
+            "expected paused seek position near 1.25s, got {pos}"
+        );
+
+        // Resume and verify audio continues from the seek target (>= 1.0s negative waveform).
+        playback.set_paused(false);
+        let resumed: Vec<f32> = samples.by_ref().take(256).collect();
+        assert!(
+            resumed.iter().any(|&s| s < -0.25),
+            "resumed playback after paused seek must render target region samples"
+        );
+        drop(playback);
+        drop(samples);
+
+        // Count-in first-note alignment: 4 beats at 120 BPM = 2.0s count-in precedes first note.
+        let score: stringnote_score::Score = stringnote_score::decode_json(
+            br#"{"TabSections":[{"ColumnsPerBar":4,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}],"ColumnMetas":[{"Column":0,"Duration":"Whole"}]}]}]}"#,
+        )
+        .unwrap();
+        let steps = score.tab_preview(0).unwrap();
+        let prepared = Playback::prepare_tab(steps, 120.0, GuitarTone::Steel).unwrap();
+        let tab_rate = prepared.sample_rate.get() as usize;
+        let channels = usize::from(prepared.channels.get());
+        let (tab_out, tab_rx) = AudioOutput::in_memory();
+        let tab_play = Playback::start_prepared_tab_with_gains(
+            &tab_out,
+            prepared,
+            120.0,
+            false,
+            Some((4, 4)),
+            Some(Arc::new(AtomicU32::new(0.8_f32.to_bits()))),
+            Some(Arc::new(AtomicU32::new(0.8_f32.to_bits()))),
+            false,
+        )
+        .unwrap();
+        let mut tab_samples = tab_rx.recv().unwrap();
+        let half_count_in = tab_rate * channels;
+        let count_in_first_half: Vec<f32> = tab_samples.by_ref().take(half_count_in).collect();
+        assert!(count_in_first_half.iter().any(|&s| s.abs() > 0.01), "count-in click should be audible");
+        assert!(tab_play.tab_preview_position().is_none(), "cursor stays in count-in before beat 4 completes");
+        let _rest_count_in: Vec<f32> = tab_samples.by_ref().take(half_count_in).collect();
+        let first_note_attack: Vec<f32> = tab_samples.by_ref().take((tab_rate / 4) * channels).collect();
+        assert!(
+            first_note_attack.iter().any(|&s| s.abs() > 0.005),
+            "first note must sound immediately after count-in ends"
+        );
+        assert!(tab_play.tab_preview_position().is_some());
+    }
+
+    #[test]
+    fn repeated_open_play_stop_drop_releases_all_backing_stream_threads_and_device() {
+        let track = tone();
+        let (output, rx) = AudioOutput::in_memory();
+        let speeds = [0.75_f32, 1.0, 1.25];
+        for i in 0..9 {
+            let speed = speeds[i % speeds.len()];
+            let (playback, _) = Playback::start_backing_at(
+                &output,
+                &track,
+                speed,
+                Some((0.2, 1.2)),
+                Some(0.3),
+                0.8,
+                None,
+                false,
+            )
+            .unwrap();
+            let mut stream = rx.recv().unwrap();
+            let pulled: Vec<f32> = stream.by_ref().take(256).collect();
+            assert_eq!(pulled.len(), 256);
+            drop(playback);
+            drop(stream);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while active_backing_streams() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "backing decode threads leaked: {}",
+                active_backing_streams()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        output.release_device();
+        assert!(!output.has_open_device());
     }
 }

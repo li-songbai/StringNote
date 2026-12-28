@@ -1,5 +1,6 @@
 import type { PracticeSettings } from "@/api/score-types";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import type { ChangeEvent, Dispatch, ReactNode, SetStateAction } from "react";
 import { DropdownMenu } from "radix-ui";
 import {
@@ -43,7 +44,7 @@ import {
 import type { LibrarySummary, PracticePrimaryMode } from "@/api/studio-types";
 import type { ReadingMode } from "@/reading-mode";
 
-const Backing = lazy(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
+const Backing = lazyWithRetry(() => import("@/components/backing").then((m) => ({ default: m.Backing })));
 
 const SCROLL_SPEED_OPTIONS = [
   [14, "极慢"],
@@ -545,7 +546,7 @@ export function PracticeDock({
       />
 
       {current?.backing ? (
-        <Suspense fallback={null}>
+        <LazyModuleBoundary label="伴奏控制" fallback={null}>
           <Backing
             key={openedVersion}
             compactAndroid={compactAndroid}
@@ -597,7 +598,7 @@ export function PracticeDock({
             exportPack={onExportPack}
             exportDisabled={busy}
           />
-        </Suspense>
+        </LazyModuleBoundary>
       ) : (
         <div className="practice-dock-primary">
           {transport.canChooseMixedMode && setPracticePrimaryMode && (

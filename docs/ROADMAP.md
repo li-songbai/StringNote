@@ -95,10 +95,12 @@
 
 先确定各播放源的共存规则，再拆分[原生播放状态](../app/Xianpu.Tauri/src-tauri/src/backing/mod.rs)。保持现有共享音频输出时钟。
 
-- [ ] 列出伴奏、六线谱试听、节拍器、吉他示范、调音器之间允许混音、需要暂停和必须停止的组合。覆盖桌面托盘与 Android 音频焦点，明确谁负责释放设备。
-- [ ] 分离伴奏、试听、节拍器的启动与清理逻辑。协调层只处理播放归属、互斥、混音与中断恢复。先迁移一种播放源，保留原命令入口，再对照行为。
-- [ ] 覆盖预备拍首音、暂停中定位、变速、A–B 循环、快速换歌、准备中停止、耳机拔出和后台恢复。旧回包不能移动新曲游标；暂停后定位仍应暂停。
-- [ ] 连续打开、播放、停止、关闭多首曲谱，记录内存、音频流、后台任务和缓存占用。区分正常预热与持续增长；确认无人使用的音轨和设备可释放。
+- [x] **共存矩阵与设备归属。** 已在 [CORE-DESIGN.md](CORE-DESIGN.md#5-音频时轴和会话) 明确伴奏、六线谱试听、独立/托盘节拍器、吉他示范（伴奏内联与独立试听）及调音器的允许混音、拒绝与必须停止规则，覆盖桌面托盘与 Android 音频焦点，并明确由协调层（`BackingState::release_idle_device` / `AudioOutput::release_device`）与调音器独占释放底层设备。修复了 Android 前台持有音频焦点时缺少 `ACTION_AUDIO_BECOMING_NOISY` 耳机拔出监听的问题（[PracticePlugin.kt](../app/Xianpu.Tauri/src-tauri/gen/android/app/src/main/java/app/stringnote/desktop/PracticePlugin.kt)）。
+- [x] **拆分协调层与播放源。** 已将原单体 `backing/mod.rs` 拆分为纯协调层[coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs)与伴奏源[backing_track.rs](../app/Xianpu.Tauri/src-tauri/src/backing/backing_track.rs)，并把[tab_preview.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tab_preview.rs)、[metronome.rs](../app/Xianpu.Tauri/src-tauri/src/backing/metronome.rs)、[audition.rs](../app/Xianpu.Tauri/src-tauri/src/backing/audition.rs)和[guide_cache.rs](../app/Xianpu.Tauri/src-tauri/src/backing/guide_cache.rs)接入同一共存提交与取消规则，保留全部既有 Tauri 命令名。
+- [x] **播放竞态与暂停定位校验。** 已为 `backing_position`、`backing_duration`、`seek_backing` 增加 `scoreId` 与 `generation` 校验并在[backing.tsx](../app/Xianpu.Tauri/src/components/backing.tsx)拦截过期回包，防止旧回包移动新曲游标。在[crates/audio](../crates/audio/src/lib.rs)与[backing/tests.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)自动化覆盖预备拍首音对齐、暂停中定位保持暂停、0.5–1.5× 变速、A–B 循环、快速换歌、准备中停止、失焦/耳机拔出中断与后台保活恢复。
+- [x] **资源占用与释放验证。** 已为 `PendingLazyGuide` 增加 drop 取消标记、在整库恢复时清理 `tab_preview_cache`、在 `crates/audio` 增加活跃解码线程计数并验证连续 8–9 首打开/播放/试听/停止/关闭循环下：`tab_preview_cache <= 3 条且 <= 96 MiB`、`guide_cache <= 2 条且切歌归零`、闲置设备可释放且 `"stringnote-backing"` 后台解码线程归零。
+
+**待实机补验：** 真实物理声卡/蓝牙耳机拔出（Android 前台与后台、Windows 设备切换）、真实桌面托盘与长时间多曲切换的 OS 级内存/句柄曲线。
 
 ### P1-2 工作区与并发
 
@@ -109,30 +111,32 @@
 | 保存伴奏、替换音轨、切曲 | 同曲写入与播放激活协调 | 不将旧设置写入新伴奏，不因后台曲目操作中断当前播放 |
 | 整库恢复、迁移与目录切换 | 保留必要的独占保护和退出检查 | 操作中禁止冲突写入，失败或取消后恢复可操作状态 |
 
-- [ ] 逐个检查 `perform` 和 `busyRef` 的使用位置，标明保护的资源。先迁移只读任务，再处理写入；保留同一资源的互斥与错误反馈。
-- [ ] 将工作区导航、侧板与弹窗、快捷键和草稿保护从主组件逐项分离。验证 Esc、焦点回落、快捷键作用域、未保存提醒及返回练琴时的小节位置。
-- [ ] 对比播放前后组件渲染次数。游标、节拍灯和调音器指针局部订阅，避免高频刷新触发曲库列表或静态谱面重新布局。
+- [x] **并发分层与资源互斥审计。** 已在 [concurrency.ts](../app/Xianpu.Tauri/src/services/concurrency.ts) 引入 `createLatestQuery`（单调序号丢弃过期结果 + 局部加载态）与 `createResourceCoordinator`（`runScoped` 分资源锁 + `runExclusive` 独占屏障，进入独占前排空在途 scoped 写入并在失败/取消时可靠恢复交互）。已将 `search_library`/`library_song_navigation`、[score_chord_voicings](../app/Xianpu.Tauri/src/app.tsx)、和弦/音色试听与目录打开（[settings-panel.tsx](../app/Xianpu.Tauri/src/components/settings-panel.tsx)、[studio-drawer-dialog.tsx](../app/Xianpu.Tauri/src/components/studio-drawer-dialog.tsx)）、`peek_library_score_meta`/口令复制等只读操作迁出全局 `perform`/`busyRef`；非当前曲的收藏、拖拽分类、改名与歌词修改迁至 `runScoped("song-meta:<id>")`，不中断当前曲练琴与播放；整库恢复、快照、目录切换、冗余清理与 Windows 退出（[use-desktop-bridge.ts](../app/Xianpu.Tauri/src/hooks/use-desktop-bridge.ts)）保留 `runExclusive` 独占屏障与退出检查。
+- [x] **主工作区解耦与交互状态校验。** 已将工作区导航与侧板/弹窗（[use-workspace-navigation.ts](../app/Xianpu.Tauri/src/hooks/use-workspace-navigation.ts)）、草稿保护与返回练琴小节位置（[use-workspace-drafts.ts](../app/Xianpu.Tauri/src/hooks/use-workspace-drafts.ts)）、全局快捷键与 Esc 优先级/焦点回落（[use-workspace-shortcuts.ts](../app/Xianpu.Tauri/src/hooks/use-workspace-shortcuts.ts)）以及纯可测决策逻辑（[workspace-controller.ts](../app/Xianpu.Tauri/src/services/workspace-controller.ts)）从 `app.tsx` 与 `use-desktop-bridge.ts` 拆出，并在 [workspace-concurrency.ts](../app/Xianpu.Tauri/tests/workspace-concurrency.ts) 自动化覆盖 Esc 优先级链、快捷键作用域、切曲草稿保护及删小节后的返回小节钳位。
+- [x] **高频渲染隔离与定量对比。** 移除了根组件 `App()` 对 `usePlaybackClock(state.seconds)` 的直接订阅，拆出局部量化叶子组件 [WorkspaceStatusText](../app/Xianpu.Tauri/src/components/workspace-status-bar.tsx)（按整秒与当前小节更新），并为 [LibrarySidebar](../app/Xianpu.Tauri/src/components/library-sidebar.tsx) 与 [ScorePaperStage](../app/Xianpu.Tauri/src/components/score-paper-stage.tsx) 建立 `React.memo` 边界（游标 [ScorePlayhead](../app/Xianpu.Tauri/src/components/score-playhead.tsx)、节拍灯 `BackingBeat` 局部订阅，调音器 [tuner.tsx](../app/Xianpu.Tauri/src/components/tuner.tsx) 指针经 DOM ref 在 rAF 直接更新）。在 [workspace-concurrency.ts](../app/Xianpu.Tauri/tests/workspace-concurrency.ts) 模拟 60 FPS 伴奏播放 2 秒（120 帧）定量对照：根组件 `App` / 曲库 / `ScorePaperStage` 触发次数由 **120 次 → 0 次**，底栏状态叶子更新由 **120 次 → 2 次（整秒）+ 1 次（换小节）**，仅 `ScorePlayhead` 叶子保持 120 帧流畅刷新。
+
+**待实机补验：** Windows / Android 真实窗口下在伴奏 60 FPS 播放期间实测侧栏收藏/改名非当前曲、快速筛选搜索、全屏与多弹窗 Esc 焦点回落以及 React DevTools Profiler 帧耗实测。
 
 ### P1-3 IPC 契约
 
-- [ ] 以[编辑类型](../app/Xianpu.Tauri/src/api/score-types.ts)和[命令适配器](../app/Xianpu.Tauri/src/api/score-commands.ts)为起点，按切曲、导入导出、伴奏和播放分组补齐请求、响应与错误类型。保留 Rust 侧独立校验。
-- [ ] 用谱头编辑、撤销、伴奏设置和二进制导入做小范围试验。对比手工类型加契约测试与 Specta、tauri-specta、ts-rs 等方案，核对许可证、构建时间、包体积及各平台支持。工具尚未选定。
-- [ ] 覆盖缺省、空值、枚举命名、数字范围、旧版字段和二进制头。Rust 序列化样本交给 TypeScript 消费，前端请求由 Rust 反序列化。若采用生成方案，CI 检查生成结果是否过期。
-- [ ] 保持业务服务可在无 React、无 WebView 环境测试。先检查新增依赖方向和循环引用，再逐步清理已有跨模块调用。
+- [x] **按四大域分组补齐契约与适配器。** 已基于 [score-types.ts](../app/Xianpu.Tauri/src/api/score-types.ts) 补齐 [ipc-types.ts](../app/Xianpu.Tauri/src/api/ipc-types.ts)、纯二进制帧协议模块 [binary-framing.ts](../app/Xianpu.Tauri/src/api/binary-framing.ts) 与分组适配器 [score-commands.ts](../app/Xianpu.Tauri/src/api/score-commands.ts)，覆盖切曲/曲库、导入导出、伴奏绑定与设置、播放协调（伴奏、六线谱试听、节拍器）四组请求/响应与构造器，并迁移 [use-score-io.ts](../app/Xianpu.Tauri/src/hooks/use-score-io.ts)、[backing.tsx](../app/Xianpu.Tauri/src/components/backing.tsx)、[use-compose-preview.ts](../app/Xianpu.Tauri/src/hooks/use-compose-preview.ts)、[score-playhead.tsx](../app/Xianpu.Tauri/src/components/score-playhead.tsx) 与 [metronome.tsx](../app/Xianpu.Tauri/src/components/metronome.tsx)。审计同时修复了 `edit_lyric.alternate` 前端误标为 `string[] | null`（Rust 实为 `Option<&str>`）的潜在契约漂移，并保留全部 Rust 侧独立校验。
+- [x] **方案对比与选型结论。** 以谱头编辑（`edit_score_header`）、撤销重做（`move_score_history`）、伴奏设置（`save_practice_settings`）与二进制导入（`import_score` / `import_lyrics` / `attach_backing` / `bind_deck_track`）做对照后，选定**手工分组契约 + Rust↔TS 双向真实序列化/反序列化夹具测试**，不引入 `specta`/`tauri-specta`/`ts-rs`：零新增依赖（无 MIT/Apache proc-macro 传递依赖、零 Rust 编译耗时和全端包体增长、无 `tauri-specta` v2 RC 与 Android ARM64 交叉编译适配风险），且能覆盖代码生成器无法建模的 `tauri::ipc::Request` 自定义二进制头（`x-activation-seq` / `x-score-id` / `x-score-revision`）、`NUL` 分隔帧、Android `binaryBase64` 通道、`#[serde(flatten)]` 旧未知字段保留与运行期数值范围拒绝。
+- [x] **双向序列化样本与边界覆盖。** 共用 [ipc-contract-fixtures.json](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json) 由 Rust 侧 [ipc_contract_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/ipc_contract_tests.rs) 与 TS 侧 [ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts) 双端校验，覆盖缺省、空值（如 `loopRange: null` 清空 vs `speedRatio: null` 保留原倍率、`HeaderScoreState.backing` vs `ScoreState` 省略字段）、枚举与大小写命名（含 `MetronomeStatus.tray_preset` 与 `Summary` snake_case）、数值范围独立拒收、旧版未知字段往返保留与桌面/Android 二进制帧等价，并随 `cargo test` 与 `npm test` 自动执行。
+- [x] **无 React / 无 WebView 依赖方向守卫。** 移除 [studio-types.ts](../app/Xianpu.Tauri/src/api/studio-types.ts) 对 `react` 的类型依赖；在 [ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts) 增加自动化导入图与环路检测，强制断言 `src/services/*.ts` 零 `react`/`react-dom`/`@tauri-apps/*`/`components`/`hooks` 导入、`src/api/*.ts` 零向上依赖与零循环依赖。
 
 ### P1-4 性能与资源加载
 
-已复用换行时的前缀宽度，谱头编辑也已减少重复解析和序列化。以下优化先测量再决定是否实施。
+已复用换行时的前缀宽度，谱头编辑也已减少重复解析和序列化。以下优化均按「先测量再决策」完成并留下对照基准与证据边界：
 
-- [ ] **增量布局。** 分别测量改单个和弦、改词、插入小节、改 BPM、切换排版与缩放。仅在收益明确时复用未变谱行。首现指法图、段落反复、跨页变化、字体和屏宽改变时扩大重算范围，保留完整布局作为对照。
-- [ ] **历史与索引。** 分别测量 JSON 编解码、压缩、SQLite 写入和搜索文本生成。若引入增量快照或按字段更新索引，需验证无效编辑不清空重做、历史分叉、旧库读取、备份恢复和异常退出。
-- [ ] **启动与加载。** 记录冷启动到首个可编辑谱面的耗时、实际请求的脚本和首用等待。检查 Guitar Pro、MIDI、乐理课程、二维码和打印模块的加载时机，避免仅凭构建产物大小决定拆包。验证离线首用和加载失败后的重试。
-- [ ] **对照方法。** 固定设备、构建模式、字体、窗口大小与合成数据，分别记录冷启动、预热后中位数、慢请求和峰值内存。对照分页、歌词字位、和弦锚点、叠行、指法图、六线谱及静态导出；输出不一致时先恢复完整计算。
+- [x] **增量布局。** 在 [score.ts](../app/Xianpu.Tauri/src/score.ts) 为 `layoutScore` 增加可选 `previous?: ScoreLayout` 与内部行/谱段缓存，并在 [use-score-layout.ts](../app/Xianpu.Tauri/src/hooks/use-score-layout.ts) 复用单一离屏测量画布、向 `printLayout` / `screenLayout` 传递上一次布局结果。未变歌词行按 `(shapeSig, lineJSON)` 复用并重映射 `group: Symbol()`（防相邻相同歌词行错误合并分页组）与 `lineIndex`；未变六线谱段按 `sectionJSON` 复用；谱头、谱首总览、`packedLyrics`、`columnLyrics` 与 `paginate` 始终重算。首现指法图前移、段落/反复变更、音级调号切换、同 ID 指法品位改动、栏数/屏宽/Canvas 上下文与字体比例变更时自动失效重算。6 场景模拟画布对照（60 行 / 1,000 行 + 4×8 小节 TAB，Node 实测）：改单个和弦中位数 `1.48ms → 0.27ms`（1,000 行 `22.25ms → 3.48ms`，`measureText` 减少 `94.9%–99.7%`）；改单句歌词 `1.49ms → 0.28ms`（1,000 行 `21.37ms → 5.10ms`）；插入 TAB 小节 `2.17ms → 0.61ms`（1,000 行 `23.69ms → 4.20ms`）；改 BPM `1.89ms → 0.39ms`（1,000 行 `20.81ms → 5.58ms`，仅测谱头 2 次）；切分栏与重排宽度按规则全量重算；缩放不触发 `layoutScore`（`0ms`）。
+- [x] **历史与索引（实测决策：保持整份压缩快照与整曲搜索文本）。** 在 [history.rs](../crates/library/src/history.rs) 扩展 `measure_edit_stages`（`--release` 下测 60 行与 1,000 行合成曲，各 21 次取冷/中位数/最大值）：60 行曲（JSON 19 KiB，zlib < 1 KiB）的 `decode_json` `0.154ms`、`encode_json` `0.029ms`、`snapshot_compress` `0.018ms`、`search_text` `0.003ms`、`sqlite_edit_lyric` `2.109ms`；1,000 行压力曲（JSON 219 KiB，zlib 6 KiB，36× 压缩比）的 `decode_json` `1.099ms`、`encode_json` `0.169ms`、`snapshot_compress` `0.208ms`、`search_text` `0.016ms`、`sqlite_edit_lyric` `4.959ms`、`sqlite_undo_redo` `6.036ms`；且 `Score::clone + PartialEq`（`0.862ms`）反比 `serde_json::to_string`（`0.169ms`）慢 5×。结论：历史压缩与 FTS 文本生成在千行级仍仅占 `< 0.23ms`，引入增量差分快照或按字段局部更新 FTS5 会显著抬高撤销分叉、旧库兼容与异常恢复复杂度而收益极微，因此**明确保留整份 zlib 快照、整曲 `search_text` 与现有 JSON 差异判断**。
+- [x] **启动与加载。** 审计生产包 `dist/index.html` 与入口模块：冷启动仅加载 `index-*.js`（4.5 kB）+ 预加载 `vendor-react`（245 kB）+ 随后异步挂载 `app`（673 kB）与 `platform`（5.4 kB）；5 个可选重模块全部按首用懒加载且不进入 `dist/index.html` 预加载——Guitar Pro（`guitar-pro` 9.1 kB + `vendor-alphatab` 1,270 kB）、MIDI（`midi-export` 7.4 kB）、乐理与练功（`theory-studio` 333 kB + `theory-groove` 14.8 kB）、二维码/名片（`share-card` 160 kB + `share-panel` 40.6 kB），并将本次审计发现原随主包加载的打印/PDF/PNG（`print` 4.5 kB）迁出至动态导入。新增无 React/WebView 依赖的 [lazy-module.ts](../app/Xianpu.Tauri/src/services/lazy-module.ts)（`retryDynamicImport` 瞬时自动重试且不缓存失败 Promise）与 [lazy-module-boundary.tsx](../app/Xianpu.Tauri/src/components/lazy-module-boundary.tsx)（`lazyWithRetry` + `<LazyModuleBoundary>` 失败提示与「重试加载」按钮），覆盖全部动态组件与导出/导入入口。离线首用审计确认 `index.html` 与运行态零外部 CDN 字体/脚本依赖（仅保留非阻塞更新检查）。
+- [x] **对照方法与证据边界。** 自动化回归 [layout-perf.ts](../app/Xianpu.Tauri/tests/layout-perf.ts) 对首现指法图前移、叠行与代理对、段落反复、同内容相邻两行、TAB 加小节、BPM、分栏、音级切调、同 ID 改品位、重排屏宽及不同字体缩放画布逐项比对增量与完整布局的几何结构、分页、`scoreEditRows`、`hitTestScore`、`scoreOverviewTargets`、`tabPreviewBoxes`、`editableScoreLayout` 与连续/首页/末页 `paintScore` 绘制命令流，并记录冷启动、中位数、最慢耗时与 Node 进程内存（60 行 `rss 238.7 MiB / heap 119.8 MiB`，1,000 行 `rss 481.9 MiB / heap 162.0 MiB`）。**待实机补验**：真实 WebView2 / Android WebView 的 Canvas 2D 真实字形测量耗时、原生窗口冷启动到首个可编辑谱面秒表耗时、真实 DevTools 资源瀑布图与真机峰值 RSS。
 
-在仓库根目录复测。第一条运行 Rust 合成用例，后续命令在 PowerShell 中开启前端模拟画布计时并恢复原环境变量。模拟画布、真实 Canvas 和原生窗口分别记录。
+在仓库根目录复测。第一条运行 Rust `--release` 合成用例，后续命令在 PowerShell 中开启前端模拟画布计时并恢复原环境变量。模拟画布、真实 Canvas 和原生窗口分别记录。
 
 ```powershell
-cargo test --locked -p stringnote-library measure_ -- --ignored --nocapture
+cargo test --locked --release -p stringnote-library measure_ -- --ignored --nocapture
 $previousBench = $env:STRINGNOTE_LAYOUT_BENCH
 try {
     $env:STRINGNOTE_LAYOUT_BENCH = '1'

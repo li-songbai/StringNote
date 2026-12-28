@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { usePlatform } from "@/platform";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { isAndroidUi, requestAndroidMicrophone, subscribeAndroidInterruption } from "@/platform/android";
@@ -201,6 +202,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
       capture.current = null;
       release(existing);
     }
+    void invoke("stop_theory_audition").catch(() => undefined);
     let next: Capture | undefined;
     let systemGranted = false;
     try {

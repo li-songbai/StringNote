@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { tabPreviewStatusCommand } from "@/api/score-commands";
+import type { TabPreviewStatus } from "@/api/ipc-types";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { scorePageForTabPosition, tabPreviewBoxes, type ScoreLayout } from "@/score";
 import { usePlaybackClock, type GuideVisit } from "@/session";
@@ -35,11 +36,7 @@ function useManualScrollYield(active: boolean, elementRef: { current: HTMLElemen
   return pauseUntil;
 }
 
-export type TabPreviewStatus =
-  | { kind: "countIn"; beat?: number; total?: number; paused?: boolean }
-  | { kind: "playing"; bar: number; column: number; revision?: number }
-  | { kind: "paused"; bar: number; column: number; revision?: number }
-  | { kind: "finished" };
+export type { TabPreviewStatus };
 
 export function PaperTabPlayhead({
   generation,
@@ -86,7 +83,7 @@ export function PaperTabPlayhead({
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       try {
-        const status = await invoke<TabPreviewStatus>("tab_preview_status", { generation });
+        const status = await tabPreviewStatusCommand(generation);
         if (disposed) return;
         if (status.kind === "finished") { finished(); return; }
         if (status.kind === "playing" || status.kind === "paused") {
