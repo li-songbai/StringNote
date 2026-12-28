@@ -241,6 +241,7 @@ impl Library {
             "3" => {}
             _ => return Err("不支持此版本的弦笺实验曲库。".into()),
         }
+        tx.execute_batch(history::BPM_SCHEMA)?;
         tx.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
         tx.execute_batch(custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         tx.execute_batch(drill_progress::DRILL_SCHEMA)?;
@@ -262,10 +263,11 @@ impl Library {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = CreatedAssets::default();
         let hash = pack
             .audio
             .as_deref()
-            .map(|bytes| store_audio(&tx, &self.assets, bytes))
+            .map(|bytes| store_audio(&tx, &self.assets, bytes, &mut created))
             .transpose()?;
         let backing = pack
             .backing
@@ -281,6 +283,7 @@ impl Library {
             None,
         )?;
         tx.commit()?;
+        created.commit();
         Ok(Entry {
             id,
             revision: 0,
@@ -341,16 +344,19 @@ impl Library {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = CreatedAssets::default();
         let (step, json) = history::current_score(&tx, id, revision)?;
         let score = decode_json(json.as_bytes())?;
         let metadata = BackingMetadata::for_audio(&score, filename, &audio)?;
-        let hash = store_audio(&tx, &self.assets, &audio)?;
+        let hash = store_audio(&tx, &self.assets, &audio, &mut created)?;
+        history::forget_bpm(&tx, id)?;
         tx.execute(
             "UPDATE songs SET audio_sha256 = ?2, backing_json = ?3, revision = revision + 1 WHERE id = ?1",
             params![id, hash, serde_json::to_string(&metadata)?],
         )?;
         let history = history::history_state(&tx, id, step)?;
         tx.commit()?;
+        created.commit();
         Ok(Entry {
             id: id.into(),
             revision: revision + 1,
@@ -378,6 +384,7 @@ impl Library {
         if changed != 1 {
             return Err("当前曲谱没有可解除的伴奏。".into());
         }
+        history::forget_bpm(&tx, id)?;
         // Keep the content-addressed asset: another score or real-song record may share it.
         tx.commit()?;
         self.load_for_playback(id)
@@ -419,6 +426,9 @@ impl Library {
             .flatten();
         let json = json.ok_or("当前曲谱没有伴奏。")?;
         let mut backing: BackingMetadata = serde_json::from_str(&json)?;
+        if backing.base_bpm != bpm {
+            history::forget_bpm(&tx, id)?;
+        }
         backing.base_bpm = bpm;
         if let Some(speed) = speed_ratio {
             backing.speed_ratio = Some((speed * 1000.0).round() / 1000.0);
@@ -456,38 +466,30 @@ impl Library {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous_bpm = {
-            let (_, original) = history::current_score(&tx, id, revision)?;
-            let score: Score = decode_json(original.as_bytes())?;
-            score.bpm()
-        };
-        let state = Self::edit_in_transaction(&tx, id, revision, |score| score.edit_header(edit))?;
-        let backing_json: Option<String> = tx
-            .query_row(
-                "SELECT backing_json FROM songs WHERE id = ?1 AND audio_sha256 IS NOT NULL",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        let backing = match backing_json {
-            Some(json) => {
-                let mut backing: BackingMetadata = serde_json::from_str(&json)?;
-                if let Some(target_bpm) = next_bpm
-                    && backing.base_bpm == previous_bpm.unwrap_or(80)
-                    && backing.base_bpm != target_bpm
-                {
-                    backing.base_bpm = target_bpm;
-                    let updated = serde_json::to_string(&backing)?;
-                    tx.execute(
-                        "UPDATE songs SET backing_json = ?2 WHERE id = ?1",
-                        params![id, updated],
-                    )?;
-                }
-                Some(backing)
+        let mut previous_bpm = None;
+        let state = Self::edit_with_snapshot(&tx, id, revision, |score| {
+            previous_bpm = score.bpm();
+            if !score.edit_header_changed(edit)? {
+                return Ok(None);
             }
-            None => None,
-        };
+            Ok(Some(serde_json::to_string(score)?))
+        })?;
+        let mut backing = history::read_backing(&tx, id)?;
+        if let (Some(metadata), Some(target)) = (&mut backing, next_bpm)
+            && state.revision != revision
+            && metadata.base_bpm == previous_bpm.unwrap_or(80)
+            && metadata.base_bpm != target
+        {
+            tx.execute(
+                "INSERT INTO history_bpm(song_id, step, previous, next) VALUES (?1, ?2, ?3, ?4)",
+                params![id, state.history.step, metadata.base_bpm, target],
+            )?;
+            metadata.base_bpm = target;
+            tx.execute(
+                "UPDATE songs SET backing_json = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(metadata)?],
+            )?;
+        }
         tx.commit()?;
         Ok((state, backing))
     }
@@ -922,7 +924,33 @@ pub(crate) fn verify_file_sha256(path: &Path, expected_size: u64, expected_hash:
     Ok(digest == expected_hash)
 }
 
-fn store_audio(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<String> {
+#[derive(Default)]
+pub(crate) struct CreatedAssets(Vec<PathBuf>);
+
+impl CreatedAssets {
+    fn record(&mut self, path: PathBuf) {
+        self.0.push(path);
+    }
+
+    pub(crate) fn commit(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for CreatedAssets {
+    fn drop(&mut self) {
+        for path in self.0.drain(..) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn store_audio(
+    tx: &Transaction<'_>,
+    assets: &Path,
+    bytes: &[u8],
+    created: &mut CreatedAssets,
+) -> Result<String> {
     if bytes.len() > MAX_DECK_AUDIO_BYTES {
         return Err("伴奏文件不能超过 64 MiB。".into());
     }
@@ -936,10 +964,15 @@ fn store_audio(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<Stri
     if bytes.len() < 12 || !(standard_container || mpeg_sync) {
         return Err("伴奏文件头与受支持的音频格式不符。".into());
     }
-    store_asset_bytes(tx, assets, bytes)
+    store_asset_bytes(tx, assets, bytes, created)
 }
 
-fn store_asset_bytes(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Result<String> {
+fn store_asset_bytes(
+    tx: &Transaction<'_>,
+    assets: &Path,
+    bytes: &[u8],
+    created: &mut CreatedAssets,
+) -> Result<String> {
     let hash = hex_digest(bytes);
     let path = assets.join(&hash);
     match fs::symlink_metadata(&path) {
@@ -966,7 +999,8 @@ fn store_asset_bytes(tx: &Transaction<'_>, assets: &Path, bytes: &[u8]) -> Resul
             let mut staged = NamedTempFile::new_in(assets)?;
             staged.write_all(bytes)?;
             staged.as_file().sync_all()?;
-            staged.persist_noclobber(path)?;
+            staged.persist_noclobber(&path)?;
+            created.record(path);
         }
         Err(error) => return Err(error.into()),
     }

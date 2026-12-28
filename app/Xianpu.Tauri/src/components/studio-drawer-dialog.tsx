@@ -1,13 +1,15 @@
+import type { MutateScore } from "@/services/score-edits";
+import { classifyIoError } from "@/services/io-errors";
+import type { ImportPipelineOutcome } from "@/services/score-import";
 import { Suspense, lazy, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { StudioInspector, type DialogFeedback } from "@/components/studio-dialog";
 import type { FretboardSoloContext } from "@/components/theory-studio";
 import { selectedVoicing, type Voicings } from "@/chord-diagram";
 import type { CapoRecommendation } from "@/harmony";
-import { invokeBinary } from "@/platform/binary-ipc";
 import type { Score } from "@/score";
-import { useSession, type GuitarTone, type Message, type OpenScore, type ScoreState } from "@/session";
-import type { OverlayDrawer, ScoreRevision, StudioMode } from "@/api/studio-types";
+import { useSession, type GuitarTone, type Message, type OpenScore } from "@/session";
+import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
 
 const AiImport = lazy(() => import("@/components/ai-import").then((m) => ({ default: m.AiImport })));
 const HarmonyAssistant = lazy(() => import("@/components/harmony-assistant").then((m) => ({ default: m.HarmonyAssistant })));
@@ -36,7 +38,8 @@ export function StudioDrawerDialog({
   switchMode,
   perform,
   mutate,
-  open,
+  flushLyricDraft,
+  importScoreObject,
   refreshLibrary,
   onImportFile,
   onExportScore,
@@ -61,13 +64,14 @@ export function StudioDrawerDialog({
   setRevealTab: (section: number) => void;
   switchMode: (next: StudioMode) => void;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  mutate: (
-    command: string,
-    args: Record<string, unknown>,
-    feedback: string | ((edited: ScoreState) => string),
-    expected?: ScoreRevision,
-  ) => Promise<Score | undefined>;
-  open: (opened: OpenScore) => void;
+  mutate: MutateScore;
+  flushLyricDraft: () => Promise<boolean>;
+  importScoreObject: (score: Score, options: {
+    successMessage: string;
+    onCommitted?: (opened: OpenScore) => void;
+    onSavedNotActivated?: () => void;
+    inlineErrors?: boolean;
+  }) => Promise<ImportPipelineOutcome>;
   refreshLibrary: () => void;
   onImportFile: (file: File) => void;
   onExportScore: () => void;
@@ -112,13 +116,10 @@ export function StudioDrawerDialog({
             onLanImported={refreshLibrary}
             onImportFile={onImportFile}
             onExportScore={onExportScore}
-            onImport={async (incoming) => !!await perform(async () => {
-              const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-              open(await invokeBinary<OpenScore>("import_score", bytes));
-              if (androidPractice) switchMode("compose");
-              refreshLibrary();
-              message(`已从分享导入《${incoming.Title || "未命名歌曲"}》。`);
-              return true;
+            onImport={(incoming) => importScoreObject(incoming, {
+              successMessage: `已从分享导入《${incoming.Title || "未命名歌曲"}》。`,
+              onCommitted: () => { if (androidPractice) switchMode("compose"); },
+              inlineErrors: true,
             })}
           />
         </Suspense>
@@ -146,16 +147,8 @@ export function StudioDrawerDialog({
               else await invoke("audition_score_progression", { frets, capo, tone: composeTone, bpm: current.score.Bpm || 80 });
             }) : undefined}
             onApplyCapo={(rec: CapoRecommendation) => {
-              void perform(async () => {
-                const selected = useSession.getState().current;
-                if (!selected) return;
-                const detailed = await invoke<ScoreState>("apply_capo_recommendation", {
-                  id: selected.id, revision: selected.revision, toKey: rec.playKey, capo: rec.capo,
-                });
-                useSession.getState().acceptEdit(selected.id, detailed);
-                refreshLibrary();
-                message(`已切换为 ${rec.playKey} 调指法 · 变调夹 ${rec.capo} 品（可撤销）。`);
-              });
+              void mutate("apply_capo_recommendation", { toKey: rec.playKey, capo: rec.capo },
+                `已切换为 ${rec.playKey} 调指法 · 变调夹 ${rec.capo} 品（可撤销）。`, current);
             }}
           />
         </Suspense>
@@ -176,24 +169,39 @@ export function StudioDrawerDialog({
             message={message}
             importScore={async (incoming, target, preserveIntro, summary) => {
               if (target) {
+                if (!(await flushLyricDraft())) {
+                  return { ok: false, cancelled: true };
+                }
+                const latest = useSession.getState().current;
+                if (!latest || latest.id !== target.id || latest.revision !== target.revision) {
+                  return {
+                    ok: false,
+                    error: classifyIoError(new Error("曲谱版本已变更，未追加旧预检。请返回重新预检后再追加。")),
+                  };
+                }
                 const edited = await mutate("append_ai_score", { incoming, preserveIntro }, `已追加谱面，可撤销。 ${summary}`, target);
                 if (edited) {
                   if (mode === "compose" && incoming.TabSections.length) {
                     setRevealTab(edited.TabSections.length - incoming.TabSections.length);
                   }
                   setDrawer("none");
+                  return { ok: true };
                 }
-                return !!edited;
-              } else {
-                return !!await perform(async () => {
-                  const bytes = new TextEncoder().encode(JSON.stringify(incoming));
-                  open(await invokeBinary<OpenScore>("import_score", bytes));
-                  refreshLibrary();
-                  setDrawer("none");
-                  message(`已导入 AI 识谱结果，并存入曲库。 ${summary}`);
-                  return true;
-                });
+                return { ok: false };
               }
+              const outcome = await importScoreObject(incoming, {
+                successMessage: `已导入 AI 识谱结果，并存入曲库。 ${summary}`,
+                onCommitted: () => setDrawer("none"),
+                onSavedNotActivated: () => setDrawer("none"),
+                inlineErrors: true,
+              });
+              if (outcome.status === "activated" || outcome.status === "saved_not_activated") {
+                return { ok: true };
+              }
+              if (outcome.status === "cancelled") {
+                return { ok: false, cancelled: true };
+              }
+              return { ok: false, error: outcome.error };
             }}
           />
         </Suspense>

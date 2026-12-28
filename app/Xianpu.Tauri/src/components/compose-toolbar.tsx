@@ -1,3 +1,4 @@
+import type { MutateScore } from "@/services/score-edits";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
@@ -10,7 +11,7 @@ import { dragChord } from "@/components/paper-editor";
 import type { DialogFeedback } from "@/components/studio-dialog";
 import { selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import type { Score, ScoreLayout } from "@/score";
-import { guitarTones, type GuitarTone, type OpenScore, type ScoreState, type TabPlacement } from "@/session";
+import { guitarTones, type GuitarTone, type OpenScore, type TabPlacement } from "@/session";
 import { tabKind, tabTitle } from "@/tab";
 import type { ComposeTab } from "@/api/studio-types";
 import type { ReadingMode } from "@/reading-mode";
@@ -68,12 +69,10 @@ export interface ComposeToolbarProps {
   pageIndex: number;
   onTurnScorePage: (nextPage: number) => void;
   arrangementControl?: ReactNode;
-  mutate: (
-    command: string,
-    args: Record<string, unknown>,
-    feedback: string | ((edited: ScoreState) => string),
-  ) => Promise<Score | undefined>;
+  mutate: MutateScore;
 }
+
+const chordDisplayOptions = [["name", "和弦名"], ["diagram", "指法图"], ["first-diagram", "首现指法图"], ["degree", "级数"]] as const;
 
 export function ComposeToolbar({
   compactAndroid = false,
@@ -302,8 +301,11 @@ export function ComposeToolbar({
                   <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>和弦</span>
                     <StudioSelect label="和弦显示" value={chordDisplay} disabled={busy}
-                      options={[["name", "和弦名"], ["diagram", "指法图"], ["first-diagram", "首现指法图"], ["degree", "级数"]]}
-                      onChange={(nextMode) => void mutate("set_score_chord_presentation", { mode: nextMode, overview }, "已保存和弦显示方式。")} />
+                      options={chordDisplayOptions}
+                      onChange={(value) => {
+                        const mode = chordDisplayOptions.find(([key]) => key === value)?.[0];
+                        if (mode) void mutate("set_score_chord_presentation", { mode, overview }, "已保存和弦显示方式。");
+                      }} />
                   </label>
                   <Button type="button" size="sm" variant={overview ? "default" : "outline"} aria-pressed={overview} disabled={busy}
                     onClick={() => void mutate("set_score_chord_presentation", { mode: chordDisplay, overview: !overview },

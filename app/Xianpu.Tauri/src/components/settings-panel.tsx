@@ -755,8 +755,8 @@ export function SettingsPanel({
                 <h3>整库备份与恢复（ZIP）</h3>
                 <p className="mt-0.5">适合换机或长期留存，完整打包曲谱、伴奏、编辑历史、收集本、练功记录与真歌库。</p>
               </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
-                恢复整库会替换当前曲谱与伴奏，正式导入前会弹出二次确认，且会自动保留一份恢复前快照。
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                建议恢复前先点「导出整库备份」在曲库外留存一份 ZIP。恢复会替换当前曲谱、编辑历史、分类与伴奏关联，并合并保留收集本、自定义和弦、练功记录与真歌库；正式写入前会自动在下方「本机历史快照」留存一份「恢复前」快照，如需撤回可直接选该快照回退。
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" id="export-library-backup" disabled={busy} onClick={exportLibraryBackup}>
@@ -771,7 +771,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>本机历史快照</h3>
-                <p className="mt-0.5">用于回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态。不复制音频文件；有变更时，自动快照至少隔 24 小时，最多保留 5 份。平时编辑照常保存；手动和恢复前快照不占自动名额。</p>
+                <p className="mt-0.5">用于回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态。不复制音频文件；有变更时，自动快照至少隔 24 小时，最多保留 5 份。平时编辑照常保存；手动和恢复前快照不占自动名额。恢复前建议先导出外部 ZIP 备份；恢复会替换曲谱与伴奏关联并合并收集本、自定义和弦、练功与真歌库，同时自动再存一份「恢复前」快照便于回退。</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StudioSelect label="历史快照" className="min-w-[min(100%,230px)] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}

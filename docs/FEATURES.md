@@ -26,7 +26,7 @@
 | 跟难句反复练 | 练琴可选择小节、设 A–B、变速、分别调伴奏/吉他示范/跟拍音量；曲单支持手动上一首/下一首，不会自动连播。 |
 | 看懂指板与和声 | CAGED、3NPS 和四阶 28 节乐理课；课程完成进度保存在本机。详见[乐理课程](THEORY_CURRICULUM.md)。 |
 | 发谱、带伴奏或换机 | 两行隐形口令、纯文本、曲谱名片和文件可分享单谱；练琴包保留伴奏和同步设置；换机保留整库则导出备份 ZIP 到应用外。 |
-操作步骤见[使用指南](USER_GUIDE.md)与[Android 专页](ANDROID-PRACTICE-MVP.md)。1.x 的完整 WPF 功能表可在 [dotnet 分支](https://github.com/li-songbai/StringNote/blob/dotnet/docs/FEATURES.md) 查阅。
+操作步骤见[使用指南](USER_GUIDE.md)与[Android 使用与验收](FUNCTIONAL-ACCEPTANCE.md#android-使用与验收)。1.x 的完整 WPF 功能表可在 [dotnet 分支](https://github.com/li-songbai/StringNote/blob/dotnet/docs/FEATURES.md) 查阅。
 
 ## 开发分支预览（尚未发布）
 

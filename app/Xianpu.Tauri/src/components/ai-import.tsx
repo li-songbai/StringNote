@@ -14,7 +14,10 @@ import { combineCustomChords, type CustomPaletteChord, type Voicings } from "@/c
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 import type { ScoreRevision } from "@/api/studio-types";
+import type { IoErrorInfo } from "@/services/io-errors";
 import { guitarTunings } from "@/tunings";
+
+export type AiImportResult = { ok: boolean; cancelled?: boolean; error?: IoErrorInfo };
 
 export function AiImport({ busy, onBusyChange, onDirtyChange, scoreId, revision, currentTitle, importScore, close, message, arrangeCurrentSong = false, initialArrangement }: {
   busy: boolean;
@@ -23,7 +26,7 @@ export function AiImport({ busy, onBusyChange, onDirtyChange, scoreId, revision,
   scoreId?: string;
   revision?: number;
   currentTitle?: string;
-  importScore: (score: Score, target: ScoreRevision | undefined, preserveIntro: boolean, summary: string) => Promise<boolean>;
+  importScore: (score: Score, target: ScoreRevision | undefined, preserveIntro: boolean, summary: string) => Promise<AiImportResult>;
   close: () => void;
   message: Message;
   arrangeCurrentSong?: boolean;
@@ -131,8 +134,19 @@ export function AiImport({ busy, onBusyChange, onDirtyChange, scoreId, revision,
     setPreviewError("");
     try {
       const summary = `${checked.lines} 句歌词、${checked.chords} 个和弦、${checked.bars} 个六线谱小节。`;
-      if (!await importScore(checked.score, append ? checked.target : undefined, arranging, summary)) {
-        setPreviewError("未写入曲库。请查看错误提示；原 JSON 和预检仍保留。");
+      const result = await importScore(checked.score, append ? checked.target : undefined, arranging, summary);
+      if (!result.ok && !result.cancelled) {
+        const err = result.error;
+        if (err) {
+          const suffix = err.alreadySaved
+            ? ""
+            : err.retryable
+              ? " 原 JSON 与预检已保留，可重试。"
+              : " 原 JSON 已保留，请检查内容或重新打开原曲核对。";
+          setPreviewError(`${err.message}${suffix}`);
+        } else {
+          setPreviewError("未写入曲库。原 JSON 和预检仍保留，请核对后重试。");
+        }
       }
     } catch (error) {
       setPreviewError(error instanceof Error ? error.message : String(error));

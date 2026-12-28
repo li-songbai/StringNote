@@ -2126,3 +2126,153 @@ fn search_with_options_filters_backing_and_sorts_in_sqlite() {
         .collect();
     assert_eq!(backing_first[0], "Alpha");
 }
+
+#[test]
+fn unchanged_header_keeps_revision_and_redo_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Library::open(dir.path()).unwrap();
+    let song = store.import(pack()).unwrap();
+    let id = &song.id;
+    let (bpm, _) = store
+        .edit_header(id, song.revision, ScoreHeaderEdit::Bpm { value: 100 })
+        .unwrap();
+    let (capo, _) = store
+        .edit_header(id, bpm.revision, ScoreHeaderEdit::Capo { fret: 3 })
+        .unwrap();
+    let (key, _) = store
+        .edit_header(id, capo.revision, ScoreHeaderEdit::OriginalKey { value: "E♭".into() })
+        .unwrap();
+    let undo = store.move_history(id, key.revision, HistoryAction::Undo).unwrap();
+    for edit in [
+        ScoreHeaderEdit::Bpm { value: 100 },
+        ScoreHeaderEdit::Capo { fret: 3 },
+        ScoreHeaderEdit::SelectedKey { value: " ".into() },
+    ] {
+        let (unchanged, _) = store.edit_header(id, undo.revision, edit).unwrap();
+        assert_eq!(unchanged.revision, undo.revision);
+        assert!(unchanged.history.can_redo);
+    }
+    let redo = store.move_history(id, undo.revision, HistoryAction::Redo).unwrap();
+    let (same, _) = store
+        .edit_header(id, redo.revision, ScoreHeaderEdit::OriginalKey { value: "E♭".into() })
+        .unwrap();
+    assert_eq!(same.revision, redo.revision);
+    assert_eq!(same.score, store.load(id).unwrap().pack.score);
+}
+
+#[test]
+#[ignore = "local timing baseline on synthetic data"]
+fn measure_large_score_header_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Library::open(dir.path()).unwrap();
+    let mut source = pack();
+    let mut json = serde_json::to_value(&source.score).unwrap();
+    let line = json["Lines"][0].clone();
+    json["Lines"] = serde_json::Value::Array(vec![line; 1000]);
+    source.score = decode_json(&serde_json::to_vec(&json).unwrap()).unwrap();
+    let song = store.import(source).unwrap();
+    let mut revision = song.revision;
+    let start = std::time::Instant::now();
+    for value in 100..120 {
+        let (state, _) = store
+            .edit_header(&song.id, revision, ScoreHeaderEdit::Bpm { value })
+            .unwrap();
+        assert_eq!(state.revision, revision + 1);
+        revision = state.revision;
+    }
+    eprintln!("1000 lines, 20 header edits: {:?}", start.elapsed());
+}
+
+#[test]
+fn bpm_history_restores_only_automatic_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Library::open(dir.path()).unwrap();
+    let mut source = pack();
+    source
+        .score
+        .edit_header(ScoreHeaderEdit::Bpm { value: 120 })
+        .unwrap();
+    let song = store.import(source).unwrap();
+    let id = &song.id;
+    let (state, _) = store
+        .edit_header(id, song.revision, ScoreHeaderEdit::Bpm { value: 90 })
+        .unwrap();
+    drop(store);
+    let mut store = Library::open(dir.path()).unwrap();
+    let undo = store
+        .move_history(id, state.revision, HistoryAction::Undo)
+        .unwrap();
+    assert_eq!(undo.score.bpm(), Some(120));
+    assert_eq!(store.load(id).unwrap().pack.backing.unwrap().base_bpm, 120);
+    let redo = store
+        .move_history(id, undo.revision, HistoryAction::Redo)
+        .unwrap();
+    assert_eq!(store.load(id).unwrap().pack.backing.unwrap().base_bpm, 90);
+    let (rev, _) = store
+        .save_practice_settings(id, redo.revision, 88, 1.5, None, None)
+        .unwrap();
+    let undo = store.move_history(id, rev, HistoryAction::Undo).unwrap();
+    assert_eq!(store.load(id).unwrap().pack.backing.unwrap().base_bpm, 88);
+    let redo = store
+        .move_history(id, undo.revision, HistoryAction::Redo)
+        .unwrap();
+    assert_eq!(store.load(id).unwrap().pack.backing.unwrap().base_bpm, 88);
+    let (state, _) = store
+        .edit_header(id, redo.revision, ScoreHeaderEdit::Bpm { value: 88 })
+        .unwrap();
+    let (state, _) = store
+        .edit_header(id, state.revision, ScoreHeaderEdit::Bpm { value: 95 })
+        .unwrap();
+    let replacement = store
+        .attach_backing(id, state.revision, "new.wav", pack().audio.unwrap())
+        .unwrap();
+    store
+        .move_history(id, replacement.revision, HistoryAction::Undo)
+        .unwrap();
+    assert_eq!(store.load(id).unwrap().pack.backing.unwrap().base_bpm, 95);
+}
+
+#[test]
+fn bpm_history_drops_replaced_steps_and_keeps_old_snapshots_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Library::open(dir.path()).unwrap();
+    let mut source = pack();
+    source
+        .score
+        .edit_header(ScoreHeaderEdit::Bpm { value: 120 })
+        .unwrap();
+    let song = store.import(source).unwrap();
+    let id = &song.id;
+    let (state, _) = store
+        .edit_header(id, song.revision, ScoreHeaderEdit::Bpm { value: 90 })
+        .unwrap();
+    let (rev, _) = store
+        .save_practice_settings(id, state.revision, 90, 1.5, None, None)
+        .unwrap();
+    let (undo, backing) = store
+        .move_history_with_backing(id, rev, HistoryAction::Undo)
+        .unwrap();
+    let backing = backing.unwrap();
+    assert_eq!(backing.base_bpm, 120);
+    assert_eq!(backing.sync_offset_sec, 1.5);
+    let (branch, _) = store
+        .edit_header(id, undo.revision, ScoreHeaderEdit::Bpm { value: 105 })
+        .unwrap();
+    assert!(!branch.history.can_redo);
+    let (undo, backing) = store
+        .move_history_with_backing(id, branch.revision, HistoryAction::Undo)
+        .unwrap();
+    assert_eq!(backing.unwrap().base_bpm, 120);
+    drop(store);
+
+    // Reproduce a pre-extension schema using only this disposable test library.
+    let db = Connection::open(dir.path().join("stringnote.db")).unwrap();
+    db.execute_batch("DROP TABLE history_bpm").unwrap();
+    drop(db);
+    let mut store = Library::open(dir.path()).unwrap();
+    let (redo, backing) = store
+        .move_history_with_backing(id, undo.revision, HistoryAction::Redo)
+        .unwrap();
+    assert_eq!(redo.score.bpm(), Some(105));
+    assert_eq!(backing.unwrap().base_bpm, 120);
+}

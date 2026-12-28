@@ -38,11 +38,11 @@
 | 我想了解 | 文档 |
 | --- | --- |
 | 安装、编辑曲谱、练琴、换机 | [使用文档（网页）](https://li-songbai.github.io/StringNote/manual.html) · [Markdown 原文](docs/USER_GUIDE.md) |
-| Android 的触屏操作、权限和后台播放 | [Android 使用和验收](docs/ANDROID-PRACTICE-MVP.md) |
+| Android 的触屏操作、权限和后台播放 | [Android 使用和验收](docs/FUNCTIONAL-ACCEPTANCE.md#android-使用与验收) |
 | 源码目录、贡献约定、日常验证 | [AGENTS.md](AGENTS.md) · [工程规范](docs/ENGINEERING-STANDARDS.md) |
 | 三端构建、签名和发布 | [发布手册](docs/RELEASING.md) |
-| 官网流程和设备验收 | [官网验收清单](docs/WEBSITE-ACCEPTANCE.md) |
-| 尚未交付的多端计划 | [多端路线图](docs/MULTIPLATFORM-ROADMAP.md) |
+| 官网流程和设备验收 | [官网验收清单](docs/WEBSITE.md#官网验收清单) |
+| 尚未交付的多端计划 | [多端路线图](docs/ROADMAP.md#多端与跨设备) |
 | 查阅 1.x 旧版资料 | [历史源码与文档](https://github.com/li-songbai/StringNote/tree/dotnet) |
 
 ## 开发快速开始

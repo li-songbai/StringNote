@@ -1,4 +1,4 @@
-use crate::{Library, Result, hex_digest, store_asset_bytes};
+use crate::{CreatedAssets, Library, Result, hex_digest, store_asset_bytes};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -139,14 +139,16 @@ impl Library {
         let mime = if mime.starts_with("audio/") && mime.len() <= 128 && !mime.chars().any(char::is_control) { mime } else { "" };
         check_settings(&settings)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = CreatedAssets::default();
         let id = hex_digest(audio);
         let already_exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM real_song_tracks WHERE sha256 = ?1)", [&id], |row| row.get(0))?;
         let existing: i64 = tx.query_row("SELECT COUNT(*) FROM real_song_tracks", [], |row| row.get(0))?;
         if !already_exists && existing >= 4_000 { return Err("真歌曲库超过 4,000 首。".into()); }
-        store_asset_bytes(&tx, &self.assets, audio)?;
+        store_asset_bytes(&tx, &self.assets, audio, &mut created)?;
         let track = RealSongTrack { id: id.clone(), name: name.into(), mime: mime.into(), added, bytes: audio.len() as i64, settings };
         let added = insert_track(&tx, &track, false)?;
         tx.commit()?;
+        created.commit();
         Ok((id, added))
     }
 

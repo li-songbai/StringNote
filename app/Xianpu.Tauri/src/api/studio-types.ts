@@ -132,10 +132,11 @@ export async function upload(file: File, limit: number) {
   return file.arrayBuffer();
 }
 
-export function namedUpload(name: string, bytes: ArrayBuffer) {
+export function namedUpload(name: string, bytes: ArrayBuffer | Uint8Array) {
   const prefix = new TextEncoder().encode(name.replaceAll("\0", ""));
-  const payload = new Uint8Array(prefix.length + 1 + bytes.byteLength);
+  const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const payload = new Uint8Array(prefix.length + 1 + body.byteLength);
   payload.set(prefix);
-  payload.set(new Uint8Array(bytes), prefix.length + 1);
+  payload.set(body, prefix.length + 1);
   return payload;
 }

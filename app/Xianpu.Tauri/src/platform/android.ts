@@ -63,10 +63,14 @@ export function releaseAndroidAudio(owner: AudioOwner) {
 
 const tabRequests = new Map<TabAudioOwner, symbol>();
 
-export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: string, start: (generation: number) => Promise<void>): Promise<void> {
+export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: string, start: (generation: number) => Promise<void>): Promise<number> {
   const interruptedAt = interruption;
   const generationPending = invoke<number>("begin_tab_preview", { scoreId });
-  if (!isAndroidUi()) return start(await generationPending);
+  if (!isAndroidUi()) {
+    const generation = await generationPending;
+    await start(generation);
+    return generation;
+  }
   const request = Symbol();
   tabRequests.set(owner, request);
   try {
@@ -78,6 +82,7 @@ export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: strin
     }
     await start(generation);
     if (interruptedAt !== interruption) throw new Error("试听已被系统中断。");
+    return generation;
   } catch (error) {
     if (tabRequests.get(owner) === request) releaseAndroidAudio(owner);
     throw error;

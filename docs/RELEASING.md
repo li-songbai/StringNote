@@ -90,7 +90,7 @@ Android 单发使用 `android-vX.Y.Z`，不上传 Windows `latest.json`，公开
 
 ### 大功能变更与官网内容验收
 
-各页面的分工、截图取舍和验收路径见[官网维护说明](WEBSITE.md)与[官网验收清单](WEBSITE-ACCEPTANCE.md)。文档按[文档索引](README.md)检查，源码与附件分别核验镜像。
+各页面的分工、截图取舍和验收路径见[官网维护说明](WEBSITE.md)与[官网验收清单](WEBSITE.md#官网验收清单)。文档按[文档索引](README.md)检查，源码与附件分别核验镜像。
 
 - 触发条件：新增、移除或重做面向用户的功能，改变菜单、按钮或默认操作路径，或改变支持平台、发布渠道与安装方式。内部重构无需同步，但 PR 应写明原因。
 - 功能 PR 列出受影响的页面、平台和版本：`docs/index.html`（价值主张与关键入口）、`docs/explore.html`（功能清单、演示和截图）、`docs/start.html`（上手步骤与常见问题）、`docs/USER_GUIDE.md`（实际菜单路径）。涉及下载或分享时再查 `docs/download.html`、更新清单、`docs/resources.html`；沿实际用户路径检视，不必每次改所有页面。

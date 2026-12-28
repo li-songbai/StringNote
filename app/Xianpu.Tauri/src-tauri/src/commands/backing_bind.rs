@@ -1,4 +1,7 @@
-use super::{ImportedScore, MAX_IMPORT_BYTES, activate, upload, validate_playable_backing};
+use super::{
+    ImportedScore, MAX_IMPORT_BYTES, activate_with_seq, activation_seq_header, refresh_active,
+    upload, validate_playable_backing,
+};
 use crate::backing::{BackingInfo, BackingState};
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
@@ -40,7 +43,7 @@ pub(crate) fn attach_backing(
             .attach_backing(id, revision, filename, audio.to_vec())
             .map_err(|error| error.to_string())?
     };
-    activate(entry, &state)
+    refresh_active(entry, &state)
 }
 
 #[tauri::command(async)]
@@ -55,7 +58,7 @@ pub(crate) fn detach_backing(
         .map_err(|error| error.to_string())?
         .detach_backing(id, revision)
         .map_err(|error| error.to_string())?;
-    activate(entry, &state)
+    refresh_active(entry, &state)
 }
 
 #[derive(Deserialize)]
@@ -82,6 +85,7 @@ pub(crate) fn bind_deck_track(
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
     const HEADER_LIMIT: usize = 4096;
+    let activation_seq = activation_seq_header(&request)?;
     let payload = upload(&request, MAX_IMPORT_BYTES + HEADER_LIMIT)?;
     let separator = payload
         .iter()
@@ -125,7 +129,11 @@ pub(crate) fn bind_deck_track(
         .map_err(|error| error.to_string())?
         .bind_deck_track(target, &header.filename, audio.to_vec(), settings)
         .map_err(|error| error.to_string())?;
-    activate(entry, &state)
+    if target.is_some() {
+        refresh_active(entry, &state)
+    } else {
+        activate_with_seq(entry, &state, activation_seq)
+    }
 }
 
 #[derive(Deserialize)]

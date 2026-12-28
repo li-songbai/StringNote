@@ -1,47 +1,27 @@
-/**
- * Bounded serial queue for rapid, order-sensitive compose edits (e.g., stamping chords,
- * rapid undo/redo, layout toggles) so fast consecutive clicks are never silently dropped
- * while an earlier SQLite transaction is completing.
- */
-export interface SerialQueue {
-  enqueue<T>(task: () => Promise<T>): Promise<T | undefined>;
-  pendingCount(): number;
+/** One active edit plus a bounded backlog. Callers must surface overload. */
+export function createSerialQueue(maxPending = 64) {
+  let tail = Promise.resolve();
+  let outstanding = 0;
+  return {
+    enqueue<T>(task: () => Promise<T>): Promise<T> {
+      if (outstanding >= maxPending + 1) {
+        return Promise.reject(new Error("待保存操作过多，本次修改未执行，请稍后重试。"));
+      }
+      outstanding++;
+      const result = tail.then(task).finally(() => { outstanding--; });
+      // A rejected edit must not block subsequent operations.
+      tail = result.then(() => undefined, () => undefined);
+      return result;
+    },
+    pendingCount: () => Math.max(0, outstanding - 1),
+  };
 }
 
-export function createSerialQueue(maxPending = 4): SerialQueue {
-  let running = false;
-  const queue: Array<() => void> = [];
-
-  function drain() {
-    if (running) return;
-    const next = queue.shift();
-    if (!next) return;
-    running = true;
-    next();
-  }
-
-  return {
-    enqueue<T>(task: () => Promise<T>): Promise<T | undefined> {
-      if (running && queue.length >= maxPending) {
-        return Promise.resolve(undefined);
-      }
-      return new Promise<T | undefined>((resolve, reject) => {
-        queue.push(() => {
-          Promise.resolve()
-            .then(task)
-            .then(resolve, reject)
-            .finally(() => {
-              running = false;
-              drain();
-            });
-        });
-        drain();
-      });
-    },
-    pendingCount() {
-      return queue.length;
-    },
-  };
+export function matchesEditTarget(
+  target: { id: string; revision?: number },
+  current: { id: string; revision: number } | null,
+) {
+  return current?.id === target.id && (target.revision === undefined || target.revision === current.revision);
 }
 
 export const QUEUEABLE_COMPOSE_COMMANDS = new Set([
@@ -88,6 +68,8 @@ export function describeComposeCommand(command: string, args: Record<string, unk
       if (edit?.kind === "capo") return "修改变调夹";
       return "修改调号";
     }
+    case "set_score_favorite":
+      return args.favorite ? "收藏曲谱" : "取消收藏";
     case "edit_score_details":
       return "修改曲谱信息";
     case "set_score_column_mode":

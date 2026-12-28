@@ -1,3 +1,13 @@
+import {
+  activationHeaders,
+  createScoreCommand,
+  duplicateLibraryScoreCommand,
+  sendEdit,
+} from "@/api/score-commands";
+import { scoreSession } from "@/services/score-session";
+import type { ActivationReason, ScoreActivation } from "@/services/score-activation";
+import type { BackingBindingService } from "@/services/backing-binding";
+import type { MutateScore } from "../services/score-edits";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, open as selectPath } from "@tauri-apps/plugin-dialog";
@@ -6,7 +16,7 @@ import { isAndroidUi } from "@/platform/android";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { desktopSaveInProgress } from "@/desktop-save";
-import type { ChangeEvent, Dispatch, DragEvent, MutableRefObject, SetStateAction } from "react";
+import type { ChangeEvent, Dispatch, DragEvent, RefObject, SetStateAction } from "react";
 import { planWrittenLyricsCompaction } from "@/ai-lyrics";
 import type { LibraryAction } from "@/components/library-row-menu";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
@@ -39,6 +49,7 @@ export interface UseLibraryAdminOptions {
   mode: StudioMode;
   currentId?: string;
   busy: boolean;
+  busyRef: RefObject<boolean>;
   drawer: OverlayDrawer;
   libraryVersion: number;
   query: string;
@@ -46,25 +57,21 @@ export interface UseLibraryAdminOptions {
   backingOnly: boolean;
   category: string;
   sort: LibrarySort;
-  autoOpenedRef: MutableRefObject<boolean>;
   setQuery: Dispatch<SetStateAction<string>>;
   setFavoritesOnly: Dispatch<SetStateAction<boolean>>;
   setBackingOnly: Dispatch<SetStateAction<boolean>>;
   setCategory: Dispatch<SetStateAction<string>>;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setOpenedVersion: Dispatch<SetStateAction<number>>;
-  setPage: Dispatch<SetStateAction<number>>;
   setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  mutate: (
-    command: string,
-    args: Record<string, unknown>,
-    feedback: string | ((edited: ScoreState) => string),
-  ) => Promise<Score | undefined>;
-  open: (opened: OpenScore) => void;
+  runExclusive: <T>(action: () => Promise<T>) => Promise<{ ran: false } | { ran: true; value: T }>;
+  mutate: MutateScore;
+  scoreActivation: ScoreActivation;
+  backingBinding: BackingBindingService;
   onCreatedBlankScore?: () => void;
   checkPublishedScore: () => boolean;
-  beforeSwitchSong?: () => Promise<boolean>;
+  flushLyricDraft?: () => Promise<boolean>;
   refreshLibrary: () => void;
   exportFile: (
     extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid",
@@ -77,6 +84,7 @@ export function useLibraryAdmin({
   mode,
   currentId,
   busy,
+  busyRef,
   drawer,
   libraryVersion,
   query,
@@ -84,21 +92,21 @@ export function useLibraryAdmin({
   backingOnly,
   category,
   sort,
-  autoOpenedRef,
   setQuery,
   setFavoritesOnly,
   setBackingOnly,
   setCategory,
   setDrawer,
   setOpenedVersion,
-  setPage,
   setRecentSongs,
   perform,
+  runExclusive,
   mutate,
-  open,
+  scoreActivation,
+  backingBinding,
   onCreatedBlankScore,
   checkPublishedScore,
-  beforeSwitchSong,
+  flushLyricDraft,
   refreshLibrary,
   exportFile,
   message,
@@ -163,7 +171,7 @@ export function useLibraryAdmin({
   const automaticSnapshotInFlight = useRef(false);
   const automaticSnapshotError = useRef<string | undefined>(undefined);
   const automaticSnapshotCheck = useEffectEvent(async () => {
-    if (busy || desktopSaveInProgress() || document.visibilityState === "hidden" || automaticSnapshotInFlight.current) return;
+    if (busy || scoreActivation.isSwitching() || desktopSaveInProgress() || document.visibilityState === "hidden" || automaticSnapshotInFlight.current) return;
     automaticSnapshotInFlight.current = true;
     try {
       const snapshot = await invoke<LibrarySnapshot | null>("create_library_snapshot", { manual: false });
@@ -247,21 +255,32 @@ export function useLibraryAdmin({
   }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message]);
 
   function createBlankScore() {
-    void (async () => {
-      if (beforeSwitchSong && !(await beforeSwitchSong())) return;
-      await perform(async () => {
-        const targetCategory = categories.includes(category) && category !== "未分类" ? category : "弹唱";
-        const created = await invoke<OpenScore>("create_score", { category: targetCategory });
-        open(created);
-        setQuery("");
-        setFavoritesOnly(false);
-        setBackingOnly(false);
-        setCategory(targetCategory);
-        refreshLibrary();
-        onCreatedBlankScore?.();
-        message(`已在「${targetCategory}」新建曲谱。`);
-      });
-    })();
+    if (busyRef.current) {
+      message("其他任务正在进行，请稍后重试。", true);
+      return;
+    }
+    const targetCategory = categories.includes(category) && category !== "未分类" ? category : "弹唱";
+    void scoreActivation.activateImported(
+      async (seq) => {
+        const res = await runExclusive(() => createScoreCommand(targetCategory, seq));
+        if (!res.ran) {
+          message("其他任务正在进行，请稍后重试。", true);
+          return null;
+        }
+        return res.value;
+      },
+      {
+        reason: "create",
+        successMessage: `已在「${targetCategory}」新建曲谱。`,
+        onCommitted: () => {
+          setQuery("");
+          setFavoritesOnly(false);
+          setBackingOnly(false);
+          setCategory(targetCategory);
+          onCreatedBlankScore?.();
+        },
+      },
+    );
   }
 
   function scheduleLibraryDirectory(action: "choose" | "default" | "cancel") {
@@ -361,16 +380,15 @@ export function useLibraryAdmin({
     const id = selectedSnapshot;
     void perform(async () => {
       if (!await confirm(
-        "恢复会把曲谱和伴奏关联还原到选中时间。当前曲库会先留一份安全快照；真歌库、收集本和练功记录会合并。是否继续？",
+        "建议先在曲库外导出一份整库 ZIP 备份留底。\n\n恢复范围：替换当前曲谱、编辑历史、分类与伴奏关联；收集本、自定义和弦、练功记录与真歌库会合并保留。\n回退路径：继续前会自动生成一份「恢复前」安全快照，若结果不符可在「本机历史快照」中选该快照回退。\n\n是否继续恢复所选快照？",
         { title: "恢复历史快照", kind: "warning" },
       )) return;
-      await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
-        () => invoke("restore_library_snapshot", { id }), true,
-      ), true), true);
-      autoOpenedRef.current = false;
-      useSession.getState().clear();
-      setOpenedVersion((version) => version + 1);
-      setPage(0);
+      await scoreActivation.clearForRestore(
+        (seq) => maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
+          () => invoke("restore_library_snapshot", { id, activationSeq: seq }), true,
+        ), true), true),
+        { allowStartupRestore: true },
+      );
       setSnapshotVersion((version) => version + 1);
       refreshLibrary();
       message("已恢复历史快照，恢复前的曲库已另存为安全快照。");
@@ -378,43 +396,36 @@ export function useLibraryAdmin({
   }
 
   function importLegacyBacking(songId: string | null = null) {
-    void perform(async () => {
-      const dbPath = await selectPath({
-        title: "选择旧版弦笺导出的数据库备份", multiple: false,
-        filters: [{ name: "旧版 SQLite 曲库备份", extensions: ["db", "sqlite", "sqlite3"] }],
-      });
-      if (typeof dbPath !== "string") return;
-      const sourceDirectory = await selectPath({
-        title: "选择旧版曲库根目录（含 assets/audio）", directory: true, multiple: false,
-      });
-      if (typeof sourceDirectory !== "string") return;
-      const migrate = () => invoke<{
-        boundIds: string[]; alreadyBound: number; unmatched: number; unavailable: number;
-        independentAdded: number; independentExisting: number;
-      }>("import_legacy_backing", { dbPath, sourceDirectory, songId });
-      const result = songId === null ? await maintainRealSongDeck(migrate, true) : await migrate();
-      refreshLibrary();
-      const selected = useSession.getState().current;
-      if (selected && result.boundIds.includes(selected.id)) {
-        const updated = await invoke<OpenScore>("open_library_score", { id: selected.id });
-        useSession.getState().open(updated);
-        setOpenedVersion((value) => value + 1);
-      }
-      if (songId !== null) {
-        message(result.boundIds.length ? "已补绑当前曲谱的旧伴奏。"
-          : result.alreadyBound ? "当前曲谱已有伴奏，未覆盖。"
-          : result.unavailable ? "找到了对应的旧记录，但原音频缺失或校验失败。"
-          : "这份旧库没有当前曲谱的伴奏记录。");
-        return;
-      }
-      const skipped = [
-        result.alreadyBound ? `已有绑定 ${result.alreadyBound} 条` : "",
-        result.unmatched ? `未匹配旧曲谱 ID ${result.unmatched} 条` : "",
-        result.unavailable ? `音频缺失、校验失败或无法播放 ${result.unavailable} 条` : "",
-        result.independentExisting ? `已有独立真歌 ${result.independentExisting} 首` : "",
-      ].filter(Boolean);
-      message(`已补绑 ${result.boundIds.length} 首曲谱的伴奏、补迁 ${result.independentAdded} 首独立真歌${skipped.length ? `；跳过：${skipped.join("，")}` : ""}。`);
-    });
+    const active = useSession.getState().current;
+    const scopedTarget = songId !== null
+      ? (active?.id === songId ? active : null)
+      : null;
+    if (songId !== null && !scopedTarget) {
+      message("目标曲谱已切换，请先打开对应曲谱后再补绑旧伴奏。", true);
+      return;
+    }
+    void (async () => {
+      const res = await runExclusive(() => backingBinding.bindLegacyBacking(
+        scopedTarget,
+        async () => {
+          const picked = await selectPath({
+            title: "选择旧版弦笺导出的数据库备份",
+            multiple: false,
+            filters: [{ name: "旧版 SQLite 曲库备份", extensions: ["db", "sqlite", "sqlite3"] }],
+          });
+          return typeof picked === "string" ? picked : null;
+        },
+        async () => {
+          const picked = await selectPath({
+            title: "选择旧版曲库根目录（含 assets/audio）",
+            directory: true,
+            multiple: false,
+          });
+          return typeof picked === "string" ? picked : null;
+        },
+      ));
+      if (!res.ran) message("其他任务正在进行，请稍后重试。", true);
+    })();
   }
 
   function exportLibraryBackup() {
@@ -439,15 +450,15 @@ export function useLibraryAdmin({
 
   type BackupSummary = { songs: number; assets: number; notebook_cards: number; drill_records: number; real_songs: number };
 
-  async function confirmAndRestoreBackup(load: () => Promise<BackupSummary>) {
+  async function confirmAndRestoreBackup(load: (activationSeq: number) => Promise<BackupSummary>) {
     if (!await confirm(
-      "恢复前会先保存本机安全快照，再替换当前曲谱和伴奏。收集本、练功历史和真歌库会合并，同一张卡片或同一首真歌保留本机设置。是否继续？",
+      "建议先将当前曲库导出为外部 ZIP 备份留底。\n\n恢复范围：替换当前曲谱、编辑历史、分类与伴奏关联；收集本、自定义和弦、练功记录与真歌库会合并（同一卡片、和弦或真歌保留本机设置）。\n回退路径：继续前会自动在「本机历史快照」保存一份「恢复前」安全快照，如需撤回可直接选它回退。\n\n是否继续恢复整库备份？",
       { title: "恢复整库备份", kind: "warning" },
     )) return;
-    const result = await maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(load, true), true), true);
-    useSession.getState().clear();
-    setOpenedVersion((version) => version + 1);
-    setPage(0);
+    const result = await scoreActivation.clearForRestore(
+      (seq) => maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(() => load(seq), true), true), true),
+      { allowStartupRestore: true },
+    );
     setSnapshotVersion((version) => version + 1);
     message(`已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
     refreshLibrary();
@@ -461,26 +472,33 @@ export function useLibraryAdmin({
         filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
       });
       if (typeof path !== "string") return;
-      await confirmAndRestoreBackup(() => invoke<BackupSummary>("restore_library_backup_from_path", { path }));
+      await confirmAndRestoreBackup((seq) => invoke<BackupSummary>("restore_library_backup_from_path", { path, activationSeq: seq }));
     });
   }
 
   function restoreLibraryBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
     if (!file) return;
-    void perform(() => confirmAndRestoreBackup(async () =>
-      invokeBinary<BackupSummary>("restore_library_backup", await upload(file, 512))));
+    void perform(() => confirmAndRestoreBackup(async (seq) => {
+      const headers = activationHeaders(seq);
+      return invokeBinary<BackupSummary>(
+        "restore_library_backup",
+        await upload(file, 512),
+        headers ? { headers } : undefined,
+      );
+    }));
   }
 
-  async function openLibraryScore(id: string) {
-    if (useSession.getState().current?.id !== id && beforeSwitchSong && !(await beforeSwitchSong())) {
+  async function openLibraryScore(id: string, reason: ActivationReason = "library") {
+    if (busyRef.current) {
+      message("其他任务正在进行，请稍后切换曲谱。", true);
       return false;
     }
-    return perform(async () => {
-      open(await invoke<OpenScore>("open_library_score", { id }));
-      message("已打开曲库曲谱。");
-      return true;
+    const outcome = await scoreActivation.openScore(id, {
+      reason,
+      successMessage: "已打开曲库曲谱。",
     });
+    return outcome.status === "activated";
   }
 
   function compactSongLyrics(target: OpenScore) {
@@ -497,12 +515,13 @@ export function useLibraryAdmin({
 
   async function changeLibraryCategory(source: string, next: string | null) {
     const outcome = await perform(async () => {
-      const currentId = useSession.getState().current?.id ?? null;
+      const base = scoreSession.getState().current;
+      const currentId = base?.id ?? null;
       try {
         const result = await invoke<{ affected: number; current: ScoreState | null }>("change_library_category", {
           source, renameTo: next, currentId,
         });
-        if (currentId && result.current) useSession.getState().acceptEdit(currentId, result.current);
+        if (base && result.current) scoreSession.applyEdit(base, result.current, { label: "修改分类" });
         setCategory((selected) => selected.toLowerCase() === source.toLowerCase() ? next ?? "弹唱" : selected);
         refreshLibrary();
         message(next ? `分类已重命名为「${next}」，更新 ${result.affected} 首曲谱。`
@@ -518,31 +537,38 @@ export function useLibraryAdmin({
     const id = event.dataTransfer.getData(librarySongDrag);
     if (!id || busy || mode !== "compose") return;
     event.preventDefault();
+    const active = useSession.getState().current;
+    const feedback = (title: string) => "favorite" in destination
+      ? `已收藏《${title || "未命名歌曲"}》。`
+      : `已将《${title || "未命名歌曲"}》移动到「${destination.category}」。`;
+    if (active?.id === id) {
+      if ("favorite" in destination) {
+        void mutate("set_score_favorite", { favorite: true }, feedback(active.score.Title), active);
+      } else {
+        void mutate("edit_score_details", { details: {
+          title: active.score.Title,
+          artist: active.score.Artist ?? "",
+          category: destination.category === "未分类" ? "" : destination.category,
+        } }, feedback(active.score.Title), active);
+      }
+      return;
+    }
     void perform(async () => {
-      const active = useSession.getState().current;
-      const meta: LibraryScoreMeta = active?.id === id
-        ? {
-            id: active.id,
-            revision: active.revision,
-            title: active.score.Title,
-            artist: active.score.Artist ?? "",
-            category: active.score.Category ?? "",
-            favorite: Boolean(active.score.Favorite),
-          }
-        : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+      const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
       const args = { id, revision: meta.revision };
+      const base = scoreSession.getState().current;
       const edited = "favorite" in destination
-        ? await invoke<ScoreState>("set_score_favorite", { ...args, favorite: true })
-        : await invoke<ScoreState>("edit_score_details", { ...args, details: {
+        ? await sendEdit("set_score_favorite", { ...args, favorite: true })
+        : await sendEdit("edit_score_details", { ...args, details: {
           title: meta.title,
           artist: meta.artist ?? "",
           category: destination.category === "未分类" ? "" : destination.category,
         } });
-      if (useSession.getState().current?.id === id) {
-        useSession.getState().acceptEdit(id, edited);
+      if (base?.id === id && base.revision === meta.revision) {
+        scoreSession.applyEdit(base, edited, { label: "favorite" in destination ? "收藏曲谱" : "修改分类" });
       }
       refreshLibrary();
-      message("favorite" in destination ? `已收藏《${meta.title || "未命名歌曲"}》。` : `已将《${meta.title || "未命名歌曲"}》移动到「${destination.category}」。`);
+      message(feedback(meta.title));
     });
   }
 
@@ -571,26 +597,24 @@ export function useLibraryAdmin({
           ? toMeta(active)
           : await perform(async () => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!target) return;
-      await perform(async () => {
-        const args = { id: target.id, revision: target.revision };
-        await invoke("delete_library_score", args);
-        setRecentSongs((items) => items.filter((item) => item.id !== target.id));
-        setLibraryDelete(undefined);
-        refreshLibrary();
-        if (useSession.getState().current?.id === target.id) {
-          useSession.getState().clear();
-          const next = rows.find((row) => row.id !== target.id);
-          if (next) open(await invoke<OpenScore>("open_library_score", { id: next.id }));
-        }
-        message(`已删除曲谱《${target.title || "未命名歌曲"}》。`);
-      });
+      const res = await runExclusive(() => scoreActivation.deleteScore(
+        { id: target.id, revision: target.revision, title: target.title },
+        {
+          fallbackIds: () => rows.map((row) => row.id),
+          onDeleted: (deletedId) => {
+            setRecentSongs((items) => items.filter((item) => item.id !== deletedId));
+            setLibraryDelete(undefined);
+          },
+        },
+      ));
+      if (!res.ran) message("其他任务正在进行，请稍后重试。", true);
       return;
     }
     if (action === "favorite" && active?.id !== id) {
       await perform(async () => {
         const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
         const nextFav = !target.favorite;
-        await invoke<ScoreState>("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
+        await sendEdit("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
         refreshLibrary();
         message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
       });
@@ -657,28 +681,45 @@ export function useLibraryAdmin({
       });
       return;
     }
-    // Flushing inside perform would block editLyric on the same busy guard.
-    // Re-read the revision after the draft has been committed.
-    const needsDraft = active?.id !== id || action === "duplicate" || action === "lyrics"
-      || action === "compact" || action === "shareCard" || action === "json" || action === "pack";
-    if (needsDraft && beforeSwitchSong && !(await beforeSwitchSong())) return;
-    const current = useSession.getState().current;
-    if (current?.id !== active?.id) return;
     if (action === "duplicate") {
-      await perform(async () => {
-        const source = current?.id === id ? current : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-        open(await invoke<OpenScore>("duplicate_library_score", { id, revision: source.revision }));
-        refreshLibrary();
-        message("已创建曲谱副本。");
-      });
+      await scoreActivation.activateImported(
+        async (seq) => {
+          const res = await runExclusive(async () => {
+            const latest = useSession.getState().current;
+            const source = latest?.id === id
+              ? latest
+              : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+            return duplicateLibraryScoreCommand(id, source.revision, seq);
+          });
+          if (!res.ran) {
+            message("其他任务正在进行，请稍后重试。", true);
+            return null;
+          }
+          return res.value;
+        },
+        {
+          reason: "duplicate",
+          successMessage: "已创建曲谱副本。",
+        },
+      );
       return;
     }
-    const target = current?.id === id ? current : await perform(async () => {
-      const selected = await invoke<OpenScore>("open_library_score", { id });
-      open(selected);
-      return selected;
-    });
-    if (!target) return;
+    // Same-song actions flush the inline lyric draft first; cross-song actions go through scoreActivation.
+    const sameSongNeedsDraft = active?.id === id && (action === "lyrics"
+      || action === "compact" || action === "shareCard" || action === "json" || action === "pack");
+    if (sameSongNeedsDraft && flushLyricDraft && !(await flushLyricDraft())) return;
+    const current = useSession.getState().current;
+    if (current?.id !== active?.id) return;
+    let target: OpenScore | undefined = current?.id === id ? current : undefined;
+    if (!target) {
+      if (busyRef.current) {
+        message("其他任务正在进行，请稍后重试。", true);
+        return;
+      }
+      const opened = await scoreActivation.openScore(id, { reason: "library" });
+      if (opened.status !== "activated") return;
+      target = opened.score;
+    }
     if (action === "rename" || action === "category" || action === "lyrics") {
       const nonEmptyExisting = target.score.Lines.filter((line) => line.Text.trim() || line.Chords.length).length;
       const initialText = action === "rename" ? target.score.Title

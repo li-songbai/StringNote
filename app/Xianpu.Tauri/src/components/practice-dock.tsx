@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import type { PracticeSettings } from "@/api/score-types";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, Dispatch, ReactNode, SetStateAction } from "react";
 import { DropdownMenu } from "radix-ui";
@@ -36,8 +36,6 @@ import {
 } from "@/backing-tempo";
 import {
   usePracticeVolumes,
-  useSession,
-  type BackingInfo,
   type GuitarTone,
   type Message,
   type OpenScore,
@@ -92,11 +90,12 @@ export interface PracticeDockProps {
   onSyncScoreBpm?: (bpm: number) => void;
   onOpenShortcuts?: () => void;
   onEditFromPractice?: () => void;
+  onPrepareAttachBacking?: (target: OpenScore) => void;
   onAttachBacking: (event: ChangeEvent<HTMLInputElement>) => void;
   onDetachBacking: () => void;
   onExportPack: () => void;
   onExitPractice: () => void;
-  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  savePracticeSettings: (base: OpenScore, settings: PracticeSettings) => Promise<void>;
   message: Message;
 }
 
@@ -137,11 +136,12 @@ export function PracticeDock({
   onSyncScoreBpm,
   onOpenShortcuts,
   onEditFromPractice,
+  onPrepareAttachBacking,
   onAttachBacking,
   onDetachBacking,
   onExportPack,
   onExitPractice,
-  perform,
+  savePracticeSettings,
   message,
 }: PracticeDockProps) {
   const [androidSheetOpen, setAndroidSheetOpen] = useState(false);
@@ -206,6 +206,7 @@ export function PracticeDock({
 
   function triggerAttachBacking() {
     if (busy || !current) return;
+    onPrepareAttachBacking?.(current);
     backingPickerRef.current?.click();
   }
 
@@ -591,23 +592,8 @@ export function PracticeDock({
             onReplaceBacking={triggerAttachBacking}
             onDetach={onDetachBacking}
             autoClick={autoTabClick}
-            saveSettings={async (bpm, syncOffset, loopRange, speedRatio) => {
-              const saved = await perform(async () => {
-                const selected = useSession.getState().current;
-                if (!selected || selected.id !== current.id || !selected.backing) {
-                  throw new Error("当前曲谱已切换。");
-                }
-                const [revision, backing] = await invoke<[number, BackingInfo]>("save_practice_settings", {
-                  request: { id: selected.id, revision: selected.revision, bpm, syncOffset, loopRange, speedRatio },
-                });
-                if (useSession.getState().current?.id === selected.id) {
-                  useSession.getState().open({ ...selected, revision, backing });
-                }
-                return true;
-              });
-              if (!saved) throw new Error("练琴设置未保存，请重试。");
-              message("已保存练琴设置。");
-            }}
+            saveSettings={(bpm, syncOffset, loopRange, speedRatio) =>
+              savePracticeSettings(current, { bpm, syncOffset, loopRange, speedRatio })}
             exportPack={onExportPack}
             exportDisabled={busy}
           />

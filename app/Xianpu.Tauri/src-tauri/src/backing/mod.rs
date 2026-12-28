@@ -14,6 +14,7 @@ use guide_cache::{CachedGuide, GuideResolveContext, GuideVisit, PendingLazyGuide
 use metronome::MeterPreferences;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -117,8 +118,13 @@ pub fn warmup_audio_output(state: State<'_, BackingState>) -> Result<(), String>
     }
 }
 
+const MAX_RECENT_DELETED_SCORES: usize = 64;
+
 #[derive(Default)]
 struct Backing {
+    activation_seq: u64,
+    native_activation_epoch: u64,
+    deleted_score_ids: VecDeque<String>,
     backing_generation: PlaybackGeneration,
     backing_owner: Option<String>,
     tab_generation: PlaybackGeneration,
@@ -212,7 +218,33 @@ impl Backing {
         })
     }
 
+    fn record_deleted_score(&mut self, score_id: &str) {
+        if self.deleted_score_ids.iter().any(|existing| existing == score_id) {
+            return;
+        }
+        if self.deleted_score_ids.len() >= MAX_RECENT_DELETED_SCORES {
+            self.deleted_score_ids.pop_front();
+        }
+        self.deleted_score_ids.push_back(score_id.to_string());
+    }
+
+    fn is_deleted_score(&self, score_id: &str) -> bool {
+        self.deleted_score_ids.iter().any(|existing| existing == score_id)
+    }
+
     fn reset_for(&mut self, score_id: Option<String>, audio: Option<PathBuf>) {
+        self.reset_for_with_cache(score_id, audio, false);
+    }
+
+    fn reset_for_with_cache(
+        &mut self,
+        score_id: Option<String>,
+        audio: Option<PathBuf>,
+        clear_guide_cache: bool,
+    ) {
+        let activation_seq = self.activation_seq;
+        let native_activation_epoch = self.native_activation_epoch.wrapping_add(1);
+        let deleted_score_ids = std::mem::take(&mut self.deleted_score_ids);
         let metro_prefs = self.metro_prefs;
         let metro_from_tray = self.metro_from_tray;
         let metro_preset_by_tray = self.metro_preset_by_tray;
@@ -221,7 +253,7 @@ impl Backing {
         } else {
             None
         };
-        let keep_cache = score_id.is_some() && self.score_id == score_id;
+        let keep_cache = !clear_guide_cache && score_id.is_some() && self.score_id == score_id;
         let guide_cache = if keep_cache {
             Arc::clone(&self.guide_cache)
         } else {
@@ -229,6 +261,9 @@ impl Backing {
         };
         let tab_preview_cache = Arc::clone(&self.tab_preview_cache);
         *self = Backing {
+            activation_seq,
+            native_activation_epoch,
+            deleted_score_ids,
             backing_generation: PlaybackGeneration(self.backing_generation.advance()),
             tab_generation: PlaybackGeneration(self.tab_generation.advance()),
             score_id,
@@ -270,7 +305,106 @@ impl From<BackingMetadata> for BackingInfo {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveScoreSnapshot {
+    pub score_id: Option<String>,
+    pub activation_seq: u64,
+    pub native_epoch: u64,
+}
+
+#[tauri::command]
+pub fn active_playback_score(state: State<'_, BackingState>) -> Result<ActiveScoreSnapshot, String> {
+    state.active_score_snapshot()
+}
+
 impl BackingState {
+    pub fn active_score_snapshot(&self) -> Result<ActiveScoreSnapshot, String> {
+        let backing = self.0.lock().map_err(|error| error.to_string())?;
+        Ok(ActiveScoreSnapshot {
+            score_id: backing.score_id.clone(),
+            activation_seq: backing.activation_seq,
+            native_epoch: backing.native_activation_epoch,
+        })
+    }
+
+    pub fn is_activation_stale(&self, activation_seq: Option<u64>) -> Result<bool, String> {
+        let Some(seq) = activation_seq else {
+            return Ok(false);
+        };
+        let backing = self.0.lock().map_err(|error| error.to_string())?;
+        Ok(seq <= backing.activation_seq)
+    }
+
+    pub fn activate_with_seq(
+        &self,
+        score_id: String,
+        audio: Option<PathBuf>,
+        metadata: Option<BackingMetadata>,
+        activation_seq: Option<u64>,
+    ) -> Result<(Option<BackingInfo>, bool), String> {
+        let info = audio.as_ref().and(metadata).map(BackingInfo::from);
+        let activated = {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            if backing.is_deleted_score(&score_id) {
+                false
+            } else if let Some(seq) = activation_seq {
+                if seq <= backing.activation_seq {
+                    false
+                } else {
+                    backing.activation_seq = seq;
+                    backing.reset_for(Some(score_id), audio);
+                    true
+                }
+            } else {
+                backing.reset_for(Some(score_id), audio);
+                true
+            }
+        };
+        if activated {
+            self.2.lock().map_err(|error| error.to_string())?.clear();
+        }
+        Ok((info, activated))
+    }
+
+    pub fn refresh_if_score(
+        &self,
+        score_id: &str,
+        audio: Option<PathBuf>,
+        metadata: Option<BackingMetadata>,
+    ) -> Result<(Option<BackingInfo>, bool), String> {
+        let info = audio.as_ref().and(metadata).map(BackingInfo::from);
+        let refreshed = {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            if backing.score_id.as_deref() == Some(score_id) && !backing.is_deleted_score(score_id) {
+                backing.reset_for_with_cache(Some(score_id.to_string()), audio, true);
+                true
+            } else {
+                false
+            }
+        };
+        if refreshed {
+            self.2.lock().map_err(|error| error.to_string())?.clear();
+        }
+        Ok((info, refreshed))
+    }
+
+    pub fn clear_for_library_restore(&self, activation_seq: Option<u64>) -> Result<(), String> {
+        {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            if let Some(seq) = activation_seq
+                && seq > backing.activation_seq
+            {
+                backing.activation_seq = seq;
+            }
+            backing.deleted_score_ids.clear();
+            backing.reset_for(None, None);
+        }
+        self.2.lock().map_err(|error| error.to_string())?.clear();
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub fn replace(
         &self,
         score_id: Option<String>,
@@ -289,6 +423,7 @@ impl BackingState {
     pub fn clear_if_score(&self, score_id: &str) -> Result<bool, String> {
         let cleared = {
             let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            backing.record_deleted_score(score_id);
             if backing.score_id.as_deref() == Some(score_id) {
                 backing.reset_for(None, None);
                 true

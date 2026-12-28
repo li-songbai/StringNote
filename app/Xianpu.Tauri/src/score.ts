@@ -137,15 +137,22 @@ function wrap(text: string, context: CanvasRenderingContext2D, available: number
   const rows = [];
   let start = 0;
   let row = "";
+  // Keep the measured prefix ends for positioning. Measuring isolated glyphs
+  // would lose kerning, and UTF-16 offsets may advance by two for a glyph.
+  let ends: number[] = [];
   for (const character of text) {
-    if (row && context.measureText(row + character).width > available) {
-      rows.push({ start, text: row });
+    let width = context.measureText(row + character).width;
+    if (row && width > available) {
+      rows.push({ start, text: row, ends });
       start += row.length;
       row = "";
+      ends = [];
+      width = context.measureText(character).width;
     }
     row += character;
+    ends.push(width);
   }
-  rows.push({ start, text: row });
+  rows.push({ start, text: row, ends });
   return rows;
 }
 
@@ -295,14 +302,15 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     wrap(line.Text, context, available).map<LyricBand>((row, index, wrapped) => {
       const slots: LyricSlot[] = [];
       let at = 0;
+      let glyph = 0;
+      let x = m;
       for (const text of row.text) {
-        const x = m + context.measureText(row.text.slice(0, at)).width;
-        const position = row.start + at;
+        const right = m + row.ends[glyph++];
+        slots.push({ position: row.start + at, text, x, width: right - x });
         at += text.length;
-        slots.push({ position, text, x, width: m + context.measureText(row.text.slice(0, at)).width - x });
+        x = right;
       }
       if (index === wrapped.length - 1) {
-        const x = m + context.measureText(row.text).width;
         slots.push({ position: line.Text.length, text: "", x, width: Math.min(20, m + available + 4 - x) });
       }
       const placements = slots.flatMap((slot) => (markers.get(slot.position) ?? []).map((marker) => {

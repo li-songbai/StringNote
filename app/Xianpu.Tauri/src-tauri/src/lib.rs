@@ -15,11 +15,11 @@ mod soundfont_slots;
 use backing::BackingState;
 #[allow(unused_imports)]
 pub(crate) use commands::{
-    ImportedScore, MAX_IMPORT_BYTES, activate, check_dialog_path, decode_imported_score,
-    store_import, upload, validate_practice_pack_audio,
+    ImportedScore, MAX_IMPORT_BYTES, check_dialog_path, decode_imported_score,
+    store_import_with_seq, upload, validate_practice_pack_audio,
 };
 #[cfg(test)]
-pub(crate) use commands::test_pcm_wav;
+pub(crate) use commands::{activate, test_pcm_wav};
 use std::{path::PathBuf, sync::Mutex};
 use stringnote_library::Library;
 use tauri::Manager;
@@ -247,6 +247,7 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             commands::library::restore_library_backup_from_path,
             print_pdf::render_pdf,
+            backing::active_playback_score,
             backing::begin_backing,
             backing::start_backing,
             backing::warmup_audio_output,

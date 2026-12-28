@@ -64,6 +64,7 @@ fn snapshot_fingerprint(db: &Connection) -> Result<([u8; 32], bool)> {
     let mut has_content = false;
     for (table, query) in [
         ("songs", "SELECT id, title, artist, category, content_json, audio_sha256, backing_json, legacy_id, history_step FROM songs ORDER BY id"),
+        ("history_bpm", "SELECT * FROM history_bpm ORDER BY song_id, step"),
         ("song_history", "SELECT * FROM song_history ORDER BY song_id, step"),
         ("library_categories", "SELECT label FROM library_categories ORDER BY label COLLATE BINARY"),
         ("media_assets", "SELECT * FROM media_assets ORDER BY sha256"),
@@ -283,6 +284,7 @@ impl Library {
         };
 
         // Keep independently managed collections, just as on full backup restore.
+        check.execute_batch(crate::history::BPM_SCHEMA)?;
         check.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
         check.execute_batch(crate::custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         check.execute_batch(drill_progress::DRILL_SCHEMA)?;
@@ -301,7 +303,9 @@ impl Library {
         ensure_snapshot_db_pages(&check, MAX_SNAPSHOT_DB_BYTES)?;
 
         self.create_safety_snapshot()?;
-        copy_database(&check, &mut self.conn)
+        copy_database(&check, &mut self.conn)?;
+        let _ = self.conn.pragma_update(None, "journal_mode", "WAL");
+        Ok(())
     }
 }
 

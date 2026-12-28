@@ -1,4 +1,5 @@
 import { QrCode } from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StudioDialog, type DialogFeedback } from "@/components/studio-dialog";
 import type { ClipboardShareCandidate } from "@/hooks/use-clipboard-share";
@@ -14,17 +15,31 @@ export function ClipboardShareDialog({
   busy: boolean;
   feedback: DialogFeedback;
   onClose: () => void;
-  onImport: () => void;
+  onImport: () => void | Promise<unknown>;
 }) {
   const { score } = candidate;
+  const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
+  const locked = busy || submitting;
+  async function handleConfirm() {
+    if (locked || submitLockRef.current) return;
+    submitLockRef.current = true;
+    setSubmitting(true);
+    try {
+      await onImport();
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
+    }
+  }
   return (
     <StudioDialog
       label="检测到剪贴板中的弦笺分享曲谱"
       appearance="notice"
       icon={QrCode}
       description="来自微信/QQ 或其他设备的分享口令，可直接导入本地曲库并打开编辑。"
-      close={() => { if (!busy) onClose(); }}
-      editor={{ busy, feedback }}
+      close={() => { if (!locked) onClose(); }}
+      editor={{ busy: locked, feedback }}
     >
       <div className="grid gap-4 p-5">
         <div className="rounded-xl border border-[var(--tint-border)] bg-accent/65 px-4 py-3.5">
@@ -43,9 +58,9 @@ export function ClipboardShareDialog({
           </div>
         </div>
         <div className="studio-dialog-actions">
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>忽略</Button>
-          <Button type="button" disabled={busy} onClick={onImport}>
-            {busy ? "正在导入…" : "立即导入曲库"}
+          <Button type="button" variant="outline" disabled={locked} onClick={onClose}>忽略</Button>
+          <Button type="button" disabled={locked} onClick={() => void handleConfirm()}>
+            {locked ? "正在导入…" : "立即导入曲库"}
           </Button>
         </div>
       </div>

@@ -42,6 +42,7 @@ export type TabPreviewStatus =
   | { kind: "finished" };
 
 export function PaperTabPlayhead({
+  generation,
   layout,
   page,
   section,
@@ -59,6 +60,7 @@ export function PaperTabPlayhead({
   page?: number;
   section: number;
   active: boolean;
+  generation?: number;
   paused?: boolean;
   seekable?: boolean;
   follow?: boolean;
@@ -84,7 +86,7 @@ export function PaperTabPlayhead({
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       try {
-        const status = await invoke<TabPreviewStatus>("tab_preview_status");
+        const status = await invoke<TabPreviewStatus>("tab_preview_status", { generation });
         if (disposed) return;
         if (status.kind === "finished") { finished(); return; }
         if (status.kind === "playing" || status.kind === "paused") {
@@ -104,7 +106,7 @@ export function PaperTabPlayhead({
     }
     void poll();
     return () => { disposed = true; if (timer !== undefined) clearTimeout(timer); };
-  }, [active, finished, onPositionChange, onStatusChange, paused]);
+  }, [active, generation, finished, onPositionChange, onStatusChange, paused]);
 
   const box = active && position
     ? boxes.find((item) => item.bar === position.bar && item.first <= position.column && position.column < item.end)

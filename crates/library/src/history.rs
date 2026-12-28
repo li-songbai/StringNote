@@ -3,7 +3,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-use stringnote_score::{Score, decode_json};
+use stringnote_score::{BackingMetadata, Score, decode_json};
 
 pub(crate) const MIGRATION: &str = "
 ALTER TABLE songs ADD COLUMN history_step INTEGER NOT NULL DEFAULT 0;
@@ -14,6 +14,69 @@ CREATE TABLE song_history (
     PRIMARY KEY(song_id, step)
 ) WITHOUT ROWID;
 UPDATE schema_meta SET value = '2' WHERE key = 'version';";
+
+// A row describes the transition from step - 1 to step. Older libraries
+// contain no transition records, so never infer one from matching tempos.
+pub(crate) const BPM_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS history_bpm (
+    song_id TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    previous INTEGER NOT NULL CHECK(previous BETWEEN 24 AND 240),
+    next INTEGER NOT NULL CHECK(next BETWEEN 24 AND 240),
+    PRIMARY KEY(song_id, step),
+    FOREIGN KEY(song_id, step) REFERENCES song_history(song_id, step) ON DELETE CASCADE
+) WITHOUT ROWID;";
+
+pub(super) fn forget_bpm(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    tx.execute("DELETE FROM history_bpm WHERE song_id = ?1", [id])?;
+    Ok(())
+}
+
+pub(super) fn read_backing(tx: &Transaction<'_>, id: &str) -> Result<Option<BackingMetadata>> {
+    let json: Option<String> = tx
+        .query_row(
+            "SELECT backing_json FROM songs WHERE id = ?1 AND audio_sha256 IS NOT NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(json.as_deref().map(serde_json::from_str).transpose()?)
+}
+
+fn restore_bpm(
+    tx: &Transaction<'_>,
+    id: &str,
+    step: i64,
+    target: i64,
+) -> Result<Option<BackingMetadata>> {
+    let mut backing = read_backing(tx, id)?;
+    let Some(metadata) = &mut backing else {
+        return Ok(None);
+    };
+    let change: Option<(i32, i32)> = tx
+        .query_row(
+            "SELECT previous, next FROM history_bpm WHERE song_id = ?1 AND step = ?2",
+            params![id, step.max(target)],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((previous, next)) = change {
+        let (expected, restored) = if target < step {
+            (next, previous)
+        } else {
+            (previous, next)
+        };
+        if metadata.base_bpm == expected {
+            metadata.base_bpm = restored;
+            tx.execute(
+                "UPDATE songs SET backing_json = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(metadata)?],
+            )?;
+        }
+    }
+    Ok(backing)
+}
 
 const MAX_UNDO_STEPS: i64 = 50;
 
@@ -61,12 +124,25 @@ impl Library {
         revision: i64,
         apply: impl FnOnce(&mut Score) -> std::result::Result<(), &'static str>,
     ) -> Result<ScoreState> {
+        Self::edit_with_snapshot(tx, id, revision, |score| {
+            let before = serde_json::to_string(score)?;
+            apply(score)?;
+            let after = serde_json::to_string(score)?;
+            Ok((before != after).then_some(after))
+        })
+    }
+
+    // None means no persisted change. Keep snapshot pruning, indexing and
+    // revision handling identical for general edits and field-specific edits.
+    pub(super) fn edit_with_snapshot(
+        tx: &Transaction<'_>,
+        id: &str,
+        revision: i64,
+        apply: impl FnOnce(&mut Score) -> Result<Option<String>>,
+    ) -> Result<ScoreState> {
         let (step, original) = current_score(tx, id, revision)?;
         let mut score: Score = decode_json(original.as_bytes())?;
-        let before = serde_json::to_string(&score)?;
-        apply(&mut score)?;
-        let after = serde_json::to_string(&score)?;
-        let (step, revision) = if before != after {
+        let (step, revision) = if let Some(after) = apply(&mut score)? {
             let next = step + 1;
             if step == 0 && !history_state(tx, id, step)?.can_redo {
                 save_snapshot(tx, id, step, &original)?;
@@ -95,6 +171,16 @@ impl Library {
         revision: i64,
         action: HistoryAction,
     ) -> Result<ScoreState> {
+        self.move_history_with_backing(id, revision, action)
+            .map(|(state, _)| state)
+    }
+
+    pub fn move_history_with_backing(
+        &mut self,
+        id: &str,
+        revision: i64,
+        action: HistoryAction,
+    ) -> Result<(ScoreState, Option<BackingMetadata>)> {
         self.ensure_writable()?;
         let tx = self
             .conn
@@ -123,12 +209,16 @@ impl Library {
         let score = decode_json(json.as_bytes())?;
         update_song(&tx, id, target, &score, &json)?;
         let history = history_state(&tx, id, target)?;
+        let backing = restore_bpm(&tx, id, step, target)?;
         tx.commit()?;
-        Ok(ScoreState {
-            revision: revision + 1,
-            score,
-            history,
-        })
+        Ok((
+            ScoreState {
+                revision: revision + 1,
+                score,
+                history,
+            },
+            backing,
+        ))
     }
 }
 
@@ -158,13 +248,18 @@ pub(crate) fn history_state(conn: &Connection, id: &str, step: i64) -> Result<Hi
 }
 
 fn save_snapshot(tx: &Transaction<'_>, id: &str, step: i64, json: &str) -> Result<()> {
-    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
-    compressor.write_all(json.as_bytes())?;
+    let snapshot = compress_snapshot(json)?;
     tx.execute(
         "INSERT INTO song_history(song_id, step, snapshot) VALUES (?1, ?2, ?3)",
-        params![id, step, compressor.finish()?],
+        params![id, step, snapshot],
     )?;
     Ok(())
+}
+
+fn compress_snapshot(json: &str) -> std::io::Result<Vec<u8>> {
+    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
+    compressor.write_all(json.as_bytes())?;
+    compressor.finish()
 }
 
 fn update_song(tx: &Transaction<'_>, id: &str, step: i64, score: &Score, json: &str) -> Result<()> {
@@ -188,6 +283,30 @@ fn update_song(tx: &Transaction<'_>, id: &str, step: i64, score: &Score, json: &
 mod tests {
     use super::*;
     use crate::{SCHEMA, insert_song};
+
+    #[test]
+    #[ignore = "synthetic CPU timing, excludes SQLite and IPC"]
+    fn measure_edit_stages() {
+        use std::{hint::black_box, time::Instant};
+        let lines = (0..1000).map(|i| serde_json::json!({
+            "Text": format!("合成歌词第{i}行"), "Chords": [{"Name":"Am","Position":1}]
+        })).collect::<Vec<_>>();
+        let score: Score = serde_json::from_value(serde_json::json!({
+            "Title": "Synthetic", "Lines": lines
+        })).unwrap();
+        let json = serde_json::to_string(&score).unwrap();
+        fn measure<T>(name: &str, task: impl Fn() -> T) {
+            let start = Instant::now();
+            for _ in 0..20 {
+                black_box(task());
+            }
+            eprintln!("{name} x20: {:?}", start.elapsed());
+        }
+        measure("search_text", || search_text(&score));
+        measure("snapshot", || compress_snapshot(&json).unwrap());
+        measure("encode", || serde_json::to_string(&score).unwrap());
+        measure("decode", || decode_json::<Score>(json.as_bytes()).unwrap());
+    }
 
     #[test]
     fn upgrades_v1_without_rewriting_existing_score_or_revision() {

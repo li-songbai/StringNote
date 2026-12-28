@@ -1,3 +1,5 @@
+import type { ChordEdit, LyricStructureEdit, PartSource } from "@/api/score-types";
+export type { ChordEdit, LyricStructureEdit, PartSource } from "@/api/score-types";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,38 +19,6 @@ interface Props {
   editChord: (line: number, edit: ChordEdit) => void;
   transpose: (edit: Transpose) => void;
 }
-
-export type ChordEdit =
-  | { kind: "clearAll" }
-  | { kind: "pasteLine"; sourceText: string; chords: Score["Lines"][number]["Chords"]; wholePart?: boolean }
-  | { kind: "set"; name: string; position: number; beforeChar: boolean }
-  | { kind: "setVoicing"; chordIndex: number; shapeId: string; all: boolean }
-  | { kind: "setLocalFingering"; chordIndex: number; expectedName: string; expectedPosition: number; expectedBeforeChar: boolean; expectedShapeId: string; frets: (number | null)[]; fingers: number[] }
-  | { kind: "replaceAll"; chordIndex: number; name: string }
-  | { kind: "remove"; chordIndex: number };
-
-export type LyricStructureEdit =
-  | { kind: "batch"; edits: LyricStructureEdit[] }
-  | { kind: "autoSegment" }
-  | { kind: "insert" | "remove"; index: number }
-  | { kind: "split"; index: number; text: string; position: number }
-  | { kind: "setPartTitle"; index: number; title: string }
-  | { kind: "setPartRepeat"; index: number; count: number }
-  | { kind: "stackParts"; target: number; source: number }
-  | { kind: "stackSelectedParts"; starts: number[] }
-  | { kind: "expandStacked"; start?: number }
-  | { kind: "copyPartChords"; starts: number[] }
-  | { kind: "foldDuplicatePart"; source: number; duplicate: number }
-  | { kind: "replaceAllLyrics"; text: string }
-  | { kind: "updateStackedRows"; rows: { index: number; text: string; alternate: string[] }[] }
-  | { kind: "compactLayout"; rows: { text: string; alternate: string[] }[]; joins: { index: number; separator: string }[] }
-  | { kind: "swapParts"; leftStart: number }
-  | { kind: "insertPart"; index: number; source: PartSource };
-
-export type PartSource =
-  | { kind: "new"; title: string; lyrics: string }
-  | { kind: "copy"; start: number; title: string; includeChords: boolean }
-  | { kind: "reference"; start: number };
 
 export function scorePartStarts(score: Score) {
   return score.Lines.flatMap((line, index) =>

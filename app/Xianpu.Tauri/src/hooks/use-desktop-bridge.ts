@@ -1,4 +1,6 @@
-import { invokeBinary } from "@/platform/binary-ipc";
+import { importPlatformOpenCommand, importScoreBytesCommand } from "@/api/score-commands";
+import type { ScoreActivation } from "@/services/score-activation";
+import type { ScoreImportService } from "@/services/score-import";
 import { freezeForDesktopAction, persistBeforeDesktopAction } from "@/desktop-save";
 import { flushNotebook, useNotebook } from "@/notebook-store";
 import { settleDrillProgress } from "@/drill-progress-store";
@@ -37,7 +39,6 @@ export interface UseDesktopBridgeOptions {
   tabSection: number;
   previewedTab: { id: string; section: number; paused?: boolean } | null;
   scoreScroll: RefObject<HTMLElement | null>;
-  autoOpenedRef: MutableRefObject<boolean>;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
   setComposeTab: Dispatch<SetStateAction<ComposeTab>>;
@@ -56,8 +57,8 @@ export interface UseDesktopBridgeOptions {
   flushComposeDraft?: () => Promise<boolean>;
   history: (action: "undo" | "redo") => Promise<unknown>;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  open: (opened: OpenScore) => void;
-  refreshLibrary: () => void;
+  scoreActivation: ScoreActivation;
+  scoreImport: ScoreImportService;
   togglePaperTabPreview: (section: number) => Promise<void>;
   stopPaperTabPreview?: () => Promise<void>;
   onPracticePrimaryAction?: () => void;
@@ -83,7 +84,6 @@ export function useDesktopBridge({
   tabSection,
   previewedTab,
   scoreScroll,
-  autoOpenedRef,
   setDrawer,
   setMenu,
   setComposeTab,
@@ -102,8 +102,8 @@ export function useDesktopBridge({
   flushComposeDraft,
   history,
   perform,
-  open,
-  refreshLibrary,
+  scoreActivation,
+  scoreImport,
   togglePaperTabPreview,
   stopPaperTabPreview,
   onPracticePrimaryAction,
@@ -151,7 +151,7 @@ export function useDesktopBridge({
 
   const withDesktopSave = useCallback(async (action: () => Promise<void>, quitting = false) => {
     if (!windowsShell) throw new Error("此操作仅适用于 Windows。");
-    if (busyRef.current || useNotebook.getState().locked) {
+    if (busyRef.current || scoreActivation.isSwitching() || useNotebook.getState().locked) {
       throw new Error("当前操作还在进行，请稍后重试。");
     }
     if (hasLibraryEdit() || (quitting && document.querySelector('dialog[open]:not([data-appearance="settings"])'))) {
@@ -175,7 +175,7 @@ export function useDesktopBridge({
       useNotebook.setState({ locked: false });
       busyRef.current = false;
     }
-  }, [busyRef, hasLibraryEdit, windowsShell]);
+  }, [busyRef, flushComposeDraft, hasLibraryEdit, scoreActivation, windowsShell]);
 
   const handledExit = useRef<number | null>(null);
   const onExitRequest = useEffectEvent(async (token: number) => {
@@ -324,18 +324,19 @@ export function useDesktopBridge({
       // The user can start editing while the native inbox probe is in flight.
       // Leave the ticket in the inbox until dialogs (including the draft) are closed.
       if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || deferExternalOpen()) return;
-      await perform(async () => {
-        attempted = true;
-        externalOpenLastAttempt.current = ticket.id;
-        if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱" })) {
-          await invoke("dismiss_platform_open", { id: ticket.id });
-          return;
-        }
-        const imported = await invoke<OpenScore>("import_platform_open", { id: ticket.id });
-        autoOpenedRef.current = true;
-        open(imported);
-        refreshLibrary();
-        message(`已打开「${ticket.name}」并存入曲库。`);
+      attempted = true;
+      externalOpenLastAttempt.current = ticket.id;
+      const confirmed = await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, {
+        title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱",
+      });
+      if (!confirmed) {
+        await perform(() => invoke("dismiss_platform_open", { id: ticket.id }));
+        return;
+      }
+      await scoreImport.runImport({
+        reason: "externalOpen",
+        persist: (_prepared, seq) => importPlatformOpenCommand(ticket.id, seq),
+        successMessage: `已打开「${ticket.name}」并存入曲库。`,
       });
     } finally {
       externalOpenInFlight.current = false;
@@ -543,14 +544,16 @@ export function useDesktopBridge({
       .find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
     if (!token && !image) return;
     event.preventDefault();
-    void perform(async () => {
-      const score = image
-        ? await (await import("@/share-card")).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
-        : await decodeShareInput(text);
-      const bytes = new TextEncoder().encode(JSON.stringify(score));
-      open(await invokeBinary<OpenScore>("import_score", bytes));
-      refreshLibrary();
-      message(`已从剪贴板导入《${score.Title || "未命名曲谱"}》。`);
+    void scoreImport.runImport({
+      reason: "import",
+      parseStage: "parse",
+      preflight: async () => (
+        image
+          ? await (await import("@/share-card")).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
+          : await decodeShareInput(text)
+      ),
+      persist: (score, seq) => importScoreBytesCommand(new TextEncoder().encode(JSON.stringify(score)), seq),
+      successMessage: (_opened, score) => `已从剪贴板导入《${score.Title?.trim() || "未命名曲谱"}》。`,
     });
   });
 

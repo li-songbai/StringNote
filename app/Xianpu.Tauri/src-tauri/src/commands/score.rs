@@ -1,4 +1,7 @@
-use super::{ImportedScore, MAX_IMPORT_BYTES, activate, decode_imported_score, store_import, upload};
+use super::{
+    ImportedScore, MAX_IMPORT_BYTES, activate_with_seq, activation_seq_header,
+    decode_imported_score, store_import_with_seq, upload,
+};
 use crate::backing::{self, BackingInfo, BackingState, TabPreviewCacheKey, TabPreviewRequest};
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -15,6 +18,7 @@ pub(crate) fn create_score(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
     category: Option<String>,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
     let mut score = Score::new_lyric_score();
     let category = category
@@ -22,7 +26,7 @@ pub(crate) fn create_score(
         .map(str::trim)
         .filter(|value| !value.is_empty() && *value != "未分类");
     score.set_category(category.unwrap_or("弹唱"))?;
-    store_import(
+    store_import_with_seq(
         PracticePack {
             score,
             audio: None,
@@ -30,6 +34,7 @@ pub(crate) fn create_score(
         },
         &library,
         &state,
+        activation_seq,
     )
 }
 
@@ -92,13 +97,14 @@ pub(crate) fn duplicate_library_score(
     state: State<'_, BackingState>,
     id: &str,
     revision: i64,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
     let entry = library
         .lock()
         .map_err(|error| error.to_string())?
         .duplicate_score(id, revision)
         .map_err(|error| error.to_string())?;
-    activate(entry, &state)
+    activate_with_seq(entry, &state, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -123,16 +129,27 @@ pub(crate) fn import_score(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
+    let activation_seq = activation_seq_header(&request)?;
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
-    import_score_bytes(&bytes, &library, &state)
+    import_score_bytes_with_seq(&bytes, &library, &state, activation_seq)
 }
 
+#[cfg(test)]
 fn import_score_bytes(
     bytes: &[u8],
     library: &Mutex<Library>,
     backing: &BackingState,
 ) -> Result<ImportedScore, String> {
-    store_import(decode_imported_score(bytes)?, library, backing)
+    import_score_bytes_with_seq(bytes, library, backing, None)
+}
+
+fn import_score_bytes_with_seq(
+    bytes: &[u8],
+    library: &Mutex<Library>,
+    backing: &BackingState,
+    activation_seq: Option<u64>,
+) -> Result<ImportedScore, String> {
+    store_import_with_seq(decode_imported_score(bytes)?, library, backing, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -141,6 +158,7 @@ pub(crate) fn import_platform_open(
     backing: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
     id: u64,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
     use std::io::Read;
     let path = inbox.take(id)?;
@@ -163,7 +181,7 @@ pub(crate) fn import_platform_open(
     if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
         return Err("文件内容与曲谱或练琴包的后缀不一致。".into());
     }
-    import_score_bytes(&bytes, &library, &backing)
+    import_score_bytes_with_seq(&bytes, &library, &backing, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -221,6 +239,7 @@ pub(crate) fn import_lyrics(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
+    let activation_seq = activation_seq_header(&request)?;
     let payload = upload(&request, MAX_LYRIC_BYTES + 1024)?;
     let separator = payload
         .iter()
@@ -229,7 +248,7 @@ pub(crate) fn import_lyrics(
     let title = std::str::from_utf8(&payload[..separator]).map_err(|error| error.to_string())?;
     let score = Score::import_lyrics(&payload[separator + 1..], title)
         .map_err(|error| error.to_string())?;
-    store_import(
+    store_import_with_seq(
         PracticePack {
             score,
             audio: None,
@@ -237,6 +256,7 @@ pub(crate) fn import_lyrics(
         },
         &library,
         &state,
+        activation_seq,
     )
 }
 
@@ -586,12 +606,13 @@ pub(crate) fn move_score_history(
     id: &str,
     revision: i64,
     action: HistoryAction,
-) -> Result<ScoreState, String> {
-    library
+) -> Result<HeaderScoreState, String> {
+    let (state, backing) = library
         .lock()
         .map_err(|error| error.to_string())?
-        .move_history(id, revision, action)
-        .map_err(|error| error.to_string())
+        .move_history_with_backing(id, revision, action)
+        .map_err(|error| error.to_string())?;
+    Ok(HeaderScoreState { state, backing: backing.map(BackingInfo::from) })
 }
 
 #[tauri::command(async)]

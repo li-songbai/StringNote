@@ -1,4 +1,4 @@
-use super::{ImportedScore, activate, upload};
+use super::{ImportedScore, STALE_ACTIVATION_ERROR, activate_with_seq, activation_seq_header, upload};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::check_dialog_path;
 use crate::backing::BackingState;
@@ -128,18 +128,31 @@ pub(crate) fn rehearsal_song_titles(
         .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
-pub(crate) fn open_library_score(
-    library: State<'_, Mutex<Library>>,
-    state: State<'_, BackingState>,
+pub(crate) fn open_score_with_seq(
+    library: &Mutex<Library>,
+    state: &BackingState,
     id: &str,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
+    if state.is_activation_stale(activation_seq)? {
+        return Err(STALE_ACTIVATION_ERROR.into());
+    }
     let entry = library
         .lock()
         .map_err(|error| error.to_string())?
         .load_for_playback(id)
         .map_err(|error| error.to_string())?;
-    activate(entry, &state)
+    activate_with_seq(entry, state, activation_seq)
+}
+
+#[tauri::command(async)]
+pub(crate) fn open_library_score(
+    library: State<'_, Mutex<Library>>,
+    state: State<'_, BackingState>,
+    id: &str,
+    activation_seq: Option<u64>,
+) -> Result<ImportedScore, String> {
+    open_score_with_seq(&library, &state, id, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -195,13 +208,14 @@ pub(crate) fn restore_library_snapshot(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     id: &str,
+    activation_seq: Option<u64>,
 ) -> Result<(), String> {
     library
         .lock()
         .map_err(|error| error.to_string())?
         .restore_snapshot(id)
         .map_err(|error| error.to_string())?;
-    state.replace(None, None, None)?;
+    state.clear_for_library_restore(activation_seq)?;
     Ok(())
 }
 
@@ -223,13 +237,14 @@ pub(crate) fn restore_library_backup(
     state: State<'_, BackingState>,
     request: Request<'_>,
 ) -> Result<BackupSummary, String> {
+    let activation_seq = activation_seq_header(&request)?;
     let bytes = upload(&request, 512 * 1024 * 1024)?;
     let summary = library
         .lock()
         .map_err(|error| error.to_string())?
         .restore_backup(&bytes)
         .map_err(|error| error.to_string())?;
-    let _ = state.replace(None, None, None);
+    let _ = state.clear_for_library_restore(activation_seq);
     Ok(summary)
 }
 
@@ -263,6 +278,7 @@ pub(crate) fn restore_library_backup_from_path(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     path: PathBuf,
+    activation_seq: Option<u64>,
 ) -> Result<BackupSummary, String> {
     check_backup_dialog_path(&window, &path)?;
     let summary = library
@@ -270,6 +286,6 @@ pub(crate) fn restore_library_backup_from_path(
         .map_err(|error| error.to_string())?
         .restore_backup_from_path(&path)
         .map_err(|error| error.to_string())?;
-    let _ = state.replace(None, None, None);
+    let _ = state.clear_for_library_restore(activation_seq);
     Ok(summary)
 }

@@ -45,7 +45,7 @@ import { TabToolbar } from "./tab-editor/tab-toolbar";
 let nextEditorPreviewSession = 0;
 
 export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHistory, close,
-  startPreview, stopPreview, loadMidiSteps, message, initialSection = 0, initialBar = 0, initialTone = "steel", onToneChange, hasBacking = false, onBusyChange }: {
+  startPreview, stopPreview, previewGeneration, loadMidiSteps, message, initialSection = 0, initialBar = 0, initialTone = "steel", onToneChange, hasBacking = false, onBusyChange }: {
   score: Score;
   busy: boolean;
   commitTab: (edit: TabEdit) => Promise<(ScoreState & { changed: boolean }) | undefined>;
@@ -60,6 +60,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     loopBars?: [number, number];
     editorSession: string;
   }) => Promise<true | undefined>;
+  previewGeneration: { readonly current: number | undefined };
   stopPreview: () => Promise<true | undefined>;
   loadMidiSteps: (section: number) => Promise<TabMidiStep[]>;
   message: Message;
@@ -188,7 +189,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const status = await invoke<TabPreviewStatus>("tab_preview_status");
+        const status = await invoke<TabPreviewStatus>("tab_preview_status", { generation: previewGeneration.current });
         if (cancelled) return;
         if (status.kind === "finished") {
           loopRequest.current = undefined;
@@ -215,7 +216,7 @@ export function TabEditor({ score, busy: editingBusy, commitTab, history, moveHi
     }
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [previewing, message]);
+  }, [previewing, message, previewGeneration]);
 
   useEffect(() => {
     if (previewing) previewButton.current?.focus();

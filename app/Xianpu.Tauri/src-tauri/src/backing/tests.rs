@@ -346,6 +346,539 @@ mod backing_ownership_tests {
             "IN_MEMORY_LOOP_REGRESSION_PASS before_wrap={before_wrap:.3}s after_wrap={after_wrap:.3}s"
         );
     }
+
+    #[test]
+    fn activation_seq_blocks_out_of_order_opens_reopens_imports_and_stale_backing_refreshes() {
+        let dir = IsolatedDir::new("activation-seq-regression");
+        let mut library = Library::open(&dir.0).expect("open isolated library");
+        let make_entry = |lib: &mut Library, title: &str, sample: i16| {
+            let mut score = Score::new_lyric_score();
+            score.title = title.into();
+            lib.import(stringnote_score::PracticePack {
+                score,
+                audio: Some(make_pcm_wav(|_| sample)),
+                backing: Some(sample_meta(&format!("{title}.wav"))),
+            })
+            .expect("import score")
+        };
+
+        let song_a = make_entry(&mut library, "曲目A", 6_000);
+        let song_b = make_entry(&mut library, "曲目B", -12_000);
+        let song_c = make_entry(&mut library, "曲目C", 3_000);
+        let library = Mutex::new(library);
+
+        let (audio, outputs) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.75_f32.to_bits())),
+        );
+
+        // 1. Simulate slow open(A, seq=1) loaded from SQLite before open(B, seq=2) runs.
+        let slow_entry_a = library
+            .lock()
+            .unwrap()
+            .load_for_playback(&song_a.id)
+            .expect("load A");
+        let opened_b = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_b.id,
+            Some(2),
+        )
+        .expect("open B with seq=2");
+        assert!(opened_b.activated);
+        let gen_b = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_b.id, "practice-view", None)
+            .expect("claim B");
+        start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen_b,
+                speed: 1.0,
+                loop_range: Some((0.2, 0.8)),
+                volume: 1.0,
+                sync: None,
+                paused: false,
+                position: None,
+            },
+        )
+        .expect("start B");
+        let mut b_samples = outputs.try_recv().expect("B sample stream");
+        assert!(b_samples.next().is_some());
+
+        // Late arrival of slow A (seq=1) after SQLite read must NOT overwrite B or stop B's playback.
+        let late_a = crate::commands::activate_with_seq(slow_entry_a, &state, Some(1))
+            .expect("stale activate returns non-fatal result");
+        assert!(!late_a.activated);
+        // Fast-path stale open(A, seq=1) before SQLite read fails fast without touching BackingState.
+        let fast_stale = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(1),
+        );
+        assert!(fast_stale.is_err());
+        {
+            let snap = state.active_score_snapshot().unwrap();
+            assert_eq!(snap.score_id.as_deref(), Some(song_b.id.as_str()));
+            assert_eq!(snap.activation_seq, 2);
+            let guard = state.0.lock().unwrap();
+            guard.ensure_backing_owner(&song_b.id, "practice-view").unwrap();
+            guard.backing_generation.check(gen_b).unwrap();
+            assert!(guard.playback.as_ref().is_some_and(|p| !p.finished()));
+        }
+
+        // 2. A -> B -> A rapid reopen: open A with seq=3 supersedes B and gets a fresh generation,
+        //    and another late seq=1/2 for A cannot reset seq=3's playback.
+        let opened_a3 = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(3),
+        )
+        .expect("reopen A with seq=3");
+        assert!(opened_a3.activated);
+        let gen_a3 = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_a.id, "practice-view", None)
+            .expect("claim A3");
+        let stale_a_entry = library
+            .lock()
+            .unwrap()
+            .load_for_playback(&song_a.id)
+            .unwrap();
+        let stale_a2 = crate::commands::activate_with_seq(stale_a_entry, &state, Some(2)).unwrap();
+        assert!(!stale_a2.activated);
+        assert!(state.0.lock().unwrap().backing_generation.check(gen_a3).is_ok());
+
+        // 3. Stale import (seq=2 after seq=3) persists into SQLite but does NOT hijack active A.
+        let mut incoming_score = Score::new_lyric_score();
+        incoming_score.title = "外部导入".into();
+        let imported = crate::store_import_with_seq(
+            stringnote_score::PracticePack {
+                score: incoming_score,
+                audio: None,
+                backing: None,
+            },
+            &library,
+            &state,
+            Some(2),
+        )
+        .expect("stale import still persists");
+        assert!(!imported.activated);
+        assert_eq!(
+            library
+                .lock()
+                .unwrap()
+                .score_meta(&imported.id)
+                .unwrap()
+                .title,
+            "外部导入"
+        );
+        assert_eq!(
+            state.active_score_snapshot().unwrap().score_id.as_deref(),
+            Some(song_a.id.as_str())
+        );
+        assert!(state.0.lock().unwrap().backing_generation.check(gen_a3).is_ok());
+
+        // 4. Stale backing refresh on non-active song B must NOT hijack active song A.
+        let updated_b = library
+            .lock()
+            .unwrap()
+            .detach_backing(&song_b.id, song_b.revision)
+            .expect("detach B backing in SQLite");
+        let refreshed_b = crate::commands::refresh_active(updated_b, &state).unwrap();
+        assert!(!refreshed_b.activated);
+        assert_eq!(
+            state.active_score_snapshot().unwrap().score_id.as_deref(),
+            Some(song_a.id.as_str())
+        );
+
+        // 5. Load-then-delete-then-activate race: cannot re-activate a song deleted after load.
+        let loaded_c = library
+            .lock()
+            .unwrap()
+            .load_for_playback(&song_c.id)
+            .unwrap();
+        library
+            .lock()
+            .unwrap()
+            .delete_score(&song_c.id, song_c.revision)
+            .unwrap();
+        assert!(!state.clear_if_score(&song_c.id).unwrap());
+        let zombie_c = crate::commands::activate_with_seq(loaded_c, &state, Some(4)).unwrap();
+        assert!(!zombie_c.activated);
+        assert_eq!(
+            state.active_score_snapshot().unwrap().score_id.as_deref(),
+            Some(song_a.id.as_str())
+        );
+
+        // 6. Library restore clears active score and advances barrier so pre-restore opens are rejected.
+        state.clear_for_library_restore(Some(5)).unwrap();
+        let snap_after_restore = state.active_score_snapshot().unwrap();
+        assert_eq!(snap_after_restore.score_id, None);
+        assert_eq!(snap_after_restore.activation_seq, 5);
+        assert!(
+            crate::commands::library::open_score_with_seq(&library, &state, &song_a.id, Some(4))
+                .is_err()
+        );
+        // Post-restore open with seq=6 succeeds.
+        let reopened_after_restore = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(6),
+        )
+        .unwrap();
+        assert!(reopened_after_restore.activated);
+        assert_eq!(
+            state.active_score_snapshot().unwrap().score_id.as_deref(),
+            Some(song_a.id.as_str())
+        );
+    }
+
+    #[test]
+    fn backing_rebind_rejects_bad_audio_clears_cache_dedups_and_isolates_background_export() {
+        let dir = IsolatedDir::new("p02-backing-export");
+        let mut library = Library::open(&dir.0).expect("open isolated library");
+        let make_score = |title: &str| {
+            let mut score = Score::new_lyric_score();
+            score.title = title.into();
+            score
+        };
+        let wav_a = make_pcm_wav(|_| 6_000);
+        let wav_b = make_pcm_wav(|_| -10_000);
+        let song_a = library
+            .import(stringnote_score::PracticePack {
+                score: make_score("曲目A"),
+                audio: Some(wav_a.clone()),
+                backing: Some(sample_meta("a.wav")),
+            })
+            .expect("import A");
+        let song_b = library
+            .import(stringnote_score::PracticePack {
+                score: make_score("曲目B"),
+                audio: Some(wav_b.clone()),
+                backing: Some(sample_meta("b.wav")),
+            })
+            .expect("import B");
+        let library = Mutex::new(library);
+
+        let (audio, _outputs) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.75_f32.to_bits())),
+        );
+
+        // Activate A and start playback.
+        let opened_a = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(1),
+        )
+        .unwrap();
+        assert!(opened_a.activated);
+        let gen_a = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_a.id, "practice-view", None)
+            .unwrap();
+        let assets_before = std::fs::read_dir(dir.0.join("assets")).unwrap().count();
+        let old_guide_cache_ptr = Arc::as_ptr(&state.0.lock().unwrap().guide_cache);
+
+        // 1. Bad audio (corrupt or unsupported channel count) must fail BEFORE touching DB, assets, or BackingState.
+        assert!(crate::commands::validate_playable_backing(b"NOT_A_VALID_AUDIO").is_err());
+        assert!(crate::commands::validate_playable_backing(&crate::test_pcm_wav(4)).is_err());
+        assert_eq!(
+            library.lock().unwrap().score_meta(&song_a.id).unwrap().revision,
+            song_a.revision
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.0.join("assets")).unwrap().count(),
+            assets_before
+        );
+        assert!(state.0.lock().unwrap().backing_generation.check(gen_a).is_ok());
+
+        // 2. Stale revision on attach_backing fails without touching DB or BackingState.
+        let stale_err = library
+            .lock()
+            .unwrap()
+            .attach_backing(&song_a.id, song_a.revision + 99, "new.wav", wav_b.clone())
+            .err()
+            .unwrap();
+        assert!(!stale_err.to_string().is_empty());
+        assert!(state.0.lock().unwrap().backing_generation.check(gen_a).is_ok());
+
+        // 3. Rebinding A with identical audio reuses content-addressed asset, increments revision,
+        //    advances playback generation, and resets guide_cache so stale audio guides never persist.
+        let rebound_a = library
+            .lock()
+            .unwrap()
+            .attach_backing(&song_a.id, song_a.revision, "a-copy.wav", wav_a.clone())
+            .expect("duplicate attach succeeds");
+        assert_eq!(rebound_a.revision, song_a.revision + 1);
+        assert_eq!(
+            std::fs::read_dir(dir.0.join("assets")).unwrap().count(),
+            assets_before,
+            "duplicate audio must deduplicate on disk"
+        );
+        let refreshed_a = crate::commands::refresh_active(rebound_a, &state).unwrap();
+        assert!(refreshed_a.activated);
+        assert!(state.0.lock().unwrap().backing_generation.check(gen_a).is_err());
+        let new_guide_cache_ptr = Arc::as_ptr(&state.0.lock().unwrap().guide_cache);
+        assert_ne!(
+            old_guide_cache_ptr, new_guide_cache_ptr,
+            "rebinding active backing must invalidate old guide_cache"
+        );
+
+        // 4. Exporting B while A is active returns B's exact score & B's exact audio (never A's),
+        //    and stale revision is rejected.
+        let loaded_b = library.lock().unwrap().load(&song_b.id).unwrap();
+        assert_eq!(loaded_b.revision, song_b.revision);
+        let archive_b = loaded_b.pack.into_archive().unwrap();
+        let unpacked_b = stringnote_score::PracticePack::read(std::io::Cursor::new(archive_b)).unwrap();
+        assert_eq!(unpacked_b.score.title, "曲目B");
+        assert_eq!(unpacked_b.audio.as_deref(), Some(wav_b.as_slice()));
+        assert_eq!(
+            unpacked_b.backing.as_ref().map(|m| m.original_file_name.as_str()),
+            Some("b.wav")
+        );
+        assert!(
+            library
+                .lock()
+                .unwrap()
+                .export_score(&song_b.id, song_b.revision + 5)
+                .is_err()
+        );
+
+        // 5. Reopening the library from disk preserves the rebound backing metadata & revision.
+        drop(library);
+        let reopened_lib = Library::open(&dir.0).expect("reopen isolated library");
+        let persisted_a = reopened_lib.load_for_playback(&song_a.id).expect("load A after reopen");
+        assert_eq!(persisted_a.revision, song_a.revision + 1);
+        assert_eq!(
+            persisted_a.pack.backing.as_ref().map(|m| m.original_file_name.as_str()),
+            Some("a-copy.wav")
+        );
+        assert!(persisted_a.audio_path.as_ref().is_some_and(|p| p.is_file()));
+    }
+
+    #[test]
+    fn full_backup_restore_verifies_songs_history_sha256_live_pcm_playback_and_missing_backing_error() {
+        let src_dir = IsolatedDir::new("p03-src");
+        let dst_dir = IsolatedDir::new("p03-dst");
+        let ext_dir = IsolatedDir::new("p03-ext");
+
+        let restored_wav = make_pcm_wav(|frame| {
+            if frame < SAMPLE_RATE {
+                13_500
+            } else {
+                -13_500
+            }
+        });
+        let old_dst_wav = make_pcm_wav(|_| -20_000);
+
+        // 1. Build isolated source library with 3 songs, multi-step edit history, and playable WAV.
+        let (target_id, expected_sha256, backup_zip) = {
+            let mut src = Library::open(&src_dir.0).expect("open source library");
+            let mut s1 = Score::new_lyric_score();
+            s1.title = "恢复验证首曲".into();
+            s1.lines[0].edit_text("第一版歌词");
+            let e1 = src
+                .import(stringnote_score::PracticePack {
+                    score: s1,
+                    audio: Some(restored_wav.clone()),
+                    backing: Some(sample_meta("restored.wav")),
+                })
+                .expect("import s1");
+            let e1_id = e1.id.clone();
+            let sha = e1
+                .audio_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .expect("content-addressed sha256 filename")
+                .to_string();
+            assert_eq!(sha.len(), 64);
+            src.edit(&e1_id, e1.revision, |s| {
+                s.lines[0].edit_text("第二版歌词");
+                Ok(())
+            })
+            .expect("edit s1");
+            let mut s2 = Score::new_lyric_score();
+            s2.title = "恢复验证二曲".into();
+            src.import(stringnote_score::PracticePack {
+                score: s2,
+                audio: None,
+                backing: None,
+            })
+            .expect("import s2");
+            let mut s3 = Score::new_lyric_score();
+            s3.title = "恢复验证三曲".into();
+            src.import(stringnote_score::PracticePack {
+                score: s3,
+                audio: Some(restored_wav.clone()),
+                backing: Some(sample_meta("restored-3.wav")),
+            })
+            .expect("import s3");
+            let zip_path = ext_dir.0.join("full-backup.zip");
+            src.export_backup_to_path(&zip_path)
+                .expect("export full backup");
+            (e1_id, sha, zip_path)
+        };
+
+        // 2. Destination library starts with a different active playing song; restore clears it.
+        let (audio, outputs) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(1.0_f32.to_bits())),
+        );
+        {
+            let mut dst = Library::open(&dst_dir.0).expect("open destination library");
+            let mut old = Score::new_lyric_score();
+            old.title = "待替换旧曲".into();
+            let old_entry = dst
+                .import(stringnote_score::PracticePack {
+                    score: old,
+                    audio: Some(old_dst_wav),
+                    backing: Some(sample_meta("old.wav")),
+                })
+                .expect("import old song");
+            let dst_mutex = Mutex::new(dst);
+            crate::commands::library::open_score_with_seq(
+                &dst_mutex,
+                &state,
+                &old_entry.id,
+                Some(1),
+            )
+            .expect("activate old song");
+            assert_eq!(
+                state.active_score_snapshot().unwrap().score_id.as_deref(),
+                Some(old_entry.id.as_str())
+            );
+
+            let summary = dst_mutex
+                .lock()
+                .unwrap()
+                .restore_backup_from_path(&backup_zip)
+                .expect("restore backup into destination");
+            assert_eq!(summary.songs, 3);
+            assert_eq!(summary.assets, 1);
+            state
+                .clear_for_library_restore(Some(2))
+                .expect("clear playback ownership on restore");
+            assert_eq!(state.active_score_snapshot().unwrap().score_id, None);
+        }
+
+        // 3. Reopen restored library from disk and verify song count, content, history, SHA-256,
+        //    and live decoded PCM playback!
+        let restored_lib = Mutex::new(Library::open(&dst_dir.0).expect("reopen restored library"));
+        {
+            let mut lib = restored_lib.lock().unwrap();
+            assert_eq!(lib.song_count().unwrap(), 3);
+            let entry = lib.load(&target_id).expect("load restored song");
+            assert_eq!(entry.pack.score.title, "恢复验证首曲");
+            assert_eq!(entry.pack.score.lines[0].text, "第二版歌词");
+            assert_eq!(entry.history.step, 1);
+            assert!(entry.history.can_undo);
+            let actual_sha = entry
+                .audio_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .expect("restored sha256 filename");
+            assert_eq!(actual_sha, expected_sha256);
+            assert_eq!(entry.pack.audio.as_deref(), Some(restored_wav.as_slice()));
+
+            // Undo & redo history survives restore cleanly.
+            let undone = lib
+                .move_history(
+                    &target_id,
+                    entry.revision,
+                    stringnote_library::HistoryAction::Undo,
+                )
+                .expect("undo restored song");
+            assert_eq!(undone.score.lines[0].text, "第一版歌词");
+            let redone = lib
+                .move_history(
+                    &target_id,
+                    undone.revision,
+                    stringnote_library::HistoryAction::Redo,
+                )
+                .expect("redo restored song");
+            assert_eq!(redone.score.lines[0].text, "第二版歌词");
+        }
+
+        let opened = crate::commands::library::open_score_with_seq(
+            &restored_lib,
+            &state,
+            &target_id,
+            Some(3),
+        )
+        .expect("open restored song");
+        assert!(opened.activated);
+        let generation = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&target_id, "practice", None)
+            .expect("claim restored backing");
+        start_backing_for_state(
+            &state,
+            &restored_lib,
+            BackingRequest {
+                generation,
+                speed: 1.0,
+                loop_range: None,
+                volume: 1.0,
+                sync: None,
+                paused: false,
+                position: Some(0.05),
+            },
+        )
+        .expect("start playback on restored backing");
+        let mut samples = outputs.try_recv().expect("created restored playback stream");
+        let rendered: Vec<f32> = samples.by_ref().take(512).collect();
+        assert_eq!(rendered.len(), 512);
+        assert!(
+            rendered.iter().any(|&s| s > 0.25),
+            "restored WAV playback should render expected positive PCM samples"
+        );
+
+        // 4. Simulate missing backing file on disk: score still opens cleanly, playback reports
+        //    an explicit replaceable-audio error instead of panicking or hiding the score.
+        let audio_file = dst_dir.0.join("assets").join(&expected_sha256);
+        std::fs::remove_file(&audio_file).expect("remove isolated backing asset");
+        let reopened = crate::commands::library::open_score_with_seq(
+            &restored_lib,
+            &state,
+            &target_id,
+            Some(4),
+        )
+        .expect("score with missing backing file must still open");
+        assert_eq!(reopened.score.title, "恢复验证首曲");
+        let play_err = state
+            .validate_loop_end_for(&target_id, 0.5)
+            .unwrap_err();
+        assert!(
+            play_err.contains("已保存的伴奏无法播放，可更换音频"),
+            "unexpected missing-backing error: {play_err}"
+        );
+    }
 }
 
 mod playback_generation_tests {

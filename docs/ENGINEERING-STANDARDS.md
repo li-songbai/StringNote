@@ -96,6 +96,8 @@ app/Xianpu.Tauri/src/
   - **局部状态就近存放**：表单草稿、下拉开关、临时筛选等仅限单组件使用的状态留在组件内 `useState`，不过度全局化。
 
 ### 3.3 TypeScript 与 IPC 封装
+- 当前曲谱编辑由 [React 适配层](../app/Xianpu.Tauri/src/hooks/use-score-mutations.ts)接收交互，[编辑服务](../app/Xianpu.Tauri/src/services/score-edits.ts)处理排队、版本检查与回包。服务通过注入的函数访问 IPC，保持可在无 WebView 环境下测试。组件通过 `useSession` 读取当前曲谱，禁止将异步任务开始时的旧整谱重新写回。
+- 新增曲谱编辑命令时在[共享类型](../app/Xianpu.Tauri/src/api/score-types.ts)声明入参，经[命令适配器](../app/Xianpu.Tauri/src/api/score-commands.ts)发送。修改非当前曲目需显式携带目标 ID 和修订号，不能隐式激活该曲。
 - **【必须】保持严格类型检查**：维持 `tsconfig.json` 的 `strict: true`，避免无原因使用 `any`；扩展 shadcn/原生控件 props 时优先使用 `React.ComponentProps<typeof Button>`。
 - **【建议】收敛 IPC 调用层**：新功能尽量将 `invoke("...")` 封装到 `src/api/` 下的强类型函数中，而不是在组件 JSX 中散写裸命令字符串，方便重构命令名、统一错误处理及编写单元测试。
 

@@ -84,6 +84,7 @@ pub(crate) fn peek(app: &AppHandle) -> Result<super::AndroidIncoming, String> {
 }
 
 pub(crate) fn consume(app: &AppHandle, token: &str, accept: bool,
+    activation_seq: Option<u64>,
     backing: &State<'_, BackingState>, library: &State<'_, Mutex<Library>>,
 ) -> Result<Option<ImportedScore>, String> {
     use std::io::Read;
@@ -115,7 +116,13 @@ pub(crate) fn consume(app: &AppHandle, token: &str, accept: bool,
     if bytes.len() > MAX_IMPORT_BYTES || !bytes.starts_with(b"PK") {
         return Err("请选择 64 MiB 以内的弦笺练琴包。".into());
     }
-    crate::store_import(crate::decode_imported_score(&bytes)?, library, backing).map(Some)
+    crate::store_import_with_seq(
+        crate::decode_imported_score(&bytes)?,
+        library,
+        backing,
+        activation_seq,
+    )
+    .map(Some)
 }
 
 pub(crate) fn share(app: &AppHandle, library: &State<'_, Mutex<Library>>, id: &str, revision: i64) -> Result<(), String> {

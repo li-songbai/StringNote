@@ -1,3 +1,6 @@
+import "./score-session";
+import "./score-activation";
+import "./score-io-p02";
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";
@@ -43,7 +46,7 @@ import {
   scoreBaseBpmMismatch,
 } from "../src/backing-tempo";
 import { computePlayheadScrollTop } from "../src/playhead-scroll";
-import { createSerialQueue, describeComposeCommand } from "../src/command-queue";
+import { createSerialQueue, matchesEditTarget, describeComposeCommand } from "../src/command-queue";
 import { clearGuitarSampleCache, loadGuitarSamples, warmGuitarSamples, woodblockSamples } from "../src/guitar-sample-bank";
 import { darkScorePalette, lightScorePalette, scorePaletteForTheme } from "../src/score-palette";
 import { resolveScreenReflowWidth } from "../src/reading-mode";
@@ -494,6 +497,33 @@ const composed: Score = {
     { Text: "", AltLyrics: [], Chords: [] },
   ],
 };
+if (process.env.STRINGNOTE_LAYOUT_BENCH === "1") {
+  const large = { ...composed, Lines: Array.from({ length: 1000 }, (_, i) => ({
+    Text: `合成歌词第${i}行`, AltLyrics: [], Chords: [{ Name: "Am", Position: 1, BeforeChar: false }],
+  })) };
+  let calls = 0;
+  const probe = { getContext: () => ({ ...canvasContext, measureText(text: string) {
+    calls++;
+    return canvasContext.measureText(text);
+  } }) } as unknown as HTMLCanvasElement;
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) layoutScore(probe, large);
+  console.log("LAYOUT_BENCH", { ms: performance.now() - start, calls });
+}
+// Prefix advances include kerning. Surrogate pairs occupy one glyph but two UTF-16 offsets.
+{
+  const measured: string[] = [];
+  const probe = { getContext: () => ({ ...canvasContext, measureText(text: string) {
+    measured.push(text);
+    return { width: Array.from(text).length * 20 - (text.startsWith("AV") ? 3 : 0) };
+  } }) } as unknown as HTMLCanvasElement;
+  const layout = layoutScore(probe, { Title: "Test", TabSections: [],
+    Lines: [{ Text: "AV😀尾", Chords: [], AltLyrics: [] }] });
+  const slots = scoreEditRows(layout)[0].slots;
+  assert.deepEqual(slots.map(slot => slot.position), [0, 1, 2, 4, 5]);
+  assert.equal(Math.round(slots[1].width * layout.paperWidth / 100), 17);
+  assert.equal(measured.filter(text => text === "AV").length, 1);
+}
 const scoreLayout = layoutScore(canvas, composed);
 const editRows = scoreEditRows(scoreLayout);
 const alternateEditRows = scoreEditRows(scoreLayout, undefined, true).filter((row) => row.verse !== 0);
@@ -2408,15 +2438,30 @@ function testLyricMidiNativePitches() {
   assert.equal(describeComposeCommand("edit_chord", { edit: { kind: "remove" } }), "删除和弦");
   assert.equal(describeComposeCommand("move_chord", {}), "移动和弦");
   void (async () => {
-    const queue = createSerialQueue(2);
+    const queue = createSerialQueue();
     const order: number[] = [];
-    const p1 = queue.enqueue(async () => { await new Promise((r) => setTimeout(r, 15)); order.push(1); return 1; });
-    const p2 = queue.enqueue(async () => { order.push(2); return 2; });
-    const p3 = queue.enqueue(async () => { order.push(3); return 3; });
-    const p4 = queue.enqueue(async () => { order.push(4); return 4; }); // exceeds maxPending=2 -> dropped cleanly
-    const settled = await Promise.all([p1, p2, p3, p4]);
-    assert.deepEqual(order, [1, 2, 3]);
-    assert.deepEqual(settled, [1, 2, 3, undefined]);
+    const tasks = Array.from({ length: 7 }, (_, index) => queue.enqueue(async () => {
+      if (index === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+      order.push(index);
+      return index;
+    }));
+    assert.equal(queue.pendingCount(), 6);
+    assert.deepEqual(await Promise.all(tasks), [0, 1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(order, [0, 1, 2, 3, 4, 5, 6]);
+    const failed = queue.enqueue(async () => { throw new Error("failed"); });
+    const continued = queue.enqueue(async () => 8);
+    await assert.rejects(failed, /failed/);
+    assert.equal(await continued, 8);
+    const limited = createSerialQueue(0);
+    const first = limited.enqueue(async () => 1);
+    await assert.rejects(limited.enqueue(async () => 2), /未执行/);
+    assert.equal(await first, 1);
+    const current = { id: "A", revision: 3 };
+    assert.equal(matchesEditTarget({ id: "A" }, current), true);
+    assert.equal(matchesEditTarget({ id: "B" }, current), false);
+    assert.equal(matchesEditTarget({ id: "A", revision: 2 }, current), false);
+    assert.equal(matchesEditTarget(current, null), false);
+    assert.equal(matchesEditTarget(current, current), true);
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

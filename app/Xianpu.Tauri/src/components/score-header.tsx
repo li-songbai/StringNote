@@ -1,3 +1,5 @@
+import type { ScoreHeaderEdit } from "@/api/score-types";
+export type { ScoreHeaderEdit } from "@/api/score-types";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Sparkles } from "lucide-react";
@@ -5,11 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Score } from "@/score";
-
-export type ScoreHeaderEdit =
-  | { kind: "originalKey" | "selectedKey"; value: string }
-  | { kind: "capo"; fret: number }
-  | { kind: "bpm"; value: number };
 
 const notes = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"];
 const EMPTY_VALUE = "__empty__";

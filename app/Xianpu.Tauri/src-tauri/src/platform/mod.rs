@@ -30,12 +30,13 @@ pub(crate) fn android_incoming(app: tauri::AppHandle) -> Result<AndroidIncoming,
 
 #[tauri::command(async)]
 pub(crate) fn android_import_incoming(app: tauri::AppHandle, token: String, accept: bool,
+    activation_seq: Option<u64>,
     backing: tauri::State<'_, crate::BackingState>, library: tauri::State<'_, crate::Mutex<crate::Library>>,
 ) -> Result<Option<crate::ImportedScore>, String> {
     #[cfg(target_os = "android")]
-    { android::consume(&app, &token, accept, &backing, &library) }
+    { android::consume(&app, &token, accept, activation_seq, &backing, &library) }
     #[cfg(not(target_os = "android"))]
-    { let _ = (app, token, accept, backing, library); Err("此功能仅适用于 Android。".into()) }
+    { let _ = (app, token, accept, activation_seq, backing, library); Err("此功能仅适用于 Android。".into()) }
 }
 
 #[tauri::command(async)]

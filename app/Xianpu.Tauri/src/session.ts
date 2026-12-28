@@ -1,24 +1,9 @@
-import { create } from "zustand";
-import type { Score } from "./score";
-import type { TabBar, TabSection, tabColumnExpression } from "./tab";
-
-export interface BackingInfo {
-  bpm: number;
-  syncOffset: number;
-  loopA: number | null;
-  loopB: number | null;
-  speedRatio?: number | null;
-  trackName?: string;
-}
-
-export type ScoreState = {
-  revision: number;
-  score: Score;
-  history: { step: number; canUndo: boolean; canRedo: boolean };
-  backing?: BackingInfo | null;
-};
-export type OpenScore = ScoreState & { id: string; backing: BackingInfo | null };
-export type Message = (text: string, error?: boolean) => void;
+import { create, useStore } from "zustand";
+import { scoreSession } from "./services/score-session";
+export type {
+  BackingInfo, Message, OpenScore, ScoreState, TabBarSettings, TabColumnMark, TabEdit,
+  TabPlacement, TabTechniqueShortcut, Transpose,
+} from "./api/score-types";
 
 export const practiceVolumeDefaults = { audition: 75, backing: 70, metronome: 70 } as const;
 
@@ -73,62 +58,11 @@ export const guitarTones: { value: GuitarTone; label: string }[] = [
   { value: "steel", label: "木吉他" }, { value: "nylon", label: "古典尼龙" },
   { value: "electric", label: "电吉他清音" }, { value: "overdrive", label: "电吉他过载" },
 ];
-export type Transpose = { kind: "semitones"; amount: number } | { kind: "keys"; fromKey: string; toKey: string };
-export type TabColumnMark = "dotted" | "accent" | "palmMute" | "letRing" | "rest";
-export type TabTechniqueShortcut = "bend" | "vibrato" | "tap" | "harmonic" | "ghostNote" | "slideOut";
-export type TabEdit = { kind: "addSection"; placement?: TabPlacement } | { kind: "addBar"; section: number }
-  | { kind: "insertSection"; placement: TabPlacement; source: TabSection }
-  | { kind: "setVisibility"; visible: boolean }
-  | { kind: "duplicateSection"; section: number }
-  | { kind: "configureBar"; section: number; bar: number; settings: TabBarSettings }
-  | { kind: "applyBarPattern"; section: number; bar: number; pattern: "strum44" | "arpeggio44" | "arpeggio34" }
-  | { kind: "resizeGrid"; section: number; bar?: number; columns: number }
-  | { kind: "shiftSlot"; section: number; bar: number; column: number; insert: boolean }
-  | { kind: "importAscii"; section: number; text: string }
-  | { kind: "importFragment"; section: number; text: string }
-  | { kind: "setChordMark"; section: number; bar: number; column: number; text: string }
-  | { kind: "insertBar"; section: number; afterBar: number }
-  | { kind: "duplicateBar" | "removeBar" | "clearBar"; section: number; bar: number }
-  | { kind: "duplicateBarBlock"; section: number; startBar: number; endBar: number; afterBar: number }
-  | { kind: "pasteBar"; section: number; bar: number; source: TabBar }
-  | { kind: "configureSection"; section: number; title: string; placement: TabPlacement;
-      timeSignature?: string; showRhythmStems?: boolean; openStringMidi?: number[] }
-  | { kind: "removeSection"; section: number }
-  | { kind: "setRhythm"; section: number; bar: number; column: number; duration: number; dotted: boolean; rest: boolean;
-      expression?: ReturnType<typeof tabColumnExpression> }
-  | { kind: "toggleColumnMark"; section: number; bar: number; column: number; mark: TabColumnMark }
-  | { kind: "setArticulation"; section: number; bar: number; column: number; stringIndex: number; technique?: number; link?: number;
-      grace?: { fret: string; link: number } }
-  | { kind: "cycleNoteTechnique"; section: number; bar: number; column: number; stringIndex: number; shortcut: TabTechniqueShortcut }
-  | { kind: "setConnectedFret"; section: number; bar: number; column: number; stringIndex: number; fret: number;
-      grace?: { fret: string; link: 1 | 2 | 3 } }
-  | { kind: "moveFret"; section: number; bar: number; column: number; stringIndex: number; targetString: number }
-  | { kind: "setFret"; section: number; bar: number; column: number; stringIndex: number; fret: string };
-export type TabPlacement = { kind: "intro" | "outro" } | { kind: "interlude"; afterLine: number };
-export type TabBarSettings = {
-  marker: string; timeSignature: string; repeatStart: boolean; repeatEnd: boolean; repeatCount: number; alternateEnding: number;
-  preserveImportedEnding?: boolean;
-};
-
-export const useSession = create<{
-  current: OpenScore | null;
-  open: (current: OpenScore) => void;
-  clear: () => void;
-  acceptEdit: (id: string, edited: ScoreState) => void;
-}>((set) => ({
-  current: null,
-  open: (current) => set({ current }),
-  clear: () => set({ current: null }),
-  acceptEdit: (id, edited) => set(({ current }) =>
-    current?.id === id ? {
-      current: {
-        ...current,
-        ...edited,
-        backing: edited.backing !== undefined ? edited.backing : current.backing,
-      },
-    } : {},
-  ),
-}));
+// React sees a read-only projection. Only the session service commits results.
+export const useSession = Object.assign(
+  <T>(select: (state: ReturnType<typeof scoreSession.getState>) => T) => useStore(scoreSession, select),
+  { getState: scoreSession.getState },
+);
 
 export type GuideVisit = { section: number; bar: number; start: number; end: number; columns: [number, number, number, number][] };
 export type GuideTimeline = { visits: GuideVisit[]; loop: [number, number] | null; idle?: boolean };

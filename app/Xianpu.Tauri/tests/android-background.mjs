@@ -112,7 +112,10 @@ const slowTab = android.playAndroidTabPreview("paper-tab", "A", generation => {
 const cancelledTab = assert.rejects(slowTab, /试听已被系统中断/);
 await turn();
 emit({ position: null, keepBacking: false });
-await android.playAndroidTabPreview("paper-tab", "A", async generation => { assert.equal(generation, 2); });
+const currentGeneration = await android.playAndroidTabPreview("paper-tab", "A", async generation => {
+  assert.equal(generation, 2);
+});
+assert.equal(currentGeneration, 2, "controls must target the generation that started playback");
 completeTab();
 await cancelledTab;
 assert.equal(calls.filter(row => row.command === "stop_tab_preview").length, 0);

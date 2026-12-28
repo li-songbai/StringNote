@@ -72,6 +72,11 @@ impl Score {
     }
 
     pub fn edit_header(&mut self, edit: ScoreHeaderEdit) -> Result<(), &'static str> {
+        self.edit_header_changed(edit).map(|_| ())
+    }
+
+    /// Compare only the normalized field being written, including missing vs empty.
+    pub fn edit_header_changed(&mut self, edit: ScoreHeaderEdit) -> Result<bool, &'static str> {
         let normalize_key = |value: &str| {
             if value.trim().is_empty() {
                 Ok(String::new())
@@ -79,9 +84,19 @@ impl Score {
                 chord_transpose::normalized_key(value).ok_or("调号无效。")
             }
         };
-        match edit {
-            ScoreHeaderEdit::OriginalKey { value } => self.original_key = normalize_key(&value)?,
-            ScoreHeaderEdit::SelectedKey { value } => self.selected_key = normalize_key(&value)?,
+        let changed = match edit {
+            ScoreHeaderEdit::OriginalKey { value } => {
+                let key = normalize_key(&value)?;
+                let changed = self.original_key != key;
+                self.original_key = key;
+                changed
+            }
+            ScoreHeaderEdit::SelectedKey { value } => {
+                let key = normalize_key(&value)?;
+                let changed = self.selected_key != key;
+                self.selected_key = key;
+                changed
+            }
             ScoreHeaderEdit::Capo { fret } => {
                 if fret > 12 {
                     return Err("变调夹须在 0–12 品。");
@@ -91,16 +106,16 @@ impl Score {
                 } else {
                     fret.to_string()
                 };
-                self.other.insert("Capo".into(), value.into());
+                self.other.insert("Capo".into(), value.clone().into()) != Some(value.into())
             }
             ScoreHeaderEdit::Bpm { value } => {
                 if value != 0 && !(30..=240).contains(&value) {
                     return Err("BPM 须在 30–240。");
                 }
-                self.other.insert("Bpm".into(), value.into());
+                self.other.insert("Bpm".into(), value.into()) != Some(value.into())
             }
-        }
-        Ok(())
+        };
+        Ok(changed)
     }
 
     pub fn bpm(&self) -> Option<i32> {

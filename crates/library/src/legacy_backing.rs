@@ -1,4 +1,4 @@
-use crate::{Library, MAX_DECK_AUDIO_BYTES, RealSongSettings, RealSongTrack, Result, hex_digest,
+use crate::{CreatedAssets, Library, MAX_DECK_AUDIO_BYTES, RealSongSettings, RealSongTrack, Result, hex_digest,
     legacy::readonly_legacy_snapshot, real_song::insert_track, store_asset_bytes, store_audio};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
@@ -184,6 +184,7 @@ impl Library {
             WHERE (?1 IS NULL OR t.song_id = ?1)
             ORDER BY t.last_played_at DESC, t.id");
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = CreatedAssets::default();
         let legacy_target = if let Some(song_id) = song_id {
             let (legacy_id, bound): (Option<String>, bool) = tx.query_row(
                 "SELECT legacy_id, (audio_sha256 IS NOT NULL OR backing_json IS NOT NULL)
@@ -259,7 +260,7 @@ impl Library {
                 let name = if name.is_empty() { "未命名真歌".into() } else { name };
                 let (root, minor) = legacy_key(&confirmed).unzip();
                 let range = range.filter(|&(_, b)| b <= 86_400.0);
-                let hash = store_asset_bytes(&tx, &self.assets, &bytes)?;
+                let hash = store_asset_bytes(&tx, &self.assets, &bytes, &mut created)?;
                 let track = RealSongTrack {
                     id: hash, name, mime: deck_mime(&relative).into(), added, bytes: size,
                     settings: RealSongSettings {
@@ -290,7 +291,8 @@ impl Library {
             if (-600.0..=36_000.0).contains(&offset) { backing.sync_offset_sec = offset; }
             let bpm: i32 = row.get(8)?;
             if (24..=240).contains(&bpm) { backing.base_bpm = bpm; }
-            let hash = store_audio(&tx, &self.assets, &bytes)?;
+            let hash = store_audio(&tx, &self.assets, &bytes, &mut created)?;
+            crate::history::forget_bpm(&tx, &id)?;
             tx.execute(
                 "UPDATE songs SET audio_sha256 = ?2, backing_json = ?3, revision = revision + 1 WHERE id = ?1",
                 params![id, hash, serde_json::to_string(&backing)?],
@@ -301,6 +303,7 @@ impl Library {
             result.unmatched = 1;
         }
         tx.commit()?;
+        created.commit();
         Ok(result)
     }
 }

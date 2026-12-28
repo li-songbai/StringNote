@@ -1,4 +1,4 @@
-use crate::{Entry, Library, Result, store_audio};
+use crate::{CreatedAssets, Entry, Library, Result, store_audio};
 use rusqlite::{TransactionBehavior, params};
 use stringnote_score::{BackingMetadata, PracticePack, Score, ScoreDetails, ScoreHeaderEdit};
 
@@ -74,6 +74,7 @@ impl Library {
 
         // Preserve the key of real arrangements. Only fill an unset/default key on a draft.
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = CreatedAssets::default();
         let updated = Self::edit_in_transaction(&tx, id, revision, |score| {
             let is_draft = score.lines.iter().all(|line| line.chords.is_empty()) && score.tab_sections.is_empty();
             if let Some(key) = key.as_deref().filter(|_| is_draft
@@ -84,13 +85,15 @@ impl Library {
             Ok(())
         })?;
         let metadata = settings.metadata(&updated.score, filename, &audio, key.as_deref())?;
-        let hash = store_audio(&tx, &self.assets, &audio)?;
+        let hash = store_audio(&tx, &self.assets, &audio, &mut created)?;
         let next_revision = revision + 1;
+        crate::history::forget_bpm(&tx, id)?;
         tx.execute(
             "UPDATE songs SET audio_sha256 = ?2, backing_json = ?3, revision = ?4 WHERE id = ?1",
             params![id, hash, serde_json::to_string(&metadata)?, next_revision],
         )?;
         tx.commit()?;
+        created.commit();
         Ok(Entry {
             id: id.into(),
             revision: next_revision,

@@ -15,6 +15,7 @@ use stringnote_score::{PracticePack, Score, decode_score_file};
 use tauri::ipc::{InvokeBody, Request};
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const STALE_ACTIVATION_ERROR: &str = "曲谱切换请求已过期。";
 
 #[derive(Serialize)]
 pub(crate) struct ImportedScore {
@@ -23,13 +24,24 @@ pub(crate) struct ImportedScore {
     pub(crate) score: Score,
     pub(crate) history: HistoryState,
     pub(crate) backing: Option<BackingInfo>,
+    pub(crate) activated: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn activate(entry: Entry, backing: &BackingState) -> Result<ImportedScore, String> {
-    let backing_info = backing.replace(
-        Some(entry.id.clone()),
+    activate_with_seq(entry, backing, None)
+}
+
+pub(crate) fn activate_with_seq(
+    entry: Entry,
+    backing: &BackingState,
+    activation_seq: Option<u64>,
+) -> Result<ImportedScore, String> {
+    let (backing_info, activated) = backing.activate_with_seq(
+        entry.id.clone(),
         entry.audio_path,
         entry.pack.backing,
+        activation_seq,
     )?;
     Ok(ImportedScore {
         id: entry.id,
@@ -37,7 +49,40 @@ pub(crate) fn activate(entry: Entry, backing: &BackingState) -> Result<ImportedS
         score: entry.pack.score,
         history: entry.history,
         backing: backing_info,
+        activated,
     })
+}
+
+pub(crate) fn refresh_active(
+    entry: Entry,
+    backing: &BackingState,
+) -> Result<ImportedScore, String> {
+    let (backing_info, activated) =
+        backing.refresh_if_score(&entry.id, entry.audio_path, entry.pack.backing)?;
+    Ok(ImportedScore {
+        id: entry.id,
+        revision: entry.revision,
+        score: entry.pack.score,
+        history: entry.history,
+        backing: backing_info,
+        activated,
+    })
+}
+
+pub(crate) fn activation_seq_header(request: &Request<'_>) -> Result<Option<u64>, String> {
+    let Some(raw) = request.headers().get("x-activation-seq") else {
+        return Ok(None);
+    };
+    let text = raw
+        .to_str()
+        .map_err(|_| "曲谱切换序号无效。".to_string())?
+        .trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse::<u64>()
+        .map(Some)
+        .map_err(|_| "曲谱切换序号无效。".to_string())
 }
 
 pub(crate) fn upload<'a>(
@@ -114,10 +159,11 @@ pub(crate) fn validate_practice_pack_audio(pack: &PracticePack) -> Result<(), St
     }
 }
 
-pub(crate) fn store_import(
+pub(crate) fn store_import_with_seq(
     pack: PracticePack,
     library: &Mutex<Library>,
     backing: &BackingState,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
     validate_practice_pack_audio(&pack)?;
     let entry = library
@@ -125,7 +171,7 @@ pub(crate) fn store_import(
         .map_err(|error| error.to_string())?
         .import(pack)
         .map_err(|error| error.to_string())?;
-    activate(entry, backing)
+    activate_with_seq(entry, backing, activation_seq)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
