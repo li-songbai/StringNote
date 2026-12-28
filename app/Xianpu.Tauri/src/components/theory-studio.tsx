@@ -37,6 +37,7 @@ import { chordDegreeName, parseKeyName } from "@/harmony";
 import { ChordAnatomy, StudioPills, TheoryNotebook, type AnatomyNote, type AnatomyPlayback } from "@/components/theory-workbench";
 import { legacyNotebookCards, mergeNotebookCards, notebookSummary, type NotebookSnapshot as Snapshot } from "@/theory-notebook";
 import { changeNotebook, flushNotebook, initializeNotebook, useNotebook } from "@/notebook-store";
+import { createTheoryTaskGate } from "@/services/theory-session";
 import "./theory-studio.css";
 
 type Tuning = keyof typeof guitarTunings;
@@ -121,7 +122,24 @@ export function TheoryStudio({
   const notesImport = useRef(false);
   const [compact, setCompact] = useState(() => window.innerHeight <= 860);
   const [boardCollapsed, setBoardCollapsed] = useState(false);
+  const [isShortViewport, setIsShortViewport] = useState(() => window.innerHeight <= 680);
+  const [boardControlsOpen, setBoardControlsOpen] = useState(() => !(mode === "drill" && window.innerHeight <= 680));
+  const boardControlsTouchedRef = useRef(false);
   const boardViewTouchedRef = useRef(false);
+  useEffect(() => {
+    const onResize = () => {
+      const short = window.innerHeight <= 680;
+      setIsShortViewport(short);
+      if (!boardViewTouchedRef.current && short) {
+        setCompact(true);
+      }
+      if (!boardControlsTouchedRef.current) {
+        setBoardControlsOpen(!(mode === "drill" && short));
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mode]);
   const boardView: "full" | "compact" | "hidden" = boardCollapsed ? "hidden" : compact ? "compact" : "full";
   const selectBoardView = useCallback((next: "full" | "compact" | "hidden") => {
     boardViewTouchedRef.current = true;
@@ -600,36 +618,56 @@ export function TheoryStudio({
   const requestedChord = currentLesson ? currentLesson.chord : layer === "chord" ? chord : undefined;
   const pinnedLessonShape = currentLesson?.frets;
 
+  const chordShapesGate = useMemo(() => createTheoryTaskGate(), []);
+  const chordIdentifyGate = useMemo(() => createTheoryTaskGate(), []);
+
   useEffect(() => {
-    if (!requestedChord || pinnedLessonShape) return;
-    let mounted = true;
+    if (!requestedChord || pinnedLessonShape) {
+      chordShapesGate.invalidate();
+      setLoading(false);
+      return;
+    }
     setShapes([]);
     setShapeIndex(0);
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void invoke<Shape[]>("theory_chord_shapes", { name: requestedChord, tuning })
-        .then((result) => { if (mounted) {
-          setShapes(result);
-          setShapeKey(queryKey);
-          setShapeIndex(Math.min(pendingShape.current, Math.max(0, result.length - 1)));
-          pendingShape.current = 0;
-        } })
-        .catch((error) => { if (mounted) { setShapes([]); setShapeKey(queryKey); message(String(error), true); } })
-        .finally(() => { if (mounted) setLoading(false); });
+      void chordShapesGate.run(() => invoke<Shape[]>("theory_chord_shapes", { name: requestedChord, tuning }))
+        .then((res) => {
+          if (res.stale) return;
+          if (res.ok) {
+            setShapes(res.value);
+            setShapeKey(queryKey);
+            setShapeIndex(Math.min(pendingShape.current, Math.max(0, res.value.length - 1)));
+            pendingShape.current = 0;
+          } else {
+            setShapes([]);
+            setShapeKey(queryKey);
+            message(String(res.error), true);
+          }
+          setLoading(false);
+        });
     }, 140);
-    return () => { mounted = false; window.clearTimeout(timer); };
-  }, [requestedChord, pinnedLessonShape, queryKey, tuning, message]);
+    return () => {
+      chordShapesGate.invalidate();
+      window.clearTimeout(timer);
+    };
+  }, [requestedChord, pinnedLessonShape, queryKey, tuning, message, chordShapesGate]);
 
   useEffect(() => {
-    if (layer !== "identify") return;
-    let mounted = true;
+    if (layer !== "identify") {
+      chordIdentifyGate.invalidate();
+      return;
+    }
     setIdentified([]);
     const notes = picked.flatMap((fret, string) => fret === null ? [] : [tuning[string] + fret]);
-    void invoke<string[]>("theory_identify_chord", { notes })
-      .then((result) => { if (mounted) setIdentified(result); })
-      .catch((error) => { if (mounted) message(String(error), true); });
-    return () => { mounted = false; };
-  }, [layer, picked, tuning, message]);
+    void chordIdentifyGate.run(() => invoke<string[]>("theory_identify_chord", { notes }))
+      .then((res) => {
+        if (res.stale) return;
+        if (res.ok) setIdentified(res.value);
+        else message(String(res.error), true);
+      });
+    return () => { chordIdentifyGate.invalidate(); };
+  }, [layer, picked, tuning, message, chordIdentifyGate]);
 
   useEffect(() => () => {
     timers.current.forEach((timer) => window.clearTimeout(timer));
@@ -828,6 +866,23 @@ export function TheoryStudio({
         <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
       </div>
       <div className="fretboard-command-group" role="group" aria-label="指板视图与设置">
+        {!compactAndroid && !boardIsCollapsed && (isShortViewport || mode === "drill") && (
+          <Button
+            type="button"
+            size="sm"
+            variant={boardControlsOpen ? "secondary" : "outline"}
+            aria-expanded={boardControlsOpen}
+            aria-controls={`${workbenchId}-board-controls`}
+            title={boardControlsOpen ? "收起调号、音阶与把位参数条" : "展开调号、音阶与把位参数条"}
+            onClick={() => {
+              boardControlsTouchedRef.current = true;
+              setBoardControlsOpen((open) => !open);
+            }}
+          >
+            <span>调号/把位</span>
+            <ChevronDown className={`size-3.5 transition-transform ${boardControlsOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+          </Button>
+        )}
         {!compactAndroid ? (
           <Popover>
             <PopoverTrigger asChild>
@@ -1303,8 +1358,12 @@ export function TheoryStudio({
           </div>
         </div>}
 
-        {!landscapeLearning && !boardIsCollapsed && !drillFocusActive && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
-          hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>}
+        {!landscapeLearning && !boardIsCollapsed && !drillFocusActive && (compactAndroid || boardControlsOpen) && (
+          <div id={`${workbenchId}-board-controls`}>
+            <AndroidDisclosure compact={compactAndroid} label="调号和把位"
+              hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>
+          </div>
+        )}
       </div>
 
       {!drillFocusActive && <div className="theory-workbench-nav">

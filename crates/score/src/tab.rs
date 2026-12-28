@@ -185,7 +185,7 @@ pub struct TabNote {
 pub struct TabColumnMeta {
     #[serde(alias = "column")]
     pub column: i32,
-    #[serde(alias = "isRest")]
+    #[serde(alias = "isRest", deserialize_with = "null_as_default")]
     pub is_rest: bool,
     #[serde(flatten)]
     pub(super) other: Map<String, Value>,

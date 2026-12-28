@@ -56,12 +56,71 @@ export function StudioInspectorHostProvider({
   );
 }
 
+const ACTIVATABLE_TRIGGER_SELECTOR = 'button, [role="button"], summary, a[href]';
+
+let returnedDialogFocusGuard: { element: HTMLElement; cleanup: () => void } | null = null;
+
+function clearReturnedDialogFocusGuard() {
+  if (!returnedDialogFocusGuard) return;
+  const active = returnedDialogFocusGuard;
+  returnedDialogFocusGuard = null;
+  active.cleanup();
+}
+
+/**
+ * Marks a trigger button that just received restored focus after a dialog or
+ * inspector closed. Keeps native keyboard focus on the trigger (so Tab order
+ * and Enter activation remain intact) while preventing the very first Space
+ * press from accidentally re-clicking the old trigger button (UI-06).
+ */
+export function markReturnedDialogFocus(target: HTMLElement) {
+  clearReturnedDialogFocusGuard();
+  const trigger = target.closest<HTMLElement>(ACTIVATABLE_TRIGGER_SELECTOR);
+  if (!trigger) return;
+  const doc = trigger.ownerDocument;
+  const onBlur = () => clearReturnedDialogFocusGuard();
+  const onPointerDown = () => clearReturnedDialogFocusGuard();
+  const onEnterOrNav = (event: KeyboardEvent) => {
+    if (event.code !== "Space") clearReturnedDialogFocusGuard();
+  };
+  trigger.addEventListener("blur", onBlur, { once: true });
+  doc.addEventListener("pointerdown", onPointerDown, { capture: true, once: true });
+  trigger.addEventListener("keydown", onEnterOrNav, { once: true });
+  returnedDialogFocusGuard = {
+    element: trigger,
+    cleanup: () => {
+      trigger.removeEventListener("blur", onBlur);
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      trigger.removeEventListener("keydown", onEnterOrNav);
+    },
+  };
+}
+
+/**
+ * Checks whether a Space keydown landed on a trigger that just received
+ * restored focus from a closed dialog. If so, clears the one-shot guard and
+ * suppresses any native Space keyup click on that trigger.
+ */
+export function consumePostDialogSpaceGuard(target: EventTarget | null): boolean {
+  if (!returnedDialogFocusGuard || !(target instanceof Node)) return false;
+  const guarded = returnedDialogFocusGuard.element;
+  if (!guarded.contains(target)) return false;
+  clearReturnedDialogFocusGuard();
+  const doc = guarded.ownerDocument;
+  const suppressKeyUp = (event: KeyboardEvent) => {
+    if (event.code !== "Space") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  doc.addEventListener("keyup", suppressKeyUp, { capture: true, once: true });
+  window.setTimeout(() => doc.removeEventListener("keyup", suppressKeyUp, true), 600);
+  return true;
+}
+
 function hasOpenNestedPopup(root: HTMLElement): boolean {
-  return Boolean(
-    root.querySelector(
-      '[role="listbox"][data-state="open"], [role="menu"][data-state="open"], [data-slot="popover-content"][data-state="open"]',
-    ),
-  );
+  const selector =
+    '[role="listbox"][data-state="open"], [role="menu"][data-state="open"], [data-slot="popover-content"][data-state="open"]';
+  return Boolean(root.querySelector(selector) || root.ownerDocument.querySelector(selector));
 }
 
 export function StudioDialog({
@@ -121,6 +180,36 @@ export function StudioDialog({
     setConfirmDiscard(false);
     close();
   };
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
+  const confirmDiscardRef = useRef(confirmDiscard);
+  confirmDiscardRef.current = confirmDiscard;
+  useEffect(() => {
+    const onWindowEscape = (event: KeyboardEvent) => {
+      const dialog = ref.current;
+      if (
+        !dialog?.open
+        || event.key !== "Escape"
+        || event.isComposing
+        || event.defaultPrevented
+        || hasOpenNestedPopup(dialog)
+      ) {
+        return;
+      }
+      const openDialogs = Array.from(dialog.ownerDocument.querySelectorAll("dialog[open]"));
+      if (openDialogs[openDialogs.length - 1] !== dialog) return;
+      const active = dialog.ownerDocument.activeElement;
+      if (active && active !== dialog.ownerDocument.body && dialog.contains(active)) return;
+      event.preventDefault();
+      if (confirmDiscardRef.current) {
+        setConfirmDiscard(false);
+        return;
+      }
+      if (closeOnEscape) dismissRef.current();
+    };
+    window.addEventListener("keydown", onWindowEscape);
+    return () => window.removeEventListener("keydown", onWindowEscape);
+  }, [closeOnEscape]);
   const sizeClass = size === "confirm"
     ? "studio-confirm-dialog"
     : size === "tool"
@@ -138,20 +227,29 @@ export function StudioDialog({
     const dialog = ref.current;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog?.showModal();
+    if (dialog && (!document.activeElement || !dialog.contains(document.activeElement))) {
+      dialog.focus({ preventScroll: true });
+    }
     return () => {
       dialog?.close();
       const target = previousFocusRef.current;
       previousFocusRef.current = null;
       if (!target) return;
+      if (document.activeElement === target) {
+        markReturnedDialogFocus(target);
+      }
       requestAnimationFrame(() => {
         const active = document.activeElement;
         if ((!active || active === document.body) && target.isConnected && !target.closest("[inert]")) {
           target.focus({ preventScroll: true });
+          markReturnedDialogFocus(target);
+        } else if (active === target) {
+          markReturnedDialogFocus(target);
         }
       });
     };
   }, []);
-  return <dialog ref={ref} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
+  return <dialog ref={ref} tabIndex={-1} aria-label={editor ? undefined : label} aria-labelledby={editor ? titleId : undefined}
     aria-describedby={editor && description ? `${titleId}-description` : undefined} data-appearance={appearance}
     className={[
       "studio-dialog",
@@ -306,6 +404,7 @@ export function StudioInspector({
   const hostCtx = useContext(StudioInspectorHostContext);
   const useMobileDialog = mobile ?? hostCtx.mobile;
   const asideRef = useRef<HTMLElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const titleId = useId();
   const inspectorId = useId();
@@ -319,7 +418,34 @@ export function StudioInspector({
 
   useEffect(() => {
     if (useMobileDialog || !hostCtx.host) return;
-    return hostCtx.register(inspectorId);
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = requestAnimationFrame(() => {
+      const aside = asideRef.current;
+      if (!aside) return;
+      const active = document.activeElement;
+      if (!active || !aside.contains(active)) {
+        aside.focus({ preventScroll: true });
+      }
+    });
+    const unregister = hostCtx.register(inspectorId);
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      unregister();
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (!target) return;
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          (!active || active === document.body || !active.isConnected)
+          && target.isConnected
+          && !target.closest("[inert]")
+        ) {
+          target.focus({ preventScroll: true });
+          markReturnedDialogFocus(target);
+        }
+      });
+    };
   }, [hostCtx, inspectorId, useMobileDialog]);
 
   const dismiss = () => {
@@ -377,10 +503,11 @@ export function StudioInspector({
   return createPortal(
     <aside
       ref={asideRef}
+      tabIndex={-1}
       aria-labelledby={titleId}
       data-wide={wide || undefined}
       hidden={!isTop}
-      className={["studio-inspector", className].filter(Boolean).join(" ")}
+      className={["studio-inspector outline-none", className].filter(Boolean).join(" ")}
     >
       <header className="studio-inspector-header">
         <div className="min-w-0 flex-1">

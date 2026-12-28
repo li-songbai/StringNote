@@ -28,6 +28,8 @@ import { Toggle } from "@/components/ui/toggle";
 import { cagedShapeColors, cagedShapeMeta, defaultDrillPosition, drillBackingBars, drillBoardConstraint, drillBoardSpotlight, drillPickDirection, drillPresets, drillPlaybackRange, drillScore, drillStepBeatBounds, drillTimeline, drillWindow, followsBoardScale, generateDrill, isLickPreset, normalizeDrillBpm, pinnedCagedLetter, resolveDrillPreset, resolveDrillShape, supportsDrill3nps, usesDrillPosition, type CagedShapeLetter, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillFeel, type DrillOptions, type DrillPositionBounds, type DrillRecipe, type DrillStep } from "@/theory-drill";
 import { createDrillAudioLease, type DrillAudioLease } from "@/drill-audio-focus";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
+import { summarizeDrillProgress } from "@/services/theory-session";
+import { readDrillCountInPreference, saveDrillCountInPreference } from "@/services/preferences";
 import { drawScore, layoutScore, type Score } from "@/score";
 import { canvasPng, renderPdf } from "@/print";
 import { DrillGrowth } from "@/components/drill-growth";
@@ -127,8 +129,34 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
     } catch { return null; }
   });
   const [id, setId] = useState(resume?.id ?? drillPresets[0].id);
+  const stageRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<HTMLDivElement>(null);
   const libraryId = useId();
+  const [narrowDesktop, setNarrowDesktop] = useState(() => !mobileLearning && window.innerWidth <= 860);
+  const [narrowDirectoryOpen, setNarrowDirectoryOpen] = useState(false);
+  const [shortDesktop, setShortDesktop] = useState(() => !mobileLearning && window.innerHeight <= 680);
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (mobileLearning || !el) {
+      setNarrowDesktop(false);
+      return;
+    }
+    const updateWidth = () => {
+      const width = el.clientWidth;
+      if (width > 0) setNarrowDesktop(width <= 760);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mobileLearning]);
+  useEffect(() => {
+    const onResize = () => setShortDesktop(!mobileLearning && window.innerHeight <= 680);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mobileLearning]);
   const [planOpen, setPlanOpen] = useState(false);
   const [planIndex, setPlanIndex] = useState(0);
   const [drillSearch, setDrillSearch] = useState("");
@@ -170,14 +198,9 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   const [backingOn, setBackingOn] = useState(true);
   const metro = backingOn && hasBacking ? clickWithBand : clickSolo;
   const setMetro = backingOn && hasBacking ? setClickWithBand : setClickSolo;
-  const [preRoll, setPreRoll] = useState(() => {
-    // The previous version wrote its default "off" even without a user choice.
-    try { return localStorage.getItem("stringnote.drill.count-in.v2") !== "off"; }
-    catch { return true; }
-  });
+  const [preRoll, setPreRoll] = useState(() => readDrillCountInPreference());
   useEffect(() => {
-    try { localStorage.setItem("stringnote.drill.count-in.v2", preRoll ? "on" : "off"); }
-    catch { /* The toggle still works for the current session. */ }
+    saveDrillCountInPreference(preRoll);
   }, [preRoll]);
   const [volume, setVolume] = useState(false);
   const demoVolume = usePracticeVolumes((value) => value.audition);
@@ -293,47 +316,10 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   }, [demo, drill, tone]);
   const timeline = useMemo(() => drillTimeline(preset, drill), [preset, drill]);
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
-  const bestBpms = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const item of legacy?.bests ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    for (const item of legacy?.speeds ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    for (const item of records) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    return map;
-  }, [records, legacy]);
-  const practicedIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of legacy?.bests ?? []) set.add(item.presetId.toLowerCase());
-    for (const item of legacy?.speeds ?? []) set.add(item.presetId.toLowerCase());
-    for (const item of records) set.add(item.presetId.toLowerCase());
-    return set;
-  }, [records, legacy]);
-  const partMetaByGroup = useMemo(() => {
-    const map = new Map<string, {
-      drills: (typeof drillPresets)[number][];
-      licks: (typeof drillPresets)[number][];
-      doneDrills: number;
-      lickDone: boolean;
-      completed: boolean;
-      nextUnpracticed?: (typeof drillPresets)[number];
-    }>();
-    for (const group of groups) {
-      const items = drillPresets.filter((entry) => entry.group === group);
-      const drills = items.filter((entry) => !isLickPreset(entry));
-      const licks = items.filter((entry) => isLickPreset(entry));
-      const doneDrills = drills.filter((entry) => practicedIds.has(entry.id.toLowerCase())).length;
-      const lickDone = licks.length > 0 && licks.every((entry) => practicedIds.has(entry.id.toLowerCase()));
-      const nextUnpracticed = drills.find((entry) => !practicedIds.has(entry.id.toLowerCase()));
-      map.set(group, {
-        drills,
-        licks,
-        doneDrills,
-        lickDone,
-        completed: doneDrills === drills.length && lickDone,
-        nextUnpracticed,
-      });
-    }
-    return map;
-  }, [practicedIds]);
+  const { bestBpms, practicedIds, partMetaByGroup } = useMemo(
+    () => summarizeDrillProgress(records, legacy, drillPresets),
+    [records, legacy],
+  );
   const currentPartMeta = partMetaByGroup.get(catalogPreset.group);
   const currentPartLick = currentPartMeta?.licks.find((entry) => !practicedIds.has(entry.id.toLowerCase()))
     ?? currentPartMeta?.licks[0];
@@ -476,7 +462,16 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
       const activeBackingBars = backingOn ? drillBackingBars(activePreset, root) : [];
       setPreparingAudio(demo || activeBackingBars.length > 0);
       await audio.resume();
-      if (!await focus.acquire() || player.current !== active) return;
+      const acquired = await focus.acquire();
+      if (player.current !== active) return;
+      if (!acquired) {
+        stop();
+        if (station) {
+          setWorkout(null);
+          setTimeLeft(0);
+        }
+        return;
+      }
       const [sampleMap, backingSampleMap] = await Promise.all([
         demo
           ? loadGuitarSamples(audio, sequence.flatMap((item) => item.notes.map((n) => n.midi)), tone)
@@ -883,29 +878,69 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
           </div>
   );
 
+  const activePresetIndex = Math.max(1, drillPresets.findIndex((entry) => entry.id === preset.id) + 1);
+  const showDirectoryCard = !focusMode && (!narrowDesktop || narrowDirectoryOpen);
+  const showRecipeToolbar = !focusMode && ((!mobileLearning && !shortDesktop) || recipeOpen) && (!isLick || preset.position === "FixedWindow5To8");
+  const hasRecipeControls = !isLick || preset.position === "FixedWindow5To8";
+
   return (
-    <div className="daily-gym-stage" data-drill-focus={focusMode ? "true" : undefined} data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
-      {!focusMode && <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={mobileLearning ? libraryId : undefined}>
+    <div ref={stageRef} className="daily-gym-stage" data-drill-focus={focusMode ? "true" : undefined} data-narrow-desktop={narrowDesktop || undefined} data-directory-open={(narrowDesktop && narrowDirectoryOpen) || undefined} data-android-practice-home={mobileLearning || undefined} aria-label="指板练功房">
+      {!focusMode && narrowDesktop && (
+        <div className="daily-gym-narrow-bar" role="region" aria-label="练习切换栏">
+          <div className="min-w-0 flex items-center gap-2 truncate text-xs">
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-accent px-1.5 font-mono text-[11px] font-semibold tabular-nums text-accent-foreground">
+              {String(activePresetIndex).padStart(2, "0")}/{drillPresets.length}
+            </span>
+            <span className="truncate font-medium text-muted-foreground" title={catalogPreset.group}>
+              {catalogPreset.group}
+            </span>
+            <span className="hidden sm:inline shrink-0 text-[11px] text-muted-foreground tabular-nums">
+              · 今日 {Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant={narrowDirectoryOpen ? "secondary" : "outline"}
+            aria-expanded={narrowDirectoryOpen}
+            aria-controls={libraryId}
+            className="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-xs font-semibold"
+            onClick={() => setNarrowDirectoryOpen((open) => !open)}
+          >
+            <ListMusic className="size-3.5" aria-hidden="true" />
+            {narrowDirectoryOpen ? "收起目录" : `切换练习 (${drillPresets.length})`}
+            <ChevronDown className={`size-3.5 transition-transform ${narrowDirectoryOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {showDirectoryCard && <Card className="daily-gym-library flex flex-col overflow-hidden p-0" id={libraryId}>
         <DrillDirectoryDisclosure compact={mobileLearning} label="浏览练习目录" hint={drillPresets.length + " 项"} forceOpen={mobileLearning && !!workout}>
         <div className="daily-gym-directory-heading">
           <strong>练习目录 <span>{drillPresets.length}</span></strong>
-          <FilePickerButton
-            variant="outline"
-            size="xs"
-            className="h-7 rounded-md px-2 text-xs"
-            accept=".db,.sqlite,.sqlite3,.json"
-            disabled={legacyImporting}
-            title="导入旧版练功历史"
-            aria-label="导入旧版练功历史"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.item(0);
-              event.currentTarget.value = "";
-              if (file) void importOldLog(file);
-            }}
-          >
-            <Upload className="size-3.5" aria-hidden="true" />
-            <span>{legacyImporting ? "读取中…" : "导入历史"}</span>
-          </FilePickerButton>
+          <div className="flex items-center gap-1">
+            <FilePickerButton
+              variant="outline"
+              size="xs"
+              className="h-7 rounded-md px-2 text-xs"
+              accept=".db,.sqlite,.sqlite3,.json"
+              disabled={legacyImporting}
+              title="导入旧版练功历史"
+              aria-label="导入旧版练功历史"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.item(0);
+                event.currentTarget.value = "";
+                if (file) void importOldLog(file);
+              }}
+            >
+              <Upload className="size-3.5" aria-hidden="true" />
+              <span>{legacyImporting ? "读取中…" : "导入历史"}</span>
+            </FilePickerButton>
+            {narrowDesktop && (
+              <Button type="button" size="icon-xs" variant="ghost" className="h-7 w-7" aria-label="收起练习目录" onClick={() => setNarrowDirectoryOpen(false)}>
+                <X className="size-3.5" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
         </div>
         <div className="border-b border-border bg-accent/65 px-3.5 py-3 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-accent-foreground">
@@ -969,12 +1004,12 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
               </button>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             <StudioSelect
               label="按练习分组筛选"
-              className="min-w-0 flex-1"
+              className="min-w-0 flex-1 overflow-hidden px-2 text-[11.5px]"
               value={drillGroupFilter}
-              options={[["", `全部 12 单元 (${drillPresets.length})`], ...groups.map((g) => [g, `${g} (${drillPresets.filter((entry) => entry.group === g).length})`] as const)]}
+              options={[["", `全部分组 (${drillPresets.length})`], ...groups.map((g) => [g, `${g} (${drillPresets.filter((entry) => entry.group === g).length})`] as const)]}
               onChange={setDrillGroupFilter}
             />
             <Button
@@ -982,7 +1017,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
               size="xs"
               variant={onlyLicks ? "secondary" : "outline"}
               aria-pressed={onlyLicks}
-              className="h-6.5 shrink-0 gap-1 px-2 text-[11px]"
+              className="h-7 shrink-0 gap-1 px-1.5 text-[11px]"
               title={`只看全部 ${totalLicks} 首单元结业实战小乐句`}
               onClick={() => setOnlyLicks((v) => !v)}
             >
@@ -994,7 +1029,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                 type="button"
                 size="xs"
                 variant="ghost"
-                className="h-6.5 shrink-0 px-2 text-[11px]"
+                className="h-7 shrink-0 px-1.5 text-[11px]"
                 onClick={() => { setDrillSearch(""); setDrillGroupFilter(""); setOnlyLicks(false); }}
               >
                 重置
@@ -1062,12 +1097,16 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                           onClick={() => {
                             setId(entry.id); setBpm(entry.bpm);
                             syncPresetBoard(entry);
+                            if (narrowDesktop) {
+                              setNarrowDirectoryOpen(false);
+                              sessionRef.current?.focus({ preventScroll: true });
+                            }
                             if (mobileLearning) {
                               sessionRef.current?.focus({ preventScroll: true });
                               scrollWithinViewport(sessionRef.current);
                             }
                           }}
-                          className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition ${
+                          className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
                             entryIsLick && prevIsDrill ? "mt-1 border-t border-dashed border-border/90 pt-2.5" : ""
                           } ${
                             active
@@ -1107,8 +1146,8 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
         </DrillDirectoryDisclosure>
       </Card>}
 
-      <Card className="daily-gym-session min-w-0">
-        {mobileLearning && !focusMode && <div className="android-drill-kicker" ref={sessionRef} tabIndex={-1}>
+      <Card ref={sessionRef} tabIndex={-1} className="daily-gym-session min-w-0 outline-none">
+        {mobileLearning && !focusMode && <div className="android-drill-kicker">
           <span>{resume?.id === id ? "继续上次练习" : "当前练习"}</span>
           <button type="button" className="android-drill-directory-link" aria-controls={libraryId} onClick={() => {
             const library = document.getElementById(libraryId);
@@ -1175,7 +1214,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
                             setBpm(entry.bpm);
                             syncPresetBoard(entry);
                           }}
-                          className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition ${
+                          className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
                             selected
                               ? "border-amber-600 bg-amber-600 text-white"
                               : "border-amber-500/35 bg-background/80 text-amber-800 hover:bg-amber-500/12 dark:text-amber-300"
@@ -1387,9 +1426,9 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
           <div className="daily-gym-score-heading">
             <div className="daily-gym-score-title">
               <ListMusic aria-hidden="true" /><strong>实时六线谱</strong><small>4/4</small>
-              {mobileLearning && !focusMode && (
+              {(mobileLearning || shortDesktop) && !focusMode && hasRecipeControls && (
                 <Button type="button" size="xs" variant={recipeOpen ? "secondary" : "outline"} aria-expanded={recipeOpen}
-                  onClick={() => setRecipeOpen(!recipeOpen)}>
+                  onClick={() => setRecipeOpen((open) => !open)}>
                   <SlidersHorizontal aria-hidden="true" />谱面参数
                 </Button>
               )}
@@ -1404,7 +1443,7 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
               {barRange && touchRange === "off" && <Button type="button" size="xs" variant="ghost" disabled={!!workout} onClick={() => setRange(null)}>清除选段</Button>}
             </div>
           </div>
-          {!focusMode && (!mobileLearning || recipeOpen) && (!isLick || preset.position === "FixedWindow5To8") && (
+          {showRecipeToolbar && (
             <div className="daily-gym-tab-toolbar" aria-label="谱面参数与把位">
               {showPositionModeSelect && (
                 <DrillSelect label="把位" value={preset.position} disabled={running || !!workout}

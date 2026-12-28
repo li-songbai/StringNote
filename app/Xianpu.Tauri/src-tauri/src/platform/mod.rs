@@ -30,12 +30,13 @@ pub(crate) fn android_incoming(app: tauri::AppHandle) -> Result<AndroidIncoming,
 
 #[tauri::command(async)]
 pub(crate) fn android_import_incoming(app: tauri::AppHandle, token: String, accept: bool,
+    activation_seq: Option<u64>,
     backing: tauri::State<'_, crate::BackingState>, library: tauri::State<'_, crate::Mutex<crate::Library>>,
 ) -> Result<Option<crate::ImportedScore>, String> {
     #[cfg(target_os = "android")]
-    { android::consume(&app, &token, accept, &backing, &library) }
+    { android::consume(&app, &token, accept, activation_seq, &backing, &library) }
     #[cfg(not(target_os = "android"))]
-    { let _ = (app, token, accept, backing, library); Err("此功能仅适用于 Android。".into()) }
+    { let _ = (app, token, accept, activation_seq, backing, library); Err("此功能仅适用于 Android。".into()) }
 }
 
 #[tauri::command(async)]
@@ -322,6 +323,13 @@ pub(crate) fn set_practice_fullscreen(window: tauri::Window, enabled: bool) -> R
     { macos::set_practice_fullscreen(&window, enabled) }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     { let _ = (window, enabled); Err("此平台暂不支持练曲全屏。".into()) }
+}
+
+pub(crate) fn default_legacy_wpf_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    { windows::default_legacy_wpf_dir() }
+    #[cfg(not(target_os = "windows"))]
+    { None }
 }
 
 pub(crate) fn open_directory(path: &str) -> Result<(), String> {

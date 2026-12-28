@@ -1,4 +1,9 @@
-use super::{ImportedScore, MAX_IMPORT_BYTES, activate, decode_imported_score, store_import, upload};
+use super::{
+    ImportedScore, MAX_IMPORT_BYTES, activate_with_seq, activation_seq_header,
+    decode_imported_score, edit_score_in_library, import_score_file_from_path,
+    load_decoded_score, load_practice_pack_for_export, split_nul_framed_payload,
+    store_import_with_seq, upload, with_library,
+};
 use crate::backing::{self, BackingInfo, BackingState, TabPreviewCacheKey, TabPreviewRequest};
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -6,15 +11,16 @@ use std::sync::Mutex;
 use stringnote_library::{HistoryAction, Library, ScoreState};
 use stringnote_score::{
     ChordEdit, LyricStructureEdit, MAX_LYRIC_BYTES, PracticePack, Score, ScoreDetails,
-    ScoreHeaderEdit, TabEdit, Transpose, decode_json,
+    ScoreHeaderEdit, TabEdit, Transpose,
 };
-use tauri::{State, ipc::Request};
+use tauri::{AppHandle, Emitter, State, ipc::Request};
 
 #[tauri::command(async)]
 pub(crate) fn create_score(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
     category: Option<String>,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
     let mut score = Score::new_lyric_score();
     let category = category
@@ -22,7 +28,7 @@ pub(crate) fn create_score(
         .map(str::trim)
         .filter(|value| !value.is_empty() && *value != "未分类");
     score.set_category(category.unwrap_or("弹唱"))?;
-    store_import(
+    store_import_with_seq(
         PracticePack {
             score,
             audio: None,
@@ -30,6 +36,7 @@ pub(crate) fn create_score(
         },
         &library,
         &state,
+        activation_seq,
     )
 }
 
@@ -40,18 +47,14 @@ pub(crate) fn edit_score_details(
     revision: i64,
     details: ScoreDetails,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.edit_details(details))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.edit_details(details))?)
 }
 
 #[derive(Serialize)]
 pub(crate) struct HeaderScoreState {
     #[serde(flatten)]
-    state: ScoreState,
-    backing: Option<BackingInfo>,
+    pub(super) state: ScoreState,
+    pub(super) backing: Option<BackingInfo>,
 }
 
 #[tauri::command(async)]
@@ -61,11 +64,7 @@ pub(crate) fn edit_score_header(
     revision: i64,
     edit: ScoreHeaderEdit,
 ) -> Result<HeaderScoreState, String> {
-    let (state, backing) = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit_header(id, revision, edit)
-        .map_err(|error| error.to_string())?;
+    let (state, backing) = with_library(&library, |lib| lib.edit_header(id, revision, edit))?;
     Ok(HeaderScoreState {
         state,
         backing: backing.map(BackingInfo::from),
@@ -79,11 +78,7 @@ pub(crate) fn set_score_column_mode(
     revision: i64,
     mode: u8,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.set_column_mode(mode))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.set_column_mode(mode))?)
 }
 
 #[tauri::command(async)]
@@ -92,13 +87,10 @@ pub(crate) fn duplicate_library_score(
     state: State<'_, BackingState>,
     id: &str,
     revision: i64,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
-    let entry = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .duplicate_score(id, revision)
-        .map_err(|error| error.to_string())?;
-    activate(entry, &state)
+    let entry = with_library(&library, |lib| lib.duplicate_score(id, revision))?;
+    activate_with_seq(entry, &state, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -108,11 +100,7 @@ pub(crate) fn delete_library_score(
     id: &str,
     revision: i64,
 ) -> Result<(), String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .delete_score(id, revision)
-        .map_err(|error| error.to_string())?;
+    with_library(&library, |lib| lib.delete_score(id, revision))?;
     state.clear_if_score(id)?;
     Ok(())
 }
@@ -123,16 +111,27 @@ pub(crate) fn import_score(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
+    let activation_seq = activation_seq_header(&request)?;
     let bytes = upload(&request, MAX_IMPORT_BYTES)?;
-    import_score_bytes(&bytes, &library, &state)
+    import_score_bytes_with_seq(&bytes, &library, &state, activation_seq)
 }
 
+#[cfg(test)]
 fn import_score_bytes(
     bytes: &[u8],
     library: &Mutex<Library>,
     backing: &BackingState,
 ) -> Result<ImportedScore, String> {
-    store_import(decode_imported_score(bytes)?, library, backing)
+    import_score_bytes_with_seq(bytes, library, backing, None)
+}
+
+fn import_score_bytes_with_seq(
+    bytes: &[u8],
+    library: &Mutex<Library>,
+    backing: &BackingState,
+    activation_seq: Option<u64>,
+) -> Result<ImportedScore, String> {
+    store_import_with_seq(decode_imported_score(bytes)?, library, backing, activation_seq)
 }
 
 #[tauri::command(async)]
@@ -141,29 +140,10 @@ pub(crate) fn import_platform_open(
     backing: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
     id: u64,
+    activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
-    use std::io::Read;
     let path = inbox.take(id)?;
-    if !path.is_file() {
-        return Err("找不到要打开的曲谱或练琴包。".into());
-    }
-    let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
-    file.take(MAX_IMPORT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
-        return Err("请选择 64 MiB 以内的非空曲谱或练琴包。".into());
-    }
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_lowercase();
-    if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
-        return Err("文件内容与曲谱或练琴包的后缀不一致。".into());
-    }
-    import_score_bytes(&bytes, &library, &backing)
+    Ok(import_score_file_from_path(&path, &library, &backing, activation_seq)?)
 }
 
 #[tauri::command(async)]
@@ -174,13 +154,9 @@ pub(crate) fn set_score_chord_presentation(
     mode: &str,
     overview: bool,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.set_chord_presentation(mode, overview)
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.set_chord_presentation(mode, overview)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -189,12 +165,7 @@ pub(crate) fn ai_arrangement_source(
     id: &str,
     revision: i64,
 ) -> Result<stringnote_score::ArrangementSource, String> {
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(id, revision)
-        .map_err(|error| error.to_string())?;
-    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let score = load_decoded_score(&library, id, revision)?;
     Ok(score.arrangement_source())
 }
 
@@ -206,13 +177,9 @@ pub(crate) fn append_ai_score(
     incoming: Score,
     preserve_intro: Option<bool>,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.append_score_content(incoming, preserve_intro.unwrap_or(false))
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.append_score_content(incoming, preserve_intro.unwrap_or(false))
+    })?)
 }
 
 #[tauri::command(async)]
@@ -221,15 +188,12 @@ pub(crate) fn import_lyrics(
     state: State<'_, BackingState>,
     library: State<'_, Mutex<Library>>,
 ) -> Result<ImportedScore, String> {
+    let activation_seq = activation_seq_header(&request)?;
     let payload = upload(&request, MAX_LYRIC_BYTES + 1024)?;
-    let separator = payload
-        .iter()
-        .position(|&byte| byte == 0)
-        .ok_or("歌词导入请求缺少标题。")?;
-    let title = std::str::from_utf8(&payload[..separator]).map_err(|error| error.to_string())?;
-    let score = Score::import_lyrics(&payload[separator + 1..], title)
-        .map_err(|error| error.to_string())?;
-    store_import(
+    let (title_bytes, body) = split_nul_framed_payload(&payload, None, "歌词导入请求缺少标题。")?;
+    let title = std::str::from_utf8(title_bytes).map_err(|error| error.to_string())?;
+    let score = Score::import_lyrics(body, title).map_err(|error| error.to_string())?;
+    store_import_with_seq(
         PracticePack {
             score,
             audio: None,
@@ -237,17 +201,18 @@ pub(crate) fn import_lyrics(
         },
         &library,
         &state,
+        activation_seq,
     )
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MoveChordRequest {
-    line_index: usize,
-    chord_index: usize,
-    position: i32,
-    before_char: bool,
-    target_line_index: Option<usize>,
+    pub(super) line_index: usize,
+    pub(super) chord_index: usize,
+    pub(super) position: i32,
+    pub(super) before_char: bool,
+    pub(super) target_line_index: Option<usize>,
 }
 
 #[tauri::command(async)]
@@ -257,19 +222,15 @@ pub(crate) fn move_chord(
     revision: i64,
     request: MoveChordRequest,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.relocate_chord(
-                request.line_index,
-                request.chord_index,
-                request.target_line_index.unwrap_or(request.line_index),
-                request.position,
-                request.before_char,
-            )
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.relocate_chord(
+            request.line_index,
+            request.chord_index,
+            request.target_line_index.unwrap_or(request.line_index),
+            request.position,
+            request.before_char,
+        )
+    })?)
 }
 
 #[tauri::command(async)]
@@ -280,11 +241,7 @@ pub(crate) fn edit_chord(
     line_index: usize,
     edit: ChordEdit,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.edit_chord(line_index, edit))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.edit_chord(line_index, edit))?)
 }
 
 #[tauri::command(async)]
@@ -295,11 +252,9 @@ pub(crate) fn remove_score_palette_chord(
     key: &str,
     name: &str,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.remove_palette_chord(key, name))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.remove_palette_chord(key, name)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -309,11 +264,7 @@ pub(crate) fn add_score_palette_chord(
     revision: i64,
     entry: stringnote_score::CustomPaletteChord,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.add_palette_chord(entry))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.add_palette_chord(entry))?)
 }
 
 #[tauri::command(async)]
@@ -322,14 +273,10 @@ pub(crate) fn optimize_score_voicings(
     id: &str,
     revision: i64,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.optimize_chord_voicings();
-            Ok(())
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.optimize_chord_voicings();
+        Ok(())
+    })?)
 }
 
 #[tauri::command(async)]
@@ -341,18 +288,14 @@ pub(crate) fn edit_lyric(
     text: &str,
     alternate: Option<&str>,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            let line = score.lines.get_mut(line_index).ok_or("歌词行不存在。")?;
-            if let Some(alternate) = alternate {
-                return line.edit_stacked_text(text, alternate);
-            }
-            line.edit_text(text);
-            Ok(())
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        let line = score.lines.get_mut(line_index).ok_or("歌词行不存在。")?;
+        if let Some(alternate) = alternate {
+            return line.edit_stacked_text(text, alternate);
+        }
+        line.edit_text(text);
+        Ok(())
+    })?)
 }
 
 #[tauri::command(async)]
@@ -371,11 +314,9 @@ pub(crate) fn edit_lyric_structure(
     revision: i64,
     edit: LyricStructureEdit,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.edit_lyric_structure(edit))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.edit_lyric_structure(edit)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -385,12 +326,7 @@ pub(crate) fn preview_lyric_structure(
     revision: i64,
     edits: Vec<LyricStructureEdit>,
 ) -> Result<Score, String> {
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(id, revision)
-        .map_err(|error| error.to_string())?;
-    let mut score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let mut score = load_decoded_score(&library, id, revision)?;
     score.edit_lyric_structure(LyricStructureEdit::Batch { edits })?;
     Ok(score)
 }
@@ -398,27 +334,27 @@ pub(crate) fn preview_lyric_structure(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StartTabPreviewRequest {
-    id: String,
-    revision: i64,
-    section: usize,
-    bpm: f64,
-    tone: Option<String>,
-    loop_bars: Option<[usize; 2]>,
-    count_in: Option<bool>,
-    from_editor: Option<bool>,
-    editor_session: Option<String>,
-    click_volume: Option<f32>,
-    start_bar: Option<usize>,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) section: usize,
+    pub(super) bpm: f64,
+    pub(super) tone: Option<String>,
+    pub(super) loop_bars: Option<[usize; 2]>,
+    pub(super) count_in: Option<bool>,
+    pub(super) from_editor: Option<bool>,
+    pub(super) editor_session: Option<String>,
+    pub(super) click_volume: Option<f32>,
+    pub(super) start_bar: Option<usize>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PrewarmTabPreviewRequest {
-    id: String,
-    revision: i64,
-    section: usize,
-    bpm: f64,
-    tone: Option<String>,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) section: usize,
+    pub(super) bpm: f64,
+    pub(super) tone: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -428,12 +364,7 @@ pub(crate) fn prewarm_tab_preview(
     request: PrewarmTabPreviewRequest,
 ) -> Result<(), String> {
     let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(&request.id, request.revision)
-        .map_err(|error| error.to_string())?;
-    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let score = load_decoded_score(&library, &request.id, request.revision)?;
     let steps = score.tab_editor_preview(request.section, None)?;
     let cache_key = TabPreviewCacheKey::new(
         request.id.clone(),
@@ -449,18 +380,14 @@ pub(crate) fn prewarm_tab_preview(
 
 #[tauri::command(async)]
 pub(crate) fn start_tab_preview(
+    app: AppHandle,
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     request: StartTabPreviewRequest,
     generation: u32,
 ) -> Result<(), String> {
     let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(&request.id, request.revision)
-        .map_err(|error| error.to_string())?;
-    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let score = load_decoded_score(&library, &request.id, request.revision)?;
     let from_editor = request.from_editor.unwrap_or(false);
     let steps = match (from_editor, request.loop_bars) {
         (true, range) => score.tab_editor_preview(request.section, range)?,
@@ -487,7 +414,7 @@ pub(crate) fn start_tab_preview(
         request.bpm,
         tone,
     );
-    state.start_tab_preview(
+    let stopped_metro = state.start_tab_preview(
         TabPreviewRequest {
             cache_key: Some(cache_key),
             steps,
@@ -501,7 +428,12 @@ pub(crate) fn start_tab_preview(
             start_bar: request.start_bar,
         },
         generation,
-    )
+    )?;
+    if let Some(status) = stopped_metro {
+        let _ = app.emit("stringnote-metronome-changed", status);
+        crate::platform::sync_tray_tooltip(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -511,12 +443,7 @@ pub(crate) fn tab_midi_steps(
     revision: i64,
     section: usize,
 ) -> Result<Vec<stringnote_score::TabPlaybackStep>, String> {
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(id, revision)
-        .map_err(|error| error.to_string())?;
-    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let score = load_decoded_score(&library, id, revision)?;
     score.tab_editor_preview(section, None).map_err(str::to_owned)
 }
 
@@ -526,12 +453,7 @@ pub(crate) fn lyric_midi_pitches(
     id: &str,
     revision: i64,
 ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
-    let json = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(id, revision)
-        .map_err(|error| error.to_string())?;
-    let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+    let score = load_decoded_score(&library, id, revision)?;
     Ok(score.lyric_midi_pitches())
 }
 
@@ -542,11 +464,7 @@ pub(crate) fn edit_tab(
     revision: i64,
     edit: TabEdit,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.edit_tab(edit))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.edit_tab(edit))?)
 }
 
 #[tauri::command(async)]
@@ -556,11 +474,7 @@ pub(crate) fn transpose_score(
     revision: i64,
     edit: Transpose,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| score.transpose(edit))
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| score.transpose(edit))?)
 }
 
 #[tauri::command(async)]
@@ -571,13 +485,9 @@ pub(crate) fn apply_capo_recommendation(
     to_key: String,
     capo: u8,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.apply_capo_recommendation(to_key, capo)
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.apply_capo_recommendation(to_key, capo)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -586,12 +496,11 @@ pub(crate) fn move_score_history(
     id: &str,
     revision: i64,
     action: HistoryAction,
-) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .move_history(id, revision, action)
-        .map_err(|error| error.to_string())
+) -> Result<HeaderScoreState, String> {
+    let (state, backing) = with_library(&library, |lib| {
+        lib.move_history_with_backing(id, revision, action)
+    })?;
+    Ok(HeaderScoreState { state, backing: backing.map(BackingInfo::from) })
 }
 
 #[tauri::command(async)]
@@ -600,14 +509,7 @@ pub(crate) fn export_practice_pack(
     id: &str,
     revision: i64,
 ) -> Result<tauri::ipc::Response, String> {
-    let entry = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .load(id)
-        .map_err(|error| error.to_string())?;
-    if entry.revision != revision {
-        return Err("曲谱已更新，请重新打开。".into());
-    }
+    let entry = load_practice_pack_for_export(&library, id, revision)?;
     entry
         .pack
         .into_archive()
@@ -621,11 +523,7 @@ pub(crate) fn export_score(
     id: &str,
     revision: i64,
 ) -> Result<String, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .export_score(id, revision)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.export_score(id, revision))?)
 }
 
 #[tauri::command(async)]
@@ -635,14 +533,10 @@ pub(crate) fn set_score_favorite(
     revision: i64,
     favorite: bool,
 ) -> Result<ScoreState, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .edit(id, revision, |score| {
-            score.set_favorite(favorite);
-            Ok(())
-        })
-        .map_err(|error| error.to_string())
+    Ok(edit_score_in_library(&library, id, revision, |score| {
+        score.set_favorite(favorite);
+        Ok(())
+    })?)
 }
 
 #[cfg(test)]

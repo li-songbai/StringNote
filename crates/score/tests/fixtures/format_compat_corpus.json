@@ -1,0 +1,318 @@
+{
+  "_comment": "P2-1 Format Compatibility Corpus: synthetic, desensitized samples covering legacy .xianpu.json, .xianpu.zip backing metadata, complex UTF-16 chords + TAB techniques + repeat/volta/GP routes, unknown-field preservation, allowed normalizations, and null/default semantics.",
+  "legacyScoreWithNullsAliasesAndExtensions": {
+    "Title": null,
+    "Artist": "兼容测试歌手",
+    "Category": "指弹",
+    "Capo": 2,
+    "Bpm": "96",
+    "originalKey": null,
+    "selectedKey": "G",
+    "LegacyWpfId": 202601,
+    "FutureScoreMeta": { "engine": "dotnet-1.9", "tags": ["compat", "v1"] },
+    "Lines": [
+      {
+        "Text": "春🎸风",
+        "AltLyrics": null,
+        "Chords": [
+          {
+            "Name": "G",
+            "Position": 0,
+            "BeforeChar": null,
+            "ShapeId": null,
+            "LegacyChordNote": "keep-chord-ext"
+          },
+          {
+            "Name": "Em7",
+            "Position": 3,
+            "BeforeChar": true,
+            "ShapeId": "",
+            "LegacyChordNote": "before-char-at-utf16-3"
+          }
+        ],
+        "PartTitle": "主歌",
+        "RepeatCount": 2,
+        "LegacyLineFlag": "keep-line-ext"
+      },
+      {
+        "Text": null,
+        "AltLyrics": ["叠行第一句"],
+        "Chords": null,
+        "LegacySecondLine": true
+      }
+    ],
+    "tabSections": [
+      {
+        "Kind": "Intro",
+        "columnsPerBar": 8,
+        "LegacySectionTag": "keep-section-ext",
+        "bars": [
+          {
+            "columnCount": 8,
+            "LegacyBarTag": "keep-bar-ext",
+            "notes": [
+              {
+                "column": 0,
+                "stringIndex": 0,
+                "fret": null,
+                "LegacyNoteTag": "keep-note-ext"
+              },
+              {
+                "column": 2,
+                "stringIndex": 1,
+                "fret": "5",
+                "Technique": "NaturalHarmonic",
+                "LegacyNoteTag": "harmonic-note"
+              }
+            ],
+            "columnMetas": [
+              {
+                "column": 4,
+                "isRest": null,
+                "Duration": 2,
+                "LegacyMetaTag": "keep-meta-ext"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "legacyPureTabWithNullLines": {
+    "Title": "纯六线谱旧样本",
+    "Capo": "二品",
+    "Lines": null,
+    "TabSections": [
+      {
+        "Kind": "Intro",
+        "ColumnsPerBar": 8,
+        "Bars": [
+          {
+            "ColumnCount": 8,
+            "Notes": [{ "Column": 0, "StringIndex": 0, "Fret": "3" }],
+            "ColumnMetas": null
+          }
+        ]
+      }
+    ]
+  },
+  "backingMetadataWithNullsAndExtensions": {
+    "SchemaVersion": 0,
+    "Title": null,
+    "AudioEntry": "audio\\legacy-demo.wav",
+    "OriginalFileName": "C:\\Users\\demo\\Music\\晨光-伴奏.wav",
+    "BaseBpm": 94,
+    "SyncOffsetSec": 0.1256,
+    "LoopASec": 0.5,
+    "LoopBSec": 3.25,
+    "SpeedRatio": 0.85,
+    "DetectedKey": null,
+    "UserKey": null,
+    "IsMinor": null,
+    "LegacyAudioSource": "wpf-1.9",
+    "CustomCueMarkers": [0.5, 2.0, 3.25]
+  },
+  "complexRoundTripScore": {
+    "Title": "晨雾灯塔",
+    "Artist": "弦笺合成样本",
+    "Category": "电吉他solo",
+    "OriginalKey": "D",
+    "SelectedKey": "C",
+    "Capo": "2",
+    "Bpm": 94,
+    "ShowTabSections": true,
+    "ChordDisplayMode": "diagram",
+    "ShowChordGuide": true,
+    "LegacyWorkspaceHint": { "version": "1.9", "keep": true },
+    "Lines": [
+      {
+        "Text": "夜🎸风e\u0301起",
+        "AltLyrics": ["海面微光起"],
+        "PartTitle": "主歌",
+        "RepeatCount": 2,
+        "LineExt": "preserve-line",
+        "Chords": [
+          {
+            "Name": "Am7",
+            "Position": 0,
+            "BeforeChar": true,
+            "ShapeId": "pinned:x02010:002010",
+            "ChordExt": "before-zero"
+          },
+          {
+            "Name": "Fmaj7",
+            "Position": 3,
+            "BeforeChar": false,
+            "ShapeId": "",
+            "ChordExt": "after-emoji-surrogate"
+          },
+          {
+            "Name": "G6",
+            "Position": 3,
+            "BeforeChar": true,
+            "ShapeId": "",
+            "ChordExt": "same-utf16-offset-before"
+          },
+          {
+            "Name": "Cadd9",
+            "Position": 7,
+            "BeforeChar": false,
+            "ShapeId": "",
+            "ChordExt": "end-of-line-utf16"
+          }
+        ]
+      }
+    ],
+    "TabSections": [
+      {
+        "Kind": "Intro",
+        "Title": "主奏段落",
+        "ColumnsPerBar": 8,
+        "TimeSignature": "4/4",
+        "OpenStringMidi": [38, 45, 50, 55, 59, 64],
+        "CapoFretOverride": 1,
+        "SectionExt": "preserve-section",
+        "Bars": [
+          {
+            "ColumnCount": 8,
+            "RepeatStart": true,
+            "BarExt": "bar-0-repeat-start",
+            "Notes": [
+              {
+                "Column": 0,
+                "StringIndex": 0,
+                "Fret": "5",
+                "LinkToNext": "HammerOn",
+                "GraceFret": "3",
+                "GraceLink": "Slide",
+                "NoteExt": "grace-and-hammer"
+              },
+              {
+                "Column": 2,
+                "StringIndex": 0,
+                "Fret": "7",
+                "Technique": "BendFullVibrato",
+                "BendCurve": [
+                  { "Position": 0.0, "Semitones": 0.0 },
+                  { "Position": 0.4, "Semitones": 2.0 },
+                  { "Position": 1.0, "Semitones": 2.0 }
+                ],
+                "LinkToNext": "PullOff",
+                "NoteExt": "custom-bend-curve"
+              },
+              {
+                "Column": 4,
+                "StringIndex": 0,
+                "Fret": "5",
+                "LinkToNext": "Tie",
+                "NoteExt": "tie-start"
+              },
+              {
+                "Column": 6,
+                "StringIndex": 0,
+                "Fret": "5",
+                "NoteExt": "tie-end"
+              }
+            ],
+            "ColumnMetas": [
+              {
+                "Column": 0,
+                "Duration": 2,
+                "Dotted": true,
+                "Accent": true,
+                "PalmMute": false,
+                "LetRing": true,
+                "Strum": 1,
+                "MetaExt": "col-0-expr"
+              },
+              {
+                "Column": 2,
+                "Duration": 2,
+                "Tuplet": 3,
+                "PalmMute": true,
+                "MetaExt": "col-2-tuplet"
+              }
+            ]
+          },
+          {
+            "ColumnCount": 8,
+            "AlternateEnding": 1,
+            "RepeatEnd": true,
+            "RepeatCount": 2,
+            "BarExt": "bar-1-volta-1",
+            "Notes": [
+              {
+                "Column": 0,
+                "StringIndex": 1,
+                "Fret": "x",
+                "NoteExt": "dead-string"
+              },
+              {
+                "Column": 4,
+                "StringIndex": 2,
+                "Fret": "12",
+                "Technique": "NaturalHarmonic",
+                "LinkToNext": "Slide",
+                "NoteExt": "harmonic-slide"
+              }
+            ],
+            "ColumnMetas": [
+              { "Column": 2, "IsRest": true, "Duration": 2, "MetaExt": "rest-col" }
+            ]
+          },
+          {
+            "ColumnCount": 6,
+            "TimeSignature": "3/4",
+            "AlternateEnding": 2,
+            "BarExt": "bar-2-volta-2-3-4",
+            "Notes": [
+              {
+                "Column": 0,
+                "StringIndex": 0,
+                "Fret": "12",
+                "Technique": "Vibrato",
+                "NoteExt": "ending-2-vibrato"
+              }
+            ],
+            "ColumnMetas": []
+          }
+        ]
+      },
+      {
+        "Kind": "Interlude",
+        "Title": "GP导入反复路线",
+        "InsertAfterLineIndex": 0,
+        "ColumnsPerBar": 8,
+        "GpPlaybackOrder": [0, 1, 0, 2],
+        "GpRouteBarCount": 3,
+        "SectionExt": "gp-route-section",
+        "Bars": [
+          {
+            "ColumnCount": 8,
+            "GpRouteOrdinal": 0,
+            "RepeatStart": true,
+            "Notes": [{ "Column": 0, "StringIndex": 5, "Fret": "0" }],
+            "ColumnMetas": []
+          },
+          {
+            "ColumnCount": 8,
+            "GpRouteOrdinal": 1,
+            "AlternateEnding": 1,
+            "AlternateEndingMask": 5,
+            "RepeatEnd": true,
+            "RepeatCount": 2,
+            "Notes": [{ "Column": 0, "StringIndex": 4, "Fret": "2" }],
+            "ColumnMetas": []
+          },
+          {
+            "ColumnCount": 8,
+            "GpRouteOrdinal": 2,
+            "AlternateEnding": 2,
+            "Notes": [{ "Column": 0, "StringIndex": 3, "Fret": "2" }],
+            "ColumnMetas": []
+          }
+        ]
+      }
+    ]
+  }
+}

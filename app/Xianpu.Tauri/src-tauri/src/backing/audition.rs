@@ -94,8 +94,7 @@ pub fn audition_theory_notes(
 
 #[tauri::command]
 pub fn stop_theory_audition(state: State<'_, BackingState>) -> Result<(), String> {
-    state.2.lock().map_err(|error| error.to_string())?.clear();
-    Ok(())
+    state.clear_audition()
 }
 
 #[tauri::command(async)]
@@ -133,7 +132,7 @@ pub fn audition_score_progression(
 }
 
 impl BackingState {
-    fn audition_chords(
+    pub(super) fn audition_chords(
         &self,
         steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
         bpm: i32,

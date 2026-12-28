@@ -322,6 +322,33 @@ impl Source for BackingStream {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+static ACTIVE_BACKING_STREAMS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn active_backing_streams() -> usize {
+    ACTIVE_BACKING_STREAMS.load(Ordering::Acquire)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct ActiveStreamGuard;
+
+#[cfg(any(test, feature = "test-support"))]
+impl ActiveStreamGuard {
+    fn enter() -> Self {
+        ACTIVE_BACKING_STREAMS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        ACTIVE_BACKING_STREAMS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn spawn_producer(
     config: &StreamConfig,
     frame: u64,
@@ -339,9 +366,13 @@ fn spawn_producer(
     };
     let config = config.clone();
     let (sender, queue) = mpsc::sync_channel(QUEUED_BLOCKS);
+    #[cfg(any(test, feature = "test-support"))]
+    let stream_guard = ActiveStreamGuard::enter();
     thread::Builder::new()
         .name("stringnote-backing".into())
         .spawn(move || {
+            #[cfg(any(test, feature = "test-support"))]
+            let _stream_guard = stream_guard;
             let mut reader = reader;
             let mut frame = frame;
             let mut output_frames = output_frames;

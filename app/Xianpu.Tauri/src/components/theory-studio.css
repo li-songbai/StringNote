@@ -2,6 +2,7 @@
   container: theory-workbench / inline-size;
   display: flex; flex-direction: column;
   width: 100%; min-width: 0; height: 100%; min-height: 0;
+  overflow-x: hidden;
   background: var(--canvas); color: var(--ink);
 }
 .theory-board-card {
@@ -37,13 +38,23 @@
 .theory-workbench-stage {
   container: workbench-stage / inline-size;
   flex: 1 1 0; min-height: 0; min-width: 0;
-  display: flex; flex-direction: column; overflow-y: auto;
+  display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior-y: contain;
   padding: 14px 18px 16px;
 }
 .daily-gym-stage {
-  flex: 1 1 0; min-height: 440px;
+  flex: 1 1 0; min-height: 0;
   display: grid; grid-template-columns: clamp(232px, 20cqi, 280px) minmax(0, 1fr);
   align-items: stretch; gap: 14px;
+}
+.daily-gym-stage[data-narrow-desktop="true"] {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.daily-gym-narrow-bar {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--paper);
 }
 .theory-studio[data-drill-focus="true"] .theory-board-card {
   padding: 6px 14px 5px; gap: 4px;
@@ -97,15 +108,17 @@
 .daily-plan-toggle {
   display: flex; width: 100%; gap: 6px; align-items: center; padding-block: 10px;
   font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  border-radius: 6px;
 }
 .daily-plan-toggle:hover { color: var(--tint-ink); }
+.daily-plan-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .daily-plan-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .daily-gym-plan-select [data-slot="native-select-wrapper"] { flex: 1; }
-.daily-gym-session { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; height: 100%; min-height: 0; overflow-y: auto; border-radius: 16px; }
+.daily-gym-session { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; border-radius: 16px; }
 .daily-gym-kicker { color: var(--brand-ink); font-size: 12px; font-weight: 650; }
 .daily-gym-start { min-width: 118px; }
 .daily-gym-tablature {
-  flex: 1 1 0; min-height: 220px; min-width: 0; overflow: hidden;
+  flex: 1 1 0; min-height: 180px; min-width: 0; overflow: hidden;
   display: flex; flex-direction: column;
   border: 1px solid var(--border); border-radius: 14px; background: var(--paper);
 }
@@ -121,11 +134,11 @@
   /* Query descendants, not the element providing the query. Keep the stage scrollable. */
   .theory-workbench-nav, .theory-workbench-stage { padding-inline: 12px; }
   .theory-workbench-tabs { gap: 0 6px; }
-  .daily-gym-stage { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); align-items: start; }
-  .daily-gym-library { height: auto; max-height: 330px; overflow-y: auto; }
-  .daily-gym-session { height: auto; overflow: visible; }
+  .daily-gym-stage:not([data-narrow-desktop="true"]) { flex: 0 0 auto; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .daily-gym-library { height: auto; max-height: min(52dvh, 320px); overflow-y: auto; overscroll-behavior-y: contain; }
+  .daily-gym-session { height: auto; flex: 1 1 auto; overflow-y: auto; }
   .daily-gym-tablature { flex: none; min-height: 0; }
-  .daily-gym-tab-scroll { flex: 0 0 auto; min-height: 132px; max-height: min(48dvh, 360px); }
+  .daily-gym-tab-scroll { flex: 0 0 auto; min-height: 124px; max-height: min(44dvh, 320px); }
 }
 .theory-studio .studio-select {
   height: 26px;
@@ -142,9 +155,11 @@
   padding: 0 0 1px;
 }
 .theory-studio .theory-cell {
+  height: 29px;
   min-height: 29px;
 }
 .theory-studio [data-compact] .theory-cell {
+  height: 23px;
   min-height: 23px;
 }
 .theory-studio .theory-cell[data-caged-capsule] { position: relative; }
@@ -600,11 +615,26 @@ html:not([data-platform="android"]) .fretboard-scroll { max-width: 100%; overflo
   .theory-board-card { gap: 4px; padding: 6px 12px; }
   .theory-workbench-stage { padding: 8px 12px; }
   .daily-gym-stage { gap: 8px; }
-  .daily-gym-session { gap: 8px; padding: 12px; }
-  .daily-gym-transport { gap: 4px; padding: 6px; }
+  .daily-gym-session { gap: 8px; padding: 10px 12px; }
+  .daily-gym-session-heading { gap: 6px 10px; padding-bottom: 2px; }
+  .daily-gym-session-heading h3 { font-size: 16.5px; }
+  .daily-gym-session-heading p { font-size: 12px; line-height: 1.4; }
+  .daily-gym-heading-actions [data-slot="button"] { height: 28px; font-size: 12px; padding-inline: 8px; }
+  .daily-gym-transport { gap: 4px 8px; padding: 5px 8px; }
   .daily-gym-transport-tools { gap: 4px; }
-  .daily-gym-transport .daily-gym-control { padding-inline: 6px; }
-  .daily-gym-library { overflow-y: auto; }
+  .daily-gym-transport .daily-gym-control { height: 27px; padding-inline: 7px; font-size: 12px; }
+  .daily-gym-library { overflow-y: auto; overscroll-behavior-y: contain; }
   .daily-gym-library > * { flex-shrink: 0; }
   .daily-gym-library > [aria-label="练习目录"] { min-height: 120px; }
+}
+@media (max-height: 680px) {
+  .theory-board-card[data-board-view="compact"] { gap: 4px; padding: 5px 12px; }
+  .theory-board-card .fretboard-legend { display: none; }
+  .theory-studio [data-compact] .theory-cell { height: 21px; min-height: 21px; }
+  .theory-studio [data-compact] .theory-cell span { width: 18px; height: 18px; font-size: 9.5px; }
+  .theory-workbench-tabs button { padding: 6px 9px 5px; font-size: 12.5px; }
+  .theory-workbench-actions { padding-block: 3px; }
+  .daily-gym-start { height: 30px; min-width: 104px; padding-inline: 12px; font-size: 12.5px; }
+  .daily-gym-session { gap: 6px; padding: 8px 10px; }
+  .daily-gym-session-heading h3 { font-size: 15.5px; }
 }

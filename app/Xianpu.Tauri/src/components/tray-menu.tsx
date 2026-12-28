@@ -164,7 +164,7 @@ export function TrayMenu() {
             type="button"
             onClick={() => void run("tick")}
             aria-pressed={state.metronomePlaying}
-            className={`inline-flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left text-[12.5px] font-medium text-foreground ${focusRing}`}
+            className={`inline-flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left text-[12.5px] font-medium text-foreground ${focusRing}`}
           >
             <Metronome
               className={`size-4 shrink-0 ${state.metronomePlaying ? "text-[var(--brand-ink)]" : "text-muted-foreground"}`}
@@ -176,11 +176,12 @@ export function TrayMenu() {
             <button
               type="button"
               aria-label="降低 5 BPM"
+              title={state.metronomeBpm <= 30 ? "已达最低 30 BPM" : "降低 5 BPM"}
               disabled={state.metronomeBpm <= 30}
               onClick={() => stepBpm(-5)}
-              className={`grid size-5 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground dark:hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
+              className={`grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground dark:hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
             >
-              <Minus className="size-3" aria-hidden="true" />
+              <Minus className="size-3.5" aria-hidden="true" />
             </button>
             <span className="min-w-[34px] text-center font-mono text-[11.5px] font-semibold tabular-nums text-foreground">
               {state.metronomeBpm}
@@ -188,11 +189,12 @@ export function TrayMenu() {
             <button
               type="button"
               aria-label="提高 5 BPM"
+              title={state.metronomeBpm >= 240 ? "已达最高 240 BPM" : "提高 5 BPM"}
               disabled={state.metronomeBpm >= 240}
               onClick={() => stepBpm(5)}
-              className={`grid size-5 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground dark:hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
+              className={`grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground dark:hover:bg-white/10 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
             >
-              <Plus className="size-3" aria-hidden="true" />
+              <Plus className="size-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

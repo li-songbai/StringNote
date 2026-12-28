@@ -9,7 +9,7 @@ import { composeSaveBadgeLabel, type ComposeSaveStatus, type SongNavigationScope
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
-import { printScore } from "@/print";
+import { retryDynamicImport } from "@/services/lazy-module";
 import type { ScoreLayout } from "@/score";
 import type { OpenScore } from "@/session";
 import type { OverlayDrawer, StudioMode } from "@/api/studio-types";
@@ -124,7 +124,10 @@ export function StudioHeader({
             disabled={!printLayout || diagramsPending || busy || saveStatus !== "saved"} onSelect={() => {
               if (!printLayout || saveStatus !== "saved") return;
               setMenu("none");
-              void perform(async () => printScore(printLayout));
+              void perform(async () => {
+                const { printScore } = await retryDynamicImport(() => import("@/print"));
+                printScore(printLayout);
+              });
             }}>{saveStatus === "dirty" || saveStatus === "error" ? "打印 A4 谱面（请先保存歌词）" : "打印 A4 谱面（矢量）…"}</DropdownMenu.Item>
         )}
         <DropdownMenu.Item id="save-midi" className="library-menu-item studio-file-menu-item"
@@ -155,8 +158,8 @@ export function StudioHeader({
         {mode === "practice" && score?.Title && (
           <div className="studio-song-switcher flex min-w-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/60 px-1 py-0.5">
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
-                disabled={busy || !canStepSong?.prev} title={songScope?.prevHint ?? "上一首（Alt+←）"} aria-label="上一首"
+              <Button type="button" size="sm" variant="ghost" className="h-7 w-7 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+                disabled={busy || !canStepSong?.prev} title={canStepSong?.prev ? (songScope?.prevHint ?? "上一首（Alt+←）") : "已是当前范围第一首"} aria-label="上一首"
                 onClick={() => onStepSong(-1)}>
                 <ChevronLeft className="size-3.5" aria-hidden="true" />
               </Button>
@@ -169,7 +172,7 @@ export function StudioHeader({
                   disabled={busy}
                   onClick={onOpenRehearsalSetlist}
                   title="查看或编辑排练曲单"
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition hover:bg-accent ${
+                  className={`inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 ${
                     songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
                   }`}
                 >
@@ -178,7 +181,7 @@ export function StudioHeader({
               ) : (
                 <span
                   title={songScope.outsideScope ? songScope.prevHint : `当前切歌范围：${songScope.badge}`}
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                  className={`inline-flex h-6 shrink-0 items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums ${
                     songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
                   }`}
                 >
@@ -189,21 +192,21 @@ export function StudioHeader({
             {songScope?.filtered && onClearSongFilters && (
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 variant="ghost"
                 disabled={busy}
                 onClick={onClearSongFilters}
                 title="清除曲库筛选，恢复在全部曲谱中切歌"
                 aria-label="清除曲库筛选"
-                className="h-5 shrink-0 gap-0.5 rounded px-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="h-6 min-w-6 shrink-0 gap-0.5 rounded px-1.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <X className="size-3" aria-hidden="true" />
                 {!compactAndroid && "全部"}
               </Button>
             )}
             {onStepSong && (
-              <Button type="button" size="sm" variant="ghost" className="h-6 w-6 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
-                disabled={busy || !canStepSong?.next} title={songScope?.nextHint ?? "下一首（Alt+→）"} aria-label="下一首"
+              <Button type="button" size="sm" variant="ghost" className="h-7 w-7 shrink-0 rounded-md p-0 text-muted-foreground hover:text-foreground"
+                disabled={busy || !canStepSong?.next} title={canStepSong?.next ? (songScope?.nextHint ?? "下一首（Alt+→）") : "已是当前范围最后一首"} aria-label="下一首"
                 onClick={() => onStepSong(1)}>
                 <ChevronRight className="size-3.5" aria-hidden="true" />
               </Button>
@@ -246,19 +249,35 @@ export function StudioHeader({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {!compactAndroid && <div className="studio-header-history inline-flex h-8 items-center gap-0.5">
+            {!compactAndroid && <div className="studio-header-history inline-flex h-8 items-center gap-0.5" role="group" aria-label="撤销与重做">
               <Button id="undo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-md p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canUndo}
                 aria-label={undoLabel ? `撤销：${undoLabel}` : "撤销"}
                 onClick={() => onHistory("undo")}
-                title={undoLabel ? `撤销：${undoLabel} (${macosShell ? "⌘Z" : "Ctrl+Z"})` : `撤销 (${macosShell ? "⌘Z" : "Ctrl+Z"})`}>
+                title={
+                  !current
+                    ? "请先打开曲谱后再撤销"
+                    : !current.history.canUndo
+                      ? `暂无可撤销操作 (${macosShell ? "⌘Z" : "Ctrl+Z"})`
+                      : undoLabel
+                        ? `撤销：${undoLabel} (${macosShell ? "⌘Z" : "Ctrl+Z"})`
+                        : `撤销 (${macosShell ? "⌘Z" : "Ctrl+Z"})`
+                }>
                 <Undo2 className="size-3.5" aria-hidden="true" />
               </Button>
               <Button id="redo" type="button" size="sm" variant="ghost" className="h-7 w-7 rounded-md p-0 text-muted-foreground hover:text-foreground"
                 disabled={busy || !current?.history.canRedo}
                 aria-label={redoLabel ? `重做：${redoLabel}` : "重做"}
                 onClick={() => onHistory("redo")}
-                title={redoLabel ? `重做：${redoLabel} (${macosShell ? "⌘Y" : "Ctrl+Y"})` : `重做 (${macosShell ? "⌘Y" : "Ctrl+Y"})`}>
+                title={
+                  !current
+                    ? "请先打开曲谱后再重做"
+                    : !current.history.canRedo
+                      ? `暂无可重做操作 (${macosShell ? "⌘Y" : "Ctrl+Y"})`
+                      : redoLabel
+                        ? `重做：${redoLabel} (${macosShell ? "⌘Y" : "Ctrl+Y"})`
+                        : `重做 (${macosShell ? "⌘Y" : "Ctrl+Y"})`
+                }>
                 <Redo2 className="size-3.5" aria-hidden="true" />
               </Button>
             </div>}
@@ -357,6 +376,7 @@ export function StudioHeader({
           }}>
             <DropdownMenu.Trigger asChild>
               <Button type="button" size="sm" disabled={busy || !current}
+                title={!current ? "请先打开曲谱后再导出或分享" : "导出谱面或分享曲谱"}
                 className="h-8 rounded-lg bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground shadow-xs hover:bg-primary/90">
                 <Download className="size-3.5" aria-hidden="true" />导出<ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
               </Button>
@@ -370,12 +390,14 @@ export function StudioHeader({
         )}
         <Button type="button" size="sm" variant="outline"
           className="h-8 gap-1.5 rounded-lg border-border bg-secondary/70 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground"
-          onClick={onOpenCommandPalette} aria-label="打开快捷命令面板" title={`打开快捷命令面板 (${modKey}K) · 按 ? 查看快捷键`}>
+          onClick={onOpenCommandPalette} aria-label={`打开快捷命令面板 (${modKey}K)`} title={`打开快捷命令面板 (${modKey}K) · 按 ? 查看快捷键`}>
           <Search className="size-3.5" aria-hidden="true" />
-          <span className="hidden 2xl:inline">快捷命令</span>
+          <span className="studio-header-cmd-label">快捷命令</span>
           <kbd className="rounded border border-border/80 bg-background px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-muted-foreground">{modKey}K</kbd>
         </Button>
         <Button type="button" size="sm" variant={drawer === "tuner" ? "secondary" : "ghost"}
+          aria-pressed={drawer === "tuner"}
+          aria-label="吉他实时调音器"
           className="h-8 rounded-md px-2 text-[12.5px] text-muted-foreground hover:text-foreground"
           title="吉他实时调音器"
           onClick={() => toggleDrawer("tuner")}>

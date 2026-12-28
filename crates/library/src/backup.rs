@@ -228,8 +228,9 @@ impl Library {
             return Err("曲库备份内容与清单不一致。".into());
         }
 
-        // Older backups have no notebook table. Copy local cards into the staged
-        // database before restoring, so they are not erased by an old score backup.
+        // Older backups have no BPM linkage or notebook tables. Ensure schema tables exist
+        // and copy local collections into the staged database before restoring.
+        check.execute_batch(crate::history::BPM_SCHEMA)?;
         check.execute_batch(notebook::NOTEBOOK_SCHEMA)?;
         let backup_cards = notebook::read_notebook(&check)?;
         if manifest.notebook_cards.is_some_and(|count| count != backup_cards.len()) {
@@ -288,11 +289,14 @@ impl Library {
         }
 
         // An incomplete SQLite backup rolls back the destination transaction on drop.
-        let restore = Backup::new(&check, &mut self.conn)?;
-        if !matches!(restore.step(-1)?, StepResult::Done) {
-            return Err("曲库正在使用中，请稍后重试恢复。".into());
+        {
+            let restore = Backup::new(&check, &mut self.conn)?;
+            if !matches!(restore.step(-1)?, StepResult::Done) {
+                return Err("曲库正在使用中，请稍后重试恢复。".into());
+            }
         }
         pending.commit();
+        let _ = self.conn.pragma_update(None, "journal_mode", "WAL");
 
         Ok(BackupSummary {
             songs,

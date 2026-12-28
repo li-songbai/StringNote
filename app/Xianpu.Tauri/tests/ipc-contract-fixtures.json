@@ -1,0 +1,423 @@
+{
+  "tsRequests": {
+    "editScoreHeader": [
+      { "id": "song-1", "revision": 2, "edit": { "kind": "originalKey", "value": "F#" } },
+      { "id": "song-1", "revision": 2, "edit": { "kind": "selectedKey", "value": "" } },
+      { "id": "song-1", "revision": 2, "edit": { "kind": "capo", "fret": 0 } },
+      { "id": "song-1", "revision": 2, "edit": { "kind": "capo", "fret": 12 } },
+      { "id": "song-1", "revision": 2, "edit": { "kind": "bpm", "value": 92 } },
+      { "id": "song-1", "revision": 2, "edit": { "kind": "bpm", "value": 0 } }
+    ],
+    "moveScoreHistory": [
+      { "id": "song-1", "revision": 3, "action": "undo" },
+      { "id": "song-1", "revision": 2, "action": "redo" }
+    ],
+    "savePracticeSettings": [
+      {
+        "request": {
+          "id": "song-1",
+          "revision": 4,
+          "bpm": 96,
+          "syncOffset": 0.75,
+          "loopRange": [1.5, 9.25],
+          "speedRatio": 0.85
+        }
+      },
+      {
+        "request": {
+          "id": "song-1",
+          "revision": 5,
+          "bpm": 80,
+          "syncOffset": 0.0,
+          "loopRange": null,
+          "speedRatio": null
+        }
+      }
+    ],
+    "deckBridgeHeaders": [
+      {
+        "filename": "backing-track.mp3",
+        "target": { "id": "song-1", "revision": 4 },
+        "loopRange": [1.0, 3.0],
+        "speed": 0.75,
+        "tonic": 9,
+        "minor": true
+      },
+      {
+        "filename": "fresh-song.wav",
+        "target": null,
+        "loopRange": null,
+        "tonic": null,
+        "minor": false
+      }
+    ],
+    "backingStartRequests": [
+      {
+        "request": {
+          "generation": 7,
+          "speed": 0.75,
+          "loopRange": [0.5, 3.5],
+          "volume": 0.5,
+          "sync": {
+            "bpm": 92,
+            "offset": 0.25,
+            "click": [4, 0.5],
+            "guide": {
+              "scoreId": "song-1",
+              "revision": 4,
+              "section": null,
+              "tone": "electric"
+            }
+          },
+          "paused": false,
+          "position": 0.5
+        }
+      },
+      {
+        "request": {
+          "generation": 8,
+          "speed": 1.0,
+          "loopRange": null,
+          "volume": 1.0,
+          "sync": null,
+          "paused": true,
+          "position": null
+        }
+      }
+    ],
+    "startTabPreviewRequests": [
+      {
+        "generation": 3,
+        "request": {
+          "id": "song-1",
+          "revision": 4,
+          "section": 0,
+          "bpm": 100.0,
+          "tone": "steel",
+          "loopBars": [0, 3],
+          "countIn": true,
+          "fromEditor": true,
+          "editorSession": "session-1",
+          "clickVolume": 0.5,
+          "startBar": 1
+        }
+      },
+      {
+        "generation": 4,
+        "request": {
+          "id": "song-1",
+          "revision": 4,
+          "section": 0,
+          "bpm": 80.0,
+          "tone": null,
+          "loopBars": null,
+          "countIn": null,
+          "fromEditor": null,
+          "editorSession": null,
+          "clickVolume": null,
+          "startBar": null
+        }
+      }
+    ],
+    "prewarmTabPreview": {
+      "request": {
+        "id": "song-1",
+        "revision": 4,
+        "section": 0,
+        "bpm": 80.0,
+        "tone": "overdrive"
+      }
+    },
+    "moveChord": {
+      "lineIndex": 0,
+      "chordIndex": 1,
+      "position": 3,
+      "beforeChar": true,
+      "targetLineIndex": 1
+    },
+    "editLyric": [
+      { "id": "song-1", "revision": 1, "lineIndex": 0, "text": "等待我", "alternate": null },
+      { "id": "song-1", "revision": 1, "lineIndex": 0, "text": "等待我", "alternate": "第二遍歌词" }
+    ],
+    "librarySorts": ["recent", "titleAsc", "backingFirst"]
+  },
+  "invalidRequests": {
+    "scoreHeaderEdits": [
+      { "kind": "capo", "fret": 13 },
+      { "kind": "bpm", "value": 23 },
+      { "kind": "bpm", "value": 241 },
+      { "kind": "originalKey", "value": "H#" },
+      { "kind": "unknownKind", "value": "C" }
+    ],
+    "historyActions": ["Undo", "reset"],
+    "practiceSettingsRangeErrors": [
+      { "id": "song-1", "revision": 1, "bpm": 23, "syncOffset": 0.0, "loopRange": null, "speedRatio": null },
+      { "id": "song-1", "revision": 1, "bpm": 241, "syncOffset": 0.0, "loopRange": null, "speedRatio": null },
+      { "id": "song-1", "revision": 1, "bpm": 90, "syncOffset": -601.0, "loopRange": null, "speedRatio": null },
+      { "id": "song-1", "revision": 1, "bpm": 90, "syncOffset": 0.0, "loopRange": [2.0, 2.05], "speedRatio": null },
+      { "id": "song-1", "revision": 1, "bpm": 90, "syncOffset": 0.0, "loopRange": null, "speedRatio": 0.49 },
+      { "id": "song-1", "revision": 1, "bpm": 90, "syncOffset": 0.0, "loopRange": null, "speedRatio": 1.51 }
+    ],
+    "backingStartRangeErrors": [
+      { "generation": 1, "speed": 0.49, "loopRange": null, "volume": 0.5, "sync": null, "paused": false, "position": null },
+      { "generation": 1, "speed": 1.51, "loopRange": null, "volume": 0.5, "sync": null, "paused": false, "position": null },
+      { "generation": 1, "speed": 1.0, "loopRange": [1.0, 1.05], "volume": 0.5, "sync": null, "paused": false, "position": null }
+    ],
+    "editLyricBadAlternate": ["not-a-string"],
+    "badActivationSeqHeaders": ["-1", "abc", "18446744073709551616"]
+  },
+  "binaryContracts": {
+    "activationSeq": {
+      "headerName": "x-activation-seq",
+      "seq": 42,
+      "headerValue": "42"
+    },
+    "attachBacking": {
+      "idHeader": "x-score-id",
+      "revisionHeader": "x-score-revision",
+      "target": { "id": "song-42", "revision": 9 },
+      "filename": "普通朋友-伴奏.wav",
+      "bodyBytes": [82, 73, 70, 70, 0, 255],
+      "androidBase64": "5pmu6YCa5pyL5Y+LLeS8tOWljy53YXYAUklGRgD/"
+    },
+    "importLyrics": {
+      "titleWithNull": "普通\u0000朋友",
+      "sanitizedTitle": "普通朋友",
+      "bodyBytes": [91, 48, 48, 58, 48, 49, 46, 48, 48, 93, 72, 105]
+    },
+    "bindDeckTrack": {
+      "header": {
+        "filename": "riff.wav",
+        "target": { "id": "song-42", "revision": 9 },
+        "loopRange": [0.5, 2.5],
+        "speed": 0.75,
+        "tonic": 4,
+        "minor": false
+      },
+      "bodyBytes": [1, 2, 3, 4]
+    }
+  },
+  "legacyScoreInput": {
+    "Title": "旧版曲谱",
+    "Capo": 2,
+    "Bpm": "92",
+    "Lines": [
+      {
+        "Text": "等待我",
+        "Chords": [{ "Name": "E", "Position": 0, "BeforeChar": null, "ShapeId": null, "LegacyChordTag": "keep" }],
+        "AltLyrics": null,
+        "LegacyLineTag": "keep-line"
+      }
+    ],
+    "originalKey": null,
+    "selectedKey": "E",
+    "tabSections": null,
+    "LegacyWpfId": 10086,
+    "UnknownNested": { "source": "dotnet-1.9", "flags": [1, 2] }
+  },
+  "legacyBackingMetadataInput": {
+    "SchemaVersion": 1,
+    "Title": null,
+    "AudioEntry": "audio/demo.wav",
+    "OriginalFileName": "demo.wav",
+    "BaseBpm": 92,
+    "SyncOffsetSec": 0.25,
+    "LoopASec": null,
+    "LoopBSec": null,
+    "SpeedRatio": 0.85,
+    "DetectedKey": null,
+    "UserKey": null,
+    "IsMinor": null,
+    "LegacyBackingTag": "preserve-backing-ext"
+  },
+  "rustResponses": {
+    "importedScore": {
+      "id": "song-1",
+      "revision": 1,
+      "score": {
+        "Title": "示范曲",
+        "Lines": [],
+        "OriginalKey": "C",
+        "SelectedKey": "C",
+        "TabSections": []
+      },
+      "history": { "step": 0, "canUndo": false, "canRedo": false },
+      "backing": {
+        "bpm": 92,
+        "syncOffset": 0.75,
+        "loopA": 1.25,
+        "loopB": 8.5,
+        "speedRatio": 0.85,
+        "trackName": "demo.wav"
+      },
+      "activated": true
+    },
+    "headerScoreStateWithBacking": {
+      "revision": 3,
+      "score": {
+        "Title": "示范曲",
+        "Lines": [],
+        "OriginalKey": "D",
+        "SelectedKey": "C",
+        "TabSections": []
+      },
+      "history": { "step": 1, "canUndo": true, "canRedo": false },
+      "backing": {
+        "bpm": 88,
+        "syncOffset": 0.0,
+        "loopA": null,
+        "loopB": null,
+        "speedRatio": null,
+        "trackName": "demo.wav"
+      }
+    },
+    "headerScoreStateWithoutBacking": {
+      "revision": 2,
+      "score": {
+        "Title": "纯弹唱",
+        "Lines": [],
+        "OriginalKey": "",
+        "SelectedKey": "",
+        "TabSections": []
+      },
+      "history": { "step": 1, "canUndo": true, "canRedo": true },
+      "backing": null
+    },
+    "scoreState": {
+      "revision": 2,
+      "score": {
+        "Title": "纯弹唱",
+        "Lines": [],
+        "OriginalKey": "",
+        "SelectedKey": "",
+        "TabSections": []
+      },
+      "history": { "step": 1, "canUndo": true, "canRedo": false }
+    },
+    "savePracticeSettings": [
+      5,
+      {
+        "bpm": 96,
+        "syncOffset": 0.5,
+        "loopA": 1.0,
+        "loopB": 4.0,
+        "speedRatio": 0.75,
+        "trackName": "demo.wav"
+      }
+    ],
+    "activeScoreSnapshot": {
+      "scoreId": "song-1",
+      "activationSeq": 7,
+      "nativeEpoch": 3
+    },
+    "backingStart": {
+      "duration": 180.5,
+      "position": 1.25,
+      "guideVisits": [
+        { "section": 0, "bar": 0, "start": 0.5, "end": 2.5, "columns": [[0.5, 1.0, 0.0, 1.0]] }
+      ],
+      "guideFirstNote": 0.5
+    },
+    "backingPosition": {
+      "scoreId": "song-1",
+      "generation": 4,
+      "position": 12.5,
+      "finished": false,
+      "paused": true
+    },
+    "backingGuidePreview": {
+      "guideVisits": [
+        { "section": 0, "bar": 1, "start": 2.5, "end": 4.5, "columns": [[2.5, 3.5, 0.0, 2.0]] }
+      ],
+      "guideFirstNote": null
+    },
+    "tabPreviewStatusVariants": [
+      { "kind": "countIn", "beat": 2, "total": 4, "paused": false },
+      { "kind": "playing", "bar": 3, "column": 8, "revision": 5 },
+      { "kind": "paused", "bar": 3, "column": 8, "revision": 5 },
+      { "kind": "finished" }
+    ],
+    "metronomeStatus": {
+      "bpm": 96,
+      "beats": 4,
+      "volume": 0.5,
+      "playing": true,
+      "tray_preset": false
+    },
+    "librarySummary": {
+      "has_backing": true,
+      "backing_bytes": 1024,
+      "legacy_updated_at": null,
+      "id": "song-1",
+      "title": "普通朋友",
+      "artist": "陶喆",
+      "category": "弹唱",
+      "favorite": true,
+      "key": "E",
+      "capo": "1"
+    },
+    "libraryScoreMeta": {
+      "id": "song-1",
+      "revision": 4,
+      "title": "普通朋友",
+      "artist": "陶喆",
+      "category": "弹唱",
+      "favorite": true,
+      "hasBacking": true
+    },
+    "songNavigation": {
+      "total": 10,
+      "position": 2,
+      "prevId": "song-0",
+      "prevTitle": "前曲",
+      "nextId": null,
+      "nextTitle": null
+    },
+    "legacyImport": {
+      "added": 3,
+      "skipped": 1,
+      "backing_tracks": 2,
+      "first_added_id": "song-1",
+      "wal_mode": true
+    },
+    "legacyBackingImport": {
+      "boundIds": ["song-1"],
+      "alreadyBound": 1,
+      "unmatched": 0,
+      "unavailable": 0,
+      "independentAdded": 2,
+      "independentExisting": 0
+    }
+  },
+  "rustErrors": {
+    "scoreNotFound": {
+      "code": "SCORE_NOT_FOUND",
+      "message": "曲谱不存在或已删除。"
+    },
+    "staleActivation": {
+      "code": "STALE_ACTIVATION",
+      "message": "曲谱切换请求已过期。"
+    },
+    "cancelled": {
+      "code": "CANCELLED",
+      "message": "操作已取消。"
+    }
+  },
+  "frontendErrorCompat": {
+    "unknownCodeWithMisleadingText": {
+      "code": "FUTURE_TRANSPORT_ERROR",
+      "message": "曲谱不存在或已删除。"
+    },
+    "missingFieldPayloads": [
+      { "code": "SCORE_NOT_FOUND" },
+      { "message": "曲谱不存在或已删除。" },
+      { "code": "", "message": "曲谱不存在" },
+      {}
+    ],
+    "legacyStrings": [
+      "无法确认曲谱不存在，连接中断",
+      "Query returned no rows",
+      "曲谱不存在或已删除。"
+    ]
+  }
+}

@@ -15,11 +15,11 @@ mod soundfont_slots;
 use backing::BackingState;
 #[allow(unused_imports)]
 pub(crate) use commands::{
-    ImportedScore, MAX_IMPORT_BYTES, activate, check_dialog_path, decode_imported_score,
-    store_import, upload, validate_practice_pack_audio,
+    ImportedScore, MAX_IMPORT_BYTES, check_dialog_path, decode_imported_score,
+    store_import_with_seq, upload, validate_practice_pack_audio,
 };
 #[cfg(test)]
-pub(crate) use commands::test_pcm_wav;
+pub(crate) use commands::{activate, test_pcm_wav};
 use std::{path::PathBuf, sync::Mutex};
 use stringnote_library::Library;
 use tauri::Manager;
@@ -247,17 +247,18 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             commands::library::restore_library_backup_from_path,
             print_pdf::render_pdf,
-            backing::begin_backing,
-            backing::start_backing,
-            backing::warmup_audio_output,
-            backing::set_backing_volume,
-            backing::set_backing_click_gain,
-            backing::pause_backing,
-            backing::stop_backing,
-            backing::seek_backing,
-            backing::backing_duration,
+            backing::coordinator::active_playback_score,
+            backing::backing_track::begin_backing,
+            backing::backing_track::start_backing,
+            backing::coordinator::warmup_audio_output,
+            backing::backing_track::set_backing_volume,
+            backing::backing_track::set_backing_click_gain,
+            backing::backing_track::pause_backing,
+            backing::backing_track::stop_backing,
+            backing::backing_track::seek_backing,
+            backing::backing_track::backing_duration,
             backing::guide_cache::preview_backing_guide,
-            backing::backing_position
+            backing::backing_track::backing_position
         ])
         .build(tauri::generate_context!())
         .expect("could not start StringNote");

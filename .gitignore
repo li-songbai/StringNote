@@ -9,6 +9,7 @@ app/startup.log
 dist/
 .codex-attachments/
 /target/
+/artifacts/
 /app/Xianpu.Tauri/dist/
 /app/Xianpu.Tauri/node_modules/
 /app/Xianpu.Tauri/src-tauri/gen/*

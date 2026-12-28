@@ -22,6 +22,9 @@ export function StudioSelect({ id, label, value, options, disabled, className, o
     setDialog(node?.closest("dialog") ?? null);
   }, []);
   const focusTrigger = () => {
+    if (dialog?.open && trigger.current?.isConnected) {
+      trigger.current.focus({ preventScroll: true });
+    }
     window.setTimeout(() => {
       if (dialog?.open && trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
     }, 0);
@@ -33,9 +36,10 @@ export function StudioSelect({ id, label, value, options, disabled, className, o
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);
+      if (dialog.open) trigger.current?.focus({ preventScroll: true });
       window.setTimeout(() => {
         if (dialog.open) trigger.current?.focus({ preventScroll: true });
-      }, 30);
+      }, 0);
     };
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || !(event.target instanceof Node)

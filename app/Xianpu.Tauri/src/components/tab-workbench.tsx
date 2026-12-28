@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { Music2 } from "lucide-react";
 import { useState, type ComponentProps } from "react";
 import { TabEditor } from "@/components/tab-editor";
@@ -13,8 +12,8 @@ export function TabWorkbench({ close, feedback, inline = false, backLabel = "返
   const locked = editor.busy || innerBusy;
   function dismiss() {
     if (locked) return;
-    void invoke("stop_tab_preview").catch((error) => editor.message(String(error), true));
-    close();
+    if (editor.previewGeneration.current === undefined) close();
+    else void editor.stopPreview().then((stopped) => { if (stopped) close(); });
   }
 
   if (inline) {

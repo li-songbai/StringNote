@@ -12,6 +12,7 @@ const built = esbuild.buildSync({
   bundle: true,
   platform: "node",
   format: "cjs",
+  external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
   write: false,
 });
 

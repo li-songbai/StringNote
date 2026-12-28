@@ -122,6 +122,14 @@ type Block = {
 };
 type PlacedBlock = { block: Block; x: number; y: number; width: number };
 
+type ScoreLayoutCache = {
+  context: CanvasRenderingContext2D;
+  lyricEnvKey: string;
+  tabEnvKey: string;
+  lines: Map<string, Block[]>;
+  tabs: Map<string, Block[]>;
+};
+
 export interface ScoreLayout {
   title: string;
   paperWidth: number;
@@ -131,21 +139,30 @@ export interface ScoreLayout {
   pages: Block[][];
   continuousHeight: number;
   fitsPng: boolean;
+  /** Internal incremental layout reuse cache; not part of serialized or painted output. */
+  _cache?: ScoreLayoutCache;
 }
 
 function wrap(text: string, context: CanvasRenderingContext2D, available: number) {
   const rows = [];
   let start = 0;
   let row = "";
+  // Keep the measured prefix ends for positioning. Measuring isolated glyphs
+  // would lose kerning, and UTF-16 offsets may advance by two for a glyph.
+  let ends: number[] = [];
   for (const character of text) {
-    if (row && context.measureText(row + character).width > available) {
-      rows.push({ start, text: row });
+    let width = context.measureText(row + character).width;
+    if (row && width > available) {
+      rows.push({ start, text: row, ends });
       start += row.length;
       row = "";
+      ends = [];
+      width = context.measureText(character).width;
     }
     row += character;
+    ends.push(width);
   }
-  rows.push({ start, text: row });
+  rows.push({ start, text: row, ends });
   return rows;
 }
 
@@ -295,14 +312,15 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     wrap(line.Text, context, available).map<LyricBand>((row, index, wrapped) => {
       const slots: LyricSlot[] = [];
       let at = 0;
+      let glyph = 0;
+      let x = m;
       for (const text of row.text) {
-        const x = m + context.measureText(row.text.slice(0, at)).width;
-        const position = row.start + at;
+        const right = m + row.ends[glyph++];
+        slots.push({ position: row.start + at, text, x, width: right - x });
         at += text.length;
-        slots.push({ position, text, x, width: m + context.measureText(row.text.slice(0, at)).width - x });
+        x = right;
       }
       if (index === wrapped.length - 1) {
-        const x = m + context.measureText(row.text).width;
         slots.push({ position: line.Text.length, text: "", x, width: Math.min(20, m + available + 4 - x) });
       }
       const placements = slots.flatMap((slot) => (markers.get(slot.position) ?? []).map((marker) => {
@@ -696,7 +714,38 @@ function paginate(blocks: Block[]): Block[][] {
   return pages;
 }
 
-function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options: DiagramOptions | undefined, metrics: ScoreMetrics): Block[] {
+function cloneCachedLyricBlocks(cached: Block[], lineIndex: number): Block[] {
+  const groupMap = new Map<symbol, symbol>();
+  return cached.map((block) => {
+    let group = block.group;
+    if (group) {
+      let remapped = groupMap.get(group);
+      if (!remapped) {
+        remapped = Symbol();
+        groupMap.set(group, remapped);
+      }
+      group = remapped;
+    }
+    return { ...block, group, lineIndex };
+  });
+}
+
+function lyricShapeSignature(firstShapes: Map<number, Voicing>): string {
+  if (!firstShapes.size) return "";
+  const parts: string[] = [];
+  for (const [idx, shape] of firstShapes.entries()) {
+    parts.push(`${idx}:${shape.id}:${shape.frets.join(",")}:${shape.fingers.join(",")}`);
+  }
+  return parts.join("|");
+}
+
+function orderedBlocks(
+  score: Score,
+  context: CanvasRenderingContext2D,
+  options: DiagramOptions | undefined,
+  metrics: ScoreMetrics,
+  previousCache?: ScoreLayoutCache,
+): { blocks: Block[]; cache: ScoreLayoutCache } {
   const m = metrics.margin;
   const heading: TextRun[] = [];
   function centered(text: string, y: number, font: string, color: keyof ScorePalette) {
@@ -790,9 +839,28 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options:
       } });
     }
   }
+  const effectiveColumnMode = metrics.isReflow ? 1 : options?.columnMode;
+  const degreeKey = options?.mode === "degree" ? key ?? "C" : undefined;
+  const lineAvailable = effectiveColumnMode === 2 ? columnWidth : metrics.contentWidth;
+  const showRepeats = options?.columnMode !== undefined;
+  const tabEnvKey = JSON.stringify([metrics.margin, metrics.contentWidth, metrics.tabMaxFragments, metrics.tabZoom]);
+  const lyricEnvKey = JSON.stringify([metrics, degreeKey ?? null, lineAvailable, showRepeats]);
+  const reuseTabs = previousCache && previousCache.tabEnvKey === tabEnvKey ? previousCache.tabs : undefined;
+  const reuseLines = previousCache && previousCache.context === context && previousCache.lyricEnvKey === lyricEnvKey
+    ? previousCache.lines
+    : undefined;
+  const nextTabsCache = new Map<string, Block[]>();
+  const nextLinesCache = new Map<string, Block[]>();
+
   const sections = score.ShowTabSections === false ? [] : score.TabSections.map((section, index) => ({ section, index }));
   const addTab = ({ section, index }: (typeof sections)[number]) => {
-    for (const row of layoutTabRows(section, m, metrics.contentWidth, false, metrics.tabMaxFragments, metrics.tabZoom)) {
+    const tabKey = JSON.stringify(section);
+    let rows = reuseTabs?.get(tabKey) ?? nextTabsCache.get(tabKey);
+    if (!rows) {
+      rows = layoutTabRows(section, m, metrics.contentWidth, false, metrics.tabMaxFragments, metrics.tabZoom);
+    }
+    nextTabsCache.set(tabKey, rows);
+    for (const row of rows) {
       blocks.push({ ...row, tabSection: index });
     }
   };
@@ -812,16 +880,20 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options:
     }
   }
   before.forEach(addTab);
-  const effectiveColumnMode = metrics.isReflow ? 1 : options?.columnMode;
   let lyrics: LyricGroup[] = [];
   const flushLyrics = () => {
     blocks.push(...(effectiveColumnMode === 0 ? packedLyrics(lyrics) : effectiveColumnMode === 2 ? columnLyrics(lyrics) : lyrics.flatMap((group) => group.blocks)));
     lyrics = [];
   };
   for (const [lineIndex, line] of score.Lines.entries()) {
-    const group = lyricBlocks(line, context, shapes[lineIndex], options?.mode === "degree" ? key ?? "C" : undefined,
-      effectiveColumnMode === 2 ? columnWidth : metrics.contentWidth, options?.columnMode !== undefined, metrics);
-    lyrics.push({ line, blocks: group.map((block) => ({ ...block, lineIndex })) });
+    const shapeSig = lyricShapeSignature(shapes[lineIndex]);
+    const lineKey = `${shapeSig}\0${JSON.stringify(line)}`;
+    let rawGroup = reuseLines?.get(lineKey) ?? nextLinesCache.get(lineKey);
+    if (!rawGroup) {
+      rawGroup = lyricBlocks(line, context, shapes[lineIndex], degreeKey, lineAvailable, showRepeats, metrics);
+    }
+    nextLinesCache.set(lineKey, rawGroup);
+    lyrics.push({ line, blocks: cloneCachedLyricBlocks(rawGroup, lineIndex) });
     const attached = interludes.get(lineIndex);
     if (attached) {
       flushLyrics();
@@ -830,7 +902,16 @@ function orderedBlocks(score: Score, context: CanvasRenderingContext2D, options:
   }
   flushLyrics();
   after.forEach(addTab);
-  return blocks;
+  return {
+    blocks,
+    cache: {
+      context,
+      lyricEnvKey,
+      tabEnvKey,
+      lines: nextLinesCache,
+      tabs: nextTabsCache,
+    },
+  };
 }
 
 function positionedBlocks(layout: ScoreLayout, pageIndex?: number): PlacedBlock[] {
@@ -978,11 +1059,16 @@ export function nextScorePageSlot(
   }
 }
 
-export function layoutScore(canvas: HTMLCanvasElement, score: Score, options?: DiagramOptions): ScoreLayout {
+export function layoutScore(
+  canvas: HTMLCanvasElement,
+  score: Score,
+  options?: DiagramOptions,
+  previous?: ScoreLayout,
+): ScoreLayout {
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法绘制谱面。");
   const metrics = resolveScoreMetrics(options?.screenWidth);
-  const blocks = orderedBlocks(score, context, options, metrics);
+  const { blocks, cache } = orderedBlocks(score, context, options, metrics, previous?._cache);
   const continuousHeight = blocks.reduce((total, block) => total + block.height, continuousTop + metrics.margin);
   return {
     title: score.Title || "未命名歌曲",
@@ -993,6 +1079,7 @@ export function layoutScore(canvas: HTMLCanvasElement, score: Score, options?: D
     pages: metrics.isReflow ? [blocks] : paginate(blocks),
     continuousHeight,
     fitsPng: metrics.isReflow ? true : continuousHeight * previewScale <= 16384,
+    _cache: cache,
   };
 }
 

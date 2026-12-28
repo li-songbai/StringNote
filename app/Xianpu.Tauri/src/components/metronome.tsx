@@ -1,5 +1,11 @@
 import { acquireAndroidAudio, releaseAndroidAudio } from "@/platform/android";
-import { invoke } from "@tauri-apps/api/core";
+import type { MetronomeStatus } from "@/api/ipc-types";
+import {
+  metronomeStatusCommand,
+  releaseScoreMetronomeCommand,
+  startMetronomeCommand,
+  stopMetronomeCommand,
+} from "@/api/score-commands";
 import { metronomeBeatIndex } from "@/audio-output-clock";
 import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, Play, Square } from "lucide-react";
@@ -31,10 +37,9 @@ export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }
   const validTempo = Number.isInteger(tempo) && tempo >= 30 && tempo <= 240;
 
   useEffect(() => {
-    type Status = { playing: boolean; bpm: number; beats: number; volume: number; tray_preset?: boolean };
     let cancelled = false;
     let dispose: (() => void) | undefined;
-    function apply(status: Status) {
+    function apply(status: MetronomeStatus) {
       if (cancelled) return;
       setPlaying(status.playing);
       if (status.playing) {
@@ -52,15 +57,15 @@ export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }
         setBeats(status.beats);
       }
     }
-    void listen<Status>("stringnote-metronome-changed", ({ payload }) => apply(payload)).then(async (unlisten) => {
+    void listen<MetronomeStatus>("stringnote-metronome-changed", ({ payload }) => apply(payload)).then(async (unlisten) => {
       if (cancelled) { unlisten(); return; }
       dispose = unlisten;
-      apply(await invoke<Status>("metronome_status"));
-    }).catch(() => { void invoke<Status>("metronome_status").then(apply).catch(() => undefined); });
+      apply(await metronomeStatusCommand());
+    }).catch(() => { void metronomeStatusCommand().then(apply).catch(() => undefined); });
     return () => {
       cancelled = true;
       dispose?.();
-      void invoke("release_score_metronome").catch(() => undefined).finally(() => releaseAndroidAudio("metronome"));
+      void releaseScoreMetronomeCommand().catch(() => undefined).finally(() => releaseAndroidAudio("metronome"));
     };
   }, []);
 
@@ -81,7 +86,7 @@ export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }
     if (activeConfig.current.bpm === tempo && activeConfig.current.beats === beats) return;
     const timer = window.setTimeout(() => {
       // The native status event updates the visual clock after playback actually starts.
-      void invoke("start_metronome", { bpm: tempo, beats, volume: volumePercentToGain(volume) }).catch((error) => {
+      void startMetronomeCommand({ bpm: tempo, beats, volume: volumePercentToGain(volume) }).catch((error) => {
         message(String(error), true);
       });
     }, 120);
@@ -92,7 +97,7 @@ export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }
     setBusy(true);
     try {
       if (playing) {
-        await invoke("stop_metronome");
+        await stopMetronomeCommand();
         releaseAndroidAudio("metronome");
         startedAt.current = 0;
         setActiveBeat(0);
@@ -101,7 +106,7 @@ export function Metronome({ scoreBpm, compact = false, onSyncScoreBpm, message }
         activeConfig.current = { bpm: tempo, beats };
         startedAt.current = performance.now();
         setActiveBeat(0);
-        await invoke("start_metronome", { bpm: tempo, beats, volume: volumePercentToGain(volume) });
+        await startMetronomeCommand({ bpm: tempo, beats, volume: volumePercentToGain(volume) });
       }
       setPlaying(!playing);
     } catch (error) {

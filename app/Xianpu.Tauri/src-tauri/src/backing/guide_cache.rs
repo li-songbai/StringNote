@@ -2,17 +2,18 @@ use super::{BackingState, guitar_tone};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex, OnceLock,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use stringnote_audio::{
     BackingGuideInput, BackingSync, GuitarTone, PreparedTrack, SharedGuideSlot,
     custom_soundfont_version, render_backing_guide_window, studio_tone,
 };
 use stringnote_library::Library;
-use stringnote_score::{Score, TabPlaybackStep, decode_json};
+use stringnote_score::TabPlaybackStep;
 use tauri::State;
 
 const MAX_CACHED_GUIDES: usize = 2;
+const MAX_CACHED_GUIDE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GuideCacheKey {
@@ -41,6 +42,13 @@ pub(super) struct PendingLazyGuide {
     pub(super) tone: GuitarTone,
     pub(super) slot: SharedGuideSlot,
     pub(super) spawned: bool,
+    pub(super) cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for PendingLazyGuide {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 pub(super) fn lookup_cached_guide(
@@ -72,10 +80,21 @@ pub(super) fn store_cached_guide(
         return;
     };
     entries.retain(|entry| entry.key != key);
-    if entries.len() >= MAX_CACHED_GUIDES {
+    entries.push(CachedGuide { key, track });
+    while entries.len() > MAX_CACHED_GUIDES {
         entries.remove(0);
     }
-    entries.push(CachedGuide { key, track });
+    while entries.len() > 1 {
+        let total: usize = entries
+            .iter()
+            .filter_map(|entry| entry.track.as_ref())
+            .map(|track| track.byte_len())
+            .sum();
+        if total <= MAX_CACHED_GUIDE_BYTES {
+            break;
+        }
+        entries.remove(0);
+    }
 }
 
 impl BackingState {
@@ -102,15 +121,22 @@ impl BackingState {
                 pending.range,
                 pending.tone,
                 Arc::clone(&pending.slot),
+                Arc::clone(&pending.cancelled),
             )
         };
-        let (cache, key, steps, bpm, offset, speed, range, tone, slot) = job;
+        let (cache, key, steps, bpm, offset, speed, range, tone, slot, cancelled) = job;
         let _ = std::thread::Builder::new()
             .name("stringnote-guide-lazy".into())
             .spawn(move || {
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
                 if let Ok(rendered) =
                     render_backing_guide_window(steps, bpm, offset, speed, range, tone)
                 {
+                    if cancelled.load(Ordering::Acquire) {
+                        return;
+                    }
                     if let Some(track) = &rendered {
                         let _ = slot.set(Arc::clone(track));
                     }
@@ -123,28 +149,28 @@ impl BackingState {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRequest {
-    pub(super) bpm: i32,
-    pub(super) offset: f64,
-    pub(super) click: Option<(u8, f32)>,
-    pub(super) guide: Option<GuideRequest>,
+    pub(crate) bpm: i32,
+    pub(crate) offset: f64,
+    pub(crate) click: Option<(u8, f32)>,
+    pub(crate) guide: Option<GuideRequest>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct GuideRequest {
-    pub(super) score_id: String,
-    pub(super) revision: i64,
-    pub(super) section: Option<usize>,
-    pub(super) tone: String,
+pub(crate) struct GuideRequest {
+    pub(crate) score_id: String,
+    pub(crate) revision: i64,
+    pub(crate) section: Option<usize>,
+    pub(crate) tone: String,
 }
 
 #[derive(Serialize)]
-pub(super) struct GuideVisit {
-    section: usize,
-    bar: usize,
-    start: f64,
-    end: f64,
-    columns: Vec<(f64, f64, f64, f64)>,
+pub(crate) struct GuideVisit {
+    pub(crate) section: usize,
+    pub(crate) bar: usize,
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    pub(crate) columns: Vec<(f64, f64, f64, f64)>,
 }
 
 fn guide_timeline(
@@ -190,8 +216,8 @@ fn guide_timeline(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackingGuidePreview {
-    guide_visits: Vec<GuideVisit>,
-    guide_first_note: Option<f64>,
+    pub(crate) guide_visits: Vec<GuideVisit>,
+    pub(crate) guide_first_note: Option<f64>,
 }
 
 #[tauri::command(async)]
@@ -249,12 +275,7 @@ impl SyncRequest {
         let mut pending_lazy = None;
         let guide = if let Some(guide) = self.guide {
             let tone = guitar_tone(&guide.tone)?;
-            let json = library
-                .lock()
-                .map_err(|error| error.to_string())?
-                .export_score(&guide.score_id, guide.revision)
-                .map_err(|error| error.to_string())?;
-            let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+            let score = crate::commands::load_decoded_score(library, &guide.score_id, guide.revision)?;
             let sections = score.tab_practice_sections(guide.section)?;
             (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
             let steps: Vec<TabPlaybackStep> =
@@ -284,8 +305,12 @@ impl SyncRequest {
                     let has_playable = steps.iter().any(|step| {
                         !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None
                     });
-                    if !has_playable || req_end <= 0.0 {
+                    if !has_playable {
                         store_cached_guide(ctx.cache, key, None);
+                        None
+                    } else if req_end <= 0.0 {
+                        // Playable notes exist later in the score, just not in this pre-offset window.
+                        // Do NOT poison `guide_cache` with a wildcard `None` that would silence later windows.
                         None
                     } else if gain_now == 0.0 {
                         let slot = Arc::new(OnceLock::new());
@@ -299,6 +324,7 @@ impl SyncRequest {
                             tone,
                             slot: Arc::clone(&slot),
                             spawned: false,
+                            cancelled: Arc::new(AtomicBool::new(false)),
                         });
                         Some(BackingGuideInput::Prepared(slot, guitar_gain))
                     } else {

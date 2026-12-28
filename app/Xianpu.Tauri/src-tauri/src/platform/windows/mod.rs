@@ -20,6 +20,10 @@ pub(super) fn open_directory(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn default_legacy_wpf_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| std::path::PathBuf::from(base).join("Xianpu"))
+}
+
 pub(super) fn open_external_url(url: &str) -> Result<(), String> {
     let url = super::validate_github_url(url)?;
     let windows = std::env::var_os("SystemRoot").map(std::path::PathBuf::from)

@@ -5,11 +5,13 @@ function Toaster(props: ToasterProps) {
   return (
     <Sonner
       position="bottom-right"
-      offset={40}
+      offset={44}
+      visibleToasts={2}
+      closeButton
       toastOptions={{
         classNames: {
           toast:
-            "group toast rounded-xl border border-border bg-card text-card-foreground shadow-lg text-xs",
+            "group toast max-w-[min(360px,calc(100vw-32px))] break-words rounded-xl border border-border bg-card text-card-foreground shadow-lg text-xs",
           description: "text-muted-foreground",
           actionButton: "bg-primary text-primary-foreground rounded-md text-xs font-medium",
           cancelButton: "bg-secondary text-secondary-foreground rounded-md text-xs",

@@ -1,5 +1,6 @@
+import type { MutateScore } from "@/services/score-edits";
 import type { CustomPaletteChord } from "@/chord-diagram";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { usePlatform } from "@/platform";
 import { usePlaybackClock } from "@/session";
 import type { Dispatch, RefObject, SetStateAction } from "react";
@@ -12,7 +13,7 @@ import { PaperTabPlayhead, ScorePlayhead } from "@/components/score-playhead";
 import type { DialogFeedback } from "@/components/studio-dialog";
 import type { Voicings } from "@/chord-diagram";
 import { hitTestScore, scorePaperWidth, type Score, type ScoreLayout } from "@/score";
-import type { GuitarTone, Message, OpenScore, ScoreState, TabPlacement } from "@/session";
+import type { GuitarTone, Message, OpenScore, TabPlacement } from "@/session";
 import { tabTitle } from "@/tab";
 import type { ActiveLyricDraft } from "@/lyric-draft";
 import type { StudioMode } from "@/api/studio-types";
@@ -41,7 +42,7 @@ export interface ScorePaperStageProps {
   setTabTarget: Dispatch<SetStateAction<number | null>>;
   tabSection: number;
   practiceTabActive?: boolean;
-  previewedTab: { id: string; section: number; paused?: boolean } | null;
+  previewedTab: { id: string; generation: number; section: number; paused?: boolean } | null;
   clearPaperTabPreview: () => void;
   onSyncPaperTabPaused?: (paused: boolean) => void;
   onTabPositionChange?: (section: number, position: { bar: number; column: number }) => void;
@@ -68,15 +69,11 @@ export interface ScorePaperStageProps {
   onRemovePaperTab: (section: number, title: string) => Promise<void>;
   onSaveHeader?: (edit: ScoreHeaderEdit) => Promise<Score | undefined>;
   onLyricDraftChange?: (draft: ActiveLyricDraft | null) => void;
-  mutate: (
-    command: string,
-    args: Record<string, unknown>,
-    feedback: string | ((edited: ScoreState) => string),
-  ) => Promise<Score | undefined>;
+  mutate: MutateScore;
   message: Message;
 }
 
-export function ScorePaperStage({
+export const ScorePaperStage = memo(function ScorePaperStage({
   compactAndroid,
   mode,
   current,
@@ -365,7 +362,8 @@ export function ScorePaperStage({
             const section = activePreview ? activePreview.section : tabSection;
             return (
               <PaperTabPlayhead
-                key={`${current.id}:${section}`}
+                key={`${current.id}:${section}:${activePreview?.generation}`}
+                generation={activePreview?.generation}
                 layout={layout}
                 page={paged ? pageIndex : undefined}
                 section={section}
@@ -385,4 +383,4 @@ export function ScorePaperStage({
       </div>
     </section>
   );
-}
+});

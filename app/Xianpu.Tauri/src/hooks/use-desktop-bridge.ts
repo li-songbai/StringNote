@@ -1,24 +1,23 @@
-import { invokeBinary } from "@/platform/binary-ipc";
+import { importPlatformOpenCommand, importScoreBytesCommand } from "@/api/score-commands";
+import type { ResourceCoordinator } from "@/services/concurrency";
+import { retryDynamicImport } from "@/services/lazy-module";
+import type { ScoreActivation } from "@/services/score-activation";
+import type { ScoreImportService } from "@/services/score-import";
 import { freezeForDesktopAction, persistBeforeDesktopAction } from "@/desktop-save";
 import { flushNotebook, useNotebook } from "@/notebook-store";
 import { settleDrillProgress } from "@/drill-progress-store";
 import { settleRealSongDeck } from "@/real-song-deck";
 import { usePlatform } from "@/platform";
-import { isMacOpenShortcut } from "@/platform/macos";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import { isPracticeHotkeyBlocked } from "@/backing-tempo";
-import { guitarTones, type GuitarTone, type Message, type OpenScore } from "@/session";
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import { guitarTones, type GuitarTone, type Message } from "@/session";
 import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { setWebAudioMuted } from "@/web-audio-output";
 import {
-  functionKeyModes,
-  numberedModes,
   upload,
-  type ComposeTab,
   type DesktopTrayState,
   type OverlayDrawer,
   type StudioMode,
@@ -28,45 +27,19 @@ export interface UseDesktopBridgeOptions {
   mode: StudioMode;
   busy: boolean;
   busyRef: MutableRefObject<boolean>;
-  current: OpenScore | null;
+  resourceCoordinator: ResourceCoordinator;
   libraryEditOpen: boolean;
   hasLibraryEdit: () => boolean;
-  drawer: OverlayDrawer;
-  menu: "none" | "import" | "export";
-  practiceMixerOpen: boolean;
-  tabSection: number;
-  previewedTab: { id: string; section: number; paused?: boolean } | null;
-  scoreScroll: RefObject<HTMLElement | null>;
-  autoOpenedRef: MutableRefObject<boolean>;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
-  setComposeTab: Dispatch<SetStateAction<ComposeTab>>;
-  setPracticeMixerOpen: Dispatch<SetStateAction<boolean>>;
-  setLyricTool: Dispatch<SetStateAction<boolean>>;
-  setStamp: Dispatch<SetStateAction<boolean>>;
-  setCommandOpen: Dispatch<SetStateAction<boolean>>;
-  setSidebarOpen: Dispatch<SetStateAction<boolean>>;
   setComposeTone: Dispatch<SetStateAction<GuitarTone>>;
   setAutoTabClick: Dispatch<SetStateAction<boolean>>;
-  setPracticeScroll: Dispatch<SetStateAction<boolean>>;
   switchMode: (next: StudioMode) => void;
-  adjustZoom: (step: number) => void;
-  resetZoom: () => void;
-  saveCurrentScore: () => void;
   flushComposeDraft?: () => Promise<boolean>;
-  history: (action: "undo" | "redo") => Promise<unknown>;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
-  open: (opened: OpenScore) => void;
-  refreshLibrary: () => void;
-  togglePaperTabPreview: (section: number) => Promise<void>;
-  stopPaperTabPreview?: () => Promise<void>;
-  onPracticePrimaryAction?: () => void;
+  scoreActivation: ScoreActivation;
+  scoreImport: ScoreImportService;
   onTrayCheckUpdate?: () => void;
-  onMacOpenFile?: () => void;
-  onStepSong?: (delta: -1 | 1) => void;
-  onEditFromPractice?: () => void;
-  onTurnPracticePage?: (delta: -1 | 1) => void;
-  onOpenShortcuts?: () => void;
   message: Message;
 }
 
@@ -74,45 +47,19 @@ export function useDesktopBridge({
   mode,
   busy,
   busyRef,
-  current,
+  resourceCoordinator,
   libraryEditOpen,
   hasLibraryEdit,
-  drawer,
-  menu,
-  practiceMixerOpen,
-  tabSection,
-  previewedTab,
-  scoreScroll,
-  autoOpenedRef,
   setDrawer,
   setMenu,
-  setComposeTab,
-  setPracticeMixerOpen,
-  setLyricTool,
-  setStamp,
-  setCommandOpen,
-  setSidebarOpen,
   setComposeTone,
   setAutoTabClick,
-  setPracticeScroll,
   switchMode,
-  adjustZoom,
-  resetZoom,
-  saveCurrentScore,
   flushComposeDraft,
-  history,
   perform,
-  open,
-  refreshLibrary,
-  togglePaperTabPreview,
-  stopPaperTabPreview,
-  onPracticePrimaryAction,
+  scoreActivation,
+  scoreImport,
   onTrayCheckUpdate,
-  onMacOpenFile,
-  onStepSong,
-  onEditFromPractice,
-  onTurnPracticePage,
-  onOpenShortcuts,
   message,
 }: UseDesktopBridgeOptions) {
   const { windowsShell, macosShell } = usePlatform();
@@ -151,31 +98,34 @@ export function useDesktopBridge({
 
   const withDesktopSave = useCallback(async (action: () => Promise<void>, quitting = false) => {
     if (!windowsShell) throw new Error("此操作仅适用于 Windows。");
-    if (busyRef.current || useNotebook.getState().locked) {
+    if (resourceCoordinator.isExclusiveLocked() || busyRef.current || scoreActivation.isSwitching() || useNotebook.getState().locked) {
       throw new Error("当前操作还在进行，请稍后重试。");
     }
     if (hasLibraryEdit() || (quitting && document.querySelector('dialog[open]:not([data-appearance="settings"])'))) {
       throw new Error("请先保存或关闭当前弹窗，再退出。");
     }
-    busyRef.current = true;
-    useNotebook.setState({ locked: true });
-    try {
-      await freezeForDesktopAction(() => persistBeforeDesktopAction([
-        ...(flushComposeDraft ? [{
-          name: "歌词草稿",
-          save: async () => {
-            if (!(await flushComposeDraft())) throw new Error("原位歌词尚未保存成功");
-          },
-        }] : []),
-        { name: "收集本", save: flushNotebook },
-        { name: "练功历史", save: settleDrillProgress },
-        { name: "真歌库设置", save: settleRealSongDeck },
-      ], action));
-    } finally {
-      useNotebook.setState({ locked: false });
-      busyRef.current = false;
+    const res = await resourceCoordinator.runExclusive(quitting ? "windows-exit" : "desktop-save", async () => {
+      useNotebook.setState({ locked: true });
+      try {
+        await freezeForDesktopAction(() => persistBeforeDesktopAction([
+          ...(flushComposeDraft ? [{
+            name: "歌词草稿",
+            save: async () => {
+              if (!(await flushComposeDraft())) throw new Error("原位歌词尚未保存成功");
+            },
+          }] : []),
+          { name: "收集本", save: flushNotebook },
+          { name: "练功历史", save: settleDrillProgress },
+          { name: "真歌库设置", save: settleRealSongDeck },
+        ], action));
+      } finally {
+        useNotebook.setState({ locked: false });
+      }
+    });
+    if (!res.ran) {
+      throw new Error("当前操作还在进行，请稍后重试。");
     }
-  }, [busyRef, hasLibraryEdit, windowsShell]);
+  }, [busyRef, flushComposeDraft, hasLibraryEdit, resourceCoordinator, scoreActivation, windowsShell]);
 
   const handledExit = useRef<number | null>(null);
   const onExitRequest = useEffectEvent(async (token: number) => {
@@ -324,18 +274,19 @@ export function useDesktopBridge({
       // The user can start editing while the native inbox probe is in flight.
       // Leave the ticket in the inbox until dialogs (including the draft) are closed.
       if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || deferExternalOpen()) return;
-      await perform(async () => {
-        attempted = true;
-        externalOpenLastAttempt.current = ticket.id;
-        if (!await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, { title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱" })) {
-          await invoke("dismiss_platform_open", { id: ticket.id });
-          return;
-        }
-        const imported = await invoke<OpenScore>("import_platform_open", { id: ticket.id });
-        autoOpenedRef.current = true;
-        open(imported);
-        refreshLibrary();
-        message(`已打开「${ticket.name}」并存入曲库。`);
+      attempted = true;
+      externalOpenLastAttempt.current = ticket.id;
+      const confirmed = await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, {
+        title: macosShell ? "从访达打开曲谱" : "从 Windows 打开曲谱",
+      });
+      if (!confirmed) {
+        await perform(() => invoke("dismiss_platform_open", { id: ticket.id }));
+        return;
+      }
+      await scoreImport.runImport({
+        reason: "externalOpen",
+        persist: (_prepared, seq) => importPlatformOpenCommand(ticket.id, seq),
+        successMessage: `已打开「${ticket.name}」并存入曲库。`,
       });
     } finally {
       externalOpenInFlight.current = false;
@@ -353,181 +304,6 @@ export function useDesktopBridge({
     void processExternalOpen().catch((error) => message(String(error), true));
   }, [busy, externalOpenVersion, libraryEditOpen, message, platformFileOpen]);
 
-  // Global keyboard shortcuts
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return;
-      const focus = event.target instanceof Element ? event.target : null;
-      // Dialogs and transient menus own their keyboard interactions.
-      if (document.querySelector("dialog[open], [role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [role=menu][data-state=open], [role=listbox][data-state=open]")
-        || focus?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
-      if (event.key === "F11" && mode === "practice" && canPracticeFullscreen
-        && !focus?.closest("dialog[open], [role=menu]")) {
-        event.preventDefault();
-        if (!event.repeat) changePracticeFullscreen(!practiceFullscreen);
-        return;
-      }
-      if (event.key === "Escape") {
-        if (focus?.closest("dialog[open], [role=menu]")) return;
-        if (mode === "practice" && practiceFullscreen && drawer === "none" && menu === "none" && !practiceMixerOpen
-          && !focus?.closest("input, textarea, select, [contenteditable], .practice-backing-pair")) {
-          event.preventDefault();
-          changePracticeFullscreen(false);
-          return;
-        }
-        if (mode === "practice" && !current?.backing && previewedTab?.id === current?.id
-          && drawer === "none" && menu === "none" && !practiceMixerOpen && stopPaperTabPreview
-          && !focus?.closest("input, textarea, select, [contenteditable]")) {
-          event.preventDefault();
-          if (!busyRef.current) void stopPaperTabPreview();
-          return;
-        }
-        setDrawer("none");
-        setMenu("none");
-        setComposeTab("none");
-        setPracticeMixerOpen(false);
-        setLyricTool(false);
-        setStamp(false);
-        return;
-      }
-      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && event.altKey && !event.shiftKey
-        && mode === "practice" && (event.key === "ArrowLeft" || event.key === "ArrowRight")
-        && !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
-        event.preventDefault();
-        if (!event.repeat && !busyRef.current) onStepSong?.(event.key === "ArrowLeft" ? -1 : 1);
-        return;
-      }
-      if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey
-        && event.key === "?"
-        && !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
-        event.preventDefault();
-        onOpenShortcuts?.();
-        return;
-      }
-      if (mode === "practice" && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing) {
-        const targetIsInteractive = event.target instanceof Element
-          && Boolean(event.target.closest("input, textarea, select, [contenteditable], [role=slider]"));
-        if (!isPracticeHotkeyBlocked(document, targetIsInteractive)) {
-          if (event.key === "PageDown" || event.key === "PageUp") {
-            if (onTurnPracticePage) {
-              event.preventDefault();
-              onTurnPracticePage(event.key === "PageDown" ? 1 : -1);
-              return;
-            }
-          }
-          if ((event.key === "e" || event.key === "E") && !event.repeat && !busyRef.current && onEditFromPractice) {
-            event.preventDefault();
-            onEditFromPractice();
-            return;
-          }
-        }
-      }
-      if (!event.defaultPrevented && !event.altKey && !event.shiftKey &&
-        !(event.target instanceof Element && event.target.closest("dialog[open], input, textarea, select, [contenteditable], [role=menu]"))) {
-        const modifier = event.ctrlKey || event.metaKey;
-        const next = modifier ? numberedModes[event.key] : functionKeyModes[event.key];
-        if (next) {
-          event.preventDefault();
-          if (!event.repeat && !busyRef.current) switchMode(!modifier && next === mode ? "compose" : next);
-          return;
-        }
-      }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (macosShell && isMacOpenShortcut(event)) {
-        event.preventDefault();
-        if (!event.repeat && !busyRef.current) onMacOpenFile?.();
-        return;
-      }
-      if (key === "s" && mode === "compose") {
-        event.preventDefault();
-        if (event.target instanceof HTMLInputElement && event.target.closest(".score-header")) {
-          event.target.blur();
-          return;
-        }
-        const lyricForm = event.target instanceof HTMLElement
-          ? event.target.closest<HTMLFormElement>("form.paper-lyric-form") : null;
-        if (lyricForm) {
-          lyricForm.requestSubmit();
-          return;
-        }
-        saveCurrentScore();
-        return;
-      }
-      if (key === "k") {
-        event.preventDefault();
-        if (!event.repeat) setCommandOpen((openState) => !openState);
-        return;
-      }
-      if (key === "f") {
-        event.preventDefault();
-        setSidebarOpen(true);
-        requestAnimationFrame(() => document.getElementById("library-query")?.focus());
-        return;
-      }
-      if ((mode === "compose" || mode === "practice") && (key === "=" || key === "+")) {
-        event.preventDefault();
-        adjustZoom(10);
-        return;
-      }
-      if ((mode === "compose" || mode === "practice") && key === "-") {
-        event.preventDefault();
-        adjustZoom(-10);
-        return;
-      }
-      if ((mode === "compose" || mode === "practice") && key === "0") {
-        event.preventDefault();
-        resetZoom();
-        return;
-      }
-      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
-      if (mode !== "compose" || (key !== "z" && key !== "y")) return;
-      event.preventDefault();
-      if (event.repeat || busyRef.current) return;
-      void history(key === "y" || event.shiftKey ? "redo" : "undo");
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [
-    adjustZoom, busyRef, canPracticeFullscreen, changePracticeFullscreen, current, drawer, history, macosShell, onEditFromPractice, onMacOpenFile,
-    menu, mode, onOpenShortcuts, onStepSong, onTurnPracticePage, practiceFullscreen, practiceMixerOpen, previewedTab, resetZoom, saveCurrentScore, setCommandOpen,
-    setComposeTab, setDrawer, setLyricTool, setMenu, setPracticeMixerOpen, setSidebarOpen, setStamp, stopPaperTabPreview,
-    switchMode,
-  ]);
-
-  // Practice mode Space key (auto-scroll / tab preview)
-  const practiceSpace = useEffectEvent((event: KeyboardEvent) => {
-    const targetInteractive = Boolean(
-      event.target instanceof Element
-        && event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"),
-    );
-    if (mode !== "practice" || !current || current.backing || event.defaultPrevented || event.repeat ||
-      event.code !== "Space" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.isComposing ||
-      isPracticeHotkeyBlocked(document, targetInteractive)) return;
-    event.preventDefault();
-    if (busyRef.current) return;
-    if (onPracticePrimaryAction) {
-      onPracticePrimaryAction();
-      return;
-    }
-    if (previewedTab?.id === current.id) {
-      void togglePaperTabPreview(previewedTab.section);
-      return;
-    }
-    const selectedTab = current.score.TabSections[tabSection];
-    if (selectedTab && current.score.ShowTabSections !== false && !current.score.Lines.length) {
-      void togglePaperTabPreview(tabSection);
-    } else {
-      setPracticeScroll((active) => !active);
-    }
-  });
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => practiceSpace(event);
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
   // Compose mode clipboard paste (share token / QR card image)
   const handleClipboardPaste = useEffectEvent((event: ClipboardEvent) => {
     if (mode !== "compose") return;
@@ -543,14 +319,16 @@ export function useDesktopBridge({
       .find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
     if (!token && !image) return;
     event.preventDefault();
-    void perform(async () => {
-      const score = image
-        ? await (await import("@/share-card")).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
-        : await decodeShareInput(text);
-      const bytes = new TextEncoder().encode(JSON.stringify(score));
-      open(await invokeBinary<OpenScore>("import_score", bytes));
-      refreshLibrary();
-      message(`已从剪贴板导入《${score.Title || "未命名曲谱"}》。`);
+    void scoreImport.runImport({
+      reason: "import",
+      parseStage: "parse",
+      preflight: async () => (
+        image
+          ? await (await retryDynamicImport(() => import("@/share-card"))).decodeScoreFromImageBytes(new Uint8Array(await upload(image, 32)), image.type)
+          : await decodeShareInput(text)
+      ),
+      persist: (score, seq) => importScoreBytesCommand(new TextEncoder().encode(JSON.stringify(score)), seq),
+      successMessage: (_opened, score) => `已从剪贴板导入《${score.Title?.trim() || "未命名曲谱"}》。`,
     });
   });
 

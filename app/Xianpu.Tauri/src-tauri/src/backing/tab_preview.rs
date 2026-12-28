@@ -1,4 +1,4 @@
-use super::{BackingState, guitar_tone};
+use super::{BackingState, guitar_tone, metronome::MetronomeStatus};
 use serde::Serialize;
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -87,6 +87,7 @@ impl PendingRender {
 
 #[derive(Default)]
 struct CacheInner {
+    epoch: u64,
     entries: Vec<CachedTabPreview>,
     inflight: Vec<(TabPreviewCacheKey, Arc<PendingRender>)>,
 }
@@ -97,10 +98,23 @@ pub(super) struct TabPreviewCache(Mutex<CacheInner>);
 enum Lookup {
     Hit(Arc<PreparedTrack>),
     InFlight(Arc<PendingRender>),
-    Render(Arc<PendingRender>),
+    Render(Arc<PendingRender>, u64),
 }
 
 impl TabPreviewCache {
+    pub(super) fn clear(&self) {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.epoch = inner.epoch.wrapping_add(1);
+        inner.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn stats(&self) -> (usize, usize) {
+        let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = inner.entries.iter().map(|entry| entry.track.byte_len()).sum();
+        (inner.entries.len(), bytes)
+    }
+
     pub(super) fn get_or_render(
         &self,
         key: TabPreviewCacheKey,
@@ -120,20 +134,23 @@ impl TabPreviewCache {
             } else {
                 let pending = Arc::new(PendingRender::new());
                 inner.inflight.push((key.clone(), Arc::clone(&pending)));
-                Lookup::Render(pending)
+                Lookup::Render(pending, inner.epoch)
             }
         };
         match action {
             Lookup::Hit(track) => Ok(track),
             Lookup::InFlight(pending) => pending.wait(),
-            Lookup::Render(pending) => {
+            Lookup::Render(pending, render_epoch) => {
                 let result = render().map(Arc::new);
                 {
                     let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
                     inner.inflight.retain(|(inflight_key, item)| {
                         !(Arc::ptr_eq(item, &pending) && *inflight_key == key)
                     });
-                    if let Ok(track) = &result {
+                    // Only commit into the cache if no `clear()` invalidated this epoch while rendering.
+                    if inner.epoch == render_epoch
+                        && let Ok(track) = &result
+                    {
                         inner.entries.retain(|entry| entry.key != key);
                         inner.entries.push(CachedTabPreview {
                             key,
@@ -163,6 +180,7 @@ fn evict_excess(entries: &mut Vec<CachedTabPreview>) {
 }
 
 pub(super) struct TabPreview {
+    generation: u32,
     pub(super) playback: Playback,
     pub(super) prepared: Arc<PreparedTrack>,
     pub(super) steps: Arc<Vec<TabPlaybackStep>>,
@@ -303,7 +321,7 @@ impl BackingState {
         &self,
         request: TabPreviewRequest,
         generation: u32,
-    ) -> Result<(), String> {
+    ) -> Result<Option<MetronomeStatus>, String> {
         let (metro_volume, cache) = {
             let backing = self.0.lock().map_err(|error| error.to_string())?;
             backing.tab_generation.check(generation)?;
@@ -368,10 +386,8 @@ impl BackingState {
             initial_seconds,
             true,
         )?;
-        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
-        backing.tab_generation.check(generation)?;
-        playback.set_paused(false);
-        backing.tab_preview = Some(TabPreview {
+        let preview = TabPreview {
+            generation,
             playback,
             prepared: base_track,
             steps: steps_arc,
@@ -386,11 +402,35 @@ impl BackingState {
                 .map(|(beats, _)| beats)
                 .filter(|beats| *beats > 0),
             editor_loop,
-        });
+        };
+        let stopped_metro = {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            backing.commit_tab_preview(generation, preview)?
+        };
+        self.clear_audition()?;
+        Ok(stopped_metro)
+    }
+    fn stop_preview_request(&self, generation: Option<u32>) -> Result<(), String> {
+        let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        if let Some(expected) = generation {
+            if backing.tab_preview.as_ref().map(|p| p.generation) != Some(expected) {
+                return Ok(());
+            }
+            // A newer start may still be rendering. Drop only the old output.
+            if backing.tab_generation.check(expected).is_err() {
+                backing.tab_preview = None;
+                return Ok(());
+            }
+        }
+        backing.stop_tab_preview();
         Ok(())
     }
-    pub fn set_tab_preview_paused(&self, paused: bool) -> Result<TabPreviewStatus, String> {
+
+    pub fn set_tab_preview_paused(&self, paused: bool, generation: Option<u32>) -> Result<TabPreviewStatus, String> {
         let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+        if generation.is_some_and(|id| backing.tab_preview.as_ref().map(|p| p.generation) != Some(id)) {
+            return Ok(TabPreviewStatus::Finished);
+        }
         let Some(preview) = backing
             .tab_preview
             .as_mut()
@@ -408,8 +448,9 @@ impl BackingState {
         &self,
         bar: usize,
         column: Option<usize>,
+        expected: Option<u32>,
     ) -> Result<TabPreviewStatus, String> {
-        let (generation, prepared_base, steps, bpm, click, target_seconds, was_paused) = {
+        let (generation, prepared_base, steps, bpm, click, target_seconds) = {
             let backing = self.0.lock().map_err(|error| error.to_string())?;
             let Some(preview) = backing
                 .tab_preview
@@ -418,19 +459,23 @@ impl BackingState {
             else {
                 return Ok(TabPreviewStatus::Finished);
             };
+            if expected.is_some_and(|id| id != preview.generation)
+                || backing.tab_generation.check(preview.generation).is_err()
+            {
+                return Ok(TabPreviewStatus::Finished);
+            }
             if preview.looping {
                 return Err("循环试听模式不支持直接跳转。".into());
             }
             let target_seconds = find_cue_start(&preview.timeline, bar, column)
                 .ok_or("找不到目标小节对应的试听位置。")?;
             (
-                backing.tab_generation.0,
+                preview.generation,
                 Arc::clone(&preview.prepared),
                 Arc::clone(&preview.steps),
                 preview.bpm,
                 preview.click.clone(),
                 target_seconds,
-                preview.paused,
             )
         };
         let mut prepared = prepared_base.share_audio_only();
@@ -456,11 +501,10 @@ impl BackingState {
         let Some(preview) = backing.tab_preview.as_mut() else {
             return Ok(TabPreviewStatus::Finished);
         };
-        if !was_paused {
+        if !preview.paused {
             playback.set_paused(false);
         }
         preview.playback = playback;
-        preview.paused = was_paused;
         preview.count_in_beats = None;
         preview.count_in_gain = None;
         preview_status_of(preview)
@@ -475,30 +519,27 @@ pub fn begin_tab_preview(state: State<'_, BackingState>, score_id: &str) -> Resu
 }
 
 #[tauri::command]
-pub fn stop_tab_preview(state: State<'_, BackingState>) -> Result<(), String> {
-    state
-        .0
-        .lock()
-        .map_err(|error| error.to_string())?
-        .stop_tab_preview();
-    Ok(())
+pub fn stop_tab_preview(state: State<'_, BackingState>, generation: Option<u32>) -> Result<(), String> {
+    state.stop_preview_request(generation)
 }
 
 #[tauri::command]
 pub fn set_tab_preview_paused(
     state: State<'_, BackingState>,
     paused: bool,
+    generation: Option<u32>,
 ) -> Result<TabPreviewStatus, String> {
-    state.set_tab_preview_paused(paused)
+    state.set_tab_preview_paused(paused, generation)
 }
 
 #[tauri::command(async)]
 pub fn seek_tab_preview(
     state: State<'_, BackingState>,
+    generation: Option<u32>,
     bar: usize,
     column: Option<usize>,
 ) -> Result<TabPreviewStatus, String> {
-    state.seek_tab_preview(bar, column)
+    state.seek_tab_preview(bar, column, generation)
 }
 
 #[tauri::command(async)]
@@ -537,8 +578,11 @@ pub fn update_tab_editor_loop(
 }
 
 #[tauri::command]
-pub fn tab_preview_status(state: State<'_, BackingState>) -> Result<TabPreviewStatus, String> {
+pub fn tab_preview_status(state: State<'_, BackingState>, generation: Option<u32>) -> Result<TabPreviewStatus, String> {
     let mut backing = state.0.lock().map_err(|error| error.to_string())?;
+    if generation.is_some_and(|id| backing.tab_preview.as_ref().map(|p| p.generation) != Some(id)) {
+        return Ok(TabPreviewStatus::Finished);
+    }
     let Some(preview) = backing
         .tab_preview
         .as_ref()
@@ -657,21 +701,33 @@ mod tests {
             )
             .unwrap();
 
-        match state.set_tab_preview_paused(true).unwrap() {
+        let stale = Some(generation.wrapping_sub(1));
+        state.stop_preview_request(stale).unwrap();
+        assert!(matches!(state.set_tab_preview_paused(true, stale).unwrap(), TabPreviewStatus::Finished));
+        assert!(matches!(state.seek_tab_preview(1, None, stale).unwrap(), TabPreviewStatus::Finished));
+        assert!(!state.0.lock().unwrap().tab_preview.as_ref().unwrap().paused);
+
+        match state.set_tab_preview_paused(true, Some(generation)).unwrap() {
             TabPreviewStatus::Paused { bar, .. } => assert_eq!(bar, 0),
             _ => panic!("expected Paused status at bar 0"),
         }
 
         // Seeking while paused moves directly to bar 1 and stays paused without deadlocking.
-        match state.seek_tab_preview(1, None).unwrap() {
+        match state.seek_tab_preview(1, None, Some(generation)).unwrap() {
             TabPreviewStatus::Paused { bar, .. } => assert_eq!(bar, 1),
             _ => panic!("expected Paused status at bar 1 after seek"),
         }
 
         // Resuming reports Playing at bar 1.
-        match state.set_tab_preview_paused(false).unwrap() {
+        match state.set_tab_preview_paused(false, Some(generation)).unwrap() {
             TabPreviewStatus::Playing { bar, .. } => assert_eq!(bar, 1),
             _ => panic!("expected Playing status at bar 1 after resume"),
         }
+
+        let pending = state.0.lock().unwrap().tab_generation.advance();
+        state.stop_preview_request(Some(generation)).unwrap();
+        let guard = state.0.lock().unwrap();
+        assert!(guard.tab_preview.is_none());
+        assert!(guard.tab_generation.check(pending).is_ok());
     }
 }

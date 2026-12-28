@@ -18,24 +18,18 @@ import { useDarkTheme, useFretboardWood, type FretboardWood, type ThemeMode } fr
 import { resolveDesktopUpdate, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
+import {
+  readDrillCountInPreference,
+  readTunerA4Preference,
+  saveAutoTabClickPreference,
+  saveDrillCountInPreference,
+  saveTunerA4Preference,
+  TUNER_A4_DEFAULT,
+  TUNER_A4_MAX,
+  TUNER_A4_MIN,
+} from "@/services/preferences";
 
 type SettingsSection = "general" | "audio" | "storage" | "backup" | "about";
-
-const DRILL_COUNT_IN_KEY = "stringnote.drill.count-in.v2";
-const TUNER_A4_KEY = "stringnote.tuner.a4";
-
-function readDrillCountIn(): boolean {
-  try { return localStorage.getItem(DRILL_COUNT_IN_KEY) !== "off"; }
-  catch { return true; }
-}
-
-function readTunerA4(): number {
-  try {
-    const num = Number(localStorage.getItem(TUNER_A4_KEY));
-    if (Number.isFinite(num) && num >= 430 && num <= 450) return Math.round(num);
-  } catch { /* ignore */ }
-  return 440;
-}
 
 type StorageStats = {
   dbBytes: number;
@@ -131,8 +125,8 @@ export function SettingsPanel({
   );
   const isDark = useDarkTheme();
   const [fretboardWood, setFretboardWood] = useFretboardWood();
-  const [drillCountIn, setDrillCountIn] = useState<boolean>(readDrillCountIn);
-  const [tunerA4, setTunerA4] = useState<number>(readTunerA4);
+  const [drillCountIn, setDrillCountIn] = useState<boolean>(() => readDrillCountInPreference());
+  const [tunerA4, setTunerA4] = useState<number>(() => Math.round(readTunerA4Preference()));
   const settingsId = useId();
   const paneRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; }, [section]);
@@ -425,7 +419,7 @@ export function SettingsPanel({
                   </div>
                   <Switch checked={drillCountIn} onCheckedChange={(checked) => {
                     setDrillCountIn(checked);
-                    try { localStorage.setItem(DRILL_COUNT_IN_KEY, checked ? "on" : "off"); } catch { /* ignore */ }
+                    saveDrillCountInPreference(checked);
                   }} />
                 </label>
                 <div className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -436,11 +430,11 @@ export function SettingsPanel({
                   <div className="inline-flex items-center gap-1.5">
                     <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
                       <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" aria-label="降低 1 Hz"
-                        disabled={tunerA4 <= 430}
+                        disabled={tunerA4 <= TUNER_A4_MIN}
                         onClick={() => {
-                          const next = Math.max(430, tunerA4 - 1);
+                          const next = Math.max(TUNER_A4_MIN, tunerA4 - 1);
                           setTunerA4(next);
-                          try { localStorage.setItem(TUNER_A4_KEY, String(next)); } catch { /* ignore */ }
+                          saveTunerA4Preference(next);
                         }}>
                         <Minus className="size-3.5" aria-hidden="true" />
                       </Button>
@@ -448,20 +442,20 @@ export function SettingsPanel({
                         {tunerA4} Hz
                       </span>
                       <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" aria-label="提高 1 Hz"
-                        disabled={tunerA4 >= 450}
+                        disabled={tunerA4 >= TUNER_A4_MAX}
                         onClick={() => {
-                          const next = Math.min(450, tunerA4 + 1);
+                          const next = Math.min(TUNER_A4_MAX, tunerA4 + 1);
                           setTunerA4(next);
-                          try { localStorage.setItem(TUNER_A4_KEY, String(next)); } catch { /* ignore */ }
+                          saveTunerA4Preference(next);
                         }}>
                         <Plus className="size-3.5" aria-hidden="true" />
                       </Button>
                     </div>
-                    {tunerA4 !== 440 && (
+                    {tunerA4 !== TUNER_A4_DEFAULT && (
                       <Button type="button" size="xs" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground"
                         onClick={() => {
-                          setTunerA4(440);
-                          try { localStorage.setItem(TUNER_A4_KEY, "440"); } catch { /* ignore */ }
+                          setTunerA4(TUNER_A4_DEFAULT);
+                          saveTunerA4Preference(TUNER_A4_DEFAULT);
                         }}>
                         恢复 440
                       </Button>
@@ -571,7 +565,7 @@ export function SettingsPanel({
                   </div>
                   <Switch checked={autoTabClick} onCheckedChange={(checked) => {
                     setAutoTabClick(checked);
-                    localStorage.setItem("stringnote.autoTabClick", checked ? "on" : "off");
+                    saveAutoTabClickPreference(checked);
                   }} />
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
@@ -621,14 +615,15 @@ export function SettingsPanel({
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 pt-0.5">
-                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
-                          onClick={() => void perform(async () => {
+                        <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs"
+                          onClick={() => {
                             if (readPracticeVolume("audition") === 0) {
                               message("吉他当前已静音，请先调高上方「吉他」音量后再试听。");
                               return;
                             }
-                            await invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value });
-                          })}>
+                            void invoke("audition_score_chord", { frets: [null, 3, 2, 0, 1, 0], capo: "", tone: value })
+                              .catch((error) => message(String(error), true));
+                          }}>
                           <Play className="size-3" aria-hidden="true" />试听
                         </Button>
                         <Button type="button" size="xs" variant="outline" className="h-7 rounded-lg bg-card px-2.5 text-xs" disabled={busy}
@@ -695,8 +690,8 @@ export function SettingsPanel({
                     {libraryLocation.current}
                   </div>
                   {libraryLocation.warning && <p className="text-xs text-destructive">{libraryLocation.warning}</p>}
-                  <Button type="button" size="sm" variant="outline" disabled={busy}
-                    onClick={() => void perform(() => invoke("open_library_directory"))}>
+                  <Button type="button" size="sm" variant="outline"
+                    onClick={() => void invoke("open_library_directory").catch((error) => message(String(error), true))}>
                     <FolderOpen className="size-3.5" aria-hidden="true" />在访达中打开
                   </Button>
                 </div>
@@ -716,8 +711,8 @@ export function SettingsPanel({
                   )}
                   {libraryLocation.lockedByEnv && <p className="text-xs">当前使用隔离曲库目录（环境变量指定），不能从这里切换。</p>}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={busy}
-                      onClick={() => void perform(() => invoke("open_library_directory"))}>
+                    <Button type="button" size="sm" variant="outline"
+                      onClick={() => void invoke("open_library_directory").catch((error) => message(String(error), true))}>
                       <FolderOpen className="size-3.5" aria-hidden="true" />打开目录
                     </Button>
                     <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}
@@ -755,8 +750,8 @@ export function SettingsPanel({
                 <h3>整库备份与恢复（ZIP）</h3>
                 <p className="mt-0.5">适合换机或长期留存，完整打包曲谱、伴奏、编辑历史、收集本、练功记录与真歌库。</p>
               </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
-                恢复整库会替换当前曲谱与伴奏，正式导入前会弹出二次确认，且会自动保留一份恢复前快照。
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                建议恢复前先点「导出整库备份」在曲库外留存一份 ZIP。恢复会替换当前曲谱、编辑历史、分类与伴奏关联，并合并保留收集本、自定义和弦、练功记录与真歌库；正式写入前会自动在下方「本机历史快照」留存一份「恢复前」快照，如需撤回可直接选该快照回退。
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" id="export-library-backup" disabled={busy} onClick={exportLibraryBackup}>
@@ -771,7 +766,7 @@ export function SettingsPanel({
             <section className="settings-card">
               <div>
                 <h3>本机历史快照</h3>
-                <p className="mt-0.5">用于回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态。不复制音频文件；有变更时，自动快照至少隔 24 小时，最多保留 5 份。平时编辑照常保存；手动和恢复前快照不占自动名额。</p>
+                <p className="mt-0.5">用于回到{inlineAndroid ? "此设备" : "这台电脑"}之前的曲库状态。不复制音频文件；有变更时，自动快照至少隔 24 小时，最多保留 5 份。平时编辑照常保存；手动和恢复前快照不占自动名额。恢复前建议先导出外部 ZIP 备份；恢复会替换曲谱与伴奏关联并合并收集本、自定义和弦、练功与真歌库，同时自动再存一份「恢复前」快照便于回退。</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StudioSelect label="历史快照" className="min-w-[min(100%,230px)] flex-1" value={snapshots.length ? selectedSnapshot : "none"} disabled={!snapshots.length || busy}

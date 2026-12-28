@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { StudioInspector, useStudioDialogDismiss, type DialogFeedback } from "@/components/studio-dialog";
 import { scorePartStarts, type LyricStructureEdit, type PartSource } from "@/components/score-editor";
 import type { Score } from "@/score";
+import { isSameScoreRevision, type ScoreRevision } from "@/api/studio-types";
 
 type Panel = "insert" | "order" | "stack" | "merge";
 type Action = "batch" | "compact" | "tab" | "transpose";
@@ -20,13 +21,15 @@ const panels: { id: Panel; label: string }[] = [
 ];
 
 type Props = {
+  target: ScoreRevision;
   score: Score;
   busy: boolean;
   feedback: DialogFeedback;
   focusLine?: number;
   initialPanel?: "insert" | "stack" | "order";
   onPanelClose?: () => void;
-  edit: (edit: LyricStructureEdit, reveal?: number) => Promise<Score | undefined>;
+  onDraftChange?: (draft: { dirty: boolean; discard: () => void } | null) => void;
+  edit: (edit: LyricStructureEdit, reveal?: number, expected?: ScoreRevision) => Promise<Score | undefined>;
   previewEdits: (edits: LyricStructureEdit[]) => Promise<Score | undefined>;
   action: (action: Action) => void;
 };
@@ -393,7 +396,11 @@ function MergeStackedParts({ score, busy, edit, close }: Props & { close: () => 
 
 export function ScoreArrangement(props: Props) {
   const [panel, setPanel] = useState<Panel | undefined>(props.initialPanel);
-  const [draft, setDraft] = useState<{ score: Score; edits: LyricStructureEdit[]; reveal?: number }>();
+  const [draft, setDraft] = useState<{ target: ScoreRevision; score: Score; edits: LyricStructureEdit[]; reveal?: number }>();
+  const [previewing, setPreviewing] = useState(false);
+  const previewLock = useRef(false);
+  const busy = props.busy || previewing;
+  const stale = !!draft && !isSameScoreRevision(draft.target, props.target);
   const trigger = useRef<HTMLButtonElement>(null);
   const transferring = useRef(false);
   function show(next: Panel) {
@@ -404,18 +411,33 @@ export function ScoreArrangement(props: Props) {
     transferring.current = action !== "compact";
     props.action(action);
   }
-  const close = () => {
-    if (props.busy) return;
+  const { onPanelClose, onDraftChange } = props;
+  const close = useCallback(() => {
+    if (props.busy || previewLock.current) return;
     setDraft(undefined);
     setPanel(undefined);
-    props.onPanelClose?.();
+    onPanelClose?.();
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
-  };
+  }, [onPanelClose, props.busy]);
+  const arrangementDirty = panel === "order" && !!draft;
+  useEffect(() => {
+    if (!onDraftChange) return;
+    onDraftChange(arrangementDirty ? { dirty: true, discard: close } : null);
+    return () => onDraftChange(null);
+  }, [arrangementDirty, close, onDraftChange]);
   async function editDraft(edit: LyricStructureEdit, reveal?: number) {
-    const edits = [...(draft?.edits ?? []), edit];
-    const score = await props.previewEdits(edits);
-    if (score) setDraft({ score, edits, reveal: reveal ?? draft?.reveal });
-    return score;
+    if (props.busy || previewLock.current || stale) return;
+    previewLock.current = true;
+    setPreviewing(true);
+    try {
+      const edits = [...(draft?.edits ?? []), edit];
+      const score = await props.previewEdits(edits);
+      if (score) setDraft({ target: props.target, score, edits, reveal: reveal ?? draft?.reveal });
+      return score;
+    } finally {
+      previewLock.current = false;
+      setPreviewing(false);
+    }
   }
   return <>
     <DropdownMenu.Root>
@@ -443,16 +465,17 @@ export function ScoreArrangement(props: Props) {
     {panel && <StudioInspector
       label={panels.find(({ id }) => id === panel)!.label}
       wide={panel === "order" || panel === "stack"}
-      busy={props.busy}
+      busy={busy}
       dirty={panel === "order" && !!draft}
       dirtyPrompt="段落编排改动尚未应用，确定放弃本次编排吗？"
       feedback={props.feedback}
       close={close}
     >
+      {stale && <p role="alert">原曲已修改，无法应用旧编排。请关闭后重新编排。</p>}
       {panel === "insert" ? <InsertPart {...props} close={close} />
-        : panel === "order" ? <ArrangeParts {...props} score={draft?.score ?? props.score} edit={editDraft}
+        : panel === "order" ? <ArrangeParts {...props} busy={busy || stale} score={draft?.score ?? props.score} edit={editDraft}
           close={close} changed={!!draft} apply={async () => {
-            if (draft && await props.edit({ kind: "batch", edits: draft.edits }, draft.reveal)) close();
+            if (draft && !stale && !previewLock.current && await props.edit({ kind: "batch", edits: draft.edits }, draft.reveal, draft.target)) close();
           }} />
         : panel === "merge" ? <MergeStackedParts {...props} close={close} /> : <StackedLyrics {...props} close={close} />}
     </StudioInspector>}

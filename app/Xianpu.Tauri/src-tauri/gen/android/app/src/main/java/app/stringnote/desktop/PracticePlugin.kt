@@ -2,9 +2,12 @@ package app.stringnote.desktop
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioAttributes
@@ -73,6 +76,15 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var focus: AudioFocusRequest? = null
     private var focusEpoch = 0
+    private var noisyRegistered = false
+    private val foregroundNoisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && focus != null) {
+                stopAudio()
+                signal("interrupted")
+            }
+        }
+    }
     private var resumed = false
 
     private val checkingUpdate = AtomicBoolean()
@@ -221,6 +233,7 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         disposed = true
+        unregisterNoisyReceiver()
         cancelQrScan()
         clearLanMulticast()
         incoming.clear()
@@ -551,15 +564,38 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
+    private fun registerNoisyReceiver() {
+        if (noisyRegistered || disposed) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                host,
+                foregroundNoisy,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            noisyRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyRegistered) return
+        noisyRegistered = false
+        runCatching { host.unregisterReceiver(foregroundNoisy) }
+    }
+
     private fun releaseFocus() {
         val previous = focus
         focus = null
         focusEpoch++
+        unregisterNoisyReceiver()
         previous?.let { audio.abandonAudioFocusRequest(it) }
     }
 
     private fun requestFocus(): Boolean {
-        if (focus != null) return true
+        if (focus != null) {
+            registerNoisyReceiver()
+            return true
+        }
         val epoch = ++focusEpoch
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder()
@@ -572,7 +608,10 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
                 }
             }, mainHandler).build()
         val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (granted) focus = request
+        if (granted) {
+            focus = request
+            registerNoisyReceiver()
+        }
         return granted
     }
 

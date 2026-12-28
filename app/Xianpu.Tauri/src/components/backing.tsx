@@ -1,10 +1,21 @@
 import { usePlatform } from "@/platform";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidAudioPause } from "@/platform/android";
 import { BeatStrip } from "@/components/metronome";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  backingDurationCommand,
+  backingPositionCommand,
+  beginBackingCommand,
+  pauseBackingCommand,
+  previewBackingGuideCommand,
+  seekBackingCommand,
+  setBackingClickGainCommand,
+  startBackingCommand,
+  stopBackingCommand,
+} from "@/api/score-commands";
 import { ArrowDownToLine, ChevronDown, Link2Off, Package, Pause, Play, Repeat2, SkipBack, SlidersHorizontal, Square, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { consumePostDialogSpaceGuard } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
@@ -176,7 +187,7 @@ export function Backing({
     setHasCued(initialCue !== null);
     usePlaybackClock.setState({ seconds: initialCue, duration: 0, guide: null, guideAction: null });
     let cancelled = false;
-    void invoke<number>("backing_duration").then((length) => {
+    void backingDurationCommand(scoreId).then((length) => {
       if (!cancelled) {
         setDuration(length);
         if (cuedPosition.current !== null && cuedPosition.current >= length) {
@@ -202,7 +213,7 @@ export function Backing({
       } else {
         rememberedCueByScore.delete(scoreId);
       }
-      void invoke("stop_backing", { scoreId, owner: transportOwner }).catch(() => undefined);
+      void stopBackingCommand(scoreId, transportOwner).catch(() => undefined);
       releaseAndroidAudio("backing");
       usePlaybackClock.setState({ guide: null, guideAction: null });
     };
@@ -258,10 +269,18 @@ export function Backing({
       if (cancelled) return;
       if (changing.current) { timer = setTimeout(poll, 120); return; }
       const requestedRevision = transportRevision.current;
+      const requestedGeneration = playbackGeneration.current;
       try {
-        const progress = await invoke<{ position: number; finished: boolean }>("backing_position");
+        const progress = await backingPositionCommand(scoreId, requestedGeneration ?? undefined);
         if (cancelled) return;
-        if (requestedRevision !== transportRevision.current) { timer = setTimeout(poll, 120); return; }
+        if (
+          requestedRevision !== transportRevision.current
+          || (progress.scoreId !== undefined && progress.scoreId !== scoreId)
+          || (requestedGeneration !== null && progress.generation !== undefined && progress.generation !== requestedGeneration)
+        ) {
+          timer = setTimeout(poll, 120);
+          return;
+        }
         audioAnchorRef.current = {
           audioSeconds: progress.position,
           perfMs: performance.now(),
@@ -327,7 +346,7 @@ export function Backing({
     requireCurrent(operation);
     const expectedGeneration = continuePlaying ? playbackGeneration.current : null;
     if (continuePlaying && expectedGeneration === null) throw new Error("伴奏尚未开始播放。");
-    const generation = await invoke<number>("begin_backing", { scoreId, owner: transportOwner, expectedGeneration });
+    const generation = await beginBackingCommand(scoreId, transportOwner, expectedGeneration);
     requireCurrent(operation);
     playbackGeneration.current = generation;
     return generation;
@@ -348,15 +367,22 @@ export function Backing({
     // Keep a silent click lane so toggling it never restarts the stream.
     const sync = canSync ? {
       bpm: bpmOverride, offset: offsetValue,
-      click: [config.meter, wantsClick ? readPracticeGain("metronome") : 0],
+      click: [config.meter, wantsClick ? readPracticeGain("metronome") : 0] as [number, number],
       guide: hasGuide ? {
         scoreId, revision, section: config.section === "all" ? null : Number(config.section),
         tone: config.tone,
       } : null,
     } : null;
     if (!canSync && (wantsGuide || wantsClick)) message("伴奏仍可播放；请设置有效 BPM 和对齐偏移以启用联动。", true);
-    const started = await invoke<{ duration: number; position: number; guideVisits: GuideVisit[]; guideFirstNote: number | null }>(
-      "start_backing", { request: { generation, speed: speedOverride, loopRange, volume: volumePercentToGain(volume), sync, paused, position } });
+    const started = await startBackingCommand({
+      generation,
+      speed: speedOverride,
+      loopRange,
+      volume: volumePercentToGain(volume),
+      sync,
+      paused,
+      position,
+    });
     requireCurrent(operation);
     setDuration(started.duration);
     setGuideFirstNote(started.guideFirstNote);
@@ -407,7 +433,7 @@ export function Backing({
       return;
     }
     let cancelled = false;
-    void invoke<{ guideVisits: GuideVisit[]; guideFirstNote: number | null }>("preview_backing_guide", {
+    void previewBackingGuideCommand({
       scoreId, revision, section: follow.section === "all" ? null : Number(follow.section),
       bpm: baseBpm, offset: previewOffset,
     }).then(({ guideVisits, guideFirstNote: firstNote }) => {
@@ -433,7 +459,7 @@ export function Backing({
           cuedPosition.current = seconds > 0 ? seconds : null;
           setHasCued(seconds > 0);
         }
-        else await invoke("seek_backing", { scoreId, owner: transportOwner, seconds });
+        else await seekBackingCommand(scoreId, transportOwner, seconds, playbackGeneration.current ?? undefined);
         if (stillCurrent(operation)) {
           if (audioAnchorRef.current) {
             audioAnchorRef.current = { ...audioAnchorRef.current, audioSeconds: seconds, perfMs: performance.now() };
@@ -534,7 +560,7 @@ export function Backing({
         if (!playing) await acquireAndroidAudio("backing", backgroundTitle);
         requireCurrent(operation);
         if (generation === null) return;
-        await invoke("pause_backing", { paused: playing, generation });
+        await pauseBackingCommand(playing, generation);
         requireCurrent(operation);
         statusRef.current = playing ? "paused" : "playing";
         setStatus(statusRef.current);
@@ -579,7 +605,7 @@ export function Backing({
         }
         return;
       }
-      const { position } = await invoke<{ position: number }>("backing_position");
+      const { position } = await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined);
       if (!mounted.current) return;
       const here = Math.floor(position * 1000) / 1000;
       const previousA = start.trim() ? Number(start) : Number.NaN;
@@ -641,7 +667,7 @@ export function Backing({
     }
     void change(async (operation) => {
       if (status !== "stopped" && (following || nextActive || patch.meter !== undefined)) {
-        const { position } = await invoke<{ position: number }>("backing_position");
+        const { position } = await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined);
         await resumeAt(operation, position, committedOffset, speed, baseBpm, next);
       }
       if (!mounted.current) return;
@@ -654,7 +680,7 @@ export function Backing({
   // Mixer, settings and reset all write to the same channel.
   const applyClickVolume = useEffectEvent(() => {
     if (status === "stopped" || !follow.click) return;
-    void invoke("set_backing_click_gain", { volume: volumePercentToGain(clickVolume) })
+    void setBackingClickGainCommand(volumePercentToGain(clickVolume))
       .catch(error => { if (mounted.current) message(String(error), true); });
   });
   useEffect(() => { applyClickVolume(); }, [clickVolume]);
@@ -668,7 +694,7 @@ export function Backing({
       return;
     }
     void change(async () => {
-      if (status !== "stopped") await invoke("set_backing_click_gain", { volume: next ? volumePercentToGain(clickVolume) : 0 });
+      if (status !== "stopped") await setBackingClickGainCommand(next ? volumePercentToGain(clickVolume) : 0);
       if (!mounted.current) return;
 
       setFollow((previous) => ({ ...previous, click: next }));
@@ -687,7 +713,7 @@ export function Backing({
       }
       const range = settingsRange();
       if (status !== "stopped" && next !== speed) {
-        const { position } = await invoke<{ position: number }>("backing_position");
+        const { position } = await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined);
         await resumeAt(operation, position, committedOffset, next, baseBpm);
       }
       if (!mounted.current) return;
@@ -730,7 +756,7 @@ export function Backing({
       }
       const range = settingsRange();
       if (status !== "stopped") {
-        const { position } = await invoke<{ position: number }>("backing_position");
+        const { position } = await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined);
         await resumeAt(operation, position, committedOffset, speed, nextBpm);
       }
       if (!mounted.current) return;
@@ -747,7 +773,7 @@ export function Backing({
     if (busy || exportDisabled) return;
     void change(async (operation) => {
       const position = status === "stopped" ? null
-        : (await invoke<{ position: number }>("backing_position")).position;
+        : (await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined)).position;
       if (firstNote !== undefined && position === null) return;
       const next = Math.round((firstNote === undefined ? value : (position ?? 0) - (firstNote ? guideFirstNote ?? 0 : 0)) * 1000) / 1000;
       if (!Number.isFinite(next) || next < -600 || next > 36_000) throw new Error("对齐偏移超出支持范围。");
@@ -818,7 +844,7 @@ export function Backing({
     }
     const target = activeLoop?.[0] ?? 0;
     void change(async (operation) => {
-      await invoke("seek_backing", { scoreId, owner: transportOwner, seconds: target });
+      await seekBackingCommand(scoreId, transportOwner, target, playbackGeneration.current ?? undefined);
       if (stillCurrent(operation)) {
         if (audioAnchorRef.current) {
           audioAnchorRef.current = { ...audioAnchorRef.current, audioSeconds: target, perfMs: performance.now() };
@@ -842,6 +868,12 @@ export function Backing({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+      if (event.code === "Space" && !isPracticeHotkeyBlocked(document, false) && consumePostDialogSpaceGuard(event.target)) {
+        event.preventDefault();
+        if (event.target instanceof HTMLElement) event.target.blur();
+        if (!event.repeat) toggleHotkey();
+        return;
+      }
       const targetIsInteractive =
         event.target instanceof Element &&
         Boolean(event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"));
@@ -901,7 +933,7 @@ export function Backing({
   function stopPlayback() {
     void change(async () => {
       playbackGeneration.current = null;
-      await invoke("stop_backing", { scoreId, owner: transportOwner });
+      await stopBackingCommand(scoreId, transportOwner);
       if (!mounted.current) return;
       cuedPosition.current = null;
       setHasCued(false);
@@ -915,7 +947,7 @@ export function Backing({
   function clearLoop() {
     void change(async (operation) => {
       if (status !== "stopped" && activeLoop) {
-        const { position } = await invoke<{ position: number }>("backing_position");
+        const { position } = await backingPositionCommand(scoreId, playbackGeneration.current ?? undefined);
         await startPlayback(operation, null, { paused: status === "paused", position });
       }
       if (!mounted.current) return;
@@ -1083,9 +1115,17 @@ export function Backing({
             disabled={busy || exportDisabled || status === "stopped"} title="R / Home 回到循环起点"
             onClick={() => restartLoopHotkey()}><SkipBack aria-hidden="true" /></Button>
           <Button id="backing-play" size="xs" type="button" disabled={busy || exportDisabled}
+            aria-pressed={playing}
+            data-playing={playing || undefined}
             onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
             {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-            {status === "stopped" ? (hasCued ? "继续" : "播放") : playLabel}
+            {busy && status === "stopped"
+              ? "准备中…"
+              : playing
+                ? "暂停伴奏"
+                : status === "paused" || hasCued
+                  ? "继续伴奏"
+                  : "播放伴奏"}
           </Button>
           <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
             title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><Square aria-hidden="true" /></Button>
@@ -1096,7 +1136,7 @@ export function Backing({
             if (status === "stopped") {
               cuedPosition.current = seconds > 0 ? seconds : null;
               setHasCued(seconds > 0);
-            } else await invoke("seek_backing", { scoreId, owner: transportOwner, seconds });
+            } else await seekBackingCommand(scoreId, transportOwner, seconds, playbackGeneration.current ?? undefined);
             if (stillCurrent(operation)) {
               if (audioAnchorRef.current) {
                 audioAnchorRef.current = { ...audioAnchorRef.current, audioSeconds: seconds, perfMs: performance.now() };

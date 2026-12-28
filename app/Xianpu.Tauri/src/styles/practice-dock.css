@@ -10,16 +10,25 @@ html[data-platform="android"] .practice-dock {
 }
 
 .practice-dock {
-  align-self: center; flex: none; width: min(1100px, calc(100% - 24px));
+  align-self: center; flex: none; width: min(1100px, calc(100% - 16px)); max-width: calc(100% - 16px); min-width: 0;
   container: practice-dock / inline-size;
-  margin: 0 12px 6px; padding: 7px 10px;
+  margin: 0 8px 6px; padding: 7px 10px;
   border: 1px solid var(--dock-border); border-radius: var(--radius-lg);
   background: var(--dock-bg);
   color: var(--dock-ink); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 55%);
-  position: relative; z-index: 4; font-size: 12px;
+  position: relative; z-index: 4; font-size: 12px; overflow-x: clip;
 }
-.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; }
-.practice-dock-caption { display: inline-flex; gap: 6px; align-items: center; padding-inline: 4px 16px; border-right: 1px solid var(--dock-control-border); color: var(--dock-ink); font-weight: 600; font-size: 12.5px; }
+.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; min-width: 0; }
+.practice-dock-primary[data-standalone="true"] { justify-content: center; }
+.practice-dock-lead,
+.practice-dock-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.practice-dock-secondary { margin-inline-start: auto; }
+.practice-dock-target-badge {
+  max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; border: 1px solid var(--dock-border); border-radius: 999px;
+  background: var(--dock-surface); color: var(--dock-muted); font-size: 11.5px; font-weight: 550;
+}
+.practice-dock-caption { display: inline-flex; gap: 6px; align-items: center; padding-inline: 4px 12px; border-right: 1px solid var(--dock-control-border); color: var(--dock-ink); font-weight: 600; font-size: 12.5px; }
 .practice-dock-caption svg, .practice-dock-button svg { width: 14px; height: 14px; }
 .practice-dock .practice-dock-button {
   display: inline-flex; align-items: center; gap: 4px; padding-inline: 8px; height: 28px;
@@ -27,7 +36,7 @@ html[data-platform="android"] .practice-dock {
   background: var(--dock-control-bg); font-size: 12px; font-weight: 500;
   transition: background-color .14s ease, border-color .14s ease;
 }
-.practice-dock .practice-dock-chevron { width: 22px; padding-inline: 0; justify-content: center; }
+.practice-dock .practice-dock-chevron { width: 24px; padding-inline: 0; justify-content: center; }
 .practice-dock .practice-dock-icon { width: 28px; padding-inline: 0; justify-content: center; }
 .practice-dock .practice-dock-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); color: white; border-color: rgba(255, 255, 255, 0.28); }
 .practice-dock .practice-dock-button[aria-pressed=true],
@@ -86,6 +95,9 @@ html[data-platform="android"] .practice-dock {
 .practice-dock #backing-play, .practice-dock .practice-dock-play { background: var(--brand); color: white; min-width: 74px; height: 28px; font-weight: 600; border-color: var(--brand); }
 .practice-dock #backing-play:hover, .practice-dock .practice-dock-play:hover { background: var(--brand-hover); }
 @container practice-dock (max-width: 980px) {
+  .practice-dock-primary { justify-content: center; }
+  .practice-dock-secondary { margin-inline-start: 0; }
+  .practice-dock-divider { display: none; }
   .practice-backing-controls { flex-wrap: wrap; justify-content: center; gap: 5px; }
   .practice-scene-divider { display: none; }
   .practice-dock .practice-dock-button { padding-inline: 7px; }
@@ -113,9 +125,9 @@ html[data-platform="android"] .practice-dock {
 .compose-toolbar .compose-tools { gap: 5px; }
 .compose-toolbar .compose-tools [data-slot="button"] { height: 28px; padding-inline: 8px; border-radius: var(--radius-md); }
 .compose-toolbar .compose-tools > div:has(> button) { align-items: center; }
-.studio-modes .mode-toggle { width: 36px; height: 28px; border-radius: var(--radius-md); }
-.studio-modes[data-compact] { width: 52px; gap: 8px; padding-block: 10px; }
-.studio-modes[data-compact] button:not(.mode-toggle) { width: 38px; height: 38px; border-radius: var(--radius-md); }
+.studio-modes .mode-toggle { width: 36px; height: 30px; border-radius: var(--radius-md); }
+.studio-modes[data-compact] { width: 52px; gap: 6px; padding-block: 8px; }
+.studio-modes[data-compact] button:not(.mode-toggle) { width: 40px; height: 40px; border-radius: var(--radius-md); }
 
 .compose-toolbar .compose-tools > label {
   display: inline-flex; gap: 6px; align-items: center; padding: 2px 3px 2px 9px;

@@ -13,6 +13,9 @@ import { decodeShareInput, prepareShare, writeShareClipboard } from "@/share-cod
 import { decodeScoreFromImageBytes, MAX_QR_TOKEN_LENGTH, renderChatQrPng, renderShareCardPng } from "@/share-card";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
+import { classifyIoError } from "@/services/io-errors";
+import { sanitizeExportFilename } from "@/services/score-export";
+import type { ImportPipelineOutcome } from "@/services/score-import";
 import { LanSharePanel } from "@/components/lan-share-panel";
 import { NearbyTransferSurface, type NearbySource } from "@/components/nearby-foreground";
 
@@ -22,7 +25,7 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
   initialTab?: "export" | "import" | "lan";
   busy: boolean;
   onBusyChange?: (busy: boolean) => void;
-  onImport: (incoming: Score) => Promise<boolean>;
+  onImport: (incoming: Score) => Promise<ImportPipelineOutcome>;
   onImportFile: (file: File) => void;
   onExportScore: () => void;
   onLanImported?: () => void;
@@ -89,7 +92,7 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
     const label = kind === "chat" ? "高清二维码" : "名片卡";
     setWorking(true);
     try {
-      const safeTitle = (score.Title?.trim() || "弦笺曲谱").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+      const safeTitle = sanitizeExportFilename(score.Title || "弦笺曲谱");
       const path = await saveDialog({
         title: `导出弦笺${label}`,
         defaultPath: `${safeTitle}-${label}.png`,
@@ -100,10 +103,25 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
       await writeFile(path, bytes);
       message(`已导出${label}。对方保存图片后，可在弦笺「导入好友分享」里选图识别。`);
     } catch (error) {
-      message(`导出${label}失败：${String(error)}`, true);
+      const classified = classifyIoError(error, { stage: "write_disk" });
+      if (classified.kind !== "cancelled") {
+        message(`导出${label}失败：${classified.message}`, true);
+      }
     } finally {
       setWorking(false);
     }
+  }
+
+  function handleImportOutcome(outcome: ImportPipelineOutcome, draftNote: string): boolean {
+    if (outcome.status === "activated" || outcome.status === "saved_not_activated") {
+      return true;
+    }
+    if (outcome.status === "cancelled") {
+      return false;
+    }
+    const suffix = outcome.error.retryable ? `${draftNote}可以重试。` : draftNote;
+    setImportError(`${outcome.error.message}${suffix ? ` ${suffix}` : ""}`);
+    return false;
   }
 
   async function importImageBlob(blob: Blob) {
@@ -114,10 +132,10 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
       if (blob.size > 32 * 1024 * 1024) throw new Error("图片超过 32 MiB，请改用曲谱文件或较小的二维码图片。");
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const parsed = await decodeScoreFromImageBytes(bytes, blob.type || "image/png");
-      if (await onImport(parsed)) close();
-      else setImportError("识别到了曲谱，但没能写入曲库。可返回查看错误后重试。");
+      const outcome = await onImport(parsed);
+      if (handleImportOutcome(outcome, "")) close();
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : String(error));
+      setImportError(classifyIoError(error, { stage: "parse" }).message);
     } finally {
       setWorking(false);
     }
@@ -187,12 +205,11 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
     setWorking(true);
     setImportError("");
     try {
-      const accepted = await onImport(cameraScore);
+      const outcome = await onImport(cameraScore);
       if (cameraEpoch.current !== generation) return;
-      if (accepted) close();
-      else setImportError("曲谱未能写入曲库，可以重试。");
-    } catch {
-      if (cameraEpoch.current === generation) setImportError("曲谱未能写入曲库，可以重试。");
+      if (handleImportOutcome(outcome, "")) close();
+    } catch (error) {
+      if (cameraEpoch.current === generation) setImportError(classifyIoError(error, { stage: "persist" }).message);
     } finally {
       setWorking(false);
     }
@@ -207,12 +224,13 @@ export function SharePanel({ score, initialTab = "export", busy, onBusyChange, o
       if (!text) throw new Error("没有读到口令。请复制整条分享消息，或长按下方输入框粘贴。");
       if (fromClipboard) setInput(text);
       const parsed = await decodeShareInput(text);
-      if (await onImport(parsed)) {
+      const outcome = await onImport(parsed);
+      if (handleImportOutcome(outcome, "原口令已保留，")) {
         setInput("");
         close();
-      } else setImportError("口令已解析，但没能写入曲库。原口令已保留，可以重试。");
+      }
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : String(error));
+      setImportError(classifyIoError(error, { stage: "parse" }).message);
     } finally {
       setWorking(false);
     }
