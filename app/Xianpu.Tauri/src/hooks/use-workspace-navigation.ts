@@ -204,8 +204,17 @@ export function useWorkspaceNavigation({
     setComposeTab("none");
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
-    setSidebarState((previous) => ({ ...previous, compact: false, wideOther: false }));
-  }, [captureScrollAnchorRef, clearNonErrorNotice, mode, setPracticeMixerOpen, setPracticeScroll, setSongGroove]);
+    // Resizing in another workspace updates the breakpoint without changing the compose sidebar.
+    const squeezed = squeezedRef.current;
+    const hasScore = hasCurrentScoreRef.current;
+    setSidebarState((previous) => {
+      const state = { ...previous, compact: false, wideOther: false };
+      if (next !== "compose" || singlePane) return state;
+      return hasScore
+        ? applyScoreActivatedSidebar(state, { singlePane, mode: next, squeezed })
+        : applyScoreClearedSidebar(state, { singlePane, mode: next });
+    });
+  }, [captureScrollAnchorRef, clearNonErrorNotice, mode, setPracticeMixerOpen, setPracticeScroll, setSongGroove, singlePane]);
 
   const switchMode = useCallback((next: StudioMode) => {
     if (next === mode) {

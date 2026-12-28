@@ -1423,6 +1423,22 @@ async function runSuite() {
         assert.ok(collapsedMetrics.width >= 600, `Expected collapsed 800x600 canvas >= 600px, got ${collapsedMetrics.width}px`);
         assert.ok(collapsedMetrics.zoom >= 72, `Expected collapsed 800x600 fit zoom >= 72%, got ${collapsedMetrics.zoom}%`);
 
+        // A resize outside compose must give the same reading width on return as a narrow startup.
+        const visitPractice = async (resizeWhileAway) => {
+          await page.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+          await page.waitFor('document.querySelector(".practice-dock-scroll")', { description: "practice mounted" });
+          if (resizeWhileAway) await page.setViewport(800, 600);
+          await page.clickSelector('nav.studio-modes button[aria-label="写谱编曲"]');
+          await page.waitFor('document.querySelector(".compose-toolbar")', { description: "returned to compose" });
+        };
+        await page.setViewport(1240, 760);
+        await page.waitFor('document.querySelector("#studio-library")', { description: "wide compose restored library" });
+        await visitPractice(true);
+        await page.waitFor(`!document.querySelector("#studio-library") &&
+          Math.round(document.querySelector("#paper canvas#score")?.getBoundingClientRect().width) === ${collapsedMetrics.width}`, {
+          description: "return from resized practice restores narrow compose reading width",
+        });
+
         // Manually open sidebar -> canvas shrinks, and switching to Song 2 MUST preserve user's open sidebar!
         await page.clickSelector('header button[aria-controls="studio-library"]');
         await page.waitFor(`document.querySelector("#studio-library")`, { description: "user manually opened sidebar at 800x600" });
@@ -1444,6 +1460,11 @@ async function runSuite() {
         await page.clickSelector('.studio-inspector button[aria-label="收起侧板"]');
         await page.waitFor(`!document.querySelector(".studio-inspector") && document.querySelector("#studio-library")`, {
           description: "closing inspector restored manually opened sidebar",
+        });
+
+        await visitPractice(false);
+        await page.waitFor('document.querySelector("#studio-library")', {
+          description: "return from practice respects manually reopened library",
         });
 
         // Keyboard-resizing splitter must NOT collapse sidebar!
