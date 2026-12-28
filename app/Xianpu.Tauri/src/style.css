@@ -402,7 +402,11 @@ input[type="checkbox"] {
 .studio-dialog[data-appearance="danger"] .studio-editor-dialog-header { background: linear-gradient(110deg, color-mix(in srgb, var(--danger) 10%, var(--paper)), var(--paper) 70%); }
 .studio-dialog[data-appearance="danger"] .studio-dialog-emblem { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--paper)); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .studio-dialog-warning { padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--danger) 8%, var(--paper)); overflow-wrap: anywhere; }
-.studio-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.studio-dialog-actions {
+  position: sticky; bottom: 0; z-index: 1;
+  display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+  padding: 10px 0 4px; border-top: 1px solid var(--border); background: var(--paper);
+}
 .studio-dialog[data-appearance="settings"] {
   inset: 0 0 0 auto; margin: 0; width: min(790px, 100vw); max-width: 100vw;
   height: 100dvh; max-height: 100dvh; border-radius: 0; border-width: 0 0 0 1px;
@@ -504,31 +508,35 @@ input[type="checkbox"] {
 .studio-header-start { justify-content: flex-start; }
 .studio-header-actions { justify-content: flex-end; justify-self: end; }
 .studio-header-start button, .studio-header-actions button { white-space: nowrap; flex-shrink: 0; }
-.studio-header-song { overflow: hidden; max-width: 170px; min-width: 0; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; font-weight: 600; }
+.studio-header-song { overflow: hidden; max-width: clamp(96px, 18vw, 190px); min-width: 0; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; font-weight: 600; }
+.studio-header-cmd-label { display: none; }
+@media (min-width: 1360px) {
+  .studio-header-cmd-label { display: inline; }
+}
 .studio-brand, .studio-context { display: flex; align-items: center; gap: 8px; }
 .studio-brand {
   flex: none; padding-right: 14px; margin-right: 4px; border-right: 1px solid var(--border);
   color: var(--tint-ink); font-size: 17px; font-weight: 750; letter-spacing: .05em;
 }
-.studio-context { min-width: 0; justify-content: center; font-size: 13px; }
-.studio-context strong { flex: none; font-weight: 600; }
-.studio-context span { border-left: 1px solid var(--border); padding-left: 10px; color: var(--muted); }
+.studio-context { min-width: 0; justify-content: center; font-size: 13px; overflow: hidden; }
+.studio-context strong { flex: none; font-weight: 650; white-space: nowrap; }
+.studio-context span { min-width: 0; max-width: clamp(110px, 24vw, 320px); border-left: 1px solid var(--border); padding-left: 10px; color: var(--muted); }
 .studio-modes {
   flex: none; display: flex; flex-direction: column; align-items: center; overflow-y: auto;
   width: 68px; padding: 12px 0; gap: 10px; background: var(--subtle); border-right: 1px solid var(--border);
 }
 .studio-modes button {
   position: relative; display: grid; place-items: center; align-content: center; gap: 4px;
-  flex: none; width: 52px; height: 54px; border-radius: var(--radius-lg); color: var(--muted);
-  font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color .15s, color .15s;
+  flex: none; width: 52px; height: 54px; border: 1px solid transparent; border-radius: var(--radius-lg); color: var(--muted);
+  font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color .15s, color .15s, border-color .15s;
 }
 .studio-modes button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .studio-modes button[aria-pressed=true],
 .studio-modes button[aria-pressed=true]:hover {
-  background: var(--tint); color: var(--tint-ink); font-weight: 700;
+  background: var(--tint); color: var(--tint-ink); border-color: color-mix(in srgb, var(--tint-border) 75%, transparent); font-weight: 700;
 }
 .studio-modes button[aria-pressed=true]::before {
-  content: ""; position: absolute; inset-inline-start: 0; inset-block: 26%;
+  content: ""; position: absolute; inset-inline-start: 0; inset-block: 24%;
   width: 3px; border-radius: 0 3px 3px 0; background: var(--brand);
 }
 .studio-modes button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
@@ -544,17 +552,20 @@ input[type="checkbox"] {
 .studio-file-menu-item { display: flex; align-items: center; gap: 7px; }
 @media (max-width: 1200px) {
   .studio-header { padding-inline: 10px; gap: 6px 8px; }
-  .studio-context-mode { display: none; }
-  .studio-context span { border-left: 0; padding-left: 0; color: var(--ink); font-weight: 600; }
+  .studio-context { font-size: 12.5px; gap: 6px; }
+  .studio-context-mode { font-size: 12px; color: var(--muted); }
+  .studio-context span { padding-left: 7px; color: var(--ink); font-weight: 600; }
   .studio-header-actions kbd { display: none; }
   .studio-header-actions > button { padding-inline: 8px; }
-  .studio-modes { width: 56px; gap: 8px; padding-block: 10px; }
-  .studio-modes button { width: 44px; height: 48px; }
+  .studio-modes { width: 56px; gap: 6px; padding-block: 8px; }
+  .studio-modes button { width: 44px; height: 46px; font-size: 11.5px; }
 }
 @media (max-width: 960px) {
   .studio-brand { font-size: 0; gap: 0; margin-right: 0; padding-right: 8px; }
   .studio-header-start > button { padding-inline: 8px; }
   .studio-header-song { max-width: 110px; }
+  .studio-context:has(.studio-context-title) .studio-context-mode { display: none; }
+  .studio-context:has(.studio-context-title) .studio-context-title { border-left: 0; padding-left: 0; }
 }
 @media (max-width: 760px) {
   .studio-context { display: none; }
@@ -568,9 +579,9 @@ input[type="checkbox"] {
   .studio-header-song { max-width: 84px; }
   .studio-song-switcher { max-width: 190px; }
 }
-@media (max-height: 580px) {
-  .studio-modes { gap: 4px; padding-block: 8px; }
-  .studio-modes button { height: 48px; gap: 2px; }
+@media (max-height: 660px) {
+  .studio-modes { gap: 4px; padding-block: 6px; }
+  .studio-modes button { height: 42px; gap: 2px; font-size: 11px; }
 }
 .studio-welcome {
   width: min(100%, 480px); margin: auto; flex: none; align-items: center; gap: 20px;
@@ -621,8 +632,12 @@ input[type="checkbox"] {
 }
 .studio-library-row:hover { background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .studio-library-row[aria-current=true] {
-  color: var(--tint-ink); background: var(--tint); border-color: color-mix(in srgb, var(--tint-border) 75%, transparent);
-  box-shadow: 0 1px 2px rgba(35, 107, 70, 0.06);
+  color: var(--tint-ink); background: var(--tint); border-color: color-mix(in srgb, var(--tint-border) 85%, transparent);
+  box-shadow: 0 1px 2px rgba(35, 107, 70, 0.08);
+}
+.studio-library-row[aria-current=true]::before {
+  content: ""; position: absolute; inset-inline-start: 0; inset-block: 18%;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--brand);
 }
 
 .studio-library-meta {
@@ -687,6 +702,7 @@ input[type="checkbox"] {
 .compose-palette-scroller {
   position: relative; display: flex; align-items: center; flex: 1 1 0; min-width: 0; max-width: 100%;
 }
+html:not([data-platform="android"]) .compose-palette-chords,
 .compose-palette-chords { gap: 5px; flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-block: 1px; }
 .compose-palette-scroller[data-overflow-left]:not([data-overflow-right]) .compose-palette-chords {
   mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
@@ -710,5 +726,6 @@ input[type="checkbox"] {
 .compose-palette-nudge:hover { border-color: var(--tint-border); background: var(--tint); color: var(--tint-ink); }
 .compose-palette-nudge-left { inset-inline-start: 0; }
 .compose-palette-nudge-right { inset-inline-end: 0; }
-.compose-palette-chords::-webkit-scrollbar { display: none; }
+html:not([data-platform="android"]) .compose-palette-chords::-webkit-scrollbar,
+.compose-palette-chords::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .compose-palette-chords > button { flex-shrink: 0; }

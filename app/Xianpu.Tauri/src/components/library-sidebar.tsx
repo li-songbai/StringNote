@@ -51,6 +51,9 @@ export interface LibrarySidebarProps {
   libraryCount: number;
   favoriteCount: number;
   backingCount: number;
+  catalogReady?: boolean;
+  catalogError?: string | null;
+  onRetryCatalog?: () => void;
   rows: LibrarySummary[];
   recentSongs: { id: string; title: string }[];
   libraryResultsRef: RefObject<HTMLUListElement | null>;
@@ -86,6 +89,9 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   libraryCount,
   favoriteCount,
   backingCount,
+  catalogReady = true,
+  catalogError = null,
+  onRetryCatalog,
   rows,
   recentSongs,
   libraryResultsRef,
@@ -141,20 +147,23 @@ export const LibrarySidebar = memo(function LibrarySidebar({
                 revealLibraryRow(list, row);
               }} />
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-0.5 rounded-lg bg-secondary/80 p-0.5">
-            <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${!favoritesOnly && !category && !backingOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-0.5 rounded-lg border border-border/70 bg-secondary/80 p-0.5" role="group" aria-label="曲库快速筛选">
+            <Button type="button" size="sm" aria-pressed={!favoritesOnly && !category && !backingOnly}
+              className={`h-7 rounded-md border px-2 text-xs ${!favoritesOnly && !category && !backingOnly ? "border-border/90 bg-card font-semibold text-foreground shadow-2xs hover:bg-card" : "border-transparent text-muted-foreground hover:text-foreground"}`}
               variant="ghost"
-              onClick={onResetFilters}>全部 <span className="opacity-70 tabular-nums">{libraryCount}</span></Button>
-            <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${favoritesOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+              onClick={onResetFilters}>全部 <span className="opacity-75 tabular-nums">{libraryCount}</span></Button>
+            <Button type="button" size="sm" aria-pressed={favoritesOnly}
+              className={`h-7 rounded-md border px-2 text-xs ${favoritesOnly ? "border-[var(--tint-border)] bg-accent font-semibold text-accent-foreground shadow-2xs hover:bg-accent" : "border-transparent text-muted-foreground hover:text-foreground"}`}
               variant="ghost"
               onDragOver={onAllowDrop} onDrop={(event) => onDropSong(event, { favorite: true })}
-              onClick={onToggleFavorites}><Star className="size-3" aria-hidden="true" />收藏 <span className="opacity-70 tabular-nums">{favoriteCount}</span></Button>
+              onClick={onToggleFavorites}><Star className="size-3" aria-hidden="true" />收藏 <span className="opacity-75 tabular-nums">{favoriteCount}</span></Button>
             {backingCount > 0 && (
-              <Button type="button" size="sm" className={`h-6.5 rounded-md px-2 text-xs ${backingOnly ? "bg-card text-foreground shadow-2xs hover:bg-card" : "text-muted-foreground hover:text-foreground"}`}
+              <Button type="button" size="sm" aria-pressed={backingOnly}
+                className={`h-7 rounded-md border px-2 text-xs ${backingOnly ? "border-[var(--tint-border)] bg-accent font-semibold text-accent-foreground shadow-2xs hover:bg-accent" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                 variant="ghost"
                 title="只看已绑定伴奏音频的曲谱（全库筛选）"
                 onClick={onToggleBackingOnly}>
-                <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-70 tabular-nums">{backingCount}</span>
+                <Headphones className="size-3" aria-hidden="true" />伴奏 <span className="opacity-75 tabular-nums">{backingCount}</span>
               </Button>
             )}
           </div>
@@ -312,8 +321,8 @@ export const LibrarySidebar = memo(function LibrarySidebar({
                     <span className="library-key">
                       {row.key || <Music2 className="size-4" aria-hidden="true" />}
                     </span>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em]">{row.title || "未命名歌曲"}</span>
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em]">{row.title || "未命名歌曲"}</span>
                       <div className="ml-auto flex shrink-0 items-center gap-1.5">
                         {row.has_backing && (
                           <span
@@ -337,16 +346,30 @@ export const LibrarySidebar = memo(function LibrarySidebar({
           }) : (
             <li className="grid justify-items-center gap-2.5 px-3 py-8 text-center text-xs text-muted-foreground">
               <Music2 className="size-6 opacity-60" aria-hidden="true" />
-              <span>{hasFilters ? "没有匹配的曲谱。" : "本地曲库还没有曲谱"}</span>
-              {hasFilters ? (
-                <Button type="button" size="xs" variant="outline" onClick={() => {
-                  onQueryChange("");
-                  onResetFilters();
-                }}>清空筛选条件</Button>
+              {!catalogReady ? (
+                <span>正在读取本地曲库…</span>
+              ) : catalogError && libraryCount === 0 ? (
+                <>
+                  <span>曲库读取失败，请重试。</span>
+                  {onRetryCatalog && (
+                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onRetryCatalog}>
+                      重试读取
+                    </Button>
+                  )}
+                </>
+              ) : hasFilters ? (
+                <>
+                  <span>没有匹配的曲谱。</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => {
+                    onQueryChange("");
+                    onResetFilters();
+                  }}>清空筛选条件</Button>
+                </>
               ) : (
-                <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onCreateBlank}>
-                  <Plus className="size-3.5 text-primary" aria-hidden="true" />新建空白曲谱
-                </Button>
+                <>
+                  <span className="font-medium text-foreground">本地曲库暂无曲谱</span>
+                  <span className="leading-relaxed">这里用于本地离线保存、分类和检索你的全部吉他谱。新建或导入后即可点选打开。</span>
+                </>
               )}
             </li>
           )}

@@ -402,10 +402,10 @@ export function PracticeDock({
 
   const desktopSceneControls = (
     <div className="practice-scene-group">
-      {hasBacking && showPrimaryScroll && scrollSplitControl}
-      {!hasBacking && transport.kind === "tab" && practiceScroll && scrollSplitControl}
-      {rehearsalControls && <div className="practice-scene-item">{rehearsalControls}</div>}
-      {practiceFullscreen && (
+      {current && hasBacking && showPrimaryScroll && scrollSplitControl}
+      {current && !hasBacking && transport.kind === "tab" && practiceScroll && scrollSplitControl}
+      {current && rehearsalControls && <div className="practice-scene-item">{rehearsalControls}</div>}
+      {(practiceFullscreen || !current) && (
         <Button
           type="button"
           size="xs"
@@ -418,7 +418,7 @@ export function PracticeDock({
           调音
         </Button>
       )}
-      {canPracticeFullscreen && (
+      {current && canPracticeFullscreen && (
         <Button
           type="button"
           size="icon-xs"
@@ -432,7 +432,7 @@ export function PracticeDock({
           {practiceFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
         </Button>
       )}
-      {overflowMenu}
+      {current && overflowMenu}
       {current && onEditFromPractice && (
         <Button
           type="button"
@@ -445,6 +445,19 @@ export function PracticeDock({
           onClick={onEditFromPractice}
         >
           <Pencil aria-hidden="true" />
+        </Button>
+      )}
+      {!current && onOpenShortcuts && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="outline"
+          className="practice-dock-button practice-dock-icon"
+          aria-label="快捷键速查"
+          title="快捷键速查 (?)"
+          onClick={onOpenShortcuts}
+        >
+          <Keyboard aria-hidden="true" />
         </Button>
       )}
       <Button
@@ -461,8 +474,8 @@ export function PracticeDock({
     </div>
   );
 
-  const standaloneMuted = hasMutedPracticeChannel(volumes, { audition: true, metronome: true });
-  const standaloneSoundTooltip = formatPracticeVolumeSummary(volumes, { audition: true, metronome: true });
+  const standaloneMuted = hasMutedPracticeChannel(volumes, { audition: Boolean(current), metronome: true });
+  const standaloneSoundTooltip = formatPracticeVolumeSummary(volumes, { audition: Boolean(current), metronome: true });
 
   const androidScrollSpeedRow = (
     <div className="grid gap-2">
@@ -600,8 +613,13 @@ export function PracticeDock({
           />
         </LazyModuleBoundary>
       ) : (
-        <div className="practice-dock-primary">
-          {transport.canChooseMixedMode && setPracticePrimaryMode && (
+        <div className="practice-dock-primary" data-standalone={!current || undefined}>
+          {!current && !compactAndroid && (
+            <span className="practice-dock-caption" aria-label="独立练琴工具">
+              独立工具
+            </span>
+          )}
+          {current && transport.canChooseMixedMode && setPracticePrimaryMode && (
             <div
               className="inline-flex shrink-0 items-center rounded-lg border border-[var(--dock-border)] bg-[var(--dock-surface)] p-0.5"
               role="group"
@@ -645,8 +663,8 @@ export function PracticeDock({
               </Button>
             </div>
           )}
-          {!compactAndroid && transport.kind === "scroll" && scrollSplitControl}
-          {practiceTab && score && (
+          {current && !compactAndroid && transport.kind === "scroll" && scrollSplitControl}
+          {current && practiceTab && score && (
             <>
               {score.TabSections.length > 1 && (
                 <StudioSelect
@@ -707,7 +725,13 @@ export function PracticeDock({
             </>
           )}
 
-          <Metronome key={openedVersion} scoreBpm={score?.Bpm} compact={compactAndroid} onSyncScoreBpm={onSyncScoreBpm} message={message} />
+          <Metronome
+            key={current ? openedVersion : "standalone"}
+            scoreBpm={score?.Bpm}
+            compact={compactAndroid}
+            onSyncScoreBpm={current ? onSyncScoreBpm : undefined}
+            message={message}
+          />
 
           {!compactAndroid && (
             <>
@@ -742,7 +766,7 @@ export function PracticeDock({
                   className="w-[min(264px,calc(100vw-24px))] rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl"
                   aria-label="练琴声音"
                 >
-                  <PracticeVolumeMixer showAudition showMetronome disabled={busy} message={message} />
+                  <PracticeVolumeMixer showAudition={Boolean(current)} showMetronome disabled={busy} message={message} />
                 </PopoverContent>
               </Popover>
 
@@ -766,7 +790,7 @@ export function PracticeDock({
 
           {compactAndroid && (
             <>
-              {showPrimaryScroll && (
+              {current && showPrimaryScroll && (
                 <Button
                   type="button"
                   className="practice-dock-button"
@@ -780,16 +804,28 @@ export function PracticeDock({
                   {practiceScroll ? "暂停" : "滚屏"}
                 </Button>
               )}
-              <Button
-                type="button"
-                className="practice-dock-button android-practice-more"
-                variant="outline"
-                aria-expanded={androidSheetOpen}
-                onClick={() => setAndroidSheetOpen((open) => !open)}
-              >
-                <SlidersHorizontal aria-hidden="true" />
-                设置
-              </Button>
+              {current ? (
+                <Button
+                  type="button"
+                  className="practice-dock-button android-practice-more"
+                  variant="outline"
+                  aria-expanded={androidSheetOpen}
+                  onClick={() => setAndroidSheetOpen((open) => !open)}
+                >
+                  <SlidersHorizontal aria-hidden="true" />
+                  设置
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  className="practice-dock-button"
+                  variant="outline"
+                  onClick={onOpenTuner}
+                >
+                  <AudioLines aria-hidden="true" />
+                  调音
+                </Button>
+              )}
               <Button
                 type="button"
                 className="practice-dock-button"

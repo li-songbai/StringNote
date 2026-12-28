@@ -1,6 +1,7 @@
 import { createLatestQuery } from "@/services/concurrency";
+import { formatIpcErrorMessage } from "@/api/ipc-types";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Message } from "@/session";
 import type {
@@ -42,13 +43,21 @@ export function useLibraryCatalog({
   const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
   const [rows, setRows] = useState<LibrarySummary[]>([]);
   const [searching, setSearching] = useState(false);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [rowsLoaded, setRowsLoaded] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const retryCatalog = useCallback(() => {
+    setCatalogError(null);
+    setRetryTick((tick) => tick + 1);
+  }, []);
   const searchQuery = useMemo(
     () => createLatestQuery<[LibrarySummary[], SongNavigation]>(setSearching),
     [],
   );
 
   // Never reuse previous/next IDs from a different song or a pending filter.
-  const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion]);
+  const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion, retryTick]);
   const [navigation, setNavigation] = useState<{ key: string; value: SongNavigation }>();
   const songNavigation: SongNavigation = navigation?.key === navigationKey ? navigation.value : {
     total: 0, position: null, prevId: null, prevTitle: null, nextId: null, nextTitle: null,
@@ -64,12 +73,18 @@ export function useLibraryCatalog({
     void invoke<LibraryCategoryCount[]>("list_library_categories").then((items) => {
       if (cancelled) return;
       setCategoryCounts(items);
+      setCategoriesLoaded(true);
+      setCatalogError(null);
       setCategory((selected) => items.some((item) => item.label === selected) ? selected : "");
     }).catch((error) => {
-      if (!cancelled) message(String(error), true);
+      if (cancelled) return;
+      const text = formatIpcErrorMessage(error);
+      setCategoriesLoaded(true);
+      setCatalogError(text);
+      message(text, true);
     });
     return () => { cancelled = true; };
-  }, [libraryVersion, message, setCategory]);
+  }, [libraryVersion, retryTick, message, setCategory]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -91,12 +106,16 @@ export function useLibraryCatalog({
         }),
       ])).then((result) => {
         if (result.stale) return;
+        setRowsLoaded(true);
         if (result.ok) {
           const [results, nav] = result.value;
           setRows(results);
           setNavigation({ key: navigationKey, value: nav });
+          setCatalogError(null);
         } else {
-          message(String(result.error), true);
+          const text = formatIpcErrorMessage(result.error);
+          setCatalogError(text);
+          message(text, true);
         }
       });
     }, query ? 150 : 0);
@@ -114,6 +133,9 @@ export function useLibraryCatalog({
     backingCount,
     rows,
     searching,
+    catalogReady: categoriesLoaded && rowsLoaded,
+    catalogError,
+    retryCatalog,
     songNavigation,
   };
 }

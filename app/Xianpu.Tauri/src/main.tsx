@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { LazyModuleBoundary, lazyWithRetry } from "./components/lazy-module-boundary";
+import { LazyLoadingState, LazyModuleBoundary, lazyWithRetry } from "./components/lazy-module-boundary";
 import "./style.css";
 import "./styles/score-paper.css";
 import "./styles/practice-dock.css";
@@ -11,7 +11,13 @@ const isTrayMenu = new URLSearchParams(window.location.search).get("tray") === "
 if (isTrayMenu) {
   const TrayMenu = lazyWithRetry(() => import("./components/tray-menu").then((m) => ({ default: m.TrayMenu })));
   createRoot(document.getElementById("root")!).render(
-    <LazyModuleBoundary label="托盘菜单" fallback={null}><TrayMenu /></LazyModuleBoundary>,
+    <LazyModuleBoundary
+      label="托盘菜单"
+      compact
+      fallback={<LazyLoadingState label="托盘菜单" compact fullScreen />}
+    >
+      <TrayMenu />
+    </LazyModuleBoundary>,
   );
 } else {
   const MainApp = lazyWithRetry(async () => {
@@ -28,6 +34,11 @@ if (isTrayMenu) {
     };
   });
   createRoot(document.getElementById("root")!).render(
-    <LazyModuleBoundary label="弦笺主界面" fallback={null}><MainApp /></LazyModuleBoundary>,
+    <LazyModuleBoundary
+      label="弦笺主界面"
+      fallback={<LazyLoadingState label="弦笺主界面" fullScreen />}
+    >
+      <MainApp />
+    </LazyModuleBoundary>,
   );
 }

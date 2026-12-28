@@ -7,6 +7,7 @@
     "build": "tsc --noEmit && vite build",
     "check:arch": "node ../../scripts/check-architecture.mjs && node ../../scripts/check-dependencies.mjs",
     "test": "node ../../scripts/check-architecture.mjs && node ../../scripts/check-dependencies.mjs && node tests/run.mjs && node tests/android-background.mjs && node tests/android-overlay.mjs",
+    "test:ui-browser": "node ../../scripts/verify-ui-browser.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

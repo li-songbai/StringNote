@@ -20,15 +20,42 @@ export function KeyControl({ label, value, empty, busy, variant = "pill", onChan
   onChange: (value: string) => void;
 }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!open || !dialog) return;
+    const cancel = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      if (dialog.open) triggerRef.current?.focus({ preventScroll: true });
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || !(event.target instanceof Node)
+        || !dialog.contains(event.target)) return;
+      cancel(event);
+    };
+    dialog.addEventListener("cancel", cancel, true);
+    dialog.ownerDocument.addEventListener("keydown", keydown, true);
+    return () => {
+      dialog.removeEventListener("cancel", cancel, true);
+      dialog.ownerDocument.removeEventListener("keydown", keydown, true);
+    };
+  }, [dialog, open]);
   const isLegacyValue = value && !notes.includes(value) && !notes.some((note) => value === `${note}m`);
   const select = (
-    <Select value={value || EMPTY_VALUE} disabled={busy} onValueChange={(next) => onChange(next === EMPTY_VALUE ? "" : next)}>
-      <SelectTrigger ref={(node) => { if (node) setDialog(node.closest("dialog")); }}
+    <Select value={value || EMPTY_VALUE} disabled={busy} open={open} onOpenChange={setOpen} onValueChange={(next) => onChange(next === EMPTY_VALUE ? "" : next)}>
+      <SelectTrigger ref={(node) => { triggerRef.current = node; if (node) setDialog(node.closest("dialog")); }}
         size={variant === "form" ? "default" : "sm"} aria-label={label}
         className={variant === "form" ? "studio-select-control h-9 w-full justify-between" : "score-header-select"}>
         <SelectValue placeholder={empty} />
       </SelectTrigger>
-      <SelectContent portalContainer={dialog} position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu max-h-72">
+      <SelectContent portalContainer={dialog} position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu max-h-72"
+        onCloseAutoFocus={(event) => {
+          if (!dialog?.open) return;
+          event.preventDefault();
+          triggerRef.current?.focus({ preventScroll: true });
+        }}>
         <SelectItem value={EMPTY_VALUE}>{empty}</SelectItem>
         {isLegacyValue && <SelectItem value={value}>{value}</SelectItem>}
         <SelectGroup>

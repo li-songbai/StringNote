@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { isPracticeHotkeyBlocked } from "@/backing-tempo";
+import { consumePostDialogSpaceGuard } from "@/components/studio-dialog";
 import type { ComposeTab, OverlayDrawer, StudioMode } from "@/api/studio-types";
 import type { OpenScore } from "@/session";
 import { resolveWorkspaceShortcut } from "@/services/workspace-controller";
@@ -55,6 +56,38 @@ const INTERACTIVE_CONTROL_SELECTOR = "input, textarea, select, button, [contente
 export function useWorkspaceShortcuts(options: UseWorkspaceShortcutsOptions) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target instanceof Element ? event.target : null;
+    const modalOrMenuOpen = Boolean(document.querySelector(MODAL_OR_MENU_SELECTOR));
+    const targetInModalOrMenu = Boolean(target?.closest(TARGET_MODAL_OR_MENU_SELECTOR));
+    if (
+      event.code === "Space"
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.altKey
+      && !event.shiftKey
+      && !event.isComposing
+      && !event.defaultPrevented
+      && !modalOrMenuOpen
+      && !targetInModalOrMenu
+      && !options.current?.backing
+      && consumePostDialogSpaceGuard(event.target)
+    ) {
+      event.preventDefault();
+      options.scoreScroll.current?.focus({ preventScroll: true });
+      if (
+        options.mode === "practice"
+        && options.current
+        && !event.repeat
+        && !options.busyRef.current
+        && !isPracticeHotkeyBlocked(document, false)
+      ) {
+        if (options.onPracticePrimaryAction) {
+          options.onPracticePrimaryAction();
+        } else {
+          options.setPracticeScroll((active) => !active);
+        }
+      }
+      return;
+    }
     const targetInInteractiveControl = Boolean(target?.closest(INTERACTIVE_CONTROL_SELECTOR));
     const targetInTextInput = Boolean(target?.closest(TEXT_INPUT_SELECTOR));
     const action = resolveWorkspaceShortcut(
@@ -87,8 +120,8 @@ export function useWorkspaceShortcuts(options: UseWorkspaceShortcutsOptions) {
         practiceMixerOpen: options.practiceMixerOpen,
         lyricTool: options.lyricTool,
         stamp: options.stamp,
-        modalOrMenuOpen: Boolean(document.querySelector(MODAL_OR_MENU_SELECTOR)),
-        targetInModalOrMenu: Boolean(target?.closest(TARGET_MODAL_OR_MENU_SELECTOR)),
+        modalOrMenuOpen,
+        targetInModalOrMenu,
         targetInTextInput,
         targetInInteractiveControl,
         targetInBackingPair: Boolean(target?.closest(".practice-backing-pair")),

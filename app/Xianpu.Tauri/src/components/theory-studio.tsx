@@ -122,7 +122,24 @@ export function TheoryStudio({
   const notesImport = useRef(false);
   const [compact, setCompact] = useState(() => window.innerHeight <= 860);
   const [boardCollapsed, setBoardCollapsed] = useState(false);
+  const [isShortViewport, setIsShortViewport] = useState(() => window.innerHeight <= 680);
+  const [boardControlsOpen, setBoardControlsOpen] = useState(() => !(mode === "drill" && window.innerHeight <= 680));
+  const boardControlsTouchedRef = useRef(false);
   const boardViewTouchedRef = useRef(false);
+  useEffect(() => {
+    const onResize = () => {
+      const short = window.innerHeight <= 680;
+      setIsShortViewport(short);
+      if (!boardViewTouchedRef.current && short) {
+        setCompact(true);
+      }
+      if (!boardControlsTouchedRef.current) {
+        setBoardControlsOpen(!(mode === "drill" && short));
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mode]);
   const boardView: "full" | "compact" | "hidden" = boardCollapsed ? "hidden" : compact ? "compact" : "full";
   const selectBoardView = useCallback((next: "full" | "compact" | "hidden") => {
     boardViewTouchedRef.current = true;
@@ -849,6 +866,23 @@ export function TheoryStudio({
         <Button type="button" size="sm" variant="ghost" onClick={playTriad}><AudioLines aria-hidden="true" />听和弦</Button>
       </div>
       <div className="fretboard-command-group" role="group" aria-label="指板视图与设置">
+        {!compactAndroid && !boardIsCollapsed && (isShortViewport || mode === "drill") && (
+          <Button
+            type="button"
+            size="sm"
+            variant={boardControlsOpen ? "secondary" : "outline"}
+            aria-expanded={boardControlsOpen}
+            aria-controls={`${workbenchId}-board-controls`}
+            title={boardControlsOpen ? "收起调号、音阶与把位参数条" : "展开调号、音阶与把位参数条"}
+            onClick={() => {
+              boardControlsTouchedRef.current = true;
+              setBoardControlsOpen((open) => !open);
+            }}
+          >
+            <span>调号/把位</span>
+            <ChevronDown className={`size-3.5 transition-transform ${boardControlsOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+          </Button>
+        )}
         {!compactAndroid ? (
           <Popover>
             <PopoverTrigger asChild>
@@ -1324,8 +1358,12 @@ export function TheoryStudio({
           </div>
         </div>}
 
-        {!landscapeLearning && !boardIsCollapsed && !drillFocusActive && <AndroidDisclosure compact={compactAndroid} label="调号和把位"
-          hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>}
+        {!landscapeLearning && !boardIsCollapsed && !drillFocusActive && (compactAndroid || boardControlsOpen) && (
+          <div id={`${workbenchId}-board-controls`}>
+            <AndroidDisclosure compact={compactAndroid} label="调号和把位"
+              hint={boardLayer === "3nps" ? "3NPS" : boardLayer === "caged" ? "CAGED" : compactAndroid && fittedFocus ? firstFret + "–" + lastFret + " 品" : "全指板"}>{boardControls}</AndroidDisclosure>
+          </div>
+        )}
       </div>
 
       {!drillFocusActive && <div className="theory-workbench-nav">

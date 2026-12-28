@@ -131,12 +131,31 @@ export function ComposeToolbar({
 }: ComposeToolbarProps) {
   const [showLayout, setShowLayout] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(0);
   const chordStripRef = useRef<HTMLDivElement>(null);
   void categories;
   void status;
   void openedVersion;
   void composeTab;
   void setComposeTab;
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) setToolbarWidth(el.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const compactToolbar = !compactAndroid && toolbarWidth > 0 && toolbarWidth < 640;
+  const veryNarrowToolbar = !compactAndroid && toolbarWidth > 0 && toolbarWidth < 500;
+  useEffect(() => {
+    if (compactToolbar && showLayout) setShowLayout(false);
+  }, [compactToolbar, showLayout]);
   const [chordScroll, setChordScroll] = useState({ left: false, right: false });
   const updateChordScroll = useCallback(() => {
     const el = chordStripRef.current;
@@ -167,8 +186,59 @@ export function ComposeToolbar({
   void onOptimizeVoicings;
   const keyCustomChords = customChords.filter((entry) => entry.key.toLowerCase() === customKey.toLowerCase());
 
+  const layoutControlsBody = (
+    <>
+      {!isTabOnly && (
+        <>
+          <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>版式</span>
+            <StudioSelect label="谱面排版" value={columnMode} disabled={busy}
+              options={[[0, "合行紧凑"], [1, "逐句单行"], [2, "双栏对照"]]}
+              onChange={(value) => void mutate("set_score_column_mode", { mode: Number(value) }, "已保存谱面排版。")} />
+          </label>
+          <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>和弦</span>
+            <StudioSelect label="和弦显示" value={chordDisplay} disabled={busy}
+              options={chordDisplayOptions}
+              onChange={(value) => {
+                const mode = chordDisplayOptions.find(([key]) => key === value)?.[0];
+                if (mode) void mutate("set_score_chord_presentation", { mode, overview }, "已保存和弦显示方式。");
+              }} />
+          </label>
+          <Button type="button" size="sm" variant={overview ? "default" : "outline"} aria-pressed={overview} disabled={busy}
+            onClick={() => void mutate("set_score_chord_presentation", { mode: chordDisplay, overview: !overview },
+              overview ? "已隐藏谱首和弦图。" : "已显示谱首和弦图。")}>
+            {overview ? "已显示谱首和弦图" : "显示谱首和弦图"}
+          </Button>
+        </>
+      )}
+      {onChangeReadingMode && (
+        <div className="grid gap-1.5 border-t border-border pt-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted-foreground">屏幕阅读</span>
+            <div className="inline-flex rounded-md border border-border bg-secondary/70 p-0.5" role="group" aria-label="屏幕阅读方式">
+              <Button type="button" size="xs" variant={readingMode === "reflow" && !paged ? "secondary" : "ghost"}
+                className="h-6 rounded-sm px-2 text-[11.5px]" aria-pressed={readingMode === "reflow" && !paged}
+                disabled={busy} onClick={() => onChangeReadingMode("reflow")}>随屏重排</Button>
+              <Button type="button" size="xs" variant={readingMode === "original" || paged ? "secondary" : "ghost"}
+                className="h-6 rounded-sm px-2 text-[11.5px]" aria-pressed={readingMode === "original" || paged}
+                disabled={busy} onClick={() => onChangeReadingMode("original")}>原版预览</Button>
+            </div>
+          </div>
+          <span className="text-[11px] text-muted-foreground">仅影响屏幕阅读，不改变 A4 / PNG / PDF 导出</span>
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs">
+        <span className="text-muted-foreground">页面视图</span>
+        <Button type="button" size="xs" variant={paged ? "secondary" : "outline"} disabled={busy || !(printFitsPng ?? layout?.fitsPng)}
+          aria-pressed={paged} title="切换连续长卷与 A4 分页预览"
+          onClick={() => setA4(!a4)}>{paged ? "已开 A4 分页" : "开启 A4 分页"}</Button>
+      </div>
+    </>
+  );
+
   return (
-    <Card className="compose-toolbar gap-0 border-border" data-tab-only={isTabOnly || undefined} aria-label="写谱工具栏">
+    <Card ref={toolbarRef} className="compose-toolbar gap-0 border-border" data-tab-only={isTabOnly || undefined} data-compact-toolbar={compactToolbar || undefined} aria-label="写谱工具栏">
       <div className="compose-tools">
         {isTabOnly && section ? (
           <div className="tab-transport" role="group" aria-label="六线谱快捷操作">
@@ -202,7 +272,7 @@ export function ComposeToolbar({
               setLyricTool(false);
               if (!pickedChord) setPickedChord(palette[0]);
               setStamp((active) => !active);
-            }}><MousePointerClick aria-hidden="true" />{stamp ? `连点 ${pickedChord}` : "连点和弦"}</Button>
+            }}><MousePointerClick aria-hidden="true" />{stamp ? `连点 ${pickedChord}` : compactToolbar ? "连点" : "连点和弦"}</Button>
           <Button type="button" size="sm" variant={lyricTool ? "default" : "outline"}
             disabled={busy || current.score.Lines.length === 0} aria-pressed={lyricTool}
             onClick={() => { setStamp(false); setLyricTool((active) => !active); }}
@@ -280,6 +350,7 @@ export function ComposeToolbar({
             <Button type="button" size="sm" variant="outline" disabled={busy}
               onClick={() => onOpenBulkLyrics()}><FileText aria-hidden="true" />批量改词</Button>
           )}
+          {!compactToolbar && (
           <Popover open={showLayout} onOpenChange={setShowLayout}>
             <PopoverTrigger asChild>
               <Button type="button" size="sm" variant={showLayout || paged ? "secondary" : "outline"} aria-expanded={showLayout}
@@ -290,66 +361,28 @@ export function ComposeToolbar({
             <PopoverContent id="compose-layout" side="bottom" align="end" sideOffset={6} collisionPadding={12}
               className="grid w-64 gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
               <strong className="text-xs font-semibold">谱面排版与分页预览</strong>
-              {!isTabOnly && (
-                <>
-                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>版式</span>
-                    <StudioSelect label="谱面排版" value={columnMode} disabled={busy}
-                      options={[[0, "合行紧凑"], [1, "逐句单行"], [2, "双栏对照"]]}
-                      onChange={(value) => void mutate("set_score_column_mode", { mode: Number(value) }, "已保存谱面排版。")} />
-                  </label>
-                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>和弦</span>
-                    <StudioSelect label="和弦显示" value={chordDisplay} disabled={busy}
-                      options={chordDisplayOptions}
-                      onChange={(value) => {
-                        const mode = chordDisplayOptions.find(([key]) => key === value)?.[0];
-                        if (mode) void mutate("set_score_chord_presentation", { mode, overview }, "已保存和弦显示方式。");
-                      }} />
-                  </label>
-                  <Button type="button" size="sm" variant={overview ? "default" : "outline"} aria-pressed={overview} disabled={busy}
-                    onClick={() => void mutate("set_score_chord_presentation", { mode: chordDisplay, overview: !overview },
-                      overview ? "已隐藏谱首和弦图。" : "已显示谱首和弦图。")}>
-                    {overview ? "已显示谱首和弦图" : "显示谱首和弦图"}
-                  </Button>
-                </>
-              )}
-              {onChangeReadingMode && (
-                <div className="grid gap-1.5 border-t border-border pt-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">屏幕阅读</span>
-                    <div className="inline-flex rounded-md border border-border bg-secondary/70 p-0.5" role="group" aria-label="屏幕阅读方式">
-                      <Button type="button" size="xs" variant={readingMode === "reflow" && !paged ? "secondary" : "ghost"}
-                        className="h-6 rounded-sm px-2 text-[11.5px]" aria-pressed={readingMode === "reflow" && !paged}
-                        disabled={busy} onClick={() => onChangeReadingMode("reflow")}>随屏重排</Button>
-                      <Button type="button" size="xs" variant={readingMode === "original" || paged ? "secondary" : "ghost"}
-                        className="h-6 rounded-sm px-2 text-[11.5px]" aria-pressed={readingMode === "original" || paged}
-                        disabled={busy} onClick={() => onChangeReadingMode("original")}>原版预览</Button>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">仅影响屏幕阅读，不改变 A4 / PNG / PDF 导出</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-xs">
-                <span className="text-muted-foreground">页面视图</span>
-                <Button type="button" size="xs" variant={paged ? "secondary" : "outline"} disabled={busy || !(printFitsPng ?? layout?.fitsPng)}
-                  aria-pressed={paged} title="切换连续长卷与 A4 分页预览"
-                  onClick={() => setA4(!a4)}>{paged ? "已开 A4 分页" : "开启 A4 分页"}</Button>
-              </div>
+              {layoutControlsBody}
             </PopoverContent>
           </Popover>
+          )}
 
           <Popover open={showMore} onOpenChange={setShowMore}>
             <PopoverTrigger asChild>
-              <Button type="button" size="sm" variant={showMore ? "secondary" : "outline"} aria-expanded={showMore}
-                aria-controls="compose-more-tools" title="试听音色、批量改词与曲谱详情">
+              <Button type="button" size="sm" variant={showMore || (compactToolbar && paged) ? "secondary" : "outline"} aria-expanded={showMore}
+                aria-controls="compose-more-tools" title={compactToolbar ? "排版、试听音色与批量改词" : "试听音色、批量改词与曲谱详情"}>
                 {compactAndroid ? <Volume2 aria-hidden="true" /> : <SlidersHorizontal aria-hidden="true" />}
-                {compactAndroid ? "试听设置" : "更多"}
+                {compactAndroid ? "试听设置" : compactToolbar && paged ? "更多 · A4" : "更多"}
                 <ChevronDown className={showMore ? "rotate-180" : ""} aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent id="compose-more-tools" side="bottom" align="end" sideOffset={6} collisionPadding={12}
-              className="grid w-60 gap-2 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+              className="grid w-64 max-h-[min(75dvh,480px)] overflow-y-auto gap-2.5 rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl">
+              {compactToolbar && (
+                <div className="grid gap-2 border-b border-border pb-2.5">
+                  <strong className="text-xs font-semibold">谱面排版与分页预览</strong>
+                  {layoutControlsBody}
+                </div>
+              )}
               <strong className="text-xs font-semibold">试听与批量编辑</strong>
               <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>吉他音色</span>
@@ -380,7 +413,7 @@ export function ComposeToolbar({
                 : "进入上琴练曲模式 (F5)"}
               onClick={onEnterPractice}>
               {current.backing ? <Headphones className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
-              {current.backing && !compactAndroid ? `${current.backing.bpm} BPM · 练琴` : "练琴"}
+              {current.backing && !compactAndroid && !compactToolbar ? `${current.backing.bpm} BPM · 练琴` : "练琴"}
             </Button>
           )}
         </div>
@@ -447,13 +480,13 @@ export function ComposeToolbar({
         </div>
         <div className="compose-palette-actions flex shrink-0 items-center gap-1">
           <Button type="button" size="xs" variant="outline" className="rounded-lg border-[var(--tint-border)] bg-accent font-semibold text-accent-foreground"
-            disabled={busy} onClick={() => setAddingChord(true)}>＋ 加和弦</Button>
+            disabled={busy} aria-label="添加自定义和弦" title="添加自定义和弦" onClick={() => setAddingChord(true)}>{veryNarrowToolbar ? "＋" : "＋ 加和弦"}</Button>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button type="button" size="xs" variant="ghost"
                 className="rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
-                disabled={busy} aria-label={`管理 ${paletteLabel} 调和弦按法`}>
-                <SlidersHorizontal className="size-3.5" aria-hidden="true" />按法
+                disabled={busy} aria-label={`管理 ${paletteLabel} 调和弦按法`} title={`管理 ${paletteLabel} 调和弦按法`}>
+                <SlidersHorizontal className="size-3.5" aria-hidden="true" />{!veryNarrowToolbar && "按法"}
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>

@@ -6,6 +6,7 @@ import {
 } from "@/api/score-commands";
 import { scoreSession } from "@/services/score-session";
 import { createResourceCoordinator, type ScopedRunResult } from "@/services/concurrency";
+import { classifyIoError, createErrorDeduper } from "@/services/io-errors";
 import { createScoreActivation, type ActivationReason } from "@/services/score-activation";
 import {
   readAutoTabClickPreference,
@@ -24,7 +25,7 @@ import { getAppVersion } from "@/app-version";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import { AddPaletteChord } from "@/components/add-palette-chord";
 import { ClipboardShareDialog } from "@/components/clipboard-share-dialog";
@@ -111,6 +112,7 @@ export function App() {
   const [transientNotice, setTransientNotice] = useState<{ text: string; error: boolean } | null>(null);
   const noticeTimerRef = useRef<number | undefined>(undefined);
   const stickySaveErrorUntilRef = useRef(0);
+  const errorDeduperRef = useRef(createErrorDeduper(2500));
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const resourceCoordinator = useMemo(() => createResourceCoordinator({
@@ -295,11 +297,16 @@ export function App() {
     const now = Date.now();
     const hasStickyError = hasLyricDraftErrorRef.current() || now < stickySaveErrorUntilRef.current;
     if (error) {
+      const classified = classifyIoError(text);
+      if (classified.kind === "cancelled") return;
+      const cleanText = classified.message || text;
       stickySaveErrorUntilRef.current = now + 6000;
       if (noticeTimerRef.current !== undefined) window.clearTimeout(noticeTimerRef.current);
-      setStatus({ text, error: true });
-      setTransientNotice({ text, error: true });
-      toast.error(text, { duration: 4200 });
+      setStatus({ text: cleanText, error: true });
+      setTransientNotice({ text: cleanText, error: true });
+      if (errorDeduperRef.current.shouldEmit(classified)) {
+        toast.error(cleanText, { id: `err:${classified.kind}:${cleanText}`, duration: 4200 });
+      }
       return;
     }
     const isSaveSuccess = text.startsWith("已") || text.includes("已保存") || text.includes("已同步");
@@ -316,7 +323,7 @@ export function App() {
         }, 4200);
       }
     }
-    if (text && !text.startsWith("正在")) toast(text, { duration: 2400 });
+    if (text && !text.startsWith("正在")) toast(text, { id: `info:${text}`, duration: 2400 });
   }, []);
   useEffect(() => () => {
     if (noticeTimerRef.current !== undefined) window.clearTimeout(noticeTimerRef.current);
@@ -920,6 +927,21 @@ export function App() {
     }
   }, [libraryFilterKey, current?.id, openedVersion, libraryAdmin.rows, sidebarOpen, practiceFullscreen, mode]);
 
+  const isSwitchingScore = useSyncExternalStore(
+    scoreActivation.subscribe,
+    scoreActivation.isSwitching,
+    () => false,
+  );
+  const hasLibraryFilters = Boolean(query.trim() || favoritesOnly || backingOnly || category);
+  const welcomeResumeSong = useMemo(() => {
+    if (recentSongs[0]) {
+      const matched = libraryAdmin.rows.find((row) => row.id === recentSongs[0].id);
+      return { id: recentSongs[0].id, title: matched?.title || recentSongs[0].title };
+    }
+    const first = libraryAdmin.rows[0];
+    return first ? { id: first.id, title: first.title } : null;
+  }, [libraryAdmin.rows, recentSongs]);
+
   useEffect(() => {
     if (busy || current || !libraryAdmin.rows.length) return;
     const candidates = [recentSongs[0]?.id, libraryAdmin.rows[0].id].filter((id): id is string => Boolean(id));
@@ -930,16 +952,16 @@ export function App() {
 
   const practicePageControls = mode === "practice" && viewport.paged && layout && layout.pages.length > 1 ? (
     <div className="inline-flex items-center gap-0.5" role="group" aria-label="多页谱翻页">
-      <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5"
-        disabled={viewport.pageIndex <= 0} aria-label="上一页" title="上一页（PageUp）"
+      <Button type="button" size="sm" variant="ghost" className="h-6.5 min-w-6.5 px-1.5"
+        disabled={viewport.pageIndex <= 0} aria-label="上一页" title={viewport.pageIndex <= 0 ? "已是第一页" : "上一页（PageUp）"}
         onClick={() => viewport.turnScorePage(viewport.pageIndex - 1)}>
         <ChevronLeft className="size-3.5" aria-hidden="true" />
       </Button>
       <output className="px-1 text-xs tabular-nums text-foreground" aria-live="polite">
         {viewport.pageIndex + 1} / {layout.pages.length}
       </output>
-      <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5"
-        disabled={viewport.pageIndex >= layout.pages.length - 1} aria-label="下一页" title="下一页（PageDown）"
+      <Button type="button" size="sm" variant="ghost" className="h-6.5 min-w-6.5 px-1.5"
+        disabled={viewport.pageIndex >= layout.pages.length - 1} aria-label="下一页" title={viewport.pageIndex >= layout.pages.length - 1 ? "已是最后一页" : "下一页（PageDown）"}
         onClick={() => viewport.turnScorePage(viewport.pageIndex + 1)}>
         <ChevronRight className="size-3.5" aria-hidden="true" />
       </Button>
@@ -948,15 +970,15 @@ export function App() {
 
   const zoomControls = (
             <>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom <= viewport.minComposeZoom}
-                aria-label="缩小谱面" title="Ctrl/⌘ + -" onClick={() => viewport.adjustZoom(-10)}><ZoomOut className="size-3.5" /></Button>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs tabular-nums"
-                title="Ctrl/⌘ + 0 适应窗口" onClick={viewport.resetZoom}>
+              <Button type="button" size="sm" variant="ghost" className="h-6.5 min-w-6.5 px-1.5" disabled={viewport.activeZoom <= viewport.minComposeZoom}
+                aria-label="缩小谱面" title={viewport.activeZoom <= viewport.minComposeZoom ? "已达最小缩放" : "缩小谱面 (Ctrl/⌘ + -)"} onClick={() => viewport.adjustZoom(-10)}><ZoomOut className="size-3.5" /></Button>
+              <Button type="button" size="sm" variant="ghost" className="h-6.5 px-2 text-xs tabular-nums"
+                title="适应窗口宽度 (Ctrl/⌘ + 0)" onClick={viewport.resetZoom}>
                 {Math.round(viewport.activeZoom)}%
               </Button>
-              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5" disabled={viewport.activeZoom >= viewport.maxZoom}
-                aria-label="放大谱面" title="Ctrl/⌘ + +" onClick={() => viewport.adjustZoom(10)}><ZoomIn className="size-3.5" /></Button>
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2"
+              <Button type="button" size="sm" variant="ghost" className="h-6.5 min-w-6.5 px-1.5" disabled={viewport.activeZoom >= viewport.maxZoom}
+                aria-label="放大谱面" title={viewport.activeZoom >= viewport.maxZoom ? "已达最大缩放" : "放大谱面 (Ctrl/⌘ + +)"} onClick={() => viewport.adjustZoom(10)}><ZoomIn className="size-3.5" /></Button>
+              <Button type="button" size="sm" variant="outline" className="h-6.5 px-2 text-xs"
                 aria-pressed={mode === "compose" ? viewport.composeZoom === undefined : viewport.practiceZoom === undefined}
                 onClick={viewport.resetZoom}>适应</Button>
             </>
@@ -1162,6 +1184,9 @@ export function App() {
             libraryCount={libraryAdmin.libraryCount}
             favoriteCount={libraryAdmin.favoriteCount}
             backingCount={libraryAdmin.backingCount}
+            catalogReady={libraryAdmin.catalogReady}
+            catalogError={libraryAdmin.catalogError}
+            onRetryCatalog={libraryAdmin.retryCatalog}
             rows={libraryAdmin.rows}
             recentSongs={recentSongs}
             libraryResultsRef={libraryResults}
@@ -1192,7 +1217,7 @@ export function App() {
               {settingsContent}
             </StudioInlineView>
           ) : inlineTabEditorOpen ? tabWorkbenchNode : null}
-          <main ref={viewport.scoreScroll} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
+          <main ref={viewport.scoreScroll} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "scroll-pb-14 px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();
@@ -1459,9 +1484,28 @@ export function App() {
                 </div>
               ) : (
                 <StudioWelcome
+                  mode={mode}
                   busy={busy}
+                  libraryCount={libraryAdmin.libraryCount}
+                  filteredRowCount={libraryAdmin.rows.length}
+                  hasFilters={hasLibraryFilters}
+                  sidebarOpen={sidebarOpen}
+                  catalogReady={libraryAdmin.catalogReady}
+                  restoring={isSwitchingScore}
+                  catalogError={libraryAdmin.catalogError}
+                  resumeSong={welcomeResumeSong}
                   onImportFile={() => importFileRef.current?.click()}
                   onCreateBlank={libraryAdmin.createBlankScore}
+                  onOpenLibrary={() => {
+                    setSidebarOpenManual(true);
+                    requestAnimationFrame(() => document.getElementById("library-query")?.focus());
+                  }}
+                  onResumeSong={(id) => void libraryAdmin.openLibraryScore(id, "library")}
+                  onClearFilters={clearAllSongFilters}
+                  onRetryCatalog={libraryAdmin.retryCatalog}
+                  onOpenSettings={() => toggleDrawer("settings")}
+                  onSwitchToCompose={() => switchMode("compose")}
+                  onOpenDrill={() => switchMode("drill")}
                   onOpenTheory={() => switchMode("theory")}
                 />
               )
@@ -1783,7 +1827,11 @@ export function App() {
       <NearbyIncomingPrompt busy={busy} shareDialogOpen={drawer === "share"}
         onOpenLanShare={() => { if (!drafts.checkPublishedScore()) return; setShareInitialTab("lan"); setDrawer("share"); }}
         onImported={refreshLibrary} message={message} />
-      <Toaster theme={isDark ? "dark" : "light"} position={mobileTask ? "top-center" : undefined} />
+      <Toaster
+        theme={isDark ? "dark" : "light"}
+        position={mobileTask ? "top-center" : "bottom-right"}
+        offset={mobileTask ? { top: 52 } : { bottom: mode === "practice" ? 108 : 44, right: 16 }}
+      />
 
       <footer data-mobile-quiet={androidSettingsOpen || (mobileTask && mode !== "compose") || undefined} className="studio-status flex h-8 shrink-0 items-center justify-between border-t border-border bg-card px-4 text-xs">
         <WorkspaceStatusText
@@ -1806,7 +1854,7 @@ export function App() {
             </span>
           )}
           {!mobileTask && !fullCanvasInlineOpen && practicePageControls}
-          {(mode === "compose" || mode === "practice") && !fullCanvasInlineOpen && (!mobileTask || mode === "compose") && zoomControls}
+          {current && (mode === "compose" || mode === "practice") && !fullCanvasInlineOpen && (!mobileTask || mode === "compose") && zoomControls}
         </div>
       </footer>
       {phoneNav && !(mode === "practice" && practiceFullscreen) && <WorkspaceNav bottom

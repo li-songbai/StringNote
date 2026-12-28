@@ -15,6 +15,7 @@ import {
 import { ArrowDownToLine, ChevronDown, Link2Off, Package, Pause, Play, Repeat2, SkipBack, SlidersHorizontal, Square, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { consumePostDialogSpaceGuard } from "@/components/studio-dialog";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
@@ -867,6 +868,12 @@ export function Backing({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+      if (event.code === "Space" && !isPracticeHotkeyBlocked(document, false) && consumePostDialogSpaceGuard(event.target)) {
+        event.preventDefault();
+        if (event.target instanceof HTMLElement) event.target.blur();
+        if (!event.repeat) toggleHotkey();
+        return;
+      }
       const targetIsInteractive =
         event.target instanceof Element &&
         Boolean(event.target.closest("input, textarea, select, button, [contenteditable], [role=slider]"));
