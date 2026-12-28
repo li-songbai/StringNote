@@ -19,6 +19,7 @@ test('shared Core, common settings and unknown paths or history run all platform
     'crates/library/src/lib.rs', 'app/Xianpu.Tauri/src/components/settings-panel.tsx',
     'Cargo.lock', '.cargo/config.toml', 'assets/SoundFonts/builtin.sf2',
     '.github/workflows/ci.yml', '.github/workflows/release.yml', 'scripts/ci-release-scope.mjs',
+    'scripts/verify-ui-browser.mjs',
     'scripts/new-site-compile.mjs', 'tools/build.rs', 'unknown.bin',
     'docs/scripts/build.rs', 'docs/scripts/render-practice.rs.bak',
     'docs/samples/unreviewed.mp3', 'docs/images/current/unreviewed.png',
@@ -78,6 +79,7 @@ test('known browser manual, resource catalog, clips, screenshots and generators 
   assert.deepEqual(releaseScope([...site, android, macos]), { ...docs, android: true, macos: true });
   assert.deepEqual(releaseScope([...site, 'crates/audio/src/lib.rs']), all);
   assert.deepEqual(releaseScope([...site, '.github/workflows/ci.yml']), all);
+  assert.deepEqual(releaseScope([...site, 'scripts/verify-ui-browser.mjs']), all);
 });
 
 test('CLI classifies full merge diff, real push diff, and unknown history conservatively', (t) => {

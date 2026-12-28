@@ -2,10 +2,24 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatc
 import type { ComposeTab, OverlayDrawer, StudioMode } from "@/api/studio-types";
 import type { CustomPaletteChord } from "@/chord-diagram";
 import type { FretboardSoloContext } from "@/components/theory-studio";
-import { isLibraryOpenInLayout, librarySlotForLayout, type LibraryLayoutPreferences } from "@/platform/library-layout";
+import {
+  applyInspectorCountSidebar,
+  applyManualSidebarToggle,
+  applyScoreActivatedSidebar,
+  applyScoreClearedSidebar,
+  applyViewportResizeSidebar,
+  createInitialDesktopSidebarState,
+  isComposeSidebarSqueezed,
+  isEffectiveSidebarOpen,
+  librarySlotForLayout,
+  type DesktopSidebarState,
+} from "@/platform/library-layout";
 
 export interface UseWorkspaceNavigationOptions {
   singlePane: boolean;
+  hasCurrentScore: boolean;
+  libraryWidth: number;
+  scoreScrollRef?: RefObject<HTMLElement | null>;
   captureScrollAnchorRef: RefObject<() => void>;
   flushLyricDraftRef: RefObject<() => Promise<boolean>>;
   checkPublishedScoreRef: RefObject<() => boolean>;
@@ -18,6 +32,9 @@ export interface UseWorkspaceNavigationOptions {
 
 export function useWorkspaceNavigation({
   singlePane,
+  hasCurrentScore,
+  libraryWidth,
+  scoreScrollRef,
   captureScrollAnchorRef,
   flushLyricDraftRef,
   checkPublishedScoreRef,
@@ -44,47 +61,129 @@ export function useWorkspaceNavigation({
 
   const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
   const [inspectorCount, setInspectorCount] = useState(0);
-  const autoCollapsedSidebarRef = useRef(false);
   const prevInspectorCountRef = useRef(0);
-  const [libraryPreferences, setLibraryPreferences] = useState<LibraryLayoutPreferences>({
-    compact: false,
-    wideCompose: true,
-    wideOther: false,
-  });
+  const [sidebarState, setSidebarState] = useState<DesktopSidebarState>(createInitialDesktopSidebarState);
+  const squeezedRef = useRef(
+    typeof window !== "undefined"
+      ? isComposeSidebarSqueezed({ viewportWidth: window.innerWidth, libraryWidth, currentlySqueezed: false })
+      : false,
+  );
+  const libraryWidthRef = useRef(libraryWidth);
+  libraryWidthRef.current = libraryWidth;
+  const hasCurrentScoreRef = useRef(hasCurrentScore);
+  hasCurrentScoreRef.current = hasCurrentScore;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const librarySlot = librarySlotForLayout(singlePane, mode);
-  const sidebarOpen = isLibraryOpenInLayout(libraryPreferences, singlePane, mode);
+  const sidebarOpen = isEffectiveSidebarOpen(sidebarState, singlePane, mode);
 
   const setSidebarOpen = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
-    setLibraryPreferences((previous) => ({
-      ...previous,
-      [librarySlot]: typeof value === "function" ? value(previous[librarySlot]) : value,
-    }));
+    setSidebarState((previous) => {
+      const currentValue = previous[librarySlot];
+      const next = typeof value === "function" ? value(currentValue) : value;
+      return { ...previous, [librarySlot]: next };
+    });
   }, [librarySlot]);
 
   const setSidebarOpenManual = useCallback((value: boolean | ((previous: boolean) => boolean)) => {
-    autoCollapsedSidebarRef.current = false;
-    setSidebarOpen(value);
-  }, [setSidebarOpen]);
+    setSidebarState((previous) => {
+      const currentOpen = isEffectiveSidebarOpen(previous, singlePane, mode);
+      const nextOpen = typeof value === "function" ? value(currentOpen) : value;
+      const squeezed = typeof window !== "undefined"
+        ? isComposeSidebarSqueezed({
+          viewportWidth: window.innerWidth,
+          libraryWidth: libraryWidthRef.current,
+          currentlySqueezed: squeezedRef.current,
+        })
+        : squeezedRef.current;
+      squeezedRef.current = squeezed;
+      return applyManualSidebarToggle(previous, { singlePane, mode, nextOpen, squeezed });
+    });
+  }, [mode, singlePane]);
+
+  const notifyScoreActivated = useCallback((targetMode?: StudioMode) => {
+    const activeMode = targetMode ?? modeRef.current;
+    const squeezed = typeof window !== "undefined"
+      ? isComposeSidebarSqueezed({
+        viewportWidth: window.innerWidth,
+        libraryWidth: libraryWidthRef.current,
+        currentlySqueezed: squeezedRef.current,
+      })
+      : squeezedRef.current;
+    squeezedRef.current = squeezed;
+    const focusInsideLibrary = typeof document !== "undefined"
+      && document.activeElement instanceof Element
+      && Boolean(document.activeElement.closest("#studio-library"));
+    setSidebarState((previous) => {
+      const next = applyScoreActivatedSidebar(previous, { singlePane, mode: activeMode, squeezed });
+      if (next !== previous && focusInsideLibrary) {
+        requestAnimationFrame(() => scoreScrollRef?.current?.focus({ preventScroll: true }));
+      }
+      return next;
+    });
+  }, [scoreScrollRef, singlePane]);
+
+  const notifyScoreCleared = useCallback(() => {
+    setSidebarState((previous) => applyScoreClearedSidebar(previous, { singlePane, mode: modeRef.current }));
+  }, [singlePane]);
+
+  const notifySidebarResizedByUser = useCallback(() => {
+    if (singlePane || modeRef.current !== "compose") return;
+    const squeezed = typeof window !== "undefined"
+      ? isComposeSidebarSqueezed({
+        viewportWidth: window.innerWidth,
+        libraryWidth: libraryWidthRef.current,
+        currentlySqueezed: squeezedRef.current,
+      })
+      : squeezedRef.current;
+    squeezedRef.current = squeezed;
+    if (squeezed) {
+      setSidebarState((previous) => previous.manualOverrideInNarrowCompose
+        ? previous
+        : { ...previous, manualOverrideInNarrowCompose: true });
+    }
+  }, [singlePane]);
 
   useEffect(() => {
-    const prev = prevInspectorCountRef.current;
+    const prevCount = prevInspectorCountRef.current;
     prevInspectorCountRef.current = inspectorCount;
-    if (singlePane) return;
-    if (prev === 0 && inspectorCount > 0) {
-      if (sidebarOpen && window.innerWidth < 1440) {
-        autoCollapsedSidebarRef.current = true;
-        setSidebarOpen(false);
-      }
-    } else if (prev > 0 && inspectorCount === 0 && autoCollapsedSidebarRef.current) {
-      autoCollapsedSidebarRef.current = false;
-      setSidebarOpen(true);
-    }
-  }, [inspectorCount, setSidebarOpen, sidebarOpen, singlePane]);
+    if (singlePane || prevCount === inspectorCount) return;
+    setSidebarState((previous) => applyInspectorCountSidebar(previous, {
+      singlePane,
+      mode: modeRef.current,
+      prevCount,
+      nextCount: inspectorCount,
+      viewportWidth: typeof window !== "undefined" ? window.innerWidth : 1440,
+    }));
+  }, [inspectorCount, singlePane]);
+
+  useEffect(() => {
+    if (singlePane || typeof window === "undefined") return;
+    const onResize = () => {
+      const wasSqueezed = squeezedRef.current;
+      const nowSqueezed = isComposeSidebarSqueezed({
+        viewportWidth: window.innerWidth,
+        libraryWidth: libraryWidthRef.current,
+        currentlySqueezed: wasSqueezed,
+      });
+      squeezedRef.current = nowSqueezed;
+      if (wasSqueezed === nowSqueezed) return;
+      setSidebarState((previous) => applyViewportResizeSidebar(previous, {
+        singlePane,
+        mode: modeRef.current,
+        hasCurrentScore: hasCurrentScoreRef.current,
+        wasSqueezed,
+        nowSqueezed,
+      }));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [singlePane]);
 
   useLayoutEffect(() => {
     if (!singlePane) {
-      setLibraryPreferences((previous) => previous.compact ? { ...previous, compact: false } : previous);
+      setSidebarState((previous) => previous.compact ? { ...previous, compact: false } : previous);
     }
   }, [singlePane]);
 
@@ -105,7 +204,7 @@ export function useWorkspaceNavigation({
     setComposeTab("none");
     setPracticeScroll(false);
     setPracticeMixerOpen(false);
-    setLibraryPreferences((previous) => ({ ...previous, compact: false, wideOther: false }));
+    setSidebarState((previous) => ({ ...previous, compact: false, wideOther: false }));
   }, [captureScrollAnchorRef, clearNonErrorNotice, mode, setPracticeMixerOpen, setPracticeScroll, setSongGroove]);
 
   const switchMode = useCallback((next: StudioMode) => {
@@ -173,5 +272,8 @@ export function useWorkspaceNavigation({
     sidebarOpen,
     setSidebarOpen,
     setSidebarOpenManual,
+    notifyScoreActivated,
+    notifyScoreCleared,
+    notifySidebarResizedByUser,
   };
 }

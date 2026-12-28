@@ -147,10 +147,24 @@ export function PracticeDock({
 }: PracticeDockProps) {
   const [androidSheetOpen, setAndroidSheetOpen] = useState(false);
   const [scrollMenuOpen, setScrollMenuOpen] = useState(false);
+  const [dockWidth, setDockWidth] = useState(0);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
   const mixerAnchorRef = useRef<HTMLDivElement>(null);
   const backingPickerRef = useRef<HTMLInputElement>(null);
   const dockRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el || compactAndroid) return;
+    const measure = () => {
+      if (el.clientWidth > 0) setDockWidth(el.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compactAndroid]);
+  const compactDock = !compactAndroid && dockWidth > 0 && dockWidth < 920;
   const volumes = usePracticeVolumes();
   const score = current?.score;
   const hasBacking = Boolean(current?.backing);
@@ -226,18 +240,24 @@ export function PracticeDock({
             disabled={!current}
             aria-pressed={practiceScroll}
             aria-keyshortcuts={transport.kind === "scroll" ? "Space" : undefined}
-            title={`${practiceScroll ? "暂停" : "开启"}自动滚屏（当前：${scrollSpeedLabel}${transport.kind === "scroll" ? " · 空格" : ""}）`}
+            title={`${practiceScroll ? "暂停" : "开始"}无声自动滚屏（速度：${scrollSpeedLabel}${transport.kind === "scroll" ? " · 空格" : ""}）`}
             onClick={togglePrimaryScroll}
           >
             {practiceScroll ? <Pause aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
-            {practiceScroll ? "暂停滚屏" : "滚屏"}
+            {practiceScroll
+              ? "暂停滚屏"
+              : practiceTab || hasBacking
+                ? "无声滚屏"
+                : compactDock
+                  ? "开始滚屏"
+                  : `开始滚屏 · ${scrollSpeedLabel}`}
           </Button>
           <Button
             type="button"
             size="icon-xs"
             variant="outline"
             className="practice-dock-button practice-dock-chevron"
-            aria-label="自动滚屏速度"
+            aria-label={`自动滚屏速度（当前 ${scrollSpeedLabel}）`}
             aria-expanded={scrollMenuOpen}
             disabled={!current}
             title={`自动滚屏速度：${scrollSpeedLabel}`}
@@ -433,7 +453,7 @@ export function PracticeDock({
         </Button>
       )}
       {current && overflowMenu}
-      {current && onEditFromPractice && (
+      {current && !compactDock && onEditFromPractice && (
         <Button
           type="button"
           size="icon-xs"
@@ -545,7 +565,9 @@ export function PracticeDock({
       ref={dockRef}
       className="practice-dock"
       data-android-dock={compactAndroid || undefined}
+      data-compact-dock={compactDock || undefined}
       data-has-backing={hasBacking || undefined}
+      data-practice-transport={current ? transport.kind : "standalone"}
       aria-label="练琴专注模式"
     >
       {/* Keep the file picker mounted outside menus so closing DropdownMenu never drops onChange. */}
@@ -614,6 +636,7 @@ export function PracticeDock({
         </LazyModuleBoundary>
       ) : (
         <div className="practice-dock-primary" data-standalone={!current || undefined}>
+          <div className="practice-dock-lead">
           {!current && !compactAndroid && (
             <span className="practice-dock-caption" aria-label="独立练琴工具">
               独立工具
@@ -635,7 +658,7 @@ export function PracticeDock({
                     : "text-[var(--dock-muted)] hover:bg-[var(--dock-control-bg)]/55 hover:text-[var(--dock-ink)]"
                 }`}
                 aria-pressed={practicePrimaryMode === "scroll"}
-                title="主按钮与空格执行自动滚屏"
+                title="主按钮与空格执行无声自动滚屏"
                 onClick={() => {
                   if (previewing && stopTab) stopTab();
                   setPracticePrimaryMode("scroll");
@@ -653,20 +676,20 @@ export function PracticeDock({
                     : "text-[var(--dock-muted)] hover:bg-[var(--dock-control-bg)]/55 hover:text-[var(--dock-ink)]"
                 }`}
                 aria-pressed={practicePrimaryMode === "tab"}
-                title="主按钮与空格执行六线谱试听"
+                title="主按钮与空格试听六线谱段落音频"
                 onClick={() => {
                   if (practiceScroll) setPracticeScroll(false);
                   setPracticePrimaryMode("tab");
                 }}
               >
-                试听谱段
+                六线谱
               </Button>
             </div>
           )}
           {current && !compactAndroid && transport.kind === "scroll" && scrollSplitControl}
           {current && practiceTab && score && (
             <>
-              {score.TabSections.length > 1 && (
+              {score.TabSections.length > 1 ? (
                 <StudioSelect
                   label="练琴谱段"
                   className="tab-section-select"
@@ -675,14 +698,19 @@ export function PracticeDock({
                   options={score.TabSections.map((item, index) => [index, `${index + 1} · ${tabTitle(item)}`])}
                   onChange={(value) => selectSection(Number(value))}
                 />
-              )}
+              ) : !compactAndroid && !compactDock ? (
+                <span className="practice-dock-target-badge" title={`当前试听谱段：${tabTitle(practiceTab)}`}>
+                  {tabTitle(practiceTab)}
+                </span>
+              ) : null}
               <div className="inline-flex items-center gap-1">
                 <Button
                   type="button"
                   className="practice-dock-button practice-dock-play"
                   disabled={busy}
+                  aria-pressed={previewing && !previewPaused}
                   aria-keyshortcuts="Space"
-                  title={`${tabTitle(practiceTab)}（空格播放/暂停）`}
+                  title={`${tabTitle(practiceTab)}（空格试听/暂停）`}
                   onClick={toggleTab}
                 >
                   {tabPreparing ? (
@@ -693,17 +721,17 @@ export function PracticeDock({
                   ) : previewing && !previewPaused ? (
                     <>
                       <Pause aria-hidden="true" />
-                      暂停
+                      暂停试听
                     </>
                   ) : previewing && previewPaused ? (
                     <>
                       <Play aria-hidden="true" />
-                      继续
+                      继续试听
                     </>
                   ) : (
                     <>
                       <Play aria-hidden="true" />
-                      {compactAndroid ? "播放" : "播放六线谱"}
+                      {compactAndroid ? "试听" : compactDock ? "试听谱段" : "试听六线谱"}
                     </>
                   )}
                 </Button>
@@ -714,8 +742,8 @@ export function PracticeDock({
                     variant="outline"
                     className={compactAndroid ? "practice-dock-button practice-dock-stop-icon" : "practice-dock-button practice-dock-icon"}
                     disabled={busy}
-                    aria-label="停止并回到开头"
-                    title="停止并回到开头（Esc）"
+                    aria-label="停止六线谱试听并回到开头"
+                    title="停止六线谱试听并回到开头（Esc）"
                     onClick={stopTab}
                   >
                     <Square aria-hidden="true" />
@@ -732,25 +760,29 @@ export function PracticeDock({
             onSyncScoreBpm={current ? onSyncScoreBpm : undefined}
             message={message}
           />
+          </div>
 
           {!compactAndroid && (
             <>
+              <span className="practice-dock-divider" aria-hidden="true" />
+              <div className="practice-dock-secondary">
               <Popover open={practiceMixerOpen} onOpenChange={setPracticeMixerOpen}>
                 <PopoverAnchor asChild>
                   <div ref={mixerAnchorRef} className="inline-flex items-center">
                     <Button
                       type="button"
                       size="xs"
-                      className="practice-dock-button"
+                      className={compactDock ? "practice-dock-button practice-dock-icon" : "practice-dock-button"}
                       variant="outline"
+                      aria-label={compactDock ? `声音与混音（${standaloneSoundTooltip}）` : undefined}
                       aria-expanded={practiceMixerOpen}
                       title={standaloneSoundTooltip}
                       onClick={() => setPracticeMixerOpen((open) => !open)}
                     >
                       {standaloneMuted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-                      声音
+                      {!compactDock && "声音"}
                       {standaloneMuted && <span className="practice-status-dot practice-status-dot-muted" aria-hidden="true" />}
-                      <ChevronDown className="size-3 opacity-75" aria-hidden="true" />
+                      {!compactDock && <ChevronDown className="size-3 opacity-75" aria-hidden="true" />}
                     </Button>
                   </div>
                 </PopoverAnchor>
@@ -770,7 +802,7 @@ export function PracticeDock({
                 </PopoverContent>
               </Popover>
 
-              {current && (
+              {current && !compactDock && (
                 <Button
                   type="button"
                   size="xs"
@@ -785,6 +817,7 @@ export function PracticeDock({
               )}
 
               {desktopSceneControls}
+              </div>
             </>
           )}
 

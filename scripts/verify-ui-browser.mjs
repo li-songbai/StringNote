@@ -25,9 +25,13 @@ const distDir = path.join(repoRoot, "app", "Xianpu.Tauri", "dist");
 
 const argv = process.argv.slice(2);
 let screenshotDir = null;
+let injectFailure = null;
 for (let i = 0; i < argv.length; i += 1) {
   if (argv[i] === "--screenshots" && argv[i + 1]) {
     screenshotDir = path.resolve(argv[i + 1]);
+    i += 1;
+  } else if (argv[i] === "--inject-failure" && argv[i + 1]) {
+    injectFailure = argv[i + 1];
     i += 1;
   }
 }
@@ -260,7 +264,7 @@ async function launchBrowser() {
 function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen = true, failCatalog = false } = {}) {
   return `(() => {
     try {
-      localStorage.setItem("stringnote.theme", ${JSON.stringify(theme)});
+      localStorage.setItem("stringnote:theme:v1", ${JSON.stringify(theme)});
       localStorage.setItem("stringnote.legacyMigrationDismissed", "dismissed");
     } catch {}
 
@@ -339,7 +343,10 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     }
 
     const songs = new Map();
-    if (fixtureMode === "multi") {
+    if (fixtureMode === "multi" || fixtureMode === "backing") {
+      const backingInfo = fixtureMode === "backing"
+        ? { bpm: 92, syncOffset: 0, loopA: null, loopB: null, speedRatio: 1, trackName: "晴天原版伴奏.wav" }
+        : null;
       songs.set("song-long", {
         id: "song-long",
         revision: 3,
@@ -348,9 +355,9 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           "晴天·周杰伦 Acoustic Fingerpicking & Electric Solo 完整版（2026 修订）",
           "周杰伦 Jay Chou",
           "弹唱",
-          false,
+          fixtureMode === "backing",
         ),
-        backing: null,
+        backing: backingInfo,
         history: { step: 1, canUndo: true, canRedo: false },
       });
       songs.set("song-two", {
@@ -362,7 +369,7 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
       });
     }
 
-    if (fixtureMode === "multi" && autoOpen) {
+    if ((fixtureMode === "multi" || fixtureMode === "backing") && autoOpen) {
       try {
         localStorage.setItem("stringnote.recentLibrary", JSON.stringify([{ id: "song-long", title: songs.get("song-long").score.Title }]));
       } catch {}
@@ -371,7 +378,11 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     let activeScoreId = null;
     let activeSeq = 0;
     let nextNewId = 1;
-    let metronome = { playing: false, bpm: 80, beats: 4, tray_preset: false };
+    let backingGen = 0;
+    let tabPreviewGen = 0;
+    let backingState = { scoreId: null, generation: 0, position: 0, paused: false, finished: false };
+    let tabPreviewState = { generation: 0, playing: false, paused: false, bar: 0, column: 0, revision: 1 };
+    let metronome = { playing: false, bpm: 80, beats: 4, volume: 0.7, tray_preset: false };
     let trayState = { metronomePlaying: false, metronomeBpm: 90, muted: false };
     let drillProgress = { sessions: [], legacy: { speeds: [], days: [], bests: [] } };
     let notebook = { cards: [] };
@@ -598,8 +609,95 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           return { songs: [] };
         case "save_real_song_deck":
           return null;
+        case "begin_tab_preview":
+          tabPreviewGen += 1;
+          return tabPreviewGen;
         case "stop_tab_preview":
+          tabPreviewState = { ...tabPreviewState, playing: false, paused: false };
+          return null;
+        case "prewarm_tab_preview":
+          return null;
+        case "start_tab_preview":
+          tabPreviewState = {
+            generation: Number(args.generation || 1),
+            playing: true,
+            paused: false,
+            bar: Number(args.request?.startBar || 0),
+            column: 0,
+            revision: Number(args.request?.revision || 1),
+          };
+          return null;
+        case "set_tab_preview_paused":
+          tabPreviewState = { ...tabPreviewState, paused: Boolean(args.paused) };
+          return {
+            kind: tabPreviewState.paused ? "paused" : "playing",
+            bar: tabPreviewState.bar,
+            column: tabPreviewState.column,
+            revision: tabPreviewState.revision,
+          };
+        case "seek_tab_preview":
+          tabPreviewState = { ...tabPreviewState, bar: Number(args.bar || 0), column: Number(args.column || 0) };
+          return {
+            kind: tabPreviewState.paused ? "paused" : "playing",
+            bar: tabPreviewState.bar,
+            column: tabPreviewState.column,
+            revision: tabPreviewState.revision,
+          };
+        case "tab_preview_status":
+          if (!tabPreviewState.playing) return { kind: "finished" };
+          return {
+            kind: tabPreviewState.paused ? "paused" : "playing",
+            bar: tabPreviewState.bar,
+            column: tabPreviewState.column,
+            revision: tabPreviewState.revision,
+          };
+        case "begin_backing":
+          backingGen += 1;
+          backingState = { scoreId: args.scoreId || activeScoreId, generation: backingGen, position: 0, paused: false, finished: false };
+          return backingGen;
+        case "start_backing": {
+          const req = args.request || {};
+          backingState = {
+            scoreId: activeScoreId,
+            generation: Number(req.generation || backingGen || 1),
+            position: Number(req.position || 0),
+            paused: Boolean(req.paused),
+            finished: false,
+          };
+          return { duration: 180, position: backingState.position, guideVisits: [], guideFirstNote: null };
+        }
+        case "pause_backing":
+          backingState = { ...backingState, paused: Boolean(args.paused) };
+          return null;
+        case "seek_backing":
+          backingState = { ...backingState, position: Number(args.seconds || 0) };
+          return null;
+        case "backing_position":
+          return backingState;
         case "stop_backing":
+          backingState = { ...backingState, paused: false, finished: true };
+          return null;
+        case "set_backing_click_gain":
+          return null;
+        case "preview_backing_guide":
+          return { guideVisits: [], guideFirstNote: null };
+        case "save_practice_settings": {
+          const req = args.request || {};
+          const entry = songs.get(req.id);
+          if (entry && entry.backing) {
+            entry.revision += 1;
+            entry.backing = {
+              ...entry.backing,
+              bpm: req.bpm ?? entry.backing.bpm,
+              syncOffset: req.syncOffset ?? entry.backing.syncOffset,
+              loopA: req.loopRange ? req.loopRange[0] : null,
+              loopB: req.loopRange ? req.loopRange[1] : null,
+              speedRatio: req.speedRatio ?? entry.backing.speedRatio,
+            };
+            return [entry.revision, entry.backing];
+          }
+          return [1, { bpm: 92, syncOffset: 0, loopA: null, loopB: null, speedRatio: 1 }];
+        }
         case "set_practice_fullscreen":
         case "set_audio_muted":
         case "nearby_status":
@@ -1053,10 +1151,14 @@ async function runSuite() {
         await page.assertHealthyLayout("ui05-compose-900x620");
         await page.capture("05-compose-multi-dark-900x620");
 
-        // Resize to 800x600 with sidebar OPEN -> toolbar width < 640px -> Layout folded into "更多"
+        // Resize to 800x600 -> UI-08 auto-collapses sidebar; manually open sidebar to verify narrow toolbar collapses Layout into "更多"
         await page.setViewport(800, 600);
+        await page.waitFor(`!document.querySelector("#studio-library")`, {
+          description: "UI-08 auto-collapses sidebar when resizing wide->narrow with active score",
+        });
+        await page.clickSelector('header button[aria-controls="studio-library"]');
         await page.waitFor(`document.querySelector('.compose-toolbar[data-compact-toolbar="true"]')`, {
-          description: "compose toolbar enters compact mode at 800x600 with sidebar open",
+          description: "compose toolbar enters compact mode at 800x600 with sidebar manually opened",
         });
         const inlineLayoutButtons = await page.evaluate(`Array.from(document.querySelectorAll('.compose-toolbar .compose-document-tools > button')).filter(b => b.textContent.includes('排版')).length`);
         assert.equal(inlineLayoutButtons, 0, "Inline 排版 button should collapse into 更多 menu on narrow toolbar");
@@ -1299,6 +1401,259 @@ async function runSuite() {
         await page.dispose();
       }
     });
+
+    // ------------------------------------------------------------------
+    // UI-08: Narrow compose sidebar temporary collapse, manual override & resize
+    // ------------------------------------------------------------------
+    await step("UI-08 Narrow compose sidebar auto-collapse, manual override, inspector isolation & resize", async () => {
+      const page = await createPage(browser, { width: 800, height: 600, initScript: buildMockTauriScript({ fixtureMode: "multi", theme: "light" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector("#paper canvas#score") && !document.querySelector("#studio-library")`, {
+          description: "800x600 startup restore auto-collapses sidebar so score paper gets full reading width",
+        });
+        await page.assertHealthyLayout("ui08-compose-800x600-auto-collapsed");
+        await page.capture("12-compose-800x600-auto-collapsed");
+
+        const collapsedMetrics = await page.evaluate(`(() => {
+          const paper = document.querySelector("#paper canvas#score")?.getBoundingClientRect();
+          const zoomText = document.querySelector('footer button[title*="适应窗口"]')?.textContent?.trim() || "";
+          return { width: Math.round(paper?.width || 0), zoom: Number(zoomText.replace("%", "")) };
+        })()`);
+        assert.ok(collapsedMetrics.width >= 600, `Expected collapsed 800x600 canvas >= 600px, got ${collapsedMetrics.width}px`);
+        assert.ok(collapsedMetrics.zoom >= 72, `Expected collapsed 800x600 fit zoom >= 72%, got ${collapsedMetrics.zoom}%`);
+
+        // Manually open sidebar -> canvas shrinks, and switching to Song 2 MUST preserve user's open sidebar!
+        await page.clickSelector('header button[aria-controls="studio-library"]');
+        await page.waitFor(`document.querySelector("#studio-library")`, { description: "user manually opened sidebar at 800x600" });
+        const openMetrics = await page.evaluate(`Math.round(document.querySelector("#paper canvas#score")?.getBoundingClientRect()?.width || 0)`);
+        assert.ok(openMetrics < collapsedMetrics.width - 120, `Open sidebar (${openMetrics}px) should be noticeably narrower than auto-collapsed (${collapsedMetrics.width}px)`);
+
+        await page.clickButtonText("海阔天空", { rootSelector: "#studio-library" });
+        await page.waitFor(`document.querySelector('.studio-context-title')?.textContent?.includes("海阔天空")`, {
+          description: "switched to Song 2 while sidebar stayed open",
+        });
+        const stayedOpenOnSwitch = await page.evaluate(`Boolean(document.querySelector("#studio-library") && document.querySelector('#studio-library .studio-library-row[aria-current="true"]')?.textContent?.includes("海阔天空"))`);
+        assert.ok(stayedOpenOnSwitch, "Manually opened sidebar must stay open after switching songs and highlight active song");
+
+        // Open & close Right Inspector (Tuner) -> temporarily hides sidebar, then restores it because user had opened it!
+        await page.clickSelector('header button[aria-label="吉他实时调音器"]');
+        await page.waitFor(`document.querySelector(".studio-inspector") && !document.querySelector("#studio-library")`, {
+          description: "inspector temporarily collapsed manually opened sidebar",
+        });
+        await page.clickSelector('.studio-inspector button[aria-label="收起侧板"]');
+        await page.waitFor(`!document.querySelector(".studio-inspector") && document.querySelector("#studio-library")`, {
+          description: "closing inspector restored manually opened sidebar",
+        });
+
+        // Keyboard-resizing splitter must NOT collapse sidebar!
+        await page.clickSelector('.studio-resizer');
+        await page.pressKey("ArrowRight");
+        const openAfterSplit = await page.evaluate(`Boolean(document.querySelector("#studio-library"))`);
+        assert.ok(openAfterSplit, "Adjusting sidebar splitter must preserve open sidebar");
+
+        // Set manual zoom (click Zoom In) and verify 800 -> 900 -> 1240 -> 800 preserves manual zoom and restores wide layout
+        await page.clickSelector('header button[aria-controls="studio-library"]'); // manual close
+        await page.waitFor(`!document.querySelector("#studio-library")`, { description: "user manually closed sidebar" });
+        await page.clickSelector('footer button[aria-label="放大谱面"]');
+        const manualZoom = await page.evaluate(`document.querySelector('footer button[title*="适应窗口"]')?.textContent?.trim()`);
+        await page.setViewport(1240, 760);
+        const closedAtWide = await page.evaluate(`!document.querySelector("#studio-library")`);
+        assert.ok(closedAtWide, "Widening to 1240x760 must NOT reopen a sidebar that user manually closed");
+        const zoomAfterWide = await page.evaluate(`document.querySelector('footer button[title*="适应窗口"]')?.textContent?.trim()`);
+        assert.equal(zoomAfterWide, manualZoom, "Resizing across breakpoints must preserve user manual zoom");
+        await page.assertHealthyLayout("ui08-after-resize-1240x760");
+      } finally {
+        await page.dispose();
+      }
+
+      // Separate auto-collapsed session: verify widening 800 -> 900 -> 1240 restores auto-collapsed sidebar,
+      // and empty library at 800x600 keeps sidebar open until score creation!
+      const autoPage = await createPage(browser, { width: 800, height: 600, initScript: buildMockTauriScript({ fixtureMode: "empty", theme: "light" }) });
+      try {
+        await autoPage.goto(`${baseUrl}/`);
+        await autoPage.waitFor(`document.querySelector("#studio-library") && document.querySelector(".studio-welcome")`, {
+          description: "empty library at 800x600 keeps sidebar open so user can find library",
+        });
+        await autoPage.clickButtonText("新建空白曲谱", { rootSelector: ".studio-welcome" });
+        await autoPage.waitFor(`document.querySelector("#paper") && !document.querySelector("#studio-library")`, {
+          description: "creating first score at 800x600 auto-collapses sidebar once",
+        });
+        // Opening & closing inspector while auto-collapsed MUST NOT reopen sidebar!
+        await autoPage.clickSelector('header button[aria-label="吉他实时调音器"]');
+        await autoPage.waitFor(`document.querySelector(".studio-inspector")`, { description: "inspector opened while narrow-collapsed" });
+        await autoPage.clickSelector('.studio-inspector button[aria-label="收起侧板"]');
+        await autoPage.waitFor(`!document.querySelector(".studio-inspector")`, { description: "inspector closed" });
+        const stillCollapsed = await autoPage.evaluate(`!document.querySelector("#studio-library")`);
+        assert.ok(stillCollapsed, "Closing inspector must NOT reopen a narrow-compose auto-collapsed sidebar");
+
+        // Widening 800 -> 900 -> 1240 restores auto-collapsed sidebar cleanly!
+        await autoPage.setViewport(900, 620);
+        await autoPage.setViewport(1240, 760);
+        await autoPage.waitFor(`document.querySelector("#studio-library")`, {
+          description: "widening to 1240x760 restores auto-collapsed sidebar",
+        });
+        assert.deepEqual(autoPage.exceptions, []);
+      } finally {
+        await autoPage.dispose();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // UI-09: Practice dock primary action clarity, collapsing & backing transport
+    // ------------------------------------------------------------------
+    await step("UI-09 Practice dock primary action clarity, compact collapsing & backing playback", async () => {
+      // 1. Multi-page score without backing: silent scroll vs TAB preview + compact collapsing at 900x620 & 800x600
+      const page = await createPage(browser, { width: 900, height: 620, initScript: buildMockTauriScript({ fixtureMode: "multi", theme: "light" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector("#paper")`, { description: "score loaded" });
+        await page.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+        await page.waitFor(`document.querySelector('.practice-dock[data-compact-dock="true"]')`, {
+          description: "compact practice dock active at 900x620",
+        });
+        await page.assertHealthyLayout("ui09-practice-compact-light-900x620");
+        await page.capture("13-practice-dock-900x620-compact");
+
+        // Verify duplicate inline "绑定伴奏" and "编辑当前处 / 改谱" are folded into overflowMenu at 900x620
+        const dockCheck = await page.evaluate(`(() => {
+          const dock = document.querySelector(".practice-dock");
+          const scrollBtn = dock.querySelector(".practice-dock-scroll");
+          const r = scrollBtn?.getBoundingClientRect();
+          const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+          const inlineTexts = Array.from(dock.querySelectorAll("button")).map((b) => (b.textContent || b.getAttribute("aria-label") || "").trim());
+          return {
+            scrollText: scrollBtn?.textContent?.trim(),
+            centerClickable: Boolean(hit && scrollBtn?.contains(hit)),
+            hasInlineAttach: inlineTexts.some((t) => t.includes("绑定伴奏")),
+            hasInlineEdit: inlineTexts.some((t) => t.includes("编辑当前处")),
+          };
+        })()`);
+        assert.ok(dockCheck.scrollText?.includes("开始滚屏"), `Expected explicit silent-scroll verb "开始滚屏", got: ${dockCheck.scrollText}`);
+        assert.ok(dockCheck.centerClickable, "Primary scroll button center must be clickable (not occluded)");
+        assert.equal(dockCheck.hasInlineAttach, false, "绑定伴奏 should fold into 更多 menu on compact dock");
+        assert.equal(dockCheck.hasInlineEdit, false, "改谱 should fold into 更多 menu on compact dock");
+
+        // Verify folded items are accessible inside overflowMenu, then close and check scroll clearance
+        await page.clickSelector('.practice-dock button[aria-label="更多练琴与伴奏操作"]');
+        await page.waitFor(`document.querySelector('[role="menu"]')?.textContent?.includes("绑定伴奏")`, {
+          description: "overflow menu exposes folded 绑定伴奏 & 改谱 actions",
+        });
+        await page.pressKey("Escape");
+        await page.waitFor(`!document.querySelector('[role="menu"]')`, { description: "overflow menu closed" });
+
+        // Switch to TAB preview mode -> start -> pause -> resume -> resize must not restart -> stop!
+        await page.clickButtonText("六线谱", { rootSelector: ".practice-dock" });
+        await page.waitFor(`Boolean(document.querySelector(".practice-dock .practice-dock-play")?.textContent?.includes("试听"))`, {
+          description: "switched primary action to TAB preview",
+        });
+        await page.clickSelector(".practice-dock .practice-dock-play");
+        await page.waitFor(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_tab_preview").length === 1`, {
+          description: "TAB preview started once",
+        });
+        await page.waitFor(`Boolean(document.querySelector(".practice-dock .practice-dock-play")?.textContent?.includes("暂停试听"))`, {
+          description: "TAB preview transitioned to 暂停试听",
+        });
+        await page.clickSelector(".practice-dock .practice-dock-play");
+        await page.waitFor(`Boolean(document.querySelector(".practice-dock .practice-dock-play")?.textContent?.includes("继续试听"))`, {
+          description: "TAB preview paused to 继续试听",
+        });
+        await page.clickSelector(".practice-dock .practice-dock-play");
+        await page.waitFor(`Boolean(document.querySelector(".practice-dock .practice-dock-play")?.textContent?.includes("暂停试听"))`, {
+          description: "TAB preview resumed to 暂停试听",
+        });
+        await page.setViewport(800, 600);
+        await page.setViewport(1240, 760);
+        const tabStartsAfterResize = await page.evaluate(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_tab_preview").length`);
+        assert.equal(tabStartsAfterResize, 1, "Resizing dock across breakpoints must NOT restart TAB preview");
+        await page.clickSelector('.practice-dock button[aria-label*="停止六线谱试听"]');
+        await page.waitFor(`window.__MOCK_TAURI_LOG__.some(x => x.cmd === "stop_tab_preview")`, {
+          description: "TAB preview stopped cleanly",
+        });
+      } finally {
+        await page.dispose();
+      }
+
+      // 2. Backing-bound score: clear 播放伴奏 / 暂停伴奏 / 继续伴奏 / 停止 + dark & light across breakpoints
+      const backingPage = await createPage(browser, { width: 900, height: 620, initScript: buildMockTauriScript({ fixtureMode: "backing", theme: "dark" }) });
+      try {
+        await backingPage.goto(`${baseUrl}/`);
+        await backingPage.waitFor(`document.querySelector("#paper")`, { description: "backing score loaded" });
+        await backingPage.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+        await backingPage.waitFor(`document.querySelector("#backing-play")`, { description: "backing transport rendered" });
+        const isDark = await backingPage.evaluate(`document.documentElement.classList.contains("dark")`);
+        assert.equal(isDark, true, "Backing dark-mode verification page must actually render in dark mode");
+        await backingPage.assertHealthyLayout("ui09-practice-backing-dark-900x620");
+        await backingPage.capture("14-practice-backing-900x620");
+
+        const playLabelIdle = await backingPage.evaluate(`document.querySelector("#backing-play")?.textContent?.trim()`);
+        assert.ok(playLabelIdle?.includes("播放伴奏"), `Expected explicit "播放伴奏" button label, got: ${playLabelIdle}`);
+
+        await backingPage.clickSelector("#backing-play");
+        await backingPage.waitFor(`document.querySelector("#backing-play")?.textContent?.includes("暂停伴奏")`, {
+          description: "backing transitioned to playing (暂停伴奏)",
+        });
+        const backingStarts = await backingPage.evaluate(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_backing").length`);
+        assert.equal(backingStarts, 1, "Backing should start exactly once");
+
+        // Pause via Space, then Stop via Stop button
+        await backingPage.pressKey(" ", { code: "Space", text: " " });
+        await backingPage.waitFor(`document.querySelector("#backing-play")?.textContent?.includes("继续伴奏")`, {
+          description: "Space paused backing (继续伴奏)",
+        });
+        await backingPage.clickSelector("#backing-stop");
+        await backingPage.waitFor(`document.querySelector("#backing-play")?.textContent?.includes("播放伴奏")`, {
+          description: "Stop reset backing to 播放伴奏",
+        });
+
+        await backingPage.setViewport(800, 600);
+        await backingPage.assertHealthyLayout("ui09-practice-backing-dark-800x600");
+        await backingPage.setViewport(1240, 760);
+        await backingPage.assertHealthyLayout("ui09-practice-backing-dark-1240x760");
+        assert.deepEqual(backingPage.exceptions, []);
+      } finally {
+        await backingPage.dispose();
+      }
+    });
+
+    if (injectFailure === "blank") {
+      await step("UI-10 Negative fault check: blank root must fail", async () => {
+        const page = await createPage(browser, { width: 1240, height: 760, initScript: buildMockTauriScript({ fixtureMode: "empty" }) });
+        try {
+          await page.goto(`${baseUrl}/`);
+          await page.waitFor(`document.querySelector(".studio-welcome")`, { description: "ready" });
+          await page.evaluate(`document.getElementById("root").innerHTML = ""`);
+          const nonEmpty = await page.evaluate(`(document.getElementById("root")?.innerHTML || "").trim().length > 0`);
+          assert.ok(nonEmpty, "Injected blank #root detected as failure");
+        } finally {
+          await page.dispose();
+        }
+      });
+    } else if (injectFailure === "occluded") {
+      await step("UI-10 Negative fault check: occluded primary button must fail", async () => {
+        const page = await createPage(browser, { width: 900, height: 620, initScript: buildMockTauriScript({ fixtureMode: "multi" }) });
+        try {
+          await page.goto(`${baseUrl}/`);
+          await page.waitFor(`document.querySelector("#paper")`, { description: "ready" });
+          await page.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+          await page.waitFor(`document.querySelector(".practice-dock-scroll")`, { description: "dock ready" });
+          await page.evaluate(`(() => {
+            const shield = document.createElement("div");
+            shield.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.2)";
+            document.body.appendChild(shield);
+          })()`);
+          const clickable = await page.evaluate(`(() => {
+            const btn = document.querySelector(".practice-dock-scroll");
+            const r = btn.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return Boolean(hit && btn.contains(hit));
+          })()`);
+          assert.ok(clickable, "Injected occlusion over primary button detected as failure");
+        } finally {
+          await page.dispose();
+        }
+      });
+    }
 
     console.log(`\nUI_BROWSER_REGRESSION_PASS (${results.length} suites passed)`);
   } finally {

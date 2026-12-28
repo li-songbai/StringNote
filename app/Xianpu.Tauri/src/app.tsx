@@ -125,6 +125,7 @@ export function App() {
   const legacyDbRef = useRef<HTMLInputElement>(null);
   const restoreZipRef = useRef<HTMLInputElement>(null);
   const hasLibraryEditRef = useRef<() => boolean>(() => false);
+  const scoreScrollNodeRef = useRef<HTMLElement | null>(null);
   const captureScrollAnchorRef = useRef<() => void>(() => undefined);
   const flushLyricDraftRef = useRef<() => Promise<boolean>>(async () => true);
   const checkPublishedScoreRef = useRef<() => boolean>(() => true);
@@ -159,6 +160,8 @@ export function App() {
   const phoneNav = androidLayout === "phone";
   const mobileTask = phoneNav || androidLayout === "short";
   const singlePane = androidLayout !== undefined && androidLayout !== "expanded";
+
+  const [libraryWidth, setLibraryWidth] = useState(244);
 
   // Workspace navigation, drawers, overlays & responsive sidebar
   const {
@@ -198,8 +201,14 @@ export function App() {
     sidebarOpen,
     setSidebarOpen,
     setSidebarOpenManual,
+    notifyScoreActivated,
+    notifyScoreCleared,
+    notifySidebarResizedByUser,
   } = useWorkspaceNavigation({
     singlePane,
+    hasCurrentScore: Boolean(current),
+    libraryWidth,
+    scoreScrollRef: scoreScrollNodeRef,
     captureScrollAnchorRef,
     flushLyricDraftRef,
     checkPublishedScoreRef,
@@ -216,7 +225,6 @@ export function App() {
     if (!busy) setDrawer((prev) => prev === "settings" ? "none" : prev);
   }, busy);
 
-  const [libraryWidth, setLibraryWidth] = useState(244);
   const libraryResults = useRef<HTMLUListElement>(null);
   const libraryScroll = useRef({ element: null as HTMLUListElement | null, top: 0, filter: "", revealed: -1 });
   const [recentSongs, setRecentSongs] = useState(readRecentLibrary);
@@ -382,7 +390,10 @@ export function App() {
   const clearRevealLine = useCallback(() => setRevealLine(undefined), []);
   const clearRevealTab = useCallback(() => setRevealTab(undefined), []);
   const refreshLibrary = useCallback(() => setLibraryVersion((version) => version + 1), []);
-  const resizeLibrary = useCallback((width: number) => setLibraryWidth(Math.max(170, Math.min(420, width))), []);
+  const resizeLibrary = useCallback((width: number) => {
+    setLibraryWidth(Math.max(170, Math.min(420, width)));
+    notifySidebarResizedByUser();
+  }, [notifySidebarResizedByUser]);
 
   // Core transaction helpers (backed by scoped & exclusive resource coordinator)
   const perform = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
@@ -505,15 +516,22 @@ export function App() {
     if (recordRecent) {
       setRecentSongs((items) => rememberRecentSong(items, opened.id, opened.score.Title));
     }
-    if (reason !== "startup" && (mode === "drill" || mode === "theory")) {
+    const willSwitchToCompose = reason !== "startup" && (mode === "drill" || mode === "theory");
+    if (willSwitchToCompose) {
       switchMode("compose");
     }
-  }, [mode, resetTransientScoreUi, setDrawer, switchMode]);
+    notifyScoreActivated(willSwitchToCompose ? "compose" : mode);
+  }, [mode, notifyScoreActivated, resetTransientScoreUi, setDrawer, switchMode]);
+
+  const handleScoreClearedUi = useCallback(() => {
+    resetTransientScoreUi();
+    notifyScoreCleared();
+  }, [notifyScoreCleared, resetTransientScoreUi]);
 
   activationPortsRef.current = {
     beforeSwitch: drafts.prepareSongSwitch,
     onCommitted: applyOpenedUi,
-    onCleared: resetTransientScoreUi,
+    onCleared: handleScoreClearedUi,
     onRefreshLibrary: refreshLibrary,
     message,
   };
@@ -1217,7 +1235,7 @@ export function App() {
               {settingsContent}
             </StudioInlineView>
           ) : inlineTabEditorOpen ? tabWorkbenchNode : null}
-          <main ref={viewport.scoreScroll} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "scroll-pb-14 px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
+          <main ref={(node) => { viewport.scoreScroll.current = node; scoreScrollNodeRef.current = node; }} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "scroll-pb-14 px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();

@@ -1115,9 +1115,17 @@ export function Backing({
             disabled={busy || exportDisabled || status === "stopped"} title="R / Home 回到循环起点"
             onClick={() => restartLoopHotkey()}><SkipBack aria-hidden="true" /></Button>
           <Button id="backing-play" size="xs" type="button" disabled={busy || exportDisabled}
+            aria-pressed={playing}
+            data-playing={playing || undefined}
             onClick={togglePlayback} title={playLabel + "伴奏（空格）"}>
             {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-            {status === "stopped" ? (hasCued ? "继续" : "播放") : playLabel}
+            {busy && status === "stopped"
+              ? "准备中…"
+              : playing
+                ? "暂停伴奏"
+                : status === "paused" || hasCued
+                  ? "继续伴奏"
+                  : "播放伴奏"}
           </Button>
           <Button id="backing-stop" type="button" size="icon-xs" variant="outline" disabled={!busy && status === "stopped" && !hasCued}
             title="停止伴奏并回到起点" aria-label="停止伴奏" onClick={stopPlayback}><Square aria-hidden="true" /></Button>

@@ -68,6 +68,34 @@ jobs:
           node --test ../../scripts/check-architecture.test.mjs
           node ../../scripts/check-dependencies.mjs --bundle
 
+      - name: Production build browser UI regression
+        if: steps.scope.outputs.windows != 'false'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          node --version
+          $browser = @(
+            $env:CHROME_PATH,
+            'C:\Program Files\Google\Chrome\Application\chrome.exe',
+            'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+            'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+            'C:\Program Files\Microsoft\Edge\Application\msedge.exe'
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $browser) { throw 'No Chrome or Edge executable found on runner.' }
+          Write-Host "Using browser: $browser"
+          (Get-Item $browser).VersionInfo.ProductVersion
+          $env:CHROME_PATH = $browser
+          npm --prefix app/Xianpu.Tauri run test:ui-browser -- --screenshots ../../artifacts/ui-browser
+
+      - name: Upload UI browser regression screenshots on failure
+        if: failure() && steps.scope.outputs.windows != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-browser-screenshots
+          path: artifacts/ui-browser
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Rust Clippy (zero warnings)
         if: steps.scope.outputs.windows != 'false'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings

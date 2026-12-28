@@ -18,7 +18,16 @@ html[data-platform="android"] .practice-dock {
   color: var(--dock-ink); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 55%);
   position: relative; z-index: 4; font-size: 12px; overflow-x: clip;
 }
-.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
+.practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; min-width: 0; }
+.practice-dock-primary[data-standalone="true"] { justify-content: center; }
+.practice-dock-lead,
+.practice-dock-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.practice-dock-secondary { margin-inline-start: auto; }
+.practice-dock-target-badge {
+  max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; border: 1px solid var(--dock-border); border-radius: 999px;
+  background: var(--dock-surface); color: var(--dock-muted); font-size: 11.5px; font-weight: 550;
+}
 .practice-dock-caption { display: inline-flex; gap: 6px; align-items: center; padding-inline: 4px 12px; border-right: 1px solid var(--dock-control-border); color: var(--dock-ink); font-weight: 600; font-size: 12.5px; }
 .practice-dock-caption svg, .practice-dock-button svg { width: 14px; height: 14px; }
 .practice-dock .practice-dock-button {
@@ -86,6 +95,9 @@ html[data-platform="android"] .practice-dock {
 .practice-dock #backing-play, .practice-dock .practice-dock-play { background: var(--brand); color: white; min-width: 74px; height: 28px; font-weight: 600; border-color: var(--brand); }
 .practice-dock #backing-play:hover, .practice-dock .practice-dock-play:hover { background: var(--brand-hover); }
 @container practice-dock (max-width: 980px) {
+  .practice-dock-primary { justify-content: center; }
+  .practice-dock-secondary { margin-inline-start: 0; }
+  .practice-dock-divider { display: none; }
   .practice-backing-controls { flex-wrap: wrap; justify-content: center; gap: 5px; }
   .practice-scene-divider { display: none; }
   .practice-dock .practice-dock-button { padding-inline: 7px; }
