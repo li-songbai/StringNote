@@ -1,6 +1,6 @@
 # 弦笺 · StringNote 2.x 使用指南
 
-适用于当前公开版本：Windows 2.0.11、Android 2.0.11、macOS 2.0.8 Beta。以下按发布版本的入口编写；Beta 不等于已经完成桌面实机验收。暂无 iOS／iPadOS 客户端。
+适用于当前公开版本：Windows 2.0.11、Android 2.0.11、macOS 2.0.11 Beta。以下按发布版本的入口编写；Beta 不等于已经完成桌面实机验收。暂无 iOS／iPadOS 客户端。
 
 ## 从一首歌开始
 <!-- manual: first | 快速上手, 第一次用, 打开曲库, 新手 -->
@@ -63,7 +63,7 @@ PDF、普通谱图只能作为对照材料。需要可编辑的音符，先找�
 - **Android**：Android 8.0 及以上、ARM64。
 - **macOS**：Mac 13 及以上，按「关于本机」选 Apple 芯片或 Intel 的 DMG。当前是未获 Apple 公证的 Beta，不要关闭系统全局安全设置来尝试安装。
 
-Windows 2.0.11 安装器、Android 2.0.11 APK 与 macOS 2.0.8 Beta 双架构 DMG 在下载页均默认走经核验的 Gitee 镜像，下载不畅时点「GitHub 备用」；Windows 便携 ZIP 仍走 GitHub。
+Windows 2.0.11 安装器与 Android 2.0.11 APK 在下载页默认走经核验的 Gitee 镜像，下载不畅时点「GitHub 备用」；macOS 2.0.11 Beta 双架构 DMG 与 Windows 便携 ZIP 走 GitHub 原包。
 
 ### 检查新版本
 <!-- section: update | 自动更新, 应用内更新, APK覆盖, 安装失败, 签名冲突 -->
@@ -104,7 +104,7 @@ Windows 2.0.11 安装器、Android 2.0.11 APK 与 macOS 2.0.8 Beta 双架构 DMG
 ### 从指型找名称，或给已有和弦补图
 <!-- section: chord-fingering | Cadd9, 补指法图, 手画指法, 指型反推, 加和弦, 常用候选, 没有指法图, 非标准调弦, 换调后缺图 -->
 
-本节适用于 2.0.5 及以上版本（含 Windows / Android / macOS 2.0.8 Beta）。
+本节适用于 2.0.5 及以上版本（含 Windows / Android / macOS 2.0.11 Beta）。
 
 1. **手上有按法，不知道叫什么**：在「写谱」打开「＋ 加和弦」，先填品位。标准调弦下，六弦到一弦的 `x 3 2 0 3 3` 会给出 Cadd9。点候选才采用它；没找到合适的结果，可以自己填名，也可以只添加和弦名，不填指法。
 2. **谱上有名字，缺指法图**：在可编辑的弹唱谱中点和弦名，打开「补指法图」。有候选先选一个，需要时点「试听所选指法」；没有合适的就选「手画指法」。点「应用到这一处」只改这个字位，即使下面还有同名和弦，也不跟着变。
