@@ -87,6 +87,7 @@ impl PendingRender {
 
 #[derive(Default)]
 struct CacheInner {
+    epoch: u64,
     entries: Vec<CachedTabPreview>,
     inflight: Vec<(TabPreviewCacheKey, Arc<PendingRender>)>,
 }
@@ -97,12 +98,13 @@ pub(super) struct TabPreviewCache(Mutex<CacheInner>);
 enum Lookup {
     Hit(Arc<PreparedTrack>),
     InFlight(Arc<PendingRender>),
-    Render(Arc<PendingRender>),
+    Render(Arc<PendingRender>, u64),
 }
 
 impl TabPreviewCache {
     pub(super) fn clear(&self) {
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        inner.epoch = inner.epoch.wrapping_add(1);
         inner.entries.clear();
     }
 
@@ -132,20 +134,23 @@ impl TabPreviewCache {
             } else {
                 let pending = Arc::new(PendingRender::new());
                 inner.inflight.push((key.clone(), Arc::clone(&pending)));
-                Lookup::Render(pending)
+                Lookup::Render(pending, inner.epoch)
             }
         };
         match action {
             Lookup::Hit(track) => Ok(track),
             Lookup::InFlight(pending) => pending.wait(),
-            Lookup::Render(pending) => {
+            Lookup::Render(pending, render_epoch) => {
                 let result = render().map(Arc::new);
                 {
                     let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
                     inner.inflight.retain(|(inflight_key, item)| {
                         !(Arc::ptr_eq(item, &pending) && *inflight_key == key)
                     });
-                    if let Ok(track) = &result {
+                    // Only commit into the cache if no `clear()` invalidated this epoch while rendering.
+                    if inner.epoch == render_epoch
+                        && let Ok(track) = &result
+                    {
                         inner.entries.retain(|entry| entry.key != key);
                         inner.entries.push(CachedTabPreview {
                             key,

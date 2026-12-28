@@ -354,8 +354,10 @@ pub fn pause_backing(
     paused: bool,
     generation: u32,
 ) -> Result<(), String> {
-    let backing = state.0.lock().map_err(|error| error.to_string())?;
+    let mut backing = state.0.lock().map_err(|error| error.to_string())?;
     backing.backing_generation.check(generation)?;
+    // Any explicit user pause or manual resume clears transient-interruption auto-resume state.
+    backing.interruption_resume = None;
     let playback = backing.playback.as_ref().ok_or("伴奏尚未开始播放。")?;
     playback.set_paused(paused);
     Ok(())

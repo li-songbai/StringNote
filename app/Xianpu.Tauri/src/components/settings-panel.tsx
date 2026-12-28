@@ -18,24 +18,18 @@ import { useDarkTheme, useFretboardWood, type FretboardWood, type ThemeMode } fr
 import { resolveDesktopUpdate, type NativeUpdateHandle, type ReleaseUpdateInfo } from "@/update-check";
 import { usePlatform } from "@/platform";
 import type { DesktopTrayState, LibraryLocation, LibrarySnapshot, ToneSource } from "@/api/studio-types";
+import {
+  readDrillCountInPreference,
+  readTunerA4Preference,
+  saveAutoTabClickPreference,
+  saveDrillCountInPreference,
+  saveTunerA4Preference,
+  TUNER_A4_DEFAULT,
+  TUNER_A4_MAX,
+  TUNER_A4_MIN,
+} from "@/services/preferences";
 
 type SettingsSection = "general" | "audio" | "storage" | "backup" | "about";
-
-const DRILL_COUNT_IN_KEY = "stringnote.drill.count-in.v2";
-const TUNER_A4_KEY = "stringnote.tuner.a4";
-
-function readDrillCountIn(): boolean {
-  try { return localStorage.getItem(DRILL_COUNT_IN_KEY) !== "off"; }
-  catch { return true; }
-}
-
-function readTunerA4(): number {
-  try {
-    const num = Number(localStorage.getItem(TUNER_A4_KEY));
-    if (Number.isFinite(num) && num >= 430 && num <= 450) return Math.round(num);
-  } catch { /* ignore */ }
-  return 440;
-}
 
 type StorageStats = {
   dbBytes: number;
@@ -131,8 +125,8 @@ export function SettingsPanel({
   );
   const isDark = useDarkTheme();
   const [fretboardWood, setFretboardWood] = useFretboardWood();
-  const [drillCountIn, setDrillCountIn] = useState<boolean>(readDrillCountIn);
-  const [tunerA4, setTunerA4] = useState<number>(readTunerA4);
+  const [drillCountIn, setDrillCountIn] = useState<boolean>(() => readDrillCountInPreference());
+  const [tunerA4, setTunerA4] = useState<number>(() => Math.round(readTunerA4Preference()));
   const settingsId = useId();
   const paneRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; }, [section]);
@@ -425,7 +419,7 @@ export function SettingsPanel({
                   </div>
                   <Switch checked={drillCountIn} onCheckedChange={(checked) => {
                     setDrillCountIn(checked);
-                    try { localStorage.setItem(DRILL_COUNT_IN_KEY, checked ? "on" : "off"); } catch { /* ignore */ }
+                    saveDrillCountInPreference(checked);
                   }} />
                 </label>
                 <div className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -436,11 +430,11 @@ export function SettingsPanel({
                   <div className="inline-flex items-center gap-1.5">
                     <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
                       <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" aria-label="降低 1 Hz"
-                        disabled={tunerA4 <= 430}
+                        disabled={tunerA4 <= TUNER_A4_MIN}
                         onClick={() => {
-                          const next = Math.max(430, tunerA4 - 1);
+                          const next = Math.max(TUNER_A4_MIN, tunerA4 - 1);
                           setTunerA4(next);
-                          try { localStorage.setItem(TUNER_A4_KEY, String(next)); } catch { /* ignore */ }
+                          saveTunerA4Preference(next);
                         }}>
                         <Minus className="size-3.5" aria-hidden="true" />
                       </Button>
@@ -448,20 +442,20 @@ export function SettingsPanel({
                         {tunerA4} Hz
                       </span>
                       <Button type="button" size="xs" variant="ghost" className="h-6 w-6 p-0" aria-label="提高 1 Hz"
-                        disabled={tunerA4 >= 450}
+                        disabled={tunerA4 >= TUNER_A4_MAX}
                         onClick={() => {
-                          const next = Math.min(450, tunerA4 + 1);
+                          const next = Math.min(TUNER_A4_MAX, tunerA4 + 1);
                           setTunerA4(next);
-                          try { localStorage.setItem(TUNER_A4_KEY, String(next)); } catch { /* ignore */ }
+                          saveTunerA4Preference(next);
                         }}>
                         <Plus className="size-3.5" aria-hidden="true" />
                       </Button>
                     </div>
-                    {tunerA4 !== 440 && (
+                    {tunerA4 !== TUNER_A4_DEFAULT && (
                       <Button type="button" size="xs" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground"
                         onClick={() => {
-                          setTunerA4(440);
-                          try { localStorage.setItem(TUNER_A4_KEY, "440"); } catch { /* ignore */ }
+                          setTunerA4(TUNER_A4_DEFAULT);
+                          saveTunerA4Preference(TUNER_A4_DEFAULT);
                         }}>
                         恢复 440
                       </Button>
@@ -571,7 +565,7 @@ export function SettingsPanel({
                   </div>
                   <Switch checked={autoTabClick} onCheckedChange={(checked) => {
                     setAutoTabClick(checked);
-                    localStorage.setItem("stringnote.autoTabClick", checked ? "on" : "off");
+                    saveAutoTabClickPreference(checked);
                   }} />
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">

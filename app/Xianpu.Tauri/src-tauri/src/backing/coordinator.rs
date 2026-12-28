@@ -28,10 +28,18 @@ use stringnote_score::BackingMetadata;
 use tauri::{AppHandle, Emitter};
 use tauri::State;
 
-pub(super) const PLAYBACK_CANCELLED: &str = "播放操作已取消，请重新播放。";
+pub(crate) const PLAYBACK_CANCELLED: &str = "播放操作已取消，请重新播放。";
 const MAX_RECENT_DELETED_SCORES: usize = 64;
 
 /// Coordinates all native audio sources and shared output state.
+///
+/// # Lock Ordering Invariant
+/// - Never hold `Mutex<Library>` and `BackingState.0` (`Mutex<Backing>`) simultaneously.
+/// - Within `BackingState`, always release `BackingState.0` before acquiring `BackingState.2`
+///   (`Mutex<AuditionSlot>`), and never acquire `BackingState.0` while holding `BackingState.2`.
+/// - Heavy file I/O (`Track::open`, disk reads), audio decoding, and soundfont synthesis must
+///   run outside `Mutex<Library>`, `BackingState.0`, and `BackingState.2`.
+/// - No synchronous `MutexGuard` may ever be held across an `.await` point.
 pub struct BackingState(
     pub(super) Mutex<Backing>,
     pub(super) AudioOutput,
@@ -89,6 +97,31 @@ impl Default for BackingState {
     }
 }
 
+/// Classifies why playback was interrupted so recovery policy is explicit and auditable.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InterruptionKind {
+    /// Short transient OS audio focus loss (e.g. incoming notification/call).
+    /// Only this kind may arm auto-resume, and only if backing was actively playing.
+    TransientFocusLoss,
+    /// Permanent focus loss to another media app — never auto-resume.
+    PermanentFocusLoss,
+    /// Output route disconnected (`ACTION_AUDIO_BECOMING_NOISY`, headphones/Bluetooth unplugged) — never auto-resume.
+    DeviceDisconnected,
+    /// App backgrounded without background-playback permission — never auto-resume.
+    BackgroundStop,
+    /// App backgrounded with active background-playback service — keep backing running, stop foreground-only sources.
+    BackgroundKeep,
+}
+
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ResumeCandidate {
+    pub(super) score_id: String,
+    pub(super) owner: String,
+    pub(super) generation: u32,
+}
+
 #[derive(Default)]
 pub(super) struct Backing {
     pub(super) activation_seq: u64,
@@ -102,6 +135,7 @@ pub(super) struct Backing {
     pub(super) track: Option<Arc<Track>>,
     pub(super) playback: Option<Arc<Playback>>,
     pub(super) backing_playback_generation: u32,
+    pub(super) interruption_resume: Option<ResumeCandidate>,
     pub(super) guide_cache: Arc<Mutex<Vec<CachedGuide>>>,
     pub(super) tab_preview_cache: Arc<TabPreviewCache>,
     pub(super) pending_guide: Option<PendingLazyGuide>,
@@ -154,6 +188,7 @@ impl Backing {
         self.backing_owner = None;
         self.playback = None;
         self.pending_guide = None;
+        self.interruption_resume = None;
     }
 
     /// Stop standalone/tray metronome if running and return the updated status when changed.
@@ -184,6 +219,7 @@ impl Backing {
             self.backing_generation.check(generation)?;
         }
         self.backing_owner = Some(owner.into());
+        self.interruption_resume = None;
         Ok(self.backing_generation.advance())
     }
 
@@ -215,6 +251,7 @@ impl Backing {
         }
         self.playback = Some(Arc::new(playback));
         self.backing_playback_generation = generation;
+        self.interruption_resume = None;
         self.track = Some(track);
         Ok(stopped_metro)
     }
@@ -248,16 +285,94 @@ impl Backing {
         Ok(())
     }
 
+    /// Explicit lifecycle & interruption state transition:
+    /// - Always stops foreground-only tab preview.
+    /// - `BackgroundKeep`: keeps active backing running; does not arm resume.
+    /// - `TransientFocusLoss`: pauses active (non-user-paused, non-finished) backing
+    ///   without advancing `backing_generation`, and arms `interruption_resume` for the
+    ///   exact `(score_id, owner, generation)`. If backing was already user-paused or
+    ///   stopped, `interruption_resume` remains `None` so it will never auto-resume.
+    /// - `PermanentFocusLoss` / `DeviceDisconnected` / `BackgroundStop`: advances
+    ///   `backing_generation`, pauses backing, clears `interruption_resume` so auto-resume
+    ///   is strictly forbidden (especially after headphone unplug or permanent focus loss).
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn apply_interruption(&mut self, kind: InterruptionKind) -> Option<f64> {
+        self.stop_tab_preview();
+        match kind {
+            InterruptionKind::BackgroundKeep => None,
+            InterruptionKind::TransientFocusLoss => {
+                let Some(player) = self.playback.as_ref() else {
+                    self.interruption_resume = None;
+                    return None;
+                };
+                if player.finished() || player.is_paused() {
+                    self.interruption_resume = None;
+                    return Some(player.position());
+                }
+                player.set_paused(true);
+                if let (Some(score_id), Some(owner)) =
+                    (self.score_id.clone(), self.backing_owner.clone())
+                {
+                    self.interruption_resume = Some(ResumeCandidate {
+                        score_id,
+                        owner,
+                        generation: self.backing_playback_generation,
+                    });
+                } else {
+                    self.interruption_resume = None;
+                }
+                Some(player.position())
+            }
+            InterruptionKind::PermanentFocusLoss
+            | InterruptionKind::DeviceDisconnected
+            | InterruptionKind::BackgroundStop => {
+                self.interruption_resume = None;
+                self.backing_generation.advance();
+                self.playback.as_ref().map(|player| {
+                    player.set_paused(true);
+                    player.position()
+                })
+            }
+        }
+    }
+
+    /// Resumes playback ONLY when it was paused by a transient system interruption
+    /// AND still belongs to the exact same `(score_id, owner, generation)` without
+    /// any intervening user pause, stop, song switch, or permanent/noisy interruption.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn resume_after_interruption(
+        &mut self,
+        score_id: &str,
+        generation: u32,
+    ) -> bool {
+        let Some(candidate) = self.interruption_resume.take() else {
+            return false;
+        };
+        let matches_current = self.score_id.as_deref() == Some(score_id)
+            && candidate.score_id == score_id
+            && self.backing_owner.as_deref() == Some(candidate.owner.as_str())
+            && self.backing_playback_generation == generation
+            && candidate.generation == generation
+            && self.backing_generation.check(generation).is_ok();
+        if !matches_current {
+            return false;
+        }
+        let Some(player) = self.playback.as_ref() else {
+            return false;
+        };
+        if player.finished() {
+            return false;
+        }
+        player.set_paused(false);
+        true
+    }
+
     #[cfg(any(target_os = "android", test))]
     pub(super) fn interrupt(&mut self, keep_backing: bool) -> Option<f64> {
-        self.stop_tab_preview();
-        if keep_backing {
-            return None;
-        }
-        self.backing_generation.advance();
-        self.playback.as_ref().map(|player| {
-            player.set_paused(true);
-            player.position()
+        self.apply_interruption(if keep_backing {
+            InterruptionKind::BackgroundKeep
+        } else {
+            InterruptionKind::BackgroundStop
         })
     }
 
@@ -503,7 +618,7 @@ impl BackingState {
         Ok(cleared)
     }
 
-    pub(super) fn clear_audition(&self) -> Result<(), String> {
+    pub(crate) fn clear_audition(&self) -> Result<(), String> {
         self.2.lock().map_err(|error| error.to_string())?.clear();
         Ok(())
     }

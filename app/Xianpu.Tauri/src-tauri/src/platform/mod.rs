@@ -325,6 +325,13 @@ pub(crate) fn set_practice_fullscreen(window: tauri::Window, enabled: bool) -> R
     { let _ = (window, enabled); Err("此平台暂不支持练曲全屏。".into()) }
 }
 
+pub(crate) fn default_legacy_wpf_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    { windows::default_legacy_wpf_dir() }
+    #[cfg(not(target_os = "windows"))]
+    { None }
+}
+
 pub(crate) fn open_directory(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { windows::open_directory(path) }

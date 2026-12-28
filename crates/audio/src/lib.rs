@@ -1304,4 +1304,76 @@ mod tests {
         output.release_device();
         assert!(!output.has_open_device());
     }
+
+    #[test]
+    fn p16_count_in_and_first_note_align_without_duplication_or_loop_drift() {
+        let rate = 48_000_usize;
+        let channels = 2_usize;
+        let beat_frames = rate / 2; // 120 BPM => 0.5s = 24,000 frames per quarter beat
+        let count_in_frames = beat_frames * 4; // 4/4 count-in = 96,000 frames
+        let track_frames = beat_frames; // 1-beat synthetic loop track
+
+        let mut raw = vec![0.11_f32; track_frames * channels];
+        // Distinct marker on frame 0 so any 1-frame drift or duplication is immediately caught.
+        raw[0] = 0.77;
+        raw[1] = 0.77;
+        let prepared = PreparedTrack {
+            channels: NonZeroU16::new(channels as u16).unwrap(),
+            sample_rate: NonZeroU32::new(rate as u32).unwrap(),
+            samples: Arc::from(raw),
+            start_seconds: 0.0,
+            end_seconds: track_frames as f64 / rate as f64,
+            clipped_end: false,
+            tab_mix: None,
+        };
+        let (output, rx) = AudioOutput::in_memory();
+        let _playback = Playback::start_prepared_tab_with_gains(
+            &output,
+            prepared,
+            120.0,
+            true,
+            Some((4, 4)),
+            Some(Arc::new(AtomicU32::new(1.0_f32.to_bits()))),
+            Some(Arc::new(AtomicU32::new(1.0_f32.to_bits()))),
+            false,
+        )
+        .unwrap();
+
+        let mut stream = rx.recv().unwrap();
+        let count_in_pcm: Vec<f32> = stream.by_ref().take(count_in_frames * channels).collect();
+        assert_eq!(count_in_pcm.len(), count_in_frames * channels);
+        // All 4 count-in beats must strike at exact beat boundaries, and beat 1 must be louder (accent).
+        let beat_peak = |beat_idx: usize| -> f32 {
+            let start = beat_idx * beat_frames * channels;
+            let end = start + 256 * channels;
+            count_in_pcm[start..end]
+                .iter()
+                .map(|s| s.abs())
+                .fold(0.0_f32, f32::max)
+        };
+        assert!(beat_peak(0) > beat_peak(1), "beat 1 of count-in must be accented");
+        for b in 0..4 {
+            assert!(beat_peak(b) > 0.05, "count-in beat {b} missing");
+        }
+        // Frame 0 of cycle 1 must begin immediately at sample count_in_frames * channels (0-frame drift).
+        let cycle1: Vec<f32> = stream.by_ref().take(track_frames * channels).collect();
+        assert!(
+            (cycle1[0] - 0.77).abs() < 1e-5 && (cycle1[1] - 0.77).abs() < 1e-5,
+            "first note must start at exact frame after beat 4 without drift or duplicate click: got ({}, {})",
+            cycle1[0],
+            cycle1[1]
+        );
+        assert!(
+            (cycle1[2] - 0.11).abs() < 1e-5,
+            "second frame must be body sample, not duplicated attack: got {}",
+            cycle1[2]
+        );
+        // Loop cycle 2 must start immediately on frame 0 of the track (count-in runs strictly once!).
+        let cycle2_head: Vec<f32> = stream.by_ref().take(4).collect();
+        assert!(
+            (cycle2_head[0] - 0.77).abs() < 1e-5 && (cycle2_head[2] - 0.11).abs() < 1e-5,
+            "second loop cycle must skip count-in and align at 0-frame drift: got {:?}",
+            cycle2_head
+        );
+    }
 }

@@ -5,8 +5,18 @@ import {
   sendEdit,
 } from "@/api/score-commands";
 import { scoreSession } from "@/services/score-session";
-import { createLatestQuery, createResourceCoordinator, type ScopedRunResult } from "@/services/concurrency";
+import { createResourceCoordinator, type ScopedRunResult } from "@/services/concurrency";
 import { createScoreActivation, type ActivationReason } from "@/services/score-activation";
+import {
+  readAutoTabClickPreference,
+  readComposeTonePreference,
+  readLibrarySortPreference,
+  readPracticePrimaryModePreference,
+  saveComposeTonePreference,
+  saveLibrarySortPreference,
+  savePracticePrimaryModePreference,
+} from "@/services/preferences";
+import { useComposeVoicings } from "@/features/compose";
 import { NearbyIncomingPrompt, NearbyProvider } from "@/components/nearby-foreground";
 import { AndroidSettingsPage, useAndroidSettingsBack } from "@/platform/android-settings-page";
 import { AndroidDisclosure } from "@/platform/android-disclosure";
@@ -42,14 +52,12 @@ import { ScoreArrangement } from "@/components/score-arrangement";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Toaster } from "@/components/ui/sonner";
-import { combineCustomChords, hasNonstandardChordTuning, mergeCustomVoicings, paletteKeyName, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
+import { hasNonstandardChordTuning, type CustomPaletteChord } from "@/chord-diagram";
 import { maintainDrillProgress } from "@/drill-progress-store";
 import { maintainNotebook } from "@/notebook-store";
 import { maintainRealSongDeck } from "@/real-song-deck";
-import { commonChordPalette } from "@/harmony";
 import { readRecentLibrary, rememberRecentSong, writeRecentLibrary } from "@/library-recent";
 import type { Score } from "@/score";
-import { useScoreLayout } from "@/hooks/use-score-layout";
 import { STRUCTURAL_TAB_EDIT_KINDS } from "@/command-queue";
 import {
   describeSongNavigationScope,
@@ -131,13 +139,10 @@ export function App() {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [backingOnly, setBackingOnly] = useState(false);
   const [category, setCategory] = useState("");
-  const [librarySort, setLibrarySort] = useState<LibrarySort>(() => {
-    const saved = localStorage.getItem("stringnote.librarySort");
-    return saved === "titleAsc" || saved === "backingFirst" ? saved : "recent";
-  });
+  const [librarySort, setLibrarySort] = useState<LibrarySort>(() => readLibrarySortPreference());
   const handleLibrarySortChange = useCallback((next: LibrarySort) => {
     setLibrarySort(next);
-    localStorage.setItem("stringnote.librarySort", next);
+    saveLibrarySortPreference(next);
   }, []);
 
   const [songGroove, setSongGroove] = useState<ReturnType<typeof scoreGrooveProgression>>();
@@ -231,12 +236,12 @@ export function App() {
   const [stamp, setStamp] = useState(false);
   const [lineArrangement, setLineArrangement] = useState<{ panel: "insert" | "stack" | "order"; line: number; seq: number }>();
   const [inspectChord, setInspectChord] = useState<string>();
-  const [composeTone, setComposeTone] = useState<GuitarTone>(() =>
-    guitarTones.find(({ value }) => value === localStorage.getItem("stringnote.composeTone"))?.value ?? "steel");
   const validGuitarTones = useMemo(() => guitarTones.map(({ value }) => value), []);
+  const [composeTone, setComposeTone] = useState<GuitarTone>(() =>
+    readComposeTonePreference(guitarTones.map(({ value }) => value), "steel"));
   const changeGuitarTone = useCallback((next: GuitarTone) => {
     setComposeTone(next);
-    localStorage.setItem("stringnote.composeTone", next);
+    saveComposeTonePreference(next);
     const activeId = useSession.getState().current?.id;
     if (activeId) rememberSongTone(activeId, next);
   }, []);
@@ -245,16 +250,16 @@ export function App() {
     const remembered = readSongTone(current.id, validGuitarTones);
     if (remembered) setComposeTone(remembered);
   }, [current?.id, validGuitarTones]);
-  const [autoTabClick, setAutoTabClick] = useState(() => localStorage.getItem("stringnote.autoTabClick") === "on");
+  const [autoTabClick, setAutoTabClick] = useState(() => readAutoTabClickPreference());
 
   // Practice dock & theme state
   const [practiceScrollSpeed, setPracticeScrollSpeed] = useState(38);
   const [practicePrimaryMode, setPracticePrimaryModeState] = useState<PracticePrimaryMode>(() =>
-    localStorage.getItem("stringnote.practicePrimaryMode") === "tab" ? "tab" : "scroll",
+    readPracticePrimaryModePreference(),
   );
   const setPracticePrimaryMode = useCallback((next: PracticePrimaryMode) => {
     setPracticePrimaryModeState(next);
-    localStorage.setItem("stringnote.practicePrimaryMode", next);
+    savePracticePrimaryModePreference(next);
   }, []);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [isDark, setIsDark] = useState(() => applyTheme(loadThemeMode()));
@@ -273,10 +278,6 @@ export function App() {
   }, [platform.androidPractice, isDark]);
   const toggleTheme = useCallback(() => setThemeMode((prev) => (prev === "dark" ? "light" : "dark")), []);
 
-  // Chord voicings & score layout
-  const [voicings, setVoicings] = useState<Voicings>({});
-  const [voicingRequestDone, setVoicingRequestDone] = useState("");
-  const [libraryCustomChords, setLibraryCustomChords] = useState<CustomPaletteChord[]>([]);
   const { clipboardShare, setClipboardShare } = useClipboardShare({
     androidPractice: platform.androidPractice,
     busyRef,
@@ -285,42 +286,9 @@ export function App() {
   });
   const [legacyPrompt, setLegacyPrompt] = useState<LegacyLibraryDetection | null>(null);
   const legacyCheckedRef = useRef(false);
-  const chordDisplay = score?.ChordDisplayMode ?? "first-diagram";
-  const overview = score?.ShowChordGuide ?? true;
-  const columnMode: 0 | 1 | 2 = score?.ColumnMode === 1 || score?.ColumnMode === 2 ? score.ColumnMode : 0;
-  const activeColumnMode = mode === "compose" ? columnMode : undefined;
-  const paletteLabel = score?.SelectedKey?.trim() || score?.OriginalKey?.trim() || "C";
-  const customKey = paletteKeyName(paletteLabel);
-  const allCustomChords = useMemo(
-    () => combineCustomChords(libraryCustomChords, score?.CustomChordPalette),
-    [libraryCustomChords, score?.CustomChordPalette],
-  );
-  const voicingRequest = useMemo(() => {
-    const includeTabChords = score && score.ShowTabSections !== false && !hasNonstandardChordTuning(score);
-    return JSON.stringify([...new Set([
-      ...(score?.Lines.flatMap((line) => line.Chords.map((chord) => chord.Name)) ?? []),
-      ...(includeTabChords ? score.TabSections.flatMap((section) => section.Bars.flatMap((bar) => (bar.ChordMarks ?? []).map((mark) => mark.Text.trim()))) : []),
-    ].filter(Boolean))].sort());
-  }, [score]);
-  const diagramsPending = (overview || chordDisplay === "diagram" || chordDisplay === "first-diagram")
-    && voicingRequest !== "[]" && voicingRequestDone !== voicingRequest;
-  const composeVoicings = useMemo(() => allCustomChords.length
-    ? mergeCustomVoicings(voicings, JSON.parse(voicingRequest), allCustomChords, customKey)
-    : voicings, [voicings, voicingRequest, allCustomChords, customKey]);
-  const activeVoicings = composeVoicings;
   const [a4, setA4] = useState(false);
   const [paperViewportWidth, setPaperViewportWidth] = useState(0);
   const [readingMode, setReadingModeState] = useState<ReadingMode>(() => readReadingMode(mobileTask ? "reflow" : "original"));
-  const { printLayout, layout } = useScoreLayout(score, {
-    voicings: activeVoicings, mode: chordDisplay, overview, columnMode: activeColumnMode,
-  }, { readingMode, paperViewportWidth, a4, composing: mode === "compose" });
-  const palette = commonChordPalette(paletteLabel);
-  for (const entry of allCustomChords) {
-    if (entry.key.toLowerCase() === customKey.toLowerCase()
-      && !palette.some((name) => name.toLowerCase() === entry.name.toLowerCase())) {
-      palette.push(entry.name);
-    }
-  }
 
   // Notifications & volume sync
   const message = useCallback((text: string, error = false) => {
@@ -354,6 +322,31 @@ export function App() {
     if (noticeTimerRef.current !== undefined) window.clearTimeout(noticeTimerRef.current);
   }, []);
 
+  // Chord voicings & shared score layout (P1-5 compose domain)
+  const {
+    libraryCustomChords,
+    setLibraryCustomChords,
+    chordDisplay,
+    overview,
+    columnMode,
+    paletteLabel,
+    customKey,
+    allCustomChords,
+    diagramsPending,
+    activeVoicings,
+    printLayout,
+    layout,
+    palette,
+  } = useComposeVoicings({
+    score,
+    mode,
+    libraryVersion,
+    readingMode,
+    paperViewportWidth,
+    a4,
+    message,
+  });
+
   // Draft protection & practice-return cursor state
   const drafts = useWorkspaceDrafts({
     busyRef,
@@ -378,33 +371,6 @@ export function App() {
   useEffect(() => { void invoke("set_score_audition_volume", { volume: volumePercentToGain(auditionVolume) }).catch((e) => message(String(e), true)); }, [auditionVolume, message]);
   useEffect(() => { void invoke("set_backing_volume", { volume: volumePercentToGain(backingVolume) }).catch((e) => message(String(e), true)); }, [backingVolume, message]);
   useEffect(() => { void invoke("set_metronome_volume", { volume: volumePercentToGain(metronomeVolume) }).catch((e) => message(String(e), true)); }, [metronomeVolume, message]);
-  useEffect(() => {
-    let cancelled = false;
-    void invoke<CustomPaletteChord[]>("list_library_custom_chords")
-      .then((entries) => { if (!cancelled) setLibraryCustomChords(entries); })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [libraryVersion]);
-
-  const voicingQuery = useMemo(() => createLatestQuery<Voicings>(), []);
-  useEffect(() => {
-    const names: string[] = JSON.parse(voicingRequest);
-    if (!names.length) {
-      voicingQuery.cancel();
-      return;
-    }
-    void voicingQuery.run(() => invoke<Voicings>("score_chord_voicings", { names })).then((result) => {
-      if (result.stale) return;
-      if (result.ok) {
-        setVoicings(result.value);
-        setVoicingRequestDone(voicingRequest);
-      } else {
-        setVoicingRequestDone(voicingRequest);
-        message(`无法载入部分和弦指法。 ${String(result.error)}`, true);
-      }
-    });
-    return () => voicingQuery.cancel();
-  }, [voicingRequest, message, voicingQuery]);
 
   const clearRevealLine = useCallback(() => setRevealLine(undefined), []);
   const clearRevealTab = useCallback(() => setRevealTab(undefined), []);
@@ -1252,7 +1218,7 @@ export function App() {
               <LazyModuleBoundary label="每日练功" fallback={lazyFallback}>
                 <TheoryStudio key="mode-drill" mode="drill" initialPanel="drill"
                   initialTone={composeTone}
-                  onToneChange={(next) => { setComposeTone(next); localStorage.setItem("stringnote.composeTone", next); }}
+                  onToneChange={(next) => { setComposeTone(next); saveComposeTonePreference(next); }}
                   insertDrill={current && !busy ? async (source) => {
                     const updated = await mutate("edit_tab", { edit: { kind: "insertSection", source, placement: { kind: "outro" } } },
                       "练习六线谱已插入当前曲谱末尾，可撤销。");
@@ -1271,7 +1237,7 @@ export function App() {
                   initialPanel={inspectChord ? "anatomy" : songGroove ? "groove" : "lessons"}
                   initialChord={inspectChord}
                   initialTone={composeTone}
-                  onToneChange={(next) => { setComposeTone(next); localStorage.setItem("stringnote.composeTone", next); }}
+                  onToneChange={(next) => { setComposeTone(next); saveComposeTonePreference(next); }}
                   songGroove={songGroove}
                   onOpenTuner={() => toggleDrawer("tuner")}
                   songContext={{ key: current?.score.SelectedKey || current?.score.OriginalKey, capo: current?.score.Capo, fingeringKey: !!current?.score.SelectedKey }}
@@ -1360,7 +1326,7 @@ export function App() {
                       customKey={customKey}
                       palette={palette}
                       customChords={allCustomChords}
-                      composeVoicings={composeVoicings}
+                      composeVoicings={activeVoicings}
                       setEditingPaletteChord={(entry) => { if (entry) closeSideDrawers(); setEditingPaletteChord(entry); }}
                       onRemoveCustomChord={async (key, name) => {
                         let ok = false;
@@ -1471,7 +1437,7 @@ export function App() {
                     setPickedChord={setPickedChord}
                     palette={palette}
                     stamp={stamp}
-                    composeVoicings={composeVoicings}
+                    composeVoicings={activeVoicings}
                     composeTone={composeTone}
                     lyricTool={lyricTool}
                     setLyricTool={setLyricTool}

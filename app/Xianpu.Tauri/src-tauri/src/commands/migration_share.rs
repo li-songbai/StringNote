@@ -1,4 +1,5 @@
-use super::{check_dialog_path, upload};
+use super::{check_dialog_path, upload, with_library};
+use crate::platform;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -67,13 +68,11 @@ pub(crate) fn import_legacy_backing(
                 .ok()
                 .map(|track| track.duration())
         });
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .import_legacy_backing_scoped(&snapshot, source_dir, song_id.as_deref(), |bytes| {
+    Ok(with_library(&library, |lib| {
+        lib.import_legacy_backing_scoped(&snapshot, source_dir, song_id.as_deref(), |bytes| {
             stringnote_library::lookup_probed_duration(&durations, bytes)
         })
-        .map_err(|error| error.to_string())
+    })?)
 }
 
 #[tauri::command(async)]
@@ -82,22 +81,18 @@ pub(crate) fn import_legacy_library(
     request: Request<'_>,
 ) -> Result<LegacyImport, String> {
     let bytes = upload(&request, 128 * 1024 * 1024)?;
-    let mut library = library.lock().map_err(|error| error.to_string())?;
-    if bytes.starts_with(b"SQLite format 3\0") {
-        library.import_legacy_snapshot(&bytes)
-    } else {
-        library.import_legacy_json(&bytes)
-    }
-    .map_err(|error| error.to_string())
-}
-
-fn default_legacy_wpf_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Xianpu"))
+    Ok(with_library(&library, |lib| {
+        if bytes.starts_with(b"SQLite format 3\0") {
+            lib.import_legacy_snapshot(&bytes)
+        } else {
+            lib.import_legacy_json(&bytes)
+        }
+    })?)
 }
 
 #[tauri::command(async)]
 pub(crate) fn detect_legacy_wpf_library() -> Option<LegacyLibraryDetection> {
-    let default_dir = default_legacy_wpf_dir()?;
+    let default_dir = platform::default_legacy_wpf_dir()?;
     detect_legacy_wpf_library_in(&default_dir)
 }
 
@@ -108,7 +103,7 @@ pub(crate) fn migrate_legacy_wpf_directory(
     directory: String,
 ) -> Result<LegacyMigrationReport, String> {
     let source = PathBuf::from(directory.trim());
-    let default_dir = default_legacy_wpf_dir();
+    let default_dir = platform::default_legacy_wpf_dir();
     {
         let detected = default_dir
             .as_deref()
@@ -131,11 +126,9 @@ pub(crate) fn migrate_legacy_wpf_directory(
         duration_for,
     )
     .map_err(|error| error.to_string())?;
-    let report = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .apply_prepared_legacy_migration(prepared, duration_for)
-        .map_err(|error| error.to_string())?;
+    let report = with_library(&library, |lib| {
+        lib.apply_prepared_legacy_migration(prepared, duration_for)
+    })?;
     Ok(report)
 }
 

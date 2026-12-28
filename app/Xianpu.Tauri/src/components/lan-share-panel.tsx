@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Copy, Image, Radio, ScanLine, Send } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,11 +10,12 @@ import { usePlatform } from "@/platform";
 import { canvasPng } from "@/print";
 import { subscribeAndroidBeforePause } from "@/platform/android";
 import { acquireMulticast, type ReleaseMulticast } from "@/platform/android-multicast";
+import { createLanReceiverSessionController, type LanInviteSession } from "@/services/lan-session";
 import { writeShareClipboard } from "@/share-code";
 import type { Score } from "@/score";
 import type { Message } from "@/session";
 
-type Invite = { invite: string; device_id: string; bind_ip?: string; discovery_available?: boolean };
+type Invite = LanInviteSession;
 type LanInterface = { ip: string; label: string };
 type Incoming = { id: string; title: string; bytes: number };
 type ReceiverStatus = { running: boolean; incoming?: Incoming | null; phase?: string };
@@ -25,13 +26,13 @@ type Action = "start" | "scan" | "camera" | "send" | "find" | "accept" | "reject
 const MAX_INVITE_LENGTH = 2048;
 const LOCAL_ACCESS_DENIED = "未允许本地网络访问。你可以走原有口令或文件分享。";
 
+let sending = false;
 // Serialize native listen transitions across closing and reopening the sheet.
 // An old sheet's stop cannot race ahead of its own in-flight start.
-let transitions: Promise<void> = Promise.resolve();
-let sending = false;
-function receiverTransition<T>(action: () => Promise<T>): Promise<T> {
-  const next = transitions.then(action);
-  transitions = next.then(() => undefined, () => undefined);
+let sharedLanTransitions: Promise<void> = Promise.resolve();
+function serializeLanTransition<T>(action: () => Promise<T>): Promise<T> {
+  const next = sharedLanTransitions.then(action);
+  sharedLanTransitions = next.then(() => undefined, () => undefined);
   return next;
 }
 
@@ -86,36 +87,30 @@ export function LanSharePanel({ score, message, onImported }: {
 
   const alive = useRef(false);
   const action = useRef<Action | undefined>(undefined);
-  const wantsReceiver = useRef(false);
-  const receiverGeneration = useRef(0);
-  const receiverMulticast = useRef<ReleaseMulticast | undefined>(undefined);
   const scanGeneration = useRef(0);
   const cameraAvailable = androidPractice && mode === "send" && !!score;
 
-  useLayoutEffect(() => () => { ++scanGeneration.current; }, [cameraAvailable]);
+  const sessionController = useMemo(() => createLanReceiverSessionController({
+    lanStart: (bindIp) => invoke<Invite>("lan_start", { bindIp }),
+    lanStop: () => invoke("lan_stop"),
+    acquireMulticast: androidPractice ? () => acquireMulticast() : undefined,
+    revokeObjectUrl: (url) => URL.revokeObjectURL(url),
+    serialize: serializeLanTransition,
+  }), [androidPractice]);
 
-  async function stopNativeReceiver() {
-    try {
-      await invoke("lan_stop");
-    } finally {
-      const release = receiverMulticast.current;
-      receiverMulticast.current = undefined;
-      await release?.();
-    }
-  }
+  useLayoutEffect(() => () => { ++scanGeneration.current; }, [cameraAvailable]);
 
   useEffect(() => {
     alive.current = true;
     const stopSession = () => {
-      if (!wantsReceiver.current) return;
-      wantsReceiver.current = false;
-      ++receiverGeneration.current;
+      if (!sessionController.wantsReceiver && !sessionController.hasMulticastLease) return;
+      sessionController.cancelAndCleanup();
       if (alive.current) {
         setReceiver(undefined);
         setIncoming(undefined);
+        setQrSrc("");
         setDetail("已停止接收，请回到页面后重新开启。");
       }
-      void receiverTransition(stopNativeReceiver).catch(() => {});
     };
     const visibility = () => { if (document.hidden) stopSession(); };
     const unsubscribe = androidPractice ? subscribeAndroidBeforePause(stopSession) : undefined;
@@ -128,14 +123,14 @@ export function LanSharePanel({ score, message, onImported }: {
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", stopSession);
     };
-  }, [androidPractice]);
+  }, [androidPractice, sessionController]);
 
   useEffect(() => {
     setQrSrc("");
     setQrError(false);
+    sessionController.revokeTrackedUrl();
     if (!receiver) return;
     let done = false;
-    let url: string | undefined;
     const canvas = document.createElement("canvas");
     void QRCode.toCanvas(canvas, receiver.invite, {
       width: 720,
@@ -145,16 +140,17 @@ export function LanSharePanel({ score, message, onImported }: {
     }).then(() => canvasPng(canvas)).then((blob) => {
       if (done) return;
       // Tauri's existing image CSP allows blob: but not data: URLs.
-      url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      sessionController.trackQrObjectUrl(url);
       setQrSrc(url);
     }).catch(() => {
       if (!done) setQrError(true);
     });
     return () => {
       done = true;
-      if (url) URL.revokeObjectURL(url);
+      sessionController.revokeTrackedUrl();
     };
-  }, [receiver]);
+  }, [receiver, sessionController]);
 
   useEffect(() => {
     if (!receiver) return;
@@ -163,24 +159,21 @@ export function LanSharePanel({ score, message, onImported }: {
     const poll = async () => {
       try {
         const status = await invoke<ReceiverStatus>("lan_poll");
-        if (dead || !wantsReceiver.current) return;
+        if (dead || !sessionController.wantsReceiver) return;
         if (!status.running) {
-          wantsReceiver.current = false;
-          ++receiverGeneration.current;
+          sessionController.cancelAndCleanup();
           setReceiver(undefined);
           setIncoming(undefined);
-          void receiverTransition(stopNativeReceiver).catch(() => {});
           if (!action.current) setDetail(status.phase === "expired" || status.phase === "timeout"
             ? "连接已超时，需要时请重新开启接收。" : "接收已结束。需要继续时，请重新开启。");
           return;
         }
         setIncoming(status.incoming ?? undefined);
       } catch {
-        if (dead || !wantsReceiver.current) return;
-        wantsReceiver.current = false;
+        if (dead || !sessionController.wantsReceiver) return;
+        sessionController.cancelAndCleanup();
         setIncoming(undefined);
         setReceiver(undefined);
-        void receiverTransition(stopNativeReceiver).catch(() => {});
         setError("无法读取接收状态，已停止。可重新开启接收。");
         return;
       }
@@ -191,7 +184,7 @@ export function LanSharePanel({ score, message, onImported }: {
       dead = true;
       window.clearTimeout(timer);
     };
-  }, [receiver]);
+  }, [receiver, sessionController]);
 
   function begin(next: Action): boolean {
     if (action.current) return false;
@@ -217,11 +210,11 @@ export function LanSharePanel({ score, message, onImported }: {
 
   async function startReceiving() {
     if (stopping || !begin("start")) return;
-    const generation = ++receiverGeneration.current;
+    const generation = sessionController.nextGeneration();
     try {
       if (!await allowNetwork()) return;
       const available = await invoke<LanInterface[]>("lan_interfaces");
-      if (!alive.current || document.hidden || generation !== receiverGeneration.current) return;
+      if (!alive.current || document.hidden || generation !== sessionController.generation) return;
       if (!available.length) {
         setError("未找到可用的本地网络。请连到与对方可互访的网络后重试。");
         return;
@@ -233,19 +226,12 @@ export function LanSharePanel({ score, message, onImported }: {
         return;
       }
       const selectedIp = available.length === 1 ? available[0].ip : bindIp;
-      wantsReceiver.current = true;
-      const session = await receiverTransition(async () => {
-        if (!wantsReceiver.current || generation !== receiverGeneration.current) return undefined;
-        if (androidPractice) receiverMulticast.current = await acquireMulticast();
-        if (!wantsReceiver.current || generation !== receiverGeneration.current) return undefined;
-        return invoke<Invite>("lan_start", { bindIp: selectedIp });
-      });
-      if (!session || !alive.current || generation !== receiverGeneration.current) return;
-      setReceiver(session);
+      const started = await sessionController.start(selectedIp, generation);
+      if (started.status !== "started" || !alive.current) return;
+      setReceiver(started.session);
     } catch {
-      if (!alive.current || generation !== receiverGeneration.current) return;
-      wantsReceiver.current = false;
-      void receiverTransition(stopNativeReceiver).catch(() => {});
+      if (!alive.current || generation !== sessionController.generation) return;
+      sessionController.cancelAndCleanup();
       setError("开启接收失败。请检查本地网络权限和连接。");
     } finally {
       end();
@@ -253,25 +239,22 @@ export function LanSharePanel({ score, message, onImported }: {
   }
 
   async function stopReceiving() {
-    if (!wantsReceiver.current) return;
-    wantsReceiver.current = false;
-    ++receiverGeneration.current;
+    if (!sessionController.wantsReceiver) return;
     setStopping(true);
     setReceiver(undefined);
     setIncoming(undefined);
     try {
-      await receiverTransition(stopNativeReceiver);
+      await sessionController.stop({ restoreFlagOnError: true });
     } catch {
-      wantsReceiver.current = true;
       if (alive.current) setError("无法确认接收已停止。可关闭分享面板重试停止。");
-      else void receiverTransition(stopNativeReceiver).catch(() => {});
+      else sessionController.cancelAndCleanup();
     } finally {
       if (alive.current) setStopping(false);
     }
   }
 
   async function copyInvite() {
-    if (!receiver || !wantsReceiver.current) return;
+    if (!receiver || !sessionController.wantsReceiver) return;
     try {
       await writeShareClipboard(async () => receiver.invite, macosShell);
       if (alive.current) setDetail("已复制连接口令。只发送给这次要传谱的人。");

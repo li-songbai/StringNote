@@ -1,6 +1,8 @@
 pub(crate) mod backing_bind;
 #[cfg(test)]
 mod ipc_contract_tests;
+#[cfg(test)]
+mod p17_tests;
 pub(crate) mod library;
 pub(crate) mod migration_share;
 pub(crate) mod score;
@@ -9,15 +11,264 @@ pub(crate) mod theory;
 use crate::backing::{BackingInfo, BackingState};
 use serde::Serialize;
 use std::{
-    io::Cursor,
+    fmt,
+    io::{Cursor, Read},
+    path::Path,
     sync::{Arc, Mutex},
 };
-use stringnote_library::{Entry, HistoryState, Library};
-use stringnote_score::{PracticePack, Score, decode_score_file};
+use stringnote_library::{Entry, HistoryState, Library, ScoreState};
+use stringnote_score::{PracticePack, Score, decode_json, decode_score_file};
 use tauri::ipc::{InvokeBody, Request};
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const STALE_ACTIVATION_ERROR: &str = "曲谱切换请求已过期。";
+
+/// Structured error category for Rust command flows.
+///
+/// Tauri IPC commands still return user-facing Chinese `String` messages via
+/// `From<CommandError> for String` to preserve frontend compatibility, while
+/// shared command helpers and tests can inspect `CommandError::kind()` directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandErrorKind {
+    VersionConflict,
+    Cancelled,
+    FileError,
+    DeviceUnavailable,
+    Validation,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommandError {
+    kind: CommandErrorKind,
+    message: String,
+}
+
+impl CommandError {
+    pub(crate) fn new(kind: CommandErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn version_conflict(message: impl Into<String>) -> Self {
+        Self::new(CommandErrorKind::VersionConflict, message)
+    }
+
+    pub(crate) fn cancelled(message: impl Into<String>) -> Self {
+        Self::new(CommandErrorKind::Cancelled, message)
+    }
+
+    pub(crate) fn file_error(message: impl Into<String>) -> Self {
+        Self::new(CommandErrorKind::FileError, message)
+    }
+
+    pub(crate) fn validation(message: impl Into<String>) -> Self {
+        Self::new(CommandErrorKind::Validation, message)
+    }
+
+    pub(crate) fn from_message(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let kind = classify_command_error(&message);
+        Self { kind, message }
+    }
+
+    pub(crate) fn from_io(error: std::io::Error) -> Self {
+        Self::file_error(error.to_string())
+    }
+
+    pub(crate) fn kind(&self) -> CommandErrorKind {
+        self.kind
+    }
+
+    #[cfg(test)]
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<CommandError> for String {
+    fn from(error: CommandError) -> Self {
+        error.message
+    }
+}
+
+pub(crate) fn classify_command_error(message: &str) -> CommandErrorKind {
+    let lower = message.to_ascii_lowercase();
+    if message.contains(STALE_ACTIVATION_ERROR)
+        || message.contains(crate::backing::coordinator::PLAYBACK_CANCELLED)
+        || message.contains("已过期")
+        || message.contains("已取消")
+        || message.contains("播放已替换")
+    {
+        return CommandErrorKind::Cancelled;
+    }
+    if message.contains("曲谱已更新")
+        || message.contains("曲谱刚刚更新")
+        || message.contains("请重新打开")
+        || message.contains("请刷新曲库")
+        || message.contains("版本无效")
+    {
+        return CommandErrorKind::VersionConflict;
+    }
+    if message.contains("音频输出")
+        || message.contains("输出设备")
+        || message.contains("音频设备")
+        || message.contains("声卡")
+        || message.contains("麦克风")
+        || message.contains("没有可用的音频")
+        || lower.contains("no output device")
+        || lower.contains("audio device")
+        || lower.contains("stream error")
+    {
+        return CommandErrorKind::DeviceUnavailable;
+    }
+    if message.contains("找不到")
+        || message.contains("文件缺失")
+        || message.contains("文件损坏")
+        || message.contains("内容已损坏")
+        || message.contains("只读")
+        || message.contains("没有权限")
+        || message.contains("无法读取")
+        || message.contains("无法写入")
+        || message.contains("系统文件选择器")
+        || lower.contains("os error")
+        || lower.contains("permission denied")
+        || lower.contains("no such file")
+    {
+        return CommandErrorKind::FileError;
+    }
+    if message.contains("请选择")
+        || message.contains("请输入")
+        || message.contains("缺少")
+        || message.contains("无效")
+        || message.contains("不能超过")
+        || message.contains("须在")
+        || message.contains("不一致")
+        || message.contains("无法播放")
+        || message.contains("没有伴奏")
+        || message.contains("没有可解除")
+        || message.contains("不是弦笺")
+        || message.contains("已存在")
+        || message.contains("已保留")
+    {
+        return CommandErrorKind::Validation;
+    }
+    CommandErrorKind::Internal
+}
+
+/// Acquire `Mutex<Library>` for a single DB operation, release it immediately upon return,
+/// and classify any lock or domain error into `CommandError`.
+///
+/// Callers must never acquire `BackingState` or perform slow audio/file I/O inside `f`.
+pub(crate) fn with_library<T, E: fmt::Display>(
+    library: &Mutex<Library>,
+    f: impl FnOnce(&mut Library) -> Result<T, E>,
+) -> Result<T, CommandError> {
+    let mut guard = library
+        .lock()
+        .map_err(|error| CommandError::new(CommandErrorKind::Internal, error.to_string()))?;
+    f(&mut guard).map_err(|error| CommandError::from_message(error.to_string()))
+}
+
+pub(crate) fn edit_score_in_library(
+    library: &Mutex<Library>,
+    id: &str,
+    revision: i64,
+    apply: impl FnOnce(&mut Score) -> Result<(), &'static str>,
+) -> Result<ScoreState, CommandError> {
+    with_library(library, |lib| lib.edit(id, revision, apply))
+}
+
+/// Export a revision-checked score JSON under a short `Mutex<Library>` critical section,
+/// then decode the JSON outside the lock.
+pub(crate) fn load_decoded_score(
+    library: &Mutex<Library>,
+    id: &str,
+    revision: i64,
+) -> Result<Score, CommandError> {
+    let json = with_library(library, |lib| lib.export_score(id, revision))?;
+    decode_json(json.as_bytes()).map_err(|error| CommandError::from_message(error.to_string()))
+}
+
+/// Load a revision-checked score entry for archive export/sharing:
+/// reads SQLite metadata under a short `Mutex<Library>` lock, verifies revision,
+/// releases `Mutex<Library>`, and only then reads any attached audio file from disk.
+pub(crate) fn load_practice_pack_for_export(
+    library: &Mutex<Library>,
+    id: &str,
+    revision: i64,
+) -> Result<Entry, CommandError> {
+    let mut entry = with_library(library, |lib| lib.load_for_playback(id))?;
+    if entry.revision != revision {
+        return Err(CommandError::version_conflict("曲谱已更新，请重新打开。"));
+    }
+    if let Some(path) = entry.audio_path.as_ref() {
+        if !path.is_file() {
+            return Err(CommandError::file_error("伴奏文件缺失。"));
+        }
+        let audio = std::fs::read(path).map_err(CommandError::from_io)?;
+        entry.pack.audio = Some(audio);
+    }
+    Ok(entry)
+}
+
+/// Split a `NUL`-delimited binary IPC payload into `(header_bytes, body_bytes)`.
+pub(crate) fn split_nul_framed_payload<'a>(
+    payload: &'a [u8],
+    header_limit: Option<usize>,
+    missing_header_message: &str,
+) -> Result<(&'a [u8], &'a [u8]), CommandError> {
+    let search_slice = match header_limit {
+        Some(limit) => &payload[..payload.len().min(limit)],
+        None => payload,
+    };
+    let separator = search_slice
+        .iter()
+        .position(|&byte| byte == 0)
+        .ok_or_else(|| CommandError::validation(missing_header_message))?;
+    Ok((&payload[..separator], &payload[separator + 1..]))
+}
+
+/// Read, validate, decode, persist, and activate a score or practice pack from a local file path.
+///
+/// File I/O and audio decode validation run strictly outside `Mutex<Library>` and `BackingState`.
+pub(crate) fn import_score_file_from_path(
+    path: &Path,
+    library: &Mutex<Library>,
+    backing: &BackingState,
+    activation_seq: Option<u64>,
+) -> Result<ImportedScore, CommandError> {
+    if !path.is_file() {
+        return Err(CommandError::file_error("找不到要打开的曲谱或练琴包。"));
+    }
+    let file = std::fs::File::open(path).map_err(CommandError::from_io)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(CommandError::from_io)?;
+    if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
+        return Err(CommandError::validation("请选择 64 MiB 以内的非空曲谱或练琴包。"));
+    }
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if (name.ends_with(".xianpu.zip") || name.ends_with(".xianpupack")) != bytes.starts_with(b"PK") {
+        return Err(CommandError::validation("文件内容与曲谱或练琴包的后缀不一致。"));
+    }
+    let pack = decode_imported_score(&bytes).map_err(CommandError::from_message)?;
+    store_import_with_seq(pack, library, backing, activation_seq)
+        .map_err(CommandError::from_message)
+}
 
 #[derive(Serialize)]
 pub(crate) struct ImportedScore {
@@ -167,12 +418,9 @@ pub(crate) fn store_import_with_seq(
     backing: &BackingState,
     activation_seq: Option<u64>,
 ) -> Result<ImportedScore, String> {
+    // Decode/playability validation runs strictly before acquiring Mutex<Library>.
     validate_practice_pack_audio(&pack)?;
-    let entry = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .import(pack)
-        .map_err(|error| error.to_string())?;
+    let entry = with_library(library, |lib| lib.import(pack))?;
     activate_with_seq(entry, backing, activation_seq)
 }
 

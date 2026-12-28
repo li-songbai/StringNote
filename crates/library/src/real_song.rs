@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 
 pub(crate) const DECK_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS real_song_tracks (
@@ -169,13 +170,20 @@ impl Library {
         Ok(())
     }
 
-    pub fn real_song_audio(&self, id: &str) -> Result<Vec<u8>> {
+    /// Resolve the on-disk asset path and expected byte length under the library lock
+    /// so callers can perform disk I/O and SHA-256 verification outside `Mutex<Library>`.
+    pub fn real_song_audio_ref(&self, id: &str) -> Result<(PathBuf, i64)> {
         if !valid_key(id) { return Err("真歌资源编号无效。".into()); }
         let size: i64 = self.conn.query_row(
             "SELECT a.size FROM real_song_tracks t JOIN media_assets a ON a.sha256 = t.sha256 WHERE t.sha256 = ?1",
             [id], |row| row.get(0),
         ).optional()?.ok_or("真歌已移除。")?;
-        self.verified_deck_audio(id, size)
+        Ok((self.assets.join(id), size))
+    }
+
+    pub fn real_song_audio(&self, id: &str) -> Result<Vec<u8>> {
+        let (path, size) = self.real_song_audio_ref(id)?;
+        read_verified_real_song_audio(&path, id, size)
     }
 
     fn verify_deck_audio_file(&self, id: &str, size: i64) -> Result<()> {
@@ -188,20 +196,6 @@ impl Library {
             return Err("本机真歌音频校验失败。".into());
         }
         Ok(())
-    }
-
-    fn verified_deck_audio(&self, id: &str, size: i64) -> Result<Vec<u8>> {
-        let path = self.assets.join(id);
-        let info = fs::symlink_metadata(&path).map_err(|_| "本机真歌音频文件缺失。")?;
-        if !info.is_file() || size < 1 || info.len() != size as u64 || info.len() > MAX_DECK_AUDIO_BYTES as u64 {
-            return Err("本机真歌音频大小与曲库索引不一致。".into());
-        }
-        let mut bytes = Vec::with_capacity(size as usize);
-        std::io::Read::take(fs::File::open(&path)?, size as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as i64 != size || hex_digest(&bytes) != id {
-            return Err("本机真歌音频校验失败。".into());
-        }
-        Ok(bytes)
     }
 
     // Merge on the staged backup before replacing the SQLite library. Files referenced
@@ -223,4 +217,18 @@ impl Library {
         tx.commit()?;
         Ok(count)
     }
+}
+
+/// Read and SHA-256 verify a real-song audio asset directly from disk without holding `Library`.
+pub fn read_verified_real_song_audio(path: &Path, id: &str, size: i64) -> Result<Vec<u8>> {
+    let info = fs::symlink_metadata(path).map_err(|_| "本机真歌音频文件缺失。")?;
+    if !info.is_file() || size < 1 || info.len() != size as u64 || info.len() > MAX_DECK_AUDIO_BYTES as u64 {
+        return Err("本机真歌音频大小与曲库索引不一致。".into());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    std::io::Read::take(fs::File::open(path)?, size as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as i64 != size || hex_digest(&bytes) != id {
+        return Err("本机真歌音频校验失败。".into());
+    }
+    Ok(bytes)
 }

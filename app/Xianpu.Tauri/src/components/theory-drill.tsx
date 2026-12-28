@@ -28,6 +28,8 @@ import { Toggle } from "@/components/ui/toggle";
 import { cagedShapeColors, cagedShapeMeta, defaultDrillPosition, drillBackingBars, drillBoardConstraint, drillBoardSpotlight, drillPickDirection, drillPresets, drillPlaybackRange, drillScore, drillStepBeatBounds, drillTimeline, drillWindow, followsBoardScale, generateDrill, isLickPreset, normalizeDrillBpm, pinnedCagedLetter, resolveDrillPreset, resolveDrillShape, supportsDrill3nps, usesDrillPosition, type CagedShapeLetter, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillFeel, type DrillOptions, type DrillPositionBounds, type DrillRecipe, type DrillStep } from "@/theory-drill";
 import { createDrillAudioLease, type DrillAudioLease } from "@/drill-audio-focus";
 import { appendDrillSession, buildWorkbookScore, drillStats, stampDrillSpeed } from "@/theory-drill-log";
+import { summarizeDrillProgress } from "@/services/theory-session";
+import { readDrillCountInPreference, saveDrillCountInPreference } from "@/services/preferences";
 import { drawScore, layoutScore, type Score } from "@/score";
 import { canvasPng, renderPdf } from "@/print";
 import { DrillGrowth } from "@/components/drill-growth";
@@ -170,14 +172,9 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   const [backingOn, setBackingOn] = useState(true);
   const metro = backingOn && hasBacking ? clickWithBand : clickSolo;
   const setMetro = backingOn && hasBacking ? setClickWithBand : setClickSolo;
-  const [preRoll, setPreRoll] = useState(() => {
-    // The previous version wrote its default "off" even without a user choice.
-    try { return localStorage.getItem("stringnote.drill.count-in.v2") !== "off"; }
-    catch { return true; }
-  });
+  const [preRoll, setPreRoll] = useState(() => readDrillCountInPreference());
   useEffect(() => {
-    try { localStorage.setItem("stringnote.drill.count-in.v2", preRoll ? "on" : "off"); }
-    catch { /* The toggle still works for the current session. */ }
+    saveDrillCountInPreference(preRoll);
   }, [preRoll]);
   const [volume, setVolume] = useState(false);
   const demoVolume = usePracticeVolumes((value) => value.audition);
@@ -293,47 +290,10 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
   }, [demo, drill, tone]);
   const timeline = useMemo(() => drillTimeline(preset, drill), [preset, drill]);
   const stats = useMemo(() => drillStats(records, preset.id, new Date(), legacy), [records, preset.id, legacy]);
-  const bestBpms = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const item of legacy?.bests ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    for (const item of legacy?.speeds ?? []) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    for (const item of records) map[item.presetId] = Math.max(map[item.presetId] ?? 0, item.bpm);
-    return map;
-  }, [records, legacy]);
-  const practicedIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of legacy?.bests ?? []) set.add(item.presetId.toLowerCase());
-    for (const item of legacy?.speeds ?? []) set.add(item.presetId.toLowerCase());
-    for (const item of records) set.add(item.presetId.toLowerCase());
-    return set;
-  }, [records, legacy]);
-  const partMetaByGroup = useMemo(() => {
-    const map = new Map<string, {
-      drills: (typeof drillPresets)[number][];
-      licks: (typeof drillPresets)[number][];
-      doneDrills: number;
-      lickDone: boolean;
-      completed: boolean;
-      nextUnpracticed?: (typeof drillPresets)[number];
-    }>();
-    for (const group of groups) {
-      const items = drillPresets.filter((entry) => entry.group === group);
-      const drills = items.filter((entry) => !isLickPreset(entry));
-      const licks = items.filter((entry) => isLickPreset(entry));
-      const doneDrills = drills.filter((entry) => practicedIds.has(entry.id.toLowerCase())).length;
-      const lickDone = licks.length > 0 && licks.every((entry) => practicedIds.has(entry.id.toLowerCase()));
-      const nextUnpracticed = drills.find((entry) => !practicedIds.has(entry.id.toLowerCase()));
-      map.set(group, {
-        drills,
-        licks,
-        doneDrills,
-        lickDone,
-        completed: doneDrills === drills.length && lickDone,
-        nextUnpracticed,
-      });
-    }
-    return map;
-  }, [practicedIds]);
+  const { bestBpms, practicedIds, partMetaByGroup } = useMemo(
+    () => summarizeDrillProgress(records, legacy, drillPresets),
+    [records, legacy],
+  );
   const currentPartMeta = partMetaByGroup.get(catalogPreset.group);
   const currentPartLick = currentPartMeta?.licks.find((entry) => !practicedIds.has(entry.id.toLowerCase()))
     ?? currentPartMeta?.licks[0];
@@ -476,7 +436,16 @@ export function TheoryDrill({ root, boardScale = "major", boardLayer = "caged", 
       const activeBackingBars = backingOn ? drillBackingBars(activePreset, root) : [];
       setPreparingAudio(demo || activeBackingBars.length > 0);
       await audio.resume();
-      if (!await focus.acquire() || player.current !== active) return;
+      const acquired = await focus.acquire();
+      if (player.current !== active) return;
+      if (!acquired) {
+        stop();
+        if (station) {
+          setWorkout(null);
+          setTimeLeft(0);
+        }
+        return;
+      }
       const [sampleMap, backingSampleMap] = await Promise.all([
         demo
           ? loadGuitarSamples(audio, sequence.flatMap((item) => item.notes.map((n) => n.midi)), tone)

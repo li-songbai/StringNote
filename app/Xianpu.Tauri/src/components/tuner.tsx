@@ -5,53 +5,32 @@ import { isAndroidUi, requestAndroidMicrophone, subscribeAndroidInterruption } f
 import { webAudioOutput } from "@/web-audio-output";
 import { loadGuitarSamples } from "@/guitar-sample-bank";
 import { readPracticeGain, readPracticeVolume } from "@/session";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Check, Lock, Mic, RotateCcw, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { detectPitch, medianNumber, recentSignalRms, signalLevel, targetPitch } from "@/pitch";
 import { guitarTunings, midiFrequency, noteName } from "@/tunings";
+import { createTunerDeviceController, type TunerInputDevice } from "@/services/tuner-device";
+import {
+  parseTunerA4,
+  readTunerA4StringPreference,
+  readTunerPresetPreference,
+  saveTunerA4Preference,
+  saveTunerPresetPreference,
+} from "@/services/preferences";
 
 type Preset = keyof typeof guitarTunings | "chromatic";
 type Reading = { frequency: number; midi: number; detectedMidi: number; cents: number; string: number | null };
-type Capture = {
-  context: AudioContext;
-  stream?: MediaStream;
-  analyser?: AnalyserNode;
-  samples?: Float32Array<ArrayBuffer>;
-};
 
-const PRESET_KEY = "stringnote.tuner.preset";
-const A4_KEY = "stringnote.tuner.a4";
+const VALID_TUNER_PRESETS: readonly Preset[] = [...(Object.keys(guitarTunings) as (keyof typeof guitarTunings)[]), "chromatic"];
 const GAUGE_TICKS = [-50, -30, -15, -5, 0, 5, 15, 30, 50] as const;
 const MAX_NEEDLE_DEG = 52;
 
 function centsToNeedleAngle(cents: number): number {
   const clamped = Math.max(-50, Math.min(50, cents));
   return (clamped / 50) * MAX_NEEDLE_DEG;
-}
-
-function readSavedPreset(): Preset {
-  try {
-    const saved = localStorage.getItem(PRESET_KEY);
-    if (saved === "chromatic" || (saved && saved in guitarTunings)) return saved as Preset;
-  } catch { /* ignore storage errors */ }
-  return "standard";
-}
-
-function readSavedA4(): string {
-  try {
-    const saved = localStorage.getItem(A4_KEY);
-    const num = Number(saved);
-    if (saved && Number.isFinite(num) && num >= 410 && num <= 470) return saved;
-  } catch { /* ignore storage errors */ }
-  return "440";
-}
-
-function release(capture: Capture) {
-  capture.stream?.getTracks().forEach((track) => track.stop());
-  if (capture.context.state !== "closed") void capture.context.close().catch(() => {});
 }
 
 function captureError(error: unknown, macosShell: boolean) {
@@ -68,18 +47,36 @@ function captureError(error: unknown, macosShell: boolean) {
 
 export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void; compactAndroid?: boolean }) {
   const { macosShell } = usePlatform();
-  const [preset, setPreset] = useState<Preset>(readSavedPreset);
-  const [a4, setA4] = useState<string>(readSavedA4);
+  const [preset, setPreset] = useState<Preset>(() => readTunerPresetPreference(VALID_TUNER_PRESETS, "standard"));
+  const [a4, setA4] = useState<string>(() => readTunerA4StringPreference());
   const [locked, setLocked] = useState<number | null>(null);
   const [reading, setReading] = useState<Reading | null>(null);
   const [status, setStatus] = useState<"stopped" | "starting" | "listening">("stopped");
   const [referencePlaying, setReferencePlaying] = useState(false);
   const [error, setError] = useState("");
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [devices, setDevices] = useState<TunerInputDevice[]>([]);
   const [deviceId, setDeviceId] = useState("");
   const [tunedStrings, setTunedStrings] = useState<number[]>([]);
-  const capture = useRef<Capture | null>(null);
-  const reference = useRef<AudioContext | null>(null);
+  const deviceController = useMemo(() => createTunerDeviceController<MediaStream, AnalyserNode, AudioContext>({
+    createAudioContext: () => new AudioContext(),
+    hasMediaDevices: () => Boolean(navigator.mediaDevices?.getUserMedia),
+    enumerateDevices: async () => (await navigator.mediaDevices?.enumerateDevices()) ?? [],
+    getUserMedia: (selectedDevice) => navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(selectedDevice ? { deviceId: { exact: selectedDevice } } : {}),
+        channelCount: { ideal: 1 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      },
+      video: false,
+    }),
+    requestMicrophonePermission: () => requestAndroidMicrophone(),
+    stopCompetingAudition: () => { void invoke("stop_theory_audition").catch(() => undefined); },
+    subscribeDeviceChange: (listener) => {
+      const media = navigator.mediaDevices;
+      media?.addEventListener("devicechange", listener);
+      return () => { media?.removeEventListener("devicechange", listener); };
+    },
+    subscribeInterruption: (listener) => subscribeAndroidInterruption(listener),
+  }), []);
   const skipUntil = useRef(0);
   const needleRef = useRef<SVGGElement>(null);
   const levelBarRef = useRef<HTMLDivElement>(null);
@@ -118,16 +115,17 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
     pending: null,
   });
   const strings = preset === "chromatic" ? undefined : guitarTunings[preset].midi;
-  const calibration = Number(a4);
-  const validCalibration = Number.isFinite(calibration) && calibration >= 410 && calibration <= 470;
+  const parsedCalibration = parseTunerA4(a4);
+  const calibration = parsedCalibration ?? 440;
+  const validCalibration = parsedCalibration !== null;
 
   useEffect(() => {
-    try { localStorage.setItem(PRESET_KEY, preset); } catch { /* ignore */ }
+    saveTunerPresetPreference(preset);
   }, [preset]);
 
   useEffect(() => {
     if (!validCalibration) return;
-    try { localStorage.setItem(A4_KEY, a4); } catch { /* ignore */ }
+    saveTunerA4Preference(a4);
   }, [a4, validCalibration]);
 
   function resetReading() {
@@ -145,121 +143,69 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
   }
 
   function stop() {
-    const active = capture.current;
-    capture.current = null;
-    if (active) release(active);
+    deviceController.stop();
     envelope.current = { prevRms: 0, prev2Rms: 0, peakRms: 0, attackBlankUntil: 0, muteBlankUntil: 0 };
     targetLevelRef.current = 0;
     setStatus("stopped");
     resetReading();
   }
 
-  useEffect(() => {
-    let active = true;
-    const media = navigator.mediaDevices;
-    async function refreshDevices() {
-      try {
-        const inputs = (await media?.enumerateDevices() ?? []).filter((item) => item.kind === "audioinput" && item.deviceId);
-        if (active) {
-          setDevices(inputs);
-          setDeviceId((selected) => inputs.some((item) => item.deviceId === selected) ? selected : "");
-        }
-      } catch {
-        if (active) setDevices([]);
-      }
-    }
-    void refreshDevices();
-    media?.addEventListener("devicechange", refreshDevices);
-    return () => {
-      active = false;
-      media?.removeEventListener("devicechange", refreshDevices);
-      const current = capture.current;
-      capture.current = null;
-      if (current) release(current);
-      const tone = reference.current;
-      reference.current = null;
-      if (tone) void tone.close().catch(() => {});
-    };
-  }, []);
-
-  const stopOnAndroidInterruption = useEffectEvent(() => {
-    if (status !== "stopped") stop();
-    const tone = reference.current;
-    reference.current = null;
-    if (tone && tone.state !== "closed") void tone.close().catch(() => {});
+  const onDeviceInterrupted = useEffectEvent(() => {
+    envelope.current = { prevRms: 0, prev2Rms: 0, peakRms: 0, attackBlankUntil: 0, muteBlankUntil: 0 };
+    targetLevelRef.current = 0;
+    setStatus("stopped");
     setReferencePlaying(false);
+    resetReading();
   });
-  useEffect(() => subscribeAndroidInterruption(() => stopOnAndroidInterruption()), []);
+
+  useEffect(() => {
+    const detach = deviceController.attachSubscriptions({
+      onDevices: (inputs) => {
+        setDevices(inputs);
+        setDeviceId((selected) => inputs.some((item) => item.deviceId === selected) ? selected : "");
+      },
+      onInterrupted: () => onDeviceInterrupted(),
+    });
+    return () => {
+      detach();
+      deviceController.dispose();
+    };
+  }, [deviceController]);
 
   async function start(selectedDevice = deviceId) {
     setError("");
-    if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus("starting");
+    const result = await deviceController.start(selectedDevice, () => {
+      envelope.current = { prevRms: 0, prev2Rms: 0, peakRms: 0, attackBlankUntil: 0, muteBlankUntil: 0 };
+      targetLevelRef.current = 0;
+      setStatus("stopped");
+      resetReading();
+      setError("麦克风连接已断开。");
+    });
+    if (result.status === "cancelled") return;
+    if (result.status === "unavailable") {
+      stop();
       setError("当前运行环境未提供麦克风访问。");
       return;
     }
-    const existing = capture.current;
-    if (existing) {
-      capture.current = null;
-      release(existing);
-    }
-    void invoke("stop_theory_audition").catch(() => undefined);
-    let next: Capture | undefined;
-    let systemGranted = false;
-    try {
-      next = { context: new AudioContext() };
-      capture.current = next;
-      setStatus("starting");
-      void next.context.resume().catch(() => {});
-      if (!await requestAndroidMicrophone()) {
-        if (capture.current === next) {
-          stop();
-          setError("未允许麦克风。可到系统设置 → 弦笺 → 权限打开麦克风。");
-        }
-        return;
-      }
-      if (capture.current !== next) return;
-      systemGranted = true;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...(selectedDevice ? { deviceId: { exact: selectedDevice } } : {}),
-          channelCount: { ideal: 1 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-        },
-        video: false,
-      });
-      next.stream = stream;
-      if (capture.current !== next) {
-        release(next);
-        return;
-      }
-      await next.context.resume();
-      if (capture.current !== next) return;
-      const analyser = next.context.createAnalyser();
-      analyser.fftSize = next.context.sampleRate > 48_000 ? 16_384 : 8192;
-      next.context.createMediaStreamSource(stream).connect(analyser);
-      next.analyser = analyser;
-      next.samples = new Float32Array(analyser.fftSize);
-      for (const track of stream.getAudioTracks()) {
-        track.addEventListener("ended", () => {
-          if (capture.current !== next) return;
-          stop();
-          setError("麦克风连接已断开。");
-        }, { once: true });
-      }
-      setStatus("listening");
-      void navigator.mediaDevices.enumerateDevices().then((items) => {
-        if (capture.current === next) setDevices(items.filter((item) => item.kind === "audioinput" && item.deviceId));
-      }).catch(() => {});
-    } catch (reason) {
-      if (next && capture.current !== next) return;
+    if (result.status === "permission_denied") {
       stop();
-      setError(isAndroidUi() && systemGranted && reason instanceof DOMException && reason.name === "NotAllowedError"
-        ? "系统已授权，但网页音频无法打开麦克风。请检查快捷设置里的「麦克风访问」是否打开，然后重试。"
-        : captureError(reason, macosShell));
+      setError("未允许麦克风。可到系统设置 → 弦笺 → 权限打开麦克风。");
+      return;
     }
+    if (result.status === "error") {
+      stop();
+      setError(isAndroidUi() && result.systemGranted && result.error instanceof DOMException && result.error.name === "NotAllowedError"
+        ? "系统已授权，但网页音频无法打开麦克风。请检查快捷设置里的「麦克风访问」是否打开，然后重试。"
+        : captureError(result.error, macosShell));
+      return;
+    }
+    setDevices(result.devices);
+    setStatus("listening");
   }
 
   const sampleLive = useEffectEvent(() => {
-    const active = capture.current;
+    const active = deviceController.activeCapture;
     if (!active?.analyser || !active.samples || !validCalibration) return;
     const now = performance.now();
     if (now < skipUntil.current) {
@@ -485,16 +431,13 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
       return;
     }
     const auditionGain = readPracticeGain("audition");
-    const previous = reference.current;
-    if (previous) void previous.close().catch(() => {});
     let context: AudioContext | undefined;
     try {
-      context = new AudioContext();
-      reference.current = context;
+      context = deviceController.replaceReferenceContext(new AudioContext());
       await context.resume();
-      if (reference.current !== context) return;
+      if (deviceController.referenceContext !== context) return;
       const samples = await loadGuitarSamples(context, [midi], "steel");
-      if (reference.current !== context) return;
+      if (deviceController.referenceContext !== context) return;
       skipUntil.current = performance.now() + 1250;
       setReferencePlaying(true);
       resetReading();
@@ -512,11 +455,12 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
         gain.gain.linearRampToValueAtTime(0.0005, now + duration);
         source.connect(gain).connect(webAudioOutput(context));
         source.onended = () => {
-          if (reference.current === context) {
-            reference.current = null;
+          if (deviceController.referenceContext === context) {
+            deviceController.closeReferenceTone();
             setReferencePlaying(false);
+          } else if (context?.state !== "closed") {
+            void context?.close().catch(() => {});
           }
-          if (context?.state !== "closed") void context?.close().catch(() => {});
         };
         source.start(now);
         source.stop(now + duration + 0.02);
@@ -530,20 +474,20 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
         oscillator.connect(gain).connect(webAudioOutput(context));
         oscillator.onended = () => {
-          if (reference.current === context) {
-            reference.current = null;
+          if (deviceController.referenceContext === context) {
+            deviceController.closeReferenceTone();
             setReferencePlaying(false);
+          } else if (context?.state !== "closed") {
+            void context?.close().catch(() => {});
           }
-          if (context?.state !== "closed") void context?.close().catch(() => {});
         };
         oscillator.start(now);
         oscillator.stop(now + 0.65);
       }
     } catch (reason) {
-      if (context && reference.current !== context) return;
-      reference.current = null;
+      if (context && deviceController.referenceContext !== context) return;
+      deviceController.closeReferenceTone();
       setReferencePlaying(false);
-      if (context) void context.close().catch(() => {});
       setError(`无法播放参考音：${String(reason)}`);
     }
   }

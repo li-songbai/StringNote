@@ -167,31 +167,33 @@ try {
 
 ### P1-5 前端按功能域迁移
 
-在切曲与导入用例稳定后分批推进。保留现有模块导出作为过渡，每次只迁移一条能独立验收的用户流程。
+在切曲与导入用例稳定后分批完成迁移，保留现有 `@/hooks/*` 与 `@/components/*` 导出作为过渡门面，各纯服务层均保持无 React / 无 WebView 且由自动化回归 [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 与 [ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts) 守卫：
 
-| 批次 | 迁移内容 | 完成标志 |
+| 批次 | 迁移内容 | 状态与落地位置 |
 | --- | --- | --- |
-| 1 · 曲库与外壳 | 从 [app.tsx](../app/Xianpu.Tauri/src/app.tsx) 和 [曲库管理](../app/Xianpu.Tauri/src/hooks/use-library-admin.ts) 分离查询、分类、导航、维护与弹窗 | 操作后台曲目不切换当前谱；启动、删除、恢复复用相同的激活规则 |
-| 2 · 写谱 | 归拢歌词、和弦、六线谱编辑及草稿保护；共享绘制逻辑继续供打印和练琴使用 | 写谱、练琴、PNG、PDF 使用同一版式规则；静态导出无选区和游标 |
-| 3 · 练琴与调音 | 分离播放控制、伴奏对齐、曲单导航、调音器设备生命周期 | 跨工作区只传递曲目与位置等必要信息；关闭工具释放麦克风和订阅 |
-| 4 · 乐理与练功 | 将题目生成、判分、练习进度和视图拆开；优先检查 `theory-drill.tsx` 与 `theory-studio.tsx` | 题目与判分可独立测试，切换课程后旧任务不更新新题，已有进度可读取 |
-| 5 · 分享与设置 | 分离传输会话、分享格式、设备偏好和设置表单 | 取消传输后清理临时资源；旧偏好可迁移，平台缺少能力时有可用回退 |
+| 1 · 曲库与外壳 | 从 [app.tsx](../app/Xianpu.Tauri/src/app.tsx) 和 [曲库管理](../app/Xianpu.Tauri/src/hooks/use-library-admin.ts) 分离查询、分类、导航、维护与弹窗 | **已完成** · 拆分 [use-library-catalog.ts](../app/Xianpu.Tauri/src/features/library/use-library-catalog.ts)、[use-library-maintenance.ts](../app/Xianpu.Tauri/src/features/library/use-library-maintenance.ts)、[use-library-actions.ts](../app/Xianpu.Tauri/src/features/library/use-library-actions.ts) 与 [features/library](../app/Xianpu.Tauri/src/features/library/index.ts)，`use-library-admin.ts` 收敛为过渡组合壳；后台曲目操作不切当前谱，启动/新建/复制/删除/恢复复用 `scoreActivation`。 |
+| 2 · 写谱 | 归拢歌词、和弦、六线谱编辑及草稿保护；共享绘制逻辑继续供打印和练琴使用 | **已完成** · 从 `app.tsx` 抽出 [use-compose-voicings.ts](../app/Xianpu.Tauri/src/features/compose/use-compose-voicings.ts) 与 [features/compose](../app/Xianpu.Tauri/src/features/compose/index.ts)，写谱、练琴、PNG、PDF 统一复用 `printLayout` 与 `buildExportTarget`，静态导出拒绝编辑态与随屏重排。 |
+| 3 · 练琴与调音 | 分离播放控制、伴奏对齐、曲单导航、调音器设备生命周期 | **已完成** · 新增无 React/WebView 的 [tuner-device.ts](../app/Xianpu.Tauri/src/services/tuner-device.ts) 与 [features/practice](../app/Xianpu.Tauri/src/features/practice/index.ts)，迁移 [tuner.tsx](../app/Xianpu.Tauri/src/components/tuner.tsx)；关闭或中断时释放全部 `MediaStreamTrack`、采集/参考 `AudioContext`、`devicechange` 与 Android 中断订阅，并修复授权/采集中取消导致的迟到流泄漏。 |
+| 4 · 乐理与练功 | 将题目生成、判分、练习进度和视图拆开；优先检查 `theory-drill.tsx` 与 `theory-studio.tsx` | **已完成** · 新增无 React/WebView 的 [theory-session.ts](../app/Xianpu.Tauri/src/services/theory-session.ts) 与 [features/theory](../app/Xianpu.Tauri/src/features/theory/index.ts)，抽离练耳出题/判分、练功新旧进度聚合及单调任务门控；迁移 `theory-drill.tsx`、`theory-studio.tsx`、`ear-trainer.tsx`，顺带修复 `theory-drill.tsx` 在 Android 音频焦点拒授时 `player.current`/`AudioContext` 残留卡死的缺陷。 |
+| 5 · 分享与设置 | 分离传输会话、分享格式、设备偏好和设置表单 | **已完成** · 新增 [lan-session.ts](../app/Xianpu.Tauri/src/services/lan-session.ts)、[preferences.ts](../app/Xianpu.Tauri/src/services/preferences.ts)、[features/share](../app/Xianpu.Tauri/src/features/share/index.ts) 与 [features/settings](../app/Xianpu.Tauri/src/features/settings/index.ts)，迁移 `lan-share-panel.tsx`、`settings-panel.tsx`、`nearby-context.tsx`、`tuner.tsx`、`theory-drill.tsx` 与 `app.tsx`；修复 `acquireMulticast()` 期间取消接收导致的多播锁泄漏，统一 A4 范围（410–470 Hz）与旧偏好迁移，并提供无能力平台的明确回退提示。 |
 
 ### P1-6 音频内部职责
 
-配合 [P1-1](#p1-1-音频协调) 推进。下列职责可以先以现有模块内的函数或结构体承接，不要求一次新增多个服务。
+配合 [P1-1](#p1-1-音频协调) 已完成内部职责划分、状态机加固与回归验证：
 
-- [ ] **播放协调。** 以 [Backing](../app/Xianpu.Tauri/src-tauri/src/backing/mod.rs) 为入口，梳理停止、替换、抢占和中断的状态转换。协调层决定播放源能否共存，具体播放器管理自己的轨道、定位、循环和清理。
-- [ ] **节拍器与示范。** 区分独立节拍器、托盘控制和随伴奏混音。停掉某个来源时只释放对应资源，验证预备拍与首音不重复、不漂移。
-- [ ] **焦点与生命周期。** 明确系统中断、用户暂停、切后台和设备断开的恢复条件。只恢复被系统打断且仍属于当前曲目的播放，用户主动停止后不自动恢复。
-- [ ] **缓存与任务。** 列出音轨、跟拍时间轴、试听预热和音色缓存的键、失效条件、容量及清理责任。验证换谱、换音色、换伴奏后不会命中旧结果；耗时解码与合成不长期占用共享状态锁。
+- [x] **播放协调。** 以 [backing/mod.rs](../app/Xianpu.Tauri/src-tauri/src/backing/mod.rs) 为总览入口，[coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs) 统一承接播放所有权、共存矩阵（`commit_backing` / `commit_tab_preview` / `ensure_metronome_may_start`）、中断/恢复状态机与闲置设备释放；具体播放源分别归口 [backing_track.rs](../app/Xianpu.Tauri/src-tauri/src/backing/backing_track.rs)、[tab_preview.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tab_preview.rs)、[metronome.rs](../app/Xianpu.Tauri/src-tauri/src/backing/metronome.rs)、[audition.rs](../app/Xianpu.Tauri/src-tauri/src/backing/audition.rs) 与 [guide_cache.rs](../app/Xianpu.Tauri/src-tauri/src/backing/guide_cache.rs)。
+- [x] **节拍器与示范。** 明确区分独立节拍器（`metro_from_tray = false`，切曲/离页释放）、Windows 托盘节拍器（`metro_from_tray = true`，跨切曲保持、启动伴奏/TAB 试听时互斥让位）与随伴奏/TAB 共时钟混音（`BackingMix` / `TabMix` / `count_in_samples`）；停止任一来源只释放对应播放器，不误伤无关来源。新增样本级单测 `p16_count_in_and_first_note_align_without_duplication_or_loop_drift`（[crates/audio/src/lib.rs](../crates/audio/src/lib.rs)）验证 4/4 预备拍与首音 0 帧漂移衔接且循环仅走一次预备拍，并在 [backing/tests.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs) 补齐 `p16_metronome_tray_and_source_stop_isolation`。
+- [x] **焦点与生命周期。** 在 [coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs) 显式建模 `InterruptionKind`（`TransientFocusLoss` / `PermanentFocusLoss` / `DeviceDisconnected` / `BackgroundStop` / `BackgroundKeep`）与 `ResumeCandidate { score_id, owner, generation }`：仅在活跃播放被短时系统中断暂停时才允许按完全匹配的 `(score_id, owner, generation)` 恢复；用户主动暂停/停止、切曲、耳机拔出（`DeviceDisconnected`）、永久失焦或非续播切后台均立即清空恢复候选并禁止自动复播。由 `p16_interruption_and_resume_lifecycle_matrix` 覆盖全部 6 组状态转换。
+- [x] **缓存与任务。** 完整盘点四类原生缓存（`Backing::track`、`Backing::guide_cache` 2 条 / 64 MiB、`Backing::tab_preview_cache` 3 条 / 96 MiB、`soundfont::OVERRIDES` + 内置 `OnceLock` 音色槽）的键、失效条件、容量与锁边界（记入 [核心设计指南](CORE-DESIGN.md#5-音频时轴和会话)）。修复两处隐藏缺陷：① [guide_cache.rs](../app/Xianpu.Tauri/src-tauri/src/backing/guide_cache.rs) 偏移前空窗（`req_end <= 0`）不再写入通配 `None` 污染后续可播窗口，并补齐 64 MiB 字节上限淘汰；② [tab_preview.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tab_preview.rs) 增加 `epoch` 代次隔离，防止 `clear()` 期间在途合成完成后回填过期缓存。由 `p16_cache_invalidation_pre_offset_window_epoch_clear_and_nonblocking_lock` 验证解码/合成不阻塞 `BackingState` 锁及失效语义。**待实机补验**：真实物理声卡热插拔、Android 真实来电短时失焦与耳机拔出。
 
 ### P1-7 Rust 命令与曲库职责
 
-- [ ] **命令层。** 从 [commands](../app/Xianpu.Tauri/src-tauri/src/commands/) 盘点重复的读取、激活、导入和错误转换。将跨入口复用的流程提取为可测试函数，保留 IPC 名称、参数和权限范围。区分版本冲突、取消、文件错误与设备不可用。
-- [ ] **曲库层。** 从 [Library](../crates/library/src/lib.rs) 分离曲目查询、编辑事务、媒体引用与维护操作，复用已有历史、备份、快照和迁移模块。事务边界由业务操作决定，拆分后仍能一次提交或整体回滚。
-- [ ] **并发与资源。** 标注数据库锁、音频锁和文件操作的获取顺序及释放点。慢盘导入、同时试听与取消任务时检查等待和死锁风险；不跨异步等待持有同步锁。实测存在争用后再评估后台任务队列。
-- [ ] **平台边界。** Windows 托盘、文件关联和迁移探测，Android 内容流、权限与音频焦点，macOS 文件打开与窗口行为分别由平台适配器提供。共享业务只依赖所需能力，不能通过扩大 CSP 或整盘权限解决兼容问题。
+已完成命令层复用抽离、曲库按职责拆分、并发锁序固化与平台边界核查（保留全部 IPC 名称、参数、中文错误语义与最小权限/CSP）：
+
+- [x] **命令层。** 在 [commands/mod.rs](../app/Xianpu.Tauri/src-tauri/src/commands/mod.rs) 抽出 `with_library`、`edit_score_in_library`、`load_decoded_score`、`load_practice_pack_for_export`、`split_nul_framed_payload` 与 `import_score_file_from_path`，收敛 [score.rs](../app/Xianpu.Tauri/src-tauri/src/commands/score.rs)、[library.rs](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs)、[backing_bind.rs](../app/Xianpu.Tauri/src-tauri/src/commands/backing_bind.rs)、[theory.rs](../app/Xianpu.Tauri/src-tauri/src/commands/theory.rs)、[migration_share.rs](../app/Xianpu.Tauri/src-tauri/src/commands/migration_share.rs) 与 [guide_cache.rs](../app/Xianpu.Tauri/src-tauri/src/backing/guide_cache.rs) 的重复锁获取、JSON 解码与 `NUL` 帧解析；引入结构化 `CommandError` / `CommandErrorKind`（`VersionConflict` / `Cancelled` / `FileError` / `DeviceUnavailable` / `Validation` / `Internal`）并保持原有前端兼容文案，由 [p17_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/p17_tests.rs) 回归覆盖。
+- [x] **曲库层。** 将原 1,058 行的 [crates/library/src/lib.rs](../crates/library/src/lib.rs) 拆分为核心入口与迁移 [lib.rs](../crates/library/src/lib.rs)、只读查询/检索/导航 [query.rs](../crates/library/src/query.rs)、单事务写入与分类变更 [edits.rs](../crates/library/src/edits.rs) 及内容摘要存储/SHA-256 校验/`CreatedAssets` 回滚 [media.rs](../crates/library/src/media.rs)，直接复用已有 `history`、`backup`、`snapshots`、`media_cleanup`、`directory_copy` 与 `legacy*` 模块；全部对外导出零破坏，并由 `p17_failed_write_transaction_rolls_back_db_and_cleans_only_newly_created_assets` 与 `p17_real_song_audio_ref_verifies_outside_library_and_detects_corruption` 验证单事务提交与整体回滚。
+- [x] **并发与资源。** 在 [核心设计指南](CORE-DESIGN.md#数据保存边界) 与 [coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs) 固化锁序与释放规则：`Mutex<Library>` 与 `BackingState.0` 绝不嵌套持有；`BackingState` 内部只允许释放 `.0` 后再取 `.2`（`AuditionSlot`）；全仓库所有 `async fn` 均经 `spawn_blocking` 隔离，**零同步锁跨 `.await`**；修复三处曾持 `Mutex<Library>` 读盘的路径（桌面 `export_practice_pack`、Android `share` 与 `read_real_song_audio`），使全部大文件读写、音频解码与合成都在锁外完成。经多线程压力测试 `p17_concurrent_slow_import_export_open_and_audio_checks_never_deadlock` 验证慢盘导入、导出、切曲取消与音频检查无死锁。结合 P1-4 实测（`--release` SQLite 编辑 2.1–5.0ms，WAL 模式且重 I/O 均在锁外），当前无实测写入争用，暂不引入全局后台写队列以免破坏同步修订反馈。
+- [x] **平台边界。** 将原位于共享命令层的 `default_legacy_wpf_dir` 迁入 Windows 适配器 [platform/windows/mod.rs](../app/Xianpu.Tauri/src-tauri/src/platform/windows/mod.rs)（经 [platform/mod.rs](../app/Xianpu.Tauri/src-tauri/src/platform/mod.rs) 暴露，非 Windows 返回 `None`）；复核 Windows（托盘/文件关联/更新）、Android（内容流/权限/音频焦点/共享导出锁外读盘）与 macOS（Finder 打开/窗口事件）均隔离在 `src-tauri/src/platform/`，[tauri.conf.json](../app/Xianpu.Tauri/src-tauri/tauri.conf.json) CSP 与 [capabilities/](../app/Xianpu.Tauri/src-tauri/capabilities/) 最小权限未扩大。**待实机补验**：Android/macOS 真实系统分享与内容流、Windows 真实慢盘/外置盘迁移。
 
 ### P2-1 领域模型与格式兼容
 

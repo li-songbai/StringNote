@@ -1,18 +1,15 @@
 import { webAudioOutput } from "@/web-audio-output";
 import { androidWebAudioMayStart, subscribeAndroidWebAudioPause } from "@/platform/android";
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Play, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   buildEarQuestion,
-  buildLibraryClipQuestion,
   extractLibraryBlindClips,
   loadEarStats,
-  matchesProgression,
   progressionChoices,
-  recordEarAnswer,
   saveEarStats,
   type BassFilterMode,
   type EarDifficulty,
@@ -21,6 +18,15 @@ import {
   type EarStatsState,
   type LibraryBlindClip,
 } from "@/ear-trainer";
+import {
+  applyEarQuizOutcome,
+  createTheoryTaskGate,
+  EAR_WARMUP_STAGES,
+  generateEarQuizQuestion,
+  gradeEarFretPick,
+  gradeEarOption,
+  gradeEarSlotSubmission,
+} from "@/services/theory-session";
 import { loadGuitarSamples, playGuitarSample } from "@/guitar-sample-bank";
 import { midiFrequency } from "@/tunings";
 import type { Score } from "@/score";
@@ -205,37 +211,43 @@ export function EarTrainer({
     }
   }, [auditionVolume]);
 
+  const libraryClipsGate = useMemo(() => createTheoryTaskGate(), []);
+
   // Load real songs from user SQLite library when toggled on
   useEffect(() => {
-    if (!loadingClips) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const scores = await invoke<Score[]>("peek_library_scores", { limit: 16 });
-        if (cancelled) return;
-        const clips = extractLibraryBlindClips(scores);
+    if (!loadingClips) {
+      libraryClipsGate.invalidate();
+      return;
+    }
+    void libraryClipsGate.run(() => invoke<Score[]>("peek_library_scores", { limit: 16 }))
+      .then((res) => {
+        if (res.stale) return;
+        if (!res.ok) {
+          message(`读取曲库真歌失败：${String(res.error)}`, true);
+          setUseLibraryClips(false);
+          return;
+        }
+        const clips = extractLibraryBlindClips(res.value);
         setLibraryClips(clips);
         if (!clips.length) {
           message("当前曲库暂无带 4 个以上和弦的曲谱，已回退内置经典进行。", true);
           setUseLibraryClips(false);
         }
-      } catch (err) {
-        if (!cancelled) {
-          message(`读取曲库真歌失败：${String(err)}`, true);
-          setUseLibraryClips(false);
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [loadingClips, message]);
+      });
+    return () => { libraryClipsGate.invalidate(); };
+  }, [loadingClips, message, libraryClipsGate]);
 
   // The stage is owned by the question. Generating a second random question
   // in a stage effect would grade a different sequence than the one played.
   const clips = useLibraryClips && libraryClips.length ? libraryClips : null;
   function nextQuestion(nextStage = stage, autoplay = true) {
-    const q = nextStage === "progression" && clips
-      ? buildLibraryClipQuestion(clips[Math.floor(Math.random() * clips.length)])
-      : buildEarQuestion(nextStage, root, minor, difficulty);
+    const q = generateEarQuizQuestion({
+      stage: nextStage,
+      root,
+      minor,
+      difficulty,
+      libraryClips: clips,
+    });
     setQuestion(q);
     setPicked(null);
     setSlotPicks(["", "", "", ""]);
@@ -253,8 +265,6 @@ export function EarTrainer({
       (stage === "progression" && clips !== prev.clips)) refreshQuestion();
   }, [root, minor, difficulty, clips, stage]);
 
-  const warmupStages: EarStage[] = ["key_find", "degree", "interval", "chord_color", "non_diatonic", "progression"];
-
   function startWarmup() {
     setWarmup({ index: 0, right: 0, done: false });
     nextQuestion("key_find");
@@ -267,45 +277,45 @@ export function EarTrainer({
     requestWarmup();
   }, [warmupRequest]);
 
-  const recordOutcome = useCallback((correct: boolean, outcomeId: string) => {
-    setPicked(outcomeId);
-    if (correct) {
+  const recordOutcome = useCallback((outcome: { correct: boolean; pickedId: string }) => {
+    setPicked(outcome.pickedId);
+    if (outcome.correct) {
       setWarmup((previous) => previous && !previous.done ? { ...previous, right: previous.right + 1 } : previous);
     }
     setStats((prev) => {
-      const next = recordEarAnswer(prev, question.stage, correct);
+      const next = applyEarQuizOutcome(prev, question, outcome);
       saveEarStats(next);
       return next;
     });
-  }, [question.stage]);
+  }, [question]);
 
   // Degree stage fretboard click answering
   useEffect(() => {
     if (!fretPick || fretPick.seq === lastFretSeq.current) return;
     lastFretSeq.current = fretPick.seq;
-    if (question.stage !== "degree" || picked !== null || question.targetPitchClass === undefined) return;
-    const correct = fretPick.pc === question.targetPitchClass;
-    recordOutcome(correct, correct ? question.answerId : `fret:${fretPick.pc}`);
-  }, [fretPick, picked, question.answerId, question.stage, question.targetPitchClass, recordOutcome]);
+    if (picked !== null) return;
+    const outcome = gradeEarFretPick(question, fretPick.pc);
+    if (outcome) recordOutcome(outcome);
+  }, [fretPick, picked, question, recordOutcome]);
 
   function advance() {
     if (!warmup || warmup.done) { nextQuestion(); return; }
     if (picked === null) return;
     const index = warmup.index + 1;
-    if (index >= warmupStages.length) { setWarmup({ ...warmup, done: true }); return; }
+    if (index >= EAR_WARMUP_STAGES.length) { setWarmup({ ...warmup, done: true }); return; }
     setWarmup({ ...warmup, index });
-    nextQuestion(warmupStages[index]);
+    nextQuestion(EAR_WARMUP_STAGES[index]);
   }
 
   function answer(optionId: string) {
     if (picked !== null) return;
-    recordOutcome(optionId === question.answerId, optionId);
+    recordOutcome(gradeEarOption(question, optionId));
   }
 
   function submitSlots() {
-    if (picked !== null || !question.progressionBars?.length) return;
-    const allCorrect = matchesProgression(question.progressionBars, slotPicks);
-    recordOutcome(allCorrect, allCorrect ? question.answerId : "slot-wrong");
+    if (picked !== null) return;
+    const outcome = gradeEarSlotSubmission(question, slotPicks);
+    if (outcome) recordOutcome(outcome);
   }
 
   const accuracy = stats.total ? Math.round((stats.right / stats.total) * 100) : 0;
@@ -363,8 +373,8 @@ export function EarTrainer({
         {warmup && (
           <div role="status" className="text-xs font-semibold text-primary">
             {warmup.done
-              ? `热身完成 · 答对 ${warmup.right}/${warmupStages.length} 题`
-              : `综合热身 · 第 ${warmup.index + 1}/${warmupStages.length} 题 · ${stageOptions.find((item) => item.id === warmupStages[warmup.index])?.label}`}
+              ? `热身完成 · 答对 ${warmup.right}/${EAR_WARMUP_STAGES.length} 题`
+              : `综合热身 · 第 ${warmup.index + 1}/${EAR_WARMUP_STAGES.length} 题 · ${stageOptions.find((item) => item.id === EAR_WARMUP_STAGES[warmup.index])?.label}`}
             {warmup.done && <Button type="button" size="sm" variant="ghost" onClick={() => { setWarmup(null); nextQuestion(); }}>回到常规练耳</Button>}
           </div>
         )}
@@ -375,7 +385,7 @@ export function EarTrainer({
             <p className="mt-1 text-[13px] text-muted-foreground">{question.hint}</p>
           </div>
           <Button type="button" size="sm" className="rounded-full px-4" disabled={!!warmup && (warmup.done || picked === null)} onClick={advance}>
-            {warmup && warmup.index === warmupStages.length - 1 ? "完成热身" : "下一题 →"}
+            {warmup && warmup.index === EAR_WARMUP_STAGES.length - 1 ? "完成热身" : "下一题 →"}
           </Button>
         </div>
 

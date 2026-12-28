@@ -1593,4 +1593,374 @@ mod playback_generation_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn p16_interruption_and_resume_lifecycle_matrix() {
+        use super::super::coordinator::InterruptionKind;
+
+        let dir = std::env::temp_dir().join(format!(
+            "stringnote-p16-interrupt-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut library = Library::open(&dir).expect("open library");
+        let rate = 16_000u32;
+        let pcm: Vec<u8> = (0..rate * 2).flat_map(|_| 0i16.to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + pcm.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 2).to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+        let make_song = |lib: &mut Library, title: &str| {
+            let score: Score = decode_json(
+                format!(r#"{{"Title":"{title}","Bpm":120}}"#).as_bytes(),
+            )
+            .unwrap();
+            let meta = BackingMetadata {
+                schema_version: 1,
+                title: title.into(),
+                audio_entry: "audio/test.wav".into(),
+                original_file_name: "test.wav".into(),
+                base_bpm: 120,
+                sync_offset_sec: 0.0,
+                loop_a_sec: None,
+                loop_b_sec: None,
+                speed_ratio: Some(1.0),
+                detected_key: "C".into(),
+                user_key: "C".into(),
+                is_minor: false,
+            };
+            let entry = lib
+                .import(stringnote_score::PracticePack {
+                    score,
+                    audio: Some(wav.clone()),
+                    backing: Some(meta),
+                })
+                .unwrap();
+            let playback = lib.load_for_playback(&entry.id).unwrap();
+            (entry, playback.audio_path)
+        };
+        let (song_a, audio_a) = make_song(&mut library, "SongA");
+        let (song_b, audio_b) = make_song(&mut library, "SongB");
+        let library = Mutex::new(library);
+        let (output, rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+
+        let start_song = |score_id: &str, audio: Option<std::path::PathBuf>, paused: bool| {
+            state.replace(Some(score_id.into()), audio, None).unwrap();
+            let generation = state
+                .0
+                .lock()
+                .unwrap()
+                .claim_backing(score_id, "ui", None)
+                .unwrap();
+            start_backing_for_state(
+                &state,
+                &library,
+                BackingRequest {
+                    generation,
+                    speed: 1.0,
+                    loop_range: None,
+                    volume: 0.8,
+                    sync: None,
+                    paused,
+                    position: Some(0.1),
+                },
+            )
+            .unwrap();
+            let _ = rx.recv().unwrap();
+            generation
+        };
+
+        // 1. Active backing + TransientFocusLoss -> pauses and ONLY resumes same (score_id, generation).
+        let gen1 = start_song(&song_a.id, audio_a.clone(), false);
+        {
+            let mut guard = state.0.lock().unwrap();
+            assert!(guard.apply_interruption(InterruptionKind::TransientFocusLoss).is_some());
+            assert!(guard.playback.as_ref().unwrap().is_paused());
+            // Wrong score or wrong generation cannot resume.
+            assert!(!guard.resume_after_interruption(&song_b.id, gen1));
+            // Re-arm and verify exact match resumes.
+            guard.playback.as_ref().unwrap().set_paused(false);
+            guard.apply_interruption(InterruptionKind::TransientFocusLoss);
+            assert!(guard.resume_after_interruption(&song_a.id, gen1));
+            assert!(!guard.playback.as_ref().unwrap().is_paused());
+            // Second duplicate resume call is a no-op.
+            assert!(!guard.resume_after_interruption(&song_a.id, gen1));
+        }
+
+        // 2. Already user-paused backing + TransientFocusLoss -> MUST NOT auto-resume!
+        let gen2 = start_song(&song_a.id, audio_a.clone(), true);
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.apply_interruption(InterruptionKind::TransientFocusLoss);
+            assert!(
+                !guard.resume_after_interruption(&song_a.id, gen2),
+                "user-paused playback must never auto-resume after transient interruption"
+            );
+            assert!(guard.playback.as_ref().unwrap().is_paused());
+        }
+
+        // 3. TransientFocusLoss followed by explicit user stop -> late focus gain MUST NOT auto-resume!
+        let gen3 = start_song(&song_a.id, audio_a.clone(), false);
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.apply_interruption(InterruptionKind::TransientFocusLoss);
+            guard.stop_backing_if_owner(&song_a.id, "ui");
+            assert!(!guard.resume_after_interruption(&song_a.id, gen3));
+            assert!(guard.playback.is_none());
+        }
+
+        // 4. TransientFocusLoss followed by switching to Song B -> late resume MUST fail for both A and B!
+        let gen4 = start_song(&song_a.id, audio_a.clone(), false);
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.apply_interruption(InterruptionKind::TransientFocusLoss);
+            guard.reset_for(Some(song_b.id.clone()), audio_b.clone());
+            assert!(!guard.resume_after_interruption(&song_a.id, gen4));
+            assert!(!guard.resume_after_interruption(&song_b.id, gen4));
+        }
+
+        // 5. DeviceDisconnected (headphone unplug), PermanentFocusLoss, BackgroundStop -> NEVER auto-resume!
+        for kind in [
+            InterruptionKind::DeviceDisconnected,
+            InterruptionKind::PermanentFocusLoss,
+            InterruptionKind::BackgroundStop,
+        ] {
+            let generation = start_song(&song_a.id, audio_a.clone(), false);
+            let mut guard = state.0.lock().unwrap();
+            guard.apply_interruption(kind);
+            assert!(guard.playback.as_ref().unwrap().is_paused());
+            assert!(
+                !guard.resume_after_interruption(&song_a.id, generation),
+                "{kind:?} must never auto-resume playback"
+            );
+        }
+
+        // 6. BackgroundKeep keeps backing playing while stopping foreground-only tab preview.
+        let _gen6 = start_song(&song_a.id, audio_a, false);
+        {
+            let mut guard = state.0.lock().unwrap();
+            let tab_gen = guard.tab_generation.advance();
+            assert!(guard.apply_interruption(InterruptionKind::BackgroundKeep).is_none());
+            assert!(guard.tab_generation.check(tab_gen).is_err());
+            assert!(!guard.playback.as_ref().unwrap().is_paused());
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p16_metronome_tray_and_source_stop_isolation() {
+        let (output, _rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+        state.replace(Some("song-1".into()), None, None).unwrap();
+
+        // Start tray metronome + short audition simultaneously (coexistence allowed).
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.ensure_metronome_may_start("blocked").unwrap();
+            guard.metronome = Some(state.1.metronome(96, 4, 0.5).unwrap());
+            guard.metro_from_tray = true;
+            guard.metro_preset_by_tray = true;
+        }
+        let step = stringnote_score::chord_audition_step(
+            [None, Some(3), Some(2), Some(0), Some(1), Some(0)],
+            "",
+        )
+        .unwrap();
+        state
+            .audition_chords([step], 120, stringnote_audio::GuitarTone::Steel)
+            .unwrap();
+        assert!(state.resource_snapshot().has_metronome);
+        assert!(state.resource_snapshot().has_audition);
+
+        // Clearing audition MUST NOT stop tray metronome.
+        state.clear_audition().unwrap();
+        assert!(state.resource_snapshot().has_metronome);
+        assert!(!state.resource_snapshot().has_audition);
+
+        // Switching song preserves tray metronome (`metro_from_tray == true`).
+        state.replace(Some("song-2".into()), None, None).unwrap();
+        assert!(state.resource_snapshot().has_metronome);
+
+        // Non-tray standalone metronome IS cleared on song switch.
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.metro_from_tray = false;
+        }
+        state.replace(Some("song-3".into()), None, None).unwrap();
+        assert!(!state.resource_snapshot().has_metronome);
+    }
+
+    #[test]
+    fn p16_cache_invalidation_pre_offset_window_epoch_clear_and_nonblocking_lock() {
+        use super::super::tab_preview::{TabPreviewCache, TabPreviewCacheKey};
+        use stringnote_audio::GuitarTone;
+
+        // A. Pre-offset window (req_end <= 0) must NOT poison guide_cache for later playable windows!
+        let dir = std::env::temp_dir().join(format!(
+            "stringnote-p16-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut library = Library::open(&dir).expect("open library");
+        let raw_score = br#"{"Title":"PreOffset","Bpm":120,"TabSections":[{"Title":"Solo","ColumnsPerBar":8,"Bars":[{"Notes":[{"Column":0,"StringIndex":0,"Fret":"5"}],"ColumnMetas":[{"Column":0,"Duration":"Whole"}]}]}]}"#;
+        let score: Score = decode_json(raw_score).unwrap();
+        let opened = library
+            .import(stringnote_score::PracticePack {
+                score,
+                audio: None,
+                backing: None,
+            })
+            .unwrap();
+        let library = Mutex::new(library);
+        let guide_cache = Mutex::new(Vec::new());
+        let gain = Arc::new(AtomicU32::new(0.8_f32.to_bits()));
+
+        // Request 1: loop [0.0, 1.0] BEFORE sync_offset = 5.0 => req_end = -4.0 <= 0.0
+        let early = SyncRequest {
+            bpm: 120,
+            offset: 5.0,
+            click: None,
+            guide: Some(GuideRequest {
+                score_id: opened.id.clone(),
+                revision: opened.revision,
+                section: Some(0),
+                tone: "steel".into(),
+            }),
+        }
+        .prepare(
+            &library,
+            Arc::clone(&gain),
+            Some(super::super::guide_cache::GuideResolveContext {
+                speed: 1.0,
+                range: (0.0, 1.0),
+                cache: &guide_cache,
+            }),
+        )
+        .unwrap();
+        assert!(early.sync.guide.is_none());
+        assert!(
+            guide_cache.lock().unwrap().is_empty(),
+            "pre-offset empty window must not store a wildcard None into guide_cache"
+        );
+
+        // Request 2: playable window [5.0, 7.0] with identical key MUST synthesize & return audio!
+        let playable = SyncRequest {
+            bpm: 120,
+            offset: 5.0,
+            click: None,
+            guide: Some(GuideRequest {
+                score_id: opened.id.clone(),
+                revision: opened.revision,
+                section: Some(0),
+                tone: "steel".into(),
+            }),
+        }
+        .prepare(
+            &library,
+            Arc::clone(&gain),
+            Some(super::super::guide_cache::GuideResolveContext {
+                speed: 1.0,
+                range: (5.0, 7.0),
+                cache: &guide_cache,
+            }),
+        )
+        .unwrap();
+        assert!(
+            playable.sync.guide.is_some(),
+            "playable window after pre-offset window must not hit poisoned None cache entry"
+        );
+        assert_eq!(guide_cache.lock().unwrap().len(), 1);
+
+        // B. TabPreviewCache::clear() epoch isolation + non-blocking BackingState lock discipline.
+        let cache = Arc::new(TabPreviewCache::default());
+        let steps = {
+            let s: Score = decode_json(raw_score).unwrap();
+            s.tab_editor_preview(0, None).unwrap()
+        };
+        let key = TabPreviewCacheKey::new(opened.id.clone(), 1, 0, None, false, 120.0, GuitarTone::Steel);
+        let (tx_started, rx_started) = std::sync::mpsc::channel();
+        let (tx_release, rx_release) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn({
+                let cache = Arc::clone(&cache);
+                let key = key.clone();
+                let steps = steps.clone();
+                move || {
+                    cache
+                        .get_or_render(key, || {
+                            tx_started.send(()).unwrap();
+                            rx_release.recv().unwrap();
+                            stringnote_audio::Playback::prepare_tab(steps, 120.0, GuitarTone::Steel)
+                        })
+                        .unwrap()
+                }
+            });
+            rx_started.recv().unwrap();
+            // Clearing while render is in-flight advances epoch and must not block on render().
+            cache.clear();
+            tx_release.send(()).unwrap();
+            let _rendered = worker.join().unwrap();
+        });
+        let (entries_after_clear, _) = cache.stats();
+        assert_eq!(
+            entries_after_clear, 0,
+            "in-flight render started before clear() must not repopulate cleared TabPreviewCache"
+        );
+
+        // C. Verify slow prewarm synthesis never holds BackingState.0 mutex.
+        let (output, _rx) = AudioOutput::in_memory();
+        let state = Arc::new(BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        ));
+        state.replace(Some(opened.id.clone()), None, None).unwrap();
+        std::thread::scope(|scope| {
+            let prewarm = scope.spawn({
+                let state = Arc::clone(&state);
+                let score_id = opened.id.clone();
+                let key = key.clone();
+                let steps = steps.clone();
+                move || {
+                    state
+                        .prewarm_tab_preview(&score_id, key, steps, 120.0, GuitarTone::Steel)
+                        .unwrap();
+                }
+            });
+            // Coordinator state lock must remain immediately responsive during synthesis.
+            let snap = state.active_score_snapshot().unwrap();
+            assert_eq!(snap.score_id.as_deref(), Some(opened.id.as_str()));
+            prewarm.join().unwrap();
+        });
+
+        // D. Score switch & backing rebind (`refresh_if_score`) clear guide_cache so stale audio is never reused.
+        let (refreshed_info, refreshed) = state.refresh_if_score(&opened.id, None, None).unwrap();
+        assert!(refreshed && refreshed_info.is_none());
+        assert_eq!(state.resource_snapshot().guide_cache_entries, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

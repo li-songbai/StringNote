@@ -9,10 +9,11 @@ use stringnote_audio::{
     custom_soundfont_version, render_backing_guide_window, studio_tone,
 };
 use stringnote_library::Library;
-use stringnote_score::{Score, TabPlaybackStep, decode_json};
+use stringnote_score::TabPlaybackStep;
 use tauri::State;
 
 const MAX_CACHED_GUIDES: usize = 2;
+const MAX_CACHED_GUIDE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GuideCacheKey {
@@ -79,10 +80,21 @@ pub(super) fn store_cached_guide(
         return;
     };
     entries.retain(|entry| entry.key != key);
-    if entries.len() >= MAX_CACHED_GUIDES {
+    entries.push(CachedGuide { key, track });
+    while entries.len() > MAX_CACHED_GUIDES {
         entries.remove(0);
     }
-    entries.push(CachedGuide { key, track });
+    while entries.len() > 1 {
+        let total: usize = entries
+            .iter()
+            .filter_map(|entry| entry.track.as_ref())
+            .map(|track| track.byte_len())
+            .sum();
+        if total <= MAX_CACHED_GUIDE_BYTES {
+            break;
+        }
+        entries.remove(0);
+    }
 }
 
 impl BackingState {
@@ -263,12 +275,7 @@ impl SyncRequest {
         let mut pending_lazy = None;
         let guide = if let Some(guide) = self.guide {
             let tone = guitar_tone(&guide.tone)?;
-            let json = library
-                .lock()
-                .map_err(|error| error.to_string())?
-                .export_score(&guide.score_id, guide.revision)
-                .map_err(|error| error.to_string())?;
-            let score: Score = decode_json(json.as_bytes()).map_err(|error| error.to_string())?;
+            let score = crate::commands::load_decoded_score(library, &guide.score_id, guide.revision)?;
             let sections = score.tab_practice_sections(guide.section)?;
             (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
             let steps: Vec<TabPlaybackStep> =
@@ -298,8 +305,12 @@ impl SyncRequest {
                     let has_playable = steps.iter().any(|step| {
                         !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None
                     });
-                    if !has_playable || req_end <= 0.0 {
+                    if !has_playable {
                         store_cached_guide(ctx.cache, key, None);
+                        None
+                    } else if req_end <= 0.0 {
+                        // Playable notes exist later in the score, just not in this pre-offset window.
+                        // Do NOT poison `guide_cache` with a wildcard `None` that would silence later windows.
                         None
                     } else if gain_now == 0.0 {
                         let slot = Arc::new(OnceLock::new());

@@ -1,7 +1,9 @@
-use super::upload;
+use super::{split_nul_framed_payload, upload, with_library};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use stringnote_library::{Library, LibraryCustomChord, NotebookCard};
+use stringnote_library::{
+    Library, LibraryCustomChord, NotebookCard, read_verified_real_song_audio,
+};
 use tauri::{State, ipc::Request};
 
 #[tauri::command(async)]
@@ -60,24 +62,19 @@ pub(crate) fn add_real_song_track(
 ) -> Result<DeckLibraryResult, String> {
     const HEADER_LIMIT: usize = 65_536;
     let payload = upload(&request, stringnote_library::MAX_DECK_AUDIO_BYTES + HEADER_LIMIT)?;
-    let offset = payload
-        .iter()
-        .take(HEADER_LIMIT)
-        .position(|&byte| byte == 0)
-        .ok_or("真歌请求缺少曲目信息。")?;
+    let (header_bytes, audio) =
+        split_nul_framed_payload(&payload, Some(HEADER_LIMIT), "真歌请求缺少曲目信息。")?;
     let header: DeckLibraryUpload =
-        serde_json::from_slice(&payload[..offset]).map_err(|error| error.to_string())?;
-    let (id, added) = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .add_real_song_track(
+        serde_json::from_slice(header_bytes).map_err(|error| error.to_string())?;
+    let (id, added) = with_library(&library, |lib| {
+        lib.add_real_song_track(
             &header.filename,
             &header.mime,
             header.added,
             header.settings,
-            &payload[offset + 1..],
+            audio,
         )
-        .map_err(|error| error.to_string())?;
+    })?;
     Ok(DeckLibraryResult { id, added })
 }
 
@@ -85,11 +82,7 @@ pub(crate) fn add_real_song_track(
 pub(crate) fn list_real_song_tracks(
     library: State<'_, Mutex<Library>>,
 ) -> Result<Vec<stringnote_library::RealSongTrack>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .real_song_tracks()
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.real_song_tracks())?)
 }
 
 #[tauri::command(async)]
@@ -97,11 +90,10 @@ pub(crate) fn read_real_song_audio(
     id: &str,
     library: State<'_, Mutex<Library>>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .real_song_audio(id)
-        .map_err(|error| error.to_string())?;
+    // Resolve asset path & expected size under a short Library lock, then read and
+    // verify SHA-256 from disk outside Mutex<Library>.
+    let (path, size) = with_library(&library, |lib| lib.real_song_audio_ref(id))?;
+    let bytes = read_verified_real_song_audio(&path, id, size).map_err(|error| error.to_string())?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -111,11 +103,9 @@ pub(crate) fn store_real_song_settings(
     settings: stringnote_library::RealSongSettings,
     library: State<'_, Mutex<Library>>,
 ) -> Result<(), String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .store_real_song_settings(id, settings)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| {
+        lib.store_real_song_settings(id, settings)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -123,22 +113,14 @@ pub(crate) fn remove_real_song_track(
     id: &str,
     library: State<'_, Mutex<Library>>,
 ) -> Result<(), String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .remove_real_song_track(id)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.remove_real_song_track(id))?)
 }
 
 #[tauri::command(async)]
 pub(crate) fn load_drill_progress(
     library: State<'_, Mutex<Library>>,
 ) -> Result<stringnote_library::DrillProgress, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .drill_progress()
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.drill_progress())?)
 }
 
 #[tauri::command(async)]
@@ -146,22 +128,14 @@ pub(crate) fn merge_drill_progress(
     library: State<'_, Mutex<Library>>,
     progress: stringnote_library::DrillProgress,
 ) -> Result<stringnote_library::DrillProgress, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .merge_drill_progress(progress)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.merge_drill_progress(progress))?)
 }
 
 #[tauri::command(async)]
 pub(crate) fn load_theory_notebook(
     library: State<'_, Mutex<Library>>,
 ) -> Result<Vec<NotebookCard>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .theory_notebook()
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.theory_notebook())?)
 }
 
 #[tauri::command(async)]
@@ -169,11 +143,7 @@ pub(crate) fn save_theory_notebook(
     library: State<'_, Mutex<Library>>,
     cards: Vec<NotebookCard>,
 ) -> Result<(), String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .save_theory_notebook(&cards)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.save_theory_notebook(&cards))?)
 }
 
 #[tauri::command(async)]
@@ -181,22 +151,14 @@ pub(crate) fn merge_theory_notebook(
     library: State<'_, Mutex<Library>>,
     cards: Vec<NotebookCard>,
 ) -> Result<Vec<NotebookCard>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .merge_theory_notebook(cards)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.merge_theory_notebook(cards))?)
 }
 
 #[tauri::command(async)]
 pub(crate) fn list_library_custom_chords(
     library: State<'_, Mutex<Library>>,
 ) -> Result<Vec<LibraryCustomChord>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .custom_chords()
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.custom_chords())?)
 }
 
 #[tauri::command(async)]
@@ -204,11 +166,7 @@ pub(crate) fn save_library_custom_chord(
     library: State<'_, Mutex<Library>>,
     entry: LibraryCustomChord,
 ) -> Result<Vec<LibraryCustomChord>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .upsert_custom_chord(entry)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.upsert_custom_chord(entry))?)
 }
 
 #[tauri::command(async)]
@@ -216,11 +174,9 @@ pub(crate) fn save_library_fingering_suggestion(
     library: State<'_, Mutex<Library>>,
     entry: LibraryCustomChord,
 ) -> Result<Vec<LibraryCustomChord>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .add_custom_fingering_suggestion(entry)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| {
+        lib.add_custom_fingering_suggestion(entry)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -229,9 +185,5 @@ pub(crate) fn remove_library_custom_chord(
     key: String,
     name: String,
 ) -> Result<Vec<LibraryCustomChord>, String> {
-    library
-        .lock()
-        .map_err(|error| error.to_string())?
-        .remove_custom_chord(&key, &name)
-        .map_err(|error| error.to_string())
+    Ok(with_library(&library, |lib| lib.remove_custom_chord(&key, &name))?)
 }

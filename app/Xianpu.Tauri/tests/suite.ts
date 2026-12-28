@@ -4,6 +4,7 @@ import "./score-io-p02";
 import "./workspace-concurrency";
 import "./ipc-contract";
 import "./layout-perf";
+import "./feature-domains-p15";
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";

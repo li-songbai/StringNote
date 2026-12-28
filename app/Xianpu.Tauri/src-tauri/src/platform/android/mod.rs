@@ -126,8 +126,7 @@ pub(crate) fn consume(app: &AppHandle, token: &str, accept: bool,
 }
 
 pub(crate) fn share(app: &AppHandle, library: &State<'_, Mutex<Library>>, id: &str, revision: i64) -> Result<(), String> {
-    let entry = library.lock().map_err(|e| e.to_string())?.load(id).map_err(|e| e.to_string())?;
-    if entry.revision != revision { return Err("曲谱已更新，请重新打开。".into()); }
+    let entry = crate::commands::load_practice_pack_for_export(library, id, revision)?;
     let title: String = entry.pack.score.title.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
         .take(45).collect();
     let title = title.trim_matches(|c: char| c.is_whitespace() || c == '.');

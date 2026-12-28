@@ -1,0 +1,119 @@
+import { createLatestQuery } from "@/services/concurrency";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import type { Message } from "@/session";
+import type {
+  LibraryCategoryCount,
+  LibrarySort,
+  LibrarySummary,
+  SongNavigation,
+} from "@/api/studio-types";
+
+export interface UseLibraryCatalogOptions {
+  currentId?: string;
+  libraryVersion: number;
+  query: string;
+  favoritesOnly: boolean;
+  backingOnly: boolean;
+  category: string;
+  sort: LibrarySort;
+  setCategory: Dispatch<SetStateAction<string>>;
+  message: Message;
+}
+
+/**
+ * Library read-only catalog domain:
+ * - category counts & aggregates
+ * - debounced search & previous/next song navigation guarded by `createLatestQuery`
+ *   so stale filter responses never overwrite current rows or navigation targets.
+ */
+export function useLibraryCatalog({
+  currentId,
+  libraryVersion,
+  query,
+  favoritesOnly,
+  backingOnly,
+  category,
+  sort,
+  setCategory,
+  message,
+}: UseLibraryCatalogOptions) {
+  const [categoryCounts, setCategoryCounts] = useState<LibraryCategoryCount[]>([]);
+  const [rows, setRows] = useState<LibrarySummary[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchQuery = useMemo(
+    () => createLatestQuery<[LibrarySummary[], SongNavigation]>(setSearching),
+    [],
+  );
+
+  // Never reuse previous/next IDs from a different song or a pending filter.
+  const navigationKey = JSON.stringify([currentId, query, favoritesOnly, backingOnly, category, sort, libraryVersion]);
+  const [navigation, setNavigation] = useState<{ key: string; value: SongNavigation }>();
+  const songNavigation: SongNavigation = navigation?.key === navigationKey ? navigation.value : {
+    total: 0, position: null, prevId: null, prevTitle: null, nextId: null, nextTitle: null,
+  };
+
+  const categories = categoryCounts.map((item) => item.label);
+  const libraryCount = categoryCounts.reduce((sum, item) => sum + item.songs, 0);
+  const favoriteCount = categoryCounts.reduce((sum, item) => sum + item.favorites, 0);
+  const backingCount = categoryCounts.reduce((sum, item) => sum + (item.backing ?? 0), 0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<LibraryCategoryCount[]>("list_library_categories").then((items) => {
+      if (cancelled) return;
+      setCategoryCounts(items);
+      setCategory((selected) => items.some((item) => item.label === selected) ? selected : "");
+    }).catch((error) => {
+      if (!cancelled) message(String(error), true);
+    });
+    return () => { cancelled = true; };
+  }, [libraryVersion, message, setCategory]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void searchQuery.run(() => Promise.all([
+        invoke<LibrarySummary[]>("search_library", {
+          query,
+          favoritesOnly,
+          backingOnly,
+          category: category || null,
+          sort,
+        }),
+        invoke<SongNavigation>("library_song_navigation", {
+          currentId: currentId ?? null,
+          query,
+          favoritesOnly,
+          backingOnly,
+          category: category || null,
+          sort,
+        }),
+      ])).then((result) => {
+        if (result.stale) return;
+        if (result.ok) {
+          const [results, nav] = result.value;
+          setRows(results);
+          setNavigation({ key: navigationKey, value: nav });
+        } else {
+          message(String(result.error), true);
+        }
+      });
+    }, query ? 150 : 0);
+    return () => {
+      clearTimeout(timer);
+      searchQuery.cancel();
+    };
+  }, [currentId, query, favoritesOnly, backingOnly, category, sort, navigationKey, message, searchQuery]);
+
+  return {
+    categoryCounts,
+    categories,
+    libraryCount,
+    favoriteCount,
+    backingCount,
+    rows,
+    searching,
+    songNavigation,
+  };
+}

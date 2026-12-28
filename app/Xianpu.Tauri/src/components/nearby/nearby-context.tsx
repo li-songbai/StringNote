@@ -3,6 +3,12 @@ import { createContext, useEffect, useRef, useState, type ReactNode } from "reac
 import { usePlatform } from "@/platform";
 import { subscribeAndroidBeforePause } from "@/platform/android";
 import { acquireMulticast, renewMulticast, type ReleaseMulticast } from "@/platform/android-multicast";
+import {
+  readNearbyDeviceNamePreference,
+  readNearbyOptInPreference,
+  saveNearbyDeviceNamePreference,
+  saveNearbyOptInPreference,
+} from "@/services/preferences";
 
 export type NearbySource = { id: string; revision: number; hasBacking: boolean };
 export type TransferKind = "score" | "practicePack";
@@ -55,28 +61,11 @@ export type NearbyState = {
   retry: () => Promise<void>;
 };
 
-const KEY = "stringnote.nearby-discovery";
-const NAME_KEY = "stringnote.nearby-device-name";
 const STOPPED: NearbyStatus = { running: false };
 export const PERMISSION_ISSUE = "未允许本地网络访问。可以授权后重试，也能继续用原有的分享方式。";
 export const MAX_PACK_AUDIO_BYTES = Math.floor(63.5 * 1024 * 1024);
 export const AUTO_ACCEPT_SESSION_CAP = 50;
 export const NearbyContext = createContext<NearbyState | null>(null);
-
-function readOptIn() {
-  try { return localStorage.getItem(KEY) === "on"; }
-  catch { return false; }
-}
-
-function saveOptIn(enabled: boolean) {
-  try { localStorage.setItem(KEY, enabled ? "on" : "off"); }
-  catch { /* The current process still honors the choice. */ }
-}
-
-function readDeviceName() {
-  try { return localStorage.getItem(NAME_KEY) || ""; }
-  catch { return ""; }
-}
 
 export function terminal(job?: NearbyJob | null) {
   return !job || job.phase === "complete" || job.phase === "failed" || job.phase === "cancelled";
@@ -102,11 +91,11 @@ function transition<T>(fn: () => Promise<T>): Promise<T> {
 export function NearbyProvider({ children }: { children: ReactNode }) {
   const { androidPractice, macosShell, windowsShell } = usePlatform();
   const defaultName = androidPractice ? "Android 设备" : macosShell ? "Mac 电脑" : windowsShell ? "Windows 电脑" : "弦笺设备";
-  const [customName, setCustomName] = useState(readDeviceName);
+  const [customName, setCustomName] = useState(() => readNearbyDeviceNamePreference());
   const deviceName = customName || defaultName;
   const deviceNameRef = useRef(deviceName);
   deviceNameRef.current = deviceName;
-  const [enabled, setEnabled] = useState(readOptIn);
+  const [enabled, setEnabled] = useState(() => readNearbyOptInPreference());
   // Desktop stays active while the window is visible (even if another window is focused);
   // minimizing/hiding the window or backgrounding Android immediately pauses nearby sessions.
   const [foreground, setForeground] = useState(() => !document.hidden);
@@ -239,7 +228,7 @@ export function NearbyProvider({ children }: { children: ReactNode }) {
   async function changeEnabled(next: boolean) {
     if (authorizing.current) return;
     if (!next) {
-      saveOptIn(false);
+      saveNearbyOptInPreference(false);
       setEnabled(false);
       setIssue("");
       return;
@@ -253,7 +242,7 @@ export function NearbyProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!mounted.current) return;
-      saveOptIn(true);
+      saveNearbyOptInPreference(true);
       setEnabled(true);
       if (!document.hidden) setForeground(true);
       setVersion((v) => v + 1);
@@ -300,7 +289,7 @@ export function NearbyProvider({ children }: { children: ReactNode }) {
       if (enabled) await invoke("nearby_rename", { deviceName: name });
       deviceNameRef.current = name;
       setCustomName(name);
-      try { localStorage.setItem(NAME_KEY, name); } catch { /* Keep it for this session. */ }
+      saveNearbyDeviceNamePreference(name);
     });
   }
 
