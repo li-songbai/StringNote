@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "test": "node tests/run.mjs && node tests/android-background.mjs && node tests/android-overlay.mjs",
+    "check:arch": "node ../../scripts/check-architecture.mjs && node ../../scripts/check-dependencies.mjs",
+    "test": "node ../../scripts/check-architecture.mjs && node ../../scripts/check-dependencies.mjs && node tests/run.mjs && node tests/android-background.mjs && node tests/android-overlay.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

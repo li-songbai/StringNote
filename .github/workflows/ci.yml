@@ -42,7 +42,7 @@ jobs:
           node scripts/check-site-release.mjs
           node scripts/check-app-update-manifests.mjs
           node docs/scripts/build-user-manual.mjs --check
-          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/check-windows-update-manifest.test.mjs scripts/ci-release-scope.test.mjs scripts/sync-gitee-release.test.mjs docs/scripts/site-clipboard.test.mjs docs/scripts/manage-resources.test.mjs
+          node --test scripts/check-site-release.test.mjs scripts/check-app-update-manifests.test.mjs scripts/check-windows-update-manifest.test.mjs scripts/ci-release-scope.test.mjs scripts/sync-gitee-release.test.mjs scripts/check-dependencies.test.mjs docs/scripts/site-clipboard.test.mjs docs/scripts/manage-resources.test.mjs
 
       - name: Setup Rust stable
         if: steps.scope.outputs.windows != 'false'
@@ -65,6 +65,8 @@ jobs:
         run: |
           npm test
           npm run build
+          node --test ../../scripts/check-architecture.test.mjs
+          node ../../scripts/check-dependencies.mjs --bundle
 
       - name: Rust Clippy (zero warnings)
         if: steps.scope.outputs.windows != 'false'
@@ -73,3 +75,7 @@ jobs:
       - name: Rust workspace unit tests
         if: steps.scope.outputs.windows != 'false'
         run: cargo test --locked --workspace
+
+      - name: Offline Cargo SPDX license governance
+        if: steps.scope.outputs.windows != 'false'
+        run: node scripts/check-dependencies.mjs --cargo-licenses

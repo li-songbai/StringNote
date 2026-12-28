@@ -5,6 +5,7 @@ import "./workspace-concurrency";
 import "./ipc-contract";
 import "./layout-perf";
 import "./feature-domains-p15";
+import "./business-flows-p22";
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";

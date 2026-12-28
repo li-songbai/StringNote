@@ -3,6 +3,8 @@ pub(crate) mod backing_bind;
 mod ipc_contract_tests;
 #[cfg(test)]
 mod p17_tests;
+#[cfg(test)]
+mod p22_flow_tests;
 pub(crate) mod library;
 pub(crate) mod migration_share;
 pub(crate) mod score;

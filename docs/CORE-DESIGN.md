@@ -95,6 +95,7 @@
 | TAB、节奏、导入和输出 | [tab.rs](../crates/score/tests/tab.rs)、[score_file.rs](../crates/score/tests/score_file.rs)、[suite.ts](../app/Xianpu.Tauri/tests/suite.ts)、[跨端验收](FUNCTIONAL-ACCEPTANCE.md) | GP 弱起/变拍/共享房号/多次访次、ASCII 与不同网格；耳听并对照游标，PDF/PNG 页面边界及 MIDI 事件，不能只看导出文件存在。 |
 | 分享、练琴包、备份/迁移 | [share.rs](../crates/score/tests/share.rs)、[practice_pack.rs](../crates/score/tests/practice_pack.rs)、[storage.rs](../crates/library/tests/storage.rs)、[read_only.rs](../crates/library/tests/read_only.rs)、[fault_recovery.rs](../crates/library/tests/fault_recovery.rs)、[library/format_compat.rs](../crates/library/tests/format_compat.rs)、[跨端及局域网验收](FUNCTIONAL-ACCEPTANCE.md#局域网互传专项回归) | 用隔离库检验合法/缺损、未确认时不写入、新曲不覆盖同名；mDNS 发现非认证，TLS 比码与接收确认后才入库；尺寸上限与失败恢复、旧库 WAL；系统文件选择器与实际手机剪贴板/分享接收。 |
 | 音频、循环与平台 | [audio/lib.rs](../crates/audio/src/lib.rs)、[soundfont.rs](../crates/audio/src/soundfont.rs)、[backing/mod.rs](../app/Xianpu.Tauri/src-tauri/src/backing/mod.rs)、[Android 实机项](FUNCTIONAL-ACCEPTANCE.md#android-使用与验收) | 真实音频设备、不同速度下 A/B 与 seek、预备拍、暂停/切歌、两轮循环和峰值内存；Android 音频焦点/退后台与耳机插拔，Windows 托盘/设备切换，Mac Beta 独立核查。 |
+| 架构、契约与依赖治理 | [check-architecture.mjs](../scripts/check-architecture.mjs)、[check-dependencies.mjs](../scripts/check-dependencies.mjs)、[business-flows-p22.ts](../app/Xianpu.Tauri/tests/business-flows-p22.ts)、[p22_flow_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/p22_flow_tests.rs)、[ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts) | 自动化覆盖服务层边界、零运行时循环依赖、前端 `invoke` ↔ Rust `generate_handler![]` 一致、npm/Cargo 来源与 SPDX 许可、入口分包体量及双端核心业务链路；**证据分级**：模拟 IPC、隔离 SQLite + `BackingState`、桌面/移动端窗口与真实硬件分别记录，不以模拟测试替代真机。外部工具（ESLint / dependency-cruiser / cargo-deny / Vitest）仅在证明现有 `tsc` AST + `esbuild` + `node --test` + `clippy` 存在明确缺口（如 CVE 漏洞库审计）时评估引入。 |
 
 本地基础验证（按影响范围执行）：
 
@@ -103,6 +104,7 @@ cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 npm --prefix app/Xianpu.Tauri test
 npm --prefix app/Xianpu.Tauri run build
+node scripts/check-dependencies.mjs --cargo-licenses --bundle
 ~~~
 
 Tauri workspace 测试前如缺前端产物，先构建前端；有本机 F 盘构建约定时按[发布手册](RELEASING.md)加载工具链，不将临时数据或产物放进日常项目。涉及共享 Core、通用 IPC 或格式，按现有分流验 Windows、Android 和 macOS，不能用一端的 CI 代替三端实机。涉及媒体性能补量化记录：使用的封装、长度、采样率、速度、区间、首播耗时与中断情况，标注设备；无头/内存测试不证明扬声器、蓝牙或后台行为。

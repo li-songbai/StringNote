@@ -206,12 +206,14 @@ try {
 
 ### P2-2 自动化架构检查与测试体系
 
-| 检查 | 先做什么 | 何时纳入持续集成 |
+已完成四类零新增依赖的自动化架构守卫、双端业务全链路回归与 CI 接入：
+
+| 检查 | 已落地实现 | 持续集成与边界 |
 | --- | --- | --- |
-| 依赖方向 | 复用现有构建工具输出依赖图，检查服务层引入 React、组件直接写会话、跨功能深层引用和循环依赖 | 区分类型与运行时引用，先记录存量，验证误报后拦截新增违规 |
-| 契约与兼容 | 将双端样本往返测试接入现有前端与 Rust 测试；类型生成另按 [P1-3](#p1-3-ipc-契约) 评估 | 断言能捕获字段遗漏、枚举变更和可选值语义变化，并能定位具体命令 |
-| 业务链路 | 自动覆盖新建 → 编辑 → 撤销 → 绑定伴奏 → 切曲 → 重开，以及导入 → 导出 → 再导入 | 用隔离数据稳定复跑；模拟 IPC、原生窗口、真实音频与真机结果分别记录 |
-| 依赖治理 | 检查新增依赖来源、许可证、体积及平台支持，按缺口评估 ESLint、dependency-cruiser、cargo-deny 或 Vitest | 先证明现有工具无法覆盖，并明确维护成本和例外处理方式，再决定是否引入 |
+| **依赖方向** | **已完成** · 新增基于仓库已有 `typescript` AST 的 [check-architecture.mjs](../scripts/check-architecture.mjs) 与自测 [check-architecture.test.mjs](../scripts/check-architecture.test.mjs)，严格区分 `import type` 与运行时引用，校验服务层无 React/Tauri/UI、组件不直写曲谱会话、根壳 `app.tsx` 不订阅 `usePlaybackClock`、禁止跨功能深层引用、零运行时循环依赖（基线记录 2 组纯类型循环 `harmony.ts ↔ score.ts` 与 `theory-drill.ts ↔ theory-licks.ts`，拦截新增）以及 Rust workspace crate 依赖方向 | 已接入 `npm test`（`package.json` `check:arch`）与 [ci.yml](../.github/workflows/ci.yml)，全前端 200 文件 0 误报 |
+| **契约与兼容** | **已完成** · [ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts)、[ipc_contract_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/ipc_contract_tests.rs) 与 [format_compat.rs](../crates/score/tests/format_compat.rs) 覆盖双端共享样本往返；[check-architecture.mjs](../scripts/check-architecture.mjs) 额外通过 AST 提取全前端 `invoke(...)` 与 `ScoreCommands` 键并逐条核对 [src-tauri/src/lib.rs](../app/Xianpu.Tauri/src-tauri/src/lib.rs) `generate_handler![]`（211 处调用 → 169 个 Handler），精确到文件、行号与命令名 | 已接入 `npm test` 与 `cargo test --locked --workspace`；类型生成继续维持 P1-3 结论不引入外部生成器 |
+| **业务链路** | **已完成** · 新增前端模拟状态后端全链路测试 [business-flows-p22.ts](../app/Xianpu.Tauri/tests/business-flows-p22.ts) 与 Rust 隔离 SQLite + 真实 `BackingState` 全链路测试 [p22_flow_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/p22_flow_tests.rs)，稳定复跑「新建 → 编辑 → 撤销/重做 → 绑定伴奏 → 切曲 → 重开」与「导入 → 冻结目标导出 → 再导入（新 ID 不覆盖旧曲）」 | 已接入 `npm test` 与 `cargo test --locked --workspace`；严格区分模拟 IPC、隔离原生桥、桌面窗口与真实声卡/真机四级证据 |
+| **依赖治理** | **已完成** · 新增零依赖治理脚本 [check-dependencies.mjs](../scripts/check-dependencies.mjs) 与自测 [check-dependencies.test.mjs](../scripts/check-dependencies.test.mjs)，校验 npm 锁文件一致、受控镜像来源、递归 SPDX `AND`/`OR` 许可证白名单（289 npm 包）、`Cargo.lock` 与 `Cargo.toml` 来源纯净（537 crate）、离线本机 Cargo SPDX 许可证（`--cargo-licenses`，362 crate）以及构建产物入口体量与懒加载分包（`--bundle`） | 已接入 `npm test` 与 [ci.yml](../.github/workflows/ci.yml)。**外部工具评估结论**：当前 `tsc` AST + `esbuild` + `node --test` + `clippy -D warnings` + 两个零依赖检查脚本已覆盖架构/契约/许可/体量守卫，暂不引入 ESLint / dependency-cruiser / cargo-deny / Vitest；未来仅在需要自动 CVE 漏洞库审计（`cargo-audit`/`cargo-deny`）或复杂 React Hooks 规则时按缺口增补 |
 
 每批架构改造完成时，检查旧路径是否仍有调用方、是否存在两份可写状态、是否能独立测试和回退。涉及新格式或跨端契约时，同步更新[核心设计](CORE-DESIGN.md)和[功能验收](FUNCTIONAL-ACCEPTANCE.md)。
 
