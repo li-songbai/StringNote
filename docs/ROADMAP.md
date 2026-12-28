@@ -197,10 +197,12 @@ try {
 
 ### P2-1 领域模型与格式兼容
 
-1. 建立格式样本集，覆盖旧 JSON、练琴包、SQLite 内容、历史快照与 IPC。分别标记必须保留的未知字段、允许规范化的值、缺省与空值语义。
-2. 先把兼容读取、字段映射和版本判断放在边界。只有外部格式与内部编辑规则确实需要独立演进时，再为相应部分引入独立传输或存储类型。
-3. 以歌词字位与字前和弦、复杂六线谱技法、反复路径和伴奏元数据做往返测试。验证导入、编辑、撤销、重做、重开、再导出后的语义一致。
-4. 涉及库结构变化时明确旧库读取、升级中断、失败回滚和备份恢复策略。保留旧读取路径，完成样本与恢复验证后再切换默认写入格式。
+已完成格式兼容样本集建设、序列化边界加固、复杂曲谱全生命周期往返回归与旧库升级/未来版本拒绝验证：
+
+1. [x] **格式样本集与语义分级。** 建立脱敏样本集 [format_compat_corpus.json](../crates/score/tests/fixtures/format_compat_corpus.json) 并扩展双端 IPC 夹具 [ipc-contract-fixtures.json](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json)，覆盖旧 `.xianpu.json`（BOM、camelCase 别名、显式 `null`、数字/中文 `Capo`、字符串 `Bpm`）、`.xianpu.zip` 练琴包、SQLite 内容与 zlib 历史快照以及 IPC 边界；在 [核心设计指南](CORE-DESIGN.md#2-记谱编辑与和弦) 与测试中显式区分**必须保留的未知字段**（全 8 层含 `BackingMetadata.other`）、**允许规范化的值**（BOM 剥离、PascalCase 写回、毫秒/千分位舍入、归档路径归一）与**缺省/空值语义**（显式 `null` 按缺省解码、`Bpm = 0` 表示未设、谱头显式空值 vs 字段缺失区分）。
+2. [x] **边界兼容与类型演进决策。** 在 [crates/score/src/lib.rs](../crates/score/src/lib.rs) 与 [tab.rs](../crates/score/src/tab.rs) 补齐 `Score` / `LyricLine` / `ChordPlacement` / `TabColumnMeta` / `BackingMetadata` 的 `null_as_default`、为 `BackingMetadata` 补齐 `#[serde(flatten)] pub other` 避免未知字段丢失，并增强 `Score::capo_fret()` 与 `Score::bpm()` 对数字/字符串旧值的无损只读兼容。经评估，现有 `Score` + `#[serde(flatten)]` 已将兼容读取收敛在边界且不丢字段，`BackingInfo` 与 `ScoreHeaderEdit`/`TabEdit`/`LyricStructureEdit` 已隔离高频传输/命令视图，当前不为整份 `Score` 复制第二套 DTO，仅在未来某子域外部格式与内部编辑规则真正独立演进时局部拆型。
+3. [x] **复杂曲谱全链路往返测试。** 新增 [crates/score/tests/format_compat.rs](../crates/score/tests/format_compat.rs) 与 [crates/library/tests/format_compat.rs](../crates/library/tests/format_compat.rs)，以含 UTF-16 代理对与组合字歌词、同偏移 `BeforeChar` 字前/字上与行末和弦、叠行、自定义调弦/段级 Capo/滑音击勾连音/自定义 `BendCurve`/倚音/闷弦泛音、一二房反复与 GP 路线、以及含未知字段的伴奏元数据样本，跑通「导入 → 落库 → 编辑歌词/和弦/TAB/谱头/练习设置 → 撤销 → 重做 → 重开库 → 再导出 JSON/ZIP → 新库再导入」，验证 `TabPlaybackStep` 展开结果、字位与全部 8 层未知字段语义一致。
+4. [x] **库结构升级、中断回滚与备份恢复策略。** 在 [crates/library/tests/format_compat.rs](../crates/library/tests/format_compat.rs) 与 [fault_recovery.rs](../crates/library/tests/fault_recovery.rs) 验证 v1 → v3 与 v2 → v3 升级在单 `Immediate` 事务内遇故障时原子回滚且清除故障后可重跑成功、v2 备份 ZIP 恢复后完整保留原有 `song_history` 撤销链、以及未知未来版本（`version = '4'`）在 `open` / `open_existing` / `open_read_only` / `restore_backup` 四条入口均明确拒绝且对原库零字节改写。
 
 ### P2-2 自动化架构检查与测试体系
 

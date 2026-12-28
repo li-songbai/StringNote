@@ -199,12 +199,36 @@
   },
   "legacyScoreInput": {
     "Title": "旧版曲谱",
-    "Lines": [{ "Text": "等待我", "Chords": [{ "Name": "E", "Position": 0, "BeforeChar": false }], "AltLyrics": [] }],
+    "Capo": 2,
+    "Bpm": "92",
+    "Lines": [
+      {
+        "Text": "等待我",
+        "Chords": [{ "Name": "E", "Position": 0, "BeforeChar": null, "ShapeId": null, "LegacyChordTag": "keep" }],
+        "AltLyrics": null,
+        "LegacyLineTag": "keep-line"
+      }
+    ],
     "originalKey": null,
     "selectedKey": "E",
     "tabSections": null,
     "LegacyWpfId": 10086,
     "UnknownNested": { "source": "dotnet-1.9", "flags": [1, 2] }
+  },
+  "legacyBackingMetadataInput": {
+    "SchemaVersion": 1,
+    "Title": null,
+    "AudioEntry": "audio/demo.wav",
+    "OriginalFileName": "demo.wav",
+    "BaseBpm": 92,
+    "SyncOffsetSec": 0.25,
+    "LoopASec": null,
+    "LoopBSec": null,
+    "SpeedRatio": 0.85,
+    "DetectedKey": null,
+    "UserKey": null,
+    "IsMinor": null,
+    "LegacyBackingTag": "preserve-backing-ext"
   },
   "rustResponses": {
     "importedScore": {

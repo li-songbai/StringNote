@@ -34,7 +34,9 @@ const MAX_PACK_ENTRIES: usize = 32;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Score {
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub title: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub lines: Vec<LyricLine>,
     #[serde(alias = "originalKey", deserialize_with = "tab::null_as_default")]
     pub original_key: String,
@@ -119,11 +121,15 @@ impl Score {
     }
 
     pub fn bpm(&self) -> Option<i32> {
-        self.other
-            .get("Bpm")
-            .and_then(serde_json::Value::as_i64)
-            .filter(|bpm| (24..=240).contains(bpm))
-            .map(|bpm| bpm as i32)
+        let parsed = match self.other.get("Bpm")? {
+            Value::Number(number) => number.as_i64().or_else(|| {
+                let float = number.as_f64()?;
+                (float.is_finite() && float.fract() == 0.0).then_some(float as i64)
+            }),
+            Value::String(text) => text.trim().parse::<i64>().ok(),
+            _ => None,
+        }?;
+        (24..=240).contains(&parsed).then_some(parsed as i32)
     }
 
     pub fn set_chord_presentation(
@@ -168,12 +174,13 @@ impl Score {
     }
 
     pub(crate) fn capo_fret(&self) -> u8 {
-        parse_capo(
-            self.other
-                .get("Capo")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        )
+        match self.other.get("Capo") {
+            Some(Value::String(text)) => parse_capo(text),
+            Some(Value::Number(number)) => number
+                .as_u64()
+                .map_or(0, |fret| fret.min(12) as u8),
+            _ => 0,
+        }
     }
 
     pub fn append_score_content(
@@ -264,8 +271,11 @@ impl Score {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct LyricLine {
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub text: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub alt_lyrics: Vec<String>,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub chords: Vec<ChordPlacement>,
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -274,9 +284,12 @@ pub struct LyricLine {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct ChordPlacement {
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub name: String,
     pub position: i32,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub before_char: bool,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub shape_id: String,
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -338,12 +351,15 @@ impl LyricLine {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct BackingMetadata {
     pub schema_version: i32,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub title: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub audio_entry: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub original_file_name: String,
     pub base_bpm: i32,
     pub sync_offset_sec: f64,
@@ -351,9 +367,14 @@ pub struct BackingMetadata {
     pub loop_b_sec: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_ratio: Option<f64>,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub detected_key: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub user_key: String,
+    #[serde(deserialize_with = "tab::null_as_default")]
     pub is_minor: bool,
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 #[derive(Debug)]

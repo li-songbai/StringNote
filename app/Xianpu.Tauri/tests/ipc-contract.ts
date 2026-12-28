@@ -291,10 +291,15 @@ function testTsConsumesAllRustSerializedResponses() {
   const legacyBacking: LegacyBackingImportResult = res.legacyBackingImport;
   assert.deepEqual(legacyBacking.boundIds, ["song-1"]);
 
-  // Legacy Score shape with unknown extra fields remains valid for TS Score consumers.
+  // Legacy Score shape with null defaults & unknown extra fields remains valid for TS Score consumers.
   const legacyScore: Score & Record<string, unknown> = fixture.legacyScoreInput;
   assert.equal(legacyScore.Title, "旧版曲谱");
   assert.equal(legacyScore.LegacyWpfId, 10086);
+  assert.equal(
+    (legacyScore.Lines[0] as unknown as Record<string, unknown>).LegacyLineTag,
+    "keep-line",
+  );
+  assert.equal(fixture.legacyBackingMetadataInput.LegacyBackingTag, "preserve-backing-ext");
 }
 
 function testServiceAndApiDependencyBoundariesAndNoCycles() {

@@ -305,7 +305,11 @@ fn legacy_score_preserves_unknown_fields_and_null_defaults() {
     assert_eq!(decoded.title, "旧版曲谱");
     assert_eq!(decoded.original_key, "");
     assert_eq!(decoded.selected_key, "E");
+    assert_eq!(decoded.bpm(), Some(92));
     assert!(decoded.tab_sections.is_empty());
+    assert!(decoded.lines[0].alt_lyrics.is_empty());
+    assert!(!decoded.lines[0].chords[0].before_char);
+    assert_eq!(decoded.lines[0].chords[0].shape_id, "");
 
     let reserialized = serde_json::to_value(&decoded).unwrap();
     assert_eq!(reserialized["LegacyWpfId"], serde_json::json!(10086));
@@ -313,6 +317,26 @@ fn legacy_score_preserves_unknown_fields_and_null_defaults() {
         reserialized["UnknownNested"],
         serde_json::json!({ "source": "dotnet-1.9", "flags": [1, 2] })
     );
+    assert_eq!(reserialized["Lines"][0]["LegacyLineTag"], serde_json::json!("keep-line"));
+    assert_eq!(reserialized["Lines"][0]["Chords"][0]["LegacyChordTag"], serde_json::json!("keep"));
+
+    // BackingMetadata null defaults + unknown-field preservation + clean BackingInfo IPC projection
+    let backing_bytes = serde_json::to_vec(&fixture["legacyBackingMetadataInput"]).unwrap();
+    let backing: BackingMetadata =
+        decode_json(&backing_bytes).expect("legacy BackingMetadata must decode cleanly");
+    assert_eq!(backing.detected_key, "");
+    assert_eq!(backing.user_key, "");
+    assert!(!backing.is_minor);
+    assert_eq!(
+        backing.other.get("LegacyBackingTag"),
+        Some(&serde_json::json!("preserve-backing-ext"))
+    );
+    let backing_json = serde_json::to_value(&backing).unwrap();
+    assert_eq!(backing_json["LegacyBackingTag"], serde_json::json!("preserve-backing-ext"));
+    let info = BackingInfo::from(backing);
+    assert_eq!(info.bpm, 92);
+    assert_eq!(info.speed_ratio, Some(0.85));
+    assert_eq!(info.track_name, "demo.wav");
 }
 
 #[test]

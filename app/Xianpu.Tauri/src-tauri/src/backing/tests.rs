@@ -32,6 +32,7 @@ mod backing_ownership_tests {
             detected_key: "G".into(),
             user_key: "G".into(),
             is_minor: false,
+            other: Default::default(),
         }
     }
 
@@ -1473,6 +1474,7 @@ mod playback_generation_tests {
             detected_key: "C".into(),
             user_key: "C".into(),
             is_minor: false,
+            other: Default::default(),
         };
         let opened = library
             .import(stringnote_score::PracticePack {
@@ -1638,6 +1640,7 @@ mod playback_generation_tests {
                 detected_key: "C".into(),
                 user_key: "C".into(),
                 is_minor: false,
+                other: Default::default(),
             };
             let entry = lib
                 .import(stringnote_score::PracticePack {
