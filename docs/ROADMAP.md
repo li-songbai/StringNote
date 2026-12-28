@@ -348,7 +348,7 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 
 2026-12-28 在本地生产构建的 Chrome 预览中复现并完成 UI-01 至 UI-07 的前端修复与零依赖生产构建浏览器回归体系建设。全过程保留现有绿色品牌色、暖灰背景、谱面比例、静态导出隔离和桌面快捷键，按[谱面布局与乐手交互准则](ENGINEERING-STANDARDS.md#35-谱面布局与乐手交互准则)调整操作顺序与可用空间。
 
-**证据边界**　已在未改写响应的本地生产构建 Chrome 预览（`1240×760`、`900×620`、`800×600`、托盘 `280×380`，深浅主题）与模拟 Tauri IPC 下完成 UI-01 至 UI-09 自动化回归（`npm --prefix app/Xianpu.Tauri run test:ui-browser`，10 组套件，未知 IPC 单独报错）及前端单元测试、构建、依赖预算、脚本测试、Rust 测试与 Clippy 验收；UI-10 已完成本地 CI 命令与隔离故障注入演练，远端 GitHub Actions 尚待推送触发。尚未在本机执行 Windows WebView2 原生窗口（125%/150% 系统 DPI、真实系统托盘与真实音频输出）及 Android 真机/签名 APK 实测，相关真机项保持待验收状态。
+**证据边界**　已在未改写响应的本地生产构建 Chrome 预览（`1240×760`、`900×620`、`800×600`、托盘 `280×380`，深浅主题）与模拟 Tauri IPC 下完成 UI-01 至 UI-09 自动化回归（`npm --prefix app/Xianpu.Tauri run test:ui-browser`，10 组套件，未知 IPC 单独报错）及前端单元测试、构建、依赖预算、脚本测试、Rust 测试与 Clippy 验收；UI-10 已于 2026-12-28 在 PR #108 远端 GitHub Actions（[CI Build #52324265526](https://github.com/li-songbai/StringNote/actions/runs/52324265526)）实际跑通。尚未在本机执行 Windows WebView2 原生窗口（125%/150% 系统 DPI、真实系统托盘与真实音频输出）及 Android 真机/签名 APK 实测，相关真机项保持待验收状态。
 
 | 编号 | 优先级与状态 | 交付目标 | 建议顺序 |
 | --- | --- | --- | --- |
@@ -361,7 +361,7 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 | UI-07 | P2 · 浏览器回归已建立（一级通过） | 固定样本和尺寸，持续检查遮挡及交互 | 已落地 `scripts/verify-ui-browser.mjs` |
 | UI-08 | P1 · 已完成（一级通过） | 窄窗选曲后为谱面腾出空间，尊重手动侧栏偏好 | 已完成；600px/664px 迟滞断点与 800×600 实测通过 |
 | UI-09 | P1 · 已完成（一级通过） | 练琴主操作随播放来源变化，减少底栏拥挤 | 已完成；四类播放源与紧凑收纳深浅主题通过 |
-| UI-10 | P2 · 本地演练通过 · 待远端 CI 验证 | 在 CI 中运行现有生产构建浏览器回归 | 已接入 `ci.yml` 并通过本地命令与故障注入校验 |
+| UI-10 | P2 · 已完成（远端 CI 通过） | 在 CI 中运行现有生产构建浏览器回归 | 已在 PR #108 远端 CI（`52324265526`）跑通全部 10 组套件 |
 | UI-11 | P2 · 二级专项清单 | 按变更选择 Windows 高 DPI、Android 手机或平板 | 独立跟踪，不作为 UI-01 至 UI-10 日常完成条件 |
 
 ### UI-01 主窗口与托盘白屏
@@ -477,7 +477,7 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 3. **明确运行环境。** 从仓库根执行 `npm --prefix app/Xianpu.Tauri run test:ui-browser -- --screenshots ../../artifacts/ui-browser`。npm 在应用目录执行脚本，截图输出至仓库根目录下的 `artifacts/ui-browser`。记录 Node、Chrome 或 Edge 版本，必要时使用脚本支持的 `CHROME_PATH`。沿用隔离临时配置和模拟 IPC，设置任务超时并在失败后释放浏览器与本地服务。
 4. **让失败可诊断。** 浏览器缺失、启动失败、未知 IPC、断言失败或超时均应明确报错并返回非零状态。失败时保留用例名、视口、主题、错误和可用截图作为 CI 附件。截图只能来自合成样本，不能通过跳过测试或忽略退出码让任务通过。
 
-- [ ] **关闭条件（本地演练通过 · 待远端 CI 验证）。** 已将 [lazy-module-mount.tsx](../app/Xianpu.Tauri/tests/lazy-module-mount.tsx) 与 [verify-ui-browser.mjs](../scripts/verify-ui-browser.mjs) 纳入版本控制；在 [Windows CI](../.github/workflows/ci.yml) 的 `npm run build` 之后复用当次 `dist` 接入 `npm --prefix app/Xianpu.Tauri run test:ui-browser -- --screenshots ../../artifacts/ui-browser`（超时 5 分钟，记录 Node 与 Chrome/Edge 版本，失败时以 `actions/upload-artifact@v4` 上传合成样本截图），并在 [.gitignore](../.gitignore) 忽略 `/artifacts/`、在 [ci-release-scope.test.mjs](../scripts/ci-release-scope.test.mjs) 锁定脚本改动触发范围，避免在旧 `tauri-ci.yml` 重复执行。本地已通过全部 10 组回归与 `--inject-failure blank` / `--inject-failure occluded` 故障注入非零失败演练；待推送并在远端 GitHub Actions 实际跑通后勾选关闭。
+- [x] **关闭条件（远端 CI 已验证通过）。** 已将 [lazy-module-mount.tsx](../app/Xianpu.Tauri/tests/lazy-module-mount.tsx) 与 [verify-ui-browser.mjs](../scripts/verify-ui-browser.mjs) 纳入版本控制；在 [Windows CI](../.github/workflows/ci.yml) 的 `npm run build` 之后复用当次 `dist` 接入 `npm --prefix app/Xianpu.Tauri run test:ui-browser -- --screenshots ../../artifacts/ui-browser`（超时 5 分钟，记录 Node 与 Chrome/Edge 版本，失败时以 `actions/upload-artifact@v4` 上传合成样本截图），并在 [.gitignore](../.gitignore) 忽略 `/artifacts/`、在 [ci-release-scope.test.mjs](../scripts/ci-release-scope.test.mjs) 锁定脚本改动触发范围，避免在旧 `tauri-ci.yml` 重复执行。本地已通过全部 10 组回归与 `--inject-failure blank` / `--inject-failure occluded` 故障注入非零失败演练；2026-12-28 已在 PR #108 远端 GitHub Actions（[CI Build #52324265526](https://github.com/li-songbai/StringNote/actions/runs/52324265526) `Production build browser UI regression`）实际通过。
 
 ### UI-11 Windows 与 Android 原生验收
 
