@@ -264,37 +264,307 @@ export function checkCargoLicensesOffline(repoRoot) {
   return { checkedCrates, issues };
 }
 
-export function checkFrontendBundle(appDir) {
-  const assetsDir = path.join(appDir, "dist", "assets");
-  const issues = [];
-  if (!fs.existsSync(assetsDir)) {
-    issues.push("[bundle] dist/assets does not exist (run npm run build first)");
-    return { entryBytes: 0, jsChunks: 0, issues };
+function normalizeDistAssetPath(spec, baseDir = "") {
+  if (typeof spec !== "string") return null;
+  const clean = spec.split(/[?#]/)[0].trim();
+  if (!clean || /^(?:[a-z]+:|\/\/)/i.test(clean)) return null;
+  const normalized = clean.startsWith(".")
+    ? path.posix.normalize(path.posix.join(baseDir, clean))
+    : path.posix.normalize(clean.replace(/^\/+/, ""));
+  if (!normalized || normalized === "." || normalized.startsWith("..") || path.posix.isAbsolute(normalized)) {
+    return null;
   }
-  const files = fs.readdirSync(assetsDir).filter((name) => name.endsWith(".js"));
-  const appChunk = files.find((name) => /^app-[A-Za-z0-9_-]+\.js$/.test(name));
-  const alphatabChunk = files.find((name) => /^vendor-alphatab-[A-Za-z0-9_-]+\.js$/.test(name));
-  const theoryChunk = files.find((name) => /^theory-studio-[A-Za-z0-9_-]+\.js$/.test(name));
+  return normalized;
+}
+
+function parseEntryHtml(html) {
+  const moduleScripts = [];
+  const modulePreloads = [];
+  for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    if (!/\btype\s*=\s*["']module["']/i.test(attrs)) continue;
+    const srcMatch = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    if (!srcMatch) continue;
+    const normalized = normalizeDistAssetPath(srcMatch[1]);
+    if (normalized) moduleScripts.push(normalized);
+  }
+  for (const match of html.matchAll(/<link\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    if (!/\brel\s*=\s*["']modulepreload["']/i.test(attrs)) continue;
+    const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    const normalized = normalizeDistAssetPath(hrefMatch[1]);
+    if (normalized) modulePreloads.push(normalized);
+  }
+  return {
+    moduleScripts: [...new Set(moduleScripts)],
+    modulePreloads: [...new Set(modulePreloads)],
+  };
+}
+
+function extractJsModuleDeps(code, relPath) {
+  const dir = path.posix.dirname(relPath);
+  const staticDeps = new Set();
+  const dynamicDeps = new Set();
+  const resolveJs = (spec) => {
+    const target = normalizeDistAssetPath(spec, dir);
+    return target && /\.m?js$/i.test(target) ? target : null;
+  };
+
+  // Static ES imports/exports, including Rollup/Vite minified syntax (`import{a}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`).
+  const staticRe = /(?:^|[;}\n\r])\s*(?:import|export)(?:\s*(?:\{[^}]*\}|\*\s*(?:as\s+[A-Za-z_$][\w$]*)?|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+[A-Za-z_$][\w$]*))?)\s*from\s*|\s*)["'](\.[^"']+\.m?js)["']/g;
+  for (const match of code.matchAll(staticRe)) {
+    const target = resolveJs(match[1]);
+    if (target) staticDeps.add(target);
+  }
+
+  // Dynamic `import("./chunk.js")` expressions.
+  const dynamicRe = /\bimport\s*\(\s*["'](\.[^"']+\.m?js)["']\s*\)/g;
+  for (const match of code.matchAll(dynamicRe)) {
+    const target = resolveJs(match[1]);
+    if (target) dynamicDeps.add(target);
+  }
+
+  // Vite dynamic preload table: `__vite__mapDeps = ... ["assets/foo.js", ...]`
+  for (const table of code.matchAll(/__vite__mapDeps\s*=[\s\S]{0,200}?\[([^\]]+)\]/g)) {
+    for (const entry of table[1].matchAll(/["']([^"']+\.m?js)["']/g)) {
+      const target = resolveJs(entry[1]);
+      if (target && !staticDeps.has(target)) dynamicDeps.add(target);
+    }
+  }
+
+  return { staticDeps: [...staticDeps], dynamicDeps: [...dynamicDeps] };
+}
+
+function collectStaticClosure(graph, roots) {
+  const seen = new Set();
+  const stack = [...roots];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || seen.has(current)) continue;
+    seen.add(current);
+    const node = graph.get(current);
+    if (!node) continue;
+    for (const dep of node.staticDeps) {
+      if (!seen.has(dep)) stack.push(dep);
+    }
+  }
+  return seen;
+}
+
+export function checkFrontendBundle(appDir) {
+  const distDir = path.join(appDir, "dist");
+  const entryHtmlPath = path.join(distDir, "index.html");
+  const manifestPath = path.join(distDir, ".vite", "manifest.json");
+  const issues = [];
+  const emptyResult = (source = "html-graph", entryScript = null) => ({
+    entryHtml: "dist/index.html",
+    entryScript,
+    appChunk: null,
+    alphatabChunk: null,
+    theoryChunk: null,
+    entryBytes: 0,
+    jsChunks: 0,
+    source,
+    issues,
+  });
+
+  if (!fs.existsSync(entryHtmlPath)) {
+    issues.push("[bundle] missing entry HTML: dist/index.html (run npm run build first)");
+    return emptyResult();
+  }
+
+  const html = fs.readFileSync(entryHtmlPath, "utf8");
+  const { moduleScripts, modulePreloads } = parseEntryHtml(html);
+  if (moduleScripts.length === 0) {
+    issues.push("[bundle] dist/index.html does not declare a <script type=\"module\" src=\"...\"> entry");
+    return emptyResult();
+  }
+
+  const entryScript = moduleScripts[0];
+  for (const scriptRel of moduleScripts) {
+    if (!fs.existsSync(path.join(distDir, scriptRel))) {
+      issues.push(`[bundle] entry script '${scriptRel}' declared in dist/index.html is missing`);
+    }
+  }
+  for (const preloadRel of modulePreloads) {
+    if (!fs.existsSync(path.join(distDir, preloadRel))) {
+      issues.push(`[bundle] modulepreload asset '${preloadRel}' declared in dist/index.html is missing`);
+    }
+  }
+  if (issues.length > 0) {
+    return emptyResult("html-graph", entryScript);
+  }
+
+  const graph = new Map();
+  let source = "html-graph";
+
+  if (fs.existsSync(manifestPath)) {
+    source = "manifest";
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    } catch (error) {
+      issues.push(`[bundle] invalid dist/.vite/manifest.json: ${String(error)}`);
+      return emptyResult(source, entryScript);
+    }
+
+    const htmlEntry = manifest["index.html"]
+      ?? Object.values(manifest).find((item) => item && item.isEntry && item.file === entryScript);
+    if (!htmlEntry || typeof htmlEntry.file !== "string") {
+      issues.push(
+        `[bundle] dist/.vite/manifest.json has no entry matching dist/index.html entry '${entryScript}'`,
+      );
+      return emptyResult(source, entryScript);
+    }
+    const manifestEntryFile = normalizeDistAssetPath(htmlEntry.file);
+    if (manifestEntryFile !== entryScript) {
+      issues.push(
+        `[bundle] dist/.vite/manifest.json entry '${htmlEntry.file}' does not match dist/index.html entry '${entryScript}'`,
+      );
+      return emptyResult(source, entryScript);
+    }
+
+    const byKey = new Map(Object.entries(manifest));
+    const visitedKeys = new Set();
+    const visitKey = (key) => {
+      if (visitedKeys.has(key)) return;
+      visitedKeys.add(key);
+      const item = byKey.get(key);
+      if (!item || typeof item.file !== "string") {
+        issues.push(`[bundle] dist/.vite/manifest.json references missing manifest key '${key}' from entry '${entryScript}'`);
+        return;
+      }
+      const rel = normalizeDistAssetPath(item.file);
+      if (!rel || !/\.m?js$/i.test(rel)) return;
+      const fullPath = path.join(distDir, rel);
+      if (!fs.existsSync(fullPath)) {
+        issues.push(`[bundle] chunk '${rel}' referenced by manifest entry '${entryScript}' is missing on disk`);
+        return;
+      }
+      const staticDeps = [];
+      for (const impKey of item.imports ?? []) {
+        const target = byKey.get(impKey);
+        if (!target || typeof target.file !== "string") {
+          issues.push(`[bundle] manifest chunk '${rel}' references missing static import key '${impKey}'`);
+          continue;
+        }
+        const depRel = normalizeDistAssetPath(target.file);
+        if (depRel && /\.m?js$/i.test(depRel)) staticDeps.push(depRel);
+      }
+      const dynamicDeps = [];
+      for (const dynKey of item.dynamicImports ?? []) {
+        const target = byKey.get(dynKey);
+        if (!target || typeof target.file !== "string") {
+          issues.push(`[bundle] manifest chunk '${rel}' references missing dynamic import key '${dynKey}'`);
+          continue;
+        }
+        const depRel = normalizeDistAssetPath(target.file);
+        if (depRel && /\.m?js$/i.test(depRel)) dynamicDeps.push(depRel);
+      }
+      graph.set(rel, {
+        size: fs.statSync(fullPath).size,
+        staticDeps: [...new Set(staticDeps)],
+        dynamicDeps: [...new Set(dynamicDeps)],
+      });
+      for (const nextKey of [...(item.imports ?? []), ...(item.dynamicImports ?? [])]) {
+        visitKey(nextKey);
+      }
+    };
+
+    const rootKey = Object.entries(manifest).find(([, item]) => item === htmlEntry)?.[0];
+    if (rootKey) visitKey(rootKey);
+  } else {
+    const visitFile = (rel, referencedBy) => {
+      if (graph.has(rel)) return;
+      const fullPath = path.join(distDir, rel);
+      if (!fs.existsSync(fullPath)) {
+        issues.push(`[bundle] chunk '${rel}' referenced by '${referencedBy}' (entry '${entryScript}') is missing on disk`);
+        return;
+      }
+      const code = fs.readFileSync(fullPath, "utf8");
+      const deps = extractJsModuleDeps(code, rel);
+      graph.set(rel, {
+        size: fs.statSync(fullPath).size,
+        staticDeps: deps.staticDeps,
+        dynamicDeps: deps.dynamicDeps,
+      });
+      for (const dep of [...deps.staticDeps, ...deps.dynamicDeps]) {
+        visitFile(dep, rel);
+      }
+    };
+    for (const root of [...moduleScripts, ...modulePreloads.filter((rel) => /\.m?js$/i.test(rel))]) {
+      visitFile(root, "dist/index.html");
+    }
+  }
+
+  const reachableJs = [...graph.keys()];
+  const matchReachable = (pattern) =>
+    reachableJs.filter((rel) => pattern.test(path.posix.basename(rel)));
+
+  const appChunks = matchReachable(/^app-[A-Za-z0-9_-]+\.js$/);
+  const alphatabChunks = matchReachable(/^vendor-alphatab-[A-Za-z0-9_-]+\.js$/);
+  const theoryChunks = matchReachable(/^theory-studio-[A-Za-z0-9_-]+\.js$/);
+
+  const appChunk = appChunks[0] ?? null;
+  const alphatabChunk = alphatabChunks[0] ?? null;
+  const theoryChunk = theoryChunks[0] ?? null;
 
   let entryBytes = 0;
   if (!appChunk) {
-    issues.push("[bundle] missing entry app-*.js chunk");
+    issues.push(`[bundle] entry '${entryScript}' does not reference an app-*.js chunk`);
   } else {
-    entryBytes = fs.statSync(path.join(assetsDir, appChunk)).size;
-    // Current baseline ~676 kB raw; alert if entry grows past 900 KiB.
+    if (appChunks.length > 1) {
+      issues.push(
+        `[bundle] entry '${entryScript}' references multiple app-*.js chunks: ${appChunks.join(", ")}`,
+      );
+    }
+    entryBytes = graph.get(appChunk)?.size ?? 0;
+    // Current baseline ~660 KiB raw; alert if entry grows past 900 KiB.
     if (entryBytes > 900 * 1024) {
       issues.push(
-        `[bundle] entry chunk ${appChunk} is ${(entryBytes / 1024).toFixed(1)} KiB (budget <= 900 KiB)`,
+        `[bundle] entry '${entryScript}' -> '${appChunk}' is ${(entryBytes / 1024).toFixed(1)} KiB (budget <= 900 KiB)`,
       );
     }
   }
+
+  const startupStaticJs = collectStaticClosure(graph, [
+    ...moduleScripts,
+    ...modulePreloads.filter((rel) => /\.m?js$/i.test(rel)),
+  ]);
+  const appStaticJs = appChunk ? collectStaticClosure(graph, [appChunk]) : new Set();
+
   if (!alphatabChunk) {
-    issues.push("[bundle] vendor-alphatab must remain code-split outside entry app chunk");
+    issues.push(
+      `[bundle] entry '${entryScript}' does not reference a code-split vendor-alphatab-*.js chunk (must remain split outside entry app chunk)`,
+    );
+  } else if (startupStaticJs.has(alphatabChunk) || appStaticJs.has(alphatabChunk)) {
+    issues.push(
+      `[bundle] entry '${entryScript}' statically imports '${alphatabChunk}' in startup/app graph (must remain lazy code-split)`,
+    );
   }
+
   if (!theoryChunk) {
-    issues.push("[bundle] theory-studio must remain code-split outside entry app chunk");
+    issues.push(
+      `[bundle] entry '${entryScript}' does not reference a code-split theory-studio-*.js chunk (must remain split outside entry app chunk)`,
+    );
+  } else if (startupStaticJs.has(theoryChunk) || appStaticJs.has(theoryChunk)) {
+    issues.push(
+      `[bundle] entry '${entryScript}' statically imports '${theoryChunk}' in startup/app graph (must remain lazy code-split)`,
+    );
   }
-  return { entryBytes, jsChunks: files.length, issues };
+
+  return {
+    entryHtml: "dist/index.html",
+    entryScript,
+    appChunk,
+    alphatabChunk,
+    theoryChunk,
+    entryBytes,
+    jsChunks: graph.size,
+    source,
+    issues,
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
@@ -317,7 +587,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     const bundleResult = checkFrontendBundle(appDir);
     issues.push(...bundleResult.issues);
     parts.push(
-      `entry ${(bundleResult.entryBytes / 1024).toFixed(1)} KiB across ${bundleResult.jsChunks} JS chunks`,
+      `entry ${bundleResult.appChunk ?? bundleResult.entryScript ?? "missing"} ${(bundleResult.entryBytes / 1024).toFixed(1)} KiB across ${bundleResult.jsChunks} reachable JS chunks (${bundleResult.source})`,
     );
   }
 

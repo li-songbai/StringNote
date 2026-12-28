@@ -56,12 +56,35 @@ pub(crate) use media::{
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::{
     error::Error,
-    fs,
+    fmt, fs,
     path::{Path, PathBuf},
 };
 use stringnote_score::PracticePack;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+/// Explicit typed error indicating the requested score row does not exist (or was deleted) in `songs`.
+///
+/// Only produced when looking up the target score row itself finds no matching row. Missing media
+/// files, unrelated queries, lock conflicts, or decode errors must never return this error type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreNotFoundError {
+    pub id: String,
+}
+
+impl ScoreNotFoundError {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
+}
+
+impl fmt::Display for ScoreNotFoundError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("曲谱不存在或已删除。")
+    }
+}
+
+impl Error for ScoreNotFoundError {}
 const CATEGORY_MIGRATION: &str = "
 CREATE TABLE library_categories (label TEXT PRIMARY KEY COLLATE NOCASE);
 UPDATE schema_meta SET value = '3' WHERE key = 'version';";

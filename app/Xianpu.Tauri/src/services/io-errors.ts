@@ -1,3 +1,5 @@
+import { formatIpcErrorMessage } from "../api/ipc-types";
+
 export type IoErrorKind =
   | "cancelled"
   | "version_conflict"
@@ -19,7 +21,7 @@ export interface IoErrorInfo {
 }
 
 function rawErrorMessage(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error ?? "");
+  const text = formatIpcErrorMessage(error, "");
   return text.replace(/^(?:Error|SyntaxError|TypeError):\s*/i, "").trim();
 }
 

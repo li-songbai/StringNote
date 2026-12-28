@@ -388,5 +388,36 @@
       "independentAdded": 2,
       "independentExisting": 0
     }
+  },
+  "rustErrors": {
+    "scoreNotFound": {
+      "code": "SCORE_NOT_FOUND",
+      "message": "曲谱不存在或已删除。"
+    },
+    "staleActivation": {
+      "code": "STALE_ACTIVATION",
+      "message": "曲谱切换请求已过期。"
+    },
+    "cancelled": {
+      "code": "CANCELLED",
+      "message": "操作已取消。"
+    }
+  },
+  "frontendErrorCompat": {
+    "unknownCodeWithMisleadingText": {
+      "code": "FUTURE_TRANSPORT_ERROR",
+      "message": "曲谱不存在或已删除。"
+    },
+    "missingFieldPayloads": [
+      { "code": "SCORE_NOT_FOUND" },
+      { "message": "曲谱不存在或已删除。" },
+      { "code": "", "message": "曲谱不存在" },
+      {}
+    ],
+    "legacyStrings": [
+      "无法确认曲谱不存在，连接中断",
+      "Query returned no rows",
+      "曲谱不存在或已删除。"
+    ]
   }
 }

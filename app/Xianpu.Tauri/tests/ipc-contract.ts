@@ -14,12 +14,17 @@ import {
   type DeckBridgeHeader,
 } from "../src/api/binary-framing";
 import {
+  IPC_ERROR_CODES,
+  NativeCommandError,
   buildEditScoreHeaderArgs,
   buildMoveScoreHistoryArgs,
   buildPrewarmTabPreviewArgs,
   buildSavePracticeSettingsArgs,
   buildStartBackingArgs,
   buildStartTabPreviewArgs,
+  formatIpcErrorMessage,
+  isKnownIpcErrorCode,
+  normalizeIpcError,
   type ActiveScoreSnapshot,
   type BackingGuidePreviewResponse,
   type BackingPositionResponse,
@@ -413,8 +418,52 @@ function testServiceAndApiDependencyBoundariesAndNoCycles() {
   }
 }
 
+function testStructuredIpcErrorContractAndLegacyCompat() {
+  const fixture = loadFixture();
+  const rustErrors = fixture.rustErrors;
+  const compat = fixture.frontendErrorCompat;
+
+  const missing = normalizeIpcError(rustErrors.scoreNotFound);
+  assert.ok(missing instanceof NativeCommandError);
+  assert.equal(missing.code, IPC_ERROR_CODES.SCORE_NOT_FOUND);
+  assert.equal(isKnownIpcErrorCode(missing.code), true);
+  assert.equal(missing.message, "曲谱不存在或已删除。");
+  assert.equal(String(missing), "曲谱不存在或已删除。");
+
+  const stale = normalizeIpcError(rustErrors.staleActivation);
+  assert.equal(stale.code, IPC_ERROR_CODES.STALE_ACTIVATION);
+  assert.equal(String(stale), "曲谱切换请求已过期。");
+
+  const cancelled = normalizeIpcError(rustErrors.cancelled);
+  assert.equal(cancelled.code, IPC_ERROR_CODES.CANCELLED);
+  assert.equal(String(cancelled), "操作已取消。");
+
+  // Unknown code with misleading missing-score prose stays unknown and readable.
+  const unknown = normalizeIpcError(compat.unknownCodeWithMisleadingText);
+  assert.equal(unknown.code, "FUTURE_TRANSPORT_ERROR");
+  assert.equal(isKnownIpcErrorCode(unknown.code), false);
+  assert.notEqual(unknown.code, IPC_ERROR_CODES.SCORE_NOT_FOUND);
+  assert.equal(String(unknown), "曲谱不存在或已删除。");
+
+  // Missing-field payloads NEVER retain a destructive code and NEVER format as [object Object].
+  for (const malformed of compat.missingFieldPayloads) {
+    const parsed = normalizeIpcError(malformed);
+    assert.equal(parsed.code, null, `incomplete payload must clear code: ${JSON.stringify(malformed)}`);
+    assert.equal(String(parsed).includes("[object Object]"), false);
+    assert.ok(parsed.message.length > 0);
+  }
+
+  // Legacy strings degrade safely to code=null while preserving readable text.
+  for (const legacyText of compat.legacyStrings) {
+    const parsed = normalizeIpcError(legacyText);
+    assert.equal(parsed.code, null);
+    assert.equal(formatIpcErrorMessage(legacyText), legacyText);
+  }
+}
+
 testTsRequestBuildersMatchSharedFixture();
 testBinaryFramingAndHeadersMatchRust();
 testTsConsumesAllRustSerializedResponses();
+testStructuredIpcErrorContractAndLegacyCompat();
 testServiceAndApiDependencyBoundariesAndNoCycles();
 console.log("IPC_CONTRACT_P13_PASS");

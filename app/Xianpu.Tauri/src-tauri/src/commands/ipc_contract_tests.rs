@@ -9,7 +9,11 @@
 //!    shared fixture consumed by TypeScript `tests/ipc-contract.ts`.
 
 use super::{
-    ImportedScore, backing_bind::{DeckBridgeUpload, SavePracticeSettingsRequest},
+    CommandError, CommandErrorKind, ImportedScore, IpcCommandError, IpcErrorCode,
+    STALE_ACTIVATION_ERROR, classify_command_error,
+    backing_bind::{DeckBridgeUpload, SavePracticeSettingsRequest},
+    library::open_score_with_seq,
+    load_practice_pack_for_export,
     score::{HeaderScoreState, MoveChordRequest, PrewarmTabPreviewRequest, StartTabPreviewRequest},
     test_pcm_wav, upload_body,
 };
@@ -588,4 +592,127 @@ fn rust_serialized_responses_match_shared_contract_fixture() {
         serde_json::to_value(&legacy_backing).unwrap(),
         expected["legacyBackingImport"]
     );
+}
+
+#[test]
+fn r5_structured_open_score_error_codes_and_non_missing_error_isolation() {
+    let fixture = load_fixture();
+    let expected_errors = &fixture["rustErrors"];
+
+    // 1. Exact JSON wire-format agreement for structured IPC error payloads.
+    assert_eq!(
+        serde_json::to_value(IpcCommandError::from(CommandError::score_not_found(
+            "曲谱不存在或已删除。"
+        )))
+        .unwrap(),
+        expected_errors["scoreNotFound"]
+    );
+    assert_eq!(
+        serde_json::to_value(IpcCommandError::from(CommandError::stale_activation(
+            STALE_ACTIVATION_ERROR
+        )))
+        .unwrap(),
+        expected_errors["staleActivation"]
+    );
+    assert_eq!(
+        serde_json::to_value(IpcCommandError::from(CommandError::cancelled(
+            "操作已取消。"
+        )))
+        .unwrap(),
+        expected_errors["cancelled"]
+    );
+
+    // Rust text classifier must NEVER infer ScoreNotFound from message strings.
+    for prose in [
+        "曲谱不存在或已删除。",
+        "无法确认曲谱不存在，连接中断",
+        "Query returned no rows",
+    ] {
+        assert_ne!(
+            classify_command_error(prose),
+            CommandErrorKind::ScoreNotFound,
+            "text classifier must never invent ScoreNotFound for: {prose}"
+        );
+    }
+
+    // 2. Isolated SQLite library: missing B returns SCORE_NOT_FOUND, valid C activates cleanly.
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let song_c = library
+        .import(PracticePack {
+            score: Score::new_lyric_score(),
+            backing: Some(BackingMetadata {
+                audio_entry: "audio/c.wav".into(),
+                original_file_name: "c.wav".into(),
+                base_bpm: 92,
+                ..BackingMetadata::default()
+            }),
+            audio: Some(test_pcm_wav(2)),
+        })
+        .unwrap();
+    let audio_asset = song_c.audio_path.clone().expect("song C has backing asset");
+    let lib_mutex = Mutex::new(library);
+    let backing_state = BackingState::default();
+
+    let missing_err = open_score_with_seq(
+        &lib_mutex,
+        &backing_state,
+        "ffffffffffffffffffffffffffffffff",
+        Some(1),
+    )
+    .err()
+    .expect("missing B must fail");
+    assert_eq!(missing_err.code, IpcErrorCode::ScoreNotFound);
+    assert_eq!(
+        serde_json::to_value(&missing_err).unwrap(),
+        expected_errors["scoreNotFound"]
+    );
+
+    let opened_c = open_score_with_seq(&lib_mutex, &backing_state, &song_c.id, Some(2))
+        .expect("valid C must open cleanly");
+    assert!(opened_c.activated);
+
+    // 3. Stale sequence fails BEFORE DB lookup with STALE_ACTIVATION (even for a missing ID).
+    let stale_err = open_score_with_seq(
+        &lib_mutex,
+        &backing_state,
+        "ffffffffffffffffffffffffffffffff",
+        Some(2),
+    )
+    .err()
+    .expect("stale seq must fail");
+    assert_eq!(stale_err.code, IpcErrorCode::StaleActivation);
+    assert_eq!(
+        serde_json::to_value(&stale_err).unwrap(),
+        expected_errors["staleActivation"]
+    );
+
+    // 4. Valid score with missing backing media file: open still succeeds, and export returns FILE_ERROR (never SCORE_NOT_FOUND).
+    std::fs::remove_file(&audio_asset).unwrap();
+    let reopened_without_media =
+        open_score_with_seq(&lib_mutex, &backing_state, &song_c.id, Some(3))
+            .expect("missing backing audio must not block opening score");
+    assert!(reopened_without_media.activated);
+    let export_err = load_practice_pack_for_export(&lib_mutex, &song_c.id, song_c.revision)
+        .err()
+        .expect("exporting missing backing must fail");
+    assert_eq!(export_err.kind(), CommandErrorKind::FileError);
+    assert_eq!(export_err.code(), IpcErrorCode::FileError);
+    assert_ne!(export_err.code(), IpcErrorCode::ScoreNotFound);
+
+    // 5. Generic/ambiguous boxed errors (even if their text mentions "曲谱不存在" or "Query returned no rows")
+    //    must NEVER be converted to SCORE_NOT_FOUND unless the actual typed ScoreNotFoundError is returned.
+    for deceptive in [
+        "无法确认曲谱不存在，连接中断",
+        "Query returned no rows",
+        "曲谱不存在或已删除。",
+    ] {
+        let boxed: Box<dyn std::error::Error + Send + Sync> = deceptive.into();
+        let converted = CommandError::from_boxed_error(boxed);
+        assert_ne!(
+            converted.code(),
+            IpcErrorCode::ScoreNotFound,
+            "plain string boxed error must never produce SCORE_NOT_FOUND: {deceptive}"
+        );
+    }
 }

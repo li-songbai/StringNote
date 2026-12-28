@@ -11,14 +11,14 @@ pub(crate) mod score;
 pub(crate) mod theory;
 
 use crate::backing::{BackingInfo, BackingState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fmt,
     io::{Cursor, Read},
     path::Path,
     sync::{Arc, Mutex},
 };
-use stringnote_library::{Entry, HistoryState, Library, ScoreState};
+use stringnote_library::{Entry, HistoryState, Library, ScoreNotFoundError, ScoreState};
 use stringnote_score::{PracticePack, Score, decode_json, decode_score_file};
 use tauri::ipc::{InvokeBody, Request};
 
@@ -26,12 +26,9 @@ pub(crate) const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const STALE_ACTIVATION_ERROR: &str = "曲谱切换请求已过期。";
 
 /// Structured error category for Rust command flows.
-///
-/// Tauri IPC commands still return user-facing Chinese `String` messages via
-/// `From<CommandError> for String` to preserve frontend compatibility, while
-/// shared command helpers and tests can inspect `CommandError::kind()` directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandErrorKind {
+    ScoreNotFound,
     VersionConflict,
     Cancelled,
     FileError,
@@ -40,16 +37,84 @@ pub(crate) enum CommandErrorKind {
     Internal,
 }
 
+/// Stable machine-readable IPC error code serialized to the frontend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum IpcErrorCode {
+    ScoreNotFound,
+    StaleActivation,
+    Cancelled,
+    VersionConflict,
+    FileError,
+    DeviceUnavailable,
+    Validation,
+    Internal,
+}
+
+/// Structured IPC failure payload `{ code, message }` returned by migrated Tauri commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IpcCommandError {
+    pub(crate) code: IpcErrorCode,
+    pub(crate) message: String,
+}
+
+impl IpcCommandError {
+    pub(crate) fn new(code: IpcErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for IpcCommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommandError {
     kind: CommandErrorKind,
+    code: IpcErrorCode,
     message: String,
+}
+
+impl CommandErrorKind {
+    fn default_code(self) -> IpcErrorCode {
+        match self {
+            Self::ScoreNotFound => IpcErrorCode::ScoreNotFound,
+            Self::VersionConflict => IpcErrorCode::VersionConflict,
+            Self::Cancelled => IpcErrorCode::Cancelled,
+            Self::FileError => IpcErrorCode::FileError,
+            Self::DeviceUnavailable => IpcErrorCode::DeviceUnavailable,
+            Self::Validation => IpcErrorCode::Validation,
+            Self::Internal => IpcErrorCode::Internal,
+        }
+    }
 }
 
 impl CommandError {
     pub(crate) fn new(kind: CommandErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
+            code: kind.default_code(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn score_not_found(message: impl Into<String>) -> Self {
+        Self {
+            kind: CommandErrorKind::ScoreNotFound,
+            code: IpcErrorCode::ScoreNotFound,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn stale_activation(message: impl Into<String>) -> Self {
+        Self {
+            kind: CommandErrorKind::Cancelled,
+            code: IpcErrorCode::StaleActivation,
             message: message.into(),
         }
     }
@@ -58,6 +123,7 @@ impl CommandError {
         Self::new(CommandErrorKind::VersionConflict, message)
     }
 
+    #[cfg(test)]
     pub(crate) fn cancelled(message: impl Into<String>) -> Self {
         Self::new(CommandErrorKind::Cancelled, message)
     }
@@ -70,10 +136,27 @@ impl CommandError {
         Self::new(CommandErrorKind::Validation, message)
     }
 
+    /// Preserve typed domain errors (such as `ScoreNotFoundError`) directly without text parsing.
+    pub(crate) fn from_boxed_error(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
+        if error.is::<ScoreNotFoundError>() {
+            return Self::score_not_found(error.to_string());
+        }
+        Self::from_message(error.to_string())
+    }
+
     pub(crate) fn from_message(message: impl Into<String>) -> Self {
         let message = message.into();
         let kind = classify_command_error(&message);
-        Self { kind, message }
+        let code = if message.contains(STALE_ACTIVATION_ERROR) {
+            IpcErrorCode::StaleActivation
+        } else {
+            kind.default_code()
+        };
+        Self {
+            kind,
+            code,
+            message,
+        }
     }
 
     pub(crate) fn from_io(error: std::io::Error) -> Self {
@@ -82,6 +165,11 @@ impl CommandError {
 
     pub(crate) fn kind(&self) -> CommandErrorKind {
         self.kind
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> IpcErrorCode {
+        self.code
     }
 
     #[cfg(test)]
@@ -99,6 +187,40 @@ impl fmt::Display for CommandError {
 impl From<CommandError> for String {
     fn from(error: CommandError) -> Self {
         error.message
+    }
+}
+
+impl From<CommandError> for IpcCommandError {
+    fn from(error: CommandError) -> Self {
+        Self::new(error.code, error.message)
+    }
+}
+
+pub(crate) trait IntoCommandError {
+    fn into_command_error(self) -> CommandError;
+}
+
+impl IntoCommandError for Box<dyn std::error::Error + Send + Sync> {
+    fn into_command_error(self) -> CommandError {
+        CommandError::from_boxed_error(self)
+    }
+}
+
+impl IntoCommandError for CommandError {
+    fn into_command_error(self) -> CommandError {
+        self
+    }
+}
+
+impl IntoCommandError for String {
+    fn into_command_error(self) -> CommandError {
+        CommandError::from_message(self)
+    }
+}
+
+impl IntoCommandError for &str {
+    fn into_command_error(self) -> CommandError {
+        CommandError::from_message(self)
     }
 }
 
@@ -167,17 +289,17 @@ pub(crate) fn classify_command_error(message: &str) -> CommandErrorKind {
 }
 
 /// Acquire `Mutex<Library>` for a single DB operation, release it immediately upon return,
-/// and classify any lock or domain error into `CommandError`.
+/// and preserve typed domain errors (e.g. `ScoreNotFoundError`) in `CommandError`.
 ///
 /// Callers must never acquire `BackingState` or perform slow audio/file I/O inside `f`.
-pub(crate) fn with_library<T, E: fmt::Display>(
+pub(crate) fn with_library<T, E: IntoCommandError>(
     library: &Mutex<Library>,
     f: impl FnOnce(&mut Library) -> Result<T, E>,
 ) -> Result<T, CommandError> {
     let mut guard = library
         .lock()
         .map_err(|error| CommandError::new(CommandErrorKind::Internal, error.to_string()))?;
-    f(&mut guard).map_err(|error| CommandError::from_message(error.to_string()))
+    f(&mut guard).map_err(IntoCommandError::into_command_error)
 }
 
 pub(crate) fn edit_score_in_library(

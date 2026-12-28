@@ -1369,6 +1369,167 @@ mod backing_ownership_tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+
+    #[test]
+    fn r1_native_activation_seq_strictly_rejects_stale_and_exposes_floor_for_rebuilt_frontend() {
+        let dir = IsolatedDir::new("r1-seq-floor");
+        let mut library = Library::open(&dir.0).expect("open isolated library");
+        let make_entry = |lib: &mut Library, title: &str, sample: i16| {
+            let mut score = Score::new_lyric_score();
+            score.title = title.into();
+            lib.import(stringnote_score::PracticePack {
+                score,
+                audio: Some(make_pcm_wav(|_| sample)),
+                backing: Some(sample_meta(&format!("{title}.wav"))),
+            })
+            .expect("import score")
+        };
+
+        let song_a = make_entry(&mut library, "常驻曲A", 4_000);
+        let song_b = make_entry(&mut library, "目标曲B", -8_000);
+        let library = Mutex::new(library);
+
+        let (audio, outputs) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.75_f32.to_bits())),
+        );
+
+        // 1. Native stays alive with active A at activation_seq = 40 and active playback.
+        let opened_a = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(40),
+        )
+        .expect("open A at seq 40");
+        assert!(opened_a.activated);
+        let gen_a = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_a.id, "practice-view", None)
+            .expect("claim A");
+        start_backing_for_state(
+            &state,
+            &library,
+            BackingRequest {
+                generation: gen_a,
+                speed: 1.0,
+                loop_range: Some((0.2, 0.8)),
+                volume: 1.0,
+                sync: None,
+                paused: false,
+                position: None,
+            },
+        )
+        .expect("start A");
+        let mut a_samples = outputs.try_recv().expect("A sample stream");
+        assert!(a_samples.next().is_some());
+
+        // 2. Rebuilt frontend that lags behind (sending 1, 2, or 40) MUST be strictly rejected
+        //    by Rust without disturbing A's ownership, playback, or monotonic activation_seq.
+        for stale_seq in [1u64, 2, 40] {
+            let err = crate::commands::library::open_score_with_seq(
+                &library,
+                &state,
+                &song_b.id,
+                Some(stale_seq),
+            );
+            assert!(
+                err.is_err(),
+                "stale seq {stale_seq} must be rejected when native activation_seq is 40"
+            );
+        }
+        let snap = state.active_score_snapshot().expect("snapshot A");
+        assert_eq!(snap.score_id.as_deref(), Some(song_a.id.as_str()));
+        assert_eq!(snap.activation_seq, 40);
+        {
+            let guard = state.0.lock().unwrap();
+            guard.ensure_backing_owner(&song_a.id, "practice-view").unwrap();
+            guard.backing_generation.check(gen_a).unwrap();
+            assert!(guard.playback.as_ref().is_some_and(|p| !p.finished()));
+        }
+
+        // 3. After syncing floor from active_score_snapshot(), seq = floor + 1 (41) succeeds on first try.
+        let synced_next = snap.activation_seq + 1;
+        let opened_b = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_b.id,
+            Some(synced_next),
+        )
+        .expect("synced open B at seq 41");
+        assert!(opened_b.activated);
+        let snap_b = state.active_score_snapshot().expect("snapshot B");
+        assert_eq!(snap_b.score_id.as_deref(), Some(song_b.id.as_str()));
+        assert_eq!(snap_b.activation_seq, 41);
+
+        // 4. Even after active score is cleared (score_id = None, activation_seq = 45),
+        //    stale seq <= 45 is still strictly rejected and floor + 1 (46) succeeds cleanly.
+        state
+            .clear_for_library_restore(Some(45))
+            .expect("clear for restore at seq 45");
+        let snap_cleared = state.active_score_snapshot().expect("snapshot cleared");
+        assert_eq!(snap_cleared.score_id, None);
+        assert_eq!(snap_cleared.activation_seq, 45);
+        for stale_seq in [1u64, 41, 45] {
+            assert!(
+                crate::commands::library::open_score_with_seq(
+                    &library,
+                    &state,
+                    &song_a.id,
+                    Some(stale_seq),
+                )
+                .is_err(),
+                "stale seq {stale_seq} must remain rejected after clear_for_library_restore(45)"
+            );
+        }
+        let reopened_a = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            &song_a.id,
+            Some(snap_cleared.activation_seq + 1),
+        )
+        .expect("reopen A at seq 46");
+        assert!(reopened_a.activated);
+        assert_eq!(
+            state.active_score_snapshot().unwrap().activation_seq,
+            46
+        );
+
+        // 5. Missing/deleted score returns structured SCORE_NOT_FOUND distinct from STALE_ACTIVATION.
+        let missing_err = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            "00000000000000000000000000000000",
+            Some(47),
+        )
+        .err()
+        .expect("opening nonexistent score must fail");
+        assert_eq!(missing_err.code, crate::commands::IpcErrorCode::ScoreNotFound);
+        assert!(
+            missing_err.message.contains("曲谱不存在或已删除"),
+            "missing score must return explicit missing message, got: {}",
+            missing_err.message
+        );
+        let stale_err = crate::commands::library::open_score_with_seq(
+            &library,
+            &state,
+            "00000000000000000000000000000000",
+            Some(46),
+        )
+        .err()
+        .expect("stale seq must fail before DB lookup");
+        assert_eq!(stale_err.code, crate::commands::IpcErrorCode::StaleActivation);
+        assert!(
+            stale_err.message.contains(crate::commands::STALE_ACTIVATION_ERROR),
+            "stale seq must return stale cancellation error rather than missing-score error, got: {}",
+            stale_err.message
+        );
+    }
 }
 
 mod playback_generation_tests {

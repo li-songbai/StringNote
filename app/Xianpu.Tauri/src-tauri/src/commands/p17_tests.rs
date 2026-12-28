@@ -2,9 +2,10 @@
 //! and multi-threaded lock-order / deadlock-freedom regression tests.
 
 use super::{
-    CommandErrorKind, STALE_ACTIVATION_ERROR, classify_command_error, edit_score_in_library,
-    import_score_file_from_path, library::open_score_with_seq, load_decoded_score,
-    load_practice_pack_for_export, split_nul_framed_payload, store_import_with_seq, test_pcm_wav,
+    CommandErrorKind, IpcErrorCode, STALE_ACTIVATION_ERROR, classify_command_error,
+    edit_score_in_library, import_score_file_from_path, library::open_score_with_seq,
+    load_decoded_score, load_practice_pack_for_export, split_nul_framed_payload,
+    store_import_with_seq, test_pcm_wav,
 };
 use crate::backing::{BackingState, TabPreviewCacheKey, coordinator::PLAYBACK_CANCELLED};
 use std::{
@@ -260,13 +261,17 @@ fn p17_concurrent_slow_import_export_open_and_audio_checks_never_deadlock() {
                 let stale = open_score_with_seq(&lib, &audio, &seed_id, Some(1))
                     .err()
                     .expect("stale seq must be rejected");
-                assert_eq!(classify_command_error(&stale), CommandErrorKind::Cancelled);
+                assert_eq!(stale.code, IpcErrorCode::StaleActivation);
+                assert_eq!(classify_command_error(&stale.message), CommandErrorKind::Cancelled);
 
-                // Monotonic seq succeeds (or returns Cancelled if overtaken by Thread 1).
+                // Monotonic seq succeeds (or returns StaleActivation if overtaken by Thread 1).
                 let seq = 101 + i;
                 match open_score_with_seq(&lib, &audio, &seed_id, Some(seq)) {
                     Ok(opened) => assert_eq!(opened.id, seed_id),
-                    Err(err) => assert_eq!(classify_command_error(&err), CommandErrorKind::Cancelled),
+                    Err(err) => {
+                        assert_eq!(err.code, IpcErrorCode::StaleActivation);
+                        assert_eq!(classify_command_error(&err.message), CommandErrorKind::Cancelled);
+                    }
                 }
             }
             tx.send("open").unwrap();

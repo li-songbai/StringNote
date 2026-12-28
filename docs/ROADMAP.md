@@ -4,22 +4,22 @@
 
 ## 编辑可靠性与架构改进计划
 
-**P0-1（切曲与会话）与 P0-2（导入、导出与伴奏绑定）均已完成代码落地与自动化对抗测试，下一批推进 P0-3（曲库与恢复专项故障注入验证）。** 当前切曲、导入单飞确认、冻结目标导出、三段校验伴奏绑定与错误分类防重弹已统一收口至纯服务层并经自动化测试验证；真机与真实可见窗口验证仍在待补验收清单中明确跟踪。
+**架构走查记录中的 R1 至 R5 已全部修复并通过自动化、生产构建与 Rust 工作区复验；后续按原生验收缺口推进实机验证。** P0-1 至 P2-2 均已有实现与自动化回归。各节勾选项记录已交付的工作，修复证据、剩余风险与关闭条件见[架构走查记录](#架构走查记录)。原生端验收单独跟踪。
 
 | 顺序 | 状态 | 工作范围 | 进入下一步的条件 |
 | --- | --- | --- | --- |
-| P0-1 | 已落地（待实机验收） | [切曲与会话](#p0-1-切曲与会话) | 切曲成功、失败、取消后，界面、曲库修订和原生播放对象一致 |
-| P0-2 | 已落地（待实机验收） | [导入、导出与伴奏绑定](#p0-2-导入导出与伴奏绑定) | 各入口采用相同的草稿保护和目标校验，失败可恢复 |
-| P0-3 | 待专项回归 | [曲库与恢复](#p0-3-曲库与恢复) | 隔离库通过故障注入、旧库升级、恢复后重开验证 |
-| P1-1 | 部分完成 | [音频协调](#p1-1-音频协调) | 旧请求不能影响新播放，内存音频和真实输出分别验收 |
-| P1-2 | 部分完成 | [工作区与并发](#p1-2-工作区与并发) | 无关只读任务可并行，冲突写入可追踪、有反馈 |
-| P1-3 | 部分完成 | [IPC 契约](#p1-3-ipc-契约) | 新旧数据往返一致，命令参数变化可被测试发现 |
-| P1-4 | 已有基线 | [性能与资源加载](#p1-4-性能与资源加载) | 先定位瓶颈，再用同一批样本对照性能和输出 |
-| P1-5 | 部分完成 | [前端功能域](#p1-5-前端按功能域迁移) | 每个工作区通过公开入口协作，共享能力可单独测试 |
-| P1-6 | 待拆分 | [音频内部职责](#p1-6-音频内部职责) | 按 P1-1 的共存规则逐项迁移，资源有明确释放方 |
-| P1-7 | 部分完成 | [Rust 命令与曲库](#p1-7-rust-命令与曲库职责) | 复用业务流程，保留事务、权限及平台边界 |
-| P2-1 | 待评估 | [领域模型与格式兼容](#p2-1-领域模型与格式兼容) | 有独立演进需求再拆模型，旧格式往返与恢复验证通过 |
-| P2-2 | 待完善 | [自动化架构检查](#p2-2-自动化架构检查与测试体系) | 能识别新增违规并定位问题，不将模拟测试等同于设备验收 |
+| P0-1 | 已修复 R1、R2、R4，待实机 | [切曲与会话](#p0-1-切曲与会话) | 界面、曲库修订和原生播放对象一致，恢复失败不误删有效的最近使用记录 |
+| P0-2 | 已落地，待实机 | [导入、导出与伴奏绑定](#p0-2-导入导出与伴奏绑定) | 各入口采用相同的草稿保护和目标校验，失败可恢复 |
+| P0-3 | 已补故障测试，待复验 | [曲库与恢复](#p0-3-曲库与恢复) | 隔离库通过故障注入、旧库升级、恢复后重开验证 |
+| P1-1 | 已拆分，待试听 | [音频协调](#p1-1-音频协调) | 旧请求不能影响新播放，内存音频和真实输出分别验收 |
+| P1-2 | 已落地，待压力回归 | [工作区与并发](#p1-2-工作区与并发) | 无关只读任务可并行，冲突写入可追踪、有反馈 |
+| P1-3 | 已补契约与 R5，待跨端复验 | [IPC 契约](#p1-3-ipc-契约) | 新旧数据往返一致，命令参数变化可被测试发现，错误文案变化不影响最近记录 |
+| P1-4 | 已有基准，待设备对照 | [性能与资源加载](#p1-4-性能与资源加载) | 先定位瓶颈，再用同一批样本对照性能和输出 |
+| P1-5 | 已迁移，待入口回归 | [前端功能域](#p1-5-前端按功能域迁移) | 每个工作区通过公开入口协作，共享能力可单独测试 |
+| P1-6 | 已拆分，待资源回归 | [音频内部职责](#p1-6-音频内部职责) | 按 P1-1 的共存规则逐项迁移，资源有明确释放方 |
+| P1-7 | 已拆分，待并发复验 | [Rust 命令与曲库](#p1-7-rust-命令与曲库职责) | 复用业务流程，保留事务、权限及平台边界 |
+| P2-1 | 已补样本，待往返复验 | [领域模型与格式兼容](#p2-1-领域模型与格式兼容) | 有独立演进需求再拆模型，旧格式往返与恢复验证通过 |
+| P2-2 | 已修复 R3，待实机复验 | [自动化架构检查](#p2-2-自动化架构检查与测试体系) | 能识别新增违规并定位问题，不将模拟测试等同于设备验收 |
 
 ### 已实现与验证边界
 
@@ -67,7 +67,7 @@
 - [x] **先补竞态用例。** 已在[前端激活测试](../app/Xianpu.Tauri/tests/score-activation.ts)与 [Rust 播放归属测试](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)覆盖延迟 A/B 乱序、A → B → A、启动恢复与外部打开竞态、删除当前曲自动回退与后台删 B 不打断 A，断言最终曲目、修订、播放归属和最近使用列表。
 - [x] **统一激活顺序。** 切曲前统一检查原位歌词保存与段落编排未应用草稿；前端按单调 `activationSeq` 协调，Rust `BackingState` 通过 `activation_seq`、已删曲目防重激活与 `refresh_if_score` 阻止过期请求或旧伴奏刷新替换当前音轨；仅在激活确认后更新会话、页码、选段、撤销标签和最近使用记录。
 - [x] **逐个迁移入口。** 已迁移曲库点选、启动恢复、上下首、排练曲单、命令面板、新建/复制、删除回退、整库/快照恢复、系统文件关联、剪贴板/文件/GP/AI/分享/Android 导入及伴奏刷新，清理了旧的散落 `open_library_score` 与直接写会话入口。
-- [x] **分清失败发生在哪一步。** 草稿保存失败或用户取消时保留原曲不发原生请求；已入库但被新切曲抢先时返回 `activated: false`，刷新曲库并提示无需重复导入；原生已切换而前端未接收时调用 `active_playback_score` 重新核对同步或清空，不让旧曲界面控制新音轨。
+- [x] **分清失败发生在哪一步。** 草稿保存失败或用户取消时保留原曲不发原生请求；已入库但被新切曲抢先时返回 `activated: false`，刷新曲库并提示无需重复导入；原生已切换而前端未接收时调用 `active_playback_score` 重新核对。已修复前端重建后的序列号同步（R1）、核对重开失败归属判定（R2）与启动恢复仅在原生确认缺失时移除最近使用记录（R4），见[架构走查记录](#架构走查记录)；WebView 实际重建与多端实机交互仍待设备复验。
 
 **待实机补验：** 在 Windows 可见窗口与 Android 真机中实际验证 A 播放期间收藏、改名、导出 B 不打断播放，以及真正切到 B 后旧播放回包、试听清理和待保存操作不改变 B。
 
@@ -118,6 +118,8 @@
 **待实机补验：** Windows / Android 真实窗口下在伴奏 60 FPS 播放期间实测侧栏收藏/改名非当前曲、快速筛选搜索、全屏与多弹窗 Esc 焦点回落以及 React DevTools Profiler 帧耗实测。
 
 ### P1-3 IPC 契约
+
+- [ ] **切曲错误码。** 按 [R5](#r5--p1-3--切曲错误码与最近使用记录保护)打通曲库查询、原生命令和前端适配器，只在明确确认目标曲谱缺失时移除最近记录。
 
 - [x] **按四大域分组补齐契约与适配器。** 已基于 [score-types.ts](../app/Xianpu.Tauri/src/api/score-types.ts) 补齐 [ipc-types.ts](../app/Xianpu.Tauri/src/api/ipc-types.ts)、纯二进制帧协议模块 [binary-framing.ts](../app/Xianpu.Tauri/src/api/binary-framing.ts) 与分组适配器 [score-commands.ts](../app/Xianpu.Tauri/src/api/score-commands.ts)，覆盖切曲/曲库、导入导出、伴奏绑定与设置、播放协调（伴奏、六线谱试听、节拍器）四组请求/响应与构造器，并迁移 [use-score-io.ts](../app/Xianpu.Tauri/src/hooks/use-score-io.ts)、[backing.tsx](../app/Xianpu.Tauri/src/components/backing.tsx)、[use-compose-preview.ts](../app/Xianpu.Tauri/src/hooks/use-compose-preview.ts)、[score-playhead.tsx](../app/Xianpu.Tauri/src/components/score-playhead.tsx) 与 [metronome.tsx](../app/Xianpu.Tauri/src/components/metronome.tsx)。审计同时修复了 `edit_lyric.alternate` 前端误标为 `string[] | null`（Rust 实为 `Option<&str>`）的潜在契约漂移，并保留全部 Rust 侧独立校验。
 - [x] **方案对比与选型结论。** 以谱头编辑（`edit_score_header`）、撤销重做（`move_score_history`）、伴奏设置（`save_practice_settings`）与二进制导入（`import_score` / `import_lyrics` / `attach_backing` / `bind_deck_track`）做对照后，选定**手工分组契约 + Rust↔TS 双向真实序列化/反序列化夹具测试**，不引入 `specta`/`tauri-specta`/`ts-rs`：零新增依赖（无 MIT/Apache proc-macro 传递依赖、零 Rust 编译耗时和全端包体增长、无 `tauri-specta` v2 RC 与 Android ARM64 交叉编译适配风险），且能覆盖代码生成器无法建模的 `tauri::ipc::Request` 自定义二进制头（`x-activation-seq` / `x-score-id` / `x-score-revision`）、`NUL` 分隔帧、Android `binaryBase64` 通道、`#[serde(flatten)]` 旧未知字段保留与运行期数值范围拒绝。
@@ -224,3 +226,106 @@ try {
 3. Windows 实际窗口核对 125% / 150% DPI、键盘、弹窗焦点和深浅主题。Android 涉及平台层时核对 ARM64 CI，并在手机、平板核对触控、横竖屏、分屏、返回键和前后台切换。浏览器预检与真机结果分开记录。
 4. 用户可见改动同步[使用指南](USER_GUIDE.md)或[功能与平台一览](FEATURES.md)。涉及主要入口时按[发布手册](RELEASING.md)核对官网、手册与截图，未公开功能保留计划状态。
 5. 每批在 PR 或发布说明列出已验证入口、未测范围、回退方法及需要更新的官网页面、手册和截图。一次性计时和设备日志留在 PR 中。路线图仅更新状态、剩余工作和长期验收条件。
+
+## 架构走查记录
+
+2026-12-28 对照 `release` 的 `79fd938` 至 `7d5ea91` 五次提交核查。重点追踪前端会话与原生播放对象如何同步、失败时谁负责恢复，以及自动检查能否发现回归。以下保留可重复的场景和关闭条件，后续修复时直接更新对应条目。
+
+| 证据范围 | 本轮结论 |
+| --- | --- |
+| 前端自动化 | `npm --prefix app/Xianpu.Tauri test`、架构依赖检查、IPC 静态扫描、依赖治理、Android 生命周期模拟与 67 项脚本自测全部通过。静态扫描未发现运行时循环依赖，命令名称匹配配合双端序列化夹具校验。 |
+| 定向复现与修复 | 使用实际切曲服务和模拟原生接口复现并修复 R1、R2、R4、R5，补齐先败后过的回归用例、多候选启动恢复回归、结构化错误码与旧载荷兼容回归及串联链路；Rust 曲库层产出强类型 `ScoreNotFoundError`，`open_library_score` 返回 `{ code, message }` 且保留 `seq <= activation_seq` 严格拒绝规则（`STALE_ACTIVATION`）。R3 已改为从 `dist/index.html` 与 Vite `manifest.json` 追踪当前构建可达图并在含 47 份历史 `app-*.js` 的目录及合成新旧并存夹具下通过。未操作日常曲库。 |
+| 构建与 Rust 复验 | 已完成独立前端生产构建（`npm --prefix app/Xianpu.Tauri run build`，`assets/app-nZnyYLu0.js` 662.2 KiB / 29 个可达 JS 分包，`manifest` 校验通过）、`node scripts/check-dependencies.mjs --bundle --cargo-licenses`（362 个本机 Cargo SPDX 许可）、`cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`，全部通过。 |
+| 尚未确认 | 本轮仍未核验远端 CI、正式安装包、Windows 可见窗口、真实音频设备、WebView 真实重建路径或手机和平板。其余条目仍需按实机条件继续复验。 |
+
+### 优先修复
+
+#### R1 · P0-1 · 前端重建后切曲序列号落后
+
+- [x] **复现与影响。** 保持原生进程存活，让 A 处于激活状态且序列号为 40，重新创建前端服务后连续打开 B。三次操作分别发出 1/2、3/4、5/6，均返回 `stale`。用户可能反复点选仍无法切曲。WebView 实际重建路径待设备复验。
+- **原因。** [激活服务](../app/Xianpu.Tauri/src/services/score-activation.ts#L99)从 0 计数，核对时只使用快照的曲目 ID。[原生协调器](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs#L510)拒绝小于或等于已接受序列号的请求，[打开命令](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs#L116)在读取曲谱前即返回取消错误。
+- **修复与验收。** 首次发送激活请求前同步原生序列号，确保等待快照期间的新意图优先，迟到快照不能让计数回退。覆盖原生有曲、已清空但计数非零、启动恢复与人工点选交错、旧请求迟到。无竞争时首次点选 B 即可成功，有竞争时只有最新有效意图能更新会话、播放归属和最近使用列表。
+- **修复结果（2026-12-28）。** 在 [score-activation.ts](../app/Xianpu.Tauri/src/services/score-activation.ts) 新增单调下限采纳 `adoptNativeSeqFloor` 与单飞首同步 `ensureNativeSeqSynced`，在各激活/恢复/删除/整库恢复/刷新入口首调及 `reconcileNative` 中同步原生 `activationSeq` 且绝不回退；等待快照前即锁定意图令牌与显式激活标记，使新意图优先于旧意图和启动恢复。已在 [score-activation.ts 测试](../app/Xianpu.Tauri/tests/score-activation.ts)（`testR1FrontendRebuildSyncsNativeSeq`、`testR1R2ChainedLifecycleAfterRebuild`）与 [backing/tests.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)（`r1_native_activation_seq_strictly_rejects_stale_and_exposes_floor_for_rebuilt_frontend`）确认修复前失败、修复后通过，且 Rust 严格拒绝规则保持不变。
+
+#### R2 · P0-1 · 恢复请求自身失败被误判为过期
+
+- [x] **复现与影响。** 前端显示 A，切到 B 后原请求报错，快照确认原生已是 B。让第二次打开 B 也抛错，期间不发起第三次切曲。恢复流程仍返回 `stale`，跳过清理与提示，界面可能继续用 A 的状态控制 B。
+- **原因。** [核对流程](../app/Xianpu.Tauri/src/services/score-activation.ts#L177)为重新打开分配了新序列号，[异常分支](../app/Xianpu.Tauri/src/services/score-activation.ts#L201)仍比较最初请求的序列号。流程自己的递增就能触发过期判断。
+- **修复与验收。** 以当前执行步骤持有的序列号判定请求归属。分别注入快照读取失败、重新打开抛错、返回 `activated: false` 和恢复期间成功切到 C。无新请求时应同步到可信状态或清空失配会话，普通入口只提示一次，静默入口向调用方返回明确结果。有新请求时保留 C，旧操作不得清空会话、覆盖最近使用或弹出误导提示。
+- **修复结果（2026-12-28）。** 在 [score-activation.ts](../app/Xianpu.Tauri/src/services/score-activation.ts) 的 `reconcileNative` 中以当前步骤持有的 `activeSeq` 与进入时的 `baselineIntent` 判定是否被新意图取代（分配 `reconcileSeq` 时同步推进 `activeSeq = reconcileSeq`）。已在 [score-activation.ts 测试](../app/Xianpu.Tauri/tests/score-activation.ts)（`testR2ReconcileFailureOwnershipAndRecovery`）覆盖快照抛错、重开抛错、`activated: false`、独立 `reconcileWithNative` 失败、静默/普通提示次数及核对期间切到 C 保活 C 且不误清/不误弹。
+
+R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-activation.ts)保留先败后过的独立回归与串联链路，并用[原生播放归属测试](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)核对序列号拒绝规则；Rust 对旧请求的拦截未作任何放宽或重置。
+
+#### R3 · P2-2 · 构建检查可能选中历史文件
+
+- [x] **复现与影响。** 本地同一目录存在 47 个 `app-*.js`。检查选中 `theory-studio-6Voc6Rg_.js`，当前应用实际引用 `theory-studio-BWbG0hK5.js`。已确认候选文件不一致，尚未观察到本次入口实际超预算。
+- **原因。** [依赖检查脚本](../scripts/check-dependencies.mjs#L275)按目录中首个匹配文件计算入口大小，并用文件存在性判断拆包。旧文件可能掩盖模块被合并的问题，也可能让合规入口被误报。
+- **修复与验收。** 从本次构建的 manifest 或 HTML 入口追踪静态与动态引用，确认检查对象属于当前构建。在[脚本自测](../scripts/check-dependencies.test.mjs)并存新旧产物，覆盖旧小新大、旧大新小、仅旧版本有独立模块和入口缺失。干净目录与含残留文件目录应得出相同结论，失败信息列出实际入口与原因。
+- **修复结果（2026-12-28）。** 重写 [check-dependencies.mjs](../scripts/check-dependencies.mjs) 的 `checkFrontendBundle`，从 `dist/index.html` 的 `<script type="module" src="...">` 与（存在且入口匹配时的）`dist/.vite/manifest.json` 追踪当前构建可达的静态与动态模块图，并在 [vite.config.ts](../app/Xianpu.Tauri/vite.config.ts) 开启 `build.manifest: true`；同时禁止 `vendor-alphatab` 与 `theory-studio` 进入入口或 `app-*.js` 的静态闭合图。已在 [check-dependencies.test.mjs](../scripts/check-dependencies.test.mjs) 补齐 6 组新旧并存与缺失入口用例（先败后过），并在含 47 份历史文件的旧目录（`html-graph`）与新版生产构建（`manifest`）均准确锁定当前 29 个可达分包。
+
+#### R4 · P0-1 · 启动恢复误删最近使用记录
+
+- [x] **已修复（2026-12-28）。** R1 复验时使用实际切曲服务和模拟原生接口复现。有效曲谱可能从最近使用列表消失，曲库中的曲谱仍然保留。尚未在原生窗口复验。
+- **复现步骤。** 原生当前曲为 A，`activationSeq = 40`。重建前端服务，最近使用首项 B 和备用曲 C 均有效。仅让第一次 `getActiveScore()` 抛出临时通信错误，后续快照正常。调用 `restoreStartup(["B", "C"])`，记录打开请求与 `onInvalidCandidate` 回调。
+- **实际结果。** 原生依次拒绝 B（序列号 1）和 C（序列号 2）。服务将 B 传给无效候选回调，随后以序列号 41 重新打开 A。即便会话已与原生同步，B 的最近使用记录仍被移除。
+- **原因。** [首次序列号同步](../app/Xianpu.Tauri/src/services/score-activation.ts#L130)失败后，启动流程仍用本地计数尝试打开。[候选回退逻辑](../app/Xianpu.Tauri/src/services/score-activation.ts#L343)只要还有下一首，就把打开异常当作当前候选无效。[应用回调](../app/Xianpu.Tauri/src/app.tsx#L927)据此从最近使用列表过滤该 ID。
+- **修复边界。** 将“尝试下一首”和“移除最近记录”分开。仅在原生明确确认曲谱不存在或已删除时移除记录。快照失败、过期请求、取消、临时通信错误和未知错误都应保留记录。同步失败时可有限重试，仍失败则安全退出并保留手动打开能力。不得放宽原生序列号校验。
+- **修复结果（2026-12-28）。** 在 [crates/library/src/query.rs](../crates/library/src/query.rs) 将 `load_for_playback` 与 `score_meta` 的无记录结果显式映射为「曲谱不存在或已删除。」（与 `STALE_ACTIVATION_ERROR` 及 I/O 错误严格区分）；在 [score-activation.ts](../app/Xianpu.Tauri/src/services/score-activation.ts) 为 `ensureNativeSeqSynced` 增加最多 2 次的有限重试，同步持续失败时安全退出 `restoreStartup` 且不发未同步打开请求、不移除任何记录、保留通信恢复后的手动切曲能力；将候选回退与 `onInvalidCandidate` 彻底解耦，仅在 `isConfirmedMissingScoreError` 命中且未被新意图取代时调用一次 `onInvalidCandidate`，遇到外部序列号推进导致的过期错误时重同步一次优先重试当前候选 B。已在 [tests/score-activation.ts](../app/Xianpu.Tauri/tests/score-activation.ts)（`testR4StartupRestoreNeverPrunesValidRecentOnTransientFailure`）与 [backing/tests.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs) 补齐全部回归并通过。
+
+在[切曲服务测试](../app/Xianpu.Tauri/tests/score-activation.ts)中直接覆盖多候选 `restoreStartup`，同时断言回调、最近列表、会话和原生归属。已有手动点击重试用例无法覆盖启动回退分支。
+
+| 待补回归 | 关闭条件 |
+| --- | --- |
+| 首次快照失败，随后恢复 | B 不被移除，恢复同步后优先重试 B，成功时不再打开 C |
+| 快照持续失败或打开时通信中断 | 不移除任何有效记录，无无限重试，通信恢复后可手动切曲 |
+| B 确认不存在，C 有效 | 仅移除 B 一次，成功打开 C，界面和原生均指向 C |
+| 同步或重试期间用户主动打开 D | D 保持激活，迟到的启动结果不得覆盖 D 或移除 B、C |
+
+#### R5 · P1-3 · 切曲错误码与最近使用记录保护
+
+- [x] **已修复（2026-12-28）。** R4 已修复临时快照失败导致的误删。本项消除前端对错误文案正则匹配的依赖：由 Rust 曲库与 IPC 明确下发结构化错误码，前端仅凭错误码做业务判定，并兼容旧字符串、未知码与缺字段载荷。
+- **复现。** 准备有效曲谱 B、C，快照读取成功。调用 `restoreStartup(["B", "C"])`，让打开 B 的接口拒绝并返回字符串“无法确认曲谱不存在，连接中断”，打开 C 正常。此前错误分类命中子串，触发 `onInvalidCandidate("B")`。预期允许回退到 C，但最近列表保留 B。
+- **契约缺口。** [曲库查询](../crates/library/src/query.rs#L131)把目标行缺失转成提示文本，[命令错误转换](../app/Xianpu.Tauri/src-tauri/src/commands/mod.rs#L99)向前端只返回字符串。现有 `CommandErrorKind` 没有专门的曲谱缺失类型。仅给正则加否定词仍会受翻译、上下文和底层数据库文案影响。
+- **修复结果（2026-12-28）。**
+  1. 在 [crates/library/src/lib.rs](../crates/library/src/lib.rs) 与 [query.rs](../crates/library/src/query.rs) 新增并导出 `ScoreNotFoundError`，仅当查询目标 `songs WHERE id = ?1` 行无结果时返回；伴奏缺失、JSON 损坏、其他查询/表错误与锁冲突均不产出该类型。
+  2. 在 [commands/mod.rs](../app/Xianpu.Tauri/src-tauri/src/commands/mod.rs) 与 [commands/library.rs](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs) 新增 `CommandErrorKind::ScoreNotFound`、`IpcErrorCode` 与可序列化载荷 `IpcCommandError { code, message }`，通过 `error.is::<ScoreNotFoundError>()` 保留类型（Rust 侧绝不解析文案推断缺失）；`open_library_score` / `open_score_with_seq` 失败返回 `{ code, message }`（区分 `SCORE_NOT_FOUND`、`STALE_ACTIVATION`、`CANCELLED` 等），成功回包不变。
+  3. 在 [ipc-types.ts](../app/Xianpu.Tauri/src/api/ipc-types.ts)、[score-commands.ts](../app/Xianpu.Tauri/src/api/score-commands.ts)、[score-activation.ts](../app/Xianpu.Tauri/src/services/score-activation.ts) 与 [io-errors.ts](../app/Xianpu.Tauri/src/services/io-errors.ts) 落地 `NativeCommandError`、`normalizeIpcError` 与 `formatIpcErrorMessage`，彻底移除 `score-activation.ts` 的文案正则；仅完整载荷且 `code === "SCORE_NOT_FOUND"` 允许移除最近记录，`code === "STALE_ACTIVATION"` 走单次重同步重试，旧字符串、未知码与缺字段载荷均保留记录并输出可读提示（无 `[object Object]`）。
+  4. 已在 [ipc-contract-fixtures.json](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json)、[ipc_contract_tests.rs](../app/Xianpu.Tauri/src-tauri/src/commands/ipc_contract_tests.rs)、[query.rs](../crates/library/src/query.rs)、[backing/tests.rs](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)、[ipc-contract.ts](../app/Xianpu.Tauri/tests/ipc-contract.ts) 与 [score-activation.ts 测试](../app/Xianpu.Tauri/tests/score-activation.ts) 补齐全部四组 R5 专项回归并通过。
+
+**建议实施顺序**
+
+1. 在曲库查询目标曲谱行的分支产生可识别的缺失错误，经[打开命令](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs#L110)保留其类型。仅当请求的曲谱 ID 确认无记录时发出 `SCORE_NOT_FOUND`。关联媒体缺失、其他查询无结果、锁冲突和通信失败均不得映射到此码。避免在 Rust 层再次解析提示文本来推断缺失。
+2. 先为 `open_library_score` 定义可序列化的失败载荷，例如 `{ code, message }`。用稳定错误码区分目标缺失、请求过期与用户取消，保留中文提示以及现有成功回包。其他命令可分批迁移。
+3. 在[前端命令适配器](../app/Xianpu.Tauri/src/api/score-commands.ts#L55)统一解析结构化错误，兼容旧字符串和未知载荷。仅已识别的目标缺失码允许清理当前候选。旧字符串、未知码和缺字段载荷默认保留记录。检查手动切曲及[伴奏刷新](../app/Xianpu.Tauri/src/hooks/use-score-io.ts#L177)的提示，避免显示 `[object Object]`。
+
+**关闭条件**（在[共享 IPC 样本](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json)、Rust 命令测试和[切曲回归](../app/Xianpu.Tauri/tests/score-activation.ts)中分别验证）
+
+| 场景 | 预期结果 |
+| --- | --- |
+| 隔离库中 B 确实不存在，C 有效 | Rust 返回缺失码，前端仅移除 B 一次并激活 C。更换提示语言后结果相同 |
+| B 有效，错误包含上述否定句、旧字符串 `Query returned no rows` 或未知码配“曲谱不存在” | 均不触发无效候选回调，B 保留。错误信息仍可读 |
+| B 有效，关联媒体缺失或其他数据库查询失败 | 原生端不产生目标曲谱缺失码，最近记录不变 |
+| 请求过期、取消或用户抢先打开 D，随后 B 的缺失回包迟到 | 保留 R1 至 R4 的重试上限和请求归属判断，过期流程不得移除 B 或覆盖 D |
+
+### 其余工作逐项复验
+
+下表与 R1 至 R5 合计覆盖总览的十二项。每项通过后同步更新总览，保留尚未验证的平台和入口。
+
+| 项目与已有依据 | 下一步场景 | 通过条件 |
+| --- | --- | --- |
+| P0-2 · [导入导出与绑定测试](../app/Xianpu.Tauri/tests/score-io-p02.ts) | 重复确认导入，导出 A 期间切 B，绑定文件选择器返回前删除目标或取消授权 | 只入库一次，导出内容属于 A，绑定不写错曲，取消后草稿可继续编辑 |
+| P0-3 · [隔离库故障注入](../crates/library/tests/fault_recovery.rs) | 在历史、索引和媒体写入各阶段中断，重开后再从旧备份恢复 | 内容、修订、搜索结果与媒体引用一致，失败后原库可用，恢复成功后可编辑、撤销、再重开 |
+| P1-1 · [播放协调器](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs) | 伴奏与示范混音时变速、定位、跨循环，穿插试听及音频焦点丢失 | 同一输出时钟下预备拍首音、游标和循环点一致，旧停止回包不打断新播放 |
+| P1-2 · [工作区并发测试](../app/Xianpu.Tauri/tests/workspace-concurrency.ts) | 慢查询乱序返回，同时触发连续编辑、撤销、切曲和写入失败 | 只展示最新查询，冲突写入有反馈，失败后队列可继续，重开内容与最后成功修订一致 |
+| P1-3 · [共享 IPC 样本](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json) | 双端分别读取旧样本，变更必填字段、缺省值、空值和二进制请求头 | 兼容输入往返语义一致，破坏性变化由测试定位到命令和字段 |
+| P1-4 · [布局实现](../app/Xianpu.Tauri/src/score.ts) | 同一组合成大谱比较冷启动、局部编辑与全量重排，分别输出屏幕、PNG 和 A4 | 记录同设备耗时和内存差异，换行、和弦锚点与分页符合对应版式，静态导出无编辑态 |
+| P1-5 · [功能域测试](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) | 逐个从曲库、写谱、练琴、乐理、分享设置进入并退出，再重复挂载 | 通过公开入口协作，订阅和任务随退出释放，跨页返回无第二份可写会话 |
+| P1-6 · [音频模块](../app/Xianpu.Tauri/src-tauri/src/backing/mod.rs) | 反复切歌、取消解码、切换设备、退后台再恢复，分别记录任务、缓存和设备句柄 | 过期任务不能回填缓存，缓存受限，停止后释放所属资源，恢复时不重复创建输出 |
+| P1-7 · [曲库命令](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs) | 在隔离库交错运行打开、删除、备份恢复和伴奏刷新，模拟系统文件授权撤销 | 无死锁或部分提交，已删曲不重新激活，权限失败不落库，Android 内容流与 Windows 路径分别验证 |
+| P2-1 · [格式兼容样本与边界](#p2-1-领域模型与格式兼容) | 旧口令、JSON、ZIP 与旧库依次导入、编辑、导出、重开，另测未来版本拒绝 | 歌词锚点、复杂 TAB 技法、扩展字段和媒体保真，不支持的版本拒绝写入且源文件不变 |
+
+### 关闭顺序与验收证据
+
+1. **先验证切曲一致性。** 保留 R1 至 R4 回归，补齐 R5 错误码与旧载荷兼容用例，再串联编辑保存、导入和删除回退。关闭 R5 前同时核对原生错误来源、前端回调和最终最近列表。
+2. **再复核构建和自动检查。** 修复 R3 后执行 `npm --prefix app/Xianpu.Tauri test`、`npm --prefix app/Xianpu.Tauri run build`、`node --test scripts/check-dependencies.test.mjs`，并运行 `node scripts/check-dependencies.mjs --bundle` 检查本次构建体积。执行 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`，分别记录失败项或未运行原因。
+3. **最后核对真实入口。** 按[原生验收缺口](#原生验收缺口)分平台记录构建版本、设备、操作入口和结果。优先在 Windows 可见窗口验证切曲与恢复，在 Android 验证前后台、系统文件提供器及音频焦点。涉及持久化时保留隔离库重开结果，涉及声音时单列实际试听结论。

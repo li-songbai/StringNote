@@ -1,6 +1,6 @@
 //! Read-only score queries, FTS/filtered search, navigation, and category summaries.
 
-use crate::{Entry, HistoryState, Library, Result, history};
+use crate::{Entry, HistoryState, Library, Result, ScoreNotFoundError, history};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::{fs, path::PathBuf};
@@ -64,24 +64,28 @@ pub struct CategoryCount {
 
 impl Library {
     pub fn score_meta(&self, id: &str) -> Result<ScoreMeta> {
-        let meta = self.conn.query_row(
-            "SELECT id, revision, title, artist, trim(category),
-                    COALESCE(json_extract(content_json, '$.Favorite') = 1, 0),
-                    (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL)
-             FROM songs WHERE id = ?1",
-            [id],
-            |row| {
-                Ok(ScoreMeta {
-                    id: row.get(0)?,
-                    revision: row.get(1)?,
-                    title: row.get(2)?,
-                    artist: row.get(3)?,
-                    category: row.get(4)?,
-                    favorite: row.get(5)?,
-                    has_backing: row.get(6)?,
-                })
-            },
-        )?;
+        let meta = self
+            .conn
+            .query_row(
+                "SELECT id, revision, title, artist, trim(category),
+                        COALESCE(json_extract(content_json, '$.Favorite') = 1, 0),
+                        (audio_sha256 IS NOT NULL AND backing_json IS NOT NULL)
+                 FROM songs WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(ScoreMeta {
+                        id: row.get(0)?,
+                        revision: row.get(1)?,
+                        title: row.get(2)?,
+                        artist: row.get(3)?,
+                        category: row.get(4)?,
+                        favorite: row.get(5)?,
+                        has_backing: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ScoreNotFoundError::new(id))?;
         Ok(meta)
     }
 
@@ -131,27 +135,31 @@ impl Library {
             Option<String>,
             Option<String>,
             HistoryState,
-        ) = self.conn.query_row(
-            "SELECT revision, content_json, audio_sha256, backing_json,
-                EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step - 1),
-                EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step + 1),
-                history_step
-             FROM songs WHERE id = ?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    HistoryState {
-                        can_undo: row.get(4)?,
-                        can_redo: row.get(5)?,
-                        step: row.get(6)?,
-                    },
-                ))
-            },
-        )?;
+        ) = self
+            .conn
+            .query_row(
+                "SELECT revision, content_json, audio_sha256, backing_json,
+                    EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step - 1),
+                    EXISTS (SELECT 1 FROM song_history WHERE song_id = songs.id AND step = songs.history_step + 1),
+                    history_step
+                 FROM songs WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        HistoryState {
+                            can_undo: row.get(4)?,
+                            can_redo: row.get(5)?,
+                            step: row.get(6)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ScoreNotFoundError::new(id))?;
         let audio_path = hash
             .map(|hash| -> Result<PathBuf> {
                 if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -422,5 +430,87 @@ mod score_meta_tests {
             .expect("read updated score_meta");
         assert_eq!(meta_after.revision, updated.revision);
         assert!(meta_after.favorite);
+    }
+
+    #[test]
+    fn r5_score_not_found_error_only_fires_when_target_song_row_is_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut library = Library::open(dir.path()).expect("open library");
+        let mut score = Score::new_lyric_score();
+        score.title = "有效曲谱".into();
+        let mut wav = Vec::from(*b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00");
+        wav.extend_from_slice(&[0u8; 8]);
+        let entry = library
+            .import(PracticePack {
+                score,
+                audio: Some(wav),
+                backing: Some(BackingMetadata {
+                    audio_entry: "audio/a.wav".into(),
+                    original_file_name: "a.wav".into(),
+                    base_bpm: 90,
+                    ..BackingMetadata::default()
+                }),
+            })
+            .expect("import score");
+
+        // 1. Nonexistent score ID yields explicit typed ScoreNotFoundError in both query methods.
+        let missing_playback = library
+            .load_for_playback("missing-song-id")
+            .err()
+            .expect("missing playback");
+        assert!(missing_playback.is::<ScoreNotFoundError>());
+        assert_eq!(
+            missing_playback
+                .downcast_ref::<ScoreNotFoundError>()
+                .unwrap()
+                .id,
+            "missing-song-id"
+        );
+        let missing_meta = library
+            .score_meta("missing-song-id")
+            .expect_err("missing meta");
+        assert!(missing_meta.is::<ScoreNotFoundError>());
+
+        // 2. Valid score whose backing media file is missing on disk: load_for_playback succeeds,
+        //    and load() fails with a non-ScoreNotFoundError message.
+        let asset_path = entry.audio_path.clone().expect("backing audio path");
+        fs::remove_file(&asset_path).expect("remove audio asset");
+        assert!(library.load_for_playback(&entry.id).is_ok());
+        let missing_media = library.load(&entry.id).err().expect("missing media");
+        assert!(
+            !missing_media.is::<ScoreNotFoundError>(),
+            "missing backing media must never return ScoreNotFoundError"
+        );
+
+        // 3. Corrupt score JSON on an existing row must NOT return ScoreNotFoundError.
+        library
+            .conn
+            .execute(
+                "UPDATE songs SET content_json = '{corrupt' WHERE id = ?1",
+                [&entry.id],
+            )
+            .expect("corrupt json");
+        let corrupt_err = library
+            .load_for_playback(&entry.id)
+            .err()
+            .expect("corrupt json must fail");
+        assert!(
+            !corrupt_err.is::<ScoreNotFoundError>(),
+            "corrupt JSON on existing score must never return ScoreNotFoundError"
+        );
+
+        // 4. Unrelated SQLite query error (dropped song_history table) must NOT return ScoreNotFoundError.
+        library
+            .conn
+            .execute("DROP TABLE song_history", [])
+            .expect("drop song_history");
+        let sql_err = library
+            .load_for_playback(&entry.id)
+            .err()
+            .expect("broken schema must fail");
+        assert!(
+            !sql_err.is::<ScoreNotFoundError>(),
+            "unrelated DB failure must never return ScoreNotFoundError"
+        );
     }
 }

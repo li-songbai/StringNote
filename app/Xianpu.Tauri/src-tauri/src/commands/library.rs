@@ -1,6 +1,6 @@
 use super::{
-    CommandError, CommandErrorKind, ImportedScore, STALE_ACTIVATION_ERROR, activate_with_seq,
-    activation_seq_header, upload, with_library,
+    CommandError, CommandErrorKind, ImportedScore, IpcCommandError, STALE_ACTIVATION_ERROR,
+    activate_with_seq, activation_seq_header, upload, with_library,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::check_dialog_path;
@@ -112,13 +112,17 @@ pub(crate) fn open_score_with_seq(
     state: &BackingState,
     id: &str,
     activation_seq: Option<u64>,
-) -> Result<ImportedScore, String> {
-    if state.is_activation_stale(activation_seq)? {
-        return Err(CommandError::cancelled(STALE_ACTIVATION_ERROR).into());
+) -> Result<ImportedScore, IpcCommandError> {
+    if state
+        .is_activation_stale(activation_seq)
+        .map_err(|msg| IpcCommandError::from(CommandError::from_message(msg)))?
+    {
+        return Err(CommandError::stale_activation(STALE_ACTIVATION_ERROR).into());
     }
     // Lock order: check/release BackingState -> read/release Library -> activate on BackingState.
     let entry = with_library(library, |lib| lib.load_for_playback(id))?;
     activate_with_seq(entry, state, activation_seq)
+        .map_err(|msg| IpcCommandError::from(CommandError::from_message(msg)))
 }
 
 #[tauri::command(async)]
@@ -127,7 +131,7 @@ pub(crate) fn open_library_score(
     state: State<'_, BackingState>,
     id: &str,
     activation_seq: Option<u64>,
-) -> Result<ImportedScore, String> {
+) -> Result<ImportedScore, IpcCommandError> {
     open_score_with_seq(&library, &state, id, activation_seq)
 }
 

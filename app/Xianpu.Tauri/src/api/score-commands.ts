@@ -20,6 +20,7 @@ import {
   buildSeekBackingArgs,
   buildStartBackingArgs,
   buildStartTabPreviewArgs,
+  normalizeIpcError,
   type BackingGuidePreviewResponse,
   type BackingPositionResponse,
   type BackingStartRequestPayload,
@@ -53,7 +54,10 @@ export { activationHeaders };
 // ---------------------------------------------------------------------------
 
 export function openLibraryScoreCommand(id: string, activationSeq?: number) {
-  return invoke<OpenScore>("open_library_score", { ...buildOpenLibraryScoreArgs(id, activationSeq) });
+  return invoke<OpenScore>("open_library_score", { ...buildOpenLibraryScoreArgs(id, activationSeq) })
+    .catch((error) => {
+      throw normalizeIpcError(error);
+    });
 }
 
 export function activePlaybackScoreCommand() {

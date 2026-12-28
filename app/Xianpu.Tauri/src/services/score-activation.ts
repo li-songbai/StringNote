@@ -1,4 +1,5 @@
 import type { ActiveScoreSnapshot, Message, OpenScore } from "../api/score-types";
+import { IPC_ERROR_CODES, formatIpcErrorMessage, normalizeIpcError } from "../api/ipc-types";
 import type { ScoreSession } from "./score-session";
 
 export type ActivationReason =
@@ -93,11 +94,25 @@ export interface RefreshActiveOptions {
   onRefreshLibrary?: () => void;
 }
 
+const MAX_NATIVE_SYNC_ATTEMPTS = 2;
+
+function isConfirmedScoreNotFoundError(error: unknown): boolean {
+  return normalizeIpcError(error).code === IPC_ERROR_CODES.SCORE_NOT_FOUND;
+}
+
+function isStaleActivationError(error: unknown): boolean {
+  return normalizeIpcError(error).code === IPC_ERROR_CODES.STALE_ACTIVATION;
+}
+
+type NativeSeqSyncResult = { synced: true } | { synced: false; error: unknown };
+
 export function createScoreActivation(ports: ScoreActivationPorts) {
   let intentCounter = 0;
   let latestCommittedIntent = 0;
   let nativeSeq = 0;
   let latestSeq = 0;
+  let nativeSeqSynced = false;
+  let nativeSeqSyncPromise: Promise<NativeSeqSyncResult> | null = null;
   let hasExplicitActivation = false;
   let startupAttempted = false;
   let startupInFlight = false;
@@ -115,6 +130,47 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
       inFlightSwitches -= 1;
       emitSwitching();
     });
+  }
+
+  function adoptNativeSeqFloor(floor: unknown) {
+    if (typeof floor !== "number" || !Number.isFinite(floor) || floor <= 0) return;
+    const normalized = Math.floor(floor);
+    if (normalized > nativeSeq) {
+      nativeSeq = normalized;
+    }
+  }
+
+  async function syncNativeSeqOnce(): Promise<NativeSeqSyncResult> {
+    try {
+      const snapshot = await ports.getActiveScore();
+      adoptNativeSeqFloor(snapshot?.activationSeq);
+      nativeSeqSynced = true;
+      return { synced: true };
+    } catch (error) {
+      return { synced: false, error };
+    }
+  }
+
+  async function ensureNativeSeqSynced(maxAttempts = MAX_NATIVE_SYNC_ATTEMPTS): Promise<NativeSeqSyncResult> {
+    if (nativeSeqSynced) return { synced: true };
+    if (!nativeSeqSyncPromise) {
+      nativeSeqSyncPromise = (async (): Promise<NativeSeqSyncResult> => {
+        let lastError: unknown;
+        try {
+          for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+            const res = await syncNativeSeqOnce();
+            if (res.synced) return res;
+            lastError = res.error;
+          }
+          // Transient snapshot error leaves nativeSeqSynced false so later manual
+          // activations or reconcileNative can still synchronize the native floor.
+          return { synced: false, error: lastError };
+        } finally {
+          nativeSeqSyncPromise = null;
+        }
+      })();
+    }
+    return await nativeSeqSyncPromise;
   }
 
   function nextNativeSeq(explicit: boolean) {
@@ -149,17 +205,22 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     originalError?: unknown,
     silentError = false,
   ): Promise<ActivationOutcome> {
-    if (expectedSeq !== null && expectedSeq !== latestSeq) return { status: "stale" };
+    let activeSeq = expectedSeq ?? latestSeq;
+    const baselineIntent = latestCommittedIntent;
+    const isSuperseded = () => activeSeq !== latestSeq || latestCommittedIntent !== baselineIntent;
+    if (isSuperseded()) return { status: "stale" };
     try {
       const snapshot = await ports.getActiveScore();
-      if (expectedSeq !== null && expectedSeq !== latestSeq) return { status: "stale" };
+      adoptNativeSeqFloor(snapshot?.activationSeq);
+      nativeSeqSynced = true;
+      if (isSuperseded()) return { status: "stale" };
       const currentId = ports.session.getState().current?.id ?? null;
       if (snapshot.scoreId === currentId) {
         if (originalError !== undefined && !silentError) {
-          ports.message(String(originalError), true);
+          ports.message(formatIpcErrorMessage(originalError), true);
         }
         return originalError !== undefined
-          ? { status: "failed", error: originalError }
+          ? { status: "failed", error: normalizeIpcError(originalError) }
           : { status: "reconciled", activeId: currentId, error: undefined };
       }
       if (snapshot.scoreId === null) {
@@ -167,22 +228,30 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         if (!silentError) {
           ports.message(
             originalError !== undefined
-              ? `切曲未完成，已同步清空当前曲谱：${String(originalError)}`
+              ? `切曲未完成，已同步清空当前曲谱：${formatIpcErrorMessage(originalError)}`
               : "当前播放曲谱已清空，界面已同步重置。",
             true,
           );
         }
-        return { status: "reconciled", activeId: null, error: originalError };
+        return {
+          status: "reconciled",
+          activeId: null,
+          error: originalError !== undefined ? normalizeIpcError(originalError) : undefined,
+        };
       }
-      const reconcileSeq = nextNativeSeq(true);
+      const reconcileSeq = nextNativeSeq(false);
+      activeSeq = reconcileSeq;
       const synced = await ports.openLibraryScore(snapshot.scoreId, reconcileSeq);
-      if (reconcileSeq !== latestSeq) return { status: "stale" };
+      if (isSuperseded()) return { status: "stale" };
       if (synced.activated === false) {
         clearSessionState("reconcile");
         if (!silentError) {
           ports.message("未能同步原生播放曲谱，已重置当前界面，请重新打开曲谱。", true);
         }
         return { status: "reconciled", activeId: null, error: originalError };
+      }
+      if (!synced || typeof synced.id !== "string" || !synced.score) {
+        throw new Error("曲谱回包无效，无法同步到界面。");
       }
       ports.session.open(synced);
       try {
@@ -197,18 +266,21 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         );
       }
       return { status: "reconciled", activeId: synced.id, error: originalError };
-    } catch {
-      if (expectedSeq !== null && expectedSeq !== latestSeq) return { status: "stale" };
+    } catch (reconcileError) {
+      if (isSuperseded()) return { status: "stale" };
       clearSessionState("reconcile");
+      const reportedError = normalizeIpcError(
+        originalError !== undefined ? originalError : reconcileError,
+      );
       if (!silentError) {
         ports.message(
           originalError !== undefined
-            ? `切曲核对失败，已重置当前曲谱，请重新打开：${String(originalError)}`
+            ? `切曲核对失败，已重置当前曲谱，请重新打开：${formatIpcErrorMessage(originalError)}`
             : "无法核对当前播放曲谱，已重置界面，请重新打开。",
           true,
         );
       }
-      return { status: "reconciled", activeId: null, error: originalError };
+      return { status: "reconciled", activeId: null, error: reportedError };
     }
   }
 
@@ -226,7 +298,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
       return { ok: false as const, cancelled: false as const };
     }
     latestCommittedIntent = token;
-    return { ok: true as const };
+    return { ok: true as const, token };
   }
 
   async function openScore(id: string, options: OpenScoreOptions = {}): Promise<ActivationOutcome> {
@@ -234,8 +306,13 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     const recordRecent = options.recordRecent ?? true;
     const draft = await runDraftCheck(reason, id, options.skipDraftCheck);
     if (!draft.ok) return draft.cancelled ? { status: "cancelled" } : { status: "stale" };
+    hasExplicitActivation = true;
 
     return trackSwitch(async () => {
+      if (!nativeSeqSynced) {
+        await ensureNativeSeqSynced();
+        if (draft.token !== latestCommittedIntent) return { status: "stale" };
+      }
       const seq = nextNativeSeq(true);
       try {
         const opened = await ports.openLibraryScore(id, seq);
@@ -271,6 +348,18 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     startupInFlight = true;
     try {
       return await trackSwitch(async () => {
+        if (!nativeSeqSynced) {
+          const sync = await ensureNativeSeqSynced();
+          if (hasExplicitActivation || ports.session.getState().current) {
+            return { status: "stale" };
+          }
+          if (!sync.synced) {
+            // Snapshot sync failed even after bounded retry: exit safely without
+            // sending unsynced opens or pruning any recent candidate.
+            return { status: "failed", error: sync.error };
+          }
+        }
+        let retriedStaleSync = false;
         for (let index = 0; index < unique.length; index += 1) {
           if (hasExplicitActivation || ports.session.getState().current) {
             return { status: "stale" };
@@ -290,14 +379,38 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
             commitOpened(opened, "startup", true, options.onCommitted);
             return { status: "activated", score: opened };
           } catch (error) {
+            const normalizedError = normalizeIpcError(error);
             if (hasExplicitActivation || seq !== latestSeq) {
               return { status: "stale" };
             }
-            if (index + 1 < unique.length) {
+            if (isConfirmedScoreNotFoundError(normalizedError)) {
+              // Only prune from recent list when native explicitly returns SCORE_NOT_FOUND.
               options.onInvalidCandidate?.(candidateId);
+              if (index + 1 < unique.length) {
+                continue;
+              }
+              return await reconcileNative(seq, normalizedError, true);
+            }
+            if (isStaleActivationError(normalizedError) && !retriedStaleSync) {
+              retriedStaleSync = true;
+              const resync = await syncNativeSeqOnce();
+              if (hasExplicitActivation || ports.session.getState().current || seq !== latestSeq) {
+                return { status: "stale" };
+              }
+              if (resync.synced && nativeSeq > seq) {
+                index -= 1;
+                continue;
+              }
+              if (!resync.synced) {
+                return { status: "failed", error: normalizedError };
+              }
+            }
+            // Legacy strings, unknown/incomplete error codes, cancellations, and transport failures:
+            // NEVER prune the valid recent candidate; fall back to next candidate or reconcile safely.
+            if (index + 1 < unique.length) {
               continue;
             }
-            return await reconcileNative(seq, error, true);
+            return await reconcileNative(seq, normalizedError, true);
           }
         }
         return { status: "stale" };
@@ -315,8 +428,13 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     const recordRecent = options.recordRecent ?? true;
     const draft = await runDraftCheck(reason, undefined, options.skipDraftCheck);
     if (!draft.ok) return draft.cancelled ? { status: "cancelled" } : { status: "stale" };
+    hasExplicitActivation = true;
 
     return trackSwitch(async () => {
+      if (!nativeSeqSynced) {
+        await ensureNativeSeqSynced();
+        if (draft.token !== latestCommittedIntent) return { status: "stale" };
+      }
       const seq = nextNativeSeq(true);
       try {
         const result = await runImport(seq);
@@ -360,14 +478,25 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
   ): Promise<DeleteOutcome> {
     const title = target.title?.trim() || "未命名歌曲";
     const wasCurrent = ports.session.getState().current?.id === target.id;
-    const deleteSeq = wasCurrent ? nextNativeSeq(true) : null;
+    const intentToken = wasCurrent ? ++intentCounter : null;
+    if (intentToken !== null) {
+      latestCommittedIntent = intentToken;
+      hasExplicitActivation = true;
+    }
 
     return trackSwitch(async () => {
+      if (wasCurrent && !nativeSeqSynced) {
+        await ensureNativeSeqSynced();
+      }
+      const supersededBeforeDelete = wasCurrent && intentToken !== latestCommittedIntent;
+      const deleteSeq = wasCurrent && !supersededBeforeDelete ? nextNativeSeq(true) : null;
+
       try {
         await ports.deleteLibraryScore(target.id, target.revision);
       } catch (error) {
-        ports.message(String(error), true);
-        return { status: "failed", error };
+        const normalizedError = normalizeIpcError(error);
+        ports.message(normalizedError.message, true);
+        return { status: "failed", error: normalizedError };
       }
 
       options.onDeleted?.(target.id);
@@ -380,11 +509,19 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         return { status: "deleted_background" };
       }
 
-      const activeDeleteSeq = deleteSeq ?? nextNativeSeq(true);
       if (activeAfterDelete?.id === target.id) {
         clearSessionState("delete");
       }
 
+      if (supersededBeforeDelete) {
+        ports.message(options.successMessage ?? `已删除曲谱《${title}》。`);
+        return { status: "deleted_active" };
+      }
+
+      if (!nativeSeqSynced) {
+        await ensureNativeSeqSynced();
+      }
+      const activeDeleteSeq = deleteSeq ?? nextNativeSeq(true);
       if (activeDeleteSeq !== latestSeq) {
         ports.message(options.successMessage ?? `已删除曲谱《${title}》。`);
         return { status: "deleted_active" };
@@ -407,7 +544,9 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
       if (fallback.status === "activated" || fallback.status === "stale") {
         ports.message(options.successMessage ?? `已删除曲谱《${title}》。`);
       } else {
-        const detail = "error" in fallback && fallback.error !== undefined ? `：${String(fallback.error)}` : "。";
+        const detail = "error" in fallback && fallback.error !== undefined
+          ? `：${formatIpcErrorMessage(fallback.error)}`
+          : "。";
         ports.message(`已删除曲谱《${title}》，但打开下一首曲谱失败${detail}`, true);
       }
       return { status: "deleted_active_fallback", fallback };
@@ -418,7 +557,13 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     runRestore: (activationSeq: number) => Promise<T>,
     options: ClearForRestoreOptions = {},
   ): Promise<T> {
+    const token = ++intentCounter;
+    latestCommittedIntent = token;
+    hasExplicitActivation = true;
     return trackSwitch(async () => {
+      if (!nativeSeqSynced) {
+        await ensureNativeSeqSynced();
+      }
       const seq = nextNativeSeq(true);
       const result = await runRestore(seq);
       clearSessionState("restore");
@@ -438,6 +583,14 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     if (ports.session.getState().current !== base) {
       ports.message("曲谱或版本已切换，未刷新原曲。", true);
       return { status: "saved_not_activated", score: base };
+    }
+    const baselineIntent = latestCommittedIntent;
+    if (!nativeSeqSynced) {
+      await ensureNativeSeqSynced();
+      if (ports.session.getState().current !== base || latestCommittedIntent !== baselineIntent) {
+        ports.message("曲谱或版本已切换，未刷新原曲。", true);
+        return { status: "saved_not_activated", score: base };
+      }
     }
     const seq = nextNativeSeq(true);
     try {
@@ -463,9 +616,10 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
       }
       return { status: "refreshed", score: updated };
     } catch (error) {
-      if (seq !== latestSeq) return { status: "failed", error };
-      ports.message(String(error), true);
-      return { status: "failed", error };
+      const normalizedError = normalizeIpcError(error);
+      if (seq !== latestSeq) return { status: "failed", error: normalizedError };
+      ports.message(normalizedError.message, true);
+      return { status: "failed", error: normalizedError };
     }
   }
 

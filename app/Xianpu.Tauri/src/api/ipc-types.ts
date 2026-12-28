@@ -54,8 +54,94 @@ export type {
   DeckBridgeTarget,
 } from "./binary-framing";
 
-/** Rust Tauri commands currently return user-facing localized error strings. */
-export type NativeIpcError = string;
+export const IPC_ERROR_CODES = {
+  SCORE_NOT_FOUND: "SCORE_NOT_FOUND",
+  STALE_ACTIVATION: "STALE_ACTIVATION",
+  CANCELLED: "CANCELLED",
+  VERSION_CONFLICT: "VERSION_CONFLICT",
+  FILE_ERROR: "FILE_ERROR",
+  DEVICE_UNAVAILABLE: "DEVICE_UNAVAILABLE",
+  VALIDATION: "VALIDATION",
+  INTERNAL: "INTERNAL",
+} as const;
+
+export type KnownIpcErrorCode = (typeof IPC_ERROR_CODES)[keyof typeof IPC_ERROR_CODES];
+
+export interface StructuredIpcErrorPayload {
+  code: string;
+  message: string;
+}
+
+/** Legacy commands return localized strings; migrated commands return `{ code, message }`. */
+export type NativeIpcError = string | StructuredIpcErrorPayload;
+
+const DEFAULT_IPC_ERROR_MESSAGE = "操作失败，请稍后重试。";
+
+export class NativeCommandError extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.name = "NativeCommandError";
+    this.code = code;
+  }
+
+  override toString(): string {
+    return this.message;
+  }
+}
+
+export function isKnownIpcErrorCode(code: unknown): code is KnownIpcErrorCode {
+  return typeof code === "string" && Object.values(IPC_ERROR_CODES).includes(code as KnownIpcErrorCode);
+}
+
+/**
+ * Parse a Tauri IPC rejection into a `NativeCommandError`.
+ *
+ * Only a complete `{ code, message }` payload with non-empty strings for BOTH fields
+ * keeps its machine-readable `code`. Legacy strings, incomplete/missing-field payloads,
+ * and unexpected values degrade safely to `code = null` with a readable message so
+ * callers never misinterpret ambiguous errors or render `[object Object]`.
+ */
+export function normalizeIpcError(
+  raw: unknown,
+  fallbackMessage = DEFAULT_IPC_ERROR_MESSAGE,
+): NativeCommandError {
+  if (raw instanceof NativeCommandError) {
+    return raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return new NativeCommandError(trimmed || fallbackMessage, null);
+  }
+  if (raw instanceof Error) {
+    const maybeCode = (raw as { code?: unknown }).code;
+    const hasValidCode = typeof maybeCode === "string" && maybeCode.trim().length > 0;
+    const trimmed = raw.message.trim();
+    if (hasValidCode && trimmed.length > 0) {
+      return new NativeCommandError(trimmed, maybeCode.trim());
+    }
+    return new NativeCommandError(trimmed || fallbackMessage, null);
+  }
+  if (raw && typeof raw === "object") {
+    const record = raw as Record<string, unknown>;
+    const hasValidCode = typeof record.code === "string" && record.code.trim().length > 0;
+    const hasValidMessage = typeof record.message === "string" && record.message.trim().length > 0;
+    if (hasValidCode && hasValidMessage) {
+      return new NativeCommandError((record.message as string).trim(), (record.code as string).trim());
+    }
+    const safeMessage = hasValidMessage ? (record.message as string).trim() : fallbackMessage;
+    return new NativeCommandError(safeMessage, null);
+  }
+  return new NativeCommandError(fallbackMessage, null);
+}
+
+export function formatIpcErrorMessage(
+  raw: unknown,
+  fallbackMessage = DEFAULT_IPC_ERROR_MESSAGE,
+): string {
+  return normalizeIpcError(raw, fallbackMessage).message;
+}
 
 // ---------------------------------------------------------------------------
 // Group 1: Score Activation, Edits & Library Queries
