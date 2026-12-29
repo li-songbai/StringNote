@@ -134,7 +134,8 @@ export function usePaperPicker(params: UsePaperPickerParams) {
   ) => {
     if (busy || (index === undefined && score.Lines[slot.line].IsReferenceLine)) return;
     if (keepPendingLyric()) return;
-    const rect = visibleChordAnchor(anchor);
+    const modalNow = androidPractice || window.innerWidth <= 520;
+    const rect = visibleChordAnchor(anchor) ?? (modalNow && anchor.isConnected ? anchor.getBoundingClientRect() : undefined);
     if (!rect) return;
     selectLine(slot.line);
     const chord = index === undefined ? undefined : score.Lines[slot.line].Chords[index];
