@@ -140,7 +140,7 @@ export function resolveActiveRovingKeys(
 ) {
   let firstPrimaryChordKey: string | null = null;
   for (const r of rows) {
-    const hit = r.chords.find((c) => c.height === r.chordHeight);
+    const hit = r.chords.find((c) => !c.diagram);
     if (hit) {
       firstPrimaryChordKey = `${r.line}-${hit.index}`;
       break;
@@ -148,7 +148,7 @@ export function resolveActiveRovingKeys(
   }
   const hasFocusedChord = Boolean(
     focusedChordKey
-    && rows.some((r) => r.chords.some((c) => c.height === r.chordHeight && `${r.line}-${c.index}` === focusedChordKey)),
+    && rows.some((r) => r.chords.some((c) => !c.diagram && `${r.line}-${c.index}` === focusedChordKey)),
   );
   const activeChordTabKey = hasFocusedChord ? focusedChordKey : firstPrimaryChordKey;
   const activeSlotRow = rows[focusedSlot.row] ? focusedSlot.row : 0;

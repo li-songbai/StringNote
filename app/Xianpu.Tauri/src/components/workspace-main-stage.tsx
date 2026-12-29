@@ -68,6 +68,7 @@ export interface WorkspaceMainStageProps {
   catalogError: string | null;
   isSwitchingScore: boolean;
   welcomeResumeSong: { id: string; title: string } | null;
+  onImportExample: (file: File) => void;
   onImportFileClick: () => void;
   onCreateBlank: () => void;
   onOpenLibrary: () => void;
@@ -228,6 +229,7 @@ export function WorkspaceMainStage(props: WorkspaceMainStageProps) {
         restoring={props.isSwitchingScore}
         catalogError={props.catalogError}
         resumeSong={props.welcomeResumeSong}
+        onImportExample={props.onImportExample}
         onImportFile={props.onImportFileClick}
         onCreateBlank={props.onCreateBlank}
         onOpenLibrary={props.onOpenLibrary}

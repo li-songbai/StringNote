@@ -128,7 +128,7 @@ export function Backing(props: BackingProps) {
     clickVolume: volumes.metronome, follow, guideSections, backgroundTitle,
     loop, start, end, setLoop, setStart, setEnd, saveSettings, message,
   });
-  const { status, busy, hasCued, duration, activeLoop, guideFirstNote } = transport.snapshot;
+  const { status, busy, hasCued, duration, backingError, activeLoop, guideFirstNote } = transport.snapshot;
   const storedLoop = transport.storedLoop;
   const playing = status === "playing";
   const controlsDisabled = busy || exportDisabled;
@@ -142,7 +142,7 @@ export function Backing(props: BackingProps) {
 
   useBackingPlaybackClock({
     controller: transport.controller, scoreId, revision, status, busy, exportDisabled, speed, baseBpm,
-    previewOffset, offsetText: offset, follow, idlePreview, storedLoop, activeLoop, duration,
+    committedOffset, previewOffset, follow, idlePreview, storedLoop, activeLoop, duration,
     androidPractice, message, startPlaybackWithLoop: transport.startPlaybackWithLoop, saveSettings,
     onApplyLoopSelection: (range) => { setStart(String(range[0])); setEnd(String(range[1])); setLoop(true); },
   }, transport.transportOwner);
@@ -209,6 +209,7 @@ export function Backing(props: BackingProps) {
       practiceSegments={practiceSegments} following={following} segmentScope={segmentScope}
       duration={duration} status={status} disabled={controlsDisabled}
       savePracticeSegment={actions.savePracticeSegment} resumePracticeSegment={actions.resumePracticeSegment}
+      onEnableFollow={() => actions.updateFollow({ enabled: true })}
       removePracticeSegment={actions.removePracticeSegment} exactLoopEditor={exactLoopEditor} />
   );
   const syncPanelBody = (
@@ -243,6 +244,19 @@ export function Backing(props: BackingProps) {
 
   return (
     <section ref={rootRef} id="backing" className="practice-backing" data-android-backing={compactAndroid || undefined} aria-label="伴奏">
+      {backingError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-xs text-amber-100">
+          <span className="min-w-0 flex-1 break-words">{backingError}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onReplaceBacking && (
+              <button type="button" className="rounded border border-amber-300/40 bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium hover:bg-amber-500/35"
+                disabled={controlsDisabled} onClick={onReplaceBacking}>更换伴奏</button>
+            )}
+            <button type="button" className="rounded border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-medium hover:bg-white/20"
+              disabled={controlsDisabled} onClick={onDetach}>解除绑定</button>
+          </div>
+        </div>
+      )}
       <BackingTransportHeader status={status} playing={playing} busy={busy} exportDisabled={exportDisabled}
         hasCued={hasCued} playLabel={playLabel} shownLoop={shownLoop}
         onRestart={transport.restartLoop} onToggle={transport.togglePlayback}

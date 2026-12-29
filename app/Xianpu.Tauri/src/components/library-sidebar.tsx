@@ -1,5 +1,5 @@
 import type { DragEvent, RefObject } from "react";
-import { memo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { usePlatform } from "@/platform";
 import { ArrowUpDown, ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
@@ -67,46 +67,121 @@ export interface LibrarySidebarProps {
   onDropSong: (event: DragEvent, destination: { category: string } | { favorite: true }) => void;
 }
 
-export const LibrarySidebar = memo(function LibrarySidebar({
-  mode,
-  busy,
-  currentId,
-  width,
-  onResize,
-  query,
-  onQueryChange,
-  favoritesOnly,
-  onToggleFavorites,
-  backingOnly,
-  onToggleBackingOnly,
-  sort,
-  onSortChange,
-  onResetFilters,
-  category,
-  onSelectCategory,
-  categoryCounts,
-  libraryCount,
-  favoriteCount,
-  backingCount,
-  catalogReady = true,
-  catalogError = null,
-  onRetryCatalog,
-  rows,
-  recentSongs,
-  libraryResultsRef,
-  onScrollTopChange,
-  onOpenScore,
-  onCreateBlank,
-  onLibraryAction,
-  onChangeCategory,
-  onOpenNewCategory,
-  onAllowDrop,
-  onDropSong,
-}: LibrarySidebarProps) {
-  const { androidPractice } = usePlatform();
+type SidebarActions = Pick<
+  LibrarySidebarProps,
+  | "onResize"
+  | "onQueryChange"
+  | "onToggleFavorites"
+  | "onToggleBackingOnly"
+  | "onSortChange"
+  | "onResetFilters"
+  | "onSelectCategory"
+  | "onRetryCatalog"
+  | "onScrollTopChange"
+  | "onOpenScore"
+  | "onCreateBlank"
+  | "onLibraryAction"
+  | "onChangeCategory"
+  | "onOpenNewCategory"
+  | "onAllowDrop"
+  | "onDropSong"
+>;
+
+type SidebarDataProps = Omit<LibrarySidebarProps, keyof SidebarActions | "onToggleCurrentFavorite">;
+
+type CatDialogState = { kind: "rename" | "delete"; target: string; draft: string; error: string };
+
+function CategoryDialogs({
+  catDialog, setCatDialog, busy, onChangeCategory,
+}: {
+  catDialog?: CatDialogState;
+  setCatDialog: React.Dispatch<React.SetStateAction<CatDialogState | undefined>>;
+  busy: boolean;
+  onChangeCategory: (category: string, next: string | null) => Promise<boolean>;
+}) {
+  if (!catDialog) return null;
+  if (catDialog.kind === "delete") {
+    return (
+      <ConfirmDialog
+        label="删除分类" confirmLabel="删除分类" busy={busy} close={() => setCatDialog(undefined)}
+        onConfirm={async () => {
+          try {
+            if (await onChangeCategory(catDialog.target, null)) setCatDialog(undefined);
+          } catch (reason) {
+            setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
+          }
+        }}>
+        <div className="grid gap-2">
+          <span>删除分类「<strong>{catDialog.target}</strong>」后，分类中的曲谱将移入「弹唱」。</span>
+          {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
+        </div>
+      </ConfirmDialog>
+    );
+  }
+  return (
+    <StudioDialog close={() => { if (!busy) setCatDialog(undefined); }} label="重命名分类" size="confirm" editor={{ busy }}>
+      <form className="grid gap-3.5 p-4" onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        try {
+          if (await onChangeCategory(catDialog.target, catDialog.draft.trim())) setCatDialog(undefined);
+        } catch (reason) {
+          setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
+        }
+      }}>
+        <label className="grid gap-1 text-sm">
+          新分类名称
+          <Input autoFocus required value={catDialog.draft} disabled={busy}
+            onChange={(event) => setCatDialog((prev) => prev ? { ...prev, draft: event.target.value } : prev)} />
+        </label>
+        {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setCatDialog(undefined)}>取消</Button>
+          <Button type="submit" size="sm" disabled={busy || !catDialog.draft.trim() || catDialog.draft.trim() === catDialog.target}>保存名称</Button>
+        </div>
+      </form>
+    </StudioDialog>
+  );
+}
+
+function LibraryResizer({ width, onResize }: { width: number; onResize: (width: number) => void }) {
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
+  return (
+    <div role="separator" aria-label="调整曲库宽度" aria-orientation="vertical" aria-controls="studio-library"
+      aria-valuemin={170} aria-valuemax={420} aria-valuenow={width} tabIndex={0}
+      className="studio-resizer w-1 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-primary/40 focus-visible:bg-primary/50"
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.preventDefault();
+        dragStart.current = { pointerId: event.pointerId, x: event.clientX, width };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        const start = dragStart.current;
+        if (start?.pointerId === event.pointerId) onResize(start.width + event.clientX - start.x);
+      }}
+      onLostPointerCapture={() => { dragStart.current = null; }}
+      onKeyDown={(event) => {
+        const nextWidth = event.key === "ArrowLeft" ? width - 10 : event.key === "ArrowRight" ? width + 10
+          : event.key === "Home" ? 170 : event.key === "End" ? 420 : null;
+        if (nextWidth !== null) { event.preventDefault(); event.stopPropagation(); onResize(nextWidth); }
+      }} />
+  );
+}
+
+const LibrarySidebarContent = memo(function LibrarySidebarContent({
+  mode, busy, currentId, width, query, favoritesOnly, backingOnly, sort, category,
+  categoryCounts, libraryCount, favoriteCount, backingCount, catalogReady = true,
+  catalogError = null, hasRetryCatalog, rows, recentSongs, libraryResultsRef, actions,
+}: SidebarDataProps & { hasRetryCatalog: boolean; actions: SidebarActions }) {
+  const {
+    onResize, onQueryChange, onToggleFavorites, onToggleBackingOnly, onSortChange,
+    onResetFilters, onSelectCategory, onRetryCatalog, onScrollTopChange, onOpenScore,
+    onCreateBlank, onLibraryAction, onChangeCategory, onOpenNewCategory, onAllowDrop, onDropSong,
+  } = actions;
+  const { androidPractice } = usePlatform();
   const [catMenuOpen, setCatMenuOpen] = useState(false);
-  const [catDialog, setCatDialog] = useState<{ kind: "rename" | "delete"; target: string; draft: string; error: string }>();
+  const [catDialog, setCatDialog] = useState<CatDialogState>();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<LibrarySummary | null>(null);
   const rowActions = useRowActions(onOpenScore, onLibraryAction);
@@ -274,12 +349,17 @@ export const LibrarySidebar = memo(function LibrarySidebar({
               <DropdownMenu.Portal>
                 <DropdownMenu.Content className="library-menu" align="end" sideOffset={4} collisionPadding={8}>
                   {!recentSongs.length && <DropdownMenu.Item className="library-menu-item" disabled>暂无最近打开记录</DropdownMenu.Item>}
-                  {recentSongs.map((item) => (
-                    <DropdownMenu.Item key={item.id} className="library-menu-item"
-                      onSelect={() => onOpenScore(item.id)}>
-                      {rows.find((row) => row.id === item.id)?.title || item.title}
-                    </DropdownMenu.Item>
-                  ))}
+                  {recentSongs.map((item) => {
+                    const matched = rows.find((row) => row.id === item.id);
+                    const detail = matched ? [matched.artist, matched.category].filter(Boolean).join(" · ") : "";
+                    return (
+                      <DropdownMenu.Item key={item.id} className="library-menu-item flex items-center justify-between gap-2"
+                        onSelect={() => onOpenScore(item.id)}>
+                        <span className="truncate">{matched?.title || item.title}</span>
+                        {detail && <span className="shrink-0 text-[11px] text-muted-foreground">{detail}</span>}
+                      </DropdownMenu.Item>
+                    );
+                  })}
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
@@ -325,7 +405,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
                   ) : catalogError && libraryCount === 0 ? (
                     <>
                       <span>曲库读取失败，请重试。</span>
-                      {onRetryCatalog && (
+                      {hasRetryCatalog && onRetryCatalog && (
                         <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onRetryCatalog}>
                           重试读取
                         </Button>
@@ -367,86 +447,42 @@ export const LibrarySidebar = memo(function LibrarySidebar({
         </ContextMenu.Root>
         </fieldset>
       </aside>
-      {catDialog && catDialog.kind === "delete" && (
-        <ConfirmDialog
-          label="删除分类"
-          confirmLabel="删除分类"
-          busy={busy}
-          close={() => setCatDialog(undefined)}
-          onConfirm={async () => {
-            try {
-              const ok = await onChangeCategory(catDialog.target, null);
-              if (ok) setCatDialog(undefined);
-            } catch (reason) {
-              setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
-            }
-          }}
-        >
-          <div className="grid gap-2">
-            <span>删除分类「<strong>{catDialog.target}</strong>」后，分类中的曲谱将移入「弹唱」。</span>
-            {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
-          </div>
-        </ConfirmDialog>
-      )}
-      {catDialog && catDialog.kind === "rename" && (
-        <StudioDialog
-          close={() => { if (!busy) setCatDialog(undefined); }}
-          label="重命名分类"
-          size="confirm"
-          editor={{ busy }}
-        >
-          <form className="grid gap-3.5 p-4" onSubmit={async (event) => {
-            event.preventDefault();
-            if (busy) return;
-            try {
-              const ok = await onChangeCategory(catDialog.target, catDialog.draft.trim());
-              if (ok) setCatDialog(undefined);
-            } catch (reason) {
-              setCatDialog((prev) => prev ? { ...prev, error: reason instanceof Error ? reason.message : String(reason) } : prev);
-            }
-          }}>
-            <label className="grid gap-1 text-sm">
-              新分类名称
-              <Input autoFocus required value={catDialog.draft} disabled={busy}
-                onChange={(event) => setCatDialog((prev) => prev ? { ...prev, draft: event.target.value } : prev)} />
-            </label>
-            {catDialog.error && <p role="alert" className="m-0 text-xs text-destructive">{catDialog.error}</p>}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" size="sm" variant="outline" disabled={busy}
-                onClick={() => setCatDialog(undefined)}>取消</Button>
-              <Button type="submit" size="sm"
-                disabled={busy || !catDialog.draft.trim() || catDialog.draft.trim() === catDialog.target}>
-                保存名称
-              </Button>
-            </div>
-          </form>
-        </StudioDialog>
-      )}
-
-      <div role="separator" aria-label="调整曲库宽度" aria-orientation="vertical" aria-controls="studio-library"
-        aria-valuemin={170} aria-valuemax={420} aria-valuenow={width} tabIndex={0}
-        className="studio-resizer w-1 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-primary/40 focus-visible:bg-primary/50"
-        onPointerDown={(event) => {
-          if (event.button !== 0 || !event.isPrimary) return;
-          event.preventDefault();
-          dragStart.current = { pointerId: event.pointerId, x: event.clientX, width };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const start = dragStart.current;
-          if (start?.pointerId === event.pointerId) onResize(start.width + event.clientX - start.x);
-        }}
-        onLostPointerCapture={() => { dragStart.current = null; }}
-        onKeyDown={(event) => {
-          const nextWidth = event.key === "ArrowLeft" ? width - 10
-            : event.key === "ArrowRight" ? width + 10
-            : event.key === "Home" ? 170 : event.key === "End" ? 420 : null;
-          if (nextWidth !== null) {
-            event.preventDefault();
-            event.stopPropagation();
-            onResize(nextWidth);
-          }
-        }} />
+      <CategoryDialogs catDialog={catDialog} setCatDialog={setCatDialog} busy={busy} onChangeCategory={onChangeCategory} />
+      <LibraryResizer width={width} onResize={onResize} />
     </>
+  );
+});
+
+export const LibrarySidebar = memo(function LibrarySidebar(props: LibrarySidebarProps) {
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const actions = useMemo<SidebarActions>(() => ({
+    onResize: (width) => latest.current.onResize(width),
+    onQueryChange: (query) => latest.current.onQueryChange(query),
+    onToggleFavorites: () => latest.current.onToggleFavorites(),
+    onToggleBackingOnly: () => latest.current.onToggleBackingOnly(),
+    onSortChange: (sort) => latest.current.onSortChange(sort),
+    onResetFilters: () => latest.current.onResetFilters(),
+    onSelectCategory: (category) => latest.current.onSelectCategory(category),
+    onRetryCatalog: () => latest.current.onRetryCatalog?.(),
+    onScrollTopChange: (top) => latest.current.onScrollTopChange(top),
+    onOpenScore: (id) => latest.current.onOpenScore(id),
+    onCreateBlank: () => latest.current.onCreateBlank(),
+    onLibraryAction: (id, action) => latest.current.onLibraryAction(id, action),
+    onChangeCategory: (category, next) => latest.current.onChangeCategory(category, next),
+    onOpenNewCategory: () => latest.current.onOpenNewCategory(),
+    onAllowDrop: (event) => latest.current.onAllowDrop(event),
+    onDropSong: (event, destination) => latest.current.onDropSong(event, destination),
+  }), []);
+  return (
+    <LibrarySidebarContent
+      mode={props.mode} busy={props.busy} currentId={props.currentId} width={props.width}
+      query={props.query} favoritesOnly={props.favoritesOnly} backingOnly={props.backingOnly}
+      sort={props.sort} category={props.category} categoryCounts={props.categoryCounts}
+      libraryCount={props.libraryCount} favoriteCount={props.favoriteCount} backingCount={props.backingCount}
+      catalogReady={props.catalogReady} catalogError={props.catalogError}
+      hasRetryCatalog={Boolean(props.onRetryCatalog)} rows={props.rows} recentSongs={props.recentSongs}
+      libraryResultsRef={props.libraryResultsRef} actions={actions}
+    />
   );
 });

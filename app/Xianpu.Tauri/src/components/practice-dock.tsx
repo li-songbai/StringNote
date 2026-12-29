@@ -1,6 +1,8 @@
 import type { PracticeSettings } from "@/api/score-types";
 import type { LibrarySummary, PracticePrimaryMode } from "@/api/studio-types";
 import { useEffect, useRef, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { ChevronUp, Minimize2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import { usePerfCommit } from "@/components/perf-profiler";
 import { Metronome } from "@/components/metronome";
@@ -88,21 +90,26 @@ export function PracticeDock(props: PracticeDockProps) {
     savePracticeSettings, message,
   } = props;
   const [androidSheetOpen, setAndroidSheetOpen] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [dockWidth, setDockWidth] = useState(0);
   const backingPickerRef = useRef<HTMLInputElement>(null);
   const dockRef = useRef<HTMLElement>(null);
   usePerfCommit("PracticeDock");
 
   useEffect(() => {
+    if (compactAndroid) setDockCollapsed(false);
+  }, [compactAndroid]);
+
+  useEffect(() => {
     const el = dockRef.current;
-    if (!el || compactAndroid) return;
+    if (!el || compactAndroid || dockCollapsed) return;
     const measure = () => { if (el.clientWidth > 0) setDockWidth(el.clientWidth); };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [compactAndroid]);
+  }, [compactAndroid, dockCollapsed]);
 
   const compactDock = !compactAndroid && dockWidth > 0 && dockWidth < 920;
   const volumes = usePracticeVolumes();
@@ -148,20 +155,22 @@ export function PracticeDock(props: PracticeDockProps) {
       practiceScrollSpeed={practiceScrollSpeed} setPracticeScrollSpeed={setPracticeScrollSpeed}
       onTogglePrimaryScroll={togglePrimaryScroll} />
   );
+  const collapseDock = !compactAndroid ? () => { setPracticeMixerOpen(false); setDockCollapsed(true); } : undefined;
   const overflowMenu = (
     <PracticeOverflowMenu current={current} hasBacking={hasBacking} hasTabAutoFollow={hasTabAutoFollow} busy={busy}
       practiceScroll={practiceScroll} scrollSpeedLabel={scrollSpeedLabel} readingMode={readingMode}
       onTriggerAttachBacking={triggerAttachBacking} onExportPack={onExportPack} onDetachBacking={onDetachBacking}
       onToggleScroll={() => setPracticeScroll((active) => !active)} onOpenTuner={onOpenTuner}
-      onEditFromPractice={onEditFromPractice} onChangeReadingMode={onChangeReadingMode} onOpenShortcuts={onOpenShortcuts} />
+      onEditFromPractice={onEditFromPractice} onChangeReadingMode={onChangeReadingMode}
+      onCollapseDock={collapseDock} onOpenShortcuts={onOpenShortcuts} />
   );
   const desktopSceneControls = (
     <PracticeDesktopSceneControls current={current} hasBacking={hasBacking}
       showScrollInScene={Boolean((hasBacking && showPrimaryScroll) || (!hasBacking && transport.kind === "tab" && practiceScroll))}
       scrollSplitControl={scrollSplitControl} rehearsalControls={rehearsalControls} practiceFullscreen={practiceFullscreen}
       canPracticeFullscreen={canPracticeFullscreen} compactDock={compactDock} busy={busy} overflowMenu={overflowMenu}
-      onOpenTuner={onOpenTuner} onChangeFullscreen={onChangeFullscreen} onEditFromPractice={onEditFromPractice}
-      onOpenShortcuts={onOpenShortcuts} onExitPractice={onExitPractice} />
+      onOpenTuner={onOpenTuner} onChangeFullscreen={onChangeFullscreen} onCollapseDock={collapseDock}
+      onEditFromPractice={onEditFromPractice} onOpenShortcuts={onOpenShortcuts} onExitPractice={onExitPractice} />
   );
   const androidScrollSettings = (
     <PracticeAndroidScrollSettings current={current} hasTabAutoFollow={hasTabAutoFollow} readingMode={readingMode}
@@ -177,12 +186,30 @@ export function PracticeDock(props: PracticeDockProps) {
   const standaloneMuted = hasMutedPracticeChannel(volumes, { audition: Boolean(current), metronome: true });
   const standaloneSoundTooltip = formatPracticeVolumeSummary(volumes, { audition: Boolean(current), metronome: true });
 
+  const isCollapsed = !compactAndroid && dockCollapsed;
+
   return (
     <section ref={dockRef} className="practice-dock" data-android-dock={compactAndroid || undefined}
-      data-compact-dock={compactDock || undefined} data-has-backing={hasBacking || undefined}
+      data-compact-dock={compactDock || undefined} data-dock-collapsed={isCollapsed || undefined}
+      data-has-backing={hasBacking || undefined}
       data-practice-transport={current ? transport.kind : "standalone"} aria-label="练琴专注模式">
       <input ref={backingPickerRef} type="file" hidden accept=".wav,.mp3,.flac,.ogg,.m4a,.mp4"
         disabled={busy || !current} onChange={onAttachBacking} />
+      {isCollapsed && (
+        <div className="practice-dock-collapsed-bar">
+          <Button type="button" size="xs" variant="outline" className="practice-dock-button"
+            aria-expanded="false" aria-label="展开练琴底栏" onClick={() => setDockCollapsed(false)}>
+            <ChevronUp aria-hidden="true" />展开练琴底栏
+          </Button>
+          {practiceFullscreen && canPracticeFullscreen && (
+            <Button type="button" size="xs" variant="outline" className="practice-dock-button"
+              onClick={() => onChangeFullscreen(false)}>
+              <Minimize2 aria-hidden="true" />退出全屏
+            </Button>
+          )}
+        </div>
+      )}
+      <div hidden={isCollapsed} className={isCollapsed ? "hidden" : "contents"}>
       {current?.backing ? (
         <LazyModuleBoundary label="伴奏控制" fallback={null}>
           <Backing key={openedVersion} compactAndroid={compactAndroid} info={current.backing} scoreBpm={current.score.Bpm}
@@ -227,6 +254,7 @@ export function PracticeDock(props: PracticeDockProps) {
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }

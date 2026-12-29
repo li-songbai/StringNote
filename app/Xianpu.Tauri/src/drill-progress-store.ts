@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { desktopSaveInProgress } from "@/desktop-save";
 import { checkedLegacyDrillLog, legacyDrillStorageKey, loadLegacyDrillLog, mergeLegacyDrillLog, type LegacyDrillLog } from "@/legacy-drill-log";
-import { drillStorageKey, loadDrillLog, type DrillRecord } from "@/drill-log-storage";
+import { drillStorageKey, loadDrillLog, saveDrillLog, type DrillRecord } from "@/drill-log-storage";
 
 type Progress = { sessions: DrillRecord[]; legacy: LegacyDrillLog };
 type State = Progress & { ready: boolean; stale: boolean; unsaved: boolean };
@@ -54,6 +54,16 @@ async function flush() {
   const state = await invoke<Progress>("merge_drill_progress", { progress: { sessions: batch, legacy: empty() } });
   pending.splice(0, batch.length);
   useDrillProgress.setState({ ...state, unsaved: pending.length > 0 });
+  if (!pending.length) {
+    try { globalThis.localStorage?.removeItem(drillStorageKey); } catch { /* ignore */ }
+  }
+}
+
+/** Synchronously snapshot unsaved drill sessions to localStorage on abnormal page exit so next startup merges them idempotently. */
+export function snapshotPendingDrillProgress(): boolean {
+  if (!pending.length || useDrillProgress.getState().stale) return false;
+  const existing = loadDrillLog(false);
+  return saveDrillLog([...existing, ...pending]);
 }
 
 export function initializeDrillProgress() { return serial(initialize); }

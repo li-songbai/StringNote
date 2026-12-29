@@ -127,12 +127,12 @@ fn parse_string(text: &str, string_index: i32) -> Result<Vec<(usize, TabNote)>, 
             cursor += 1;
         }
         match bytes.get(cursor) {
-            Some(b'h' | b'p' | b'/' | b'\\')
+            Some(b'h' | b'H' | b'p' | b'P' | b's' | b'S' | b'/' | b'\\')
                 if bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit) =>
             {
                 let link = match bytes[cursor] {
-                    b'h' => "HammerOn",
-                    b'p' => "PullOff",
+                    b'h' | b'H' => "HammerOn",
+                    b'p' | b'P' => "PullOff",
                     _ => "Slide",
                 };
                 note.other.insert("LinkToNext".into(), link.into());

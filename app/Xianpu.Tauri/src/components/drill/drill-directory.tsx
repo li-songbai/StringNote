@@ -11,6 +11,7 @@ import {
   TOTAL_DRILL_LICKS,
   drillPresets,
   filterDrillCatalog,
+  formatPracticeDuration,
   isLickPreset,
   type DrillPartProgressSummary,
   type DrillPreset,
@@ -118,7 +119,7 @@ export function DrillDirectory({
             <span>连续 {stats.streak} 天 · 今日 {stats.todaySessions} 次 · 打卡 {stats.todayStamps} 次</span>
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
-            今日累计 <strong className="font-semibold text-foreground">{Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟</strong>
+            今日累计 <strong className="font-semibold text-foreground">{formatPracticeDuration(stats.todaySeconds)}</strong>
             {stats.bestBpm > 0 ? <> · 本课最高 <strong className="font-semibold text-[var(--brand-ink)]">{stats.bestBpm} BPM</strong></> : ""}
           </div>
           {(stats.legacyTodayMinutes > 0 || stats.legacyTodayDrills > 0) && (

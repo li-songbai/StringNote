@@ -766,6 +766,29 @@ async function testDrillFlowAndPlaybackLifecycleA2() {
   ctrl.stop();
   assert.equal(recordedEvents.length, 1, "duplicate stop/unmount must record progress strictly once");
   assert.equal(recordedEvents[0].presetId, presetB.id);
+  assert.equal(recordedEvents[0].seconds, 12);
+
+  // C5-2: Workout station overrun beyond musicEnd must clamp to station duration & settle strictly once
+  const startStation = ctrl.start({
+    preset: presetA, bpm: 100, shouldLoop: true, segment: null, includeCountIn: true,
+    ladder: false, demo: true, metro: true, backingOn: false, tone: "steel",
+    root: 0, tuning: standardTuning, position: "Open", drillOptions: DEFAULT_DRILL_OPTIONS,
+    station: { index: 0, seconds: 15 },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  sampleGates[3].resolve(new Map());
+  assert.equal(await startStation, true);
+  const runStation = ctrl.getActiveRun();
+  assert.ok(runStation?.musicStart !== undefined && runStation.musicEnd !== undefined);
+  // Advance past count-in + 22s (7s past 15s station cap) -> elapsed must clamp to 15s, excluding count-in & overrun
+  createdAudios[3].currentTime = runStation.musicStart + 22;
+  activeTick?.();
+  ctrl.stop();
+  ctrl.stop();
+  assert.equal(recordedEvents.length, 2, "station settlement must emit strictly once");
+  assert.equal(recordedEvents[1].seconds, 15, "station duration must exclude count-in and clamp at musicEnd");
   assert.equal(focusAcquiredCount, focusReleasedCount, "every acquired audio focus lease must be released");
   assert.ok(clearedIntervals >= 1);
 
@@ -999,7 +1022,22 @@ async function testBackingPlaybackAndFocusGuardsA4() {
   slowDurationA.resolve(48);
   await flushMicrotasks();
   assert.equal(ctrl.getSnapshot().duration, 48);
+  assert.equal(ctrl.getSnapshot().backingError, null);
   assert.equal(clockDuration, 48);
+
+  // C5-3: Missing/corrupted backing audio surfaces explicit backingError instead of failing silently
+  const brokenBacking = createBackingController({
+    ...ports,
+    stopBacking: async () => {},
+    releaseAudio: () => {},
+    setClock: () => {},
+    backingDuration: async () => { throw new Error("已保存的伴奏无法播放，可更换音频。"); },
+  }, "song-missing", "owner-broken");
+  const unmountBroken = brokenBacking.mountScore("song-missing");
+  await flushMicrotasks();
+  assert.equal(brokenBacking.getSnapshot().duration, undefined);
+  assert.match(brokenBacking.getSnapshot().backingError ?? "", /无法播放/);
+  unmountBroken();
 
   // Start with AB loop + pre-roll guideFirstNote
   await ctrl.togglePlayback({

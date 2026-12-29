@@ -31,7 +31,8 @@ export function PaperReflowZoomBar({
   const chars = extractZoomLineChars(line.Text);
 
   return (
-    <div data-paper-control className="sticky top-2 z-20 mx-2 my-1.5" role="region" aria-label={`第 ${activeLine + 1} 句放大选字`}>
+    <div className="pointer-events-none absolute inset-0 z-20">
+      <div data-paper-control className="pointer-events-auto sticky top-2 mx-2 my-1.5" role="region" aria-label={`第 ${activeLine + 1} 句放大选字`}>
       {!expanded ? (
         <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card/95 px-2.5 py-1 text-xs shadow-sm backdrop-blur-xs">
           <span className="font-medium text-muted-foreground">第 {activeLine + 1} 句</span>
@@ -89,6 +90,7 @@ export function PaperReflowZoomBar({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

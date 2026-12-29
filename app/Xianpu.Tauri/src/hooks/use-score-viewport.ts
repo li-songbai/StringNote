@@ -1,17 +1,95 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
-  drawScoreIncremental,
+  drawScoreViewport,
+  flushScorePendingBands,
   hitTestScore,
+  scoreDisplayHeight,
   scorePageForLine,
   scorePageForTabPosition,
   scorePaperWidth,
   tabPreviewBoxes,
+  type PaintBand,
   type ScoreLayout,
 } from "@/score";
 import { scorePaletteForTheme } from "@/score-palette";
 import { useDarkTheme } from "@/theme";
 import type { Message } from "@/session";
 import type { StudioMode } from "@/api/studio-types";
+
+interface CanvasPaintState {
+  canvas: HTMLCanvasElement;
+  layout: ScoreLayout;
+  page: number | undefined;
+  isDark: boolean;
+  pendingBands: PaintBand[];
+}
+
+function visibleScoreLayoutBand(canvas: HTMLCanvasElement, scroller: HTMLElement | null, layoutHeight: number): PaintBand {
+  const paperRect = (canvas.parentElement ?? canvas).getBoundingClientRect();
+  if (paperRect.height <= 0 || layoutHeight <= 0) return { top: 0, bottom: Math.min(Math.ceil(layoutHeight), 1400) };
+  const scrollerRect = scroller?.getBoundingClientRect();
+  const viewTop = scrollerRect ? Math.max(0, scrollerRect.top) : 0;
+  const viewBottom = scrollerRect ? Math.min(window.innerHeight, scrollerRect.bottom) : window.innerHeight;
+  const pxPerLayout = paperRect.height / layoutHeight;
+  const top = Math.max(0, Math.floor((viewTop - paperRect.top) / pxPerLayout - 320));
+  const bottom = Math.min(Math.ceil(layoutHeight), Math.ceil((viewBottom - paperRect.top) / pxPerLayout + 320));
+  return bottom > top ? { top, bottom } : { top: 0, bottom: Math.min(Math.ceil(layoutHeight), 1400) };
+}
+
+function useCanvasViewportPaint(
+  canvas: RefObject<HTMLCanvasElement | null>,
+  scoreScroll: RefObject<HTMLElement | null>,
+  layout: ScoreLayout | undefined,
+  paged: boolean,
+  pageIndex: number,
+  mode: StudioMode,
+  isDark: boolean,
+) {
+  const stateRef = useRef<CanvasPaintState | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const clearDrain = () => {
+    if (timerRef.current !== null) { window.clearTimeout(timerRef.current); timerRef.current = null; }
+  };
+
+  useLayoutEffect(() => {
+    clearDrain();
+    if (!layout || !canvas.current || (mode !== "compose" && mode !== "practice")) return;
+    const targetPage = paged ? pageIndex : undefined;
+    const prev = stateRef.current;
+    if (prev && prev.canvas === canvas.current && prev.layout === layout && prev.page === targetPage && prev.isDark === isDark) return;
+    const el = canvas.current;
+    const layoutHeight = scoreDisplayHeight(layout, paged);
+    const viewport = visibleScoreLayoutBand(el, scoreScroll.current, layoutHeight);
+    const palette = scorePaletteForTheme(isDark);
+    const { pendingBands } = drawScoreViewport(el, layout, prev && prev.canvas === el ? prev : null, viewport, targetPage, undefined, palette, isDark, true);
+    stateRef.current = { canvas: el, layout, page: targetPage, isDark, pendingBands };
+    const drainNext = () => {
+      timerRef.current = null;
+      const cur = stateRef.current;
+      if (!cur || !cur.pendingBands.length || cur.canvas !== canvas.current) return;
+      const first = cur.pendingBands[0];
+      const slice: PaintBand = { top: first.top, bottom: Math.min(first.bottom, first.top + 1200) };
+      cur.pendingBands = flushScorePendingBands(cur.canvas, cur.layout, cur.pendingBands, slice, cur.page, undefined, scorePaletteForTheme(cur.isDark));
+      if (cur.pendingBands.length) timerRef.current = window.setTimeout(drainNext, 16);
+    };
+    if (pendingBands.length) timerRef.current = window.setTimeout(drainNext, 16);
+    return clearDrain;
+  }, [canvas, scoreScroll, layout, paged, pageIndex, mode, isDark]);
+
+  useEffect(() => {
+    const scroller = scoreScroll.current;
+    if (!scroller || (mode !== "compose" && mode !== "practice")) return;
+    const onScroll = () => {
+      const cur = stateRef.current;
+      if (!cur || !cur.pendingBands.length) return;
+      const viewport = visibleScoreLayoutBand(cur.canvas, scroller, scoreDisplayHeight(cur.layout, cur.page !== undefined));
+      cur.pendingBands = flushScorePendingBands(cur.canvas, cur.layout, cur.pendingBands, viewport, cur.page, undefined, scorePaletteForTheme(cur.isDark));
+      if (!cur.pendingBands.length) clearDrain();
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [scoreScroll, mode]);
+}
 
 export interface UseScoreViewportOptions {
   mode: StudioMode;
@@ -68,7 +146,6 @@ export function useScoreViewport({
   const wheelAnchor = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const modeAnchor = useRef<{ scoreId: string; fraction: number } | null>(null);
   const lastScoreId = useRef<string | undefined>(undefined);
-  const lastDrawRef = useRef<{ canvas: HTMLCanvasElement; layout: ScoreLayout; page: number | undefined; isDark: boolean } | null>(null);
   const minComposeZoom = compactAndroid ? 25 : 50;
   const maxZoom = 240;
   const maxFitZoom = compactAndroid ? 140 : 128;
@@ -84,7 +161,7 @@ export function useScoreViewport({
       modeAnchor.current = { scoreId, fraction: 0 };
       return;
     }
-    const sheetRect = sheet.getBoundingClientRect();
+    const sheetRect = (sheet.parentElement ?? sheet).getBoundingClientRect();
     const scrollerRect = scroller.getBoundingClientRect();
     if (sheetRect.height <= 0) return;
     const fraction = Math.max(0, Math.min(1, (scrollerRect.top - sheetRect.top) / sheetRect.height));
@@ -182,7 +259,7 @@ export function useScoreViewport({
       scoreScroll.current.scrollTop = 0;
       return;
     }
-    const sheetRect = canvas.current.getBoundingClientRect();
+    const sheetRect = (canvas.current.parentElement ?? canvas.current).getBoundingClientRect();
     const scrollerRect = scoreScroll.current.getBoundingClientRect();
     if (sheetRect.height > 0) {
       scoreScroll.current.scrollTop += sheetRect.top + sheetRect.height * anchor.fraction - scrollerRect.top;
@@ -199,7 +276,7 @@ export function useScoreViewport({
         !event.target.closest(".score-preview") || event.target.closest("input, textarea, select, [contenteditable]")) return;
       if (event.button === 0) {
         if (event.target !== canvas.current || !layout) return;
-        const bounds = canvas.current.getBoundingClientRect();
+        const bounds = (canvas.current.parentElement ?? canvas.current).getBoundingClientRect();
         if (!bounds.width || !bounds.height || hitTestScore(layout,
           (event.clientY - bounds.top) / bounds.height, paged ? pageIndex : undefined,
           (event.clientX - bounds.left) / bounds.width)) return;
@@ -265,17 +342,7 @@ export function useScoreViewport({
   }, [clearRevealLine, layout, paged, revealLine]);
 
   const isDark = useDarkTheme();
-
-  useLayoutEffect(() => {
-    if (!layout || !canvas.current || (mode !== "compose" && mode !== "practice")) return;
-    const targetPage = paged ? pageIndex : undefined;
-    const prev = lastDrawRef.current;
-    if (prev && prev.canvas === canvas.current && prev.layout === layout && prev.page === targetPage && prev.isDark === isDark) {
-      return;
-    }
-    drawScoreIncremental(canvas.current, layout, prev && prev.canvas === canvas.current ? prev : null, targetPage, undefined, scorePaletteForTheme(isDark), isDark);
-    lastDrawRef.current = { canvas: canvas.current, layout, page: targetPage, isDark };
-  }, [layout, paged, pageIndex, mode, isDark]);
+  useCanvasViewportPaint(canvas, scoreScroll, layout, paged, pageIndex, mode, isDark);
 
   useLayoutEffect(() => {
     if (revealTab === undefined || tabTarget !== null || !layout || !canvas.current || !scoreScroll.current || mode !== "compose") return;
@@ -288,7 +355,7 @@ export function useScoreViewport({
     }
     const box = tabPreviewBoxes(layout, revealTab, paged ? pageIndex : undefined)[0];
     if (box) {
-      const paper = canvas.current.getBoundingClientRect();
+      const paper = (canvas.current.parentElement ?? canvas.current).getBoundingClientRect();
       const scroller = scoreScroll.current;
       scroller.scrollTop += paper.top + paper.height * box.yPercent / 100 - scroller.getBoundingClientRect().top - 16;
     }

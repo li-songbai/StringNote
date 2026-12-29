@@ -72,18 +72,19 @@ pub(super) fn k_weighted_rms(interleaved_stereo: &[f32]) -> f32 {
     }
 }
 
-/// Stateless per-sample soft limiter above 0.92. Identity for |x| <= 0.92 so clean tones
-/// remain uncolored and windowed renders stay bit-identical to full-score renders.
-pub(super) fn soft_limit(sample: f32) -> f32 {
+/// Stateless per-sample soft limiter above 0.86 with a -0.13 dBFS true-peak ceiling (0.985).
+/// Identity for |x| <= 0.86 so clean tones remain uncolored and windowed renders stay bit-identical.
+pub(crate) fn soft_limit(sample: f32) -> f32 {
     if !sample.is_finite() {
         return 0.0;
     }
-    const KNEE: f32 = 0.92;
+    const KNEE: f32 = 0.86;
+    const CEILING: f32 = 0.985;
     let abs = sample.abs();
     if abs <= KNEE {
         sample
     } else {
-        let headroom = 1.0 - KNEE;
+        let headroom = CEILING - KNEE;
         sample.signum() * (KNEE + headroom * ((abs - KNEE) / headroom).tanh())
     }
 }

@@ -1,10 +1,17 @@
+import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { createScoreSession } from "../src/services/score-session";
 import { createScoreActivation } from "../src/services/score-activation";
 import { classifyIoError, createErrorDeduper } from "../src/services/io-errors";
 import { buildExportTarget, createScoreExport, sanitizeExportFilename } from "../src/services/score-export";
 import { createBackingBinding } from "../src/services/backing-binding";
+import {
+  confirmDuplicateImportIfNeeded,
+  extractTitleFromJsonBytes,
+  extractTitleFromPracticePackZip,
+} from "../src/services/import-duplicate";
 import { createScoreImport } from "../src/services/score-import";
+import type { LibrarySummary } from "../src/api/studio-types";
 import { editableScoreLayout, layoutScore, type Score } from "../src/score";
 import type { OpenScore } from "../src/api/score-types";
 
@@ -525,11 +532,171 @@ async function testBackingBindingCheckpoints() {
   assert.equal(session.getState().current?.revision, 6);
 }
 
+function makeStoredZipSingleFile(filename: string, content: Uint8Array): Uint8Array {
+  const nameBytes = new TextEncoder().encode(filename);
+  const out = new Uint8Array(30 + nameBytes.byteLength + content.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x04034b50, true);
+  view.setUint16(4, 20, true);
+  view.setUint16(6, 0, true);
+  view.setUint16(8, 0, true); // stored
+  view.setUint32(18, content.byteLength, true);
+  view.setUint32(22, content.byteLength, true);
+  view.setUint16(26, nameBytes.byteLength, true);
+  view.setUint16(28, 0, true);
+  out.set(nameBytes, 30);
+  out.set(content, 30 + nameBytes.byteLength);
+  return out;
+}
+
+async function testDuplicateImportProtectionC6() {
+  const jsonBytes = new TextEncoder().encode(JSON.stringify({ Title: "晴天", Artist: "新版本" }));
+  assert.equal(extractTitleFromJsonBytes(jsonBytes, "fallback.xianpu.json"), "晴天");
+  assert.equal(extractTitleFromJsonBytes(new TextEncoder().encode("{bad"), "夜曲.xianpu.json"), "夜曲");
+
+  const compressed = makeStoredZipSingleFile("song.xianpu.json", deflateRawSync(jsonBytes));
+  const header = new DataView(compressed.buffer);
+  header.setUint16(8, 8, true);
+  header.setUint32(22, jsonBytes.byteLength, true);
+  assert.equal(await extractTitleFromPracticePackZip(compressed, "renamed.xianpu.zip"), "晴天");
+  await assert.rejects(confirmDuplicateImportIfNeeded({
+    incomingTitle: "test", sourceLabel: "test", hasBacking: false,
+    searchLibrary: async () => { throw new Error("catalog unavailable"); },
+    confirmFn: async () => true,
+  }), /catalog unavailable/);
+  const zipBytes = makeStoredZipSingleFile("song.xianpu.json", jsonBytes);
+  assert.equal(await extractTitleFromPracticePackZip(zipBytes, "pack.xianpu.zip"), "晴天");
+  assert.equal(await extractTitleFromPracticePackZip(new Uint8Array([1, 2, 3]), "海阔天空.xianpu.zip"), "海阔天空");
+
+  const existingRows: LibrarySummary[] = [
+    {
+      id: "existing-1",
+      title: "晴天",
+      artist: "周杰伦",
+      category: "弹唱",
+      key: "G",
+      capo: "0",
+      favorite: true,
+      has_backing: true,
+      backing_bytes: 2_048_000,
+    },
+    {
+      id: "existing-2",
+      title: "晴天（前奏）",
+      artist: "指弹",
+      category: "指弹",
+      key: "G",
+      capo: "0",
+      favorite: false,
+      has_backing: false,
+      backing_bytes: 0,
+    },
+  ];
+  const prompts: { title: string; message: string }[] = [];
+  const searchStub = async (q: string) =>
+    existingRows.filter((row) => row.title.toLowerCase().includes(q.toLowerCase()));
+
+  // Non-duplicate title skips confirmation immediately
+  assert.equal(
+    await confirmDuplicateImportIfNeeded({
+      sourceLabel: "文件「稻香.xianpu.json」",
+      incomingTitle: "稻香",
+      hasBacking: false,
+      searchLibrary: searchStub,
+      confirmFn: async (message, title) => { prompts.push({ title, message }); return true; },
+    }),
+    true,
+  );
+  assert.equal(prompts.length, 0, "unique title must not show duplicate warning");
+
+  // Practice pack with duplicate title explicitly shows source, backing tag, existing song & keep-both semantics
+  const cancelled = await confirmDuplicateImportIfNeeded({
+    sourceLabel: "文件「晴天-练琴包.xianpu.zip」",
+    incomingTitle: "晴天",
+    hasBacking: true,
+    searchLibrary: searchStub,
+    confirmFn: async (message, title) => { prompts.push({ title, message }); return false; },
+  });
+  assert.equal(cancelled, false);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].message, /来源：文件「晴天-练琴包\.xianpu\.zip」（含伴奏练琴包）/);
+  assert.match(prompts[0].message, /周杰伦 · 弹唱 · 含伴奏/);
+  assert.match(prompts[0].message, /保留两份/);
+  assert.doesNotMatch(prompts[0].message, /晴天（前奏）/, "exact title match only");
+
+  // Wired through ScoreImportService: cancel -> 0 writes; keep-both -> writes new copy; persist error -> original untouched
+  const session = createScoreSession();
+  const original = makeOpenScore("existing-1", "晴天", 2, true);
+  session.open(original);
+  let activeId: string | null = original.id;
+  let seqNow = 1;
+  let persistCalls = 0;
+  const activation = createScoreActivation({
+    session,
+    openLibraryScore: async (id, seq) => { seqNow = seq; activeId = id; return { ...makeOpenScore(id, "晴天"), activated: true }; },
+    deleteLibraryScore: async () => {},
+    getActiveScore: async () => ({ scoreId: activeId, activationSeq: seqNow, nativeEpoch: seqNow }),
+    message: () => {},
+  });
+  const importer = createScoreImport({
+    activation,
+    isBusy: () => false,
+    runExclusive: async (action) => ({ ran: true, value: await action() }),
+    message: () => {},
+  });
+
+  const cancelOutcome = await importer.runImport({
+    confirm: () => confirmDuplicateImportIfNeeded({
+      sourceLabel: "文件「晴天-v2.xianpu.json」",
+      incomingTitle: "晴天",
+      hasBacking: false,
+      searchLibrary: searchStub,
+      confirmFn: async () => false,
+    }),
+    persist: async () => { persistCalls += 1; return makeOpenScore("new-1", "晴天"); },
+  });
+  assert.equal(cancelOutcome.status, "cancelled");
+  assert.equal(persistCalls, 0);
+  assert.equal(session.getState().current?.id, "existing-1");
+
+  const failOutcome = await importer.runImport({
+    confirm: () => confirmDuplicateImportIfNeeded({
+      sourceLabel: "文件「晴天-v2.xianpu.json」",
+      incomingTitle: "晴天",
+      hasBacking: false,
+      searchLibrary: searchStub,
+      confirmFn: async () => true,
+    }),
+    persist: async () => { persistCalls += 1; throw new Error("写入失败"); },
+  });
+  assert.equal(failOutcome.status, "failed");
+  assert.equal(session.getState().current?.id, "existing-1", "failed duplicate import must leave original song intact");
+
+  const keepBothOutcome = await importer.runImport({
+    confirm: () => confirmDuplicateImportIfNeeded({
+      sourceLabel: "文件「晴天-练琴包.xianpu.zip」",
+      incomingTitle: "晴天",
+      hasBacking: true,
+      searchLibrary: searchStub,
+      confirmFn: async () => true,
+    }),
+    persist: async (_p, seq) => {
+      persistCalls += 1;
+      seqNow = seq;
+      activeId = "new-copy-id";
+      return { ...makeOpenScore("new-copy-id", "晴天", 0, true), activated: true };
+    },
+  });
+  assert.equal(keepBothOutcome.status, "activated");
+  assert.equal(session.getState().current?.id, "new-copy-id");
+}
+
 async function verifyScoreIoP02() {
   testErrorTaxonomyAndDedup();
   await testUnifiedImportPipeline();
   await testFrozenTargetExportAllFormats();
   await testBackingBindingCheckpoints();
+  await testDuplicateImportProtectionC6();
   console.log("SCORE_IO_P02_PASS");
 }
 

@@ -3,6 +3,8 @@ import {
   duplicateLibraryScoreCommand,
   sendEdit,
 } from "@/api/score-commands";
+import { normalizeIpcError } from "@/api/ipc-types";
+import { isConfirmedScoreNotFoundError } from "@/services/activation/types";
 import { scoreSession } from "@/services/score-session";
 import type { ScopedRunResult } from "@/services/concurrency";
 import type { ActivationReason, ScoreActivation } from "@/services/score-activation";
@@ -72,6 +74,22 @@ const toMeta = (opened: OpenScore): LibraryScoreMeta => ({
   favorite: Boolean(opened.score.Favorite),
   hasBacking: Boolean(opened.backing),
 });
+
+function pruneIfConfirmedMissing(
+  outcome: { status: string; error?: unknown },
+  id: string,
+  setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>,
+  refreshLibrary: () => void,
+) {
+  if (
+    (outcome.status === "failed" || outcome.status === "reconciled")
+    && outcome.error !== undefined
+    && isConfirmedScoreNotFoundError(normalizeIpcError(outcome.error))
+  ) {
+    setRecentSongs((items) => items.filter((item) => item.id !== id));
+    refreshLibrary();
+  }
+}
 
 export function useLibraryActions({
   mode,
@@ -148,10 +166,8 @@ export function useLibraryActions({
       message("其他任务正在进行，请稍后切换曲谱。", true);
       return false;
     }
-    const outcome = await scoreActivation.openScore(id, {
-      reason,
-      successMessage: "已打开曲库曲谱。",
-    });
+    const outcome = await scoreActivation.openScore(id, { reason, successMessage: "已打开曲库曲谱。" });
+    pruneIfConfirmedMissing(outcome, id, setRecentSongs, refreshLibrary);
     return outcome.status === "activated";
   }
 

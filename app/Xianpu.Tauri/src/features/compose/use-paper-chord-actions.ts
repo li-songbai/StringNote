@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { ChordEdit } from "@/api/score-types";
 import { selectedVoicing, type Voicing, type Voicings } from "@/chord-diagram";
 import { paperPopupPosition, visiblePaperAnchor } from "@/popup-position";
@@ -22,6 +22,7 @@ export type PaperPickerState = PaperSlot & {
   maxHeight: number;
   index?: number;
   anchor: HTMLElement;
+  seedMode?: "select" | "append";
 };
 
 export type CopyNextConfirmState = {
@@ -47,6 +48,7 @@ function usePickerDismissAndReposition(
   pickerForm: RefObject<HTMLFormElement | null>,
   busy: boolean,
   androidPractice: boolean,
+  onRestoreFocus?: (target: PaperPickerState) => void,
 ) {
   useEffect(() => {
     if (!picker || androidPractice) return;
@@ -56,13 +58,18 @@ function usePickerDismissAndReposition(
     const escape = (event: KeyboardEvent) => {
       if (!busy && event.key === "Escape" && !event.isComposing) {
         setPicker(undefined);
-        picker.anchor.focus({ preventScroll: true });
+        if (onRestoreFocus) onRestoreFocus(picker);
+        else picker.anchor.focus({ preventScroll: true });
       }
     };
     const reposition = (event: Event) => {
       if (event.target instanceof Node && pickerForm.current?.contains(event.target)) return;
+      const modalNow = window.innerWidth <= 520 || picker.maxHeight < 320;
       const rect = visibleChordAnchor(picker.anchor);
-      if (!rect) { setPicker(undefined); return; }
+      if (!rect) {
+        if (!modalNow) setPicker(undefined);
+        return;
+      }
       const position = paperPopupPosition(
         rect, { width: window.innerWidth, height: window.innerHeight }, picker.index === undefined ? 260 : 420,
       );
@@ -78,10 +85,10 @@ function usePickerDismissAndReposition(
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [picker, setPicker, pickerForm, busy, androidPractice]);
+  }, [picker, setPicker, pickerForm, busy, androidPractice, onRestoreFocus]);
 }
 
-export function usePaperPicker(params: {
+export interface UsePaperPickerParams {
   score: Score;
   busy: boolean;
   androidPractice: boolean;
@@ -90,24 +97,41 @@ export function usePaperPicker(params: {
   selectLine: (line: number) => void;
   keepPendingLyric: () => boolean;
   clearLyric: () => void;
-  editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  editChord: (line: number, edit: ChordEdit, onApplied?: () => void) => Promise<Score | undefined>;
   onCaptureFeedback: () => void;
-}) {
+  onRestoreFocus?: (target: PaperPickerState, options?: { advance?: boolean }) => void;
+}
+
+function usePickerSession() {
+  const generation = useRef(0);
+  const submittingRef = useRef<number | undefined>(undefined);
+  const [picker, updatePicker] = useState<PaperPickerState>();
+  const setPicker = useCallback((next: Parameters<typeof updatePicker>[0]) => {
+    // Functional updates only reposition an existing picker.
+    if (typeof next !== "function") generation.current++;
+    updatePicker(next);
+  }, []);
+  return { picker, setPicker, generation, submittingRef };
+}
+
+export function usePaperPicker(params: UsePaperPickerParams) {
   const {
     score, busy, androidPractice, quickChord, setQuickChord,
-    selectLine, keepPendingLyric, clearLyric, editChord, onCaptureFeedback,
+    selectLine, keepPendingLyric, clearLyric, editChord, onCaptureFeedback, onRestoreFocus,
   } = params;
   const pickerForm = useRef<HTMLFormElement>(null);
-  const [picker, setPicker] = useState<PaperPickerState>();
+  const { picker, setPicker, generation, submittingRef } = usePickerSession();
   const [shapeId, setShapeId] = useState("");
   const [applyAllVoicings, setApplyAllVoicings] = useState(false);
   const [name, setName] = useState("");
   const [before, setBefore] = useState(false);
   const [activeChord, setActiveChord] = useState<{ line: number; position: number; before: boolean }>();
 
-  usePickerDismissAndReposition(picker, setPicker, pickerForm, busy, androidPractice);
+  usePickerDismissAndReposition(picker, setPicker, pickerForm, busy, androidPractice, onRestoreFocus);
 
-  const openChord = (slot: PaperSlot, anchor: HTMLElement, index?: number, seed = quickChord) => {
+  const openChord = (
+    slot: PaperSlot, anchor: HTMLElement, index?: number, seed = quickChord, seedMode: "select" | "append" = "select",
+  ) => {
     if (busy || (index === undefined && score.Lines[slot.line].IsReferenceLine)) return;
     if (keepPendingLyric()) return;
     const rect = visibleChordAnchor(anchor);
@@ -122,26 +146,42 @@ export function usePaperPicker(params: {
     setApplyAllVoicings(false);
     onCaptureFeedback();
     setPicker({
-      ...slot, index, anchor,
+      ...slot, index, anchor, seedMode,
       ...paperPopupPosition(rect, { width: window.innerWidth, height: window.innerHeight }, chord ? 420 : 260),
     });
   };
   const existing = picker && picker.index !== undefined ? score.Lines[picker.line]?.Chords[picker.index] : undefined;
-  const savePickerChord = async (chordName: string) => {
-    if (!picker || busy || !!score.Lines[picker.line]?.IsReferenceLine || !chordName.trim()) return;
-    if (!(await editChord(picker.line, {
+  const submitPicker = async (target: PaperPickerState, edit: ChordEdit, advance = false) => {
+    const request = generation.current;
+    if (busy || submittingRef.current === request) return;
+    submittingRef.current = request;
+    try {
+      let closedAt: number | undefined;
+      const finish = () => {
+        if (generation.current !== request) return;
+        if (edit.kind === "set") setQuickChord(edit.name.trim());
+        setPicker(undefined);
+        closedAt = generation.current;
+      };
+      if (!await editChord(target.line, edit, finish)) return;
+      if (closedAt === undefined) finish();
+      // A later click or Escape owns focus, even if the write succeeded.
+      if (generation.current !== closedAt) return;
+      if (onRestoreFocus) onRestoreFocus(target, { advance });
+      else target.anchor.focus({ preventScroll: true });
+    } finally {
+      if (submittingRef.current === request) submittingRef.current = undefined;
+    }
+  };
+  const savePickerChord = async (chordName: string, advance = false) => {
+    if (!picker || score.Lines[picker.line]?.IsReferenceLine || !chordName.trim()) return;
+    await submitPicker(picker, {
       kind: "set", name: chordName, position: picker.position, beforeChar: existing?.BeforeChar ?? before,
-    }))) return;
-    setQuickChord(chordName.trim());
-    setPicker(undefined);
-    picker.anchor.focus({ preventScroll: true });
+    }, advance);
   };
   const applyVoicing = async (selected: Voicing | undefined, all: boolean) => {
-    if (!picker || picker.index === undefined || !selected || busy) return;
-    if (await editChord(picker.line, { kind: "setVoicing", chordIndex: picker.index, shapeId: selected.id, all })) {
-      setPicker(undefined);
-      picker.anchor.focus({ preventScroll: true });
-    }
+    if (!picker || picker.index === undefined || !selected) return;
+    await submitPicker(picker, { kind: "setVoicing", chordIndex: picker.index, shapeId: selected.id, all });
   };
   return {
     pickerForm, picker, setPicker, shapeId, setShapeId, applyAllVoicings, setApplyAllVoicings,
@@ -180,7 +220,7 @@ function buildChordClipboardActions(params: {
   setCopiedLine: (line: Score["Lines"][number]) => void;
   setCopyNextConfirm: (next: CopyNextConfirmState | undefined) => void;
   selectLine: (line: number) => void;
-  editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  editChord: (line: number, edit: ChordEdit, onApplied?: () => void) => Promise<Score | undefined>;
   dismissPicker: () => void;
   message: Message;
 }) {
@@ -237,7 +277,7 @@ export function usePaperChordActions(params: {
   tone: GuitarTone;
   message: Message;
   selectLine: (line: number) => void;
-  editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  editChord: (line: number, edit: ChordEdit, onApplied?: () => void) => Promise<Score | undefined>;
   moveChord: (line: number, index: number, position: number, before: boolean, targetLine?: number) => Promise<Score | undefined>;
   dismissPicker: () => void;
   onFocusSlot: (line: number, position: number) => void;

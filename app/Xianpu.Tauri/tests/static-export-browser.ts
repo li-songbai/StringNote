@@ -1,5 +1,6 @@
-import { drawScore, drawScoreIncremental, editableScoreLayout, layoutScore, type Score } from "../src/score";
+import { drawScore, drawScoreIncremental, drawScoreViewport, editableScoreLayout, flushScorePendingBands, layoutScore, type Score } from "../src/score";
 import { renderPdf, renderScorePng } from "../src/print";
+import { vectorScorePage } from "../src/score-svg";
 import { extractScoreFromPng } from "../src/share-code";
 
 // Exercise real browser canvas encoding. Capture the binary request at the native boundary.
@@ -84,6 +85,55 @@ export async function verifyStaticExport() {
   if (named.pages.length === extended.pages.length) throw Error("Page count fixture unchanged");
   verifyTransition(named, extended, 0);
 
+  // C1/C2 viewport-prioritized incremental paint: first-line insert -> rapid mid-drain chord edit -> drain -> delete
+  // must stay pixel-identical to full drawScore across both visible viewport and deferred off-screen bands.
+  const vpCanvas = canvas();
+  const baseEdit = editableScoreLayout(named);
+  const vp = { top: 0, bottom: 520 };
+  const s0 = drawScoreViewport(vpCanvas, baseEdit, null, vp);
+  const insertedScore: Score = {
+    ...score,
+    Lines: [{ Text: "首行新增回归句", AltLyrics: [], Chords: [{ Position: 0, Name: "C", BeforeChar: false }] }, ...score.Lines],
+  };
+  const insertedLayout = layoutScore(canvas(), insertedScore, options, named);
+  const insertedEdit = editableScoreLayout(insertedLayout);
+  const s1 = drawScoreViewport(vpCanvas, insertedEdit, { layout: baseEdit, page: undefined, isDark: false, pendingBands: s0.pendingBands }, vp);
+  if (s1.kind !== "band" || s1.pendingBands.length === 0) throw Error("Expected viewport band + off-screen pending bands");
+  // Rapid second edit BEFORE off-screen bands finish draining must preserve pending off-screen work!
+  const editedAfterInsert: Score = {
+    ...insertedScore,
+    Lines: insertedScore.Lines.map((line, idx) => idx === 1 ? { ...line, Chords: [{ Position: 0, Name: "Am", BeforeChar: false }] } : line),
+  };
+  const editedAfterLayout = layoutScore(canvas(), editedAfterInsert, options, insertedLayout);
+  const editedAfterEdit = editableScoreLayout(editedAfterLayout);
+  const s2 = drawScoreViewport(vpCanvas, editedAfterEdit, { layout: insertedEdit, page: undefined, isDark: false, pendingBands: s1.pendingBands }, vp);
+  let remaining = s2.pendingBands;
+  while (remaining.length) {
+    const first = remaining[0];
+    remaining = flushScorePendingBands(vpCanvas, editedAfterEdit, remaining, { top: first.top, bottom: first.top + 360 });
+  }
+  const fullAfter = canvas();
+  drawScore(fullAfter, editedAfterEdit);
+  const growActual = vpCanvas.getContext("2d")!.getImageData(0, 0, fullAfter.width, fullAfter.height).data;
+  const growWanted = fullAfter.getContext("2d")!.getImageData(0, 0, fullAfter.width, fullAfter.height).data;
+  for (let i = 0; i < growActual.length; i++) {
+    if (growActual[i] !== growWanted[i]) throw Error("Viewport incremental grow mismatch at channel " + i);
+  }
+  const shrunkEdit = editableScoreLayout(layoutScore(canvas(), score, options, editedAfterLayout));
+  const s3 = drawScoreViewport(vpCanvas, shrunkEdit, { layout: editedAfterEdit, page: undefined, isDark: false, pendingBands: [] }, vp);
+  remaining = s3.pendingBands;
+  while (remaining.length) {
+    const first = remaining[0];
+    remaining = flushScorePendingBands(vpCanvas, shrunkEdit, remaining, { top: first.top, bottom: first.top + 360 });
+  }
+  const fullShrunk = canvas();
+  drawScore(fullShrunk, shrunkEdit);
+  const shrinkActual = vpCanvas.getContext("2d")!.getImageData(0, 0, fullShrunk.width, fullShrunk.height).data;
+  const shrinkWanted = fullShrunk.getContext("2d")!.getImageData(0, 0, fullShrunk.width, fullShrunk.height).data;
+  for (let i = 0; i < shrinkActual.length; i++) {
+    if (shrinkActual[i] !== shrinkWanted[i]) throw Error("Viewport incremental shrink mismatch at channel " + i);
+  }
+
   let packet: ArrayBuffer | undefined;
   Object.assign(window, { __TAURI_INTERNALS__: {
     invoke: async (cmd: string, data: ArrayBuffer) => {
@@ -104,6 +154,15 @@ export async function verifyStaticExport() {
     offset += size;
   }
   if (offset !== packet.byteLength) throw Error("Unexpected trailing page");
+  // C2-3: Print SVG vectorScorePage must match A4 dimensions, page numbers, and emit zero editor controls.
+  const measureCtx = canvas().getContext("2d")!;
+  for (let p = 0; p < layout.pages.length; p++) {
+    const svg = vectorScorePage(layout, p, measureCtx);
+    if (svg.getAttribute("viewBox") !== "0 0 840 1188") throw Error("Unexpected print SVG viewBox");
+    if (svg.querySelector("[data-paper-control]")) throw Error("Print SVG leaked editor controls");
+    const texts = Array.from(svg.querySelectorAll("text")).map((n) => n.textContent || "");
+    if (!texts.includes(`${p + 1} / ${layout.pages.length}`)) throw Error("Print SVG missing page number footer");
+  }
   const reader = new FileReader();
   const encoded = new Promise<string>((resolve, reject) => {
     reader.onload = () => resolve(String(reader.result).split(",")[1]);

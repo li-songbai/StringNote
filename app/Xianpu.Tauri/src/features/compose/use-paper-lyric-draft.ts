@@ -17,6 +17,7 @@ export interface UsePaperLyricDraftParams {
   splitLyric: (line: number, text: string, position: number) => Promise<Score | undefined>;
   onDismissPicker: () => void;
   onLyricDraftChange?: (draft: ActiveLyricDraft | null) => void;
+  onAfterClose?: (line: number, at: number) => void;
 }
 
 function buildLyricNavigationActions(
@@ -62,7 +63,7 @@ function buildLyricNavigationActions(
 export function usePaperLyricDraft(params: UsePaperLyricDraftParams) {
   const {
     scoreId, score, busy, message, selectLine, finishLyricTool,
-    editLyric, editAlternate, onDismissPicker, onLyricDraftChange,
+    editLyric, editAlternate, onDismissPicker, onLyricDraftChange, onAfterClose,
   } = params;
   const [lyric, setLyric] = useState<PaperLyricDraft>();
   const [lyricSaveError, setLyricSaveError] = useState(false);
@@ -75,11 +76,12 @@ export function usePaperLyricDraft(params: UsePaperLyricDraftParams) {
   const submitRef = useRef<() => Promise<boolean>>(async () => true);
   submitRef.current = async () => {
     if (!lyric) return true;
-    if (!lyricDirty) { setLyricSaveError(false); setLyric(undefined); return true; }
+    const closed = { line: lyric.line, at: lyric.at };
+    if (!lyricDirty) { setLyricSaveError(false); setLyric(undefined); onAfterClose?.(closed.line, closed.at); return true; }
     const saved = lyric.verse
       ? await editAlternate(lyric.line, lyric.verse, lyric.text)
       : await editLyric(lyric.line, lyric.text);
-    if (saved) { setLyricSaveError(false); setLyric(undefined); return true; }
+    if (saved) { setLyricSaveError(false); setLyric(undefined); onAfterClose?.(closed.line, closed.at); return true; }
     setLyricSaveError(true);
     return false;
   };
@@ -117,7 +119,12 @@ export function usePaperLyricDraft(params: UsePaperLyricDraftParams) {
     keepPendingLyric,
     beginLyric,
     startLyric: (line: number, at: number, verse = 0) => { if (!keepPendingLyric()) beginLyric(line, at, verse); },
-    cancelLyricDraft: () => { setLyricSaveError(false); setLyric(undefined); },
+    cancelLyricDraft: (restoreFocus = false) => {
+      const closedTarget = restoreFocus && lyric ? { line: lyric.line, at: lyric.at } : undefined;
+      setLyricSaveError(false);
+      setLyric(undefined);
+      if (closedTarget) onAfterClose?.(closedTarget.line, closedTarget.at);
+    },
     updateLyricText: (text: string) => {
       if (lyricSaveError) setLyricSaveError(false);
       setLyric((prev) => (prev ? { ...prev, text } : prev));

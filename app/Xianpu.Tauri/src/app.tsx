@@ -139,7 +139,7 @@ export function App() {
   const clearAllSongFilters = useCallback(() => { setQuery(""); setFavoritesOnly(false); setBackingOnly(false); setCategory(""); }, []);
 
   const { mutate, mutateState, history, historyLabels, saveScoreHeader, savePracticeSettings } = useScoreMutations({
-    busyRef, isSwitching: scoreActivation.isSwitching, perform, message, refreshLibrary,
+    busyRef, isSwitching: scoreActivation.isSwitching, perform, runScoped, message, refreshLibrary,
   });
   const viewport = useScoreViewport({
     mode, compactAndroid: mobileTask, scoreId: current?.id, hasScore: current !== null,
@@ -385,11 +385,11 @@ export function App() {
         <LibrarySidebar
           mode={mode} busy={busy} currentId={current?.id} width={libraryWidth} onResize={resizeLibrary}
           query={query} onQueryChange={setQuery} favoritesOnly={favoritesOnly}
-          onToggleFavorites={() => { setCategory(""); setFavoritesOnly((v) => !v); }}
+          onToggleFavorites={() => setFavoritesOnly((v) => !v)}
           backingOnly={backingOnly} onToggleBackingOnly={() => setBackingOnly((v) => !v)}
           sort={librarySort} onSortChange={handleLibrarySortChange}
           onResetFilters={() => { setFavoritesOnly(false); setBackingOnly(false); setCategory(""); }}
-          category={category} onSelectCategory={(item) => { setFavoritesOnly(false); setCategory((c) => c === item ? "" : item); }}
+          category={category} onSelectCategory={(item) => setCategory((c) => c === item ? "" : item)}
           categoryCounts={libraryAdmin.categoryCounts} libraryCount={libraryAdmin.libraryCount}
           favoriteCount={libraryAdmin.favoriteCount} backingCount={libraryAdmin.backingCount}
           catalogReady={libraryAdmin.catalogReady} catalogError={libraryAdmin.catalogError}
@@ -421,7 +421,7 @@ export function App() {
           hasLibraryFilters={Boolean(query.trim() || favoritesOnly || backingOnly || category)}
           sidebarOpen={sidebarOpen} catalogReady={libraryAdmin.catalogReady} catalogError={libraryAdmin.catalogError}
           isSwitchingScore={isSwitchingScore} welcomeResumeSong={welcomeResumeSong}
-          onImportFileClick={() => importFileRef.current?.click()} onCreateBlank={libraryAdmin.createBlankScore}
+          onImportExample={scoreIo.importFile} onImportFileClick={() => importFileRef.current?.click()} onCreateBlank={libraryAdmin.createBlankScore}
           onOpenLibrary={() => { setSidebarOpenManual(true); requestAnimationFrame(() => document.getElementById("library-query")?.focus()); }}
           onResumeSong={(id) => void libraryAdmin.openLibraryScore(id, "library")} onClearFilters={clearAllSongFilters}
           onRetryCatalog={libraryAdmin.retryCatalog} onOpenSettings={() => toggleDrawer("settings")}

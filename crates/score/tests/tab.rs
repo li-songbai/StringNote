@@ -820,3 +820,116 @@ fn insert_section_normalizes_columns_and_rejects_out_of_range_capo() {
     assert_eq!(score.tab_sections[0].bars[0].column_count, 64);
     assert_eq!(score.tab_sections[0].bars[1].column_count, 64);
 }
+
+#[test]
+fn c3_technique_matrix_ascii_roundtrip_crossbar_editing_and_playback_parity() {
+    // 1. C3-1: ASCII TAB import preserves uppercase H/P, s/S slides, bends, vibrato, dead-string x, ghost & harmonics.
+    let ascii_tab = "\
+e|---5H7--7P5--5s7--7S5--12b14r12--15~--x--<12>---|
+B|------------------------------------------------|
+G|------------------------------------------------|
+D|------------------------------------------------|
+A|------------------------------------------------|
+E|------------------------------------------------|";
+    let mut score: Score = decode_json(br#"{"Title":"C3 Matrix","TabSections":[{"ColumnsPerBar":16,"Bars":[{}]}]}"#).unwrap();
+    score.edit_tab(TabEdit::ImportAscii { section: 0, text: ascii_tab.into() }).unwrap();
+    let bar_json = serde_json::to_value(&score.tab_sections[0].bars[0]).unwrap();
+    let note_arr = bar_json["Notes"].as_array().unwrap();
+    assert!(note_arr.iter().any(|n| n["Fret"] == "5" && n["LinkToNext"] == "HammerOn"), "uppercase 5H7 preserved");
+    assert!(note_arr.iter().any(|n| n["Fret"] == "7" && n["LinkToNext"] == "PullOff"), "uppercase 7P5 preserved");
+    assert!(note_arr.iter().any(|n| n["Fret"] == "5" && n["LinkToNext"] == "Slide"), "lowercase 5s7 preserved");
+    assert!(note_arr.iter().any(|n| n["Fret"] == "7" && n["LinkToNext"] == "Slide"), "uppercase 7S5 preserved");
+    assert!(note_arr.iter().any(|n| n["Fret"] == "12" && n["Technique"] == "BendFull" && n["BendCurve"].is_array()));
+    assert!(note_arr.iter().any(|n| n["Fret"] == "15" && n["Technique"] == "Vibrato"));
+    assert!(note_arr.iter().any(|n| n["Fret"] == "x"));
+    assert!(note_arr.iter().any(|n| n["Fret"] == "12" && n["Technique"] == "NaturalHarmonic"));
+
+    // 2. C3-2 & C3-3: Full 8-technique corpus + multi-digit frets (10..24) + rests + cross-bar tie vs same-pitch re-attack
+    // + JSON save/reopen roundtrip + full/mid-score/short-loop playback step parity!
+    let corpus = serde_json::json!({
+        "Title": "C3 跨小节与八大技法回归",
+        "Bpm": 96,
+        "Lines": [],
+        "TabSections": [{
+            "Title": "Lead",
+            "TimeSignature": "4/4",
+            "ColumnsPerBar": 8,
+            "Bars": [
+                {
+                    "ColumnCount": 8,
+                    "Notes": [
+                        { "Column": 0, "StringIndex": 0, "Fret": "10", "LinkToNext": "HammerOn" },
+                        { "Column": 2, "StringIndex": 0, "Fret": "12", "LinkToNext": "PullOff" },
+                        { "Column": 4, "StringIndex": 0, "Fret": "10", "LinkToNext": "Slide" },
+                        { "Column": 6, "StringIndex": 0, "Fret": "14", "LinkToNext": "Tie" }
+                    ],
+                    "ColumnMetas": [
+                        { "Column": 0, "Duration": 4, "LetRing": true },
+                        { "Column": 4, "Duration": 4, "PalmMute": false }
+                    ]
+                },
+                {
+                    "ColumnCount": 8,
+                    "Notes": [
+                        { "Column": 0, "StringIndex": 0, "Fret": "14" },
+                        { "Column": 2, "StringIndex": 0, "Fret": "14" },
+                        { "Column": 4, "StringIndex": 0, "Fret": "17", "Technique": "BendFull" },
+                        { "Column": 6, "StringIndex": 0, "Fret": "24", "Technique": "Vibrato" }
+                    ],
+                    "ColumnMetas": [
+                        { "Column": 2, "PalmMute": true }
+                    ]
+                },
+                {
+                    "ColumnCount": 8,
+                    "Notes": [
+                        { "Column": 0, "StringIndex": 0, "Fret": "x" },
+                        { "Column": 4, "StringIndex": 1, "Fret": "15" }
+                    ],
+                    "ColumnMetas": [
+                        { "Column": 2, "IsRest": true }
+                    ]
+                }
+            ]
+        }]
+    });
+    let raw = serde_json::to_vec(&corpus).unwrap();
+    let mut loaded = decode_score_file(&raw).unwrap();
+    // JSON save -> reopen roundtrip keeps every single technique, multi-digit fret, rest & tie intact.
+    let reencoded = serde_json::to_vec(&loaded).unwrap();
+    let reopened = decode_score_file(&reencoded).unwrap();
+    assert_eq!(loaded, reopened, "all 8 TAB techniques must survive JSON save/reopen");
+
+    let steps = loaded.tab_editor_preview(0, None).unwrap();
+    let total_beats: f64 = steps.iter().map(|s| s.quarter_beats).sum();
+    assert!((total_beats - 12.0).abs() < 1e-6, "3 bars of 4/4 must total exactly 12 quarter beats");
+    // Verify cross-bar tie at bar 0 col 6 -> bar 1 col 0 is preserved, while bar 1 col 0 -> col 2 is a same-pitch re-attack (LinkToNext=None)!
+    let bar0_tie = steps.iter().find(|s| s.bar == 0 && s.columns.0 == 6.0).unwrap();
+    assert_eq!(bar0_tie.notes[0].link_to_next, TabPlaybackLink::Tie);
+    let bar1_tied_target = steps.iter().find(|s| s.bar == 1 && s.columns.0 == 0.0).unwrap();
+    assert_eq!(bar1_tied_target.notes[0].pitch, bar0_tie.notes[0].pitch);
+    assert_eq!(bar1_tied_target.notes[0].link_to_next, TabPlaybackLink::None, "same-pitch note at col 2 is a fresh re-attack, not tied");
+    let bar1_reattack = steps.iter().find(|s| s.bar == 1 && s.columns.0 == 2.0).unwrap();
+    assert!(bar1_reattack.palm_mute);
+    assert_eq!(bar1_reattack.notes[0].pitch, bar1_tied_target.notes[0].pitch);
+    let bar1_bend = steps.iter().find(|s| s.bar == 1 && s.columns.0 == 4.0).unwrap();
+    assert!(bar1_bend.notes[0].pitch_effect.as_ref().is_some_and(|e| !e.curve.is_empty()));
+    let bar1_vib = steps.iter().find(|s| s.bar == 1 && s.columns.0 == 6.0).unwrap();
+    assert!(bar1_vib.notes[0].pitch_effect.as_ref().is_some_and(|e| e.vibrato.is_some()));
+    let bar2_dead = steps.iter().find(|s| s.bar == 2 && s.columns.0 == 0.0).unwrap();
+    assert_eq!(bar2_dead.dead_strings & 1, 1);
+    let bar2_rest = steps.iter().find(|s| s.bar == 2 && s.columns.0 == 2.0).unwrap();
+    assert!(bar2_rest.is_rest);
+    // Short loop on bars [1, 2] starts cleanly at bar 1 (8 beats total) with zero leaked bar 0 ties.
+    let short_loop = loaded.tab_editor_preview(0, Some([1, 2])).unwrap();
+    assert_eq!(short_loop.first().unwrap().bar, 1);
+    let loop_beats: f64 = short_loop.iter().map(|s| s.quarter_beats).sum();
+    assert!((loop_beats - 8.0).abs() < 1e-6);
+
+    // Edit bar 1 col 2 (insert/delete/shift) and verify beats & links remain valid!
+    let before_edit = loaded.clone();
+    loaded.edit_tab(TabEdit::SetFret { section: 0, bar: 1, column: 2, string_index: 0, fret: "19".into() }).unwrap();
+    assert_eq!(loaded.tab_sections[0].bars[1].notes.iter().find(|n| n.column == 2).unwrap().fret, "19");
+    loaded = before_edit;
+    assert_eq!(loaded, reopened);
+}

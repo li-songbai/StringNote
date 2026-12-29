@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { desktopBeforeSave, desktopSaveInProgress } from "@/desktop-save";
-import { recordDrillEvent } from "@/drill-progress-store";
+import { recordDrillEvent, snapshotPendingDrillProgress } from "@/drill-progress-store";
 import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidBeforePause } from "@/platform/android";
 import type { DrillStep } from "@/theory-drill";
 import { createDrillPlaybackController, type DrillPlaybackPorts, type DrillPlaybackRequest } from "./drill-playback";
@@ -93,8 +93,22 @@ export function useDrillPlayback({
   useEffect(() => {
     const unsubAndroid = subscribeAndroidBeforePause(() => stopForInterrupt());
     const beforeSave = () => stopForInterrupt();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") stopForInterrupt();
+    };
+    const onPageHide = () => {
+      stopForInterrupt();
+      snapshotPendingDrillProgress();
+    };
     window.addEventListener(desktopBeforeSave, beforeSave);
-    return () => { unsubAndroid(); window.removeEventListener(desktopBeforeSave, beforeSave); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      unsubAndroid();
+      window.removeEventListener(desktopBeforeSave, beforeSave);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+    };
   }, []);
 
   const start = useCallback((request: DrillPlaybackRequest) => controller.start(request), [controller]);

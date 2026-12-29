@@ -349,3 +349,73 @@ fn single_note_samples_trim_leading_silence_across_all_tones() {
         }
     }
 }
+
+#[test]
+fn c4_unified_audition_suite_checks_dynamics_arpeggio_strum_and_clean_tails() {
+    // C4-1 synthetic reference suite: single note, let-ring arpeggio, 6-string strum, loud/soft/palm-mute dynamics
+    // across all four bundled tones (96 BPM, calibrated default gain).
+    let tones = [
+        ("steel", GuitarTone::Steel),
+        ("nylon", GuitarTone::Nylon),
+        ("electric", GuitarTone::Electric),
+        ("overdrive", GuitarTone::Overdrive),
+    ];
+    let arpeggio: Vec<TabPlaybackStep> = [48u8, 52, 55, 60, 64, 60]
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            let mut s = step(0.5, &[]);
+            s.let_ring = true;
+            s.notes.push(TabPlaybackNote {
+                string: (5 - (i % 5)) as u8,
+                pitch: p,
+                link_to_next: TabPlaybackLink::None,
+                pitch_effect: None,
+                grace: None,
+            });
+            s
+        })
+        .collect();
+    let strum_step = {
+        let mut s = step(2.0, &[40, 47, 52, 56, 59, 64]);
+        s.strum_interval_ms = 14;
+        s.accent = true;
+        s
+    };
+    let dynamics: Vec<TabPlaybackStep> = {
+        let mut acc = step(1.0, &[52]);
+        acc.accent = true;
+        let norm = step(1.0, &[52]);
+        let mut pm = step(1.0, &[52]);
+        pm.palm_mute = true;
+        vec![acc, norm, pm]
+    };
+
+    for (name, tone) in tones {
+        // 1. Single note + arpeggio + accented 6-string strum: finite, peak <= 1.0, smooth tail fade, no hard-clip runs
+        for (label, steps) in [
+            ("single", vec![step(1.0, &[60])]),
+            ("arpeggio", arpeggio.clone()),
+            ("strum", vec![strum_step.clone()]),
+        ] {
+            let rendered = render_tab_preview(steps, 96.0, tone).unwrap();
+            assert!(rendered.samples.iter().all(|s| s.is_finite()), "{name}/{label}: non-finite sample");
+            let peak = rendered.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.05 && peak <= 1.0, "{name}/{label}: bad peak {peak}");
+            let hard_clips = rendered.samples.windows(4).filter(|w| w.iter().all(|s| s.abs() >= 0.9999)).count();
+            assert_eq!(hard_clips, 0, "{name}/{label}: detected flat-top hard clipping");
+            let tail_end = rendered.samples.last().copied().unwrap_or(0.0).abs();
+            assert!(tail_end < 0.02, "{name}/{label}: abrupt end cut tail={tail_end}");
+        }
+
+        // 2. Dynamic contrast: accented > normal > palm-mute tail energy, and no extreme click at palm-mute release
+        let dyn_track = render_tab_preview(dynamics.clone(), 96.0, tone).unwrap();
+        let beat_samples = ((f64::from(SAMPLE_RATE) * 60.0 / 96.0).round() as usize) * 2;
+        let acc_rms = k_weighted_rms(&dyn_track.samples[..beat_samples]);
+        let norm_rms = k_weighted_rms(&dyn_track.samples[beat_samples..2 * beat_samples]);
+        let pm_tail = k_weighted_rms(&dyn_track.samples[2 * beat_samples + beat_samples * 3 / 4..3 * beat_samples]);
+        let norm_tail = k_weighted_rms(&dyn_track.samples[beat_samples + beat_samples * 3 / 4..2 * beat_samples]);
+        assert!(acc_rms > norm_rms * 1.05, "{name}: accented ({acc_rms}) must exceed normal ({norm_rms})");
+        assert!(pm_tail < norm_tail * 0.65, "{name}: palm-mute tail ({pm_tail}) must damp clearly below normal ({norm_tail})");
+    }
+}

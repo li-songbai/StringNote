@@ -24,7 +24,7 @@ export function paperPopupPosition(
   return {
     above,
     maxHeight: Math.max(0, (above ? top : below) - 13),
-    x: Math.max(8, Math.min(rect.left, viewport.width - 288)),
+    x: Math.max(8, Math.min(rect.left, viewport.width - 300)),
     y: above ? viewport.height - top + 5 : bottom + 5,
   };
 }

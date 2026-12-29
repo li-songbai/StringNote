@@ -289,13 +289,15 @@ export type TabMidiStep = {
   strumIntervalMs: number;
   accent: boolean;
   palmMute: boolean;
+  letRing?: boolean;
   isRest: boolean;
   strike?: "None" | "DeadString" | "Mute" | "Slap";
+  deadStrings?: number;
   notes: {
     string: number;
     pitch: number;
     linkToNext: string;
-    pitchEffect: { curve: [number, number][] } | null;
+    pitchEffect: { curve: [number, number][]; vibrato?: [number, number, number] | null } | null;
     grace?: [number, "HammerOn" | "PullOff" | "Slide" | "Tie"] | null;
   }[];
 };
@@ -326,6 +328,35 @@ function tabMeterEvents(steps: TabMidiStep[], bars: TabBar[], base: string) {
   return { firstMeter, meterChanges };
 }
 
+function emitMidiExpression(
+  events: RawEvent[],
+  channel: number,
+  on: number,
+  mainOn: number,
+  off: number,
+  slideGrace: number,
+  pitchEffect: TabMidiStep["notes"][number]["pitchEffect"],
+) {
+  const curve = pitchEffect?.curve ?? [];
+  if (slideGrace || curve.length) {
+    const bend = (tick: number, semitones: number) => {
+      const value = Math.max(0, Math.min(16_383, Math.round(8192 + semitones * 4096)));
+      events.push({ tick, order: 4, data: [0xe0 | channel, value & 127, value >> 7] });
+    };
+    if (slideGrace) {
+      for (let point = 0; point <= 4; point++) bend(on + Math.round((mainOn - on) * point / 4), slideGrace * (1 - point / 4));
+    }
+    for (const [position, semitones] of curve) bend(Math.min(off - 1, mainOn + Math.round((off - mainOn) * position)), semitones);
+    events.push({ tick: off, order: 3, data: [0xe0 | channel, 0, 64] });
+  }
+  const vibrato = pitchEffect?.vibrato;
+  if (vibrato) {
+    const modDepth = Math.max(32, Math.min(110, Math.round(vibrato[1] * 180)));
+    const delayTick = Math.min(off - 1, mainOn + Math.round((off - mainOn) * Math.max(0, Math.min(0.6, vibrato[2]))));
+    events.push({ tick: delayTick, order: 4, data: [0xb0 | channel, 1, modDepth] }, { tick: off, order: 3, data: [0xb0 | channel, 1, 0] });
+  }
+}
+
 function buildExpressiveTabTrack(title: string, bpm: number, tone: GuitarTone,
   steps: TabMidiStep[], sharedChannel?: number): number[] {
   const program = { steel: 25, nylon: 24, electric: 27, overdrive: 29 }[tone];
@@ -334,14 +365,25 @@ function buildExpressiveTabTrack(title: string, bpm: number, tone: GuitarTone,
   const channels = sharedChannel === undefined ? [0, 1, 2, 3, 4, 5] : [sharedChannel];
   for (const ch of channels) events.push({ tick: 0, order: 1, data: [0xc0 | ch, program] });
   const ties = new Map<number, { pitch: number; off: RawEvent }>();
+  const rings = new Map<number, RawEvent>();
+  // Same-string attacks, rests and mutes can shorten a ringing note later.
+  const expressions: (() => void)[] = [];
+  const incomingLegato = new Set<number>();
   let beats = 0;
   for (const step of steps) {
     const start = Math.round(beats * TPQN);
     beats += step.quarterBeats;
     const end = Math.round(beats * TPQN);
-    if (step.isRest) {
-      ties.clear();
-      continue;
+    if (step.isRest || step.strike === "Mute") {
+      for (const off of rings.values()) off.tick = Math.min(off.tick, Math.max(start, 1));
+      rings.clear(); ties.clear(); incomingLegato.clear();
+      if (step.isRest) continue;
+    }
+    const dead = step.deadStrings ?? 0;
+    for (let s = 0; dead && s < 6; s++) if (dead & (1 << s)) {
+      const ringOff = rings.get(s);
+      if (ringOff) { ringOff.tick = Math.min(ringOff.tick, Math.max(start, 1)); rings.delete(s); }
+      ties.delete(s); incomingLegato.delete(s);
     }
     const stagger = Math.round(step.strumIntervalMs * bpm * TPQN / 60_000);
     const duration = Math.max(1, end - start);
@@ -352,13 +394,15 @@ function buildExpressiveTabTrack(title: string, bpm: number, tone: GuitarTone,
     }
     for (const [index, note] of step.notes.entries()) {
       const channel = sharedChannel ?? note.string;
-      // One channel per TAB track in whole-score files: bending a chord
-      // would bend other strings too, so only bend single-note steps.
       const canBend = sharedChannel === undefined || step.notes.length === 1;
       const on = start + Math.min(duration - 1, stagger * index);
-      const off = Math.min(end, Math.max(on + 1, start + Math.round(duration * (step.palmMute ? .58 : .94))));
+      const prevRing = rings.get(note.string);
+      if (prevRing) { prevRing.tick = Math.min(prevRing.tick, Math.max(on, 1)); rings.delete(note.string); }
+      const sustainTicks = step.letRing && !step.palmMute ? Math.max(duration, TPQN * 2) : Math.round(duration * (step.palmMute ? .58 : .94));
+      const off = step.letRing && !step.palmMute ? on + sustainTicks : Math.min(end, Math.max(on + 1, start + sustainTicks));
       const tied = ties.get(note.string);
       const continued = tied?.pitch === note.pitch;
+      const legatoAttack = incomingLegato.delete(note.string);
       const offEvent: RawEvent = continued ? tied.off : { tick: off, order: 2, data: [0x80 | channel, note.pitch, 0] };
       offEvent.tick = off;
       let mainOn = on;
@@ -366,38 +410,23 @@ function buildExpressiveTabTrack(title: string, bpm: number, tone: GuitarTone,
       if (!continued) {
         if (note.grace && off - on > 2) {
           const [pitch, link] = note.grace;
-          const milliseconds = link === "Slide" ? 65 : link === "Tie" ? 32 : 18;
-          const lead = Math.round(milliseconds * bpm * TPQN / 60_000);
-          mainOn += Math.max(1, Math.min(Math.floor((off - on) / 2), lead));
-          if (canBend && link === "Slide" && Math.abs(pitch - note.pitch) <= 2) {
-            slideGrace = pitch - note.pitch;
-          } else {
-            events.push({ tick: on, order: 5, data: [0x90 | channel, pitch, 72] },
-              { tick: mainOn, order: 2, data: [0x80 | channel, pitch, 0] });
-          }
+          const ms = link === "Slide" ? 65 : link === "Tie" ? 32 : 18;
+          mainOn += Math.max(1, Math.min(Math.floor((off - on) / 2), Math.round(ms * bpm * TPQN / 60_000)));
+          if (canBend && link === "Slide" && Math.abs(pitch - note.pitch) <= 2) slideGrace = pitch - note.pitch;
+          else events.push({ tick: on, order: 5, data: [0x90 | channel, pitch, 72] }, { tick: mainOn, order: 2, data: [0x80 | channel, pitch, 0] });
         }
-        events.push({ tick: slideGrace ? on : mainOn, order: 5, data: [0x90 | channel, note.pitch, step.accent ? 112 : 86] }, offEvent);
+        const velocity = step.accent ? 112 : legatoAttack ? 70 : 86;
+        events.push({ tick: slideGrace ? on : mainOn, order: 5, data: [0x90 | channel, note.pitch, velocity] }, offEvent);
       }
       ties.delete(note.string);
       if (note.linkToNext === "Tie") ties.set(note.string, { pitch: note.pitch, off: offEvent });
-      const curve = canBend ? note.pitchEffect?.curve ?? [] : [];
-      if (slideGrace || curve.length) {
-        const bend = (tick: number, semitones: number) => {
-          const value = Math.max(0, Math.min(16_383, Math.round(8192 + semitones * 4096)));
-          events.push({ tick, order: 4, data: [0xe0 | channel, value & 127, value >> 7] });
-        };
-        if (slideGrace) {
-          const subdivisions = 4;
-          for (let point = 0; point <= subdivisions; point++) {
-            bend(on + Math.round((mainOn - on) * point / subdivisions), slideGrace * (1 - point / subdivisions));
-          }
-        }
-        for (const [position, semitones] of curve) {
-          bend(Math.min(off - 1, mainOn + Math.round((off - mainOn) * position)), semitones);
-        }
-        events.push({ tick: off, order: 3, data: [0xe0 | channel, 0, 64] });
+      else if (["HammerOn", "PullOff", "Slide"].includes(note.linkToNext)) incomingLegato.add(note.string);
+      if (step.letRing && !step.palmMute) rings.set(note.string, offEvent);
+      if (canBend && (slideGrace || note.pitchEffect)) {
+        expressions.push(() => emitMidiExpression(events, channel, on, mainOn, Math.min(off, offEvent.tick), slideGrace, note.pitchEffect));
       }
     }
   }
-  return encodeTrack(events, Math.round(beats * TPQN));
+  for (const emit of expressions) emit();
+  return encodeTrack(events, Math.max(Math.round(beats * TPQN), ...events.map((ev) => ev.tick)));
 }

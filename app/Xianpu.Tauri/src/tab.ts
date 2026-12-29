@@ -910,6 +910,16 @@ export function layoutTabRows(
   const rows = tabRows(section, innerWidth - tabPrefix, Math.max(1, Math.floor(maxFragments) || 1));
   const leftEdge = originX + tabPrefix;
   const rightEdge = originX + innerWidth;
+  let string0CrossLink = false;
+  const incomingTopLinkRows = rows.map((row, index) => {
+    const incoming = index > 0 && string0CrossLink;
+    for (const part of row) {
+      for (const note of visibleNotes(part).sort((a, b) => a.Column - b.Column)) {
+        if (note.StringIndex === 0) string0CrossLink = Boolean(tabArticulation(note).link);
+      }
+    }
+    return incoming;
+  });
   const geometries = rows.map((row, index) => {
     const notes = row.map(visibleNotes);
     const offsets = row.map(columnOffsets);
@@ -924,10 +934,7 @@ export function layoutTabRows(
       const hasChords = bar.ChordMarks?.some(mark => inRange(mark) && mark.Text.trim());
       const header = (tabEndingMask(bar) ? 28 : 16) + (hasChords ? 16 : 0);
       let above = bar.RepeatEnd && (bar.RepeatCount ?? 2) > 2 ? 16 : 8;
-      const previous = at === 0 && index > 0 ? rows[index - 1].at(-1) : undefined;
-      if (previous && visibleNotes(previous).some(note => note.StringIndex === 0 && tabArticulation(note).link)) {
-        above = Math.max(above, 19);
-      }
+      if (at === 0 && incomingTopLinkRows[index]) above = Math.max(above, 19);
       for (const note of notes[at]) {
         const { technique, link } = tabArticulation(note);
         if (link || note.GraceFret || [4, 5, 16].includes(technique)) above = Math.max(above, 19);
@@ -1002,14 +1009,7 @@ export function layoutTabRows(
   return geometries.map(({ row, boxes, notes, staffTop, rowHeight, bends, bendLift }, index) => {
     const rawHeight = rowHeight + (index === 0 ? sectionHeading : 0);
     const outBoxes = scaled
-      ? boxes.map((box): TabStaffBox => ({
-        ...box,
-        left: x + box.left * safeZoom,
-        width: box.width * safeZoom,
-        top: box.top * safeZoom,
-        height: box.height * safeZoom,
-        offsets: box.offsets.map((offset) => offset * safeZoom),
-      }))
+      ? boxes.map((b): TabStaffBox => ({ ...b, left: x + b.left * safeZoom, width: b.width * safeZoom, top: b.top * safeZoom, height: b.height * safeZoom, offsets: b.offsets.map((o) => o * safeZoom) }))
       : boxes;
     const paintRow = (context: ScorePaint, y: number, palette: ScorePalette) => {
         const rowY = index === 0 ? y + sectionHeading : y;

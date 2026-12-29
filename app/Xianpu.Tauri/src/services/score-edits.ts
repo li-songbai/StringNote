@@ -8,6 +8,7 @@ type Mutation<K extends keyof Commands> = [
   args: Commands[K] | ((selected: OpenScore) => Commands[K]),
   feedback: string | ((edited: ScoreState) => string),
   expected?: ScoreRevision,
+  onApplied?: (edited: ScoreState) => void,
 ];
 
 export type MutateScore = <K extends keyof Commands>(...args: Mutation<K>) => Promise<OpenScore["score"] | undefined>;
@@ -22,13 +23,14 @@ type EditPorts = {
   send: <K extends keyof Commands>(command: K, payload: Commands[K] & ScoreRevision) => Promise<ScoreState>;
   isBusy: () => boolean;
   perform: <T>(task: () => Promise<T>) => Promise<T | undefined>;
+  performQueued?: <T>(task: () => Promise<T>) => Promise<T | undefined>;
   message: Message;
   refreshLibrary: () => void;
 };
 
-export function createScoreEdits({ session, send, isBusy, perform, message, refreshLibrary }: EditPorts) {
+export function createScoreEdits({ session, send, isBusy, perform, performQueued, message, refreshLibrary }: EditPorts) {
   const queue = createSerialQueue();
-  const mutateState = <K extends keyof Commands,>(...[command, args, feedback, expected]: Mutation<K>) => {
+  const mutateState = <K extends keyof Commands,>(...[command, args, feedback, expected, onApplied]: Mutation<K>) => {
     const { current: requested, generation, writePaused } = session.getState();
     if (writePaused) {
       message("曲库恢复状态尚未核对，已暂停基于旧会话的写入。请先核对曲库状态。", true);
@@ -57,25 +59,26 @@ export function createScoreEdits({ session, send, isBusy, perform, message, refr
         return;
       }
       message(typeof feedback === "string" ? feedback : feedback(edited));
+      onApplied?.(edited);
       if (libraryIndexCommands.has(command)) {
         refreshLibrary();
       }
       return edited;
     };
-    const execute = () => {
+    const execute = (useScopedRunner: boolean) => {
       if (isBusy()) {
         message("其他任务正在进行，本次修改未执行，请稍后重试。", true);
         return Promise.resolve(undefined);
       }
-      return perform(run);
+      return (useScopedRunner && performQueued ? performQueued : perform)(run);
     };
     if (QUEUEABLE_COMPOSE_COMMANDS.has(command) && !expected) {
-      return queue.enqueue(execute).catch((error) => {
+      return queue.enqueue(() => execute(true)).catch((error) => {
         message(String(error), true);
         return undefined;
       });
     }
-    return execute();
+    return execute(false);
   };
 
   const mutate = async <K extends keyof Commands,>(...args: Mutation<K>) => (await mutateState(...args))?.score;

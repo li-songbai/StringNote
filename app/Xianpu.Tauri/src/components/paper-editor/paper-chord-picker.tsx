@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,7 @@ export interface PaperChordPickerProps {
   feedback: DialogFeedback;
   capturedFeedback: DialogFeedback;
   onClose: () => void;
-  onSaveChord: (chordName: string) => Promise<void>;
+  onSaveChord: (chordName: string, advance?: boolean) => Promise<void>;
   onApplyVoicing: (all: boolean) => Promise<void>;
   onToggleBefore: () => Promise<void>;
   onRemoveChord: () => Promise<void>;
@@ -45,6 +45,19 @@ export function PaperChordPicker(props: PaperChordPickerProps) {
     androidPractice, feedback, capturedFeedback, onClose, onSaveChord, onApplyVoicing,
     onToggleBefore, onRemoveChord, onOpenFingeringAssist, onAudition,
   } = props;
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const shouldFocusName = !androidPractice && (picker.index === undefined || !selected);
+  useLayoutEffect(() => {
+    const input = nameInputRef.current;
+    if (!input || !shouldFocusName) return;
+    input.focus({ preventScroll: true });
+    if (picker.seedMode === "append") {
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    } else {
+      input.select();
+    }
+  }, [picker.anchor, picker.line, picker.position, picker.seedMode, shouldFocusName]);
   const line = score.Lines[picker.line];
   if (!line) return null;
   const oppositeOccupied = Boolean(
@@ -61,7 +74,7 @@ export function PaperChordPicker(props: PaperChordPickerProps) {
   const canApplyAll = Boolean(
     existing && selected && primaryAction.kind === "voicing" && !selected.id.startsWith("pinned:") && sameChordCount > 1,
   );
-  const pickerAsModal = androidPractice || picker.maxHeight < 320;
+  const pickerAsModal = androidPractice || picker.maxHeight < 320 || (typeof window !== "undefined" && window.innerWidth <= 520);
   const pickerTitle = existing ? `${existing.Name} · 和弦与把位` : "插入和弦";
 
   return createPortal(
@@ -96,9 +109,16 @@ export function PaperChordPicker(props: PaperChordPickerProps) {
               {feedback.text}
             </p>
           )}
-          <Input autoFocus={!androidPractice && (picker.index === undefined || !selected)}
+          <Input ref={nameInputRef} autoFocus={shouldFocusName}
             aria-label="谱面和弦名称" placeholder="例如 C、Am7、G/B" disabled={busy || line.IsReferenceLine}
-            value={name} onChange={(event) => setName(event.target.value)} />
+            value={name} onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.shiftKey && !event.nativeEvent.isComposing && !busy && !line.IsReferenceLine) {
+                event.preventDefault();
+                if (primaryAction.kind === "voicing") void onApplyVoicing(primaryAction.all);
+                else void onSaveChord(name, true);
+              }
+            }} />
           {!line.IsReferenceLine && (
             <div className="flex flex-wrap gap-1" role="group" aria-label="本调常用和弦">
               {palette.map((chord) => (
@@ -170,7 +190,7 @@ export function PaperChordPicker(props: PaperChordPickerProps) {
               disabled={busy || line.IsReferenceLine} onClick={() => void onRemoveChord()}>删除</Button>
           )}
           {!androidPractice && <Button size="sm" type="button" variant="outline" disabled={busy} onClick={onClose}>关闭</Button>}
-          <Button size="sm" type="submit" disabled={busy || line.IsReferenceLine || !name.trim()}>
+          <Button size="sm" type="submit" title="Enter 确认 · Shift+Enter 确认并移至下一字" disabled={busy || line.IsReferenceLine || !name.trim()}>
             {primaryAction.label}
           </Button>
         </div>

@@ -14,8 +14,8 @@ export interface UseBackingClockOptions {
   exportDisabled: boolean;
   speed: number;
   baseBpm: number;
+  committedOffset: number;
   previewOffset: number;
-  offsetText: string;
   follow: BackingFollow;
   idlePreview: boolean;
   storedLoop: [number, number] | null;
@@ -145,7 +145,7 @@ function useIdleGuidePreview(options: UseBackingClockOptions) {
 
 export function useBackingPlaybackClock(options: UseBackingClockOptions, transportOwner: string) {
   const {
-    controller, scoreId, status, busy, exportDisabled, speed, baseBpm, offsetText,
+    controller, scoreId, status, busy, exportDisabled, speed, baseBpm, committedOffset,
     storedLoop, activeLoop, duration, androidPractice, message,
     startPlaybackWithLoop, onApplyLoopSelection, saveSettings,
   } = options;
@@ -185,7 +185,7 @@ export function useBackingPlaybackClock(options: UseBackingClockOptions, transpo
       }
       if (!controller.isMounted()) return;
       onApplyLoopSelection(range);
-      await saveSettings(baseBpm, Number(offsetText), range);
+      await saveSettings(baseBpm, committedOffset, range, speed);
       message("已按所选小节设置循环。");
     });
   });

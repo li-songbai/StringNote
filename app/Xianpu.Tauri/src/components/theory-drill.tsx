@@ -26,6 +26,7 @@ import {
   drillTimeline,
   flushDrillProgress,
   followsBoardScale,
+  formatPracticeDuration,
   generateDrill,
   initializeDrillProgress,
   isLickPreset,
@@ -370,7 +371,7 @@ export function TheoryDrill({
               {String(activePresetIndex).padStart(2, "0")}/{drillPresets.length}
             </span>
             <span className="truncate font-medium text-muted-foreground" title={catalogPreset.group}>{catalogPreset.group}</span>
-            <span className="hidden sm:inline shrink-0 text-[11px] text-muted-foreground tabular-nums">· 今日 {Math.max(0, Math.round(stats.todaySeconds / 60))} 分钟</span>
+            <span className="hidden sm:inline shrink-0 text-[11px] text-muted-foreground tabular-nums">· 今日 {formatPracticeDuration(stats.todaySeconds)}</span>
           </div>
           <Button type="button" size="xs" variant={narrowDirectoryOpen ? "secondary" : "outline"} aria-expanded={narrowDirectoryOpen} aria-controls={libraryId}
             className="h-7 shrink-0 gap-1 rounded-lg px-2.5 text-xs font-semibold" onClick={() => setNarrowDirectoryOpen((o) => !o)}>

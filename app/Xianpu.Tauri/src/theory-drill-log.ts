@@ -6,6 +6,13 @@ import { localDateKey, type DrillRecord } from "./drill-log-storage";
 
 export { drillStorageKey, loadDrillLog, localDateKey, saveDrillLog, type DrillRecord } from "./drill-log-storage";
 
+export function formatPracticeDuration(seconds: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  if (safe === 0) return "0 分钟";
+  if (safe < 60) return `${safe} 秒`;
+  return `${Math.round(safe / 60)} 分钟`;
+}
+
 export function appendDrillSession(
   records: DrillRecord[],
   presetId: string,

@@ -20,8 +20,9 @@ mod voice;
 mod tests;
 
 pub use calibration::render_guitar_note_samples;
+pub(crate) use calibration::soft_limit;
 pub use validate::{CustomSoundFont, MAX_CUSTOM_SOUNDFONT_BYTES};
-use calibration::{ToneCalibration, calibrate_bank, select_preset, soft_limit};
+use calibration::{ToneCalibration, calibrate_bank, select_preset};
 #[cfg(test)]
 use calibration::k_weighted_rms;
 use voice::{PitchMotion, StringVoice, allocate_channel, bend, release};

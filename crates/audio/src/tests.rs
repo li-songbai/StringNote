@@ -145,9 +145,14 @@ fn backing_guide_and_click_repeat_and_seek_at_the_same_phase() {
         assert!(only_guitar[lead..lead + 500].iter().any(|sample| sample.abs() > 0.002));
         assert!(only_click[lead..lead + 500].iter().any(|sample| sample.abs() > 0.002));
         for at in 0..frames {
-            let sum = (only_backing[at] + only_click[at] + only_guitar[at]).clamp(-1.0, 1.0);
+            let sum = soundfont::soft_limit(only_backing[at] + only_click[at] + only_guitar[at]);
             assert!((mixed[at] - sum).abs() < 0.0001);
         }
+        // C4-2: Full-scale backing + click + guitar layered mix stays soft-limited (no hard flat-top clipping!).
+        let hot = make(1.0, true, true).take(frames).collect::<Vec<_>>();
+        assert!(hot.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        let hard_clips = hot.windows(4).filter(|w| w.iter().all(|s| s.abs() >= 0.9999)).count();
+        assert_eq!(hard_clips, 0, "hot backing+click+guitar mix must soft-limit rather than hard-clip");
         // Muting the metronome changes only its contribution, without seeking
         // or restarting the clock used by guitar and backing.
         let mut muted = make(0.0, true, true);

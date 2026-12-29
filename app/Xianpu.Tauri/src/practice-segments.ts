@@ -77,6 +77,32 @@ export function readPracticeSegments(scoreId: string, storage: Pick<Storage, "ge
   } catch { return []; }
 }
 
+export type PracticeSegmentDiagnosis =
+  | { status: "ready" }
+  | { status: "follow-off"; reason: string }
+  | { status: "duration-exceeded"; reason: string }
+  | { status: "scope-changed"; reason: string; canFallbackSeconds: boolean };
+
+export function diagnosePracticeSegmentStatus(
+  entry: PracticeSegment,
+  context: { following: boolean; segmentScope: string; duration?: number },
+): PracticeSegmentDiagnosis {
+  if (!context.following) {
+    return { status: "follow-off", reason: "谱面联动已关闭，开启后可恢复此练习段" };
+  }
+  if (!context.duration || entry.range[1] > context.duration) {
+    return { status: "duration-exceeded", reason: "原伴奏已更换或变短，原区间超出伴奏时长，建议移除后重新圈选" };
+  }
+  if (entry.scope !== context.segmentScope) {
+    return {
+      status: "scope-changed",
+      reason: "原曲谱面或伴奏对齐已改版，小节位置可能变化",
+      canFallbackSeconds: true,
+    };
+  }
+  return { status: "ready" };
+}
+
 export function writePracticeSegments(scoreId: string, records: readonly PracticeSegment[], storage: Pick<Storage, "setItem"> = globalThis.localStorage) {
   if (!storage) throw new Error("无法使用本机存储来保存练习段。");
   storage.setItem(prefix + scoreId, JSON.stringify(records));

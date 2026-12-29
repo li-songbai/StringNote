@@ -245,7 +245,7 @@ fn b6_query_equivalence_and_navigation_matrix() {
         ids.push(entry.id);
     }
     let db_path = dir.path().join("stringnote.db");
-    let cases: [(&str, bool, bool, Option<&str>, LibrarySort); 16] = [
+    let cases: [(&str, bool, bool, Option<&str>, LibrarySort); 18] = [
         ("", false, false, None, LibrarySort::Recent),
         ("", false, false, None, LibrarySort::TitleAsc),
         ("", false, false, None, LibrarySort::BackingFirst),
@@ -262,6 +262,8 @@ fn b6_query_equivalence_and_navigation_matrix() {
         ("", false, false, Some("folk"), LibrarySort::TitleAsc),
         ("alpha", false, false, None, LibrarySort::TitleAsc),
         ("周杰伦", true, false, Some("指弹"), LibrarySort::Recent),
+        ("周杰伦", true, true, Some("弹唱"), LibrarySort::TitleAsc),
+        ("", true, true, Some("指弹"), LibrarySort::BackingFirst),
     ];
     for (q, fav, backing, cat, sort) in cases {
         let actual = lib.search_with_options(q, fav, backing, cat, sort).expect("search");

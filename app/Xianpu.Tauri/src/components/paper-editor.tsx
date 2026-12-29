@@ -68,10 +68,59 @@ export interface PaperEditorProps {
   editAlternate: (line: number, verse: number, text: string) => Promise<Score | undefined>;
   splitLyric: (line: number, text: string, position: number) => Promise<Score | undefined>;
   mergeLyric: (first: number) => Promise<Score | undefined>;
-  editChord: (line: number, edit: ChordEdit) => Promise<Score | undefined>;
+  editChord: (line: number, edit: ChordEdit, onApplied?: () => void) => Promise<Score | undefined>;
   saveFingeringSuggestion: (entry: CustomPaletteChord) => Promise<void>;
   moveChord: (line: number, index: number, position: number, before: boolean, targetLine?: number) => Promise<Score | undefined>;
   onLyricDraftChange?: (draft: ActiveLyricDraft | null) => void;
+}
+
+function restorePaperElementFocus(
+  container: HTMLElement | null,
+  anchor: HTMLElement | null | undefined,
+  line: number,
+  position: number,
+  preferSlot = false,
+) {
+  const focusNow = () => {
+    if (!preferSlot && anchor?.isConnected) { anchor.focus({ preventScroll: true }); return true; }
+    const slotBtn = container?.querySelector<HTMLButtonElement>(`[data-lyric-slot][data-line="${line}"][data-position="${position}"]`)
+      ?? container?.querySelector<HTMLButtonElement>(`[data-lyric-slot][data-line="${line}"]`);
+    if (slotBtn?.isConnected) { slotBtn.focus({ preventScroll: true }); return true; }
+    return false;
+  };
+  focusNow();
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) focusNow();
+  });
+}
+
+function advancePaperSlotFocus(params: {
+  rows: ReturnType<typeof scoreEditRows>;
+  score: Score;
+  layout: ScoreLayout;
+  page?: number;
+  line: number;
+  position: number;
+  fallbackAnchor?: HTMLElement | null;
+  container: HTMLElement | null;
+  setPendingFocus: (next: { page: number; row: number; slot: number }) => void;
+  showPage: (page: number) => void;
+}) {
+  const { rows, score, layout, page, line, position, fallbackAnchor, container, setPendingFocus, showPage } = params;
+  const rowIndex = rows.findIndex((r) => r.line === line && r.slots.some((s) => s.position === position));
+  const slotIndex = rowIndex >= 0 ? rows[rowIndex].slots.findIndex((s) => s.position === position) : -1;
+  if (rowIndex >= 0 && slotIndex >= 0) {
+    const nextLoc = nextScoreSlot(rows, score, rowIndex, slotIndex, "ArrowRight", false);
+    const nextRow = nextLoc ? rows[nextLoc.row] : undefined;
+    const nextPos = nextRow?.slots[nextLoc!.slot]?.position;
+    if (nextRow && nextPos !== undefined) { restorePaperElementFocus(container, undefined, nextRow.line, nextPos, true); return; }
+    if (page !== undefined) {
+      const nextPage = nextScorePageSlot(layout, score, page, rows[rowIndex], slotIndex, "ArrowRight", false);
+      if (nextPage) { setPendingFocus(nextPage); showPage(nextPage.page); return; }
+    }
+  }
+  restorePaperElementFocus(container, fallbackAnchor, line, position);
 }
 
 export function PaperEditor(props: PaperEditorProps) {
@@ -103,15 +152,28 @@ export function PaperEditor(props: PaperEditorProps) {
   const [focusedSlot, setFocusedSlot] = useState<{ row: number; slot: number }>({ row: 0, slot: 0 });
   const [focusedChordKey, setFocusedChordKey] = useState<string | null>(null);
 
+  const restorePaperFocus = (anchor: HTMLElement | null | undefined, line: number, position: number, preferSlot = false) =>
+    restorePaperElementFocus(editorRef.current, anchor, line, position, preferSlot);
+  const focusNextSlotFrom = (line: number, position: number, fallbackAnchor?: HTMLElement | null) =>
+    advancePaperSlotFocus({
+      rows, score, layout, page, line, position, fallbackAnchor,
+      container: editorRef.current, setPendingFocus: (next) => { pendingFocus.current = next; }, showPage,
+    });
+
   const dismissPickerRef = useRef<() => void>(() => {});
   const lyricDraft = usePaperLyricDraft({
     scoreId, score, busy, message, selectLine, finishLyricTool, revealLyricLine,
-    editLyric, editAlternate, splitLyric, onDismissPicker: () => dismissPickerRef.current(), onLyricDraftChange,
+    editLyric, editAlternate, splitLyric, onDismissPicker: () => dismissPickerRef.current(),
+    onLyricDraftChange, onAfterClose: (line, at) => restorePaperFocus(undefined, line, at, true),
   });
   const pickerState = usePaperPicker({
     score, busy, androidPractice, quickChord, setQuickChord, selectLine,
-    keepPendingLyric: lyricDraft.keepPendingLyric, clearLyric: lyricDraft.cancelLyricDraft,
+    keepPendingLyric: lyricDraft.keepPendingLyric, clearLyric: () => lyricDraft.cancelLyricDraft(false),
     editChord, onCaptureFeedback: () => { pickerFeedback.current = feedback; },
+    onRestoreFocus: (target, options) => {
+      if (options?.advance) focusNextSlotFrom(target.line, target.position, target.anchor);
+      else restorePaperFocus(target.anchor, target.line, target.position);
+    },
   });
   dismissPickerRef.current = () => pickerState.setPicker(undefined);
 
@@ -181,14 +243,24 @@ export function PaperEditor(props: PaperEditorProps) {
   const hitHandlersRef = useRef<PaperHitHandlers>({} as PaperHitHandlers);
   hitHandlersRef.current = {
     isBusy: () => busy,
+    isDraggable: () => !androidPractice,
     setDropSlot: chordActions.setDropSlot,
-    setFocusedSlot,
+    setFocusedSlot: (next) => setFocusedSlot((prev) => prev.row === next.row && prev.slot === next.slot ? prev : next),
     setFocusedChordKey,
     selectLine,
     onDragChord: dragChord,
     onDropChord: chordActions.dropChord,
     onOpenChord: pickerState.openChord,
     onStampChord: (line, position, chordName) => void editChord(line, { kind: "set", name: chordName, position, beforeChar: false }),
+    onRepeatLastChord: (line, position, anchor) => {
+      if (busy || score.Lines[line]?.IsReferenceLine) return;
+      if (quickChord.trim()) {
+        void editChord(line, { kind: "set", name: quickChord.trim(), position, beforeChar: false })
+          .then((saved) => { if (saved) restorePaperFocus(anchor, line, position); });
+      } else {
+        pickerState.openChord({ line, position }, anchor);
+      }
+    },
     onOpenFingeringAssist: openFingeringAssist,
     onShowVoicingDialog: showVoicingDialog,
     onAudition: chordActions.audition,
@@ -199,14 +271,16 @@ export function PaperEditor(props: PaperEditorProps) {
   };
   const stableHitHandlers = useMemo<PaperHitHandlers>(() => ({
     isBusy: () => hitHandlersRef.current.isBusy(),
+    isDraggable: () => hitHandlersRef.current.isDraggable(),
     setDropSlot: (s) => hitHandlersRef.current.setDropSlot(s),
     setFocusedSlot: (s) => hitHandlersRef.current.setFocusedSlot(s),
     setFocusedChordKey: (k) => hitHandlersRef.current.setFocusedChordKey(k),
     selectLine: (l) => hitHandlersRef.current.selectLine(l),
     onDragChord: (e, c) => hitHandlersRef.current.onDragChord(e, c),
     onDropChord: (e, s) => hitHandlersRef.current.onDropChord(e, s),
-    onOpenChord: (s, a, i, seed) => hitHandlersRef.current.onOpenChord(s, a, i, seed),
+    onOpenChord: (s, a, i, seed, mode) => hitHandlersRef.current.onOpenChord(s, a, i, seed, mode),
     onStampChord: (l, p, n) => hitHandlersRef.current.onStampChord(l, p, n),
+    onRepeatLastChord: (l, p, a) => hitHandlersRef.current.onRepeatLastChord(l, p, a),
     onOpenFingeringAssist: (l, i, a) => hitHandlersRef.current.onOpenFingeringAssist(l, i, a),
     onShowVoicingDialog: (l, i, a) => hitHandlersRef.current.onShowVoicingDialog(l, i, a),
     onAudition: (c) => hitHandlersRef.current.onAudition(c),
@@ -248,13 +322,13 @@ export function PaperEditor(props: PaperEditorProps) {
               onOpenChord={pickerState.openChord} />
           )}
           <PaperHitLayer editorRef={editorRef} score={score} layout={layout} page={page} rows={rows} alternateRows={alternateRows}
-            voicings={voicings} lyricTool={lyricTool} stamp={stamp} quickChord={quickChord}
+            voicings={voicings} lyricTool={lyricTool} stamp={stamp} quickChord={stamp ? quickChord : ""}
             dropSlot={chordActions.dropSlot} focusedSlot={focusedSlot} focusedChordKey={focusedChordKey}
             handlers={stableHitHandlers} />
           {lyricDraft.lyric && lyricRow && (
             <PaperLyricOverlay score={score} lyric={lyricDraft.lyric} lyricRow={lyricRow} androidPractice={androidPractice}
               busy={busy} feedback={feedback} onChangeText={lyricDraft.updateLyricText} onSubmit={lyricDraft.submitLyricDraft}
-              onCancel={lyricDraft.cancelLyricDraft} onSplit={lyricDraft.splitCurrentLyric}
+              onCancel={() => lyricDraft.cancelLyricDraft(true)} onSplit={lyricDraft.splitCurrentLyric}
               onStepLine={lyricDraft.stepLyricLine} onAddAlternate={lyricDraft.addAlternateVerse} />
           )}
           {pickerState.picker && (
@@ -265,21 +339,21 @@ export function PaperEditor(props: PaperEditorProps) {
               setApplyAllVoicings={pickerState.setApplyAllVoicings}
               sameChordCount={countMatchingChords(score, pickerState.existing?.Name)} palette={palette} busy={busy}
               androidPractice={androidPractice} feedback={feedback} capturedFeedback={pickerFeedback.current}
-              onClose={() => { if (!busy) { const anchor = pickerState.picker?.anchor; pickerState.setPicker(undefined); anchor?.focus({ preventScroll: true }); } }}
+              onClose={() => { if (!busy) { const p = pickerState.picker; pickerState.setPicker(undefined); if (p) restorePaperFocus(p.anchor, p.line, p.position); } }}
               onSaveChord={pickerState.savePickerChord} onApplyVoicing={(all) => pickerState.applyVoicing(selected, all)}
               onToggleBefore={async () => {
                 const p = pickerState.picker;
                 if (!p || p.index === undefined || !pickerState.existing) return;
                 if (!(await moveChord(p.line, p.index, p.position, !pickerState.existing.BeforeChar))) return;
                 pickerState.setPicker(undefined);
-                p.anchor.focus({ preventScroll: true });
+                restorePaperFocus(p.anchor, p.line, p.position);
               }}
               onRemoveChord={async () => {
                 const p = pickerState.picker;
                 if (!p || p.index === undefined) return;
                 if (await editChord(p.line, { kind: "remove", chordIndex: p.index })) {
                   pickerState.setPicker(undefined);
-                  p.anchor.focus({ preventScroll: true });
+                  restorePaperFocus(undefined, p.line, p.position, true);
                 }
               }}
               onOpenFingeringAssist={openFingeringAssist} onAudition={chordActions.audition} />
@@ -305,7 +379,7 @@ export function PaperEditor(props: PaperEditorProps) {
           existing={selectedVoicing(voicings[assist.name], assistChord.ShapeId)}
           nonstandard={hasNonstandardChordTuning(score)} capo={String(score.Capo ?? "")}
           tone={tone} busy={busy} feedback={feedback}
-          close={() => { const anchor = assist.anchor; setAssist(undefined); requestAnimationFrame(() => anchor.focus({ preventScroll: true })); }}
+          close={() => { const target = assist; setAssist(undefined); restorePaperFocus(target.anchor, target.line, target.position); }}
           preview={(shape) => <ChordDiagram name={assist.name} shape={shape} />}
           apply={async (entry, reuse) => {
             if (!entry.frets || score.Lines[assist.line]?.IsReferenceLine) return false;
@@ -324,7 +398,7 @@ export function PaperEditor(props: PaperEditorProps) {
         <PaperVoicingDialog score={score} voicings={voicings} voicingDialog={voicingDialog} setVoicingDialog={setVoicingDialog}
           tone={tone} busy={busy} feedback={feedback} message={message} editChord={editChord}
           onAudition={chordActions.audition}
-          onClose={() => { const anchor = voicingDialog.anchor; setVoicingDialog(undefined); requestAnimationFrame(() => anchor.focus({ preventScroll: true })); }} />
+          onClose={() => { const target = voicingDialog; const pos = score.Lines[target.line]?.Chords[target.index]?.Position ?? 0; setVoicingDialog(undefined); restorePaperFocus(target.anchor, target.line, pos); }} />
       )}
       <PaperContextMenu score={score} voicings={voicings} busy={busy} shortcutKey={shortcutKey}
         copiedLine={chordActions.copiedLine} contextChord={contextChord} contextLine={contextLine}

@@ -139,7 +139,7 @@ function createOffsetAndDraftHandlers(ctx: BackingSettingsContext) {
       if (position !== null && (ctx.following || ctx.autoClick)) await ctx.resumeAt(operation, position, next, ctx.speed);
       if (!ctx.controller.isMounted()) return;
       ctx.setOffset(String(next));
-      await ctx.saveSettings(ctx.baseBpm, next, range);
+      await ctx.saveSettings(ctx.baseBpm, next, range, ctx.speed);
       if (ctx.controller.isMounted()) ctx.message(`伴奏对齐偏移：${next.toFixed(2)} 秒。`);
     });
   };
@@ -225,9 +225,10 @@ function createSegmentHandlers(ctx: BackingSettingsContext) {
       ctx.message("已记录这个小节范围、当前速度与目标 BPM。");
     } catch (error) { ctx.message(String(error), true); }
   };
-  const resumePracticeSegment = (entry: PracticeSegment) => {
+  const resumePracticeSegment = (entry: PracticeSegment, allowRawRangeFallback = false) => {
     if (ctx.busy || ctx.exportDisabled || ctx.controller.isChanging() || ctx.status !== "stopped" || !ctx.duration) return;
-    if (!ctx.following || !ctx.baseIsValid || entry.scope !== ctx.segmentScope || entry.range[1] > ctx.duration) {
+    const scopeMismatch = entry.scope !== ctx.segmentScope;
+    if (!ctx.baseIsValid || entry.range[1] > ctx.duration || (!allowRawRangeFallback && (!ctx.following || scopeMismatch))) {
       ctx.message("伴奏、谱面或联动设置已改变，请重新圈选小节后保存。", true);
       return;
     }
@@ -244,7 +245,9 @@ function createSegmentHandlers(ctx: BackingSettingsContext) {
       ctx.controller.setCuedPosition(range[0]);
       usePlaybackClock.setState(({ guide }) => ({ seconds: range[0], guide: guide ? { ...guide, loop: range } : null }));
       ctx.openPanel(null);
-      ctx.message(`已恢复练习段 · 当前约 ${Math.round(ctx.baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM。按播放继续。`);
+      ctx.message(allowRawRangeFallback && scopeMismatch
+        ? `已按原秒数恢复 A–B 循环与速度（约 ${Math.round(ctx.baseBpm * entry.speed)} BPM）；因谱面或对齐已改版，可重新圈选小节更新。`
+        : `已恢复练习段 · 当前约 ${Math.round(ctx.baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM。按播放继续。`);
     });
   };
   const removePracticeSegment = (entry: PracticeSegment) => {

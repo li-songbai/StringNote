@@ -100,6 +100,7 @@ function mountBackingScore(
     transientFocusPaused: false,
     hasCued: initialCue !== null,
     duration: undefined,
+    backingError: null,
     activeLoop: null,
     guideFirstNote: null,
   });
@@ -110,13 +111,16 @@ function mountBackingScore(
     if (state.cuedPosition !== null && state.cuedPosition >= length) {
       state.cuedPosition = null;
       cues.delete(scoreId);
-      updateSnapshot(state, listeners, { duration: length, hasCued: false });
+      updateSnapshot(state, listeners, { duration: length, backingError: null, hasCued: false });
       ports.setClock({ duration: length, seconds: null });
     } else {
-      updateSnapshot(state, listeners, { duration: length });
+      updateSnapshot(state, listeners, { duration: length, backingError: null });
       ports.setClock({ duration: length });
     }
-  }).catch(() => undefined);
+  }).catch((error) => {
+    if (cancelled || !state.mounted || state.scoreId !== scoreId) return;
+    updateSnapshot(state, listeners, { duration: undefined, backingError: String(error) || "伴奏音频无法读取，请更换音频或解除绑定。" });
+  });
 
   return () => {
     cancelled = true;
@@ -196,6 +200,7 @@ async function executeStartPlayback(
   });
   updateSnapshot(state, listeners, {
     duration: started.duration,
+    backingError: null,
     guideFirstNote: started.guideFirstNote,
     activeLoop: params.loopRange,
     status: paused ? "paused" : "playing",
@@ -372,6 +377,7 @@ function createInitialBackingState(initialScoreId: string, owner: string): Inter
       transientFocusPaused: false,
       hasCued: false,
       duration: undefined,
+      backingError: null,
       activeLoop: null,
       guideFirstNote: null,
     },

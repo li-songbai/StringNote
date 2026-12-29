@@ -23,32 +23,32 @@
   },
   "latencies": {
     "lyricInputP95Ms": 17.6,
-    "chordInsertP95Ms": 197.1,
-    "songSwitchP95Ms": 185.7,
-    "layout500ColdMedianMs": 33.2,
-    "layout1000ColdMedianMs": 37.1,
-    "startupPopulatedMedianMs": 659.2
+    "chordInsertP95Ms": 40.2,
+    "songSwitchP95Ms": 92.1,
+    "layout500ColdMedianMs": 34.9,
+    "layout1000ColdMedianMs": 51.7,
+    "startupPopulatedMedianMs": 704.3
   },
   "sqlite10kReleaseMedianMs": {
-    "emptyRecent": 0.365,
-    "emptyTitleAsc": 0.368,
-    "emptyBackingFirst": 0.386,
-    "categoryCounts": 0.544,
-    "favoritesOnly": 0.385,
-    "categoryOnly": 0.632,
-    "ftsChinese3Char": 0.515,
-    "shortChinese2CharRare": 6.563,
-    "navigationUnfiltered": 1.938,
-    "navigationTitleAsc": 0.099,
-    "navigationBackingFirst": 0.052,
-    "navigationFts": 3.045,
-    "dbBytes": 9564160,
-    "insertTotalMs": 8373.27,
+    "emptyRecent": 0.496,
+    "emptyTitleAsc": 0.438,
+    "emptyBackingFirst": 0.407,
+    "categoryCounts": 0.644,
+    "favoritesOnly": 0.501,
+    "categoryOnly": 0.602,
+    "ftsChinese3Char": 1.007,
+    "shortChinese2CharRare": 8.631,
+    "navigationUnfiltered": 2.553,
+    "navigationTitleAsc": 0.213,
+    "navigationBackingFirst": 0.055,
+    "navigationFts": 3.875,
+    "dbBytes": 9637888,
+    "insertTotalMs": 10721.65,
     "ipcPayloadBytes200": 43215
   },
   "bundle": {
     "entryJsKiB": 248.3,
-    "appChunkOnlyKiB": 603.9,
+    "appChunkOnlyKiB": 622.7,
     "leakedOptionalChunks": 0
   }
 }

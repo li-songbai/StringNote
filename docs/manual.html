@@ -54,7 +54,8 @@
 <section class="guide-chapter" id="compose" data-terms="写谱编曲, 作谱, 改谱, Guitar Pro, PDF, MIDI, AI识谱" aria-labelledby="compose-title"><p class="guide-kicker"><span>03</span> / 工作区</p><h2 id="compose-title" tabindex="-1">写谱：弹唱、六线谱与移调</h2>
 <nav class="inline-index" aria-label="本章小节"><p>本章小节</p><ul><li><a href="#write-chords">从歌词开始标和弦</a></li><li><a href="#chord-position">改一个和弦的落点</a></li><li><a href="#chord-fingering">从指型找名称，或给已有和弦补图</a></li><li><a href="#alternate-lyrics">两段词共用同一组和弦</a></li><li><a href="#transpose">改选调之前，先看变调夹</a></li><li><a href="#capo">跟录音弹，先算实际发声</a></li></ul></nav>
 <section class="guide-section" id="write-chords" data-terms="弹唱, 和弦图, 首和弦, 级数, 指法, 复制和弦, 编排, 叠行"><h3 tabindex="-1">从歌词开始标和弦<a class="section-anchor" href="#write-chords" aria-label="从歌词开始标和弦的链接">#</a></h3>
-<p>1. 在<span class="ui-term">「写谱」</span>新建曲，填曲名；点<span class="ui-term">「粘贴 / 输入歌词」</span>。已有朋友的谱，可从<span class="ui-term">「导入」</span>接收曲谱文件或口令。 2. 点歌词要落和弦的字位，使用<span class="ui-term">「写谱工具」</span>调整词、和弦与排版。<span class="ui-term">「编排」</span>管理段落顺序、反复引用与批量改词。调整段落后检查间奏落点。    - 开发分支改进（尚未发布）　预览段落顺序时只锁定编排面板。若原曲在此期间发生修改，旧编排将无法应用，请关闭面板后重新编排。 3. 和弦可按名称、指法图、首现指法图、级数显示。Windows 在谱面右键选择把位；同名换把位和移调不是一回事。 4. 在写谱工具选中一句已有和弦且下方还有可编辑歌词时，在<span class="ui-term">「和弦」</span>旁点<span class="ui-term">「复制到下一句」</span>。目标已有和弦先确认，不改歌词。</p>
+<p><strong>开发分支预览（尚未发布）</strong>　空库时可点<span class="ui-term">「打开示例」</span>，把《我的第一首谱》存入本地曲库。可直接改词、标和弦。打开<span class="ui-term">「快捷键」</span>并展开<span class="ui-term">「第一首谱怎么写？」</span>可随时查看步骤。取消文件选择不会新建曲谱。</p>
+<p>1. 在<span class="ui-term">「写谱」</span>新建曲，填曲名；点<span class="ui-term">「粘贴 / 输入歌词」</span>。已有朋友的谱，可从<span class="ui-term">「导入」</span>接收曲谱文件或口令。 2. 点歌词要落和弦的字位，使用<span class="ui-term">「写谱工具」</span>调整词、和弦与排版。<span class="ui-term">「编排」</span>管理段落顺序、反复引用与批量改词。调整段落后检查间奏落点。    - 开发分支改进（尚未发布）　预览段落顺序时只锁定编排面板。若原曲在此期间发生修改，旧编排将无法应用，请关闭面板后重新编排。在谱面聚焦歌词字位后按 <code>R</code> 可直接复用上一和弦，和弦弹窗内按 <code>Shift+Enter</code> 可确认并前进到下一字位。 3. 和弦可按名称、指法图、首现指法图、级数显示。Windows 在谱面右键选择把位；同名换把位和移调不是一回事。 4. 在写谱工具选中一句已有和弦且下方还有可编辑歌词时，在<span class="ui-term">「和弦」</span>旁点<span class="ui-term">「复制到下一句」</span>。目标已有和弦先确认，不改歌词。</p>
 </section>
 <section class="guide-section" id="chord-position" data-terms="落点, 字前, 和弦偏了一格, 改和弦名, 移动和弦, 删除所选和弦"><h3 tabindex="-1">改一个和弦的落点<a class="section-anchor" href="#chord-position" aria-label="改一个和弦的落点的链接">#</a></h3>
 <p>假设你要给<span class="ui-term">「一 二 三 四」</span>的第一拍加 G，第三拍换 D。先在一行练习歌词上试，确认落点，再批量改整首。</p>
@@ -120,6 +121,7 @@
 </section>
 <section class="guide-section" id="loop" data-terms="A-B, AB循环, 降速不降调, 0.75, 无法循环, 停在起点"><h3 tabindex="-1">圈第 2–3 小节，先慢后快<a class="section-anchor" href="#loop" aria-label="圈第 2–3 小节，先慢后快的链接">#</a></h3>
 <ol><li>以<a href="./start.html#sample">李荣浩版练琴包</a>为例，先联动六线谱。<strong>安卓</strong>点<span class="ui-term">「选小节循环」</span>→点第 2 小节（A）→点第 3 小节（B）；<strong>桌面</strong>用拖选，或 Shift＋点击选起止。需要只练一小节时，A、B 可以是同一节。</li><li>设好范围只看到选中状态，不自动播放。将<span class="ui-term">「伴奏速度」</span>调到 <strong>0.75×</strong>，手动点播放。第 3 小节结束，应回到第 2 小节，不从整首歌开头播起。</li><li>跟得上再回到 1×。要只听伴奏，降低<span class="ui-term">「吉他」</span>示范和节拍器音量，保留<span class="ui-term">「伴奏音频」</span>。要下次接着练，点<span class="ui-term">「保存练习段」</span>，设目标 BPM，再点<span class="ui-term">「保存当前段」</span>。</li></ol>
+<p>开发分支预览（尚未发布）：桌面练琴底栏支持收起与展开，切换全屏或收起底栏后仍保留 A–B 循环、当前倍速与播放位置；若原曲改版、联动关闭或伴奏文件缺失，界面会标明具体原因并提供<span class="ui-term">「开联动」</span><span class="ui-term">「按原秒数」</span>或<span class="ui-term">「更换伴奏 / 解除绑定」</span>入口。</p>
 <aside class="guide-note"><a href="#web-demo">网页试听</a>固定从第 1 小节到第 6 小节。这里的第 2–3 小节，是在软件里自己选的范围，不是练琴包预先设好的循环。</aside>
 </section>
 <section class="guide-section" id="mix" data-terms="三路混音, 吉他太小, 只有伴奏, 节拍器声, 示范, 消音, 跟拍, MIDI"><h3 tabindex="-1">三遍练掉一句：先听、再跟、最后自己弹<a class="section-anchor" href="#mix" aria-label="三遍练掉一句：先听、再跟、最后自己弹的链接">#</a></h3>
@@ -191,6 +193,7 @@
 </section>
 <section class="guide-section" id="import-help" data-terms="口令识别失败, 剪贴板, 二维码, ZIP打不开, 权限, 导入失败"><h3 tabindex="-1">导不进谱 / 没弹出导入口令<a class="section-anchor" href="#import-help" aria-label="导不进谱 / 没弹出导入口令的链接">#</a></h3>
 <p><span class="ui-term">「写谱 → 导入 → 导入好友分享」</span>手动粘贴，可分辨是自动提示没出现，还是编码被聊天软件删除。仍不认，回发送方原消息重新复制两行；没有原消息就改用曲谱文件或练琴包。练琴 ZIP 从文件入口直接选，<strong>不要先解压</strong>。Windows / Android 2.0.5 若提示包里的伴奏无法播放，请用可播放的录音重新导出练琴包；只想收谱，可以请对方发送单曲文件或口令。导入失败不会覆盖原曲。选文件不必申请访问整个存储空间。</p>
+<p>开发分支预览（尚未发布）：导入文件或练琴包时若曲库已有同名曲谱，会先提示来源与已有同名条目，由你确认<span class="ui-term">「保留两份」</span>或<span class="ui-term">「取消」</span>，绝不仅凭同名静默覆盖；曲库侧栏支持同时组合筛选收藏、伴奏、分类与关键词。</p>
 </section>
 <section class="guide-section" id="keyboard" data-terms="Windows快捷键, Mac键位, Ctrl+1, F5, F6, F7"><h3 tabindex="-1">在电脑上从键盘操作<a class="section-anchor" href="#keyboard" aria-label="在电脑上从键盘操作的链接">#</a></h3>
 <p>Windows 全局可用 Ctrl+1 写谱，Ctrl+2／F5 练琴，Ctrl+3／F7 练功，Ctrl+4／F6 指板。正在编辑六线谱时，F5 是试听；精确键位依当前上下文和软件内快捷键说明为准。Mac 按本机快捷键说明，不照搬 Windows 托盘、旧库迁移等入口。</p>

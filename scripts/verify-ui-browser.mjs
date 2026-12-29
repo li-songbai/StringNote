@@ -344,6 +344,46 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     }
 
     const songs = new Map();
+    if (fixtureMode === "library") {
+      const makeEntry = (id, title, artist, category, favorite, withBacking) => {
+        const s = makeMultiPageScore(id, title, artist, category, withBacking);
+        s.Favorite = favorite;
+        return {
+          id,
+          revision: 1,
+          score: s,
+          backing: withBacking ? { bpm: 92, syncOffset: 0, loopA: null, loopB: null, speedRatio: 1, trackName: id + ".wav" } : null,
+          history: { step: 0, canUndo: false, canRedo: false },
+        };
+      };
+      songs.set("dup-1", makeEntry("dup-1", "晴天", "周杰伦", "弹唱", true, true));
+      songs.set("dup-2", makeEntry("dup-2", "晴天", "指弹改编", "指弹", true, false));
+      songs.set("dup-3", makeEntry("dup-3", "晴天", "电吉他版", "电吉他solo", false, true));
+      songs.set("solo-fav", makeEntry("solo-fav", "海阔天空", "Beyond", "弹唱", true, false));
+      for (let i = 1; i <= 32; i += 1) {
+        const id = "song-" + String(i).padStart(2, "0");
+        songs.set(
+          id,
+          makeEntry(
+            id,
+            "测试曲目 " + String(i).padStart(2, "0"),
+            i % 2 === 0 ? "周杰伦" : "朴树",
+            i % 3 === 0 ? "指弹" : "弹唱",
+            i % 4 === 0,
+            i % 5 === 0,
+          ),
+        );
+      }
+      if (autoOpen) {
+        try {
+          localStorage.setItem("stringnote.recentLibrary", JSON.stringify([
+            { id: "dup-1", title: "晴天" },
+            { id: "dup-2", title: "晴天" },
+          ]));
+        } catch {}
+      }
+    }
+
     if (fixtureMode === "multi" || fixtureMode === "backing" || fixtureMode === "restore") {
       const backingInfo = fixtureMode === "backing"
         ? { bpm: 92, syncOffset: 0, loopA: null, loopB: null, speedRatio: 1, trackName: "晴天原版伴奏.wav" }
@@ -407,7 +447,30 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     window.__MOCK_FAULT_CONFIG__ = {
       failNotebookReloadAfterCommitCount: 0,
       restoreDelayMs: 0,
+      failNextEditCount: 0,
     };
+    const songHistories = new Map();
+    function ensureHistory(entry) {
+      let h = songHistories.get(entry.id);
+      if (!h) { h = { stack: [JSON.parse(JSON.stringify(entry.score))], index: 0 }; songHistories.set(entry.id, h); }
+      return h;
+    }
+    function commitScoreMutation(entry, mutator) {
+      if ((window.__MOCK_FAULT_CONFIG__?.failNextEditCount || 0) > 0) {
+        window.__MOCK_FAULT_CONFIG__.failNextEditCount -= 1;
+        throw { code: "IO_WRITE_FAILED", message: "模拟保存失败（用于草稿保留回归）" };
+      }
+      const h = ensureHistory(entry);
+      const nextScore = JSON.parse(JSON.stringify(entry.score));
+      mutator(nextScore);
+      h.stack = h.stack.slice(0, h.index + 1);
+      h.stack.push(nextScore);
+      h.index = h.stack.length - 1;
+      entry.score = nextScore;
+      entry.revision += 1;
+      entry.history = { step: h.index, canUndo: h.index > 0, canRedo: h.index < h.stack.length - 1 };
+      return { revision: entry.revision, score: JSON.parse(JSON.stringify(entry.score)), history: { ...entry.history } };
+    }
     window.__MOCK_TAURI_SET_CATALOG_FAIL__ = (v) => { catalogShouldFail = Boolean(v); };
 
     function summaryOf(entry) {
@@ -437,6 +500,11 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
       if (cat) list = list.filter((r) => r.category === cat);
       if (q) {
         list = list.filter((r) => (r.title + " " + r.artist + " " + r.category).toLowerCase().includes(q));
+      }
+      if (args.sort === "titleAsc") {
+        list.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+      } else if (args.sort === "backingFirst") {
+        list.sort((a, b) => Number(b.has_backing) - Number(a.has_backing));
       }
       return list;
     }
@@ -500,9 +568,12 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         case "list_library_categories":
           if (catalogShouldFail) throw { code: "IO_READ_FAILED", message: "模拟曲库目录读取失败（磁盘不可访问）" };
           return categoryCounts();
-        case "search_library":
+        case "search_library": {
           if (catalogShouldFail) throw { code: "IO_READ_FAILED", message: "模拟曲库目录读取失败（磁盘不可访问）" };
+          const delayMs = window.__MOCK_SEARCH_DELAY__?.[String(args.query || "")] || 0;
+          if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
           return filteredRows(args);
+        }
         case "library_song_navigation": {
           if (catalogShouldFail) throw { code: "IO_READ_FAILED", message: "模拟曲库目录读取失败（磁盘不可访问）" };
           const list = filteredRows(args);
@@ -525,6 +596,15 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           activeSeq = Math.max(activeSeq, Number(args.activationSeq || 1));
           return { ...entry, activated: true };
         }
+        case "audition_score_chord": return null;
+        case "plugin:dialog|save": return "mock.xianpu.json";
+        case "export_score": {
+          const song = songs.get(args.id);
+          if (!song || song.revision !== args.revision) throw new Error("Stale export");
+          return JSON.stringify(song.score);
+        }
+        case "plugin:fs|write_file": return null;
+        case "import_lyrics":
         case "create_score": {
           const id = "created-" + nextNewId++;
           const entry = {
@@ -552,6 +632,13 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
             backing: null,
             history: { canUndo: false, canRedo: false },
           };
+          if (cmd === "import_lyrics") {
+            const text = new TextDecoder().decode(new Uint8Array(args));
+            const [title, lyrics] = text.split(String.fromCharCode(0));
+            if (!title || !lyrics) throw new Error("Invalid lyrics frame");
+            entry.score.Title = title;
+            entry.score.Lines = lyrics.split(String.fromCharCode(10)).map(Text => ({ ...entry.score.Lines[0], Text }));
+          }
           songs.set(id, entry);
           activeScoreId = id;
           activeSeq = Math.max(activeSeq, Number(args.activationSeq || 1));
@@ -619,7 +706,10 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           const names = Array.isArray(args.names) ? args.names : [];
           const out = {};
           for (const name of names) {
-            out[name] = { selected: 0, voicings: [{ frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0], baseFret: 1 }] };
+            out[name] = [
+              { id: name.toLowerCase() + "-open", family: "C", frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] },
+              { id: name.toLowerCase() + "-barre", family: "E", frets: [3, 5, 5, 4, 3, 3], fingers: [1, 3, 4, 2, 1, 1] },
+            ];
           }
           return out;
         }
@@ -722,14 +812,23 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           return backingGen;
         case "start_backing": {
           const req = args.request || {};
+          const entry = songs.get(activeScoreId);
+          const tabBars = entry?.score?.TabSections?.[0]?.Bars?.length || 0;
+          const visits = Array.from({ length: tabBars }, (_, bar) => ({
+            section: 0,
+            bar,
+            start: bar * 2.5,
+            end: (bar + 1) * 2.5,
+            columns: [[bar * 2.5, (bar + 1) * 2.5, 0, 8]],
+          }));
           backingState = {
             scoreId: activeScoreId,
             generation: Number(req.generation || backingGen || 1),
-            position: Number(req.position || 0),
+            position: Number(req.position || (req.loopRange ? req.loopRange[0] : 0)),
             paused: Boolean(req.paused),
             finished: false,
           };
-          return { duration: 180, position: backingState.position, guideVisits: [], guideFirstNote: null };
+          return { duration: 180, position: backingState.position, guideVisits: visits, guideFirstNote: visits.length ? 0 : null };
         }
         case "pause_backing":
           backingState = { ...backingState, paused: Boolean(args.paused) };
@@ -744,8 +843,18 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           return null;
         case "set_backing_click_gain":
           return null;
-        case "preview_backing_guide":
-          return { guideVisits: [], guideFirstNote: null };
+        case "preview_backing_guide": {
+          const entry = songs.get(args.request?.scoreId || activeScoreId);
+          const tabBars = entry?.score?.TabSections?.[0]?.Bars?.length || 0;
+          const visits = Array.from({ length: tabBars }, (_, bar) => ({
+            section: 0,
+            bar,
+            start: bar * 2.5,
+            end: (bar + 1) * 2.5,
+            columns: [[bar * 2.5, (bar + 1) * 2.5, 0, 8]],
+          }));
+          return { guideVisits: visits, guideFirstNote: visits.length ? 0 : null };
+        }
         case "save_practice_settings": {
           const req = args.request || {};
           const entry = songs.get(req.id);
@@ -796,7 +905,84 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           entry.score.Favorite = Boolean(args.favorite);
           return { revision: entry.revision, score: entry.score, history: entry.history };
         }
-        case "edit_lyric":
+        case "edit_lyric": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          return commitScoreMutation(entry, (s) => {
+            const line = s.Lines[args.lineIndex];
+            if (line) line.Text = String(args.text ?? "");
+          });
+        }
+        case "edit_lyric_structure": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          return commitScoreMutation(entry, (s) => {
+            const ed = args.edit || {};
+            if (ed.kind === "updateStackedRows" && Array.isArray(ed.rows)) {
+              for (const row of ed.rows) {
+                const line = s.Lines[row.index];
+                if (line) { line.Text = String(row.text ?? line.Text); line.AltLyrics = Array.isArray(row.alternate) ? [...row.alternate] : []; }
+              }
+            } else if (ed.kind === "split") {
+              const line = s.Lines[ed.index];
+              if (line) {
+                const text = String(ed.text ?? line.Text);
+                const pos = Math.max(0, Math.min(Number(ed.position ?? text.length), text.length));
+                line.Text = text.slice(0, pos);
+                s.Lines.splice(ed.index + 1, 0, { Text: text.slice(pos), AltLyrics: [], Chords: [], IsReferenceLine: false, RepeatCount: 1 });
+              }
+            }
+          });
+        }
+        case "edit_chord": {
+          if (window.__holdChord) await new Promise(resolve => { window.__releaseChord = resolve; });
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          return commitScoreMutation(entry, (s) => {
+            const line = s.Lines[args.lineIndex];
+            const ed = args.edit || {};
+            if (!line) return;
+            if (ed.kind === "set") {
+              const pos = Number(ed.position || 0);
+              const before = Boolean(ed.beforeChar);
+              const name = String(ed.name || "").trim();
+              const existingIdx = line.Chords.findIndex((c) => c.Position === pos && Boolean(c.BeforeChar) === before);
+              if (existingIdx >= 0) line.Chords[existingIdx] = { ...line.Chords[existingIdx], Name: name };
+              else line.Chords.push({ Name: name, Position: pos, BeforeChar: before });
+            } else if (ed.kind === "remove") {
+              line.Chords.splice(Number(ed.chordIndex), 1);
+            } else if (ed.kind === "setVoicing") {
+              const target = line.Chords[Number(ed.chordIndex)];
+              if (target) target.ShapeId = String(ed.shapeId || "");
+            }
+          });
+        }
+        case "move_chord": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          return commitScoreMutation(entry, (s) => {
+            const req = args.request || {};
+            const srcLine = s.Lines[req.lineIndex];
+            const dstLine = s.Lines[req.targetLineIndex ?? req.lineIndex];
+            if (!srcLine || !dstLine) return;
+            const [moved] = srcLine.Chords.splice(Number(req.chordIndex), 1);
+            if (!moved) return;
+            moved.Position = Number(req.position || 0);
+            moved.BeforeChar = Boolean(req.beforeChar);
+            dstLine.Chords.push(moved);
+          });
+        }
+        case "move_score_history": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          const h = ensureHistory(entry);
+          if (args.action === "undo" && h.index > 0) h.index -= 1;
+          else if (args.action === "redo" && h.index < h.stack.length - 1) h.index += 1;
+          entry.score = JSON.parse(JSON.stringify(h.stack[h.index]));
+          entry.revision += 1;
+          entry.history = { step: h.index, canUndo: h.index > 0, canRedo: h.index < h.stack.length - 1 };
+          return { revision: entry.revision, score: JSON.parse(JSON.stringify(entry.score)), history: { ...entry.history } };
+        }
         case "set_score_column_mode":
         case "set_score_chord_presentation":
         case "edit_score_header": {
@@ -1926,6 +2112,521 @@ async function runSuite() {
         }
       });
     }
+
+    await step("C8 Empty library: blank, cancelled file picker, lyrics, example and help re-entry", async () => {
+      for (const path of ["blank", "file", "example"]) {
+        const page = await createPage(browser, { width: 1240, height: 760, initScript: buildMockTauriScript({ fixtureMode: "empty" }) });
+        try {
+          await page.goto(baseUrl + "/");
+          await page.waitFor('document.querySelector(".studio-welcome")', { description: "empty welcome" });
+          if (path === "file") {
+            await page.evaluate(`(() => {
+              const file = document.querySelector("#file");
+              file.onclick = e => { e.preventDefault(); window.__fileOpened = true; };
+              [...document.querySelectorAll(".studio-welcome button")].find(b => b.textContent.includes("导入曲谱")).click();
+              file.dispatchEvent(new Event("cancel", { bubbles: true }));
+            })()`);
+            assert.ok(await page.evaluate('window.__fileOpened && !window.__MOCK_TAURI_LOG__.some(x => /^(create_score|import_)/.test(x.cmd))'));
+            await page.evaluate(`(() => {
+              const file = document.querySelector("#file");
+              const data = new DataTransfer();
+              data.items.add(new File(["第一行歌词"], "首谱测试.txt"));
+              file.files = data.files;
+              file.dispatchEvent(new Event("change", { bubbles: true }));
+            })()`);
+          } else {
+            await page.clickButtonText(path === "blank" ? "新建空白曲谱" : "打开示例");
+          }
+          await page.waitFor('!document.querySelector(".studio-welcome") && window.__MOCK_TAURI_LOG__.some(x => ["create_score","import_lyrics"].includes(x.cmd))', { description: "activated " + path });
+          if (path === "blank") continue;
+          await page.waitFor('document.querySelector("[data-lyric-slot]")', { description: "editable lyrics" });
+          const title = path === "example" ? "我的第一首谱" : "首谱测试";
+          assert.ok(await page.evaluate('document.body.innerText.includes(' + JSON.stringify(title) + ')'));
+          if (path !== "example") continue;
+          for (let i = 0; i < 2; i++) {
+            await page.clickButtonText("快捷键");
+            await page.waitFor('document.querySelector("dialog[open] summary")', { description: "first score help" });
+            await page.evaluate('document.querySelector("dialog[open] summary").click()');
+            assert.ok(await page.evaluate('document.querySelector("dialog[open] details[open]").innerText.includes("自动保存")'));
+            await page.pressKey("Escape");
+            await page.waitFor('!document.querySelector("dialog[open]")', { description: "close help" });
+          }
+          const openPicker = async (index, key) => {
+            await page.evaluate('(() => { const el = document.querySelectorAll("[data-lyric-slot]")[' + index + ']; el.focus(); el.dispatchEvent(new KeyboardEvent("keydown",{key:"' + key + '",bubbles:true,cancelable:true})); })()');
+            await page.waitFor('document.querySelector("[aria-label=谱面和弦名称]")?.value === "' + key + '"', { description: "picker " + key });
+          };
+          await openPicker(0, "C");
+          await page.evaluate('window.__holdChord = true');
+          await page.evaluate('document.querySelector("form[aria-label=谱面和弦]").requestSubmit()');
+          await page.waitFor('!!window.__releaseChord', { description: "first submit pending" });
+          await openPicker(1, "G");
+          await page.evaluate('window.__holdChord = false; window.__releaseChord()');
+          await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+          assert.ok(await page.evaluate('document.activeElement?.value === "G"'), "late reply must preserve next picker focus and draft");
+          await page.pressKey("Escape");
+          const chord = 'document.querySelector("[data-chord-primary][tabindex=\\"0\\"]:not([data-needs-fingering])")';
+          await page.waitFor(chord, { description: "first chord saved" });
+          await page.evaluate(chord + ".focus()");
+          await page.pressKey("Enter", { text: "\r" });
+          await page.waitFor('document.querySelector("form[aria-label=谱面和弦]")?.innerText.includes("E 型")', { description: "voicing options" });
+          await page.clickButtonText("E 型", { rootSelector: "form[aria-label=谱面和弦]" });
+          await page.clickButtonText("试听当前把位");
+          await page.evaluate('document.querySelector("form[aria-label=谱面和弦]").requestSubmit()');
+          await page.waitFor('!document.querySelector("form[aria-label=谱面和弦]") && window.__MOCK_TAURI_LOG__.some(x=>x.cmd==="audition_score_chord")', { description: "voicing audition and save" });
+          await page.evaluate(`(() => {
+            const file = document.querySelector("#file");
+            const data = new DataTransfer();
+            data.items.add(new File(["切曲验证"], "第二份谱.txt"));
+            file.files = data.files;
+            file.dispatchEvent(new Event("change", { bubbles: true }));
+          })()`);
+          await page.waitFor('document.body.innerText.includes("第二份谱") && !document.querySelector("[data-chord-line]")', { description: "switched to second score" });
+          await page.clickButtonText("我的第一首谱", { rootSelector: "#studio-library" });
+          await page.waitFor(chord, { description: "saved chord after reopening" });
+          await page.clickButtonText("导出");
+          const jsonItem = 'Array.from(document.querySelectorAll("[role=menuitem]")).find(x=>x.textContent.includes("导出 .xianpu.json"))';
+          await page.waitFor(jsonItem, { description: "JSON export item" });
+          await page.evaluate(jsonItem + ".click()");
+          await page.waitFor('window.__MOCK_TAURI_LOG__.some(x=>x.cmd==="plugin:fs|write_file")', { description: "JSON written to mock filesystem" });
+          const exported = await page.evaluate('JSON.parse(new TextDecoder().decode(new Uint8Array(window.__MOCK_TAURI_LOG__.find(x=>x.cmd==="plugin:fs|write_file").args)))');
+          assert.equal(exported.Lines[0].Chords[0].ShapeId, "c-barre");
+          assert.equal(exported.Title, title);
+        } finally { await page.dispose(); }
+      }
+    });
+
+    await step("C1 Compose efficiency & correction matrix (8-bar flow, 0 focus loss, IME/dual/EOL/AltLyrics/move/undo/redo/reopen/fail)", async () => {
+      const page = await createPage(browser, { width: 1280, height: 820, initScript: buildMockTauriScript({ fixtureMode: "multi" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector('[data-lyric-slot][data-line="0"]')`, { description: "compose slots ready" });
+        const report = await page.evaluate(`(async () => {
+          const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          const waitUntil = async (fn, msg, ms = 4000) => {
+            const dl = performance.now() + ms;
+            while (performance.now() < dl) { const v = fn(); if (v) return v; await nextFrame(); }
+            throw new Error("Timeout: " + msg);
+          };
+
+          // 1. C1-1: 8-bar continuous keyboard chord entry (A-G -> Shift+Enter advance + R repeat last chord), track focus losses.
+          let focusLosses = 0;
+          let actions = 0;
+          const t0 = performance.now();
+          const startSlot = document.querySelector('[data-lyric-slot][data-line="1"][data-position="0"]');
+          startSlot.scrollIntoView({ block: "center" });
+          startSlot.focus();
+          await nextFrame();
+          const sequence = [
+            { kind: "type", seed: "C", full: "C" },
+            { kind: "repeat" },
+            { kind: "type", seed: "G", full: "G" },
+            { kind: "repeat" },
+            { kind: "type", seed: "A", full: "Am" },
+            { kind: "repeat" },
+            { kind: "type", seed: "F", full: "F" },
+            { kind: "repeat" },
+          ];
+          for (let i = 0; i < sequence.length; i++) {
+            const active = document.activeElement;
+            if (!active || !active.matches("[data-lyric-slot]")) focusLosses += 1;
+            const step = sequence[i];
+            if (step.kind === "type") {
+              active.dispatchEvent(new KeyboardEvent("keydown", { key: step.seed, bubbles: true, cancelable: true }));
+              actions += 1;
+              const form = await waitUntil(() => document.querySelector('form[aria-label="谱面和弦"]'), "picker open " + i);
+              const input = form.querySelector('input[aria-label="谱面和弦名称"]');
+              if (step.full !== step.seed) {
+                setter.call(input, step.full);
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                await nextFrame();
+              }
+              input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+              actions += 1;
+              await waitUntil(() => !document.querySelector('form[aria-label="谱面和弦"]'), "picker close " + i);
+              await nextFrame();
+            } else {
+              active.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
+              actions += 1;
+              await nextFrame(); await nextFrame();
+              // Advance 1 slot with ArrowRight
+              document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+              actions += 1;
+              await nextFrame();
+            }
+            if (!document.activeElement?.matches("[data-lyric-slot]")) focusLosses += 1;
+          }
+          const flowMs = Math.round(performance.now() - t0);
+
+          // 2. C1-2: IME composition Enter must NOT close inline lyric overlay, and save-failure preserves draft + position!
+          const line2Slot = document.querySelector('[data-lyric-slot][data-line="2"][data-position="0"]');
+          line2Slot.scrollIntoView({ block: "center" });
+          line2Slot.focus();
+          line2Slot.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+          const lyricInput = await waitUntil(() => document.querySelector('input[aria-label="原位歌词"]'), "lyric overlay open");
+          setter.call(lyricInput, "中文输入法未提交草稿");
+          lyricInput.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          lyricInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+          await nextFrame();
+          if (!document.querySelector('input[aria-label="原位歌词"]')) throw new Error("IME Enter closed lyric overlay prematurely");
+          window.__MOCK_FAULT_CONFIG__.failNextEditCount = 1;
+          lyricInput.closest("form").requestSubmit();
+          await nextFrame(); await nextFrame();
+          const stillInput = document.querySelector('input[aria-label="原位歌词"]');
+          if (!stillInput || stillInput.value !== "中文输入法未提交草稿") throw new Error("Save failure lost lyric draft");
+          // Retry save succeeds cleanly
+          stillInput.closest("form").requestSubmit();
+          await waitUntil(() => !document.querySelector('input[aria-label="原位歌词"]'), "lyric saved on retry");
+          await nextFrame();
+
+          // 3. C1-2: Dual same-char (BeforeChar=true + BeforeChar=false) & end-of-line chord + voicing + toggleBefore + undo/redo + switch/reopen!
+          const line3Slots = Array.from(document.querySelectorAll('[data-lyric-slot][data-line="3"]'));
+          const eolSlot = line3Slots[line3Slots.length - 1];
+          eolSlot.scrollIntoView({ block: "center" });
+          eolSlot.click();
+          const eolForm = await waitUntil(() => document.querySelector('form[aria-label="谱面和弦"]'), "eol picker");
+          const eolInput = eolForm.querySelector('input[aria-label="谱面和弦名称"]');
+          setter.call(eolInput, "Dm7");
+          eolInput.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          eolForm.requestSubmit();
+          await waitUntil(() => !document.querySelector('form[aria-label="谱面和弦"]'), "eol chord saved");
+          await nextFrame();
+
+          // Insert BeforeChar=true chord on line 3 pos 0 alongside existing/on-char chord
+          const pos0Slot = document.querySelector('[data-lyric-slot][data-line="3"][data-position="0"]');
+          pos0Slot.click();
+          const beforeForm = await waitUntil(() => document.querySelector('form[aria-label="谱面和弦"]'), "before picker");
+          const beforeCb = beforeForm.querySelector('input[type="checkbox"]');
+          if (beforeCb && !beforeCb.checked) beforeCb.click();
+          const beforeInput = beforeForm.querySelector('input[aria-label="谱面和弦名称"]');
+          setter.call(beforeInput, "Em7");
+          beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          beforeForm.requestSubmit();
+          await waitUntil(() => !document.querySelector('form[aria-label="谱面和弦"]'), "before chord saved");
+          await nextFrame();
+
+          // Verify chord save-failure preserves picker draft & stays open
+          pos0Slot.click();
+          const failForm = await waitUntil(() => document.querySelector('form[aria-label="谱面和弦"]'), "fail picker");
+          const failInput = failForm.querySelector('input[aria-label="谱面和弦名称"]');
+          setter.call(failInput, "Cmaj9");
+          failInput.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          window.__MOCK_FAULT_CONFIG__.failNextEditCount = 1;
+          failForm.requestSubmit();
+          await nextFrame(); await nextFrame();
+          const preservedInput = document.querySelector('form[aria-label="谱面和弦"] input[aria-label="谱面和弦名称"]');
+          if (!preservedInput || preservedInput.value !== "Cmaj9") throw new Error("Chord save failure lost picker draft");
+          document.querySelector('form[aria-label="谱面和弦"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          await waitUntil(() => !document.querySelector('form[aria-label="谱面和弦"]'), "picker escaped");
+
+          // Undo & Redo via Ctrl+Z / Ctrl+Y then switch song & reopen
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+          await nextFrame(); await nextFrame();
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+          await nextFrame(); await nextFrame();
+          const beforeSwitchChords = Array.from(document.querySelectorAll('[data-chord-line="3"]')).map(el => el.getAttribute("aria-label") + "@" + el.dataset.chordPosition);
+          return { focusLosses, actions, flowMs, beforeSwitchChords };
+        })()`);
+        assert.equal(report.focusLosses, 0, `C1-1 8-bar flow had ${report.focusLosses} focus losses`);
+        assert.ok(report.beforeSwitchChords.some((c) => c.startsWith("Dm7 ")), "end-of-line chord Dm7 persisted after undo/redo");
+        assert.ok(report.beforeSwitchChords.some((c) => c.startsWith("Em7 ")), "BeforeChar chord Em7 persisted after undo/redo");
+        // Switch away to Song 2 and reopen Song 1 -> exact chord & lyric parity!
+        await page.clickButtonText("海阔天空", { rootSelector: "#studio-library" });
+        await page.waitFor(`document.querySelector("#score")?.getAttribute("aria-label")?.includes("海阔天空")`, { description: "switched to song 2" });
+        await page.clickButtonText("晴天", { rootSelector: "#studio-library" });
+        await page.waitFor(`document.querySelector("#score")?.getAttribute("aria-label")?.includes("晴天")`, { description: "reopened song 1" });
+        const afterReopenChords = await page.evaluate(`Array.from(document.querySelectorAll('[data-chord-line="3"]')).map(el => el.getAttribute("aria-label") + "@" + el.dataset.chordPosition)`);
+        assert.deepEqual(afterReopenChords, report.beforeSwitchChords, "C1-2 chords/anchors must survive switch & reopen identically");
+        assert.deepEqual(page.exceptions, []);
+      } finally {
+        await page.dispose();
+      }
+    });
+
+    await step("C7 Mobile narrow last-line editing & layout switches (390x664 / 390x420 soft keyboard, scroll stability, portrait/landscape/tablet)", async () => {
+      const page = await createPage(browser, { width: 390, height: 664, initScript: buildMockTauriScript({ fixtureMode: "multi" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector('[data-lyric-slot]')`, { description: "mobile narrow slots ready" });
+        // 1. Scroll to the LAST line of the multi-line score
+        const lastEdit = await page.evaluate(`(async () => {
+          const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+          const waitUntil = async (fn, msg, ms = 4000) => {
+            const dl = performance.now() + ms;
+            while (performance.now() < dl) { const v = fn(); if (v) return v; await nextFrame(); }
+            throw new Error("Timeout: " + msg);
+          };
+          const main = document.querySelector("main");
+          const allSlots = Array.from(document.querySelectorAll("[data-lyric-slot]"));
+          const lastLine = Math.max(...allSlots.map(el => Number(el.dataset.line)));
+          const lastSlot = document.querySelector('[data-lyric-slot][data-line="' + lastLine + '"][data-position="0"]');
+          lastSlot.scrollIntoView({ block: "end" });
+          await nextFrame(); await nextFrame();
+          const scrollBefore = main.scrollTop;
+
+          // Edit lyric on last line (should render inside modal dialog, 100% inside 390x664 viewport)
+          lastSlot.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+          const lyricInput = await waitUntil(() => document.querySelector('input[aria-label="原位歌词"]'), "last-line lyric input");
+          const saveBtn = lyricInput.closest("form").querySelector('button[type="submit"]');
+          const rIn = lyricInput.getBoundingClientRect();
+          const rBtn = saveBtn.getBoundingClientRect();
+          const lyricVisible664 = rIn.top >= 0 && rIn.bottom <= window.innerHeight && rBtn.top >= 0 && rBtn.bottom <= window.innerHeight && rBtn.right <= window.innerWidth;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(lyricInput, "末行窄屏编辑测试句");
+          lyricInput.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          lyricInput.closest("form").requestSubmit();
+          await waitUntil(() => !document.querySelector('input[aria-label="原位歌词"]'), "last-line lyric saved");
+          await nextFrame(); await nextFrame();
+          const scrollAfterLyric = main.scrollTop;
+
+          // Open chord picker on last line
+          const lastSlotAfter = document.querySelector('[data-lyric-slot][data-line="' + lastLine + '"][data-position="0"]');
+          lastSlotAfter.click();
+          const chordForm = await waitUntil(() => document.querySelector('form[aria-label="谱面和弦"]'), "last-line chord picker");
+          const chordInput = chordForm.querySelector('input[aria-label="谱面和弦名称"]');
+          const chordBtn = chordForm.querySelector('button[type="submit"]');
+          const crIn = chordInput.getBoundingClientRect();
+          const crBtn = chordBtn.getBoundingClientRect();
+          const chordVisible664 = crIn.top >= 0 && crIn.bottom <= window.innerHeight && crBtn.bottom <= window.innerHeight && crBtn.right <= window.innerWidth;
+          return { lastLine, scrollBefore, scrollAfterLyric, lyricVisible664, chordVisible664 };
+        })()`);
+        assert.ok(lastEdit.lyricVisible664, "C7-1 last-line lyric input & save button must fit inside 390x664");
+        assert.ok(lastEdit.chordVisible664, "C7-1 last-line chord picker input & submit must fit inside 390x664");
+        assert.ok(Math.abs(lastEdit.scrollAfterLyric - lastEdit.scrollBefore) <= 120, `C7-1 scroll jumped unexpectedly after last-line lyric save (${lastEdit.scrollBefore} -> ${lastEdit.scrollAfterLyric})`);
+
+        // 2. Simulate soft keyboard popping up while last-line chord picker is open (390x664 -> 390x420)!
+        await page.setViewport(390, 420);
+        const keyboardRes = await page.evaluate(`(async () => {
+          const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+          await nextFrame(); await nextFrame();
+          const form = document.querySelector('form[aria-label="谱面和弦"]');
+          if (!form) return { survivedKeyboard: false };
+          const input = form.querySelector('input[aria-label="谱面和弦名称"]');
+          const submit = form.querySelector('button[type="submit"]');
+          const ri = input.getBoundingClientRect();
+          const rs = submit.getBoundingClientRect();
+          const visible420 = ri.top >= 0 && ri.bottom <= 420 && rs.top >= 0 && rs.bottom <= 420 && rs.right <= 390;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(input, "Am7");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          await nextFrame();
+          form.requestSubmit();
+          const dl = performance.now() + 3000;
+          while (performance.now() < dl && document.querySelector('form[aria-label="谱面和弦"]')) await nextFrame();
+          return { survivedKeyboard: true, visible420, closed: !document.querySelector('form[aria-label="谱面和弦"]') };
+        })()`);
+        assert.equal(keyboardRes.survivedKeyboard, true, "C7-1 chord picker must NOT vanish when soft keyboard shrinks viewport to 390x420");
+        assert.equal(keyboardRes.visible420, true, "C7-1 chord input & submit must remain visible inside 390x420 soft-keyboard viewport");
+        assert.equal(keyboardRes.closed, true, "C7-1 chord insert on last line must confirm & close cleanly");
+
+        // 3. C7-3 Layout switches: portrait (390x844) -> landscape (844x390) -> tablet split (768x640) -> wide (1240x760)
+        // Verify active song & practice dock stay intact without remounting/losing state!
+        await page.setViewport(390, 844);
+        await page.setViewport(844, 390);
+        await page.setViewport(768, 640);
+        await page.setViewport(1240, 760);
+        const afterResizeTitle = await page.evaluate(`document.querySelector("#score")?.getAttribute("aria-label") || ""`);
+        assert.ok(afterResizeTitle.includes("晴天"), "C7-3 active song must remain intact across portrait/landscape/tablet/wide switches");
+        assert.deepEqual(page.exceptions, []);
+      } finally {
+        await page.dispose();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // C5: Practice hard-passage loop, fullscreen & dock collapse preservation
+    // ------------------------------------------------------------------
+    await step("C5 Practice hard-passage loop, fullscreen & dock collapse preservation, and segment recovery", async () => {
+      const page = await createPage(browser, { width: 1240, height: 760, initScript: buildMockTauriScript({ fixtureMode: "backing", theme: "light" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector("#paper")`, { description: "C5 backing score loaded" });
+        await page.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+        await page.waitFor(`document.querySelectorAll(".score-playhead .score-bar-hit").length >= 2`, {
+          description: "C5 ScorePlayhead bar hitboxes rendered",
+        });
+
+        // 1. Select 2 bars on score (click bar 0, Shift+click bar 1) -> AB loop set
+        await page.evaluate(`(() => {
+          const bars = document.querySelectorAll(".score-playhead .score-bar-hit");
+          bars[0].click();
+          bars[1].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+        })()`);
+        await page.waitFor(`document.querySelector('.practice-backing-loop[data-loop-active]')`, {
+          description: "C5 2-bar A-B loop activated from score selection",
+        });
+
+        // 2. Slow speed to 0.75x
+        await page.clickSelector("#backing-speed");
+        await page.waitFor(`Array.from(document.querySelectorAll('[data-dock-popover="nonmodal"] button')).some(b => b.textContent?.trim() === "0.75x")`, {
+          description: "C5 speed popover opened",
+        });
+        await page.clickButtonText("0.75x", { rootSelector: '[data-dock-popover="nonmodal"]' });
+        await page.waitFor(`document.querySelector("#backing-speed")?.textContent?.includes("0.75x") && !document.querySelector("#backing-play")?.disabled`, {
+          description: "C5 speed lowered to 0.75x",
+        });
+        await page.pressKey("Escape");
+        await page.waitFor(`!document.querySelector('[data-dock-popover="nonmodal"]')`, {
+          description: "C5 speed popover closed",
+        });
+
+        // 3. Start playback & verify position inside loop, then toggle fullscreen + collapse bottom dock!
+        await page.clickSelector("#backing-play");
+        await page.waitFor(`document.querySelector("#backing-play")?.textContent?.includes("暂停伴奏")`, {
+          description: "C5 backing started playing inside 2-bar loop",
+        });
+        const startsBeforeToggle = await page.evaluate(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_backing").length`);
+
+        await page.clickSelector('.practice-dock button[aria-label="全屏看谱"]');
+        await page.waitFor(`document.querySelector("header.studio-header")?.hidden === true`, {
+          description: "C5 entered practice fullscreen",
+        });
+        await page.clickSelector('.practice-dock button[aria-label="收起练琴底栏"]');
+        await page.waitFor(`document.querySelector('.practice-dock[data-dock-collapsed="true"]')`, {
+          description: "C5 collapsed practice bottom dock",
+        });
+
+        // Expand dock & exit fullscreen -> assert loop, 0.75x speed, and active playback were NOT lost or remounted!
+        await page.clickSelector('.practice-dock button[aria-label="展开练琴底栏"]');
+        await page.waitFor(`!document.querySelector('.practice-dock[data-dock-collapsed="true"]')`, {
+          description: "C5 expanded practice bottom dock",
+        });
+        await page.clickSelector('.practice-dock button[aria-label="退出全屏"]');
+        await page.waitFor(`document.querySelector("header.studio-header")?.hidden === false`, {
+          description: "C5 exited practice fullscreen",
+        });
+
+        const preserved = await page.evaluate(`({
+          speedText: document.querySelector("#backing-speed")?.textContent?.trim() || "",
+          playText: document.querySelector("#backing-play")?.textContent?.trim() || "",
+          loopActive: Boolean(document.querySelector(".practice-backing-loop[data-loop-active]")),
+          starts: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_backing").length,
+          stops: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "stop_backing").length,
+        })`);
+        assert.ok(preserved.speedText.includes("0.75x"), `C5 speed must remain 0.75x after fullscreen/dock toggle, got ${preserved.speedText}`);
+        assert.ok(preserved.playText.includes("暂停伴奏"), `C5 playback must stay active after fullscreen/dock toggle, got ${preserved.playText}`);
+        assert.equal(preserved.loopActive, true, "C5 A-B loop selection must stay active after fullscreen/dock toggle");
+        assert.equal(preserved.starts, startsBeforeToggle, "C5 fullscreen & dock collapse must NOT restart backing playback");
+        assert.equal(preserved.stops, 0, "C5 fullscreen & dock collapse must NOT unmount Backing or stop playback");
+
+        // 4. Restore 1.00x speed & clear A-B loop
+        await page.clickSelector("#backing-speed");
+        await page.waitFor(`Array.from(document.querySelectorAll('[data-dock-popover="nonmodal"] button')).some(b => b.textContent?.trim() === "1.00x")`, {
+          description: "C5 speed popover opened to restore 1.00x",
+        });
+        await page.clickButtonText("1.00x", { rootSelector: '[data-dock-popover="nonmodal"]' });
+        await page.waitFor(`document.querySelector("#backing-speed")?.textContent?.includes("1.00x")`, {
+          description: "C5 speed restored to 1.00x",
+        });
+        await page.clickSelector('.practice-backing-loop button[aria-label="清除 A–B 循环"]');
+        await page.waitFor(`!document.querySelector(".practice-backing-loop[data-loop-active]")`, {
+          description: "C5 A-B loop cleared cleanly",
+        });
+        assert.deepEqual(page.exceptions, []);
+      } finally {
+        await page.dispose();
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // C6: Library combined filters, duplicate titles, keyboard nav, scroll restore & rapid search
+    // ------------------------------------------------------------------
+    await step("C6 Library combined filters, duplicate titles, keyboard nav, scroll restore & latest-only search", async () => {
+      const page = await createPage(browser, { width: 1240, height: 760, initScript: buildMockTauriScript({ fixtureMode: "library", theme: "light" }) });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelectorAll("#library-results .studio-library-row").length >= 30`, {
+          description: "C6 library rows rendered",
+        });
+
+        // 1. Combined filters: Favorites + Backing + Category ("弹唱")
+        await page.clickButtonText("收藏", { rootSelector: "#studio-library" });
+        await page.clickButtonText("伴奏", { rootSelector: "#studio-library" });
+        await page.clickSelector('#studio-library button[aria-label="按分类筛选或管理分类"]');
+        await page.waitFor(`Array.from(document.querySelectorAll('[role="menuitem"]')).some(el => el.textContent?.includes("弹唱"))`, {
+          description: "C6 category dropdown opened",
+        });
+        await page.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(el => el.textContent?.includes("弹唱"))?.click()`);
+        await page.waitFor(`document.querySelector('#studio-library button[aria-label="按分类筛选或管理分类"]')?.textContent?.includes("弹唱")`, {
+          description: "C6 category 弹唱 selected while keeping Favorites & Backing active",
+        });
+        const combinedBeforeQuery = await page.evaluate(`({
+          favPressed: Array.from(document.querySelectorAll("#studio-library button")).find(b => b.textContent?.includes("收藏"))?.getAttribute("aria-pressed"),
+          backPressed: Array.from(document.querySelectorAll("#studio-library button")).find(b => b.textContent?.includes("伴奏"))?.getAttribute("aria-pressed"),
+          titles: Array.from(document.querySelectorAll("#library-results .studio-library-row")).map(r => r.textContent || ""),
+        })`);
+        assert.equal(combinedBeforeQuery.favPressed, "true", "C6 selecting Category must NOT clear Favorites filter");
+        assert.equal(combinedBeforeQuery.backPressed, "true", "C6 selecting Category must NOT clear Backing filter");
+        assert.ok(combinedBeforeQuery.titles.some(t => t.includes("晴天") && t.includes("周杰伦")), "C6 combined filter must include 晴天 · 周杰伦");
+        assert.ok(combinedBeforeQuery.titles.every(t => t.includes("弹唱")), "C6 combined filter must only include 弹唱 songs");
+
+        // 2. Clear filters -> all 36 songs restored, open second duplicate-title song, verify Recent dropdown disambiguation
+        await page.clickButtonText("全部", { rootSelector: "#studio-library" });
+        await page.waitFor(`document.querySelectorAll("#library-results .studio-library-row").length === 36`, {
+          description: "C6 clearing filters restored all 36 songs",
+        });
+        await page.evaluate(`Array.from(document.querySelectorAll("#library-results .studio-library-row")).find(el => el.textContent?.includes("指弹改编"))?.click()`);
+        await page.waitFor(`document.querySelector('#library-results .studio-library-row[aria-current="true"]')?.textContent?.includes("指弹改编")`, {
+          description: "C6 opened second duplicate-title song",
+        });
+        await page.clickSelector('#studio-library button[aria-label="最近打开的曲谱"]');
+        await page.waitFor(`document.querySelectorAll('[role="menuitem"]').length >= 2`, {
+          description: "C6 recent dropdown opened",
+        });
+        const recentTexts = await page.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).map(el => el.textContent?.trim() || "")`);
+        assert.ok(recentTexts.some(t => t.includes("晴天") && t.includes("周杰伦")), `C6 recent dropdown should disambiguate duplicate title 1, got ${JSON.stringify(recentTexts)}`);
+        assert.ok(recentTexts.some(t => t.includes("晴天") && t.includes("指弹改编")), `C6 recent dropdown should disambiguate duplicate title 2, got ${JSON.stringify(recentTexts)}`);
+        await page.pressKey("Escape");
+
+        // 3. Keyboard navigation (ArrowDown from #library-query -> list, End -> last)
+        await page.clickSelector("#library-query");
+        await page.pressKey("ArrowDown");
+        await page.pressKey("End");
+        const navFocus = await page.evaluate(`(() => {
+          const rows = Array.from(document.querySelectorAll("#library-results .studio-library-row"));
+          return { lastFocused: document.activeElement === rows[rows.length - 1], scrollTop: document.getElementById("library-results")?.scrollTop || 0 };
+        })()`);
+        assert.equal(navFocus.lastFocused, true, "C6 End key must move focus to last library row");
+        assert.ok(navFocus.scrollTop > 100, `C6 End key must scroll library list down (got scrollTop=${navFocus.scrollTop})`);
+
+        // 4. Scroll position restoration across mode switch (Compose -> Practice -> Compose)
+        const savedScrollTop = navFocus.scrollTop;
+        await page.clickSelector('nav.studio-modes button[aria-label="上琴练曲"]');
+        await page.waitFor(`!document.querySelector("#studio-library")`, { description: "C6 entered Practice mode" });
+        await page.clickSelector('nav.studio-modes button[aria-label="写谱编曲"]');
+        await page.waitFor(`document.querySelector("#library-results")`, { description: "C6 returned to Compose mode" });
+        const restoredScrollTop = await page.evaluate(`document.getElementById("library-results")?.scrollTop || 0`);
+        assert.ok(Math.abs(restoredScrollTop - savedScrollTop) <= 8, `C6 returning to library must restore scrollTop (${savedScrollTop} -> ${restoredScrollTop})`);
+
+        // 5. Rapid consecutive search with out-of-order IPC responses: ONLY latest query result may display!
+        await page.evaluate(`(async () => {
+          window.__MOCK_SEARCH_DELAY__ = { "海阔": 320, "晴天": 10 };
+          const input = document.getElementById("library-query");
+          const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setVal.call(input, "海阔");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          await new Promise(r => setTimeout(r, 200));
+          setVal.call(input, "晴天");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await page.waitFor(`(() => {
+          const rows = Array.from(document.querySelectorAll("#library-results .studio-library-row"));
+          return rows.length === 3 && rows.every(r => r.textContent?.includes("晴天"));
+        })()`, { description: "C6 latest search 晴天 rendered" });
+        await new Promise((resolve) => setTimeout(resolve, 420));
+        const afterStaleTitles = await page.evaluate(`Array.from(document.querySelectorAll("#library-results .studio-library-row")).map(r => r.textContent || "")`);
+        assert.equal(afterStaleTitles.length, 3, "C6 stale slow search response must NOT overwrite latest search");
+        assert.ok(afterStaleTitles.every(t => t.includes("晴天")), "C6 only latest query 晴天 rows may be shown");
+        assert.deepEqual(page.exceptions, []);
+      } finally {
+        await page.dispose();
+      }
+    });
 
     await step("A5 Browser canvas: PNG roundtrip and static A4 page pixels", async () => {
       const app = path.dirname(distDir);

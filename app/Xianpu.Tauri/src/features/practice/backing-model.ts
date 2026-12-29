@@ -40,6 +40,7 @@ export interface BackingControllerSnapshot {
   transientFocusPaused: boolean;
   hasCued: boolean;
   duration?: number;
+  backingError: string | null;
   activeLoop: [number, number] | null;
   guideFirstNote: number | null;
 }

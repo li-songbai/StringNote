@@ -5,14 +5,16 @@ import type { Chord, Line } from "@/score";
 
 export interface PaperHitHandlers {
   isBusy: () => boolean;
+  isDraggable: () => boolean;
   setDropSlot: (slot: PaperSlot | undefined) => void;
   setFocusedSlot: (slot: { row: number; slot: number }) => void;
   setFocusedChordKey: (key: string | null) => void;
   selectLine: (line: number) => void;
   onDragChord: (event: DragEvent, chord: DraggedChord) => void;
   onDropChord: (event: DragEvent, slot: PaperSlot) => Promise<void>;
-  onOpenChord: (slot: PaperSlot, anchor: HTMLElement, index?: number, seed?: string) => void;
+  onOpenChord: (slot: PaperSlot, anchor: HTMLElement, index?: number, seed?: string, seedMode?: "select" | "append") => void;
   onStampChord: (line: number, position: number, name: string) => void;
+  onRepeatLastChord: (line: number, position: number, anchor: HTMLElement) => void;
   onOpenFingeringAssist: (line: number, index: number, anchor: HTMLElement) => void;
   onShowVoicingDialog: (line: number, index: number, anchor: HTMLElement) => void;
   onAudition: (chord: Chord) => void;
@@ -57,26 +59,26 @@ function sameEditRowGeometry(a: ScoreEditRow, b: ScoreEditRow): boolean {
   if (a === b) return true;
   if (
     a.line !== b.line ||
-    a.lyricTop !== b.lyricTop ||
-    a.lyricHeight !== b.lyricHeight ||
-    a.chordHeight !== b.chordHeight ||
+    a.lyricOffsetPx !== b.lyricOffsetPx ||
+    a.lyricHeightPx !== b.lyricHeightPx ||
     a.slots.length !== b.slots.length ||
     a.chords.length !== b.chords.length
   ) {
     return false;
   }
-  for (let i = 0; i < a.slots.length; i += 1) {
+  for (let i = 0; a.slots !== b.slots && i < a.slots.length; i += 1) {
     if (a.slots[i].position !== b.slots[i].position || a.slots[i].x !== b.slots[i].x || a.slots[i].width !== b.slots[i].width) {
       return false;
     }
   }
   for (let i = 0; i < a.chords.length; i += 1) {
     if (
+      a.chords[i].diagram !== b.chords[i].diagram ||
       a.chords[i].index !== b.chords[i].index ||
       a.chords[i].x !== b.chords[i].x ||
       a.chords[i].width !== b.chords[i].width ||
-      a.chords[i].top !== b.chords[i].top ||
-      a.chords[i].height !== b.chords[i].height
+      a.chords[i].offsetPx !== b.chords[i].offsetPx ||
+      a.chords[i].heightPx !== b.chords[i].heightPx
     ) {
       return false;
     }
@@ -104,7 +106,7 @@ function arePaperHitRowPropsEqual(prev: PaperHitRowProps, next: PaperHitRowProps
   return sameLineChords(prev.line.Chords, next.line.Chords) && sameEditRowGeometry(prev.row, next.row);
 }
 
-export const PaperHitRow = memo(function PaperHitRow({
+const PaperHitRowContent = memo(function PaperHitRowContent({
   editorRef,
   row,
   rowIndex,
@@ -129,22 +131,27 @@ export const PaperHitRow = memo(function PaperHitRow({
   }
 
   return (
-    <div>
-      {row.chords.map(({ index, x, width, top, height }) => {
+    <>
+      {row.chords.map(({ diagram, index, x, width, offsetPx, heightPx }) => {
         const chord = line.Chords[index];
         const missing = !line.IsReferenceLine && !selectedVoicing(voicings[chord.Name], chord.ShapeId);
         const chordKey = `${row.line}-${index}`;
-        const isPrimaryBox = height === row.chordHeight;
+        const isPrimaryBox = !diagram;
         return (
-          <button key={`${index}-${height}`} type="button" data-paper-control data-score-shortcut-scope
+          <button key={`${index}-${isPrimaryBox ? "p" : "s"}`} type="button" data-paper-control data-score-shortcut-scope
             data-chord-line={row.line} data-chord-index={index} data-chord-position={chord.Position} data-chord-primary={isPrimaryBox || undefined}
             data-needs-fingering={missing || undefined} tabIndex={isPrimaryBox && chordKey === activeChordTabKey ? 0 : -1}
-            className="paper-slot cursor-grab" style={{ left: `${x}%`, width: `${width}%`, top: `${top}%`, height: `${height}%` }}
+            className="paper-slot cursor-grab"
+            style={{
+              left: `${x}%`, width: `${width}%`,
+              top: `calc(${offsetPx} * var(--score-px, 1px))`,
+              height: `calc(${heightPx} * var(--score-px, 1px))`,
+            }}
             title={missing ? chord.Name + " · 点击补指法图" : chord.Name + " · Alt+单击试听，右键打开菜单，拖动换位"}
             aria-label={chord.Name + (missing ? " · 补指法图" : " 左手指法")}
-            draggable
+            draggable={handlers.isDraggable()}
             onDragStart={(event) => {
-              if (handlers.isBusy()) { event.preventDefault(); return; }
+              if (handlers.isBusy() || !handlers.isDraggable()) { event.preventDefault(); return; }
               handlers.onDragChord(event, { line: row.line, index });
             }}
             onFocus={() => { if (isPrimaryBox) handlers.setFocusedChordKey(chordKey); handlers.selectLine(row.line); }}
@@ -166,7 +173,11 @@ export const PaperHitRow = memo(function PaperHitRow({
             tabIndex={index === activeSlotCol ? 0 : -1}
             aria-label={`第 ${row.line + 1} 行 ${label}，填和弦，F2 改词`}
             className={`paper-slot ${dropPosition === position ? "paper-drop-slot" : ""}`}
-            style={{ left: `${x}%`, width: `${width}%`, top: `${row.lyricTop}%`, height: `${row.lyricHeight}%` }}
+            style={{
+              left: `${x}%`, width: `${width}%`,
+              top: `calc(${row.lyricOffsetPx} * var(--score-px, 1px))`,
+              height: `calc(${row.lyricHeightPx} * var(--score-px, 1px))`,
+            }}
             onFocus={() => { handlers.setFocusedSlot({ row: rowIndex, slot: index }); handlers.selectLine(row.line); }}
             onClick={(event) => {
               if (lyricTool) handlers.onStartLyric(row.line, position);
@@ -190,9 +201,12 @@ export const PaperHitRow = memo(function PaperHitRow({
                     handlers.onOpenFingeringAssist(row.line, chordIndex, event.currentTarget);
                   } else handlers.onOpenChord(slot, event.currentTarget, chordIndex < 0 ? undefined : chordIndex);
                 }
+              } else if ((event.key === "r" || event.key === "R") && !event.shiftKey && !lyricTool && !line.IsReferenceLine) {
+                event.preventDefault();
+                if (!event.repeat) handlers.onRepeatLastChord(row.line, position, event.currentTarget);
               } else if (/^[A-Ga-g]$/.test(event.key)) {
                 event.preventDefault();
-                handlers.onOpenChord(slot, event.currentTarget, undefined, event.key.toUpperCase());
+                handlers.onOpenChord(slot, event.currentTarget, undefined, event.key.toUpperCase(), "append");
               } else handlers.onNavigate(event, rowIndex, index);
             }}
             onDragOver={(event) => {
@@ -205,6 +219,14 @@ export const PaperHitRow = memo(function PaperHitRow({
             onDrop={(event) => void handlers.onDropChord(event, slot)} />
         );
       })}
-    </div>
+    </>
   );
 }, arePaperHitRowPropsEqual);
+
+export const PaperHitRow = memo(function PaperHitRow(props: PaperHitRowProps) {
+  return (
+    <div style={{ position: "absolute", left: 0, right: 0, top: `calc(${props.row.blockTopPx} * var(--score-px, 1px))` }}>
+      <PaperHitRowContent {...props} />
+    </div>
+  );
+}, (prev, next) => prev.row.blockTopPx === next.row.blockTopPx && arePaperHitRowPropsEqual(prev, next));

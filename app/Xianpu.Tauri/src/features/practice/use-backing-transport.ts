@@ -123,7 +123,7 @@ async function runMarkLoopPoint(
     });
     if (!outcome.ok) throw new Error(outcome.error);
     if (outcome.shouldSave) {
-      await params.saveSettings(params.baseBpm, params.committedOffset, outcome.range);
+      await params.saveSettings(params.baseBpm, params.committedOffset, outcome.range, params.speed);
     }
     if (!controller.isMounted()) return;
     if (outcome.nextStart !== undefined) params.setStart(outcome.nextStart);
@@ -153,7 +153,7 @@ async function runMarkLoopPoint(
   if (outcome.nextStart !== undefined) params.setStart(outcome.nextStart);
   if (outcome.nextEnd !== undefined) params.setEnd(outcome.nextEnd);
   params.setLoop(outcome.nextLoop);
-  if (outcome.shouldSave) await params.saveSettings(params.baseBpm, params.committedOffset, outcome.range);
+  if (outcome.shouldSave) await params.saveSettings(params.baseBpm, params.committedOffset, outcome.range, params.speed);
   params.message(outcome.notice);
 }
 
@@ -186,7 +186,7 @@ async function runClearLoop(
   params.setLoop(false);
   params.setStart("");
   params.setEnd("");
-  await params.saveSettings(params.baseBpm, params.committedOffset, null);
+  await params.saveSettings(params.baseBpm, params.committedOffset, null, params.speed);
   params.message("已清除 A–B 循环。");
 }
 

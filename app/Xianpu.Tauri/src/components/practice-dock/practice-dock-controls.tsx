@@ -135,6 +135,7 @@ export function PracticeOverflowMenu({
   onOpenTuner,
   onEditFromPractice,
   onChangeReadingMode,
+  onCollapseDock,
   onOpenShortcuts,
 }: {
   current: OpenScore | null;
@@ -151,6 +152,7 @@ export function PracticeOverflowMenu({
   onOpenTuner: () => void;
   onEditFromPractice?: () => void;
   onChangeReadingMode?: (mode: ReadingMode) => void;
+  onCollapseDock?: () => void;
   onOpenShortcuts?: () => void;
 }) {
   return (
@@ -212,6 +214,11 @@ export function PracticeOverflowMenu({
               <DropdownMenu.Separator className="library-menu-separator" />
             </>
           )}
+          {onCollapseDock && (
+            <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={onCollapseDock}>
+              <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />收起练琴底栏
+            </DropdownMenu.Item>
+          )}
           {onOpenShortcuts && (
             <DropdownMenu.Item className="library-menu-item studio-file-menu-item" onSelect={onOpenShortcuts}>
               <Keyboard className="size-3.5 text-muted-foreground" aria-hidden="true" />快捷键速查 (?)
@@ -236,6 +243,7 @@ export function PracticeDesktopSceneControls({
   overflowMenu,
   onOpenTuner,
   onChangeFullscreen,
+  onCollapseDock,
   onEditFromPractice,
   onOpenShortcuts,
   onExitPractice,
@@ -252,6 +260,7 @@ export function PracticeDesktopSceneControls({
   overflowMenu: ReactNode;
   onOpenTuner: () => void;
   onChangeFullscreen: (enabled: boolean) => void;
+  onCollapseDock?: () => void;
   onEditFromPractice?: () => void;
   onOpenShortcuts?: () => void;
   onExitPractice: () => void;
@@ -271,6 +280,13 @@ export function PracticeDesktopSceneControls({
           title={practiceFullscreen ? "退出全屏（F11 / Esc）" : "全屏看谱（F11）"}
           onClick={() => onChangeFullscreen(!practiceFullscreen)}>
           {practiceFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+        </Button>
+      )}
+      {onCollapseDock && !compactDock && (
+        <Button type="button" size="icon-xs" variant="outline" className="practice-dock-button practice-dock-icon"
+          aria-label="收起练琴底栏" title="收起练琴底栏（保持播放、循环与速度）"
+          onClick={onCollapseDock}>
+          <ChevronDown aria-hidden="true" />
         </Button>
       )}
       {current && overflowMenu}

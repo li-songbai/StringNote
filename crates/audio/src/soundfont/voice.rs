@@ -51,8 +51,9 @@ pub(super) fn bend(synth: &mut Synthesizer, channel: i32, semitones: f64) {
 pub(super) fn release(synth: &mut Synthesizer, voice: &mut Option<StringVoice>, fast_damp: bool) {
     if let Some(voice) = voice.take() {
         if fast_damp {
-            // CC11 expression drop for crisp palm-mute / rest / dead-string damping.
-            synth.process_midi_message(voice.channel, 0xB0, 11, 0);
+            // Soft-choke CC11 (~-18 dB) before note_off so palm-mutes, rests, and dead strings
+            // damp tightly without an instantaneous mid-waveform drop to zero (step click).
+            synth.process_midi_message(voice.channel, 0xB0, 11, 16);
         }
         synth.note_off(voice.channel, voice.key);
     }
