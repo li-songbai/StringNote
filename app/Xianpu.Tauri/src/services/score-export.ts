@@ -104,6 +104,26 @@ export function buildExportTarget(
   };
 }
 
+function exportDestination(format: ExportFormat, title: string, macosShell: boolean) {
+  const scoreExtension = scoreExportExtension("xianpu.json", macosShell);
+  const packExtension = scoreExportExtension("xianpu.zip", macosShell);
+  const filters: Record<ExportFormat, { name: string; extensions: string[] }> = {
+    "xianpu.json": { name: "弦笺曲谱", extensions: [scoreExtension.filter] },
+    "xianpu.zip": { name: "弦笺练琴包", extensions: [packExtension.filter] },
+    png: { name: "PNG", extensions: ["png"] },
+    pdf: { name: "PDF", extensions: ["pdf"] },
+    mid: { name: "标准 MIDI", extensions: ["mid"] },
+  };
+  const suffix = format === "xianpu.json"
+    ? scoreExtension.suffix
+    : format === "xianpu.zip"
+      ? packExtension.suffix
+      : format;
+  const baseName = sanitizeExportFilename(title);
+  const filename = `${baseName}.${suffix}`;
+  return { filename, filter: filters[format] };
+}
+
 export function createScoreExport(ports: ScoreExportPorts) {
   const deduper = createErrorDeduper();
 
@@ -113,25 +133,7 @@ export function createScoreExport(ports: ScoreExportPorts) {
     }
   }
 
-  async function exportScore(
-    format: ExportFormat,
-    target: ExportTarget | null,
-    options: {
-      macosShell?: boolean;
-      androidSharePack?: boolean;
-      onTargetSwitchedPolicy?: "continue_frozen" | "abort";
-    } = {},
-  ): Promise<ExportOutcome> {
-    if (!target) {
-      const error = classifyIoError(new Error("当前没有可导出的曲谱。"), { stage: "read" });
-      reportError(error);
-      return { status: "failed", error };
-    }
-
-    // Freeze target identity, revision, score snapshot, and static print layout up front.
-    const frozen = { ...target };
-    const startedActiveId = ports.getCurrentScoreId();
-
+  function preflightExport(format: ExportFormat, frozen: ExportTarget, startedActiveId: string | null): ExportOutcome | undefined {
     if (
       startedActiveId !== null
       && frozen.id === startedActiveId
@@ -179,67 +181,9 @@ export function createScoreExport(ports: ScoreExportPorts) {
         return { status: "failed", error };
       }
     }
+  }
 
-    const macosShell = Boolean(options.macosShell);
-    const scoreExtension = scoreExportExtension("xianpu.json", macosShell);
-    const packExtension = scoreExportExtension("xianpu.zip", macosShell);
-    const filters: Record<ExportFormat, { name: string; extensions: string[] }> = {
-      "xianpu.json": { name: "弦笺曲谱", extensions: [scoreExtension.filter] },
-      "xianpu.zip": { name: "弦笺练琴包", extensions: [packExtension.filter] },
-      png: { name: "PNG", extensions: ["png"] },
-      pdf: { name: "PDF", extensions: ["pdf"] },
-      mid: { name: "标准 MIDI", extensions: ["mid"] },
-    };
-    const suffix = format === "xianpu.json"
-      ? scoreExtension.suffix
-      : format === "xianpu.zip"
-        ? packExtension.suffix
-        : format;
-    const baseName = sanitizeExportFilename(frozen.title);
-    const filename = `${baseName}.${suffix}`;
-
-    if (format === "xianpu.zip" && options.androidSharePack && ports.androidSharePack) {
-      try {
-        await ports.androidSharePack(frozen.id, frozen.revision);
-        ports.message("已打开练琴包的系统分享。");
-        return {
-          status: "exported",
-          format,
-          targetId: frozen.id,
-          targetRevision: frozen.revision,
-          filename,
-          switchedDuringDialog: false,
-        };
-      } catch (rawError) {
-        const error = classifyIoError(rawError, { stage: "persist" });
-        reportError(error);
-        return { status: "failed", error };
-      }
-    }
-
-    let path: string | null;
-    try {
-      path = await ports.chooseSavePath({ defaultPath: filename, filter: filters[format] });
-    } catch (rawError) {
-      const error = classifyIoError(rawError, { stage: "write_disk" });
-      reportError(error);
-      return { status: "failed", error };
-    }
-    if (!path) {
-      return { status: "cancelled" };
-    }
-
-    const activeAfterDialog = ports.getCurrentScoreId();
-    const switchedDuringDialog = startedActiveId !== null && activeAfterDialog !== startedActiveId;
-    if (switchedDuringDialog && options.onTargetSwitchedPolicy === "abort") {
-      ports.message(`保存对话框期间已切换曲谱，已中止导出《${frozen.title.trim() || "未命名曲谱"}》。`, true);
-      return {
-        status: "aborted_target_changed",
-        targetId: frozen.id,
-        targetRevision: frozen.revision,
-      };
-    }
-
+  async function writeExport(format: ExportFormat, frozen: ExportTarget, path: string, filename: string, switchedDuringDialog: boolean): Promise<ExportOutcome> {
     let bytes: Uint8Array;
     let warning = "";
     try {
@@ -305,6 +249,75 @@ export function createScoreExport(ports: ScoreExportPorts) {
       switchedDuringDialog,
       warning: warning || undefined,
     };
+  }
+
+  async function exportScore(
+    format: ExportFormat,
+    target: ExportTarget | null,
+    options: {
+      macosShell?: boolean;
+      androidSharePack?: boolean;
+      onTargetSwitchedPolicy?: "continue_frozen" | "abort";
+    } = {},
+  ): Promise<ExportOutcome> {
+    if (!target) {
+      const error = classifyIoError(new Error("当前没有可导出的曲谱。"), { stage: "read" });
+      reportError(error);
+      return { status: "failed", error };
+    }
+
+    // Freeze target identity, revision, score snapshot, and static print layout up front.
+    const frozen = { ...target };
+    const startedActiveId = ports.getCurrentScoreId();
+
+    const rejected = preflightExport(format, frozen, startedActiveId);
+    if (rejected) return rejected;
+
+    const { filename, filter } = exportDestination(format, frozen.title, Boolean(options.macosShell));
+
+    if (format === "xianpu.zip" && options.androidSharePack && ports.androidSharePack) {
+      try {
+        await ports.androidSharePack(frozen.id, frozen.revision);
+        ports.message("已打开练琴包的系统分享。");
+        return {
+          status: "exported",
+          format,
+          targetId: frozen.id,
+          targetRevision: frozen.revision,
+          filename,
+          switchedDuringDialog: false,
+        };
+      } catch (rawError) {
+        const error = classifyIoError(rawError, { stage: "persist" });
+        reportError(error);
+        return { status: "failed", error };
+      }
+    }
+
+    let path: string | null;
+    try {
+      path = await ports.chooseSavePath({ defaultPath: filename, filter });
+    } catch (rawError) {
+      const error = classifyIoError(rawError, { stage: "write_disk" });
+      reportError(error);
+      return { status: "failed", error };
+    }
+    if (!path) {
+      return { status: "cancelled" };
+    }
+
+    const activeAfterDialog = ports.getCurrentScoreId();
+    const switchedDuringDialog = startedActiveId !== null && activeAfterDialog !== startedActiveId;
+    if (switchedDuringDialog && options.onTargetSwitchedPolicy === "abort") {
+      ports.message(`保存对话框期间已切换曲谱，已中止导出《${frozen.title.trim() || "未命名曲谱"}》。`, true);
+      return {
+        status: "aborted_target_changed",
+        targetId: frozen.id,
+        targetRevision: frozen.revision,
+      };
+    }
+
+    return writeExport(format, frozen, path, filename, switchedDuringDialog);
   }
 
   return { exportScore };

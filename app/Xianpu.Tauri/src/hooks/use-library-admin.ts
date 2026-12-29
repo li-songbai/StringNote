@@ -36,12 +36,15 @@ export interface UseLibraryAdminOptions {
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setOpenedVersion: Dispatch<SetStateAction<number>>;
   setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>;
-  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  perform: <T>(action: () => Promise<T>, intent?: "reconcile-restore") => Promise<T | undefined>;
   runExclusive: <T>(action: () => Promise<T>) => Promise<{ ran: false } | { ran: true; value: T }>;
   runScoped: <T>(resourceKey: string, action: () => Promise<T>) => Promise<ScopedRunResult<T>>;
   mutate: MutateScore;
   scoreActivation: ScoreActivation;
   backingBinding: BackingBindingService;
+  prepareLibraryRestore?: () => Promise<boolean>;
+  recheckRestoreDrafts?: () => Promise<boolean>;
+  discardArrangementDraft?: () => void;
   onCreatedBlankScore?: () => void;
   checkPublishedScore: () => boolean;
   flushLyricDraft?: () => Promise<boolean>;
@@ -68,12 +71,16 @@ export function useLibraryAdmin(options: UseLibraryAdminOptions) {
 
   const maintenance = useLibraryMaintenance({
     busy: options.busy,
+    busyRef: options.busyRef,
     drawer: options.drawer,
     libraryVersion: options.libraryVersion,
     perform: options.perform,
     runExclusive: options.runExclusive,
     scoreActivation: options.scoreActivation,
     backingBinding: options.backingBinding,
+    prepareLibraryRestore: options.prepareLibraryRestore,
+    recheckRestoreDrafts: options.recheckRestoreDrafts,
+    discardArrangementDraft: options.discardArrangementDraft,
     refreshLibrary: options.refreshLibrary,
     message: options.message,
   });

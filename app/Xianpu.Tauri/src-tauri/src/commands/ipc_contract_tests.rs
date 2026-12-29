@@ -12,7 +12,11 @@ use super::{
     CommandError, CommandErrorKind, ImportedScore, IpcCommandError, IpcErrorCode,
     STALE_ACTIVATION_ERROR, classify_command_error,
     backing_bind::{DeckBridgeUpload, SavePracticeSettingsRequest},
-    library::open_score_with_seq,
+    library::{
+        LibraryRestoreBackupResult, LibraryRestoreSnapshotResult, open_score_with_seq,
+        restore_backup_bytes_with_cleanup, restore_backup_path_with_cleanup,
+        restore_snapshot_with_cleanup,
+    },
     load_practice_pack_for_export,
     score::{HeaderScoreState, MoveChordRequest, PrewarmTabPreviewRequest, StartTabPreviewRequest},
     test_pcm_wav, upload_body,
@@ -27,8 +31,8 @@ use crate::backing::{
 use serde_json::Value;
 use std::sync::Mutex;
 use stringnote_library::{
-    HistoryAction, HistoryState, LegacyBackingImport, LegacyImport, Library, LibrarySort,
-    ScoreMeta, ScoreState, SongNavigation, Summary,
+    BackupSummary, HistoryAction, HistoryState, LegacyBackingImport, LegacyImport, Library,
+    LibrarySort, ScoreMeta, ScoreState, SongNavigation, Summary,
 };
 use stringnote_score::{BackingMetadata, PracticePack, Score, ScoreHeaderEdit, decode_json};
 use tauri::ipc::InvokeBody;
@@ -592,6 +596,55 @@ fn rust_serialized_responses_match_shared_contract_fixture() {
         serde_json::to_value(&legacy_backing).unwrap(),
         expected["legacyBackingImport"]
     );
+
+    let restore_snap_clean = LibraryRestoreSnapshotResult {
+        committed: true,
+        playback_cleared: true,
+        playback_cleanup_warning: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&restore_snap_clean).unwrap(),
+        expected["restoreSnapshotClean"]
+    );
+
+    let restore_snap_warn = LibraryRestoreSnapshotResult {
+        committed: true,
+        playback_cleared: false,
+        playback_cleanup_warning: Some("曲库已恢复，但清理旧播放状态失败：音频锁异常".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&restore_snap_warn).unwrap(),
+        expected["restoreSnapshotPlaybackWarning"]
+    );
+
+    let sample_backup_summary = BackupSummary {
+        songs: 3,
+        assets: 2,
+        notebook_cards: 4,
+        drill_records: 5,
+        real_songs: 1,
+    };
+    let restore_backup_clean = LibraryRestoreBackupResult {
+        committed: true,
+        playback_cleared: true,
+        playback_cleanup_warning: None,
+        summary: sample_backup_summary.clone(),
+    };
+    assert_eq!(
+        serde_json::to_value(&restore_backup_clean).unwrap(),
+        expected["restoreBackupClean"]
+    );
+
+    let restore_backup_warn = LibraryRestoreBackupResult {
+        committed: true,
+        playback_cleared: false,
+        playback_cleanup_warning: Some("曲库已恢复，但清理旧播放状态失败：音频锁异常".into()),
+        summary: sample_backup_summary,
+    };
+    assert_eq!(
+        serde_json::to_value(&restore_backup_warn).unwrap(),
+        expected["restoreBackupPlaybackWarning"]
+    );
 }
 
 #[test]
@@ -620,6 +673,13 @@ fn r5_structured_open_score_error_codes_and_non_missing_error_isolation() {
         )))
         .unwrap(),
         expected_errors["cancelled"]
+    );
+    assert_eq!(
+        serde_json::to_value(CommandError::restore_rejected(
+            "整库备份校验失败（曲谱正文 · song_id=bad-1）：曲谱 JSON 无法解析为有效曲谱。 当前曲库未修改。"
+        ))
+        .unwrap(),
+        expected_errors["restoreRejected"]
     );
 
     // Rust text classifier must NEVER infer ScoreNotFound from message strings.
@@ -715,4 +775,171 @@ fn r5_structured_open_score_error_codes_and_non_missing_error_isolation() {
             "plain string boxed error must never produce SCORE_NOT_FOUND: {deceptive}"
         );
     }
+}
+
+#[test]
+fn r7_all_three_restore_entrypoints_report_commit_and_playback_cleanup_consistently() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let backup_dir = tempfile::tempdir().unwrap();
+
+    // Prepare source backup (1 restored song) as both in-memory bytes and desktop ZIP file.
+    let mut source = Library::open(source_dir.path()).unwrap();
+    let mut restored_score = Score::new_lyric_score();
+    restored_score.title = "恢复目标曲".into();
+    let restored_entry = source
+        .import(PracticePack {
+            score: restored_score,
+            backing: None,
+            audio: None,
+        })
+        .unwrap();
+    let backup_bytes = source.export_backup().unwrap();
+    let backup_path = backup_dir.path().join("valid-backup.zip");
+    source.export_backup_to_path(&backup_path).unwrap();
+    let bad_backup_path = backup_dir.path().join("corrupt-backup.zip");
+    std::fs::write(&bad_backup_path, b"not-a-zip").unwrap();
+
+    // Prepare target library with original song + a manual snapshot of original state.
+    let mut target = Library::open(target_dir.path()).unwrap();
+    let mut orig_score = Score::new_lyric_score();
+    orig_score.title = "本机原曲".into();
+    let orig_entry = target
+        .import(PracticePack {
+            score: orig_score,
+            backing: None,
+            audio: None,
+        })
+        .unwrap();
+    let orig_snapshot = target.create_manual_snapshot().unwrap();
+    let lib_mutex = Mutex::new(target);
+
+    // 1. Pre-commit failures across all 3 entrypoints MUST return RESTORE_REJECTED,
+    //    never invoke playback cleanup, and leave the target DB untouched.
+    let mut cleanup_calls = 0usize;
+    let snap_err = restore_snapshot_with_cleanup(
+        &lib_mutex,
+        |_| {
+            cleanup_calls += 1;
+            Ok(())
+        },
+        "invalid-snapshot-id",
+        Some(1),
+    )
+    .unwrap_err();
+    assert_eq!(snap_err.code, IpcErrorCode::RestoreRejected);
+
+    let bytes_err = restore_backup_bytes_with_cleanup(
+        &lib_mutex,
+        |_| {
+            cleanup_calls += 1;
+            Ok(())
+        },
+        b"not-a-zip",
+        Some(2),
+    )
+    .unwrap_err();
+    assert_eq!(bytes_err.code, IpcErrorCode::RestoreRejected);
+
+    let path_err = restore_backup_path_with_cleanup(
+        &lib_mutex,
+        |_| {
+            cleanup_calls += 1;
+            Ok(())
+        },
+        &bad_backup_path,
+        Some(3),
+    )
+    .unwrap_err();
+    assert_eq!(path_err.code, IpcErrorCode::RestoreRejected);
+    assert_eq!(cleanup_calls, 0, "pre-commit rejections must never trigger playback cleanup");
+    assert!(lib_mutex.lock().unwrap().load(&orig_entry.id).is_ok());
+
+    // 2. DB commit succeeds while playback cleanup FAILS:
+    //    ALL THREE entrypoints MUST still return Ok({ committed: true, playbackCleared: false, playbackCleanupWarning: Some(...) })
+    //    rather than misreporting DB restore as failed OR silently swallowing the warning!
+    let bytes_warn = restore_backup_bytes_with_cleanup(
+        &lib_mutex,
+        |_| Err("音频输出锁异常".into()),
+        &backup_bytes,
+        Some(10),
+    )
+    .expect("backup bytes restore must report committed=true even when playback cleanup fails");
+    assert!(bytes_warn.committed);
+    assert!(!bytes_warn.playback_cleared);
+    assert!(
+        bytes_warn
+            .playback_cleanup_warning
+            .as_deref()
+            .is_some_and(|w| w.contains("曲库已恢复") && w.contains("音频输出锁异常")),
+        "{:?}",
+        bytes_warn.playback_cleanup_warning
+    );
+    assert_eq!(bytes_warn.summary.songs, 1);
+    assert!(lib_mutex.lock().unwrap().load(&restored_entry.id).is_ok());
+
+    let snap_warn = restore_snapshot_with_cleanup(
+        &lib_mutex,
+        |_| Err("音频输出锁异常".into()),
+        &orig_snapshot.id,
+        Some(11),
+    )
+    .expect("snapshot restore must report committed=true even when playback cleanup fails");
+    assert!(snap_warn.committed);
+    assert!(!snap_warn.playback_cleared);
+    assert!(
+        snap_warn
+            .playback_cleanup_warning
+            .as_deref()
+            .is_some_and(|w| w.contains("曲库已恢复") && w.contains("音频输出锁异常")),
+        "{:?}",
+        snap_warn.playback_cleanup_warning
+    );
+    assert!(lib_mutex.lock().unwrap().load(&orig_entry.id).is_ok());
+
+    let path_warn = restore_backup_path_with_cleanup(
+        &lib_mutex,
+        |_| Err("音频输出锁异常".into()),
+        &backup_path,
+        Some(12),
+    )
+    .expect("desktop path backup restore must report committed=true even when playback cleanup fails");
+    assert!(path_warn.committed);
+    assert!(!path_warn.playback_cleared);
+    assert!(
+        path_warn
+            .playback_cleanup_warning
+            .as_deref()
+            .is_some_and(|w| w.contains("曲库已恢复") && w.contains("音频输出锁异常")),
+        "{:?}",
+        path_warn.playback_cleanup_warning
+    );
+    assert!(lib_mutex.lock().unwrap().load(&restored_entry.id).is_ok());
+
+    // 3. DB commit succeeds with real BackingState cleanup: playbackCleared=true, warning=None,
+    //    active score cleared & activationSeq advanced.
+    let backing_state = BackingState::default();
+    let loaded = lib_mutex
+        .lock()
+        .unwrap()
+        .load_for_playback(&restored_entry.id)
+        .unwrap();
+    let _ = super::activate_with_seq(loaded, &backing_state, Some(15)).unwrap();
+    assert_eq!(
+        backing_state.active_score_snapshot().unwrap().score_id.as_deref(),
+        Some(restored_entry.id.as_str())
+    );
+    let snap_clean = restore_snapshot_with_cleanup(
+        &lib_mutex,
+        |seq| backing_state.clear_for_library_restore(seq),
+        &orig_snapshot.id,
+        Some(20),
+    )
+    .expect("snapshot restore with real BackingState cleanup must succeed");
+    assert!(snap_clean.committed);
+    assert!(snap_clean.playback_cleared);
+    assert_eq!(snap_clean.playback_cleanup_warning, None);
+    let active_after = backing_state.active_score_snapshot().unwrap();
+    assert_eq!(active_after.score_id, None);
+    assert_eq!(active_after.activation_seq, 20);
 }

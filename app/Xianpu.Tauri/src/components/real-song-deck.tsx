@@ -67,12 +67,23 @@ export function RealSongDeck({ message, minor, tone = "steel", fretPick, preview
         if (current) setError("无法读取真歌库：" + String(failure));
       }).finally(() => { if (current) setReady(true); });
     }
+    function onRestored(event: Event) {
+      if (event instanceof CustomEvent && Array.isArray(event.detail)) {
+        const items = event.detail as DeckTrack[];
+        replace(items);
+        setActive((id) => items.some((track) => track.id === id) ? id : items[0]?.id ?? "");
+        setError("");
+        setReady(true);
+        return;
+      }
+      refresh();
+    }
     refresh();
-    window.addEventListener(deckRestoredEvent, refresh);
+    window.addEventListener(deckRestoredEvent, onRestored);
     return () => {
       current = false;
       live.current = false;
-      window.removeEventListener(deckRestoredEvent, refresh);
+      window.removeEventListener(deckRestoredEvent, onRestored);
     };
   }, []);
 

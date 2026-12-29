@@ -1,4 +1,7 @@
-use crate::{Library, Result, drill_progress, notebook, real_song};
+use crate::{
+    Library, Result, drill_progress, notebook, real_song,
+    validate::{self, ValidationSource},
+};
 use rusqlite::{Connection, OpenFlags, backup::{Backup, StepResult}, types::ValueRef};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -244,20 +247,21 @@ impl Library {
         stage.flush()?;
         let mut check = Connection::open_with_flags(stage.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         check.pragma_update(None, "trusted_schema", false)?;
-        let version: String = check.query_row("SELECT value FROM schema_meta WHERE key = 'version'", [], |row| row.get(0))?;
-        if version != "3"
-            || check.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0))? != "ok"
-            || check.prepare("PRAGMA foreign_key_check")?.query([])?.next()?.is_some()
-        {
+        let version: String = check
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'version'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| "历史快照格式不匹配或已损坏，当前曲库未修改。")?;
+        if version != "3" {
             return Err("历史快照格式不匹配或已损坏，当前曲库未修改。".into());
         }
-        check.prepare("SELECT content_json, revision, history_step, audio_sha256, backing_json FROM songs")?;
-        check.prepare("SELECT snapshot FROM song_history")?;
-        check.prepare("SELECT rowid FROM songs_fts")?;
-        check.prepare("SELECT label FROM library_categories")?;
+        validate::check_sqlite_integrity(&check, ValidationSource::LocalSnapshot)?;
         check.execute_batch(real_song::DECK_SCHEMA)?;
         // Local snapshots share media by reference, not by whether it was once registered.
         crate::media_cleanup::remove_unreferenced_rows(&check)?;
+        validate::validate_staged_database(&check, ValidationSource::LocalSnapshot)?;
         let hashes = {
             let mut query = check.prepare("SELECT sha256, size FROM media_assets")?;
             let mut entries = query.query([])?;
@@ -289,6 +293,7 @@ impl Library {
         check.execute_batch(crate::custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         check.execute_batch(drill_progress::DRILL_SCHEMA)?;
         check.execute_batch(real_song::DECK_SCHEMA)?;
+        check.execute_batch(crate::query_nav::QUERY_INDEX_SCHEMA)?;
         let cards = notebook::merge_notebooks(notebook::read_notebook(&self.conn)?, notebook::read_notebook(&check)?);
         notebook::write_notebook(&check, &cards)?;
         let custom = crate::custom_chords::merge_custom_chords(

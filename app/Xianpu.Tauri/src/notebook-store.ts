@@ -7,8 +7,20 @@ import type { Message } from "@/session";
 
 type Card = TheoryNote<NotebookSnapshot>;
 const OLD_KEY = "stringnote.theory-notebook.v1";
-type State = { cards: Card[]; ready: boolean; locked: boolean; saveState: "idle" | "saving" | "failed" };
-export const useNotebook = create<State>(() => ({ cards: [], ready: false, locked: false, saveState: "idle" }));
+type State = {
+  cards: Card[];
+  ready: boolean;
+  locked: boolean;
+  stale: boolean;
+  saveState: "idle" | "saving" | "failed";
+};
+export const useNotebook = create<State>(() => ({
+  cards: [],
+  ready: false,
+  locked: false,
+  stale: false,
+  saveState: "idle",
+}));
 let loading: Promise<void> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let editVersion = 0;
@@ -51,13 +63,15 @@ function checkedCards(raw: unknown): Card[] {
 }
 
 export function initializeNotebook() {
-  if (useNotebook.getState().ready) return Promise.resolve();
+  const current = useNotebook.getState();
+  if (current.ready && !current.stale) return Promise.resolve();
   if (loading) return loading;
+  const staleReload = current.stale;
   loading = (async () => {
-    const saved = localStorage.getItem(OLD_KEY);
+    const saved = staleReload ? null : localStorage.getItem(OLD_KEY);
     const cards = saved === null ? await invoke<unknown>("load_theory_notebook")
       : await invoke<unknown>("merge_theory_notebook", { cards: checkedCards(JSON.parse(saved)) });
-    useNotebook.setState({ cards: checkedCards(cards), ready: true });
+    useNotebook.setState({ cards: checkedCards(cards), ready: true, stale: false, saveState: "idle" });
     if (saved !== null) {
       // Only remove the old preview copy after the native transaction succeeded.
       try { localStorage.removeItem(OLD_KEY); } catch { /* a retry merges by stable ID */ }
@@ -69,11 +83,12 @@ export function initializeNotebook() {
 export function flushNotebook() {
   clearTimeout(timer);
   timer = undefined;
+  if (useNotebook.getState().stale) return Promise.resolve();
   if (editVersion === storedVersion) return writes.catch(() => {});
   const cards = useNotebook.getState().cards;
   const version = editVersion;
   writes = writes.catch(() => {}).then(async () => {
-    if (storedVersion >= version) return;
+    if (useNotebook.getState().stale || storedVersion >= version) return;
     try {
       await invoke("save_theory_notebook", { cards });
       storedVersion = version;
@@ -88,6 +103,10 @@ export function flushNotebook() {
 
 export function changeNotebook(change: (cards: Card[]) => Card[], message: Message) {
   const state = useNotebook.getState();
+  if (state.stale) {
+    message("收集本尚未从恢复后的曲库重新加载，请先在设置中重试加载失败项。", true);
+    return false;
+  }
   if (!state.ready || state.locked) { message("收集本暂不可编辑，请等读取或备份结束。", true); return false; }
   const cards = change(state.cards);
   editVersion++;
@@ -99,6 +118,37 @@ export function changeNotebook(change: (cards: Card[]) => Card[], message: Messa
   return true;
 }
 
+/** Pre-commit step for library restore: lock edits and flush pending notebook changes to the current DB. */
+export async function prepareNotebookForRestore(): Promise<void> {
+  useNotebook.setState({ locked: true });
+  try {
+    await initializeNotebook();
+    await flushNotebook();
+  } catch (error) {
+    useNotebook.setState({ locked: false });
+    throw error;
+  }
+}
+
+/** Immediately called once DB restore commits (or commit status becomes uncertain) so stale cards never auto-save. */
+export function invalidateNotebookForRestore(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  storedVersion = editVersion;
+  useNotebook.setState({ ready: false, stale: true, saveState: "idle" });
+}
+
+/** Post-commit reload; only clears `stale` and re-enables editing/auto-save when loading succeeds. */
+export async function reloadNotebookAfterRestore(): Promise<void> {
+  const cards = checkedCards(await invoke<unknown>("load_theory_notebook"));
+  storedVersion = editVersion;
+  useNotebook.setState({ cards, ready: true, stale: false, saveState: "idle" });
+}
+
+export function unlockNotebookAfterRestore(): void {
+  useNotebook.setState({ locked: false });
+}
+
 export async function maintainNotebook<T>(action: () => Promise<T>, reload = false): Promise<T> {
   useNotebook.setState({ locked: true });
   try {
@@ -106,8 +156,7 @@ export async function maintainNotebook<T>(action: () => Promise<T>, reload = fal
     await flushNotebook();
     const result = await action();
     if (reload) {
-      const cards = checkedCards(await invoke<unknown>("load_theory_notebook"));
-      useNotebook.setState({ cards, saveState: "idle" });
+      await reloadNotebookAfterRestore();
     }
     return result;
   } finally { useNotebook.setState({ locked: false }); }

@@ -2276,3 +2276,111 @@ fn bpm_history_drops_replaced_steps_and_keeps_old_snapshots_readable() {
     assert_eq!(redo.score.bpm(), Some(105));
     assert_eq!(backing.unwrap().base_bpm, 120);
 }
+
+#[test]
+fn c6_asset_management_duplicate_import_rebind_cleanup_backup_and_legacy_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Library::open(dir.path()).unwrap();
+
+    let shared_audio = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x08\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08".to_vec();
+    let unique_audio = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x08\x00\x00\x00\x09\x08\x07\x06\x05\x04\x03\x02".to_vec();
+    let rebind_audio = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x08\x00\x00\x00\x11\x22\x33\x44\x55\x66\x77\x88".to_vec();
+
+    // 1. C6-2 Duplicate imports (same title different content, practice pack with shared audio):
+    //    must create distinct IDs and NEVER silently overwrite existing songs.
+    let first = store
+        .import(PracticePack {
+            score: decode_json(r#"{"Title":"晴天","Artist":"周杰伦","Category":"弹唱","Lines":[{"Text":"版本一"}]}"#.as_bytes()).unwrap(),
+            backing: Some(BackingMetadata { base_bpm: 92, ..BackingMetadata::default() }),
+            audio: Some(shared_audio.clone()),
+        })
+        .unwrap();
+    let second = store
+        .import(PracticePack {
+            score: decode_json(r#"{"Title":"晴天","Artist":"指弹改编","Category":"指弹","Lines":[{"Text":"版本二"}]}"#.as_bytes()).unwrap(),
+            backing: Some(BackingMetadata { base_bpm: 96, ..BackingMetadata::default() }),
+            audio: Some(shared_audio.clone()),
+        })
+        .unwrap();
+    assert_ne!(first.id, second.id, "duplicate-title import must keep both songs with distinct IDs");
+    assert_eq!(first.audio_path, second.audio_path, "identical backing audio should share content-addressed asset");
+    assert_eq!(store.load(&first.id).unwrap().pack.score.lines[0].text, "版本一");
+    assert_eq!(store.load(&second.id).unwrap().pack.score.lines[0].text, "版本二");
+
+    // 2. C6-3 Shared audio references & snapshot protection during cleanup preview + execute.
+    let orphan_song = store
+        .import(PracticePack {
+            score: decode_json(r#"{"Title":"临时曲","Category":"弹唱","Lines":[{"Text":"独有伴奏"}]}"#.as_bytes()).unwrap(),
+            backing: Some(BackingMetadata { base_bpm: 100, ..BackingMetadata::default() }),
+            audio: Some(unique_audio.clone()),
+        })
+        .unwrap();
+    let detached_first = store.detach_backing(&first.id, first.revision).unwrap();
+    assert_eq!(
+        store.preview_media_cleanup().unwrap().files,
+        0,
+        "shared audio still referenced by second song must not be offered for cleanup"
+    );
+    let snap = store.create_manual_snapshot().unwrap();
+    store.delete_score(&second.id, second.revision).unwrap();
+    assert_eq!(
+        store.preview_media_cleanup().unwrap().files,
+        0,
+        "shared audio still referenced by historical snapshot must remain protected"
+    );
+    store.detach_backing(&orphan_song.id, orphan_song.revision).unwrap();
+    // Create a fresh unique song AFTER snapshot so its detached audio is genuinely unreferenced everywhere.
+    let post_snap = store
+        .import(PracticePack {
+            score: decode_json(r#"{"Title":"快照后临时曲","Category":"弹唱","Lines":[{"Text":"可清理"}]}"#.as_bytes()).unwrap(),
+            backing: Some(BackingMetadata { base_bpm: 108, ..BackingMetadata::default() }),
+            audio: Some(rebind_audio.clone()),
+        })
+        .unwrap();
+    store.detach_backing(&post_snap.id, post_snap.revision).unwrap();
+    let preview = store.preview_media_cleanup().unwrap();
+    assert_eq!(preview.files, 1, "only post-snapshot unreferenced audio may be cleaned");
+    assert!(store.cleanup_unused_media("stale-token").is_err());
+    let cleaned = store.cleanup_unused_media(&preview.token).unwrap();
+    assert_eq!((cleaned.files, cleaned.failed), (1, 0));
+    assert!(first.audio_path.as_ref().unwrap().is_file(), "snapshot-referenced shared audio must remain on disk");
+
+    // 3. Missing backing file on disk -> score stays loadable via load_for_playback; rebind restores full pack.
+    let rebound_base = store
+        .attach_backing(&detached_first.id, detached_first.revision, "rebound.wav", rebind_audio.clone())
+        .unwrap();
+    let missing_path = rebound_base.audio_path.clone().unwrap();
+    fs::remove_file(&missing_path).unwrap();
+    assert!(store.load_for_playback(&rebound_base.id).is_ok());
+    let missing_err = store.load(&rebound_base.id).err().expect("missing backing must fail full load");
+    assert!(!missing_err.is::<stringnote_library::ScoreNotFoundError>());
+    let rebound = store
+        .attach_backing(&rebound_base.id, rebound_base.revision, "fixed.wav", unique_audio.clone())
+        .unwrap();
+    assert_eq!(store.load(&rebound.id).unwrap().pack.audio.as_deref(), Some(unique_audio.as_slice()));
+
+    // 4. Full backup ZIP export -> restore into fresh isolated library + legacy JSON roundtrip.
+    let backup = store.export_backup().unwrap();
+    let restored_dir = tempfile::tempdir().unwrap();
+    let mut restored = Library::open(restored_dir.path()).unwrap();
+    let summary = restored.restore_backup(&backup).unwrap();
+    assert_eq!(summary.songs, 3);
+    assert_eq!(restored.load(&rebound.id).unwrap().pack.audio.as_deref(), Some(unique_audio.as_slice()));
+
+    // Restore original snapshot in original library and confirm shared audio from snapshot is still intact!
+    store.restore_snapshot(&snap.id).unwrap();
+    assert_eq!(store.load(&second.id).unwrap().pack.audio.as_deref(), Some(shared_audio.as_slice()));
+
+    // Legacy JSON import roundtrip keeps existing songs untouched and deduplicates only by legacy_id.
+    let legacy_json = serde_json::to_vec(&serde_json::json!({
+        "Songs": [
+            { "Id": "legacy-1", "Title": "晴天", "Artist": "旧版曲库", "Category": "弹唱", "Lines": [{ "Text": "旧版歌词" }] }
+        ]
+    }))
+    .unwrap();
+    let imp1 = restored.import_legacy_json(&legacy_json).unwrap();
+    let imp2 = restored.import_legacy_json(&legacy_json).unwrap();
+    assert_eq!((imp1.added, imp1.skipped), (1, 0));
+    assert_eq!((imp2.added, imp2.skipped), (0, 1));
+    assert_eq!(restored.search("晴天").unwrap().len(), 2, "legacy import must not overwrite existing same-title song");
+}

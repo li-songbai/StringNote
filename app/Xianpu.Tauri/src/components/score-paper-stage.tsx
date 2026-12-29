@@ -7,12 +7,13 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ContextMenu } from "radix-ui";
 import { FileText, Guitar, Pencil, Play, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { PaperEditor } from "@/components/paper-editor";
 import { ScoreHeader, type ScoreHeaderEdit } from "@/components/score-header";
 import { PaperTabPlayhead, ScorePlayhead } from "@/components/score-playhead";
 import type { DialogFeedback } from "@/components/studio-dialog";
 import type { Voicings } from "@/chord-diagram";
-import { hitTestScore, scorePaperWidth, type Score, type ScoreLayout } from "@/score";
+import { hitTestScore, scoreDisplayHeight, scorePaperWidth, type Score, type ScoreLayout } from "@/score";
 import type { GuitarTone, Message, OpenScore, TabPlacement } from "@/session";
 import { tabTitle } from "@/tab";
 import type { ActiveLyricDraft } from "@/lyric-draft";
@@ -136,7 +137,7 @@ export const ScorePaperStage = memo(function ScorePaperStage({
   const isBlankScore = mode === "compose"
     && current.score.Lines.every((line) => !line.Text.trim() && !line.Chords.length && !line.PartTitle?.trim())
     && current.score.TabSections.length === 0;
-
+  usePerfCommit("ScorePaperStage");
   return (
     <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-[var(--score-paper)] text-foreground" style={{ boxShadow: "var(--shadow-paper)" }}>
       {mode === "compose" && (
@@ -207,43 +208,35 @@ export const ScorePaperStage = memo(function ScorePaperStage({
             </div>
           </div>
         )}
-        <div className="score-preview mx-auto"
-          onPointerLeave={() => setTabHover(undefined)}
-          style={{ width: (layout?.paperWidth ?? scorePaperWidth) * activeZoom / 100 }}>
+        <div className="score-preview mx-auto" onPointerLeave={() => setTabHover(undefined)}
+          style={{ width: (layout?.paperWidth ?? scorePaperWidth) * activeZoom / 100, "--score-px": `${activeZoom / 100}px` } as React.CSSProperties}>
           <ContextMenu.Root>
             <ContextMenu.Trigger asChild disabled={busy || mode !== "compose"}>
-              <canvas ref={canvas} id="score" role="img"
-                onPointerMove={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const hit = mode === "compose" && !busy && layout && rect.width && rect.height
-                    ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
-                      (event.clientX - rect.left) / rect.width) : null;
-                  setTabHover((previous) => hit?.kind !== "tab" ? undefined
-                    : previous?.top === hit.top && previous.height === hit.height && previous.tabSection === hit.tabSection ? previous
-                      : { top: hit.top, height: hit.height, tabSection: hit.tabSection });
-                }}
-                onContextMenu={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const hit = layout && rect.width > 0 && rect.height > 0
-                    ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
-                      (event.clientX - rect.left) / rect.width) : null;
-                  if (hit?.kind !== "tab") { event.preventDefault(); return; }
-                  setTabMenu(hit.tabSection);
-                }}
-                onClick={(event) => {
-                  if (!layout || mode !== "compose" || busy) return;
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  if (rect.height <= 0) return;
-                  const hit = hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined,
-                    (event.clientX - rect.left) / rect.width);
-                  if (!hit) return;
-                  if (hit.kind === "line") {
-                    setFocusLine((prev) => prev?.index === hit.lineIndex
-                      ? prev : { index: hit.lineIndex, seq: (prev?.seq ?? 0) + 1 });
-                  } else {
-                    setTabTarget(hit.tabSection);
-                  }
-                }} />
+              <div className="overflow-hidden" style={layout ? { height: scoreDisplayHeight(layout, paged) * activeZoom / 100 } : undefined}>
+                <canvas ref={canvas} id="score" role="img"
+                  onPointerMove={(event) => {
+                    const rect = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
+                    const hit = mode === "compose" && !busy && layout && rect.width && rect.height
+                      ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined, (event.clientX - rect.left) / rect.width) : null;
+                    setTabHover((previous) => hit?.kind !== "tab" ? undefined : previous?.top === hit.top && previous.height === hit.height && previous.tabSection === hit.tabSection ? previous : { top: hit.top, height: hit.height, tabSection: hit.tabSection });
+                  }}
+                  onContextMenu={(event) => {
+                    const rect = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
+                    const hit = layout && rect.width > 0 && rect.height > 0
+                      ? hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined, (event.clientX - rect.left) / rect.width) : null;
+                    if (hit?.kind !== "tab") { event.preventDefault(); return; }
+                    setTabMenu(hit.tabSection);
+                  }}
+                  onClick={(event) => {
+                    if (!layout || mode !== "compose" || busy) return;
+                    const rect = (event.currentTarget.parentElement ?? event.currentTarget).getBoundingClientRect();
+                    if (rect.height <= 0) return;
+                    const hit = hitTestScore(layout, (event.clientY - rect.top) / rect.height, paged ? pageIndex : undefined, (event.clientX - rect.left) / rect.width);
+                    if (!hit) return;
+                    if (hit.kind === "line") setFocusLine((prev) => prev?.index === hit.lineIndex ? prev : { index: hit.lineIndex, seq: (prev?.seq ?? 0) + 1 });
+                    else setTabTarget(hit.tabSection);
+                  }} />
+              </div>
             </ContextMenu.Trigger>
             {tabMenu !== null && current.score.TabSections[tabMenu] && (
               <ContextMenu.Portal>
@@ -339,11 +332,11 @@ export const ScorePaperStage = memo(function ScorePaperStage({
                 if (edited) setRevealLine(index);
                 return edited;
               }}
-              editChord={(lineIndex, edit) => mutate("edit_chord", { lineIndex, edit },
+              editChord={(lineIndex, edit, onApplied) => mutate("edit_chord", { lineIndex, edit },
                 edit.kind === "remove" ? "已删除和弦。" : edit.kind === "setVoicing" ? "已切换把位。"
                   : edit.kind === "pasteLine" ? (edit.wholePart ? "已粘贴和弦到本段全部句。" : `已粘贴和弦到第 ${lineIndex + 1} 句。`)
                   : edit.kind === "replaceAll" ? "已批量替换全曲和弦。"
-                  : edit.kind === "clearAll" ? "已清空歌词和弦标记。" : "已保存和弦。")}
+                  : edit.kind === "clearAll" ? "已清空歌词和弦标记。" : "已保存和弦。", undefined, onApplied)}
               moveChord={(lineIndex, chordIndex, position, beforeChar, targetLineIndex) =>
                 mutate("move_chord", { request: { lineIndex, chordIndex, position, beforeChar, targetLineIndex } }, "已移动和弦。")} />
           )}

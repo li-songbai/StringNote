@@ -204,6 +204,102 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
     setStatus("listening");
   }
 
+  function suppressTransient(curRms: number, now: number) {
+    const env = envelope.current;
+    const prevRms = env.prevRms;
+    const prev2Rms = env.prev2Rms;
+    env.prev2Rms = prevRms;
+    env.prevRms = curRms;
+
+    // 1. Left-hand mute gate: abrupt RMS cliff (>58% drop in 35ms or >72% in 70ms) indicates
+    // intentional string damping; clear immediately and ignore residual body/touch harmonics for 180ms.
+    const muted = (prevRms > 0.01 && curRms < prevRms * 0.42)
+      || (prev2Rms > 0.014 && curRms < prev2Rms * 0.28);
+    if (muted) {
+      env.peakRms = 0;
+      env.attackBlankUntil = 0;
+      env.muteBlankUntil = now + 180;
+      if (stability.current.reading || stability.current.pending) resetReading();
+      return true;
+    }
+
+    // 2. Pluck-attack blanking: sudden sharp RMS climb indicates pick/finger attack transient
+    // (especially wound bass strings like 5th string A2 where pitch starts +10..25 cents sharp
+    // and the buffer holds half-silence). Skip ~125ms so the needle lands on the settled pitch.
+    if (curRms > Math.max(prevRms, 0.004) * 2.1 && curRms > 0.012) {
+      env.peakRms = curRms;
+      env.muteBlankUntil = 0;
+      env.attackBlankUntil = now + 125;
+      stability.current.pending = null;
+      return true;
+    }
+
+    env.peakRms = Math.max(curRms, env.peakRms * 0.982);
+    if (now < env.muteBlankUntil || now < env.attackBlankUntil) return true;
+
+    // 3. Relative decay floor: once sustain falls >21 dB below the pluck's peak, stop tracking
+    // weak residual body/sympathetic overtones.
+    if (env.peakRms > 0.015 && curRms < env.peakRms * 0.09) {
+      if (++stability.current.misses >= 6 && stability.current.reading) resetReading();
+      return true;
+    }
+    return false;
+  }
+
+  function acquirePitch(target: ReturnType<typeof targetPitch>, frequency: number, lockSpread: number) {
+    const pending = stability.current.pending;
+    if (
+      pending
+      && pending.midi === target.midi
+      && pending.string === target.string
+      && Math.abs(pending.cents[pending.cents.length - 1] - target.cents) <= lockSpread
+    ) {
+      const nextCents = [...pending.cents, target.cents];
+      const nextFreqs = [...pending.freqs, frequency];
+      if (nextCents.length >= 3) {
+        const initCents = medianNumber(nextCents);
+        const initFreq = medianNumber(nextFreqs);
+        const result: Reading = { ...target, frequency: initFreq, cents: initCents };
+        stability.current = {
+          reading: result,
+          misses: 0,
+          tunedString: Math.abs(initCents) <= 5 && result.string !== null ? result.string : null,
+          tunedFrames: Math.abs(initCents) <= 5 && result.string !== null ? 1 : 0,
+          recentCents: nextCents,
+          recentFreq: nextFreqs,
+          pending: null,
+        };
+        targetAngleRef.current = centsToNeedleAngle(result.cents);
+        setReading(result);
+      } else {
+        stability.current.pending = { midi: target.midi, string: target.string, cents: nextCents, freqs: nextFreqs };
+      }
+    } else {
+      stability.current.pending = { midi: target.midi, string: target.string, cents: [target.cents], freqs: [frequency] };
+    }
+  }
+
+  function publishStablePitch(result: Reading, recentCents: number[], recentFreq: number[]) {
+    const inTune = Math.abs(result.cents) <= 5 && result.string !== null;
+    const sameString = inTune && stability.current.tunedString === result.string;
+    const nextFrames = inTune ? (sameString ? stability.current.tunedFrames + 1 : 1) : 0;
+    stability.current = {
+      reading: result,
+      misses: 0,
+      tunedString: inTune ? result.string : null,
+      tunedFrames: nextFrames,
+      recentCents,
+      recentFreq,
+      pending: null,
+    };
+    targetAngleRef.current = centsToNeedleAngle(result.cents);
+    if (inTune && result.string !== null && nextFrames >= 14) {
+      const idx = result.string;
+      setTunedStrings((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
+    }
+    setReading(result);
+  }
+
   const sampleLive = useEffectEvent(() => {
     const active = deviceController.activeCapture;
     if (!active?.analyser || !active.samples || !validCalibration) return;
@@ -220,44 +316,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
     const curRms = recentSignalRms(active.samples, sampleRate, 0.035);
     targetLevelRef.current = signalLevel(active.samples, sampleRate);
 
-    const env = envelope.current;
-    const prevRms = env.prevRms;
-    const prev2Rms = env.prev2Rms;
-    env.prev2Rms = prevRms;
-    env.prevRms = curRms;
-
-    // 1. Left-hand mute gate: abrupt RMS cliff (>58% drop in 35ms or >72% in 70ms) indicates
-    // intentional string damping; clear immediately and ignore residual body/touch harmonics for 180ms.
-    const muted = (prevRms > 0.01 && curRms < prevRms * 0.42)
-      || (prev2Rms > 0.014 && curRms < prev2Rms * 0.28);
-    if (muted) {
-      env.peakRms = 0;
-      env.attackBlankUntil = 0;
-      env.muteBlankUntil = now + 180;
-      if (stability.current.reading || stability.current.pending) resetReading();
-      return;
-    }
-
-    // 2. Pluck-attack blanking: sudden sharp RMS climb indicates pick/finger attack transient
-    // (especially wound bass strings like 5th string A2 where pitch starts +10..25 cents sharp
-    // and the buffer holds half-silence). Skip ~125ms so the needle lands on the settled pitch.
-    if (curRms > Math.max(prevRms, 0.004) * 2.1 && curRms > 0.012) {
-      env.peakRms = curRms;
-      env.muteBlankUntil = 0;
-      env.attackBlankUntil = now + 125;
-      stability.current.pending = null;
-      return;
-    }
-
-    env.peakRms = Math.max(curRms, env.peakRms * 0.982);
-    if (now < env.muteBlankUntil || now < env.attackBlankUntil) return;
-
-    // 3. Relative decay floor: once sustain falls >21 dB below the pluck's peak, stop tracking
-    // weak residual body/sympathetic overtones.
-    if (env.peakRms > 0.015 && curRms < env.peakRms * 0.09) {
-      if (++stability.current.misses >= 6 && stability.current.reading) resetReading();
-      return;
-    }
+    if (suppressTransient(curRms, now)) return;
 
     const bounds = strings && locked === null
       ? { minMidi: Math.min(...strings) - 4, maxMidi: Math.max(...strings) + 4 }
@@ -281,77 +340,13 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
 
     // Require 3 steady frames (~105ms after attack blank) before initial lock or switching strings,
     // so residual transients or single-frame reflections never jerk the needle.
-    if (!previous) {
-      const pending = stability.current.pending;
-      if (
-        pending
-        && pending.midi === target.midi
-        && pending.string === target.string
-        && Math.abs(pending.cents[pending.cents.length - 1] - target.cents) <= lockSpread
-      ) {
-        const nextCents = [...pending.cents, target.cents];
-        const nextFreqs = [...pending.freqs, pitch.frequency];
-        if (nextCents.length >= 3) {
-          const initCents = medianNumber(nextCents);
-          const initFreq = medianNumber(nextFreqs);
-          const result: Reading = { ...target, frequency: initFreq, cents: initCents };
-          stability.current = {
-            reading: result,
-            misses: 0,
-            tunedString: Math.abs(initCents) <= 5 && result.string !== null ? result.string : null,
-            tunedFrames: Math.abs(initCents) <= 5 && result.string !== null ? 1 : 0,
-            recentCents: nextCents,
-            recentFreq: nextFreqs,
-            pending: null,
-          };
-          targetAngleRef.current = centsToNeedleAngle(result.cents);
-          setReading(result);
-        } else {
-          stability.current.pending = { midi: target.midi, string: target.string, cents: nextCents, freqs: nextFreqs };
-        }
-      } else {
-        stability.current.pending = { midi: target.midi, string: target.string, cents: [target.cents], freqs: [pitch.frequency] };
-      }
-      return;
-    }
+    if (!previous) return acquirePitch(target, pitch.frequency, lockSpread);
 
     const sameStream = previous.midi === target.midi
       && previous.string === target.string
       && Math.abs(previous.cents - target.cents) <= 45;
 
-    if (!sameStream) {
-      const pending = stability.current.pending;
-      if (
-        pending
-        && pending.midi === target.midi
-        && pending.string === target.string
-        && Math.abs(pending.cents[pending.cents.length - 1] - target.cents) <= 22
-      ) {
-        const nextCents = [...pending.cents, target.cents];
-        const nextFreqs = [...pending.freqs, pitch.frequency];
-        if (nextCents.length >= 3) {
-          const initCents = medianNumber(nextCents);
-          const initFreq = medianNumber(nextFreqs);
-          const result: Reading = { ...target, frequency: initFreq, cents: initCents };
-          stability.current = {
-            reading: result,
-            misses: 0,
-            tunedString: Math.abs(initCents) <= 5 && result.string !== null ? result.string : null,
-            tunedFrames: Math.abs(initCents) <= 5 && result.string !== null ? 1 : 0,
-            recentCents: nextCents,
-            recentFreq: nextFreqs,
-            pending: null,
-          };
-          targetAngleRef.current = centsToNeedleAngle(result.cents);
-          setReading(result);
-        } else {
-          stability.current.pending = { midi: target.midi, string: target.string, cents: nextCents, freqs: nextFreqs };
-        }
-      } else {
-        stability.current.pending = { midi: target.midi, string: target.string, cents: [target.cents], freqs: [pitch.frequency] };
-      }
-      return;
-    }
+    if (!sameStream) return acquirePitch(target, pitch.frequency, 22);
 
     const windowCap = isBass ? 8 : 6;
     const recentCents = [...stability.current.recentCents.slice(-windowCap), target.cents];
@@ -370,24 +365,7 @@ export function Tuner({ onClose, compactAndroid = false }: { onClose: () => void
       cents: previous.cents + (medianCents - previous.cents) * alpha,
     };
 
-    const inTune = Math.abs(result.cents) <= 5 && result.string !== null;
-    const sameString = inTune && stability.current.tunedString === result.string;
-    const nextFrames = inTune ? (sameString ? stability.current.tunedFrames + 1 : 1) : 0;
-    stability.current = {
-      reading: result,
-      misses: 0,
-      tunedString: inTune ? result.string : null,
-      tunedFrames: nextFrames,
-      recentCents,
-      recentFreq,
-      pending: null,
-    };
-    targetAngleRef.current = centsToNeedleAngle(result.cents);
-    if (inTune && result.string !== null && nextFrames >= 14) {
-      const idx = result.string;
-      setTunedStrings((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
-    }
-    setReading(result);
+    publishStablePitch(result, recentCents, recentFreq);
   });
 
   useEffect(() => {

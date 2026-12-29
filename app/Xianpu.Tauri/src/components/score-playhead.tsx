@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { scorePageForTabPosition, tabPreviewBoxes, type ScoreLayout } from "@/score";
 import { usePlaybackClock, type GuideVisit } from "@/session";
 import { tabColumnOffset } from "@/tab";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { scrollPlayheadElementToAnchor, type PlayheadScrollBounds } from "@/playhead-scroll";
 
 const MANUAL_SCROLL_YIELD_MS = 2600;
@@ -70,6 +71,7 @@ export function PaperTabPlayhead({
   const [position, setPosition] = useState<{ bar: number; column: number }>();
   const highlight = useRef<HTMLDivElement>(null);
   const lastRowKey = useRef<string | null>(null);
+  const lastReportedPos = useRef<{ bar: number; column: number } | null>(null);
   const manualPauseUntil = useManualScrollYield(active && !paused && follow && position !== undefined, highlight);
   const boxes = useMemo(() => tabPreviewBoxes(layout, section, page), [layout, page, section]);
 
@@ -77,6 +79,7 @@ export function PaperTabPlayhead({
     if (!active) {
       setPosition(undefined);
       lastRowKey.current = null;
+      lastReportedPos.current = null;
       return;
     }
     let disposed = false;
@@ -87,16 +90,20 @@ export function PaperTabPlayhead({
         if (disposed) return;
         if (status.kind === "finished") { finished(); return; }
         if (status.kind === "playing" || status.kind === "paused") {
-          setPosition((previous) => previous?.bar === status.bar && previous.column === status.column
-            ? previous : { bar: status.bar, column: status.column });
-          onPositionChange?.({ bar: status.bar, column: status.column });
+          const changed = lastReportedPos.current?.bar !== status.bar || lastReportedPos.current?.column !== status.column;
+          if (changed) {
+            const next = { bar: status.bar, column: status.column };
+            lastReportedPos.current = next;
+            setPosition(next);
+            onPositionChange?.(next);
+          }
           if (status.kind === "paused" && !paused) onStatusChange?.(true);
           if (status.kind === "playing" && paused) onStatusChange?.(false);
           if (status.kind === "paused") return;
         } else if (status.kind === "countIn" && status.paused) {
           return;
         }
-        if (!paused) timer = setTimeout(poll, 35);
+        if (!paused) timer = setTimeout(poll, status.kind === "countIn" ? 120 : 60);
       } catch {
         if (!disposed) finished();
       }
@@ -168,12 +175,49 @@ function visitAt(visits: GuideVisit[], seconds: number) {
   return visits[low] && visits[low].start <= seconds ? low : -1;
 }
 
+function resolveVisitColumn(visit: GuideVisit | undefined, seconds: number | null): number {
+  if (!visit || seconds === null) return -1;
+  const span = visit.columns.find(([start, end]) => seconds >= start && seconds < end);
+  return span ? span[2] + (span[3] - span[2]) * (seconds - span[0]) / (span[1] - span[0]) : -1;
+}
+
+/**
+ * Isolated 60 FPS leaf subscriber for the moving playhead hairline (B1/B4).
+ * Keeps the parent ScorePlayhead bar hit grid from reconciling on every animation frame.
+ */
+function ScorePlayheadCursor({
+  box,
+  visit,
+}: {
+  box: ReturnType<typeof tabPreviewBoxes>[number];
+  visit: GuideVisit;
+}) {
+  const seconds = usePlaybackClock((state) => state.seconds);
+  const column = resolveVisitColumn(visit, seconds);
+  if (column < box.first || column >= box.end) return null;
+  const cursor = tabColumnOffset(box, column) * 100 / box.width;
+  return <span className="score-cursor" aria-hidden="true" style={{ left: `${cursor}%` }} />;
+}
+
 export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapMode }: {
   layout: ScoreLayout; page?: number; showPage: (page: number) => void; follow: boolean;
   tapMode: "off" | "pickA" | "pickB"; setTapMode: (mode: "off" | "pickA" | "pickB") => void;
 }) {
   const guide = usePlaybackClock((state) => state.guide);
-  const seconds = usePlaybackClock((state) => state.seconds);
+  const hasSeconds = usePlaybackClock((state) => state.seconds !== null);
+  const index = usePlaybackClock((state) => (state.guide && state.seconds !== null ? visitAt(state.guide.visits, state.seconds) : -1));
+  const boxes = useMemo(() => guide ? Array.from(new Set(guide.visits.map((visit) => visit.section))).flatMap((section) =>
+    tabPreviewBoxes(layout, section, page).map((box) => ({ ...box, section })),
+  ) : [], [guide, layout, page]);
+  const activeBoxIndex = usePlaybackClock((state) => {
+    if (!state.guide || state.seconds === null) return -1;
+    const visitIdx = visitAt(state.guide.visits, state.seconds);
+    const visit = state.guide.visits[visitIdx];
+    const col = resolveVisitColumn(visit, state.seconds);
+    if (!visit || col < 0) return -1;
+    return boxes.findIndex((box) => box.section === visit.section && box.bar === visit.bar && box.first <= col && col < box.end);
+  });
+  usePerfCommit("ScorePlayhead");
   const anchor = useRef<{ visits: GuideVisit[]; index: number } | null>(null);
   const currentBar = useRef<HTMLButtonElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -184,18 +228,10 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
   const suppressClick = useRef(false);
   const [selection, setSelection] = useState<{ visits: GuideVisit[]; first: number; last: number } | null>(null);
   const dragging = selection !== null && selection.visits === guide?.visits;
-  const boxes = useMemo(() => guide ? Array.from(new Set(guide.visits.map((visit) => visit.section))).flatMap((section) =>
-    tabPreviewBoxes(layout, section, page).map((box) => ({ ...box, section })),
-  ) : [], [guide, layout, page]);
-  const index = guide && seconds !== null ? visitAt(guide.visits, seconds) : -1;
   const active = guide?.visits[index];
-  const span = seconds === null ? undefined : active?.columns.find(([start, end]) => seconds >= start && seconds < end);
-  const column = span && seconds !== null ? span[2] + (span[3] - span[2]) * (seconds - span[0]) / (span[1] - span[0]) : -1;
-  const visibleBox = active && column >= 0 ? boxes.find((box) =>
-    box.section === active.section && box.bar === active.bar && box.first <= column && column < box.end,
-  ) : undefined;
-  const nextPage = follow && !guide?.idle && !dragging && !visibleBox && page !== undefined && active && column >= 0
-    ? scorePageForTabPosition(layout, active.section, active.bar, column) : -1;
+  const visibleBox = activeBoxIndex >= 0 ? boxes[activeBoxIndex] : undefined;
+  const nextPage = follow && !guide?.idle && !dragging && !visibleBox && page !== undefined && active
+    ? scorePageForTabPosition(layout, active.section, active.bar, active.columns[0]?.[2] ?? 0) : -1;
   useEffect(() => {
     if (nextPage >= 0 && nextPage !== page) showPage(nextPage);
   }, [nextPage, page, showPage]);
@@ -251,15 +287,18 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
     setSelection(null);
   }, [guide, page]);
 
-  if (!guide || seconds === null) return null;
-  const loop = guide.loop;
-  const loopBars = new Set(loop ? guide.visits
-    .filter((visit) => visit.start < loop[1] && visit.end > loop[0]).map((visit) => `${visit.section}:${visit.bar}`) : []);
+  const loopBars = useMemo(() => {
+    const loop = guide?.loop;
+    return new Set(loop && guide ? guide.visits
+      .filter((visit) => visit.start < loop[1] && visit.end > loop[0]).map((visit) => `${visit.section}:${visit.bar}`) : []);
+  }, [guide]);
 
-  const selectedBars = new Set(dragging && selection
+  const selectedBars = useMemo(() => new Set(dragging && selection && guide
     ? guide.visits.slice(Math.min(selection.first, selection.last), Math.max(selection.first, selection.last) + 1)
       .map((visit) => `${visit.section}:${visit.bar}`)
-    : []);
+    : []), [dragging, guide, selection]);
+
+  if (!guide || !hasSeconds) return null;
 
   function nearestVisit(section: number, bar: number, reference: number) {
     if (!guide) return -1;
@@ -331,7 +370,6 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
   return <div ref={layer} className="score-playhead">
     {boxes.map((box) => {
       const visible = visibleBox === box;
-      const cursor = visible ? tabColumnOffset(box, column) * 100 / box.width : 0;
       const id = `${box.section}:${box.bar}`;
       return <button key={`${id}:${box.first}`} ref={visible ? currentBar : null} type="button" className="score-bar-hit"
         data-section={box.section} data-bar={box.bar}
@@ -355,7 +393,7 @@ export function ScorePlayhead({ layout, page, showPage, follow, tapMode, setTapM
           choose(box.section, box.bar, event.shiftKey);
         }}
         style={{ left: `${box.xPercent}%`, top: `${box.yPercent}%`, width: `${box.widthPercent}%`, height: `${box.heightPercent}%` }}>
-        {visible && <span className="score-cursor" aria-hidden="true" style={{ left: `${cursor}%` }} />}
+        {visible && active && <ScorePlayheadCursor box={box} visit={active} />}
       </button>;
     })}
   </div>;

@@ -27,6 +27,15 @@ import {
   type ExportFormat,
 } from "@/services/score-export";
 import {
+  confirmDuplicateImportIfNeeded,
+  extractTitleFromJsonBytes,
+  precheckJsonImportFile,
+  prepareGenericImportFile,
+  stripScoreExtension,
+} from "@/services/import-duplicate";
+import { invoke } from "@tauri-apps/api/core";
+import type { LibrarySummary } from "@/api/studio-types";
+import {
   createScoreImport,
   type ImportPipelineOutcome,
   type ScoreImportService,
@@ -40,10 +49,9 @@ import type { ChangeEvent, Dispatch, RefObject, SetStateAction } from "react";
 import type { GuitarProImport } from "@/guitar-pro";
 import type { DeckBridgeInput } from "@/real-song-deck";
 import { retryDynamicImport } from "@/services/lazy-module";
-import { drawScore, type Score, type ScoreLayout } from "@/score";
+import { type Score, type ScoreLayout } from "@/score";
 import { useSession, type Message, type OpenScore } from "@/session";
-import { decodeShareInput, embedScoreInPng, looksLikeShareInput } from "@/share-code";
-import { namedUpload, takeFile, upload } from "@/api/studio-types";
+import { takeFile, upload } from "@/api/studio-types";
 import { isAndroidUi } from "@/platform/android";
 import { usePlatform } from "@/platform";
 import { maintainRealSongDeck } from "@/real-song-deck";
@@ -67,6 +75,16 @@ export interface UseScoreIoOptions {
   setCategory: Dispatch<SetStateAction<string>>;
   setOpenedVersion: Dispatch<SetStateAction<number>>;
   message: Message;
+}
+
+function confirmDuplicateLibraryImport(sourceLabel: string, incomingTitle: string, hasBacking = false): Promise<boolean> {
+  return confirmDuplicateImportIfNeeded({
+    sourceLabel,
+    incomingTitle,
+    hasBacking,
+    searchLibrary: (query) => invoke<LibrarySummary[]>("search_library", { query, favoritesOnly: false, backingOnly: false, category: null, sort: "recent" }),
+    confirmFn: (msg, title) => confirm(msg, { title, kind: "warning" }),
+  });
 }
 
 export function useScoreIo({
@@ -141,11 +159,8 @@ export function useScoreIo({
       };
     },
     renderPng: async (layout, score) => {
-      const { canvasPng } = await retryDynamicImport(() => import("@/print"));
-      const output = document.createElement("canvas");
-      drawScore(output, layout);
-      const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
-      return embedScoreInPng(rawPng, score);
+      const { renderScorePng } = await retryDynamicImport(() => import("@/print"));
+      return renderScorePng(layout, score);
     },
     renderPdf: async (layout, onProgress) => {
       const { renderPdf } = await retryDynamicImport(() => import("@/print"));
@@ -235,6 +250,7 @@ export function useScoreIo({
         const { convertGuitarPro } = await retryDynamicImport(() => import("@/guitar-pro"));
         return convertGuitarPro(imported, imported.tracks[index]);
       },
+      confirm: (converted) => confirmDuplicateLibraryImport(`Guitar Pro「${imported.name}」`, extractTitleFromJsonBytes(converted.bytes, imported.name), false),
       persist: (converted, seq) => importScoreBytesCommand(converted.bytes, seq),
       onCommitted: (opened) => {
         setGuitarPro(undefined);
@@ -248,8 +264,24 @@ export function useScoreIo({
     });
   }
 
+  async function importJsonFile(file: File) {
+    const precheck = await perform(() => precheckJsonImportFile(file));
+    if (!precheck) return;
+    if (precheck.isLegacy) {
+      if (!(await beforeImport())) return;
+      void perform(async () => { setGuitarPro(undefined); await importLegacyBytes(precheck.bytes); });
+      return;
+    }
+    await scoreImport.runImport({
+      reason: "import",
+      confirm: () => confirmDuplicateLibraryImport(`文件「${file.name}」`, precheck.title, false),
+      persist: (_prepared, seq) => { setGuitarPro(undefined); return importScoreBytesCommand(precheck.bytes, seq); },
+      successMessage: `已打开 ${file.name}，并存入曲库。`,
+    });
+  }
+
   async function importFile(file: File) {
-    if (busyRef.current || scoreImport.isImporting()) {
+    if (busyRef.current || scoreActivation.isRestoring() || scoreImport.isImporting()) {
       message("其他任务正在进行，请稍后重试。", true);
       return;
     }
@@ -277,39 +309,7 @@ export function useScoreIo({
       });
       return;
     }
-    if (/\.json$/i.test(file.name)) {
-      const precheck = await perform(async () => {
-        const bytes = await upload(file, 64);
-        let document: unknown;
-        try {
-          document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
-        } catch {
-          // Let the shared importer report the same format error as a native file open.
-        }
-        const isLegacy = Boolean(
-          document && typeof document === "object" && (Object.hasOwn(document, "Songs") || Object.hasOwn(document, "songs")),
-        );
-        return { bytes, isLegacy };
-      });
-      if (!precheck) return;
-      if (precheck.isLegacy) {
-        if (!(await beforeImport())) return;
-        void perform(async () => {
-          setGuitarPro(undefined);
-          await importLegacyBytes(precheck.bytes);
-        });
-        return;
-      }
-      await scoreImport.runImport({
-        reason: "import",
-        persist: (_prepared, seq) => {
-          setGuitarPro(undefined);
-          return importScoreBytesCommand(precheck.bytes, seq);
-        },
-        successMessage: `已打开 ${file.name}，并存入曲库。`,
-      });
-      return;
-    }
+    if (/\.json$/i.test(file.name)) { return importJsonFile(file); }
     if (/\.(png|jpe?g|webp)$/i.test(file.name)) {
       await scoreImport.runImport({
         reason: "import",
@@ -320,6 +320,7 @@ export function useScoreIo({
           const { decodeScoreFromImageBytes } = await retryDynamicImport(() => import("@/share-card"));
           return decodeScoreFromImageBytes(bytes, file.type || "image/png");
         },
+        confirm: (extracted) => confirmDuplicateLibraryImport(`曲谱图片「${file.name}」`, extracted.Title || stripScoreExtension(file.name), false),
         persist: (extracted, seq) => importScoreBytesCommand(
           new TextEncoder().encode(JSON.stringify(extracted)),
           seq,
@@ -328,23 +329,14 @@ export function useScoreIo({
       });
       return;
     }
-    const lyric = /\.(lrc|txt)$/i.test(file.name);
     await scoreImport.runImport({
       reason: "import",
       parseStage: "read",
       preflight: async () => {
         setGuitarPro(undefined);
-        const bytes = await upload(file, lyric ? 2 : 64);
-        if (lyric) {
-          const text = new TextDecoder().decode(bytes);
-          if (/\.txt$/i.test(file.name) && (looksLikeShareInput(text) || text.includes("【弦笺曲谱】"))) {
-            const score = await decodeShareInput(text);
-            return { kind: "score" as const, bytes: new TextEncoder().encode(JSON.stringify(score)) };
-          }
-          return { kind: "lyrics" as const, bytes: namedUpload(file.name.slice(0, -4), bytes) };
-        }
-        return { kind: "score" as const, bytes };
+        return prepareGenericImportFile(file);
       },
+      confirm: (prepared) => confirmDuplicateLibraryImport(`文件「${file.name}」`, prepared.title, prepared.isPack),
       persist: (prepared, seq) => (
         prepared.kind === "lyrics"
           ? importLyricsBytesCommand(prepared.bytes, seq)
@@ -469,7 +461,7 @@ export function useScoreIo({
   }
 
   async function acceptAndroidPack(token: string, name: string): Promise<boolean> {
-    if (busyRef.current || androidIncomingInFlight.current || scoreImport.isImporting()) return false;
+    if (busyRef.current || scoreActivation.isRestoring() || androidIncomingInFlight.current || scoreImport.isImporting()) return false;
     androidIncomingInFlight.current = true;
     try {
       let accepted: boolean;

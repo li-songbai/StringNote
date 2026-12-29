@@ -42,6 +42,30 @@ export interface BackingBindingPorts {
 
 const MAX_BACKING_BYTES = 64 * 1024 * 1024;
 
+function reportLegacyBinding(result: LegacyBackingImportResult, scopedTarget: OpenScore | null, message: Message) {
+  if (scopedTarget !== null) {
+    message(
+      result.boundIds.length
+        ? "已补绑当前曲谱的旧伴奏。"
+        : result.alreadyBound
+          ? "当前曲谱已有伴奏，未覆盖。"
+          : result.unavailable
+            ? "找到了对应的旧记录，但原音频缺失或校验失败。"
+            : "这份旧库没有当前曲谱的伴奏记录。",
+    );
+  } else {
+    const skipped = [
+      result.alreadyBound ? `已有绑定 ${result.alreadyBound} 条` : "",
+      result.unmatched ? `未匹配旧曲谱 ID ${result.unmatched} 条` : "",
+      result.unavailable ? `音频缺失、校验失败或无法播放 ${result.unavailable} 条` : "",
+      result.independentExisting ? `已有独立真歌 ${result.independentExisting} 首` : "",
+    ].filter(Boolean);
+    message(
+      `已补绑 ${result.boundIds.length} 首曲谱的伴奏、补迁 ${result.independentAdded} 首独立真歌${skipped.length ? `；跳过：${skipped.join("，")}` : ""}。`,
+    );
+  }
+}
+
 export function createBackingBinding(ports: BackingBindingPorts) {
   const deduper = createErrorDeduper();
 
@@ -52,8 +76,8 @@ export function createBackingBinding(ports: BackingBindingPorts) {
   }
 
   function isSameTarget(expected: OpenScore): boolean {
-    const current = ports.session.getState().current;
-    return current === expected && current.id === expected.id && current.revision === expected.revision;
+    const { current, writePaused } = ports.session.getState();
+    return !writePaused && current === expected && current.id === expected.id && current.revision === expected.revision;
   }
 
   function targetChangedError(stageLabel: string): IoErrorInfo {
@@ -324,27 +348,7 @@ export function createBackingBinding(ports: BackingBindingPorts) {
         }
       }
 
-      if (scopedTarget !== null) {
-        ports.message(
-          result.boundIds.length
-            ? "已补绑当前曲谱的旧伴奏。"
-            : result.alreadyBound
-              ? "当前曲谱已有伴奏，未覆盖。"
-              : result.unavailable
-                ? "找到了对应的旧记录，但原音频缺失或校验失败。"
-                : "这份旧库没有当前曲谱的伴奏记录。",
-        );
-      } else {
-        const skipped = [
-          result.alreadyBound ? `已有绑定 ${result.alreadyBound} 条` : "",
-          result.unmatched ? `未匹配旧曲谱 ID ${result.unmatched} 条` : "",
-          result.unavailable ? `音频缺失、校验失败或无法播放 ${result.unavailable} 条` : "",
-          result.independentExisting ? `已有独立真歌 ${result.independentExisting} 首` : "",
-        ].filter(Boolean);
-        ports.message(
-          `已补绑 ${result.boundIds.length} 首曲谱的伴奏、补迁 ${result.independentAdded} 首独立真歌${skipped.length ? `；跳过：${skipped.join("，")}` : ""}。`,
-        );
-      }
+      reportLegacyBinding(result, scopedTarget, ports.message);
 
       return { status: "legacy_bound", result, refreshedScore };
     } catch (rawError) {

@@ -4,8 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { selectedVoicing, validVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "@/chord-diagram";
 import type { GuitarTone } from "@/session";
 import { Button } from "@/components/ui/button";
-import { AddPaletteChord } from "./add-palette-chord";
+import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import { StudioInspector, type DialogFeedback } from "./studio-dialog";
+
+const AddPaletteChord = lazyWithRetry(() => import("./add-palette-chord").then((m) => ({ default: m.AddPaletteChord })));
 
 export function FingeringAssist({ name, keyName, cached, existing, nonstandard, capo, tone,
   busy, feedback, close, apply, preview, manualFirst = false }: {
@@ -48,10 +50,14 @@ export function FingeringAssist({ name, keyName, cached, existing, nonstandard, 
     try { return await apply(entry, include); } finally { setSaving(false); }
   };
 
-  if (manual) return <AddPaletteChord keyName={keyName} initial={{
-    key: keyName, name, frets: selected?.frets ?? null, fingers: selected?.fingers
-  }} placementOnly nonstandardTuning={nonstandard} capo={capo} tone={tone}
-    busy={locked} feedback={feedback} close={close} save={write} />;
+  if (manual) return (
+    <LazyModuleBoundary label="手画指法" fallback={null}>
+      <AddPaletteChord keyName={keyName} initial={{
+        key: keyName, name, frets: selected?.frets ?? null, fingers: selected?.fingers
+      }} placementOnly nonstandardTuning={nonstandard} capo={capo} tone={tone}
+        busy={locked} feedback={feedback} close={close} save={write} />
+    </LazyModuleBoundary>
+  );
 
   const waiting = !nonstandard && !cached?.length && !complete;
   async function audition() {

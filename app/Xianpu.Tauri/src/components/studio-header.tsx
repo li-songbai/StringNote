@@ -172,7 +172,7 @@ export function StudioHeader({
                   disabled={busy}
                   onClick={onOpenRehearsalSetlist}
                   title="查看或编辑排练曲单"
-                  className={`inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 ${
+                  className={`studio-song-scope-badge inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 ${
                     songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
                   }`}
                 >
@@ -181,7 +181,7 @@ export function StudioHeader({
               ) : (
                 <span
                   title={songScope.outsideScope ? songScope.prevHint : `当前切歌范围：${songScope.badge}`}
-                  className={`inline-flex h-6 shrink-0 items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums ${
+                  className={`studio-song-scope-badge inline-flex h-6 shrink-0 items-center rounded px-1.5 text-[11.5px] font-medium tabular-nums ${
                     songScope.outsideScope ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-background/80 text-muted-foreground"
                   }`}
                 >

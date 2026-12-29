@@ -2,7 +2,7 @@ import { createStore } from "zustand/vanilla";
 import type { BackingInfo, OpenScore, ScoreState } from "../api/score-types";
 
 type Labels = { undo: string[]; redo: string[] };
-type SessionState = { current: OpenScore | null; generation: number; historyLabels: Labels };
+type SessionState = { current: OpenScore | null; generation: number; historyLabels: Labels; writePaused: boolean };
 type HistoryChange = { action: "undo" | "redo" } | { label: string };
 const emptyLabels = (): Labels => ({ undo: [], redo: [] });
 
@@ -16,17 +16,33 @@ function nextLabels(labels: Labels, change: HistoryChange): Labels {
 }
 
 export function createScoreSession() {
-  const store = createStore<SessionState>(() => ({ current: null, generation: 0, historyLabels: emptyLabels() }));
+  const store = createStore<SessionState>(() => ({
+    current: null,
+    generation: 0,
+    historyLabels: emptyLabels(),
+    writePaused: false,
+  }));
   const { getState, subscribe, getInitialState } = store;
 
   function switchTo(current: OpenScore | null) {
     // Every open gets a new identity, even when reopening the same revision.
-    store.setState({ current: current && { ...current }, generation: getState().generation + 1, historyLabels: emptyLabels() });
+    store.setState({
+      current: current && { ...current },
+      generation: getState().generation + 1,
+      historyLabels: emptyLabels(),
+      writePaused: false,
+    });
+  }
+
+  function setWritePaused(writePaused: boolean) {
+    if (getState().writePaused !== writePaused) {
+      store.setState({ writePaused });
+    }
   }
 
   function applyEdit(base: OpenScore, result: ScoreState, change?: HistoryChange) {
-    const { current, historyLabels } = getState();
-    if (current !== base || result.revision < base.revision) return false;
+    const { current, historyLabels, writePaused } = getState();
+    if (writePaused || current !== base || result.revision < base.revision) return false;
     const historyChanged = result.history.step !== current.history.step;
     store.setState({
       current: { ...current, ...result, id: current.id,
@@ -37,7 +53,8 @@ export function createScoreSession() {
   }
 
   function applyBacking(base: OpenScore, revision: number, backing: BackingInfo) {
-    if (getState().current !== base || revision < base.revision) return false;
+    const { current, writePaused } = getState();
+    if (writePaused || current !== base || revision < base.revision) return false;
     store.setState({ current: { ...base, revision, backing } });
     return true;
   }
@@ -48,8 +65,17 @@ export function createScoreSession() {
     }
   }
 
-  return { getState, subscribe, getInitialState, open: (score: OpenScore) => switchTo(score),
-    clear: () => switchTo(null), applyEdit, applyBacking, replaceCurrent };
+  return {
+    getState,
+    subscribe,
+    getInitialState,
+    open: (score: OpenScore) => switchTo(score),
+    clear: () => switchTo(null),
+    setWritePaused,
+    applyEdit,
+    applyBacking,
+    replaceCurrent,
+  };
 }
 
 export type ScoreSession = ReturnType<typeof createScoreSession>;

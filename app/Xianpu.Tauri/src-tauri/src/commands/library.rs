@@ -5,6 +5,9 @@ use super::{
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::check_dialog_path;
 use crate::backing::BackingState;
+use serde::Serialize;
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
+use std::path::Path;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -171,16 +174,107 @@ pub(crate) fn create_library_snapshot(
     })?)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryRestoreSnapshotResult {
+    pub(crate) committed: bool,
+    pub(crate) playback_cleared: bool,
+    pub(crate) playback_cleanup_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LibraryRestoreBackupResult {
+    pub(crate) committed: bool,
+    pub(crate) playback_cleared: bool,
+    pub(crate) playback_cleanup_warning: Option<String>,
+    #[serde(flatten)]
+    pub(crate) summary: BackupSummary,
+}
+
+fn finalize_playback_after_restore(clear_result: Result<(), String>) -> (bool, Option<String>) {
+    match clear_result {
+        Ok(()) => (true, None),
+        Err(error) => {
+            let classified = CommandError::from_message(error);
+            if classified.kind() == CommandErrorKind::Cancelled {
+                (true, None)
+            } else {
+                let warning = format!("曲库已恢复，但清理旧播放状态失败：{classified}");
+                eprintln!("{warning}");
+                (false, Some(warning))
+            }
+        }
+    }
+}
+
+pub(crate) fn restore_snapshot_with_cleanup(
+    library: &Mutex<Library>,
+    clear_playback: impl FnOnce(Option<u64>) -> Result<(), String>,
+    id: &str,
+    activation_seq: Option<u64>,
+) -> Result<LibraryRestoreSnapshotResult, IpcCommandError> {
+    with_library(library, |lib| lib.restore_snapshot(id))
+        .map_err(|err| CommandError::restore_rejected(err.to_string()))?;
+    let (playback_cleared, playback_cleanup_warning) =
+        finalize_playback_after_restore(clear_playback(activation_seq));
+    Ok(LibraryRestoreSnapshotResult {
+        committed: true,
+        playback_cleared,
+        playback_cleanup_warning,
+    })
+}
+
+pub(crate) fn restore_backup_bytes_with_cleanup(
+    library: &Mutex<Library>,
+    clear_playback: impl FnOnce(Option<u64>) -> Result<(), String>,
+    bytes: &[u8],
+    activation_seq: Option<u64>,
+) -> Result<LibraryRestoreBackupResult, IpcCommandError> {
+    let summary = with_library(library, |lib| lib.restore_backup(bytes))
+        .map_err(|err| CommandError::restore_rejected(err.to_string()))?;
+    let (playback_cleared, playback_cleanup_warning) =
+        finalize_playback_after_restore(clear_playback(activation_seq));
+    Ok(LibraryRestoreBackupResult {
+        committed: true,
+        playback_cleared,
+        playback_cleanup_warning,
+        summary,
+    })
+}
+
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
+pub(crate) fn restore_backup_path_with_cleanup(
+    library: &Mutex<Library>,
+    clear_playback: impl FnOnce(Option<u64>) -> Result<(), String>,
+    path: &Path,
+    activation_seq: Option<u64>,
+) -> Result<LibraryRestoreBackupResult, IpcCommandError> {
+    let summary = with_library(library, |lib| lib.restore_backup_from_path(path))
+        .map_err(|err| CommandError::restore_rejected(err.to_string()))?;
+    let (playback_cleared, playback_cleanup_warning) =
+        finalize_playback_after_restore(clear_playback(activation_seq));
+    Ok(LibraryRestoreBackupResult {
+        committed: true,
+        playback_cleared,
+        playback_cleanup_warning,
+        summary,
+    })
+}
+
 #[tauri::command(async)]
 pub(crate) fn restore_library_snapshot(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     id: &str,
     activation_seq: Option<u64>,
-) -> Result<(), String> {
-    with_library(&library, |lib| lib.restore_snapshot(id))?;
-    state.clear_for_library_restore(activation_seq)?;
-    Ok(())
+) -> Result<LibraryRestoreSnapshotResult, IpcCommandError> {
+    restore_snapshot_with_cleanup(
+        &library,
+        |seq| state.clear_for_library_restore(seq),
+        id,
+        activation_seq,
+    )
 }
 
 #[tauri::command(async)]
@@ -191,26 +285,21 @@ pub(crate) fn export_library_backup(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-fn clear_audio_after_restore(state: &BackingState, activation_seq: Option<u64>) {
-    if let Err(error) = state.clear_for_library_restore(activation_seq) {
-        let classified = CommandError::from_message(error);
-        if classified.kind() != CommandErrorKind::Cancelled {
-            eprintln!("曲库恢复后清理播放状态失败：{classified}");
-        }
-    }
-}
-
 #[tauri::command(async)]
 pub(crate) fn restore_library_backup(
     library: State<'_, Mutex<Library>>,
     state: State<'_, BackingState>,
     request: Request<'_>,
-) -> Result<BackupSummary, String> {
-    let activation_seq = activation_seq_header(&request)?;
-    let bytes = upload(&request, 512 * 1024 * 1024)?;
-    let summary = with_library(&library, |lib| lib.restore_backup(&bytes))?;
-    clear_audio_after_restore(&state, activation_seq);
-    Ok(summary)
+) -> Result<LibraryRestoreBackupResult, IpcCommandError> {
+    let activation_seq =
+        activation_seq_header(&request).map_err(CommandError::restore_rejected)?;
+    let bytes = upload(&request, 512 * 1024 * 1024).map_err(CommandError::restore_rejected)?;
+    restore_backup_bytes_with_cleanup(
+        &library,
+        |seq| state.clear_for_library_restore(seq),
+        &bytes,
+        activation_seq,
+    )
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -240,9 +329,12 @@ pub(crate) fn restore_library_backup_from_path(
     state: State<'_, BackingState>,
     path: PathBuf,
     activation_seq: Option<u64>,
-) -> Result<BackupSummary, String> {
-    check_backup_dialog_path(&window, &path)?;
-    let summary = with_library(&library, |lib| lib.restore_backup_from_path(&path))?;
-    clear_audio_after_restore(&state, activation_seq);
-    Ok(summary)
+) -> Result<LibraryRestoreBackupResult, IpcCommandError> {
+    check_backup_dialog_path(&window, &path).map_err(CommandError::restore_rejected)?;
+    restore_backup_path_with_cleanup(
+        &library,
+        |seq| state.clear_for_library_restore(seq),
+        &path,
+        activation_seq,
+    )
 }

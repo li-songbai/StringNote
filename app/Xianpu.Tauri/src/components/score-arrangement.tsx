@@ -134,6 +134,21 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
     const reveal = delta < 0 ? start : start + (starts[left + 2] ?? score.Lines.length) - starts[left + 1];
     await edit({ kind: "swapParts", leftStart: start }, reveal);
   }
+  function copyPart(start: number, position: number) {
+    const end = starts[position + 1] ?? score.Lines.length;
+    const title = starts.length === 1 && !score.Lines[start].PartTitle?.trim()
+      ? "段落 2" : partLabel(score, start, position);
+    void edit({ kind: "insertPart", index: end, source: { kind: "copy", start, title, includeChords: true } }, end);
+  }
+
+  async function foldPart(event: React.FormEvent<HTMLFormElement>, start: number) {
+    event.preventDefault();
+    const source = new FormData(event.currentTarget).get("referenceSource");
+    if (!busy && source !== null && await edit({ kind: "foldDuplicatePart", source: Number(source), duplicate: start }, start)) {
+      setFoldAt(undefined);
+    }
+  }
+
   return <div className="flex min-h-0 flex-auto flex-col overflow-hidden">
     <div className="studio-dialog-body grid gap-3 p-5">
     <div className="flex flex-wrap gap-2">
@@ -204,12 +219,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
             改段名…
           </Button>
           <Button type="button" size="xs" variant="outline" disabled={busy}
-            onClick={() => {
-              const end = starts[position + 1] ?? score.Lines.length;
-              const title = starts.length === 1 && !score.Lines[start].PartTitle?.trim()
-                ? "段落 2" : partLabel(score, start, position);
-              void edit({ kind: "insertPart", index: end, source: { kind: "copy", start, title, includeChords: true } }, end);
-            }}>复制段</Button>
+            onClick={() => copyPart(start, position)}>复制段</Button>
         </>}
         {position > 0 && score.Lines[start].PartTitle?.trim() && !score.Lines[start].IsReferenceLine &&
           !score.Lines[starts[position - 1]].IsReferenceLine && <Button type="button" size="xs" variant="outline"
@@ -236,13 +246,7 @@ function ArrangeParts({ score, busy, edit, close, focusLine, apply, changed }: P
           if (await edit({ kind: "setPartTitle", index: start, title: "" }, start)) setJoinAt(undefined);
         }}>确认合并</Button>
       </div>}
-      {foldAt === start && foldSources[position].length > 0 && <form className="flex w-full flex-wrap items-end gap-2 text-sm" onSubmit={async (event) => {
-        event.preventDefault();
-        const source = new FormData(event.currentTarget).get("referenceSource");
-        if (!busy && source !== null && await edit({ kind: "foldDuplicatePart", source: Number(source), duplicate: start }, start)) {
-          setFoldAt(undefined);
-        }
-      }}>
+      {foldAt === start && foldSources[position].length > 0 && <form className="flex w-full flex-wrap items-end gap-2 text-sm" onSubmit={(event) => foldPart(event, start)}>
         <label className="grid gap-1 text-xs font-medium">保留并引用原段
           <NativeSelect name="referenceSource" disabled={busy} required>
             {foldSources[position].map((index) =>

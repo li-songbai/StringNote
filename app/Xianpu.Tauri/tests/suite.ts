@@ -1,9 +1,11 @@
 import "./score-session";
 import "./score-activation";
+import { testRealAuxiliaryStoresRestoreIsolation } from "./restore-stores-r7";
 import "./score-io-p02";
 import "./workspace-concurrency";
 import "./ipc-contract";
 import "./layout-perf";
+import "./resource-lifecycle";
 import "./lazy-module-mount";
 import "./feature-domains-p15";
 import "./business-flows-p22";
@@ -32,7 +34,8 @@ import { exporter, importer, model } from "@coderline/alphatab/core";
 import { convertGuitarPro, legacyGpEncoding, loadGuitarPro } from "../src/guitar-pro";
 import { brotliCompressSync, crc32, gzipSync, gunzipSync } from "node:zlib";
 import { paperPopupPosition, visiblePaperAnchor } from "../src/popup-position";
-import { practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
+import { diagnosePracticeSegmentStatus, practiceSegmentBounds, practiceSegmentKey, readPracticeSegments, updatePracticeSegment, writePracticeSegments } from "../src/practice-segments";
+import { formatPracticeDuration } from "../src/theory-drill-log";
 import {
   backingBpmBounds,
   clampScoreBpm,
@@ -183,7 +186,7 @@ assert.throws(() => convertGuitarPro({score:overflowGp, tracks:[overflowStaff], 
   /测试失真吉他.*第 1 小节（4\/4）.*超出小节的拍号时长/);
 results.guitarProChecks = 14;
 assert.deepEqual(paperPopupPosition({ top: 350, bottom: 375, left: 310 }, { width: 360, height: 400 }, 280), {
-  above: true, x: 72, y: 55, maxHeight: 337,
+  above: true, x: 60, y: 55, maxHeight: 337,
 });
 assert.deepEqual(paperPopupPosition({ top: -8, bottom: 16, left: -4 }, { width: 360, height: 400 }, 280), {
   above: false, x: 8, y: 21, maxHeight: 371,
@@ -532,6 +535,9 @@ if (process.env.STRINGNOTE_LAYOUT_BENCH === "1") {
 }
 const scoreLayout = layoutScore(canvas, composed);
 const editRows = scoreEditRows(scoreLayout);
+assert.equal(scoreEditRows(scoreLayout)[0].slots, editRows[0].slots, "unchanged lyric slots reuse horizontal hit geometry");
+const wider = scoreEditRows({ ...scoreLayout, paperWidth: scoreLayout.paperWidth * 2 });
+assert.equal(wider[0].slots[0].width, editRows[0].slots[0].width / 2, "paper width invalidates slot projection");
 const alternateEditRows = scoreEditRows(scoreLayout, undefined, true).filter((row) => row.verse !== 0);
 assert.deepEqual(alternateEditRows.map(({ line, verse }) => [line, verse]), [[0, 1]]);
 assert.ok(alternateEditRows[0].lyricTop > editRows[0].lyricTop && alternateEditRows[0].lyricTop < editRows[1].lyricTop,
@@ -1210,6 +1216,22 @@ const expressiveSong = Buffer.from(exportScoreMidi({
     notes: [{ string: 0, pitch: 65, linkToNext: "None", pitchEffect: null }] },
 ]], sampleChordPitches));
 assert.ok(expressiveSong.includes(Buffer.from([0x91, 63, 72])), "整首导出保留倚音");
+// C3-1: Expressive MIDI preserves Vibrato (CC1 modulation + reset), LetRing sustain, and softened legato velocity.
+const ringingMidi = Buffer.from(exportTabMidi("Ring", 100, "4/4", "electric", [64, 66].map((pitch, i) => ({
+  bar: 0, quarterBeats: 1, strumIntervalMs: 0, accent: false, palmMute: false, letRing: !i, isRest: false,
+  notes: [{ string: 0, pitch, linkToNext: "None" as const, pitchEffect: i ? null : { curve: [], vibrato: [5, 0.3, 0] as [number, number, number] } }],
+}))));
+assert.ok(ringingMidi.includes(Buffer.from([0xb0, 1, 0, 0, 0x90, 66, 86])), "Reset modulation at the same tick before the next attack");
+const c3Midi = Buffer.from(exportTabMidi("C3 Techniques", 100, "4/4", "electric", [
+  { bar: 0, quarterBeats: 1, strumIntervalMs: 0, accent: false, palmMute: false, letRing: true, isRest: false,
+    notes: [{ string: 0, pitch: 64, linkToNext: "HammerOn", pitchEffect: null }] },
+  { bar: 0, quarterBeats: 1, strumIntervalMs: 0, accent: false, palmMute: false, isRest: false,
+    notes: [{ string: 0, pitch: 66, linkToNext: "None", pitchEffect: { curve: [], vibrato: [5.4, 0.3, 0.2] } }] },
+  { bar: 0, quarterBeats: 2, strumIntervalMs: 0, accent: false, palmMute: false, isRest: true, notes: [] },
+]));
+assert.ok(c3Midi.includes(Buffer.from([0x90, 66, 70])), "HammerOn target uses legato velocity 70");
+assert.ok(c3Midi.includes(Buffer.from([0xb0, 1, 54])), "Vibrato emits CC1 modulation depth");
+assert.ok(c3Midi.includes(Buffer.from([0xb0, 1, 0])), "Vibrato resets CC1 modulation on note-off");
 assert.ok(expressiveSong.includes(Buffer.from([0xe1, 0, 96])), "整首导出保留推弦");
 assert.equal(expressiveSong.indexOf(Buffer.from([0x91, 65, 112])), expressiveSong.lastIndexOf(Buffer.from([0x91, 65, 112])));
 assert.ok(expressiveSong.includes(Buffer.from([0x8f, 0x00, 0xff, 0x58, 4, 6, 3, 24, 8])), "整首导出保留变拍");
@@ -1650,8 +1672,18 @@ async function runAsyncChecks() {
     assert.equal(updated.length, 1);
     assert.equal(updated[0].speed, 0.85);
     assert.notEqual(practiceSegmentKey(scope, [0,2]), record.key);
+    // C5-3: explicit segment status diagnosis (ready / follow-off / scope-changed / duration-exceeded) & honest sub-minute duration formatting
+    assert.equal(diagnosePracticeSegmentStatus(record, { following: true, segmentScope: scope, duration: 10 }).status, "ready");
+    assert.equal(diagnosePracticeSegmentStatus(record, { following: false, segmentScope: scope, duration: 10 }).status, "follow-off");
+    const revised = diagnosePracticeSegmentStatus(record, { following: true, segmentScope: "B", duration: 10 });
+    assert.equal(revised.status, "scope-changed");
+    if (revised.status === "scope-changed") assert.equal(revised.canFallbackSeconds, true);
+    assert.equal(diagnosePracticeSegmentStatus(record, { following: true, segmentScope: scope, duration: 3 }).status, "duration-exceeded");
+    assert.equal(formatPracticeDuration(0), "0 分钟");
+    assert.equal(formatPracticeDuration(18), "18 秒");
+    assert.equal(formatPracticeDuration(90), "2 分钟");
   }
-  results.practiceSegmentChecks = 8;
+  results.practiceSegmentChecks = 15;
 
   console.log("TAURI_FRONTEND_TESTS_PASS", results);
 }
@@ -2468,6 +2500,7 @@ function testLyricMidiNativePitches() {
     assert.equal(matchesEditTarget({ id: "A", revision: 2 }, current), false);
     assert.equal(matchesEditTarget(current, null), false);
     assert.equal(matchesEditTarget(current, current), true);
+    await testRealAuxiliaryStoresRestoreIsolation();
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

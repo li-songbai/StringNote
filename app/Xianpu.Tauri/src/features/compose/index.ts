@@ -1,5 +1,5 @@
 /**
- * P1-5 Batch 2 · Compose feature domain barrel.
+ * P1-5 Batch 2 + A5 · Compose feature domain barrel.
  *
  * Groups lyric/chord/tab editing, chord voicing lookup, draft protection,
  * and shared static/screen score layout rules (reused by Practice, PNG, and PDF).
@@ -13,3 +13,9 @@ export { useScoreIo } from "@/hooks/use-score-io";
 export { createScoreEdits, type MutateScore } from "@/services/score-edits";
 export { buildExportTarget, createScoreExport, sanitizeExportFilename } from "@/services/score-export";
 export { createScoreImport, type ImportPipelineOutcome } from "@/services/score-import";
+export * from "./paper-editor-model";
+export * from "./use-paper-lyric-draft";
+export * from "./use-paper-chord-actions";
+export * from "./tab-editor-model";
+export * from "./use-tab-editor-preview";
+export * from "./use-tab-editor-actions";

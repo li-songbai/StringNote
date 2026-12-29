@@ -101,7 +101,7 @@ impl Default for BackingState {
 #[cfg(any(target_os = "android", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InterruptionKind {
-    /// Short transient OS audio focus loss (e.g. incoming notification/call).
+    /// Short transient OS audio focus loss (e.g. incoming notification/call, or pause-when-ducked).
     /// Only this kind may arm auto-resume, and only if backing was actively playing.
     TransientFocusLoss,
     /// Permanent focus loss to another media app — never auto-resume.
@@ -114,7 +114,54 @@ pub(crate) enum InterruptionKind {
     BackgroundKeep,
 }
 
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+#[cfg(any(target_os = "android", test))]
+impl InterruptionKind {
+    pub(crate) fn from_android_event(kind: &str) -> Option<Self> {
+        match kind {
+            "focus-transient" => Some(Self::TransientFocusLoss),
+            "focus-permanent" | "interrupted" => Some(Self::PermanentFocusLoss),
+            "device-disconnected" => Some(Self::DeviceDisconnected),
+            "background" => Some(Self::BackgroundStop),
+            "background-keep" => Some(Self::BackgroundKeep),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn event_reason(self) -> &'static str {
+        match self {
+            Self::TransientFocusLoss => "focus-transient",
+            Self::PermanentFocusLoss => "focus-permanent",
+            Self::DeviceDisconnected => "device-disconnected",
+            Self::BackgroundStop => "background",
+            Self::BackgroundKeep => "background-keep",
+        }
+    }
+
+    pub(crate) fn keeps_backing(self) -> bool {
+        matches!(self, Self::BackgroundKeep)
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AndroidInterruptionOutcome {
+    pub(crate) position: Option<f64>,
+    pub(crate) keep_backing: bool,
+    pub(crate) reason: &'static str,
+    pub(crate) resumable: bool,
+    pub(crate) metro_status: MetronomeStatus,
+}
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AndroidAudioResumed {
+    pub(crate) score_id: String,
+    pub(crate) generation: u32,
+    pub(crate) position: f64,
+}
+
+#[cfg(any(target_os = "android", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ResumeCandidate {
     pub(super) score_id: String,
@@ -135,6 +182,7 @@ pub(super) struct Backing {
     pub(super) track: Option<Arc<Track>>,
     pub(super) playback: Option<Arc<Playback>>,
     pub(super) backing_playback_generation: u32,
+    #[cfg(any(target_os = "android", test))]
     pub(super) interruption_resume: Option<ResumeCandidate>,
     pub(super) guide_cache: Arc<Mutex<Vec<CachedGuide>>>,
     pub(super) tab_preview_cache: Arc<TabPreviewCache>,
@@ -183,12 +231,19 @@ impl Backing {
         self.tab_preview = None;
     }
 
+    pub(super) fn clear_interruption_resume(&mut self) {
+        #[cfg(any(target_os = "android", test))]
+        {
+            self.interruption_resume = None;
+        }
+    }
+
     pub(super) fn stop_backing_unconditional(&mut self) {
         self.backing_generation.advance();
         self.backing_owner = None;
         self.playback = None;
         self.pending_guide = None;
-        self.interruption_resume = None;
+        self.clear_interruption_resume();
     }
 
     /// Stop standalone/tray metronome if running and return the updated status when changed.
@@ -219,7 +274,7 @@ impl Backing {
             self.backing_generation.check(generation)?;
         }
         self.backing_owner = Some(owner.into());
-        self.interruption_resume = None;
+        self.clear_interruption_resume();
         Ok(self.backing_generation.advance())
     }
 
@@ -251,7 +306,7 @@ impl Backing {
         }
         self.playback = Some(Arc::new(playback));
         self.backing_playback_generation = generation;
-        self.interruption_resume = None;
+        self.clear_interruption_resume();
         self.track = Some(track);
         Ok(stopped_metro)
     }
@@ -285,13 +340,23 @@ impl Backing {
         Ok(())
     }
 
+    #[cfg(any(target_os = "android", test))]
+    fn candidate_matches_current(&self, candidate: &ResumeCandidate) -> bool {
+        self.score_id.as_deref() == Some(candidate.score_id.as_str())
+            && self.backing_owner.as_deref() == Some(candidate.owner.as_str())
+            && self.backing_playback_generation == candidate.generation
+            && self.backing_generation.check(candidate.generation).is_ok()
+    }
+
     /// Explicit lifecycle & interruption state transition:
     /// - Always stops foreground-only tab preview.
     /// - `BackgroundKeep`: keeps active backing running; does not arm resume.
     /// - `TransientFocusLoss`: pauses active (non-user-paused, non-finished) backing
     ///   without advancing `backing_generation`, and arms `interruption_resume` for the
-    ///   exact `(score_id, owner, generation)`. If backing was already user-paused or
-    ///   stopped, `interruption_resume` remains `None` so it will never auto-resume.
+    ///   exact `(score_id, owner, generation)`. Duplicate transient loss events while
+    ///   already transiently paused preserve the armed candidate; if backing was
+    ///   user-paused or stopped, `interruption_resume` remains `None` so it will never
+    ///   auto-resume.
     /// - `PermanentFocusLoss` / `DeviceDisconnected` / `BackgroundStop`: advances
     ///   `backing_generation`, pauses backing, clears `interruption_resume` so auto-resume
     ///   is strictly forbidden (especially after headphone unplug or permanent focus loss).
@@ -305,8 +370,21 @@ impl Backing {
                     self.interruption_resume = None;
                     return None;
                 };
-                if player.finished() || player.is_paused() {
+                if player.finished() {
                     self.interruption_resume = None;
+                    return Some(player.position());
+                }
+                if player.is_paused() {
+                    // Duplicate transient loss (e.g. duck followed by call) must preserve an
+                    // already-armed candidate for the same active playback; a user-initiated
+                    // pause has `interruption_resume == None` and stays non-resumable.
+                    let keep_armed = self
+                        .interruption_resume
+                        .as_ref()
+                        .is_some_and(|candidate| self.candidate_matches_current(candidate));
+                    if !keep_armed {
+                        self.interruption_resume = None;
+                    }
                     return Some(player.position());
                 }
                 player.set_paused(true);
@@ -348,12 +426,9 @@ impl Backing {
         let Some(candidate) = self.interruption_resume.take() else {
             return false;
         };
-        let matches_current = self.score_id.as_deref() == Some(score_id)
-            && candidate.score_id == score_id
-            && self.backing_owner.as_deref() == Some(candidate.owner.as_str())
-            && self.backing_playback_generation == generation
+        let matches_current = candidate.score_id == score_id
             && candidate.generation == generation
-            && self.backing_generation.check(generation).is_ok();
+            && self.candidate_matches_current(&candidate);
         if !matches_current {
             return false;
         }
@@ -365,15 +440,6 @@ impl Backing {
         }
         player.set_paused(false);
         true
-    }
-
-    #[cfg(any(target_os = "android", test))]
-    pub(super) fn interrupt(&mut self, keep_backing: bool) -> Option<f64> {
-        self.apply_interruption(if keep_backing {
-            InterruptionKind::BackgroundKeep
-        } else {
-            InterruptionKind::BackgroundStop
-        })
     }
 
     fn record_deleted_score(&mut self, score_id: &str) {
@@ -689,25 +755,61 @@ impl BackingState {
             .map(Playback::finished)
     }
 
-    #[cfg(target_os = "android")]
-    pub(crate) fn pause_for_background(
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn handle_android_interruption(
         &self,
-        app: &AppHandle,
-        keep_backing: bool,
-    ) -> Result<Option<f64>, String> {
-        let (position, status) = {
+        kind: InterruptionKind,
+    ) -> Result<AndroidInterruptionOutcome, String> {
+        let (position, resumable, metro_status) = {
             let mut state = self.0.lock().map_err(|error| error.to_string())?;
-            let position = state.interrupt(keep_backing);
+            let position = state.apply_interruption(kind);
             state.metronome = None;
             state.metro_from_tray = false;
-            (position, state.metro_status())
+            (position, state.interruption_resume.is_some(), state.metro_status())
         };
         self.clear_audition()?;
-        if !keep_backing {
+        if !kind.keeps_backing() && !resumable {
             let _ = self.release_idle_device();
         }
-        let _ = app.emit("stringnote-metronome-changed", status);
-        Ok(position)
+        Ok(AndroidInterruptionOutcome {
+            position,
+            keep_backing: kind.keeps_backing(),
+            reason: kind.event_reason(),
+            resumable,
+            metro_status,
+        })
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn handle_android_focus_gain(&self) -> Result<Option<AndroidAudioResumed>, String> {
+        let mut state = self.0.lock().map_err(|error| error.to_string())?;
+        let Some(candidate) = state.interruption_resume.clone() else {
+            return Ok(None);
+        };
+        if !state.resume_after_interruption(&candidate.score_id, candidate.generation) {
+            return Ok(None);
+        }
+        let position = state
+            .playback
+            .as_ref()
+            .map(|player| player.position())
+            .unwrap_or(0.0);
+        Ok(Some(AndroidAudioResumed {
+            score_id: candidate.score_id,
+            generation: candidate.generation,
+            position,
+        }))
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn apply_android_interruption(
+        &self,
+        app: &AppHandle,
+        kind: InterruptionKind,
+    ) -> Result<AndroidInterruptionOutcome, String> {
+        let outcome = self.handle_android_interruption(kind)?;
+        let _ = app.emit("stringnote-metronome-changed", outcome.metro_status);
+        Ok(outcome)
     }
 
     pub(super) fn trigger_guide_if_audition_audible(&self) {

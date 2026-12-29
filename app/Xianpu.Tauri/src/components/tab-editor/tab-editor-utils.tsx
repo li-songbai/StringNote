@@ -1,6 +1,9 @@
 import { clampScoreBpm } from "@/backing-tempo";
-import type { TabBarSettings, TabColumnMark, TabEdit, TabTechniqueShortcut } from "@/session";
+import type { TabBarSettings, TabColumnMark, TabTechniqueShortcut } from "@/session";
 import type { TabBar } from "@/tab";
+import type { BarPattern, FretConnection, HistoryDirection, TabLoop, TabPreviewStatus, TabSelection } from "@/features/compose";
+
+export type { BarPattern, FretConnection, HistoryDirection, TabLoop, TabPreviewStatus, TabSelection };
 
 export const options = (length: number, suffix = "") => Array.from({ length }, (_, index) =>
   <option key={index} value={index}>{index + 1}{suffix}</option>);
@@ -16,15 +19,6 @@ export const techniqueKeys = new Map<string, TabTechniqueShortcut>([
   ["b", "bend"], ["v", "vibrato"], ["~", "vibrato"], ["t", "tap"],
   ["n", "harmonic"], ["g", "ghostNote"], ["\\", "slideOut"],
 ]);
-
-export type BarPattern = Extract<TabEdit, { kind: "applyBarPattern" }>["pattern"];
-
-export type TabPreviewStatus =
-  | { kind: "countIn"; beat: number; total: number }
-  | { kind: "playing"; bar: number; column: number; revision: number }
-  | { kind: "finished" };
-
-export type FretConnection = { kind: "grace"; fret: string; link: 1 | 2 | 3 } | { kind: "slideIn" };
 
 export const connectionKeys = new Map<string, 1 | 2 | 3>([["h", 1], ["p", 2], ["s", 3], ["/", 3]]);
 export const connectionLabels = { 1: "击弦", 2: "勾弦", 3: "滑音", 4: "连线" };
@@ -49,7 +43,3 @@ export function barSettings(bar?: TabBar): TabBarSettings {
       && (bar?.AlternateEndingMask ?? 0) > 0 && (bar?.AlternateEndingMask ?? 0) <= 255,
   };
 }
-
-export type TabLoop = { section: number; count: number; bars: [number, number] };
-export type TabSelection = { section: number; bar: number; column: number; string: number; loop?: TabLoop };
-export type HistoryDirection = "undo" | "redo";

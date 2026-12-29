@@ -18,8 +18,8 @@ function buildGroups(mod: string): ShortcutGroup[] {
         ["F5 / F6 / F7", "单键进出：练曲(F5) / 指板(F6) / 练功(F7)，再按回写谱"],
         [`${mod}S`, "保存到本地曲库"],
         [`${mod}Z / Y`, "撤销 / 重做谱面编辑"],
-        ["F2 / Shift+Enter", "原位改词 / 光标处断句"],
-        ["A–G / Delete", "选中字位填和弦 / 删和弦"],
+        ["F2 / Shift+Enter", "原位改词 / 断句（填和弦弹窗内为确认并移至下一字）"],
+        ["A–G / R / Delete", "选中字位填和弦 / 复用上一和弦 / 删和弦"],
         [`${mod}C / V / D`, "复制／粘贴本句和弦，或复制到下一句"],
         [`${mod}V`, "在非编辑区域粘贴分享口令"],
         [`${mod}F`, "定位到曲库搜索框"],
@@ -73,6 +73,15 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
       close={onClose}
     >
       <div className="studio-dialog-body grid gap-4 bg-secondary/40 p-5 sm:grid-cols-2 lg:grid-cols-3">
+        <details className="col-span-full rounded-md border border-border bg-background p-3 text-xs leading-6">
+          <summary className="cursor-pointer font-semibold">第一首谱怎么写？</summary>
+          <ol className="mt-2 list-decimal pl-5">
+            <li>切到写谱，新建空白曲谱后选择「粘贴 / 输入歌词」。空库也可以直接打开示例或导入文件。</li>
+            <li>点歌词字位，输入和弦名并确认。再点已有和弦选指法，试听后确认。</li>
+            <li>确认的编辑自动保存到本地曲库。切换曲目后从曲库选回，核对歌词和指法。</li>
+            <li>从「导出」选择 PNG 或 PDF 分享谱面，选择曲谱 JSON 保留可编辑内容。</li>
+          </ol>
+        </details>
         {groups.map((group) => (
           <div key={group.title} className="space-y-2 rounded-xl border border-border bg-card p-3.5">
             <h3 className="m-0 border-b border-border pb-2 text-xs font-bold text-[var(--brand-ink)]">{group.title}</h3>

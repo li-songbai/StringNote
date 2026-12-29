@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import { desktopBeforeSave, desktopSaveInProgress, freezeForDesktopAction, persistBeforeDesktopAction } from "../src/desktop-save";
 import { changeNotebook, flushNotebook, useNotebook } from "../src/notebook-store";
-import { recordDrillEvent, settleDrillProgress, useDrillProgress } from "../src/drill-progress-store";
+import { recordDrillEvent, settleDrillProgress, snapshotPendingDrillProgress, useDrillProgress } from "../src/drill-progress-store";
+import { drillStorageKey, loadDrillLog } from "../src/drill-log-storage";
 import { settleRealSongDeck, writeDeckTrack } from "../src/real-song-deck";
 
 export async function testDesktopSave() {
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const oldDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const storageMap = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => storageMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { storageMap.set(k, v); },
+      removeItem: (k: string) => { storageMap.delete(k); },
+    },
+  });
   const notes = useNotebook.getState();
   const drills = useDrillProgress.getState();
   const surface = { inert: false };
@@ -43,6 +54,10 @@ export async function testDesktopSave() {
     const track = writeDeckTrack({ id: "test-song", name: "真歌", mime: "audio/wav", bytes: 42, added: 1, speed: 0.75 });
     await Promise.all([assert.rejects(logged, /写盘失败/), assert.rejects(track, /写盘失败/)]);
     assert.equal(useDrillProgress.getState().unsaved, true);
+    // C5-2: Abnormal exit (pagehide) snapshots unsaved pending drill records to localStorage fallback
+    assert.equal(snapshotPendingDrillProgress(), true);
+    assert.equal(loadDrillLog(false).length, 1);
+    assert.equal(loadDrillLog(false)[0].seconds, 9);
 
     const pending = [
       { name: "收集本", save: flushNotebook },
@@ -66,6 +81,7 @@ export async function testDesktopSave() {
     assert.equal(surface.inert, false);
     assert.equal(useNotebook.getState().saveState, "idle");
     assert.equal(useDrillProgress.getState().unsaved, false);
+    assert.equal(storageMap.has(drillStorageKey), false, "successful drill flush must clear localStorage fallback");
     assert.deepEqual(persisted.get("save_theory_notebook")?.cards, useNotebook.getState().cards);
     assert.equal(persisted.get("store_real_song_settings")?.id, "test-song");
   } finally {
@@ -75,5 +91,7 @@ export async function testDesktopSave() {
     else delete (globalThis as { window?: Window }).window;
     if (oldDocument) Object.defineProperty(globalThis, "document", oldDocument);
     else delete (globalThis as { document?: Document }).document;
+    if (oldStorage) Object.defineProperty(globalThis, "localStorage", oldStorage);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
   }
 }

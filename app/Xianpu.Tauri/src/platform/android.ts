@@ -2,10 +2,31 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useRef } from "react";
 
+export type AndroidAudioPauseReason =
+  | "focus-transient"
+  | "focus-permanent"
+  | "device-disconnected"
+  | "background"
+  | "background-keep";
+
+export type AndroidAudioPause = {
+  position: number | null;
+  keepBacking: boolean;
+  reason?: AndroidAudioPauseReason;
+  resumable?: boolean;
+};
+
+export type AndroidAudioResumed = {
+  scoreId: string;
+  generation: number;
+  position: number;
+};
+
 const beforePause = new Set<() => void>();
 const webAudioPause = new Set<() => void>();
 const tunerPause = new Set<() => void>();
-const afterPause = new Set<(seconds: number | null) => void>();
+const afterPause = new Set<(seconds: number | null, detail: AndroidAudioPause) => void>();
+const afterResume = new Set<(detail: AndroidAudioResumed) => void>();
 
 export function isAndroidUi() {
   return typeof document !== "undefined" && document.documentElement.dataset.platform === "android";
@@ -27,13 +48,15 @@ let focusWork = Promise.resolve();
 let interruption = 0;
 let backingInterruption = 0;
 let backgroundBacking = false;
+let transientBackingPaused = false;
 
 export function acquireAndroidAudio(owner: AudioOwner, backgroundTitle?: string): Promise<void> {
   if (!isAndroidUi()) return Promise.resolve();
   const current = () => owner === "backing" ? backingInterruption : interruption;
   const generation = current();
   const task = focusWork.then(async () => {
-    if (!owners.has(owner)) {
+    const needsReacquire = owner === "backing" && transientBackingPaused;
+    if (!owners.has(owner) || needsReacquire) {
       const granted = await invoke<boolean>("android_audio_focus", { acquire: true, backgroundTitle });
       if (!granted || generation !== current() || document.visibilityState === "hidden") {
         if (granted && (!owners.size || backgroundTitle !== undefined)) {
@@ -42,7 +65,10 @@ export function acquireAndroidAudio(owner: AudioOwner, backgroundTitle?: string)
         throw new Error(backgroundTitle !== undefined ? "无法启动后台续播。可回到弦笺重试，或关闭后台续播后播放。" : "音频已被系统中断，请回到弦笺后重新播放。");
       }
       owners.add(owner);
-      if (owner === "backing") backgroundBacking = backgroundTitle !== undefined;
+      if (owner === "backing") {
+        backgroundBacking = backgroundTitle !== undefined;
+        transientBackingPaused = false;
+      }
     }
   });
   focusWork = task.catch(() => {});
@@ -54,7 +80,10 @@ export function releaseAndroidAudio(owner: AudioOwner) {
   focusWork = focusWork.then(async () => {
     if (!owners.delete(owner)) return;
     const shouldEndBackground = owner === "backing" && backgroundBacking;
-    if (owner === "backing") backgroundBacking = false;
+    if (owner === "backing") {
+      backgroundBacking = false;
+      transientBackingPaused = false;
+    }
     if (!owners.size || shouldEndBackground) {
       await invoke("android_audio_focus", { acquire: false, backgroundOnly: owners.size > 0 });
     }
@@ -91,13 +120,21 @@ export async function playAndroidTabPreview(owner: TabAudioOwner, scoreId: strin
   }
 }
 
-function clearAudioFocus(keepBacking: boolean) {
+function clearAudioFocus(keepBacking: boolean, retainBackingForTransientResume = false) {
   interruption += 1;
-  if (keepBacking) {
+  if (keepBacking || retainBackingForTransientResume) {
     for (const owner of owners) if (owner !== "backing") owners.delete(owner);
+    if (!keepBacking) {
+      // Transient focus loss keeps Kotlin's AudioFocusRequest registered so Android can
+      // deliver AUDIOFOCUS_GAIN, while invalidating any in-flight acquireAndroidAudio("backing")
+      // and requiring manual resume to re-request OS focus if focus hasn't been regained yet.
+      backingInterruption += 1;
+      transientBackingPaused = owners.has("backing");
+    }
   } else {
     backingInterruption += 1;
     backgroundBacking = false;
+    transientBackingPaused = false;
     owners.clear();
   }
 }
@@ -126,23 +163,32 @@ export function subscribeAndroidInterruption(callback: () => void): () => void {
   return () => { tunerPause.delete(callback); };
 }
 
-export function subscribeAndroidAudioPause(callback: (seconds: number | null) => void): () => void {
+export function subscribeAndroidAudioPause(
+  callback: (seconds: number | null, detail: AndroidAudioPause) => void,
+): () => void {
   afterPause.add(callback);
   return () => { afterPause.delete(callback); };
 }
 
-type AndroidAudioPause = { position: number | null; keepBacking: boolean };
+export function subscribeAndroidAudioResume(
+  callback: (detail: AndroidAudioResumed) => void,
+): () => void {
+  afterResume.add(callback);
+  return () => { afterResume.delete(callback); };
+}
 
 export function installAndroidLifecycle(): () => void {
   let disposed = false;
   let nativePause = 0;
-  const notifyPause = ({ position, keepBacking }: AndroidAudioPause) => {
-    clearAudioFocus(keepBacking);
+  const notifyPause = (payload: AndroidAudioPause) => {
+    const { position, keepBacking } = payload;
+    const resumable = Boolean(payload.resumable && !keepBacking);
+    clearAudioFocus(keepBacking, resumable);
     beforePause.forEach((callback) => callback());
     webAudioPause.forEach((callback) => callback());
     // A system permission dialog may pause the Activity before capture begins.
     tunerPause.forEach((callback) => callback());
-    if (!keepBacking) afterPause.forEach((callback) => callback(position));
+    if (!keepBacking) afterPause.forEach((callback) => callback(position, payload));
   };
   const onVisibility = () => {
     if (document.visibilityState !== "hidden") return;
@@ -153,15 +199,24 @@ export function installAndroidLifecycle(): () => void {
       if (!disposed && previous === nativePause && state) notifyPause(state);
     }).catch(console.error);
   };
-  const off = listen<AndroidAudioPause>("stringnote-android-audio-paused", ({ payload }) => {
+  const offPause = listen<AndroidAudioPause>("stringnote-android-audio-paused", ({ payload }) => {
     nativePause += 1;
     notifyPause(payload);
   });
-  void off.then(() => disposed ? undefined : invoke("android_attach_bridge")).catch(console.error);
+  const offResume = listen<AndroidAudioResumed>("stringnote-android-audio-resumed", ({ payload }) => {
+    if (!disposed && payload) {
+      transientBackingPaused = false;
+      afterResume.forEach((callback) => callback(payload));
+    }
+  });
+  void Promise.all([offPause, offResume])
+    .then(() => (disposed ? undefined : invoke("android_attach_bridge")))
+    .catch(console.error);
   document.addEventListener("visibilitychange", onVisibility);
   return () => {
     disposed = true;
-    void off.then((remove) => remove()).catch(() => {});
+    void offPause.then((remove) => remove()).catch(() => {});
+    void offResume.then((remove) => remove()).catch(() => {});
     document.removeEventListener("visibilitychange", onVisibility);
   };
 }

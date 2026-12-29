@@ -76,12 +76,13 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var focus: AudioFocusRequest? = null
     private var focusEpoch = 0
+    private var focusTransientlyLost = false
     private var noisyRegistered = false
     private val foregroundNoisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && focus != null) {
                 stopAudio()
-                signal("interrupted")
+                signal(PracticePlaybackService.REASON_DEVICE_DISCONNECTED)
             }
         }
     }
@@ -586,15 +587,20 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
     private fun releaseFocus() {
         val previous = focus
         focus = null
+        focusTransientlyLost = false
         focusEpoch++
         unregisterNoisyReceiver()
         previous?.let { audio.abandonAudioFocusRequest(it) }
     }
 
     private fun requestFocus(): Boolean {
-        if (focus != null) {
+        if (focus != null && !focusTransientlyLost) {
             registerNoisyReceiver()
             return true
+        }
+        if (focus != null) {
+            // Re-claiming focus manually during a transient loss requires a fresh OS request.
+            releaseFocus()
         }
         val epoch = ++focusEpoch
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -602,14 +608,34 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener({ change ->
-                if (change < 0 && focus != null && epoch == focusEpoch) {
-                    stopAudio()
-                    signal("interrupted")
+                if (focus == null || epoch != focusEpoch) return@setOnAudioFocusChangeListener
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        // Keep the focus request & foreground service alive so Android delivers
+                        // AUDIOFOCUS_GAIN once the notification/call completes; Rust pauses the
+                        // active stream and owns the resume eligibility decision.
+                        focusTransientlyLost = true
+                        signal("focus-transient")
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        focusTransientlyLost = false
+                        signal("focus-gain")
+                    }
+                    AudioManager.AUDIOFOCUS_LOSS -> {
+                        stopAudio()
+                        signal(PracticePlaybackService.REASON_FOCUS_PERMANENT)
+                    }
+                    else -> if (change < 0) {
+                        stopAudio()
+                        signal(PracticePlaybackService.REASON_FOCUS_PERMANENT)
+                    }
                 }
             }, mainHandler).build()
         val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (granted) {
             focus = request
+            focusTransientlyLost = false
             registerNoisyReceiver()
         }
         return granted
@@ -634,9 +660,9 @@ class PracticePlugin(private val host: Activity) : Plugin(host) {
             } else if (!resumed && !host.hasWindowFocus()) {
                 respond(false)
             } else {
-                PracticePlaybackService.start(host.applicationContext, title, {
+                PracticePlaybackService.start(host.applicationContext, title, { reason ->
                     releaseFocus()
-                    signal("interrupted")
+                    signal(reason)
                 }) { id ->
                     val granted = id != 0L && requestFocus()
                     if (id != 0L && !granted) PracticePlaybackService.end(host.applicationContext, id)

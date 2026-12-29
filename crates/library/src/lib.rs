@@ -20,8 +20,10 @@ mod media;
 mod media_cleanup;
 mod notebook;
 mod query;
+mod query_nav;
 mod real_song;
 mod snapshots;
+mod validate;
 
 pub use backup::BackupSummary;
 pub use custom_chords::LibraryCustomChord;
@@ -225,6 +227,7 @@ impl Library {
         tx.execute_batch(custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         tx.execute_batch(drill_progress::DRILL_SCHEMA)?;
         tx.execute_batch(real_song::DECK_SCHEMA)?;
+        tx.execute_batch(query_nav::QUERY_INDEX_SCHEMA)?;
         tx.commit()?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self {

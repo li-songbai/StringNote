@@ -63,11 +63,18 @@ type Saved = { id: string; added: boolean };
 
 let writeTail: Promise<unknown> = Promise.resolve();
 let migrated = false;
+let deckStale = false;
 const pendingSettings = new Map<string, DeckTrack>();
 function writeSerial<T>(operation: () => Promise<T>): Promise<T> {
   const next = writeTail.then(operation);
   writeTail = next.catch(() => {});
   return next;
+}
+
+const DECK_STALE_ERROR = "真歌库尚未从恢复后的曲库重新加载，请先在设置中重试加载失败项。";
+
+export function isRealSongDeckStale(): boolean {
+  return deckStale;
 }
 
 function settingsFor(track: DeckSettings): DeckSettings {
@@ -86,7 +93,10 @@ async function nativeAdd(file: File, added = Date.now(), settings?: DeckSettings
 }
 
 async function migrateDeck() {
-  if (migrated) return;
+  if (migrated || typeof indexedDB === "undefined") {
+    migrated = true;
+    return;
+  }
   const old = await transact("readonly", (store) => store.getAll()) as LegacyDeckTrack[];
   // Keep the old audio until import of that specific track has been confirmed.
   for (const track of old) {
@@ -99,11 +109,15 @@ async function migrateDeck() {
 export const deckRestoredEvent = "stringnote:real-song-restored";
 export const readDeckTracks = () => writeSerial(async () => {
   await migrateDeck();
-  return invoke<DeckTrack[]>("list_real_song_tracks");
+  const tracks = await invoke<DeckTrack[]>("list_real_song_tracks");
+  deckStale = false;
+  return tracks;
 });
 export const addDeckTrack = (file: File) => {
   if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未开始导入这首歌。"));
+  if (deckStale) return Promise.reject(new Error(DECK_STALE_ERROR));
   return writeSerial(async () => {
+    if (deckStale) throw new Error(DECK_STALE_ERROR);
     await migrateDeck();
     return nativeAdd(file);
   });
@@ -113,6 +127,7 @@ export const readDeckFile = async (track: DeckTrack): Promise<File> => {
   return new File([audio], track.name, { type: track.mime });
 };
 async function flushTrack(id: string) {
+  if (deckStale) return;
   const track = pendingSettings.get(id);
   if (!track) return;
   await invoke<void>("store_real_song_settings", { id, settings: settingsFor(track) });
@@ -120,12 +135,21 @@ async function flushTrack(id: string) {
 }
 export const writeDeckTrack = (track: DeckTrack) => {
   if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未接收新改动。"));
+  if (deckStale) return Promise.reject(new Error(DECK_STALE_ERROR));
   pendingSettings.set(track.id, track);
-  return writeSerial(() => flushTrack(track.id));
+  return writeSerial(async () => {
+    if (deckStale) {
+      pendingSettings.delete(track.id);
+      throw new Error(DECK_STALE_ERROR);
+    }
+    await flushTrack(track.id);
+  });
 };
 export function saveDeckKey(id: string, key: DeckKeyChoice, latest: () => DeckTrack | undefined) {
   if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未接收新调号。"));
+  if (deckStale) return Promise.reject(new Error(DECK_STALE_ERROR));
   return writeSerial(async () => {
+    if (deckStale) throw new Error(DECK_STALE_ERROR);
     const track = latest();
     if (!track) return false;
     const pending = pendingSettings.get(id);
@@ -139,7 +163,9 @@ export function saveDeckKey(id: string, key: DeckKeyChoice, latest: () => DeckTr
 
 export const removeDeckTrack = (id: string) => {
   if (desktopSaveInProgress()) return Promise.reject(new Error("正在保存并退出，未移除此歌曲。"));
+  if (deckStale) return Promise.reject(new Error(DECK_STALE_ERROR));
   return writeSerial(async () => {
+    if (deckStale) throw new Error(DECK_STALE_ERROR);
     await invoke<void>("remove_real_song_track", { id });
     pendingSettings.delete(id);
   });
@@ -147,7 +173,35 @@ export const removeDeckTrack = (id: string) => {
 
 export function settleRealSongDeck() {
   return writeSerial(async () => {
+    if (deckStale) return;
     for (const id of pendingSettings.keys()) await flushTrack(id);
+  });
+}
+
+/** Pre-commit step for library restore: migrate and flush pending deck settings before DB replacement. */
+export function prepareRealSongDeckForRestore(): Promise<void> {
+  return writeSerial(async () => {
+    if (deckStale) return;
+    await migrateDeck();
+    for (const id of pendingSettings.keys()) await flushTrack(id);
+  });
+}
+
+/** Mark real-song deck stale immediately upon restore commit (or uncertain outcome) so stale settings never auto-save. */
+export function invalidateRealSongDeckForRestore(): void {
+  pendingSettings.clear();
+  deckStale = true;
+}
+
+/** Post-commit reload; verifies native list loads cleanly before clearing `deckStale` and notifying mounted UI. */
+export function reloadRealSongDeckAfterRestore(): Promise<DeckTrack[]> {
+  return writeSerial(async () => {
+    const tracks = await invoke<DeckTrack[]>("list_real_song_tracks");
+    deckStale = false;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(deckRestoredEvent, { detail: tracks }));
+    }
+    return tracks;
   });
 }
 
@@ -156,7 +210,13 @@ export function maintainRealSongDeck<T>(operation: () => Promise<T>, reload = fa
     await migrateDeck();
     for (const id of pendingSettings.keys()) await flushTrack(id);
     const result = await operation();
-    if (reload) window.dispatchEvent(new Event(deckRestoredEvent));
+    if (reload) {
+      const tracks = await invoke<DeckTrack[]>("list_real_song_tracks");
+      deckStale = false;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(deckRestoredEvent, { detail: tracks }));
+      }
+    }
     return result;
   });
 }

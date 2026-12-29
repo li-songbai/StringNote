@@ -3,26 +3,49 @@ import { toast } from "sonner";
 import { sendPracticeSettings, sendEdit } from "@/api/score-commands";
 import { scoreBaseBpmMismatch } from "@/backing-tempo";
 import type { PracticeSettings, ScoreHeaderEdit } from "@/api/score-types";
+import type { ScopedRunResult } from "@/services/concurrency";
 import { useSession, type Message, type OpenScore } from "@/session";
 import { createScoreEdits, saveBackingSettings } from "@/services/score-edits";
 import { scoreSession } from "@/services/score-session";
 
-export function useScoreMutations({ busyRef, isSwitching, perform, message, refreshLibrary }: {
+export interface UseScoreMutationsParams {
   busyRef: RefObject<boolean>;
   isSwitching?: () => boolean;
   perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  runScoped?: <T>(resourceKey: string, action: () => Promise<T>) => Promise<ScopedRunResult<T>>;
   message: Message;
   refreshLibrary: () => void;
-}) {
+}
+
+function headerEditFeedback(edit: ScoreHeaderEdit, state: { score: OpenScore["score"]; backing?: OpenScore["backing"] }): string {
+  if (edit.kind !== "bpm") {
+    return { originalKey: "已保存原调。", selectedKey: "已保存选调。", capo: "已保存变调夹。" }[edit.kind];
+  }
+  const nextBpm = state.score.Bpm;
+  return state.backing && nextBpm && state.backing.bpm === nextBpm
+    ? `已保存 BPM，伴奏原速已同步为 ${nextBpm} BPM。`
+    : "已保存 BPM。";
+}
+
+export function useScoreMutations({ busyRef, isSwitching, perform, runScoped, message, refreshLibrary }: UseScoreMutationsParams) {
   const historyLabels = useSession(state => state.historyLabels);
+  const performQueued = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    if (!runScoped) return perform(action);
+    const result = await runScoped("score-edit", async () => {
+      try { return await action(); }
+      catch (error) { message(String(error), true); return undefined; }
+    });
+    return result.ran ? result.value : undefined;
+  }, [message, perform, runScoped]);
   const { mutate, mutateState, history } = useMemo(() => createScoreEdits({
     session: scoreSession,
     send: sendEdit,
     isBusy: () => busyRef.current || Boolean(isSwitching?.()),
     perform,
+    performQueued,
     message,
     refreshLibrary,
-  }), [busyRef, isSwitching, perform, message, refreshLibrary]);
+  }), [busyRef, isSwitching, perform, performQueued, message, refreshLibrary]);
 
   const savePracticeSettings = useCallback(async (base: OpenScore, settings: PracticeSettings) => {
     const saved = await perform(async () => {
@@ -56,16 +79,7 @@ export function useScoreMutations({ busyRef, isSwitching, perform, message, refr
   const saveScoreHeader = useCallback(async (edit: ScoreHeaderEdit) => {
     const original = useSession.getState().current;
     if (!original) return;
-    const edited = await mutateState("edit_score_header", { edit }, (state) => {
-      if (edit.kind !== "bpm") {
-        return { originalKey: "已保存原调。", selectedKey: "已保存选调。", capo: "已保存变调夹。" }[edit.kind];
-      }
-      const nextBpm = state.score.Bpm;
-      if (state.backing && nextBpm && state.backing.bpm === nextBpm) {
-        return `已保存 BPM，伴奏原速已同步为 ${nextBpm} BPM。`;
-      }
-      return "已保存 BPM。";
-    }, original);
+    const edited = await mutateState("edit_score_header", { edit }, (state) => headerEditFeedback(edit, state), original);
     if (edit.kind === "bpm" && edited) {
       const active = useSession.getState().current;
       const mismatch = active?.backing ? scoreBaseBpmMismatch(active.backing.bpm, edited.score.Bpm) : null;

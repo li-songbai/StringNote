@@ -3,6 +3,8 @@ import {
   duplicateLibraryScoreCommand,
   sendEdit,
 } from "@/api/score-commands";
+import { normalizeIpcError } from "@/api/ipc-types";
+import { isConfirmedScoreNotFoundError } from "@/services/activation/types";
 import { scoreSession } from "@/services/score-session";
 import type { ScopedRunResult } from "@/services/concurrency";
 import type { ActivationReason, ScoreActivation } from "@/services/score-activation";
@@ -63,6 +65,32 @@ export interface UseLibraryActionsOptions {
  *   and NEVER switch the active score.
  * - Create, duplicate, open, and delete always route through `scoreActivation`.
  */
+const toMeta = (opened: OpenScore): LibraryScoreMeta => ({
+  id: opened.id,
+  revision: opened.revision,
+  title: opened.score.Title,
+  artist: opened.score.Artist ?? "",
+  category: opened.score.Category ?? "",
+  favorite: Boolean(opened.score.Favorite),
+  hasBacking: Boolean(opened.backing),
+});
+
+function pruneIfConfirmedMissing(
+  outcome: { status: string; error?: unknown },
+  id: string,
+  setRecentSongs: Dispatch<SetStateAction<{ id: string; title: string }[]>>,
+  refreshLibrary: () => void,
+) {
+  if (
+    (outcome.status === "failed" || outcome.status === "reconciled")
+    && outcome.error !== undefined
+    && isConfirmedScoreNotFoundError(normalizeIpcError(outcome.error))
+  ) {
+    setRecentSongs((items) => items.filter((item) => item.id !== id));
+    refreshLibrary();
+  }
+}
+
 export function useLibraryActions({
   mode,
   busy,
@@ -105,7 +133,7 @@ export function useLibraryActions({
   }, [message]);
 
   function createBlankScore() {
-    if (busyRef.current) {
+    if (busyRef.current || scoreActivation.isRestoring()) {
       message("其他任务正在进行，请稍后重试。", true);
       return;
     }
@@ -134,14 +162,12 @@ export function useLibraryActions({
   }
 
   async function openLibraryScore(id: string, reason: ActivationReason = "library") {
-    if (busyRef.current) {
+    if (busyRef.current || scoreActivation.isRestoring()) {
       message("其他任务正在进行，请稍后切换曲谱。", true);
       return false;
     }
-    const outcome = await scoreActivation.openScore(id, {
-      reason,
-      successMessage: "已打开曲库曲谱。",
-    });
+    const outcome = await scoreActivation.openScore(id, { reason, successMessage: "已打开曲库曲谱。" });
+    pruneIfConfirmedMissing(outcome, id, setRecentSongs, refreshLibrary);
     return outcome.status === "activated";
   }
 
@@ -225,75 +251,32 @@ export function useLibraryActions({
     })();
   }
 
-  async function libraryAction(id: string, action: LibraryAction, deleteConfirmed = false) {
-    const active = useSession.getState().current;
-    const toMeta = (opened: OpenScore): LibraryScoreMeta => ({
-      id: opened.id,
-      revision: opened.revision,
-      title: opened.score.Title,
-      artist: opened.score.Artist ?? "",
-      category: opened.score.Category ?? "",
-      favorite: Boolean(opened.score.Favorite),
-      hasBacking: Boolean(opened.backing),
-    });
-    if (action === "delete" && !deleteConfirmed) {
-      const target = active?.id === id
+  async function deleteFromLibrary(id: string, active: OpenScore | null, deleteConfirmed: boolean) {
+    const target = deleteConfirmed && libraryDelete?.id === id
+      ? libraryDelete
+      : active?.id === id
         ? toMeta(active)
         : await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
-      if (target) setLibraryDelete(target);
+    if (!target) return;
+    if (!deleteConfirmed) {
+      setLibraryDelete(target);
       return;
     }
-    if (action === "delete" && deleteConfirmed) {
-      const target = libraryDelete?.id === id
-        ? libraryDelete
-        : active?.id === id
-          ? toMeta(active)
-          : await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
-      if (!target) return;
-      const res = await runExclusive(() => scoreActivation.deleteScore(
-        { id: target.id, revision: target.revision, title: target.title },
-        {
-          fallbackIds: () => rows.map((row) => row.id),
-          onDeleted: (deletedId) => {
-            setRecentSongs((items) => items.filter((item) => item.id !== deletedId));
-            setLibraryDelete(undefined);
-          },
+    const res = await runExclusive(() => scoreActivation.deleteScore(
+      { id: target.id, revision: target.revision, title: target.title },
+      {
+        fallbackIds: () => rows.map((row) => row.id),
+        onDeleted: (deletedId) => {
+          setRecentSongs((items) => items.filter((item) => item.id !== deletedId));
+          setLibraryDelete(undefined);
         },
-      ));
-      if (!res.ran) message("其他任务正在进行，请稍后重试。", true);
-      return;
-    }
-    if (action === "favorite" && active?.id !== id) {
-      try {
-        const scoped = await runScoped(`song-meta:${id}`, async () => {
-          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-          const nextFav = !target.favorite;
-          await sendEdit("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
-          refreshLibrary();
-          message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
-        });
-        if (!scoped.ran) {
-          message(scoped.reason === "exclusive" ? "正在执行曲库维护，请稍后重试。" : "该曲谱信息正在保存，请稍等。", true);
-        }
-      } catch (error) {
-        message(String(error), true);
-      }
-      return;
-    }
-    if (action === "shareCode") {
-      if (active?.id === id && !checkPublishedScore()) return;
-      await runReadOnly(async () => {
-        await writeShareClipboard(async () => {
-          if (active?.id === id) return encodeStealthMessage(active.score);
-          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-          const json = await invoke<string>("export_score", { id: target.id, revision: target.revision });
-          return encodeStealthMessage(JSON.parse(json) as Score);
-        }, macosShell);
-        message("已复制两行隐形口令。");
-      });
-      return;
-    }
-    if ((action === "rename" || action === "category") && active?.id !== id) {
+      },
+    ));
+    if (!res.ran) message("其他任务正在进行，请稍后重试。", true);
+  }
+
+  async function backgroundAction(id: string, action: LibraryAction) {
+    if ((action === "rename" || action === "category")) {
       const meta = await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!meta) return;
       const initialText = action === "rename" ? meta.title : (meta.category ?? "");
@@ -309,7 +292,7 @@ export function useLibraryActions({
       });
       return;
     }
-    if ((action === "json" || action === "pack") && active?.id !== id) {
+    if ((action === "json" || action === "pack")) {
       const meta = await runReadOnly(() => invoke<LibraryScoreMeta>("peek_library_score_meta", { id }));
       if (!meta) return;
       exportFile(action === "json" ? "xianpu.json" : "xianpu.zip", {
@@ -319,7 +302,7 @@ export function useLibraryActions({
       });
       return;
     }
-    if (action === "lyrics" && active?.id !== id) {
+    if (action === "lyrics") {
       const loaded = await runReadOnly(async () => {
         const meta = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
         const json = await invoke<string>("export_score", { id: meta.id, revision: meta.revision });
@@ -341,29 +324,9 @@ export function useLibraryActions({
       });
       return;
     }
-    if (action === "duplicate") {
-      await scoreActivation.activateImported(
-        async (seq) => {
-          const res = await runExclusive(async () => {
-            const latest = useSession.getState().current;
-            const source = latest?.id === id
-              ? latest
-              : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
-            return duplicateLibraryScoreCommand(id, source.revision, seq);
-          });
-          if (!res.ran) {
-            message("其他任务正在进行，请稍后重试。", true);
-            return null;
-          }
-          return res.value;
-        },
-        {
-          reason: "duplicate",
-          successMessage: "已创建曲谱副本。",
-        },
-      );
-      return;
-    }
+  }
+
+  async function openAndApply(id: string, action: LibraryAction, active: OpenScore | null) {
     // Same-song actions flush the inline lyric draft first; cross-song actions go through scoreActivation.
     const sameSongNeedsDraft = active?.id === id && (action === "lyrics"
       || action === "compact" || action === "shareCard" || action === "json" || action === "pack");
@@ -372,7 +335,7 @@ export function useLibraryActions({
     if (current?.id !== active?.id) return;
     let target: OpenScore | undefined = current?.id === id ? current : undefined;
     if (!target) {
-      if (busyRef.current) {
+      if (busyRef.current || scoreActivation.isRestoring()) {
         message("其他任务正在进行，请稍后重试。", true);
         return;
       }
@@ -405,6 +368,68 @@ export function useLibraryActions({
     } else if (action === "shareCard") {
       setDrawer("share");
     }
+  }
+
+  async function libraryAction(id: string, action: LibraryAction, deleteConfirmed = false) {
+    const active = useSession.getState().current;
+    if (action === "delete") return deleteFromLibrary(id, active, deleteConfirmed);
+    if (action === "favorite" && active?.id !== id) {
+      try {
+        const scoped = await runScoped(`song-meta:${id}`, async () => {
+          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+          const nextFav = !target.favorite;
+          await sendEdit("set_score_favorite", { id: target.id, revision: target.revision, favorite: nextFav });
+          refreshLibrary();
+          message(nextFav ? `已收藏《${target.title || "未命名歌曲"}》。` : `已取消收藏《${target.title || "未命名歌曲"}》。`);
+        });
+        if (!scoped.ran) {
+          message(scoped.reason === "exclusive" ? "正在执行曲库维护，请稍后重试。" : "该曲谱信息正在保存，请稍等。", true);
+        }
+      } catch (error) {
+        message(String(error), true);
+      }
+      return;
+    }
+    if (action === "shareCode") {
+      if (active?.id === id && !checkPublishedScore()) return;
+      await runReadOnly(async () => {
+        await writeShareClipboard(async () => {
+          if (active?.id === id) return encodeStealthMessage(active.score);
+          const target = await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+          const json = await invoke<string>("export_score", { id: target.id, revision: target.revision });
+          return encodeStealthMessage(JSON.parse(json) as Score);
+        }, macosShell);
+        message("已复制两行隐形口令。");
+      });
+      return;
+    }
+    if (active?.id !== id && ["rename", "category", "json", "pack", "lyrics"].includes(action)) {
+      return backgroundAction(id, action);
+    }
+    if (action === "duplicate") {
+      await scoreActivation.activateImported(
+        async (seq) => {
+          const res = await runExclusive(async () => {
+            const latest = useSession.getState().current;
+            const source = latest?.id === id
+              ? latest
+              : await invoke<LibraryScoreMeta>("peek_library_score_meta", { id });
+            return duplicateLibraryScoreCommand(id, source.revision, seq);
+          });
+          if (!res.ran) {
+            message("其他任务正在进行，请稍后重试。", true);
+            return null;
+          }
+          return res.value;
+        },
+        {
+          reason: "duplicate",
+          successMessage: "已创建曲谱副本。",
+        },
+      );
+      return;
+    }
+    return openAndApply(id, action, active);
   }
 
   return {

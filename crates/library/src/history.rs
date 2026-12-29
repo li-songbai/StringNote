@@ -79,6 +79,19 @@ fn restore_bpm(
 }
 
 const MAX_UNDO_STEPS: i64 = 50;
+pub(crate) const MAX_HISTORY_JSON_BYTES: u64 = 16 * 1024 * 1024;
+
+pub(crate) fn decode_history_snapshot(snapshot: &[u8]) -> Result<(String, Score)> {
+    let mut json = String::new();
+    ZlibDecoder::new(snapshot)
+        .take(MAX_HISTORY_JSON_BYTES + 1)
+        .read_to_string(&mut json)?;
+    if json.len() as u64 > MAX_HISTORY_JSON_BYTES {
+        return Err("历史记录快照体积超出限制。".into());
+    }
+    let score = decode_json(json.as_bytes())?;
+    Ok((json, score))
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -198,15 +211,7 @@ impl Library {
             )
             .optional()?
             .ok_or(missing)?;
-        const MAX_HISTORY_JSON_BYTES: u64 = 16 * 1024 * 1024;
-        let mut json = String::new();
-        ZlibDecoder::new(snapshot.as_slice())
-            .take(MAX_HISTORY_JSON_BYTES + 1)
-            .read_to_string(&mut json)?;
-        if json.len() as u64 > MAX_HISTORY_JSON_BYTES {
-            return Err("历史记录快照体积超出限制。".into());
-        }
-        let score = decode_json(json.as_bytes())?;
+        let (json, score) = decode_history_snapshot(&snapshot)?;
         update_song(&tx, id, target, &score, &json)?;
         let history = history_state(&tx, id, target)?;
         let backing = restore_bpm(&tx, id, step, target)?;

@@ -18,6 +18,10 @@ html[data-platform="android"] .practice-dock {
   color: var(--dock-ink); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 55%);
   position: relative; z-index: 4; font-size: 12px; overflow-x: clip;
 }
+.practice-dock[data-dock-collapsed="true"] {
+  container-type: normal; width: fit-content; padding: 4px 8px; border-radius: 999px;
+}
+.practice-dock-collapsed-bar { display: flex; align-items: center; gap: 6px; }
 .practice-dock-primary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; min-width: 0; }
 .practice-dock-primary[data-standalone="true"] { justify-content: center; }
 .practice-dock-lead,

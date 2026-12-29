@@ -15,6 +15,8 @@ import {
 import type { ScorePaint } from "../src/score-paint";
 import type { Voicings } from "../src/chord-diagram";
 import { retryDynamicImport } from "../src/services/lazy-module";
+import { computeDirtyBand } from "../src/score-paint-cache";
+import { BENCH_VOICINGS, makeFixedSeedBenchmarkScore } from "./perf-fixtures";
 
 const MOCK_VOICINGS: Voicings = {
   C: [{ id: "c-open", frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] }],
@@ -305,6 +307,19 @@ function testOfflineFirstUseAndLazyEntryAudit() {
         `cold entry dist/index.html must not eagerly preload optional chunk ${heavyChunk}`,
       );
     }
+    const manifestPath = path.join(appRoot, "dist/.vite/manifest.json");
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, { file?: string; imports?: string[] }>;
+      const appEntry = Object.values(manifest).find((entry) => entry.file?.includes("assets/app-") && entry.file.endsWith(".js"));
+      if (appEntry?.file) {
+        const appJs = readFileSync(path.join(appRoot, "dist", appEntry.file), "utf8");
+        assert.equal(
+          appJs.includes("spider-alt"),
+          false,
+          "B5 regression: theory-drill-presets leaked into startup app chunk",
+        );
+      }
+    }
   }
 }
 
@@ -423,7 +438,236 @@ function runBenchSuite(lineCount: number) {
   console.log(`  Process memory after suite:  rss=${(mem.rss / 1024 / 1024).toFixed(1)}MiB heapUsed=${(mem.heapUsed / 1024 / 1024).toFixed(1)}MiB`);
 }
 
+function testB2WidthCacheAndDirtyBandRepaint() {
+  // 1. Verify computeDirtyBand handles identical, narrow dirty band, and >45% full fallback
+  const makeBlocks = (count: number, changedIdx = -1) =>
+    Array.from({ length: count }, (_, i) => ({
+      height: 50,
+      paintKey: i === changedIdx ? `changed:${i}` : `same:${i}`,
+    }));
+  const baseBlocks = makeBlocks(20);
+  assert.deepEqual(computeDirtyBand(baseBlocks, baseBlocks, 26, 1050), { kind: "none" });
+  const singleBand = computeDirtyBand(baseBlocks, makeBlocks(20, 5), 26, 1050);
+  assert.equal(singleBand.kind, "band");
+  if (singleBand.kind === "band") {
+    assert.ok(singleBand.top <= 26 + 5 * 50 && singleBand.bottom >= 26 + 6 * 50);
+  }
+  const shiftedMany = computeDirtyBand(
+    baseBlocks,
+    baseBlocks.map((b, i) => (i >= 2 ? { ...b, paintKey: `shift:${i}` } : b)),
+    26,
+    1050,
+  );
+  assert.deepEqual(shiftedMany, { kind: "full" });
+
+  // 2. Verify exact _stats cache reuse on 100-line & 500-line fixed-seed synthetic scores
+  for (const tier of [100, 500]) {
+    const probe = makeProbeCanvas();
+    const score = makeFixedSeedBenchmarkScore(tier);
+    const opts = { voicings: BENCH_VOICINGS, mode: "first-diagram" as const, overview: true, columnMode: 0 };
+    const initial = layoutScore(probe.canvas, score, opts);
+    assert.equal((initial._stats?.lyricHits ?? 0) + (initial._stats?.lyricMisses ?? 0), tier);
+    assert.ok((initial._stats?.lyricMisses ?? 0) >= Math.floor(tier * 0.9));
+    const edited: Score = {
+      ...score,
+      Lines: score.Lines.map((line, i) => (i === tier - 1 ? { ...line, Text: `${line.Text}改` } : line)),
+    };
+    const inc = assertExactEquivalence(`B2 ${tier}L tail edit`, probe.canvas, edited, opts, initial);
+    assert.ok(inc._stats && inc._stats.lyricHits >= tier - 1, `expected >= ${tier - 1} lyric cache hits, got ${inc._stats?.lyricHits}`);
+    assert.equal(inc._stats?.lyricMisses, 1, "single tail lyric edit must only relayout 1 line");
+    assert.equal(inc._stats?.tabMisses, 0, "tail lyric edit must reuse 100% of TAB sections");
+  }
+}
+
+function testC2DensityWrappingPaginationAndPrintParity() {
+  const probe = makeProbeCanvas();
+  const c2Score: Score = {
+    Title: "C2 排版与分页合成样谱",
+    Artist: "弦笺验收",
+    Bpm: 96,
+    OriginalKey: "C",
+    SelectedKey: "C",
+    Capo: "0",
+    ShowTabSections: true,
+    ChordDisplayMode: "first-diagram",
+    ShowChordGuide: true,
+    ColumnMode: 0,
+    Lines: [
+      { PartTitle: "主歌 A", Text: "短句一", AltLyrics: [], Chords: [{ Name: "C", Position: 0, BeforeChar: false }] },
+      { Text: "短句二", AltLyrics: [], Chords: [{ Name: "G", Position: 0, BeforeChar: false }] },
+      {
+        Text: "这是一句非常长非常长的中文歌词用来验证密集和弦与自动换行在单栏双栏和手机窄屏重排下的对齐与无遮挡表现",
+        AltLyrics: [],
+        Chords: [
+          { Name: "C", Position: 0, BeforeChar: false },
+          { Name: "G", Position: 2, BeforeChar: false },
+          { Name: "Am", Position: 4, BeforeChar: false },
+          { Name: "Em", Position: 6, BeforeChar: false },
+          { Name: "F", Position: 8, BeforeChar: false },
+          { Name: "Dm", Position: 10, BeforeChar: false },
+          { Name: "G", Position: 45, BeforeChar: false },
+        ],
+      },
+      // Dual same-char chords (BeforeChar=true + BeforeChar=false) + end-of-line diagram
+      {
+        Text: "同字前后双和弦与行尾指法图",
+        AltLyrics: [],
+        Chords: [
+          { Name: "Cmaj7", Position: 0, BeforeChar: true },
+          { Name: "G", Position: 0, BeforeChar: false },
+          { Name: "F", Position: 13, BeforeChar: false },
+        ],
+      },
+      // Stacked multi-verse AltLyrics + RepeatCount
+      {
+        PartTitle: "副歌",
+        RepeatCount: 2,
+        Text: "第一遍副歌歌词带着和弦走过长夜",
+        AltLyrics: ["第二遍副歌歌词对齐主歌节拍与停顿", "第三遍副歌叠行验证多段对齐"],
+        Chords: [
+          { Name: "Am", Position: 0, BeforeChar: false },
+          { Name: "F", Position: 6, BeforeChar: false },
+          { Name: "C", Position: 12, BeforeChar: false },
+        ],
+      },
+      // Manual blank line boundary
+      { Text: "", AltLyrics: [], Chords: [] },
+      { Text: "空行之后的新句", AltLyrics: [], Chords: [{ Name: "G", Position: 0, BeforeChar: false }] },
+    ],
+    TabSections: [
+      {
+        Title: "跨行连奏间奏",
+        Kind: "Interlude",
+        InsertAfterLineIndex: 3,
+        TimeSignature: "4/4",
+        ColumnsPerBar: 8,
+        Bars: Array.from({ length: 6 }, (_, b) => ({
+          ColumnCount: 8,
+          Notes: [
+            { Column: 0, StringIndex: 0, Fret: "7", LinkToNext: b < 5 ? "Tie" : "None" },
+            { Column: 6, StringIndex: 0, Fret: "7", LinkToNext: b < 5 ? "HammerOn" : "None" },
+          ],
+          ColumnMetas: [],
+          ChordMarks: [{ Column: 0, Text: b % 2 === 0 ? "Am" : "G" }],
+        })),
+      },
+    ],
+  };
+  const voicings: Voicings = {
+    ...MOCK_VOICINGS,
+    Cmaj7: [{ id: "cmaj7-open", frets: [null, 3, 2, 0, 0, 0], fingers: [0, 3, 2, 0, 0, 0] }],
+  };
+
+  // 1. Check density, wrapping, non-overlapping chords, right-edge containment & dual same-char alignment across modes.
+  const variants: Array<{ label: string; opts: NonNullable<Parameters<typeof layoutScore>[2]> }> = [
+    { label: "auto-packed", opts: { voicings, mode: "first-diagram", overview: true, columnMode: 0 } },
+    { label: "single-col", opts: { voicings, mode: "first-diagram", overview: true, columnMode: 1 } },
+    { label: "two-col", opts: { voicings, mode: "first-diagram", overview: true, columnMode: 2 } },
+    { label: "narrow-390", opts: { voicings, mode: "first-diagram", overview: true, columnMode: 1, screenWidth: 390 } },
+    { label: "narrow-480", opts: { voicings, mode: "diagram", overview: true, columnMode: 1, screenWidth: 480 } },
+  ];
+  for (const { label, opts } of variants) {
+    const lay = layoutScore(probe.canvas, c2Score, opts);
+    const rows = scoreEditRows(lay, undefined, false);
+    assert.ok(rows.length >= c2Score.Lines.length, `${label}: every lyric line must have editable rows`);
+    for (const row of rows) {
+      // Group primary boxes (non-caption, i.e. largest height per chord index) and verify zero horizontal overlap.
+      const primaryByIdx = new Map<number, (typeof row.chords)[number]>();
+      for (const box of row.chords) {
+        const cur = primaryByIdx.get(box.index);
+        if (!cur || box.heightPx > cur.heightPx) primaryByIdx.set(box.index, box);
+      }
+      const ordered = [...primaryByIdx.values()].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < ordered.length; i += 1) {
+        const prev = ordered[i - 1];
+        const next = ordered[i];
+        assert.ok(
+          prev.x + prev.width <= next.x + 0.35,
+          `${label} line ${row.line}: chord boxes overlap (${prev.x}+${prev.width} > ${next.x})`,
+        );
+      }
+      for (const box of ordered) {
+        assert.ok(box.x >= 0 && box.x + box.width <= 100.5, `${label} line ${row.line}: chord box overflows paper`);
+      }
+    }
+    // Dual same-char line (line 3): BeforeChar=true Cmaj7 must sit to the left of char 0, and BeforeChar=false G near char 0.
+    const dualRow = rows.find((r) => r.line === 3);
+    assert.ok(dualRow && dualRow.slots.length > 0, `${label}: dual same-char row present`);
+    const slot0 = dualRow.slots[0];
+    const gBox = dualRow.chords.find((c) => c.index === 1);
+    const cmaj7Box = dualRow.chords.find((c) => c.index === 0);
+    assert.ok(cmaj7Box && gBox, `${label}: both dual chords present`);
+    assert.ok(cmaj7Box.x + cmaj7Box.width <= gBox.x + 0.35, `${label}: dual chords must not overlap`);
+    const slot0Center = slot0.x + slot0.width / 2;
+    const gCenter = gBox.x + gBox.width / 2;
+    assert.ok(Math.abs(gCenter - slot0Center) < 12, `${label}: on-char chord G drifted from char 0 (${gCenter} vs ${slot0Center})`);
+  }
+
+  // 2. Orphan PartTitle protection in A4 pagination (heading-only line placed right before page boundary)
+  // Find exact filler line count where heading-only line would land at bottom of page 1 without keepWithNext.
+  const headingIndex = 18;
+  const orphanScore: Score = {
+    Title: "C2 孤立段标题分页测试",
+    SelectedKey: "C",
+    ShowChordGuide: false,
+    ColumnMode: 1,
+    TabSections: [],
+    Lines: [
+      ...Array.from({ length: headingIndex }, (_, i) => ({
+        Text: `铺垫测试句 ${i + 1} 用于推到页尾边界`,
+        AltLyrics: [],
+        Chords: [{ Name: "C", Position: 0, BeforeChar: false }],
+      })),
+      { PartTitle: "副歌（不可孤立）", Text: "", AltLyrics: [], Chords: [] },
+      {
+        Text: "副歌第一句紧跟段标题且带叠行",
+        AltLyrics: ["副歌第二遍叠行"],
+        Chords: [{ Name: "G", Position: 0, BeforeChar: false }],
+      },
+      { Text: "副歌第二句", AltLyrics: [], Chords: [{ Name: "Am", Position: 0, BeforeChar: false }] },
+    ],
+  };
+  for (let fill = 12; fill <= 22; fill += 1) {
+    const testScore: Score = {
+      ...orphanScore,
+      Lines: [
+        ...orphanScore.Lines.slice(0, fill),
+        ...orphanScore.Lines.slice(headingIndex),
+      ],
+    };
+    const lay = layoutScore(probe.canvas, testScore, { voicings, mode: "name", overview: false, columnMode: 1 });
+    for (let p = 0; p < lay.pages.length - 1; p += 1) {
+      const lastBlock = lay.pages[p].at(-1);
+      assert.notEqual(
+        lastBlock?.lineIndex,
+        fill,
+        `fill=${fill}: heading-only PartTitle line must never be stranded at bottom of page ${p + 1}`,
+      );
+    }
+    // Check heading-only line & its following stacked verse land on the SAME page!
+    const headingPage = lay.pages.findIndex((pg) => pg.some((b) => b.lineIndex === fill));
+    const lyricPage = lay.pages.findIndex((pg) => pg.some((b) => b.lineIndex === fill + 1));
+    assert.equal(headingPage, lyricPage, `fill=${fill}: heading-only PartTitle must stay on same page as following lyric`);
+  }
+
+  // 3. Cross-row TAB string-0 incoming link draws incoming caption and preserves row height headroom.
+  const tabLay = layoutScore(probe.canvas, c2Score, { voicings, mode: "name", overview: false, columnMode: 1 });
+  const tabOps = recordPaintStream(tabLay);
+  assert.ok(tabOps.some((op) => op.includes("ft:H›") || op.includes("ft:›H")), "cross-row HammerOn must emit edge indicator");
+
+  // 4. Narrow reflow must NEVER alter printLayout pagination!
+  const printBefore = layoutScore(probe.canvas, c2Score, { voicings, mode: "first-diagram", overview: true, columnMode: 0 });
+  const narrow = layoutScore(probe.canvas, c2Score, { voicings, mode: "first-diagram", overview: true, columnMode: 1, screenWidth: 390 });
+  const printAfter = layoutScore(probe.canvas, c2Score, { voicings, mode: "first-diagram", overview: true, columnMode: 0 });
+  assert.equal(narrow.isReflow, true);
+  assert.equal(printBefore.isReflow, false);
+  assert.equal(printBefore.pages.length, printAfter.pages.length);
+  assert.deepEqual(recordPaintStream(printBefore, 0), recordPaintStream(printAfter, 0));
+}
+
 testIncrementalLayoutEquivalenceAndInvalidation();
+testB2WidthCacheAndDirtyBandRepaint();
+testC2DensityWrappingPaginationAndPrintParity();
 testOfflineFirstUseAndLazyEntryAudit();
 void testLazyModuleRetryAndRecovery().then(() => {
   if (process.env.STRINGNOTE_LAYOUT_BENCH === "1") {

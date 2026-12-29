@@ -27,6 +27,8 @@ import {
   type BackingStartResponse,
   type LegacyBackingImportResult,
   type LegacyLibraryImportResult,
+  type LibraryRestoreBackupResult,
+  type LibraryRestoreSnapshotResult,
   type MetronomeStatus,
   type PreviewBackingGuideRequest,
   type PrewarmTabPreviewPayload,
@@ -130,6 +132,35 @@ export function importLegacyLibraryCommand(bytes: Uint8Array | ArrayBuffer) {
 
 export function importLegacyBackingCommand(dbPath: string, sourceDirectory: string, songId: string | null) {
   return invoke<LegacyBackingImportResult>("import_legacy_backing", { dbPath, sourceDirectory, songId });
+}
+
+export function restoreLibrarySnapshotCommand(id: string, activationSeq?: number) {
+  return invoke<LibraryRestoreSnapshotResult>("restore_library_snapshot", {
+    id,
+    ...(activationSeq === undefined ? {} : { activationSeq }),
+  }).catch((error) => {
+    throw normalizeIpcError(error);
+  });
+}
+
+export function restoreLibraryBackupCommand(bytes: Uint8Array | ArrayBuffer, activationSeq?: number) {
+  const headers = activationHeaders(activationSeq);
+  return invokeBinary<LibraryRestoreBackupResult>(
+    "restore_library_backup",
+    bytes,
+    headers ? { headers } : undefined,
+  ).catch((error) => {
+    throw normalizeIpcError(error);
+  });
+}
+
+export function restoreLibraryBackupFromPathCommand(path: string, activationSeq?: number) {
+  return invoke<LibraryRestoreBackupResult>("restore_library_backup_from_path", {
+    path,
+    ...(activationSeq === undefined ? {} : { activationSeq }),
+  }).catch((error) => {
+    throw normalizeIpcError(error);
+  });
 }
 
 export function exportScoreCommand(id: string, revision: number) {

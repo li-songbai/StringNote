@@ -22,6 +22,20 @@ import type { TabSection } from "@/tab";
 type Running = { audio: AudioContext; output?: GainNode; interval?: number };
 const categoryFilters: (GrooveCategory | "全部")[] = ["全部", "分解指弹", "扫弦律动", "R&B与切分"];
 
+function playSlap(audio: AudioContext, output: GainNode, time: number, accent?: boolean) {
+  const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.045), audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.25));
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = 1100;
+  const gain = audio.createGain();
+  gain.gain.value = accent ? 0.18 : 0.11;
+  source.connect(filter).connect(gain).connect(output);
+  source.start(time);
+}
 export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "steel", onShape, onJamTarget, onInspectChord, save, message, initialSteps, initialBpm, insert, canInsertInterlude, active = true, addedChord, importedChords }: {
   root: number;
   minor: boolean;
@@ -250,21 +264,6 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
         playGuitarSample(audio, output, sampleMap.get(midi), midi, time, volume, length);
       };
 
-      const playSlap = (time: number, accent?: boolean) => {
-        const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.045), audio.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.25));
-        const source = audio.createBufferSource();
-        source.buffer = buffer;
-        const filter = audio.createBiquadFilter();
-        filter.type = "bandpass";
-        filter.frequency.value = 1100;
-        const gain = audio.createGain();
-        gain.gain.value = accent ? 0.18 : 0.11;
-        source.connect(filter).connect(gain).connect(output);
-        source.start(time);
-      };
-
       active.interval = window.setInterval(() => {
         const elapsed = Math.floor((audio.currentTime - origin) / stepSec);
         if (!loop && elapsed >= totalCols) { stop(); return; }
@@ -281,7 +280,7 @@ export function TheoryGroove({ root, minor, scaleId = "major", tuning, tone = "s
           if (colEvents) {
             for (const item of colEvents) {
               if (item.percussive) {
-                playSlap(time, item.accent);
+                playSlap(audio, output, time, item.accent);
               } else {
                 const vol = (item.accent ? 0.84 : 0.62) / Math.max(1, Math.sqrt(item.midi.length));
                 item.midi.forEach((midi, idx) => playNote(midi, time + idx * item.stagger, vol, item.durationSec));

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createExternalOpenProbe } from "../src/services/external-open-probe";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { findActiveGuideBar } from "../src/backing-tempo";
@@ -15,6 +16,14 @@ import {
   type ShortcutKeyInput,
   type ShortcutScopeContext,
 } from "../src/services/workspace-controller";
+import {
+  formatLegacyMigrationSummary,
+  lyricStructureEditFeedback,
+  quickMoveLibraryDialogCategory,
+  resolveWorkspaceVisibility,
+  submitLibraryDialogEdit,
+} from "../src/features/library";
+import { computePracticeTransport, resolveResumeTabBar } from "../src/hooks/use-workspace-practice";
 import { usePlaybackClock, type GuideTimeline } from "../src/session";
 import type { Score } from "../src/score";
 
@@ -422,6 +431,90 @@ async function testDraftProtectionAndPracticeReturnBar() {
   assert.equal(confirmedArrange, true);
   assert.equal(discarded, 1);
 
+  // R8: restore reason uses restore-specific modal warning and deferArrangementDiscard keeps
+  //     unapplied arrangement intact until final restore confirmation succeeds.
+  const restoreNotices: string[] = [];
+  let restoreDiscarded = 0;
+  const restoreBlockedModal = await checkSongSwitchDrafts({
+    reason: "restore",
+    hasLibraryEditModal: () => true,
+    flushLyricDraft: async () => true,
+    getArrangementDraft: () => ({ dirty: true, discard: () => { restoreDiscarded += 1; } }),
+    confirmDiscardArrangement: async () => true,
+    notifyBlocked: (text) => restoreNotices.push(text),
+  });
+  assert.equal(restoreBlockedModal, false);
+  assert.match(restoreNotices[0] ?? "", /恢复曲库/);
+  assert.equal(restoreDiscarded, 0);
+
+  const restoreDeferredConfirm = await checkSongSwitchDrafts(
+    {
+      reason: "restore",
+      hasLibraryEditModal: () => false,
+      flushLyricDraft: async () => true,
+      getArrangementDraft: () => ({ dirty: true, discard: () => { restoreDiscarded += 1; } }),
+      confirmDiscardArrangement: async () => true,
+      notifyBlocked: (text) => restoreNotices.push(text),
+    },
+    { deferArrangementDiscard: true },
+  );
+  assert.equal(restoreDeferredConfirm, true);
+  assert.equal(
+    restoreDiscarded,
+    0,
+    "deferArrangementDiscard must NOT discard arrangement before final restore confirmation",
+  );
+
+  // R8 lock-ordering & read-only concurrency invariant:
+  // Flushing a lyric draft (which uses workspace-action exclusive lock) MUST happen BEFORE
+  // acquiring the library-restore exclusive lock (no deadlock), while unrelated read-only
+  // latest-queries continue concurrently during restore.
+  const coordinator = createResourceCoordinator();
+  const readQuery = createLatestQuery<string>();
+  const events: string[] = [];
+  const restoreGate = deferred<void>();
+
+  const draftReady = await checkSongSwitchDrafts(
+    {
+      reason: "restore",
+      hasLibraryEditModal: () => false,
+      flushLyricDraft: async () => {
+        const flushedLock = await coordinator.runExclusive("workspace-action", async () => {
+          events.push("lyric-flushed");
+          return true;
+        });
+        assert.equal(flushedLock.ran, true, "pre-lock lyric flush must not be blocked by restore lock");
+        return flushedLock.ran && flushedLock.value;
+      },
+      getArrangementDraft: () => null,
+      confirmDiscardArrangement: async () => true,
+      notifyBlocked: () => {},
+    },
+    { deferArrangementDiscard: true },
+  );
+  assert.equal(draftReady, true);
+
+  const restoreExclusive = coordinator.runExclusive("library-restore", async () => {
+    events.push("restore-entered");
+    await restoreGate.promise;
+    events.push("restore-finished");
+    return "committed";
+  });
+  assert.equal(coordinator.isExclusiveLocked(), true);
+
+  // Unrelated read-only latest query still runs concurrently without blocking on exclusive restore.
+  const readRes = await readQuery.run(async () => "catalog-preview");
+  assert.deepEqual(readRes, { stale: false, ok: true, value: "catalog-preview" });
+
+  // Duplicate restore attempt while exclusive restore is active is rejected cleanly.
+  const dupRestore = await coordinator.runExclusive("library-restore", async () => "dup");
+  assert.deepEqual(dupRestore, { ran: false, reason: "exclusive" });
+
+  restoreGate.resolve();
+  assert.deepEqual(await restoreExclusive, { ran: true, value: "committed" });
+  assert.equal(coordinator.isExclusiveLocked(), false);
+  assert.deepEqual(events, ["lyric-flushed", "restore-entered", "restore-finished"]);
+
   // Practice return bar preservation & clamping when bars are removed
   const makeScoreWithBars = (barCount: number): Score => ({
     Title: "Test",
@@ -545,12 +638,157 @@ function testHighFrequencyPlaybackRenderIsolation() {
   }
 }
 
+async function testWorkspaceShellActionsAndVisibilityA1() {
+  // Normal path: visibility state transitions across desktop settings, inline tab editor, practice fullscreen, and Android settings
+  const desktopSettings = resolveWorkspaceVisibility({
+    mode: "compose",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "settings",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: false,
+  });
+  assert.equal(desktopSettings.desktopSettingsOpen, true);
+  assert.equal(desktopSettings.androidSettingsOpen, false);
+  assert.equal(desktopSettings.fullCanvasInlineOpen, true);
+  assert.equal(desktopSettings.showPracticeDock, false);
+
+  const practiceFullscreen = resolveWorkspaceVisibility({
+    mode: "practice",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "none",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: true,
+  });
+  assert.equal(practiceFullscreen.showLeftRail, false);
+  assert.equal(practiceFullscreen.showPracticeDock, true);
+  assert.equal(practiceFullscreen.showDrawerDialog, false);
+
+  const drillHarmonyBlocked = resolveWorkspaceVisibility({
+    mode: "drill",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "harmony",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: false,
+  });
+  assert.equal(drillHarmonyBlocked.showDrawerDialog, false, "harmony drawer stays hidden outside compose/practice");
+
+  // Normal path + failure/busy/exclusive paths for library dialog edits
+  const messages: Array<{ text: string; error: boolean }> = [];
+  const sent: Array<{ command: string; args: Record<string, unknown> }> = [];
+  let refreshed = 0;
+  const fakeMutate = (async () => ({ Title: "Renamed" })) as never;
+  const coordinator = createResourceCoordinator();
+
+  const okRename = await submitLibraryDialogEdit(
+    { kind: "rename", id: "song-other", revision: 3, title: "Old", text: "New Title" },
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: (key, action) => coordinator.runScoped(key, action),
+      sendEdit: async (command, args) => { sent.push({ command, args }); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(okRename, true);
+  assert.equal(refreshed, 1);
+  assert.equal(sent[0]?.command, "edit_score_details");
+
+  // Exclusive lock rejection path must surface error without sending IPC or refreshing
+  const blocked = await submitLibraryDialogEdit(
+    { kind: "rename", id: "song-other", revision: 3, title: "Old", text: "Blocked" },
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: async () => ({ ran: false, reason: "exclusive" as const }),
+      sendEdit: async () => { throw new Error("must not run while exclusive"); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(blocked, false);
+  assert.equal(messages.at(-1)?.error, true);
+  assert.match(messages.at(-1)?.text ?? "", /曲库维护/);
+
+  // Failure path during quick category move surfaces error cleanly
+  const failedMove = await quickMoveLibraryDialogCategory(
+    { kind: "category", id: "song-other", revision: 3, title: "Old", text: "民谣" },
+    "摇滚",
+    "摇滚",
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: (key, action) => coordinator.runScoped(key, action),
+      sendEdit: async () => { throw new Error("revision conflict"); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(failedMove, false);
+  assert.equal(messages.at(-1)?.error, true);
+  assert.match(messages.at(-1)?.text ?? "", /revision conflict/);
+
+  // Practice resume bar rejects stale revision / different song / active preview
+  assert.equal(
+    resolveResumeTabBar(
+      { id: "s1", revision: 5, section: 0, bar: 4 },
+      { id: "s1", revision: 5, score: {} as Score, backing: null, history: { undo: 0, redo: 0 } },
+      0,
+      undefined,
+    ),
+    4,
+  );
+  assert.equal(
+    resolveResumeTabBar(
+      { id: "s1", revision: 4, section: 0, bar: 4 },
+      { id: "s1", revision: 5, score: {} as Score, backing: null, history: { undo: 0, redo: 0 } },
+      0,
+      undefined,
+    ),
+    undefined,
+    "stale revision must not resume old bar cursor",
+  );
+
+  // Feedback & migration summary helpers
+  const sampleScore = { Lines: [{ PartTitle: "", Text: "a", Chords: [] }], TabSections: [] } as unknown as Score;
+  assert.equal(lyricStructureEditFeedback({ kind: "setPartTitle", title: "  " }, sampleScore), "已并入上一段。");
+  assert.equal(
+    formatLegacyMigrationSummary({
+      songsAdded: 2,
+      songsSkipped: 1,
+      backingsBound: 0,
+      deckTracksAdded: 1,
+      drillEntriesMerged: 0,
+      notebookCardsMerged: 3,
+      warnings: [],
+    }),
+    "新增 2 首曲谱，跳过重复 1 首，真歌 1 首，收集本 3 张",
+  );
+  assert.equal(computePracticeTransport(sampleScore, false, "tab").kind, "scroll");
+}
+
 async function verifyWorkspaceConcurrency() {
+  const inbox = createExternalOpenProbe();
+  const stale = inbox.read(async () => null);
+  inbox.notify();
+  await stale;
+  assert.equal(inbox.pending, true, "late empty probe must preserve a newer file-open event");
+  assert.equal(await inbox.read(async () => 123), 123);
+  assert.equal(inbox.pending, true);
+  await inbox.read(async () => null);
+  assert.equal(inbox.pending, false);
   await testLatestQueryStaleDiscardAndLoading();
   await testResourceCoordinatorScopedVsExclusiveBarrier();
   testEscapePriorityAndShortcutScopes();
   await testDraftProtectionAndPracticeReturnBar();
   testHighFrequencyPlaybackRenderIsolation();
+  await testWorkspaceShellActionsAndVisibilityA1();
   console.log("WORKSPACE_CONCURRENCY_P12_PASS");
 }
 

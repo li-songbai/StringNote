@@ -130,6 +130,36 @@ export function NearbyProvider({ children }: { children: ReactNode }) {
     };
   }, [androidPractice]);
 
+  async function resolveBindAddress(active: () => boolean) {
+    // Restoring a saved preference must never open an Android permission dialog.
+    if (androidPractice && !await invoke<boolean>("android_local_network_status")) {
+      // The permission Activity may finish just before Android reports grant.
+      await new Promise((resolve) => window.setTimeout(resolve, 220));
+      if (!active()) return;
+      if (!await invoke<boolean>("android_local_network_status")) {
+        if (active()) setIssue(PERMISSION_ISSUE);
+        return;
+      }
+    }
+    if (!active()) return;
+    const available = await invoke<LanInterface[]>("lan_interfaces");
+    if (!active()) return;
+    const distinct = [...new Map(available.map((entry) => [entry.ip, entry])).values()];
+    setInterfaces(distinct);
+    const bindIp = address.current;
+    if (bindIp && !distinct.some((entry) => entry.ip === bindIp)) {
+      address.current = "";
+      setChosenIp("");
+      setIssue("先前选择的网络已不可用。请选择另一个本机地址，或重试自动选择。");
+      return;
+    }
+    if (!distinct.length) {
+      setIssue("没找到可用的本地 IPv4 网络，请连上 Wi-Fi 后重试。");
+      return;
+    }
+    return bindIp;
+  }
+
   useEffect(() => {
     if (!enabled || !foreground) {
       setStatus(STOPPED);
@@ -175,32 +205,8 @@ export function NearbyProvider({ children }: { children: ReactNode }) {
     setIssue("");
     setStatus(STOPPED);
     void transition(async () => {
-      // Restoring a saved preference must never open an Android permission dialog.
-      if (androidPractice && !await invoke<boolean>("android_local_network_status")) {
-        // The permission Activity may finish just before Android reports grant.
-        await new Promise((resolve) => window.setTimeout(resolve, 220));
-        if (!active()) return;
-        if (!await invoke<boolean>("android_local_network_status")) {
-          if (active()) setIssue(PERMISSION_ISSUE);
-          return;
-        }
-      }
-      if (!active()) return;
-      const available = await invoke<LanInterface[]>("lan_interfaces");
-      if (!active()) return;
-      const distinct = [...new Map(available.map((entry) => [entry.ip, entry])).values()];
-      setInterfaces(distinct);
-      const bindIp = address.current;
-      if (bindIp && !distinct.some((entry) => entry.ip === bindIp)) {
-        address.current = "";
-        setChosenIp("");
-        setIssue("先前选择的网络已不可用。请选择另一个本机地址，或重试自动选择。");
-        return;
-      }
-      if (!distinct.length) {
-        setIssue("没找到可用的本地 IPv4 网络，请连上 Wi-Fi 后重试。");
-        return;
-      }
+      const bindIp = await resolveBindAddress(active);
+      if (bindIp === undefined || !active()) return;
       if (androidPractice) lease = await acquireMulticast(active);
       if (!active()) { await stop(); return; }
       started = true;

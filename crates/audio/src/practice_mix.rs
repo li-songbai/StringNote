@@ -66,7 +66,7 @@ impl TabMix {
         let sound = if accent { &self.sounds.accent } else { &self.sounds.normal };
         let click = sound.get(frame - start).copied().unwrap_or_default();
         let mixed = guitar + click * f32::from_bits(self.settings.click_gain.load(Ordering::Relaxed));
-        if mixed.is_finite() { mixed.clamp(-1.0, 1.0) } else { 0.0 }
+        crate::soundfont::soft_limit(mixed)
     }
 }
 
@@ -271,6 +271,6 @@ impl BackingMix {
         let backing = if backing.is_finite() { backing } else { 0.0 };
         let gain = f32::from_bits(self.backing_gain.load(Ordering::Relaxed));
         let mixed = backing * gain + click + guide;
-        if mixed.is_finite() { mixed.clamp(-1.0, 1.0) } else { 0.0 }
+        crate::soundfont::soft_limit(mixed)
     }
 }

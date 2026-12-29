@@ -158,6 +158,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires XIANPU_TEST_PDF_PACKET from the A5 browser regression"]
+    fn browser_pages_survive_pdf_encoding() {
+        let path = std::env::var_os("XIANPU_TEST_PDF_PACKET").unwrap();
+        let packet = std::fs::read(path).unwrap();
+        let pdf = build_pdf(&packet).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let mut remaining = packet.as_slice();
+        let mut tail = pdf.as_slice();
+        let mut count = 0;
+        while !remaining.is_empty() {
+            let (len, data) = remaining.split_first_chunk::<4>().unwrap();
+            let (png, rest) = data.split_at(u32::from_le_bytes(*len) as usize);
+            let (width, height, encoded) = encode_image(png).unwrap();
+            assert_eq!((width, height), (2520, 3564));
+            // Every verified RGB image must appear unmodified, in page order.
+            let start = tail.windows(16).position(|w| w == &encoded[..16]).unwrap();
+            assert!(tail[start..].starts_with(&encoded));
+            tail = &tail[start + encoded.len()..];
+            remaining = rest;
+            count += 1;
+        }
+        assert!(count >= 2);
+        let marker = format!("/Count {count}");
+        assert!(pdf.windows(marker.len()).any(|w| w == marker.as_bytes()));
+    }
+
+    #[test]
     fn rejects_truncated_or_wrong_size_pages() {
         assert!(build_pdf(&[255, 0, 0, 0, 137]).is_err());
         assert!(encode_image(&image(98)).is_err());

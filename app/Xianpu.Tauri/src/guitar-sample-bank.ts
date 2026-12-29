@@ -8,6 +8,7 @@ type CachedRawSample = {
 };
 
 const rawSampleCache = new Map<string, CachedRawSample>();
+const fallbackSampleCache = new Map<string, CachedRawSample>();
 const pendingSamples = new Map<string, Promise<void>>();
 const sustainLoopCache = new WeakMap<AudioBuffer, Map<number, readonly [number, number]>>();
 let cacheGeneration = 0;
@@ -19,6 +20,7 @@ const uniqueMidis = (midis: readonly number[]) =>
 export function clearGuitarSampleCache() {
   cacheGeneration++;
   rawSampleCache.clear();
+  fallbackSampleCache.clear();
   pendingSamples.clear();
 }
 
@@ -123,12 +125,17 @@ export async function loadGuitarSamples(
   } while (generation !== cacheGeneration);
   const buffers = new Map<number, AudioBuffer>();
   for (const midi of unique) {
-    const raw = rawSampleCache.get(sampleKey(tone, midi)) ?? {
-      sampleRate: audio.sampleRate,
-      pcm: synthesizeKarplusStrong(audio.sampleRate, midi, tone),
-    };
+    let raw = rawSampleCache.get(sampleKey(tone, midi));
+    if (!raw) {
+      const fbKey = `${audio.sampleRate}:${tone}:${midi}`;
+      raw = fallbackSampleCache.get(fbKey);
+      if (!raw) {
+        raw = { sampleRate: audio.sampleRate, pcm: synthesizeKarplusStrong(audio.sampleRate, midi, tone) };
+        fallbackSampleCache.set(fbKey, raw);
+      }
+    }
     const buf = audio.createBuffer(1, raw.pcm.length, raw.sampleRate);
-    buf.copyToChannel(new Float32Array(raw.pcm), 0);
+    buf.copyToChannel(raw.pcm as Float32Array<ArrayBuffer>, 0);
     buffers.set(midi, buf);
   }
   return buffers;

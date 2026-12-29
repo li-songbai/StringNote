@@ -62,6 +62,7 @@ export const IPC_ERROR_CODES = {
   FILE_ERROR: "FILE_ERROR",
   DEVICE_UNAVAILABLE: "DEVICE_UNAVAILABLE",
   VALIDATION: "VALIDATION",
+  RESTORE_REJECTED: "RESTORE_REJECTED",
   INTERNAL: "INTERNAL",
 } as const;
 
@@ -241,6 +242,18 @@ export interface BackupSummary {
   notebook_cards: number;
   drill_records: number;
   real_songs: number;
+}
+
+export interface LibraryRestoreSnapshotResult {
+  committed: boolean;
+  playbackCleared: boolean;
+  playbackCleanupWarning: string | null;
+}
+
+export interface LibraryRestoreBackupResult extends BackupSummary {
+  committed: boolean;
+  playbackCleared: boolean;
+  playbackCleanupWarning: string | null;
 }
 
 // ---------------------------------------------------------------------------

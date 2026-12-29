@@ -112,7 +112,14 @@ impl Track {
         speed: f32,
         range: Option<(f64, f64)>,
     ) -> Result<BackingStream, String> {
-        self.prepare_at(speed, range, None).map(|(stream, _, _)| stream)
+        self.prepare_at(
+            speed,
+            range,
+            None,
+            #[cfg(any(test, feature = "test-support"))]
+            None,
+        )
+        .map(|(stream, _, _)| stream)
     }
 
     pub(crate) fn prepare_at(
@@ -120,6 +127,9 @@ impl Track {
         speed: f32,
         range: Option<(f64, f64)>,
         initial_position: Option<f64>,
+        #[cfg(any(test, feature = "test-support"))] owner_counter: Option<
+            Arc<std::sync::atomic::AtomicUsize>,
+        >,
     ) -> Result<(BackingStream, Arc<AtomicU64>, f64), String> {
         if !(0.5..=1.5).contains(&speed) {
             return Err("播放速度须在 0.5× 至 1.5× 之间。".into());
@@ -173,6 +183,8 @@ impl Track {
             speed,
             output_frames,
             looping: range.is_some(),
+            #[cfg(any(test, feature = "test-support"))]
+            owner_counter,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let queue = spawn_producer(&config, source_frame, remaining_output, Arc::clone(&cancel))?;
@@ -209,6 +221,8 @@ struct StreamConfig {
     speed: f32,
     output_frames: u64,
     looping: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    owner_counter: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 pub(crate) struct BackingStream {
@@ -332,19 +346,27 @@ pub fn active_backing_streams() -> usize {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-struct ActiveStreamGuard;
+struct ActiveStreamGuard {
+    owner: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
 
 #[cfg(any(test, feature = "test-support"))]
 impl ActiveStreamGuard {
-    fn enter() -> Self {
+    fn enter(owner: Option<Arc<std::sync::atomic::AtomicUsize>>) -> Self {
         ACTIVE_BACKING_STREAMS.fetch_add(1, Ordering::AcqRel);
-        Self
+        if let Some(counter) = &owner {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+        Self { owner }
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Drop for ActiveStreamGuard {
     fn drop(&mut self) {
+        if let Some(counter) = &self.owner {
+            counter.fetch_sub(1, Ordering::AcqRel);
+        }
         ACTIVE_BACKING_STREAMS.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -367,7 +389,7 @@ fn spawn_producer(
     let config = config.clone();
     let (sender, queue) = mpsc::sync_channel(QUEUED_BLOCKS);
     #[cfg(any(test, feature = "test-support"))]
-    let stream_guard = ActiveStreamGuard::enter();
+    let stream_guard = ActiveStreamGuard::enter(config.owner_counter.clone());
     thread::Builder::new()
         .name("stringnote-backing".into())
         .spawn(move || {

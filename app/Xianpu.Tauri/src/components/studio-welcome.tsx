@@ -25,6 +25,7 @@ export interface StudioWelcomeProps {
   restoring: boolean;
   catalogError: string | null;
   resumeSong?: { id: string; title: string } | null;
+  onImportExample: (file: File) => void;
   onImportFile: () => void;
   onCreateBlank: () => void;
   onOpenLibrary: () => void;
@@ -48,6 +49,7 @@ export function StudioWelcome({
   restoring,
   catalogError,
   resumeSong,
+  onImportExample,
   onImportFile,
   onCreateBlank,
   onOpenLibrary,
@@ -217,7 +219,7 @@ export function StudioWelcome({
           <div className="grid justify-items-center gap-2 px-5">
             <h2 className="m-0 text-xl font-semibold text-foreground">弦笺 · StringNote</h2>
             <p className="m-0 max-w-md text-xs leading-relaxed text-muted-foreground">
-              新建一份空白弹唱或六线谱，或导入 Guitar Pro、LRC、JSON 与曲谱图片开始制谱。
+              已有谱可直接导入。打开示例会在本地曲库新建一份可编辑的歌词谱。按 ? 可查看首谱步骤。
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 px-4">
@@ -226,6 +228,12 @@ export function StudioWelcome({
             </Button>
             <Button type="button" variant="outline" disabled={busy} onClick={onImportFile}>
               <FolderOpen aria-hidden="true" />导入曲谱
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onImportExample(new File(
+              ["把第一句写在这里\n点一个字试着加和弦\n再写一句自己的歌词"],
+              "我的第一首谱.txt", { type: "text/plain" },
+            ))}>
+              <Guitar aria-hidden="true" />打开示例
             </Button>
           </div>
           <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={onOpenTheory}>

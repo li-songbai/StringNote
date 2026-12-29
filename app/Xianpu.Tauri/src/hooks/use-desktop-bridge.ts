@@ -1,5 +1,6 @@
 import { importPlatformOpenCommand, importScoreBytesCommand } from "@/api/score-commands";
 import type { ResourceCoordinator } from "@/services/concurrency";
+import { createExternalOpenProbe } from "@/services/external-open-probe";
 import { retryDynamicImport } from "@/services/lazy-module";
 import type { ScoreActivation } from "@/services/score-activation";
 import type { ScoreImportService } from "@/services/score-import";
@@ -215,10 +216,10 @@ export function useDesktopBridge({
     return () => { active = false; dispose?.(); };
   }, [setDrawer, switchMode, windowsShell]);
 
-  // Requests can arrive before the WebView starts listening.
   const [externalOpenVersion, setExternalOpenVersion] = useState(0);
   const externalOpenInFlight = useRef(false);
   const externalOpenNeedsRescan = useRef(false);
+  const [inbox] = useState(createExternalOpenProbe);
   const externalOpenLastAttempt = useRef<number | null>(null);
   const externalOpenDialogObserver = useRef<MutationObserver | null>(null);
 
@@ -232,16 +233,18 @@ export function useDesktopBridge({
     let dispose: (() => void) | undefined;
     void listen("stringnote-platform-open", () => {
       externalOpenLastAttempt.current = null;
+      inbox.notify();
       setExternalOpenVersion((version) => version + 1);
     }).then((unlisten) => {
       if (cancelled) unlisten();
       else {
         dispose = unlisten;
+        inbox.notify();
         setExternalOpenVersion((version) => version + 1);
       }
     }).catch(() => undefined);
     return () => { cancelled = true; dispose?.(); };
-  }, [platformFileOpen]);
+  }, [platformFileOpen, inbox]);
 
   const deferExternalOpen = useEffectEvent(() => {
     // This also covers a draft whose owner is no longer the visible score.
@@ -262,7 +265,7 @@ export function useDesktopBridge({
   });
 
   const processExternalOpen = useEffectEvent(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || scoreActivation.isRestoring()) return;
     if (externalOpenInFlight.current) {
       externalOpenNeedsRescan.current = true;
       return;
@@ -270,10 +273,9 @@ export function useDesktopBridge({
     externalOpenInFlight.current = true;
     let attempted = false;
     try {
-      const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
-      // The user can start editing while the native inbox probe is in flight.
-      // Leave the ticket in the inbox until dialogs (including the draft) are closed.
-      if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || deferExternalOpen()) return;
+      const ticket = await inbox.read(() => invoke<{ id: number; name: string } | null>("pending_platform_open"));
+      if (!ticket) return;
+      if (ticket.id === externalOpenLastAttempt.current || busyRef.current || scoreActivation.isRestoring() || deferExternalOpen()) return;
       attempted = true;
       externalOpenLastAttempt.current = ticket.id;
       const confirmed = await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, {
@@ -290,8 +292,6 @@ export function useDesktopBridge({
       });
     } finally {
       externalOpenInFlight.current = false;
-      // Parsing can fail after native code removes the ticket. Scan for the next
-      // one even then, but don't repeatedly prompt for the same unresolved id.
       if (attempted || externalOpenNeedsRescan.current) {
         externalOpenNeedsRescan.current = false;
         setExternalOpenVersion((version) => version + 1);
@@ -300,7 +300,7 @@ export function useDesktopBridge({
   });
 
   useEffect(() => {
-    if (!platformFileOpen || busy || libraryEditOpen) return;
+    if (!platformFileOpen || busy || libraryEditOpen || !inbox.pending) return;
     void processExternalOpen().catch((error) => message(String(error), true));
   }, [busy, externalOpenVersion, libraryEditOpen, message, platformFileOpen]);
 
@@ -308,7 +308,7 @@ export function useDesktopBridge({
   const handleClipboardPaste = useEffectEvent((event: ClipboardEvent) => {
     if (mode !== "compose") return;
     const localPasteScope = "input, textarea, select, [contenteditable], [role=menu], [data-score-shortcut-scope]";
-    if (event.defaultPrevented || busyRef.current || document.querySelector("dialog[open]") ||
+    if (event.defaultPrevented || busyRef.current || scoreActivation.isRestoring() || document.querySelector("dialog[open]") ||
       (event.target instanceof Element && event.target.closest(localPasteScope)) ||
       document.activeElement?.closest(localPasteScope)) return;
     const clipboard = event.clipboardData;

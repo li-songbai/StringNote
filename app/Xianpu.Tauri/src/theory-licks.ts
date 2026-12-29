@@ -1,70 +1,27 @@
-import { MAX_FRET, pitchClass, pitchNames } from "./theory";
-import type { DrillLink, DrillNote, DrillPickDirection } from "./theory-drill";
+import {
+  buildLickBackingBars,
+  compileLickDefinition,
+  type BackingChordDef,
+  type CompiledLickStep,
+  type LickBackingBar,
+  type LickBackingGroove,
+  type LickDefinition,
+  type LickEvent,
+  type LickExpression,
+} from "./theory-lick-compiler";
 
-export type LickBackingGroove = "pad" | "shuffle" | "power" | "funk" | "fusion" | "neoclassical";
-
-export type LickBackingBar = {
-  chordName: string;
-  rootMidi: number;
-  chordMidis: number[];
-  groove: LickBackingGroove;
-};
-
-export type LickExpression = {
-  span?: number;
-  bend?: 1 | 2;
-  release?: boolean;
-  vibrato?: number; // peak depth in cents
-  velocity?: number;
-  gate?: number;
-};
-
-type LickEvent =
-  | null
-  | LickExpression & {
-    semi: number | readonly [number, number];
-    link?: DrillLink;
-    palmMute?: boolean;
-    pick?: DrillPickDirection;
-    accent?: boolean;
-    keyOffset?: number;
-    nextKeyOffset?: number;
-  };
-
-type BackingChordDef = {
-  rootOffset: number;
-  suffix: string;
-  intervals: readonly number[];
-  groove: LickBackingGroove;
-};
-
-export type LickDefinition = {
-  pattern: string;
-  /** Preferred minimum fret for the lick's anchor pitch (0-12). */
-  preferMinFret: number;
-  /** Optional strict fret window (e.g. [5, 8] for Part 12 Circle of 4ths). */
-  fixedWindow?: readonly [number, number];
-  /** Preferred lowest string index (0 = 6th string .. 5 = 1st string). */
-  preferLowString: number;
-  /** Optional chord backing bars (one per 4/4 bar). */
-  backing: readonly BackingChordDef[];
-  /** Step sequence aligned to the preset's subdivision. */
-  events: readonly LickEvent[];
-};
+export type { CompiledLickStep, LickBackingBar, LickBackingGroove, LickDefinition, LickEvent, LickExpression };
 
 const ev = (
   semi: number | readonly [number, number],
   opts: Partial<Omit<Exclude<LickEvent, null>, "semi">> = {},
 ): Exclude<LickEvent, null> => ({ semi, ...opts });
 
-const backingLabel = (root: number, def: BackingChordDef) =>
-  pitchNames[pitchClass(root + def.rootOffset)] + def.suffix;
-
 // Cell numbers are zero-based. Unwritten cells are silent unless covered by a span.
 function phraseBar(size: number, attacks: Record<number, NonNullable<LickEvent>>): LickEvent[] {
   return Array.from({ length: size }, (_, i) => attacks[i] ?? null);
 }
-const chord = (rootOffset: number, suffix: string, intervals: number[], groove: LickBackingGroove) =>
+const chord = (rootOffset: number, suffix: string, intervals: number[], groove: LickBackingGroove): BackingChordDef =>
   ({ rootOffset, suffix, intervals, groove });
 
 export const lickDefinitions: Record<string, LickDefinition> = {
@@ -1573,271 +1530,14 @@ export function isLickPattern(pattern: string): boolean {
 }
 
 export function getLickBackingBars(pattern: string, root: number): LickBackingBar[] {
-  const def = lickDefinitions[pattern];
-  if (!def) return [];
-  return def.backing.map((chord) => {
-    const chordRootPc = pitchClass(root + chord.rootOffset);
-    // Bass root sits warmly in E2..E3 (MIDI 40..51), voicing sits in C3..C5 (48..72)
-    const rootMidi = 40 + pitchClass(chordRootPc - 4);
-    const voiceBase = 48 + chordRootPc;
-    const chordMidis = chord.intervals.map((semi) => voiceBase + semi);
-    return {
-      chordName: backingLabel(root, chord),
-      rootMidi,
-      chordMidis,
-      groove: chord.groove,
-    };
-  });
+  return buildLickBackingBars(lickDefinitions[pattern], root);
 }
 
-function candidatesForMidi(midi: number, tuning: number[], minFret = 0, maxFret = MAX_FRET): DrillNote[] {
-  const out: DrillNote[] = [];
-  for (let string = 0; string < tuning.length; string++) {
-    const fret = midi - tuning[string];
-    if (fret >= minFret && fret <= maxFret) out.push({ string, fret, midi });
-  }
-  return out;
-}
-
-function candidatesForPitchClass(pc: number, tuning: number[], minFret: number, maxFret: number): DrillNote[] {
-  const out: DrillNote[] = [];
-  for (let string = 0; string < tuning.length; string++) {
-    for (let fret = minFret; fret <= maxFret; fret++) {
-      const midi = tuning[string] + fret;
-      if (pitchClass(midi) === pc) out.push({ string, fret, midi });
-    }
-  }
-  return out.sort((a, b) => a.midi - b.midi || a.string - b.string);
-}
-
-/**
- * Compile a relative Boss Lick into playable fretboard coordinates for any key & tuning.
- * Guarantees 0 <= fret <= MAX_FRET and keeps H/P/S articulated pairs on the same string when playable.
- */
 export function compileLickSteps(
   pattern: string,
   root: number,
   tuning: number[],
   fixedStartFret?: number,
-): (LickExpression & {
-  heldFrom?: number;
-  notes: DrillNote[];
-  key?: number;
-  nextKey?: number;
-  slide?: boolean;
-  link?: DrillLink;
-  palmMute?: boolean;
-  pick?: DrillPickDirection;
-  accent?: boolean;
-  marker?: string;
-})[] {
-  const def = lickDefinitions[pattern];
-  if (!def) return [];
-
-  const strictWindow: readonly [number, number] | undefined = def.fixedWindow
-    ? [
-      Math.max(0, Math.min(MAX_FRET - 3, fixedStartFret ?? def.fixedWindow[0])),
-      Math.min(MAX_FRET, Math.max(0, Math.min(MAX_FRET - 3, fixedStartFret ?? def.fixedWindow[0])) + 3),
-    ]
-    : undefined;
-
-  // Pick a comfortable anchor baseMidi so all lick notes land cleanly inside 0..17 frets.
-  const allSemis = def.events.flatMap((item) => !item ? [] : typeof item.semi === "number" ? [item.semi] : [...item.semi]);
-  const minSemi = Math.min(0, ...allSemis);
-  const maxSemi = Math.max(0, ...allSemis);
-  const lowMidi = Math.min(...tuning);
-  const highMidi = Math.max(...tuning) + MAX_FRET;
-  const targetStartMidi = tuning[Math.min(tuning.length - 1, def.preferLowString)] + def.preferMinFret;
-
-  let baseMidi = 48 + root;
-  let bestAnchorScore = Infinity;
-  for (const octave of [24, 36, 48, 60, 72]) {
-    const cand = octave + root;
-    if (cand + minSemi < lowMidi || cand + maxSemi > highMidi) continue;
-    const score = Math.abs(cand - targetStartMidi);
-    if (score < bestAnchorScore) {
-      bestAnchorScore = score;
-      baseMidi = cand;
-    }
-  }
-  // Clamp fallback if tuning is extreme
-  if (baseMidi + minSemi < lowMidi) baseMidi += 12;
-  if (baseMidi + maxSemi > highMidi) baseMidi -= 12;
-
-  const backingBars = getLickBackingBars(pattern, root);
-  const stepsPerBar = Math.max(1, Math.round(def.events.length / Math.max(1, backingBars.length)));
-  let prevNote: DrillNote | undefined;
-  let forceNextNote: DrillNote | undefined;
-
-  let previousPair: [DrillNote, DrillNote] | undefined;
-  let attack = -1;
-  const steps: ReturnType<typeof compileLickSteps> = def.events.map((item, index) => {
-    const barIndex = Math.floor(index / stepsPerBar);
-    const barMarker = index % stepsPerBar === 0 ? backingBars[barIndex]?.chordName : undefined;
-    if (!item) {
-      forceNextNote = undefined;
-      return { notes: [], marker: barMarker, heldFrom: index < attack + (def.events[attack]?.span ?? 1) ? index - attack : undefined };
-    }
-    attack = index;
-    const { span, velocity, gate, bend, release, vibrato } = item;
-    const expression = { span, velocity, gate, bend, release, vibrato };
-    const eventKey = item.keyOffset !== undefined ? pitchClass(root + item.keyOffset) : undefined;
-    const eventNextKey = item.nextKeyOffset !== undefined ? pitchClass(root + item.nextKeyOffset) : undefined;
-
-    if (typeof item.semi !== "number") {
-      // Double-stop pair
-      forceNextNote = undefined;
-      const [sLo, sHi] = item.semi;
-      let mLo = baseMidi + sLo;
-      while (mLo < lowMidi) mLo += 12;
-      while (mLo > highMidi) mLo -= 12;
-      let mHi = baseMidi + sHi;
-      while (mHi < lowMidi) mHi += 12;
-      while (mHi > highMidi) mHi -= 12;
-      const loCands = candidatesForMidi(mLo, tuning);
-      const hiCands = candidatesForMidi(mHi, tuning);
-      let pair: [DrillNote, DrillNote] | undefined;
-      let bestPairScore = Infinity;
-      for (const a of loCands) {
-        for (const b of hiCands) {
-          if (b.string <= a.string) continue;
-          const fretSpan = Math.abs(b.fret - a.fret);
-          if (fretSpan > 4) continue;
-          const anchorDist = prevNote ? Math.abs(a.fret - prevNote.fret) + Math.abs(a.string - prevNote.string) * 1.4 : Math.abs(a.fret - def.preferMinFret);
-          const previous = def.events[index - 1];
-          const following = def.events[index + 1];
-          const fromPair = !!previous?.link && Array.isArray(previous.semi);
-          const toPair = !!item.link && following && Array.isArray(following.semi);
-          const canLink = !toPair || (following.semi as readonly number[]).every((offset, i) => {
-            const fret = baseMidi + offset - tuning[i ? b.string : a.string];
-            return fret >= 0 && fret <= MAX_FRET;
-          });
-          const samePair = !fromPair || (previousPair?.[0].string === a.string && previousPair[1].string === b.string);
-          const score = fretSpan * 3 + (b.string - a.string) * 2 + anchorDist
-            + (samePair ? 0 : 200) + (canLink ? 0 : 100);
-          if (score < bestPairScore) {
-            bestPairScore = score;
-            pair = [a, b];
-          }
-        }
-      }
-      if (!pair && loCands.length && hiCands.length) {
-        for (const a of loCands) {
-          for (const b of hiCands) {
-            if (b.string === a.string) continue;
-            const score = Math.abs(b.fret - a.fret) * 3 + Math.abs(b.string - a.string);
-            if (score < bestPairScore) {
-              bestPairScore = score;
-              pair = a.string < b.string ? [a, b] : [b, a];
-            }
-          }
-        }
-      }
-      previousPair = pair;
-      const chosen: DrillNote[] = pair ?? (loCands[0] ? [loCands[0]] : hiCands[0] ? [hiCands[0]] : []);
-      if (chosen[0]) prevNote = chosen[0];
-      return {
-        ...expression,
-        notes: chosen,
-        key: eventKey,
-        nextKey: eventNextKey,
-        link: item.link,
-        slide: item.link === "Slide" ? true : undefined,
-        palmMute: item.palmMute,
-        pick: item.pick,
-        accent: item.accent,
-        marker: barMarker,
-      };
-    }
-
-    // Single-note event
-    let chosen: DrillNote | undefined = forceNextNote;
-    forceNextNote = undefined;
-
-    if (!chosen || item.link) {
-      let cands: DrillNote[];
-      if (strictWindow && eventKey !== undefined) {
-        const targetPc = pitchClass(eventKey + item.semi);
-        cands = candidatesForPitchClass(targetPc, tuning, strictWindow[0], strictWindow[1]);
-        if (!cands.length) cands = candidatesForPitchClass(targetPc, tuning, 0, MAX_FRET);
-      } else {
-        let targetMidi = baseMidi + item.semi;
-        while (targetMidi < lowMidi) targetMidi += 12;
-        while (targetMidi > highMidi) targetMidi -= 12;
-        cands = candidatesForMidi(targetMidi, tuning);
-      }
-
-      // If this step links via H/P/S to the next single-note step, prefer a same-string pair!
-      const nextEv = def.events[index + 1];
-      if (item.link && nextEv && typeof nextEv.semi === "number" && !strictWindow) {
-        let nextMidi = baseMidi + nextEv.semi;
-        while (nextMidi < lowMidi) nextMidi += 12;
-        while (nextMidi > highMidi) nextMidi -= 12;
-        let bestPair: [DrillNote, DrillNote] | undefined;
-        let bestScore = Infinity;
-        // Keep an incoming link on its string. Prefer a position that fits the
-        // entire run so the middle note can also start the next transition.
-        for (const a of chosen ? [chosen] : cands) {
-          const nextFret = nextMidi - tuning[a.string];
-          if (nextFret < 0 || nextFret > MAX_FRET || Math.abs(nextFret - a.fret) > 6) continue;
-          const b: DrillNote = { string: a.string, fret: nextFret, midi: nextMidi };
-          const dist = prevNote
-            ? Math.abs(a.fret - prevNote.fret) * 1.4 + Math.abs(a.string - prevNote.string) * 2
-            : Math.abs(a.fret - def.preferMinFret) + Math.abs(a.string - def.preferLowString) * 1.2;
-          let score = dist;
-          for (let j = index + 1; def.events[j]?.link; j++) {
-            const target = def.events[j + 1]?.semi;
-            if (typeof target !== "number") break;
-            const fret = baseMidi + target - tuning[a.string];
-            if (fret < 0 || fret > MAX_FRET) { score += 100; break; }
-          }
-          if (score < bestScore) {
-            bestScore = score;
-            bestPair = [a, b];
-          }
-        }
-        if (bestPair) {
-          chosen = bestPair[0];
-          forceNextNote = bestPair[1];
-        }
-      }
-
-      if (item.bend && cands.some(n => n.fret > 0)) cands = cands.filter(n => n.fret > 0);
-      if (!chosen && cands.length) {
-        chosen = cands.reduce((best, cand) => {
-          const scoreOf = (n: DrillNote) => prevNote
-            ? Math.abs(n.fret - prevNote.fret) * 1.4 + Math.abs(n.string - prevNote.string) * 2 + (n.fret === 0 && def.preferMinFret >= 3 ? 2 : 0)
-            : Math.abs(n.fret - def.preferMinFret) + Math.abs(n.string - def.preferLowString) * 1.5;
-          return scoreOf(cand) < scoreOf(best) ? cand : best;
-        });
-      }
-    }
-
-    if (!chosen) return { notes: [], marker: barMarker };
-    prevNote = chosen;
-    const effectiveLink = item.link && forceNextNote && forceNextNote.string === chosen.string ? item.link : undefined;
-    return {
-      ...expression,
-      notes: [chosen],
-      key: eventKey,
-      nextKey: eventNextKey,
-      link: effectiveLink,
-      slide: effectiveLink === "Slide" ? true : undefined,
-      palmMute: item.palmMute,
-      pick: item.pick,
-      accent: item.accent,
-      marker: barMarker,
-    };
-  });
-  for (const [index, step] of steps.entries()) {
-    const next = steps[index + 1];
-    if (step.link && !step.notes.every(n => next?.notes.some(m => m.string === n.string))) {
-      step.link = undefined;
-      step.slide = undefined;
-    }
-    if ((step.pick === "hammer" || step.pick === "pull") && !steps[index - 1]?.link) {
-      step.pick = undefined;
-    }
-  }
-  return steps;
+): CompiledLickStep[] {
+  return compileLickDefinition(lickDefinitions[pattern], root, tuning, fixedStartFret);
 }

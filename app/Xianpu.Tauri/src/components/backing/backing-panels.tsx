@@ -7,7 +7,7 @@ import { StudioSelect } from "@/components/studio-select";
 import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
 import { guitarTones, type GuitarTone, type Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
-import type { PracticeSegment } from "@/practice-segments";
+import { diagnosePracticeSegmentStatus, type PracticeSegment } from "@/practice-segments";
 import { formatTime, type BackingFollow } from "./backing-utils";
 
 export function BackingSpeedPanel({
@@ -165,6 +165,7 @@ export function BackingSegmentsPanel({
   disabled,
   savePracticeSegment,
   resumePracticeSegment,
+  onEnableFollow,
   removePracticeSegment,
   exactLoopEditor,
 }: {
@@ -185,7 +186,8 @@ export function BackingSegmentsPanel({
   status: "stopped" | "playing" | "paused";
   disabled: boolean;
   savePracticeSegment: () => void;
-  resumePracticeSegment: (entry: PracticeSegment) => void;
+  resumePracticeSegment: (entry: PracticeSegment, allowRawRangeFallback?: boolean) => void;
+  onEnableFollow?: () => void;
   removePracticeSegment: (entry: PracticeSegment) => void;
   exactLoopEditor: ReactNode;
 }) {
@@ -216,15 +218,29 @@ export function BackingSegmentsPanel({
       {practiceSegments.length > 0 && (
         <ul className="m-0 grid list-none gap-1 border-t border-border p-0 pt-2">
           {practiceSegments.map((entry) => {
-            const available = following && entry.scope === segmentScope && !!duration && entry.range[1] <= duration;
+            const diagnosis = diagnosePracticeSegmentStatus(entry, { following, segmentScope, duration });
             return (
               <li key={entry.key} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5 rounded-md bg-secondary/70 px-2 py-1.5">
                 <div className="min-w-0">
                   <div className="break-words text-xs font-medium">{entry.label}</div>
-                  <small className="text-muted-foreground">{available ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM` : "谱面或伴奏设置已变化"}</small>
+                  <small className="text-muted-foreground">
+                    {diagnosis.status === "ready"
+                      ? `当前 ${Math.round(baseBpm * entry.speed)} / 目标 ${entry.targetBpm} BPM`
+                      : diagnosis.reason}
+                  </small>
                 </div>
-                <Button type="button" size="xs" variant="outline" disabled={!available || status !== "stopped" || disabled}
-                  title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
+                {diagnosis.status === "ready" ? (
+                  <Button type="button" size="xs" variant="outline" disabled={status !== "stopped" || disabled}
+                    title={status !== "stopped" ? "先停止伴奏再切换练习段" : undefined} onClick={() => resumePracticeSegment(entry)}>续练</Button>
+                ) : diagnosis.status === "follow-off" && onEnableFollow ? (
+                  <Button type="button" size="xs" variant="outline" disabled={disabled} onClick={onEnableFollow}>开联动</Button>
+                ) : diagnosis.status === "scope-changed" && diagnosis.canFallbackSeconds ? (
+                  <Button type="button" size="xs" variant="outline" disabled={status !== "stopped" || disabled || !baseIsValid}
+                    title={status !== "stopped" ? "先停止伴奏再恢复区间" : `仅恢复 ${formatTime(entry.range[0])}–${formatTime(entry.range[1])} 秒数循环与速度`}
+                    onClick={() => resumePracticeSegment(entry, true)}>按原秒数</Button>
+                ) : (
+                  <Button type="button" size="xs" variant="outline" disabled>已失效</Button>
+                )}
                 <Button type="button" size="icon-xs" variant="ghost" aria-label={`移除练习段 ${entry.label}`}
                   onClick={() => removePracticeSegment(entry)}><X aria-hidden="true" /></Button>
               </li>

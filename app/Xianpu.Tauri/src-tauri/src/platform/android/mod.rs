@@ -1,4 +1,7 @@
-use crate::{BackingState, ImportedScore, Library, MAX_IMPORT_BYTES, Mutex};
+use crate::{
+    BackingState, ImportedScore, Library, MAX_IMPORT_BYTES, Mutex,
+    backing::coordinator::InterruptionKind,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,10 +12,17 @@ use tauri::{AppHandle, Emitter, Manager, State, Wry, ipc::Channel, plugin::{Buil
 #[derive(Default)]
 struct BackgroundWatch(AtomicU64);
 
-fn pause_for_background(app: &AppHandle, keep_backing: bool) -> Result<AndroidAudioPause, String> {
-    if !keep_backing { app.state::<BackgroundWatch>().0.store(0, Ordering::Release); }
-    let position = app.state::<BackingState>().pause_for_background(app, keep_backing)?;
-    Ok(AndroidAudioPause { position, keep_backing })
+fn handle_interruption(app: &AppHandle, kind: InterruptionKind) -> Result<AndroidAudioPause, String> {
+    let outcome = app.state::<BackingState>().apply_android_interruption(app, kind)?;
+    if !outcome.keep_backing && !outcome.resumable {
+        app.state::<BackgroundWatch>().0.store(0, Ordering::Release);
+    }
+    Ok(AndroidAudioPause {
+        position: outcome.position,
+        keep_backing: outcome.keep_backing,
+        reason: outcome.reason,
+        resumable: outcome.resumable,
+    })
 }
 
 fn stop_lan_on_background(app: &AppHandle) {
@@ -31,8 +41,12 @@ fn stop_lan_on_background(app: &AppHandle) {
 
 pub(super) fn visibility_pause(app: &AppHandle) -> Result<AndroidAudioPause, String> {
     stop_lan_on_background(app);
-    let keep_backing = granted(app, "backgroundActive").unwrap_or(false);
-    pause_for_background(app, keep_backing)
+    let kind = if granted(app, "backgroundActive").unwrap_or(false) {
+        InterruptionKind::BackgroundKeep
+    } else {
+        InterruptionKind::BackgroundStop
+    };
+    handle_interruption(app, kind)
 }
 
 pub(crate) fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
@@ -62,17 +76,31 @@ pub(crate) fn attach_bridge(app: &AppHandle) -> Result<(), String> {
         let value = message.deserialize::<serde_json::Value>()?;
         match value.get("kind").and_then(|v| v.as_str()) {
             Some("incoming") => { let _ = target.emit("stringnote-android-incoming", ()); }
-            Some(kind @ ("interrupted" | "background" | "background-keep")) => {
-                if kind != "interrupted" { stop_lan_on_background(&target); }
+            Some("focus-gain") => {
                 let app_handle = target.clone();
-                let keep_backing = kind == "background-keep";
                 tauri::async_runtime::spawn_blocking(move || {
-                    if let Ok(state) = pause_for_background(&app_handle, keep_backing) {
-                        let _ = app_handle.emit("stringnote-android-audio-paused", state);
+                    if let Ok(Some(resumed)) = app_handle.state::<BackingState>().handle_android_focus_gain() {
+                        let _ = app_handle.emit("stringnote-android-audio-resumed", resumed);
                     }
                 });
             }
-            _ => {}
+            Some(kind) => {
+                if let Some(interruption) = InterruptionKind::from_android_event(kind) {
+                    if matches!(
+                        interruption,
+                        InterruptionKind::BackgroundStop | InterruptionKind::BackgroundKeep
+                    ) {
+                        stop_lan_on_background(&target);
+                    }
+                    let app_handle = target.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Ok(state) = handle_interruption(&app_handle, interruption) {
+                            let _ = app_handle.emit("stringnote-android-audio-paused", state);
+                        }
+                    });
+                }
+            }
+            None => {}
         }
         Ok(())
     });

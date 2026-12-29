@@ -1,8 +1,10 @@
+import { projectLyricSlots } from "./score-hit-geometry";
 import { layoutTabRows, tabKind, type TabSection } from "./tab";
 import { drawChordDiagram, hasNonstandardChordTuning, selectedVoicing, type CustomPaletteChord, type Voicing, type Voicings } from "./chord-diagram";
 import { fillRoundedRect, type ScorePaint } from "./score-paint";
 import { lightScorePalette, type ScorePalette } from "./score-palette";
 import { chordDegreeName } from "./harmony";
+import { drawScoreWithIncrementalFallback, drawScoreWithViewportIncremental, flushScoreViewportBands, measureCurrentFont, measureTextCached, placedGroupPaintKey, type PaintBand } from "./score-paint-cache";
 
 export interface Chord {
   Name: string;
@@ -105,6 +107,7 @@ type TextRun = { text: string; x: number; y: number; font: string; color: keyof 
 type Block = {
   height: number;
   draw(context: ScorePaint, y: number, palette?: ScorePalette): void;
+  paintKey?: string;
   group?: symbol;
   keepWithNext?: boolean;
   lineIndex?: number;
@@ -114,7 +117,7 @@ type Block = {
     left?: number;
     top: number;
     slots: { position: number; x: number; width: number }[];
-    chords: { index: number; x: number; width: number; y: number; height: number }[];
+    chords: { diagram?: boolean; index: number; x: number; width: number; y: number; height: number }[];
   };
   overview?: { line: number; index: number; name: string; x: number; width: number }[];
   tabSection?: number;
@@ -130,6 +133,13 @@ type ScoreLayoutCache = {
   tabs: Map<string, Block[]>;
 };
 
+export interface ScoreLayoutStats {
+  lyricHits: number;
+  lyricMisses: number;
+  tabHits: number;
+  tabMisses: number;
+}
+
 export interface ScoreLayout {
   title: string;
   paperWidth: number;
@@ -141,6 +151,8 @@ export interface ScoreLayout {
   fitsPng: boolean;
   /** Internal incremental layout reuse cache; not part of serialized or painted output. */
   _cache?: ScoreLayoutCache;
+  /** Exact cache reuse counts for B2/B8 diagnostics; not part of serialized output. */
+  _stats?: ScoreLayoutStats;
 }
 
 function wrap(text: string, context: CanvasRenderingContext2D, available: number) {
@@ -150,14 +162,15 @@ function wrap(text: string, context: CanvasRenderingContext2D, available: number
   // Keep the measured prefix ends for positioning. Measuring isolated glyphs
   // would lose kerning, and UTF-16 offsets may advance by two for a glyph.
   let ends: number[] = [];
+  const measure = measureCurrentFont(context);
   for (const character of text) {
-    let width = context.measureText(row + character).width;
+    let width = measure(row + character);
     if (row && width > available) {
       rows.push({ start, text: row, ends });
       start += row.length;
       row = "";
       ends = [];
-      width = context.measureText(character).width;
+      width = measure(character);
     }
     row += character;
     ends.push(width);
@@ -219,18 +232,17 @@ type LyricMarker = { index: number; label: string; width: number; shape?: Voicin
 type LyricPlacement = LyricMarker & { x: number; anchor: number };
 type LyricBand = { slots: LyricSlot[]; placements: LyricPlacement[]; text?: string };
 
-const chordFont = defaultMetrics.chordFont;
-const stackedHalfCell = defaultMetrics.stackedHalfCell;
-const verseGutter = defaultMetrics.verseGutter;
+const { chordFont, stackedHalfCell, verseGutter } = defaultMetrics;
 const halfCells = (glyph: string) => (glyph.codePointAt(0) ?? 0) > 0x024f ? 2 : 1;
 
 function spacedLyricBands(line: Line, context: CanvasRenderingContext2D,
   markers: Map<number, LyricMarker[]>, available: number, stacked = false, metrics: ScoreMetrics = defaultMetrics): LyricBand[] {
   context.font = metrics.lyricFont;
   const raw: Omit<LyricSlot, "x">[] = [];
+  const measure = measureCurrentFont(context);
   let offset = 0;
   for (const text of line.Text) {
-    const natural = context.measureText(text).width;
+    const natural = measure(text);
     raw.push({ position: offset, text, width: stacked ? Math.max(natural, halfCells(text) * metrics.stackedHalfCell) : natural });
     offset += text.length;
   }
@@ -260,10 +272,15 @@ function spacedLyricBands(line: Line, context: CanvasRenderingContext2D,
 
     let band = bands[bands.length - 1];
     let x = pen;
+    const alignDual = (baseX: number, prevRight: number) => {
+      if (entries.length < 2 || !entries[0].before || entries[1].before) return baseX;
+      const beforeLeft = prevRight > leftEdge ? prevRight + gapFor(entries[0]) : leftEdge;
+      return Math.max(baseX, beforeLeft + widthFor(entries[0]) + gapFor(entries[1]));
+    };
     if (entries.length && previousRight > leftEdge) {
-      // Set the lyric anchor and all following slots farther right, rather than stacking diagrams.
       x += Math.max(0, previousRight + gapFor(entries[0]) - idealLeft(entries[0], x));
     }
+    x = alignDual(x, previousRight);
     let placements = place(x, previousRight);
     const fits = () => x + (slot.text || entries.length ? slot.width : 0) <= rightEdge &&
       placements.every((entry) => entry.x + widthFor(entry) <= rightEdge);
@@ -271,7 +288,7 @@ function spacedLyricBands(line: Line, context: CanvasRenderingContext2D,
       band = { slots: [], placements: [] };
       bands.push(band);
       previousRight = leftEdge;
-      x = leftEdge;
+      x = alignDual(leftEdge, previousRight);
       placements = place(x, previousRight);
     }
     if (!slot.text && !entries.length) x = Math.min(x, rightEdge - 4);
@@ -302,7 +319,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     const position = Math.max(0, Math.min(chord.Position, line.Text.length));
     const offset = position > 0 && /[\uDC00-\uDFFF]/.test(line.Text[position] ?? "") ? position - 1 : position;
     context.font = shape ? metrics.diagramCaptionFont : metrics.chordFont;
-    const marker = { index, label, width: Math.max(12, context.measureText(label).width), shape, before: chord.BeforeChar };
+    const marker = { index, label, width: Math.max(12, measureTextCached(context, label)), shape, before: chord.BeforeChar };
     if (!markers.has(offset)) markers.set(offset, []);
     markers.get(offset)!.push(marker);
   }
@@ -416,7 +433,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
   const altLineHeight = 30;
   const headingFont = `bold 11px ${typeface}`;
 
-  rows.forEach((row, index) => {
+  const layoutMainVerse = (row: (typeof rows)[number], index: number) => {
     const bandGroup = isStacked ? Symbol() : group;
     const runs: TextRun[] = [];
     const repeat = showRepeats && (line.RepeatCount ?? 1) > 1 ? `×${line.RepeatCount}` : "";
@@ -441,7 +458,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
         // Center the smaller caption above the actual grid, keeping its editor hit target separate.
         const x = marker.x + Math.max(0, (metrics.diagramFootprint - marker.width) / 2);
         add(marker.label, top + 16, metrics.diagramCaptionFont, "accentText", x);
-        chords.push({ index: marker.index, x: marker.x, width: metrics.diagramFootprint, y, height: 39 });
+        chords.push({ diagram: true, index: marker.index, x: marker.x, width: metrics.diagramFootprint, y, height: 39 });
         chords.push({ index: marker.index, x, width: marker.width, y: top + 5, height: 14 });
       } else {
         const labelY = hasDiagram ? lyricBaseline - 24 : top + 28;
@@ -460,16 +477,84 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     }
     const mainHeight = lyricBaseline + (isStacked ? 9 : hasDiagram ? 13 : 0);
     const block = textBlock(mainHeight, runs, bandGroup);
-    blocks.push({ ...block, lyricRow: { top: lyricTop, left: isStacked ? m + gutter : undefined, slots: row.slots, chords }, draw(ctx, y, palette = lightScorePalette) {
+    return { bandGroup, block, lyricTop, chords, top, partWidth, repeatWidth, repeatX, lyricBaseline, mainHeight };
+  };
+
+  const appendAlternateVerses = (index: number, bandGroup: symbol) => {
+    context.font = metrics.lyricFont;
+    const map = bandMaps[index];
+    const slices = altSlicesByBand[index];
+    const railX = m + 2;
+    const altEntries: { block: Block; drawContent: Block["draw"] }[] = [];
+    const appendVerseBlock = (content: Block, verse: number, position: number) => {
+      altEntries.push({
+        block: {
+          ...content,
+          lyricRow: { verse: verse + 1, left: m + gutter, top: -32, chords: [],
+            slots: [{ position, x: m + gutter, width: available - gutter }] },
+        },
+        drawContent: content.draw,
+      });
+    };
+    for (let verse = 0; verse < slices.length; verse++) {
+      const slice = slices[verse];
+      const hasVisibleGlyphs = slice.glyphs.some((g) => g.trim().length > 0);
+      const hasOverflow = slice.overflow.trim().length > 0;
+      // Skip empty trailing slices on continuation bands so short alt lyrics don't leave ghost rows,
+      // while keeping band 0 visible so users can always see and click to edit verse 2+.
+      if (index > 0 && !hasVisibleGlyphs && !hasOverflow) continue;
+
+      const altRuns: TextRun[] = [{ text: String(verse + 2), x: m + 7, y: 20, font: "11px " + typeface, color: "muted" }];
+      let localCell = slice.startLocalCell;
+      for (const glyph of slice.glyphs) {
+        const units = halfCells(glyph);
+        const x = map.cellStarts[localCell];
+        const span = map.cellStarts[localCell + units] - x;
+        if (glyph.trim()) {
+          altRuns.push({
+            text: glyph,
+            x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
+            y: 22,
+            font: metrics.lyricFont,
+            color: "secondary",
+          });
+        }
+        localCell += units;
+      }
+      const pos = slice.startPos >= 0 ? slice.startPos : index * 10000;
+      const altBlock = textBlock(altLineHeight, altRuns, bandGroup);
+      appendVerseBlock(altBlock, verse, pos);
+      if (hasOverflow) {
+        const overflowOffset = pos + slice.glyphs.reduce((sum, g) => sum + g.length, 0);
+        for (const wrappedRow of wrap(slice.overflow, context, available - gutter)) {
+          const extraBlock = textBlock(
+            altLineHeight,
+            [{ text: wrappedRow.text, x: m + gutter, y: 22, font: metrics.lyricFont, color: "secondary" }],
+            bandGroup,
+          );
+          appendVerseBlock(extraBlock, verse, overflowOffset + wrappedRow.start);
+        }
+      }
+    }
+    altEntries.forEach(({ block: altBlock, drawContent }, entryIdx) => {
+      const isFinal = entryIdx === altEntries.length - 1;
+      const railHeight = isFinal ? 25 : altLineHeight;
+      if (isFinal) altBlock.height += 14;
+      altBlock.draw = (ctx, y, palette = lightScorePalette) => {
+        ctx.fillStyle = palette.railFill;
+        ctx.fillRect(railX, y, 1.5, railHeight);
+        drawContent(ctx, y, palette);
+      };
+      blocks.push(altBlock);
+    });
+  };
+
+  rows.forEach((row, index) => {
+    const { bandGroup, block, lyricTop, chords, top, partWidth, repeatWidth, repeatX, lyricBaseline, mainHeight } = layoutMainVerse(row, index);
+    blocks.push({ ...block, ...(index === 0 && rows.length === 1 && line.PartTitle?.trim() && !line.Text.trim() && !line.Chords.length ? { keepWithNext: true } : {}), lyricRow: { top: lyricTop, left: isStacked ? m + gutter : undefined, slots: row.slots, chords }, draw(ctx, y, palette = lightScorePalette) {
       if (top) {
-        if (partWidth) {
-          ctx.fillStyle = palette.badgeFill;
-          fillRoundedRect(ctx, m, y + 3, partWidth, 20, 5);
-        }
-        if (repeatWidth) {
-          ctx.fillStyle = palette.repeatFill;
-          fillRoundedRect(ctx, repeatX, y + 4, repeatWidth, 18, 4.5);
-        }
+        if (partWidth) { ctx.fillStyle = palette.badgeFill; fillRoundedRect(ctx, m, y + 3, partWidth, 20, 5); }
+        if (repeatWidth) { ctx.fillStyle = palette.repeatFill; fillRoundedRect(ctx, repeatX, y + 4, repeatWidth, 18, 4.5); }
         const ruleX = repeatWidth ? repeatX + repeatWidth + 9 : m + partWidth + 8;
         ctx.fillStyle = palette.divider;
         ctx.fillRect(ruleX, y + 13, Math.max(0, m + available - ruleX), 1);
@@ -502,90 +587,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
         }
       }
     } });
-
-    if (isStacked) {
-      context.font = metrics.lyricFont;
-      const map = bandMaps[index];
-      const slices = altSlicesByBand[index];
-      const railX = m + 2;
-      const altEntries: { block: Block; drawContent: Block["draw"] }[] = [];
-      for (let verse = 0; verse < slices.length; verse++) {
-        const slice = slices[verse];
-        const hasVisibleGlyphs = slice.glyphs.some((g) => g.trim().length > 0);
-        const hasOverflow = slice.overflow.trim().length > 0;
-        // Skip empty trailing slices on continuation bands so short alt lyrics don't leave ghost rows,
-        // while keeping band 0 visible so users can always see and click to edit verse 2+.
-        if (index > 0 && !hasVisibleGlyphs && !hasOverflow) continue;
-
-        const altRuns: TextRun[] = [{ text: String(verse + 2), x: m + 7, y: 20, font: "11px " + typeface, color: "muted" }];
-        let localCell = slice.startLocalCell;
-        for (const glyph of slice.glyphs) {
-          const units = halfCells(glyph);
-          const x = map.cellStarts[localCell];
-          const span = map.cellStarts[localCell + units] - x;
-          if (glyph.trim()) {
-            altRuns.push({
-              text: glyph,
-              x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
-              y: 22,
-              font: metrics.lyricFont,
-              color: "secondary",
-            });
-          }
-          localCell += units;
-        }
-        const pos = slice.startPos >= 0 ? slice.startPos : index * 10000;
-        const altBlock = textBlock(altLineHeight, altRuns, bandGroup);
-        altEntries.push({
-          block: {
-            ...altBlock,
-            lyricRow: {
-              verse: verse + 1,
-              left: m + gutter,
-              top: -32,
-              chords: [],
-              slots: [{ position: pos, x: m + gutter, width: available - gutter }],
-            },
-          },
-          drawContent: altBlock.draw,
-        });
-
-        if (hasOverflow) {
-          const overflowOffset = pos + slice.glyphs.reduce((sum, g) => sum + g.length, 0);
-          for (const wrappedRow of wrap(slice.overflow, context, available - gutter)) {
-            const extraBlock = textBlock(
-              altLineHeight,
-              [{ text: wrappedRow.text, x: m + gutter, y: 22, font: metrics.lyricFont, color: "secondary" }],
-              bandGroup,
-            );
-            altEntries.push({
-              block: {
-                ...extraBlock,
-                lyricRow: {
-                  verse: verse + 1,
-                  left: m + gutter,
-                  top: -32,
-                  chords: [],
-                  slots: [{ position: overflowOffset + wrappedRow.start, x: m + gutter, width: available - gutter }],
-                },
-              },
-              drawContent: extraBlock.draw,
-            });
-          }
-        }
-      }
-      altEntries.forEach(({ block: altBlock, drawContent }, entryIdx) => {
-        const isFinal = entryIdx === altEntries.length - 1;
-        const railHeight = isFinal ? 25 : altLineHeight;
-        if (isFinal) altBlock.height += 14;
-        altBlock.draw = (ctx, y, palette = lightScorePalette) => {
-          ctx.fillStyle = palette.railFill;
-          ctx.fillRect(railX, y, 1.5, railHeight);
-          drawContent(ctx, y, palette);
-        };
-        blocks.push(altBlock);
-      });
-    }
+    if (isStacked) appendAlternateVerses(index, bandGroup);
   });
   // Give the bottom line room for descenders when this stanza ends a page.
   blocks[blocks.length - 1].height += 6;
@@ -594,7 +596,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
 
 function placedGroup(children: PlacedBlock[], divider = false): Block {
   const height = Math.max(...children.map(({ block, y }) => y + block.height));
-  return { height, children, draw(ctx, top, palette = lightScorePalette) {
+  return { height, children, paintKey: placedGroupPaintKey(children, divider), draw(ctx, top, palette = lightScorePalette) {
     if (divider) {
       ctx.save();
       ctx.strokeStyle = palette.divider;
@@ -655,10 +657,10 @@ function columnLyrics(groups: LyricGroup[]) {
     const heights = band.map((group) => group.reduce((sum, block) => sum + block.height, 0));
     let split = 1;
     let left = heights[0];
-    let imbalance = Math.abs(2 * left - total);
+    let imbalance = Math.abs(2 * left - total) + (band[0].at(-1)?.keepWithNext ? 10000 : 0);
     for (let index = 1; index < heights.length - 1; index++) {
       left += heights[index];
-      const difference = Math.abs(2 * left - total);
+      const difference = Math.abs(2 * left - total) + (band[index].at(-1)?.keepWithNext ? 10000 : 0);
       if (difference < imbalance) { split = index + 1; imbalance = difference; }
     }
     const place = (groups: Block[][], x: number) => {
@@ -697,10 +699,13 @@ function paginate(blocks: Block[]): Block[][] {
     let height = block.height;
     if (index >= groupEnd) {
       groupEnd = index + 1;
-      while (block.group && blocks[groupEnd]?.group === block.group) {
-        height += blocks[groupEnd++].height;
+      while (block.group && blocks[groupEnd]?.group === block.group) height += blocks[groupEnd++].height;
+      if (block.keepWithNext && blocks[groupEnd]) {
+        const nextGroup = blocks[groupEnd].group;
+        let look = groupEnd;
+        height += blocks[look++].height;
+        while (nextGroup && blocks[look]?.group === nextGroup) height += blocks[look++].height;
       }
-      if (block.keepWithNext && blocks[groupEnd]) height += blocks[groupEnd].height;
       if (height > a4ContentHeight) height = block.height;
     }
     if (blocks[index - 1]?.keepWithNext) height = block.height;
@@ -714,9 +719,9 @@ function paginate(blocks: Block[]): Block[][] {
   return pages;
 }
 
-function cloneCachedLyricBlocks(cached: Block[], lineIndex: number): Block[] {
+function cloneCachedLyricBlocks(cached: Block[], lineIndex: number, lineKey: string): Block[] {
   const groupMap = new Map<symbol, symbol>();
-  return cached.map((block) => {
+  return cached.map((block, idx) => {
     let group = block.group;
     if (group) {
       let remapped = groupMap.get(group);
@@ -726,7 +731,7 @@ function cloneCachedLyricBlocks(cached: Block[], lineIndex: number): Block[] {
       }
       group = remapped;
     }
-    return { ...block, group, lineIndex };
+    return { ...block, group, lineIndex, paintKey: `L:${lineIndex}:${idx}:${lineKey}` };
   });
 }
 
@@ -745,12 +750,12 @@ function orderedBlocks(
   options: DiagramOptions | undefined,
   metrics: ScoreMetrics,
   previousCache?: ScoreLayoutCache,
-): { blocks: Block[]; cache: ScoreLayoutCache } {
+): { blocks: Block[]; cache: ScoreLayoutCache; stats: ScoreLayoutStats } {
   const m = metrics.margin;
   const heading: TextRun[] = [];
   function centered(text: string, y: number, font: string, color: keyof ScorePalette) {
     context.font = font;
-    heading.push({ text, x: Math.max(m, (metrics.paperWidth - context.measureText(text).width) / 2), y, font, color });
+    heading.push({ text, x: Math.max(m, (metrics.paperWidth - measureTextCached(context, text)) / 2), y, font, color });
   }
   centered(score.Title || "未命名歌曲", 19, `bold ${metrics.isReflow ? 19 : 21}px ${typeface}`, "ink");
   const original = score.OriginalKey?.trim();
@@ -760,7 +765,7 @@ function orderedBlocks(
     key ? `1 = ${key}` : "", capo ? `变调夹 ${capo} 品` : "", score.Bpm ? `BPM ${score.Bpm}` : ""]
     .filter(Boolean).join("   ·   ");
   if (details) centered(details, 41, `11px ${typeface}`, "muted");
-  const blocks: Block[] = [{ ...textBlock(details ? 55 : 37, heading), keepWithNext: true }];
+  const blocks: Block[] = [{ ...textBlock(details ? 55 : 37, heading), keepWithNext: true, paintKey: `H:${score.Title}:${details}:${metrics.paperWidth}` }];
   const seenPlacements = new Set<string>();
   const seenOverviewShapes = new Set<string>();
   const overview: { line: number; index: number; name: string; shape: Voicing }[] = [];
@@ -820,7 +825,7 @@ function orderedBlocks(
         width: cellWidth,
       }));
       const top = offset === 0 ? 23 : 0;
-      blocks.push({ height: top + (metrics.isReflow ? 70 : 74), overview: entries, draw(ctx, y, palette = lightScorePalette) {
+      blocks.push({ height: top + (metrics.isReflow ? 70 : 74), overview: entries, paintKey: JSON.stringify(["overview", offset, metrics, entries]), draw(ctx, y, palette = lightScorePalette) {
         ctx.fillStyle = palette.accent;
         ctx.font = `bold 13px ${typeface}`;
         if (top) ctx.fillText("谱首和弦图", m, y + 15);
@@ -851,17 +856,20 @@ function orderedBlocks(
     : undefined;
   const nextTabsCache = new Map<string, Block[]>();
   const nextLinesCache = new Map<string, Block[]>();
+  const stats: ScoreLayoutStats = { lyricHits: 0, lyricMisses: 0, tabHits: 0, tabMisses: 0 };
 
   const sections = score.ShowTabSections === false ? [] : score.TabSections.map((section, index) => ({ section, index }));
   const addTab = ({ section, index }: (typeof sections)[number]) => {
     const tabKey = JSON.stringify(section);
     let rows = reuseTabs?.get(tabKey) ?? nextTabsCache.get(tabKey);
-    if (!rows) {
+    if (rows) stats.tabHits += 1;
+    else {
+      stats.tabMisses += 1;
       rows = layoutTabRows(section, m, metrics.contentWidth, false, metrics.tabMaxFragments, metrics.tabZoom);
     }
     nextTabsCache.set(tabKey, rows);
-    for (const row of rows) {
-      blocks.push({ ...row, tabSection: index });
+    for (let rowIdx = 0; rowIdx < rows.length; rowIdx += 1) {
+      blocks.push({ ...rows[rowIdx], tabSection: index, paintKey: `T:${index}:${rowIdx}:${tabKey}` });
     }
   };
   const before = [];
@@ -889,11 +897,13 @@ function orderedBlocks(
     const shapeSig = lyricShapeSignature(shapes[lineIndex]);
     const lineKey = `${shapeSig}\0${JSON.stringify(line)}`;
     let rawGroup = reuseLines?.get(lineKey) ?? nextLinesCache.get(lineKey);
-    if (!rawGroup) {
+    if (rawGroup) stats.lyricHits += 1;
+    else {
+      stats.lyricMisses += 1;
       rawGroup = lyricBlocks(line, context, shapes[lineIndex], degreeKey, lineAvailable, showRepeats, metrics);
     }
     nextLinesCache.set(lineKey, rawGroup);
-    lyrics.push({ line, blocks: cloneCachedLyricBlocks(rawGroup, lineIndex) });
+    lyrics.push({ line, blocks: cloneCachedLyricBlocks(rawGroup, lineIndex, lineKey) });
     const attached = interludes.get(lineIndex);
     if (attached) {
       flushLyrics();
@@ -902,16 +912,7 @@ function orderedBlocks(
   }
   flushLyrics();
   after.forEach(addTab);
-  return {
-    blocks,
-    cache: {
-      context,
-      lyricEnvKey,
-      tabEnvKey,
-      lines: nextLinesCache,
-      tabs: nextTabsCache,
-    },
-  };
+  return { blocks, stats, cache: { context, lyricEnvKey, tabEnvKey, lines: nextLinesCache, tabs: nextTabsCache } };
 }
 
 function positionedBlocks(layout: ScoreLayout, pageIndex?: number): PlacedBlock[] {
@@ -968,16 +969,13 @@ export function scoreEditRows(layout: ScoreLayout, pageIndex?: number, includeAl
       ...box, x: (box.x + x) / layoutWidth * 100, width: box.width / layoutWidth * 100,
     });
     return [{
-      line: block.lineIndex,
-      verse: row.verse ?? 0,
-      left: ((row.left ?? layoutMargin) + x) / layoutWidth * 100,
-      right: (layoutWidth - layoutMargin - x - allocated) / layoutWidth * 100,
-      top: (top + row.top + 10) / height * 100,
-      lyricTop: (top + row.top + 32) / height * 100,
+      line: block.lineIndex, verse: row.verse ?? 0,
+      left: ((row.left ?? layoutMargin) + x) / layoutWidth * 100, right: (layoutWidth - layoutMargin - x - allocated) / layoutWidth * 100,
+      top: (top + row.top + 10) / height * 100, lyricTop: (top + row.top + 32) / height * 100,
       lyricHeight: 24 / height * 100,
-      chordHeight: 21 / height * 100,
-      slots: row.slots.map(horizontal),
-      chords: row.chords.map((box) => ({ ...horizontal(box), top: (top + box.y) / height * 100, height: box.height / height * 100 })),
+      blockTopPx: top, lyricOffsetPx: row.top + 32, lyricHeightPx: 24,
+      slots: projectLyricSlots(row.slots, x, layoutWidth),
+      chords: row.chords.map((box) => ({ ...horizontal(box), top: (top + box.y) / height * 100, height: box.height / height * 100, offsetPx: box.y, heightPx: box.height })),
     }];
   });
 }
@@ -1068,70 +1066,64 @@ export function layoutScore(
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法绘制谱面。");
   const metrics = resolveScoreMetrics(options?.screenWidth);
-  const { blocks, cache } = orderedBlocks(score, context, options, metrics, previous?._cache);
+  const { blocks, cache, stats } = orderedBlocks(score, context, options, metrics, previous?._cache);
   const continuousHeight = blocks.reduce((total, block) => total + block.height, continuousTop + metrics.margin);
   return {
-    title: score.Title || "未命名歌曲",
-    paperWidth: metrics.paperWidth,
-    margin: metrics.margin,
-    isReflow: metrics.isReflow,
-    blocks,
-    pages: metrics.isReflow ? [blocks] : paginate(blocks),
-    continuousHeight,
-    fitsPng: metrics.isReflow ? true : continuousHeight * previewScale <= 16384,
-    _cache: cache,
+    title: score.Title || "未命名歌曲", paperWidth: metrics.paperWidth, margin: metrics.margin, isReflow: metrics.isReflow,
+    blocks, pages: metrics.isReflow ? [blocks] : paginate(blocks), continuousHeight,
+    fitsPng: metrics.isReflow ? true : continuousHeight * previewScale <= 16384, _cache: cache, _stats: stats,
   };
 }
 
 /** The live HTML header replaces the continuous preview's printed header. A4 pages retain it. */
 export function editableScoreLayout(layout: ScoreLayout): ScoreLayout {
-  return {
-    ...layout,
-    blocks: layout.blocks.slice(1),
-    continuousHeight: layout.continuousHeight - layout.blocks[0].height,
-  };
+  return { ...layout, blocks: layout.blocks.slice(1), continuousHeight: layout.continuousHeight - layout.blocks[0].height };
 }
 
+export const scoreDisplayHeight = (layout: ScoreLayout, paged: boolean) => (paged ? a4Height : layout.continuousHeight);
+
 export function drawScore(
-  canvas: HTMLCanvasElement,
-  layout: ScoreLayout,
-  pageIndex?: number,
-  scale = previewScale,
-  palette: ScorePalette = lightScorePalette,
+  canvas: HTMLCanvasElement, layout: ScoreLayout, pageIndex?: number, scale = previewScale,
+  palette: ScorePalette = lightScorePalette, backingHeightPx?: number,
 ) {
   const height = pageIndex === undefined ? layout.continuousHeight : a4Height;
   let resolvedScale = scale;
   if (height * resolvedScale > 16384) {
-    if (layout.isReflow && pageIndex === undefined) {
-      resolvedScale = Math.max(1, Math.floor((16384 / height) * 100) / 100);
-    } else {
-      throw new Error("谱面超过单张 PNG 的高度上限。");
-    }
+    if (layout.isReflow && pageIndex === undefined) resolvedScale = Math.max(1, Math.floor((16384 / height) * 100) / 100);
+    else throw new Error("谱面超过单张 PNG 的高度上限。");
   }
   canvas.width = Math.round(layout.paperWidth * resolvedScale);
-  canvas.height = Math.round(height * resolvedScale);
+  canvas.height = backingHeightPx !== undefined ? Math.max(Math.round(height * resolvedScale), backingHeightPx) : Math.round(height * resolvedScale);
   canvas.setAttribute("aria-label", layout.title);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法绘制谱面。");
   context.scale(resolvedScale, resolvedScale);
   paintScore(context, layout, pageIndex, palette);
+  const backingLayoutH = canvas.height / resolvedScale;
+  if (backingLayoutH > height) { context.fillStyle = palette.paper; context.fillRect(0, height, layout.paperWidth, backingLayoutH - height); }
 }
 
-export function paintScore(
-  context: ScorePaint,
-  layout: ScoreLayout,
-  pageIndex?: number,
-  palette: ScorePalette = lightScorePalette,
-) {
+export type { PaintBand };
+export const drawScoreIncremental = (
+  canvas: HTMLCanvasElement, layout: ScoreLayout, previous: { layout: ScoreLayout; page: number | undefined; isDark: boolean } | null,
+  pageIndex?: number, scale = previewScale, palette: ScorePalette = lightScorePalette, isDark = false, allowHeadroom = false,
+) => drawScoreWithIncrementalFallback({ canvas, layout, previous, pageIndex, scale, a4Height, continuousTop, palette, isDark, typeface, allowHeadroom, drawFull: (h) => drawScore(canvas, layout, pageIndex, scale, palette, h) });
+export const drawScoreViewport = (
+  canvas: HTMLCanvasElement, layout: ScoreLayout, previous: { layout: ScoreLayout; page: number | undefined; isDark: boolean; pendingBands?: readonly PaintBand[] } | null,
+  viewport: PaintBand, pageIndex?: number, scale = previewScale, palette: ScorePalette = lightScorePalette, isDark = false, allowHeadroom = true,
+) => drawScoreWithViewportIncremental({ canvas, layout, previous, viewport, pageIndex, scale, a4Height, continuousTop, palette, isDark, typeface, allowHeadroom, drawFull: (h) => drawScore(canvas, layout, pageIndex, scale, palette, h) });
+export const flushScorePendingBands = (
+  canvas: HTMLCanvasElement, layout: ScoreLayout, pendingBands: readonly PaintBand[], targetBand: PaintBand,
+  pageIndex?: number, scale = previewScale, palette: ScorePalette = lightScorePalette,
+) => flushScoreViewportBands({ canvas, layout, pendingBands, targetBand, pageIndex, scale, a4Height, continuousTop, palette, typeface });
+
+export function paintScore(context: ScorePaint, layout: ScoreLayout, pageIndex?: number, palette: ScorePalette = lightScorePalette) {
   const blocks = pageIndex === undefined ? layout.blocks : layout.pages[pageIndex];
   const height = pageIndex === undefined ? layout.continuousHeight : a4Height;
   context.fillStyle = palette.paper;
   context.fillRect(0, 0, layout.paperWidth, height);
   let top = pageIndex === undefined ? continuousTop : layout.margin;
-  for (const block of blocks) {
-    block.draw(context, top, palette);
-    top += block.height;
-  }
+  for (const block of blocks) { block.draw(context, top, palette); top += block.height; }
   if (pageIndex !== undefined) {
     context.fillStyle = palette.muted;
     context.font = `11.5px ${typeface}`;
