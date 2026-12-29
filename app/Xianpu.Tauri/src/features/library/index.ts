@@ -13,3 +13,13 @@ export { useWorkspaceNavigation } from "@/hooks/use-workspace-navigation";
 export { useWorkspaceShortcuts } from "@/hooks/use-workspace-shortcuts";
 export { createScoreActivation, type ActivationReason, type ScoreActivation } from "@/services/score-activation";
 export * from "@/services/workspace-controller";
+export {
+  formatLegacyMigrationSummary,
+  lyricStructureEditFeedback,
+  quickMoveLibraryDialogCategory,
+  resolveWorkspaceVisibility,
+  submitLibraryDialogEdit,
+  type LibraryDialogEditPorts,
+  type WorkspaceVisibility,
+  type WorkspaceVisibilityInput,
+} from "./workspace-actions";

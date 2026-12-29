@@ -15,6 +15,14 @@ import {
   type ShortcutKeyInput,
   type ShortcutScopeContext,
 } from "../src/services/workspace-controller";
+import {
+  formatLegacyMigrationSummary,
+  lyricStructureEditFeedback,
+  quickMoveLibraryDialogCategory,
+  resolveWorkspaceVisibility,
+  submitLibraryDialogEdit,
+} from "../src/features/library";
+import { computePracticeTransport, resolveResumeTabBar } from "../src/hooks/use-workspace-practice";
 import { usePlaybackClock, type GuideTimeline } from "../src/session";
 import type { Score } from "../src/score";
 
@@ -629,12 +637,148 @@ function testHighFrequencyPlaybackRenderIsolation() {
   }
 }
 
+async function testWorkspaceShellActionsAndVisibilityA1() {
+  // Normal path: visibility state transitions across desktop settings, inline tab editor, practice fullscreen, and Android settings
+  const desktopSettings = resolveWorkspaceVisibility({
+    mode: "compose",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "settings",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: false,
+  });
+  assert.equal(desktopSettings.desktopSettingsOpen, true);
+  assert.equal(desktopSettings.androidSettingsOpen, false);
+  assert.equal(desktopSettings.fullCanvasInlineOpen, true);
+  assert.equal(desktopSettings.showPracticeDock, false);
+
+  const practiceFullscreen = resolveWorkspaceVisibility({
+    mode: "practice",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "none",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: true,
+  });
+  assert.equal(practiceFullscreen.showLeftRail, false);
+  assert.equal(practiceFullscreen.showPracticeDock, true);
+  assert.equal(practiceFullscreen.showDrawerDialog, false);
+
+  const drillHarmonyBlocked = resolveWorkspaceVisibility({
+    mode: "drill",
+    mobileTask: false,
+    androidPractice: false,
+    drawer: "harmony",
+    tabTarget: null,
+    hasCurrent: true,
+    practiceFullscreen: false,
+  });
+  assert.equal(drillHarmonyBlocked.showDrawerDialog, false, "harmony drawer stays hidden outside compose/practice");
+
+  // Normal path + failure/busy/exclusive paths for library dialog edits
+  const messages: Array<{ text: string; error: boolean }> = [];
+  const sent: Array<{ command: string; args: Record<string, unknown> }> = [];
+  let refreshed = 0;
+  const fakeMutate = (async () => ({ Title: "Renamed" })) as never;
+  const coordinator = createResourceCoordinator();
+
+  const okRename = await submitLibraryDialogEdit(
+    { kind: "rename", id: "song-other", revision: 3, title: "Old", text: "New Title" },
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: (key, action) => coordinator.runScoped(key, action),
+      sendEdit: async (command, args) => { sent.push({ command, args }); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(okRename, true);
+  assert.equal(refreshed, 1);
+  assert.equal(sent[0]?.command, "edit_score_details");
+
+  // Exclusive lock rejection path must surface error without sending IPC or refreshing
+  const blocked = await submitLibraryDialogEdit(
+    { kind: "rename", id: "song-other", revision: 3, title: "Old", text: "Blocked" },
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: async () => ({ ran: false, reason: "exclusive" as const }),
+      sendEdit: async () => { throw new Error("must not run while exclusive"); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(blocked, false);
+  assert.equal(messages.at(-1)?.error, true);
+  assert.match(messages.at(-1)?.text ?? "", /曲库维护/);
+
+  // Failure path during quick category move surfaces error cleanly
+  const failedMove = await quickMoveLibraryDialogCategory(
+    { kind: "category", id: "song-other", revision: 3, title: "Old", text: "民谣" },
+    "摇滚",
+    "摇滚",
+    {
+      currentId: "song-active",
+      mutate: fakeMutate,
+      runScoped: (key, action) => coordinator.runScoped(key, action),
+      sendEdit: async () => { throw new Error("revision conflict"); },
+      refreshLibrary: () => { refreshed += 1; },
+      message: (text, error = false) => messages.push({ text, error }),
+    },
+  );
+  assert.equal(failedMove, false);
+  assert.equal(messages.at(-1)?.error, true);
+  assert.match(messages.at(-1)?.text ?? "", /revision conflict/);
+
+  // Practice resume bar rejects stale revision / different song / active preview
+  assert.equal(
+    resolveResumeTabBar(
+      { id: "s1", revision: 5, section: 0, bar: 4 },
+      { id: "s1", revision: 5, score: {} as Score, backing: null, history: { undo: 0, redo: 0 } },
+      0,
+      undefined,
+    ),
+    4,
+  );
+  assert.equal(
+    resolveResumeTabBar(
+      { id: "s1", revision: 4, section: 0, bar: 4 },
+      { id: "s1", revision: 5, score: {} as Score, backing: null, history: { undo: 0, redo: 0 } },
+      0,
+      undefined,
+    ),
+    undefined,
+    "stale revision must not resume old bar cursor",
+  );
+
+  // Feedback & migration summary helpers
+  const sampleScore = { Lines: [{ PartTitle: "", Text: "a", Chords: [] }], TabSections: [] } as unknown as Score;
+  assert.equal(lyricStructureEditFeedback({ kind: "setPartTitle", title: "  " }, sampleScore), "已并入上一段。");
+  assert.equal(
+    formatLegacyMigrationSummary({
+      songsAdded: 2,
+      songsSkipped: 1,
+      backingsBound: 0,
+      deckTracksAdded: 1,
+      drillEntriesMerged: 0,
+      notebookCardsMerged: 3,
+      warnings: [],
+    }),
+    "新增 2 首曲谱，跳过重复 1 首，真歌 1 首，收集本 3 张",
+  );
+  assert.equal(computePracticeTransport(sampleScore, false, "tab").kind, "scroll");
+}
+
 async function verifyWorkspaceConcurrency() {
   await testLatestQueryStaleDiscardAndLoading();
   await testResourceCoordinatorScopedVsExclusiveBarrier();
   testEscapePriorityAndShortcutScopes();
   await testDraftProtectionAndPracticeReturnBar();
   testHighFrequencyPlaybackRenderIsolation();
+  await testWorkspaceShellActionsAndVisibilityA1();
   console.log("WORKSPACE_CONCURRENCY_P12_PASS");
 }
 

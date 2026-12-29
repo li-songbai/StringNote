@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "thresholds": {
+    "maxFileLines": 500,
+    "maxComponentLines": 300,
+    "maxFunctionLines": 80,
+    "maxComponentEffects": 8,
+    "maxRustImplLines": 500
+  },
+  "ts": {
+    "ai-score.ts": {
+      "functions": {
+        "validateNativeScore": 94
+      },
+      "reason": "baseline-existing"
+    },
+    "app.tsx": {
+      "fileLines": 557,
+      "components": {
+        "App": 509
+      },
+      "reason": "A1 completed (App 1795->509, effects 14->3): root workspace shell & shared session wiring"
+    },
+    "chord-diagram.ts": {
+      "functions": {
+        "drawChordDiagram": 82
+      },
+      "reason": "baseline-existing"
+    },
+    "components/add-palette-chord.tsx": {
+      "components": {
+        "AddPaletteChord": 362
+      },
+      "reason": "baseline-existing"
+    },
+    "components/compose-toolbar.tsx": {
+      "fileLines": 544,
+      "components": {
+        "ComposeToolbar": 468
+      },
+      "reason": "baseline-existing"
+    },
+    "components/ear-trainer.tsx": {
+      "fileLines": 545,
+      "components": {
+        "EarTrainer": 489
+      },
+      "reason": "baseline-existing"
+    },
+    "components/lan-share-panel.tsx": {
+      "components": {
+        "LanSharePanel": 425
+      },
+      "reason": "baseline-existing"
+    },
+    "components/library-sidebar.tsx": {
+      "components": {
+        "LibrarySidebar": 390
+      },
+      "reason": "baseline-existing"
+    },
+    "components/real-song-deck.tsx": {
+      "fileLines": 690,
+      "components": {
+        "DeckPlayer": 426
+      },
+      "reason": "baseline-existing"
+    },
+    "components/score-paper-stage.tsx": {
+      "components": {
+        "ScorePaperStage": 311
+      },
+      "reason": "baseline-existing"
+    },
+    "components/share-panel.tsx": {
+      "components": {
+        "SharePanel": 325
+      },
+      "reason": "baseline-existing"
+    },
+    "components/studio-dialog.tsx": {
+      "fileLines": 587,
+      "reason": "baseline-existing"
+    },
+    "components/studio-header.tsx": {
+      "components": {
+        "StudioHeader": 361
+      },
+      "reason": "baseline-existing"
+    },
+    "components/tab-editor/tab-inspector.tsx": {
+      "components": {
+        "TabInspector": 379
+      },
+      "reason": "baseline-existing"
+    },
+    "components/theory-drill.tsx": {
+      "components": {
+        "TheoryDrill": 411
+      },
+      "componentEffects": {
+        "TheoryDrill": 9
+      },
+      "reason": "A2 completed (TheoryDrill 1544->411, effects 27->9): station view & playback composition"
+    },
+    "components/theory-groove.tsx": {
+      "fileLines": 529,
+      "components": {
+        "TheoryGroove": 505
+      },
+      "componentEffects": {
+        "TheoryGroove": 10
+      },
+      "reason": "baseline-existing"
+    },
+    "components/theory-studio.tsx": {
+      "fileLines": 514,
+      "components": {
+        "TheoryStudio": 445
+      },
+      "reason": "A3 completed (TheoryStudio 1409->445, effects 14->6): workbench, lesson & quiz composition"
+    },
+    "components/tuner.tsx": {
+      "fileLines": 724,
+      "components": {
+        "Tuner": 677
+      },
+      "reason": "baseline-existing"
+    },
+    "drill-performance.ts": {
+      "functions": {
+        "createDrillPerformance": 118
+      },
+      "reason": "baseline-existing"
+    },
+    "ear-trainer.ts": {
+      "fileLines": 563,
+      "functions": {
+        "buildEarQuestion": 136
+      },
+      "reason": "baseline-existing"
+    },
+    "features/compose/use-compose-voicings.ts": {
+      "functions": {
+        "useComposeVoicings": 107
+      },
+      "reason": "baseline-existing"
+    },
+    "features/library/use-library-actions.ts": {
+      "functions": {
+        "useLibraryActions": 361
+      },
+      "reason": "baseline-existing"
+    },
+    "features/library/use-library-catalog.ts": {
+      "functions": {
+        "useLibraryCatalog": 110
+      },
+      "reason": "baseline-existing"
+    },
+    "features/library/use-library-maintenance.ts": {
+      "fileLines": 602,
+      "functions": {
+        "useLibraryMaintenance": 516
+      },
+      "reason": "baseline-existing"
+    },
+    "guitar-pro.ts": {
+      "functions": {
+        "convertBar": 137
+      },
+      "reason": "baseline-existing"
+    },
+    "guitar-sample-bank.ts": {
+      "functions": {
+        "playGuitarSample": 96
+      },
+      "reason": "baseline-existing"
+    },
+    "harmony.ts": {
+      "functions": {
+        "classifyChord": 84
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-compose-preview.ts": {
+      "functions": {
+        "useComposePreview": 217
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-desktop-bridge.ts": {
+      "functions": {
+        "useDesktopBridge": 304
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-score-io.ts": {
+      "fileLines": 526,
+      "functions": {
+        "useScoreIo": 455
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-score-viewport.ts": {
+      "functions": {
+        "useScoreViewport": 309
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-workspace-drafts.ts": {
+      "functions": {
+        "useWorkspaceDrafts": 219
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-workspace-navigation.ts": {
+      "functions": {
+        "useWorkspaceNavigation": 256
+      },
+      "reason": "baseline-existing"
+    },
+    "hooks/use-workspace-shortcuts.ts": {
+      "functions": {
+        "useWorkspaceShortcuts": 179
+      },
+      "reason": "baseline-existing"
+    },
+    "lyric-draft.ts": {
+      "functions": {
+        "describeSongNavigationScope": 90
+      },
+      "reason": "baseline-existing"
+    },
+    "pitch.ts": {
+      "functions": {
+        "detectPitch": 110,
+        "estimateFundamentalSpectral": 110
+      },
+      "reason": "baseline-existing"
+    },
+    "score.ts": {
+      "fileLines": 1141,
+      "functions": {
+        "lyricBlocks": 305,
+        "orderedBlocks": 174
+      },
+      "reason": "Core shared score layout engine (screen, PNG, A4 PDF)"
+    },
+    "services/backing-binding.ts": {
+      "functions": {
+        "createBackingBinding": 319
+      },
+      "reason": "baseline-existing"
+    },
+    "services/io-errors.ts": {
+      "functions": {
+        "classifyIoError": 108
+      },
+      "reason": "baseline-existing"
+    },
+    "services/lan-session.ts": {
+      "functions": {
+        "createLanReceiverSessionController": 122
+      },
+      "reason": "baseline-existing"
+    },
+    "services/score-export.ts": {
+      "functions": {
+        "createScoreExport": 205
+      },
+      "reason": "baseline-existing"
+    },
+    "services/score-import.ts": {
+      "functions": {
+        "createScoreImport": 111
+      },
+      "reason": "baseline-existing"
+    },
+    "services/tuner-device.ts": {
+      "functions": {
+        "createTunerDeviceController": 170
+      },
+      "reason": "baseline-existing"
+    },
+    "services/workspace-controller.ts": {
+      "functions": {
+        "resolveWorkspaceShortcut": 119
+      },
+      "reason": "baseline-existing"
+    },
+    "share-card.ts": {
+      "functions": {
+        "renderShareCardPng": 144
+      },
+      "reason": "baseline-existing"
+    },
+    "tab.ts": {
+      "fileLines": 1060,
+      "functions": {
+        "drawColumnTechniques": 99,
+        "drawFragment": 105,
+        "layoutTabRows": 201
+      },
+      "reason": "Core shared TAB rendering engine (screen, PNG, A4 PDF)"
+    },
+    "theory-coaches.ts": {
+      "fileLines": 661,
+      "functions": {
+        "suggestChordReharmonizations": 148
+      },
+      "reason": "baseline-existing"
+    },
+    "theory-drill.ts": {
+      "fileLines": 1070,
+      "reason": "baseline-existing"
+    }
+  },
+  "rust": {
+    "app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs": {
+      "implLines": 753,
+      "inlineTestLines": 67,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/backing/tab_preview.rs": {
+      "implLines": 590,
+      "inlineTestLines": 143,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/commands/mod.rs": {
+      "implLines": 557,
+      "inlineTestLines": 69,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/commands/score.rs": {
+      "implLines": 533,
+      "inlineTestLines": 102,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/lan_nearby_commands.rs": {
+      "implLines": 940,
+      "inlineTestLines": 98,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/lan_nearby/mod.rs": {
+      "implLines": 594,
+      "inlineTestLines": 2,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/lan_nearby/receiver.rs": {
+      "implLines": 653,
+      "inlineTestLines": 0,
+      "reason": "baseline-existing"
+    },
+    "app/Xianpu.Tauri/src-tauri/src/lan_share.rs": {
+      "implLines": 654,
+      "inlineTestLines": 105,
+      "reason": "baseline-existing"
+    },
+    "crates/audio/src/backing_stream.rs": {
+      "implLines": 537,
+      "inlineTestLines": 15,
+      "reason": "baseline-existing"
+    },
+    "crates/library/src/legacy_migrate.rs": {
+      "implLines": 538,
+      "inlineTestLines": 147,
+      "reason": "baseline-existing"
+    },
+    "crates/score/src/chord_voicing.rs": {
+      "implLines": 582,
+      "inlineTestLines": 67,
+      "reason": "baseline-existing"
+    },
+    "crates/score/src/lib.rs": {
+      "implLines": 519,
+      "inlineTestLines": 0,
+      "reason": "baseline-existing"
+    },
+    "crates/score/src/tab/playback.rs": {
+      "implLines": 612,
+      "inlineTestLines": 0,
+      "reason": "baseline-existing"
+    }
+  }
+}

@@ -125,6 +125,15 @@ export function PairedSenderPicker({ job, score, source, message, onDisconnect }
   const v1Locked = !job.protocolV2 && (job.items?.length ?? 0) > 0;
   const selectedSongs = orderedSongs.filter((song) => selectedIds.has(song.id));
 
+  function selectSong(id: string, checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   return (
     <div className="grid min-w-0 gap-2 border-t border-border/70 pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--tint-border)] bg-accent/60 px-2.5 py-2">
@@ -211,14 +220,7 @@ export function PairedSenderPicker({ job, score, source, message, onDisconnect }
                   <input type="checkbox" className="size-4 shrink-0 accent-[var(--brand)]"
                     aria-label={`选择 ${song.title || "未命名曲谱"}`}
                     checked={checked} disabled={inFlight}
-                    onChange={(event) => {
-                      setSelectedIds((prev) => {
-                        const next = new Set(prev);
-                        if (event.target.checked) next.add(song.id);
-                        else next.delete(song.id);
-                        return next;
-                      });
-                    }} />
+                    onChange={(event) => selectSong(song.id, event.currentTarget.checked)} />
                 )}
                 <div className="grid min-w-0 flex-1 gap-0.5">
                   <div className="flex items-center gap-1.5">

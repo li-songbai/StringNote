@@ -568,3 +568,99 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 **三级发版另验。** Android ARM64 CI、模拟环境、调试包与正式签名 APK 分别留证。按[发布手册](RELEASING.md)核验签名、冷启动、同签名覆盖升级及 16 KiB 对齐，结果记入发布验收。
 
 **每批收尾。** UI-08、UI-09 按一级补齐各自的浏览器用例和画面对照；UI-10 单独记录远端 CI 结果。按[三级验收](#每批如何验收)更新任务状态，专项只跟踪实际涉及的设备与入口。用户可见流程变化同步核对使用指南、功能说明和官网截图。
+
+## 大型组件与服务拆分计划（A1–A9）
+
+沿用[按需拆分代码](#按需拆分代码)中 P1-5 的功能域与过渡入口。前一轮已建立入口，本轮继续把组件内部的业务规则、副作用和视图分开。以能独立测试、修改一项功能时不用同时理解其他流程为完成依据。A1–A9 代码拆分与一级自动化验证已在 `release` 分支完成（未新增任何 npm/Cargo 依赖），涉及系统托盘、物理声卡与 Android 真实音频焦点的二级专项仍按证据边界单列待实机验证。
+
+### 基线与执行顺序
+
+本轮拆分前对主要源码做静态统计，排除独立测试文件后有 16 个文件达到 1000 行，部分 Rust 文件含内联测试；TypeScript 语法树中有 9 个函数达到 800 行，其中 6 个超过 1000 行。下表记录各批拆分前后的函数/实现跨度变化（TS 含 JSX，Rust 仅统计非测试实现行）。P0 表示本轮优先治理，单凭规模不阻塞发版。
+
+| 批次 | 优先级 | 拆分前 → 拆分后入口跨度 | 拆分后由入口保留的职责 |
+| --- | --- | --- | --- |
+| A1 | P0 | [App](../app/Xianpu.Tauri/src/app.tsx) 1795 → **509**（`useEffect` 14 → **3**） | 装配工作区、共享会话和平台能力 |
+| A2 | P0 | [TheoryDrill](../app/Xianpu.Tauri/src/components/theory-drill.tsx) 1544 → **411**（`useEffect` 27 → **9**） | 组合练习流程、指板与谱面 |
+| A3 | P0 | [TheoryStudio](../app/Xianpu.Tauri/src/components/theory-studio.tsx) 1409 → **445**（`useEffect` 14 → **6**）；`compileLickSteps` 227 → **8** | 组合课程、题目与试听 |
+| A4 | P0 | [Backing](../app/Xianpu.Tauri/src/components/backing.tsx) 1384 → **207**（`useEffect` 14 → **4**，已移出基线） | 绑定当前曲谱和播放控制界面 |
+| A5 | P1 | [PaperEditor](../app/Xianpu.Tauri/src/components/paper-editor.tsx) 1159 → **230**、[TabEditor](../app/Xianpu.Tauri/src/components/tab-editor.tsx) 1038 → **260**（`useEffect` 14 → **7**，均移出基线） | 各自的编辑上下文与工具装配 |
+| A6 | P1 | [createScoreActivation](../app/Xianpu.Tauri/src/services/score-activation.ts) 950 → **39**（已移出基线） | 统一会话、请求顺序与操作仲裁 |
+| A7 | P2 | [SettingsPanel](../app/Xianpu.Tauri/src/components/settings-panel.tsx) 876 → **127**、[PracticeDock](../app/Xianpu.Tauri/src/components/practice-dock.tsx) 806 → **154**（均移出基线） | 设置导航与练琴底栏布局 |
+| A8 | P2 | Rust 非测试实现：`audio/lib.rs` 738 → **313**、`soundfont.rs` 999 → **440**、`lyric_edit.rs` 1380 → **417**、`tab.rs` 1210 → **398**（全部移出基线） | 对外接口、领域约束与错误语义 |
+| A9 | 持续 | 复杂度基线 **55 TS / 17 Rust → 48 TS / 13 Rust**；存量类型循环 **2 → 1**；0 违规 / 0 新增预警 | 提醒新增复杂度，保护依赖方向 |
+
+**实施顺序。** 先用 A9 的统计口径记录基线，再做 A1 的布局和弹窗。A2、A3 先后验证练功与课程间的状态归属，A4 独立验证播放。A5 两个编辑器分批交付。A6 单独调整会话事务，避免与 A1 的工作区接线同时变更。A7、A8 可按功能独立推进，最后复查 A9 的误报和依赖变化。
+
+**每批做法。** 先为现有行为补一个正常路径和一个失败、取消或迟到路径，再提取纯逻辑、界面、异步协调。每次只迁移一项职责，保留旧导出直至调用方全部迁走。沿用现有 `features/`、`hooks/` 和 `services/`，不复制状态源、不向子组件透传整个工作区、不把整段业务搬进一个同等规模的 Hook。涉及 Core 契约时同步[核心设计指南](CORE-DESIGN.md)（本轮重构保持既有 Core/IPC/持久化契约与公开入口不变，未机械改写核心契约正文）。
+
+### A1 工作区装配
+
+- [x] 提取主工作区布局（[workspace-shell-layout.tsx](../app/Xianpu.Tauri/src/components/workspace-shell-layout.tsx)、[workspace-main-stage.tsx](../app/Xianpu.Tauri/src/components/workspace-main-stage.tsx)、[workspace-inline-slots.tsx](../app/Xianpu.Tauri/src/components/workspace-inline-slots.tsx)）与弹窗宿主（[workspace-overlay-host.tsx](../app/Xianpu.Tauri/src/components/workspace-overlay-host.tsx)）；布局只接收视图、可见状态和事件，弹窗宿主统一处理打开、关闭与焦点归还。
+- [x] 迁移剩余内联事件与副作用至 [workspace-actions.ts](../app/Xianpu.Tauri/src/features/library/workspace-actions.ts) 与 `hooks/{use-workspace-notices,use-workspace-theme-audio,use-startup-probes,use-library-list-scroll,use-workspace-practice,use-workspace-compose-actions,use-workspace-coordinator}.ts`；共享会话与资源协调器只创建一次，视图切换不重复注册监听（`App` 1795 → 509 行，`useEffect` 14 → 3）。
+- [x] **一级验收已通过。** [workspace-concurrency.ts](../app/Xianpu.Tauri/tests/workspace-concurrency.ts) 新增 `testWorkspaceShellActionsAndVisibilityA1`，[verify-ui-browser.mjs](../scripts/verify-ui-browser.mjs) 通过冷启动、托盘路径（模拟）、写谱/练琴/设置往返、Esc 逐层关闭与焦点归还、窄窗侧栏与未保存歌词回归。
+- [ ] **二级专项待实机验证。** Windows 原生系统托盘唤起/隐藏与真实物理键盘回归（归入 UI-11 实机项）。
+
+### A2 练功流程
+
+- [x] 播放准备取消或抛错时复位运行和加载状态，不登记练习进度。初始化输出或节点失败时关闭已创建的音频上下文。过期请求的错误不得停止新一轮播放。故障用例见 [练功控制器测试](../app/Xianpu.Tauri/tests/feature-domains-p15.ts)。
+
+- [x] 在 `features/theory` 下拆分练习站/选区/进度模型（[drill-model.ts](../app/Xianpu.Tauri/src/features/theory/drill-model.ts)）、四步播放生命周期（[drill-playback.ts](../app/Xianpu.Tauri/src/features/theory/drill-playback.ts) 与 [use-drill-playback.ts](../app/Xianpu.Tauri/src/features/theory/use-drill-playback.ts)：准备练习数据 → 等待指板与时间线就绪 → 启动播放器 → 停止与资源释放）、导出隔离（[use-drill-export.ts](../app/Xianpu.Tauri/src/features/theory/use-drill-export.ts)）与自定义练功组合（[use-drill-workout.ts](../app/Xianpu.Tauri/src/features/theory/use-drill-workout.ts)）。
+- [x] 拆分 [drill-directory.tsx](../app/Xianpu.Tauri/src/components/drill/drill-directory.tsx)、[drill-toolbar.tsx](../app/Xianpu.Tauri/src/components/drill/drill-toolbar.tsx)、[drill-score-panel.tsx](../app/Xianpu.Tauri/src/components/drill/drill-score-panel.tsx)，工具栏/选区仅发出用户意图，PNG 与练习册 PDF 共用冻结练习数据且不改动当前进度（`TheoryDrill` 1544 → 411 行，`useEffect` 27 → 9）。
+- [x] **一级验收已通过。** [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 新增 `testDrillFlowAndPlaybackLifecycleA2`，覆盖连续切站、预备拍中停止与取消清理、循环中变速、退出重进、进度单次记账及导出前后选区/指板不变；浏览器 UI 回归全通。
+
+### A3 乐理工作台
+
+- [x] 拆分课程导航、指板交互、控制条与工作台视图（`components/theory/{fretboard-geometry.ts,theory-fretboard-view.tsx,theory-board-controls.tsx,theory-workbench-stage.tsx}`）及和弦指法试听 Hook（[use-theory-audition.ts](../app/Xianpu.Tauri/src/features/theory/use-theory-audition.ts)），复用现有 `theory-session.ts` 出题/判分/切课单调门控（`TheoryStudio` 1409 → 445 行，`useEffect` 14 → 6）。
+- [x] 将 [theory-licks.ts](../app/Xianpu.Tauri/src/theory-licks.ts) 的纯素材定义与编译逻辑拆分为 [theory-lick-compiler.ts](../app/Xianpu.Tauri/src/theory-lick-compiler.ts)（`compileLickSteps` 227 → 8 行），保留全部乐句 ID、顺序与旧练习记录引用，并彻底消除 `theory-drill.ts <-> theory-licks.ts` 存量类型循环。
+- [x] **一级验收已通过。** [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 新增 `testTheoryStudioAuditionAndLickCompilerA3`，覆盖快速换课过期回包丢弃、重复答题单次记分、停止试听清理，以及全部 30+ 乐句在 12 调下的音高、时值、连奏与 TAB 落点校验；浏览器 UI 回归全通。
+
+### A4 伴奏播放
+
+- [x] 拆分播放模型/状态控制器与 R9 聚焦守卫（`features/practice/{backing-model,backing-controller,use-backing-clock,use-backing-transport,use-backing-settings}.ts`）及桌面/Android 面板（`components/backing/{backing-transport-controls,backing-desktop-bar,backing-android-sheet}.tsx`），保留 `components/backing/backing-utils.ts` 过渡导出与单例 `rememberedCueByScore`；混音与重置共用串行写序，过期曲目异步结果不污染当前曲（`Backing` 1384 → 207 行，`useEffect` 14 → 4，移出基线）。
+- [x] 保持 Rust 播放协调器为音频焦点与续播单一权威、界面跟随共享音频时钟；在前端收紧 `shouldAcceptAndroidResume`（强制校验 `transientFocusPaused`），切曲、卸载、用户手动暂停、拔出耳机或永久失焦后迟到的焦点恢复均拒绝误播。
+- [x] **一级验收已通过。** [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 新增 `testBackingPlaybackAndFocusGuardsA4`，覆盖预备拍首音、定位、AB 循环边界、连续调速、保存失败与多类迟到 `android-audio-resumed` 拒绝；浏览器 UI 回归全通。
+- [ ] **二级专项待实机验证。** 真实声卡切换及 Android 真机音频焦点、耳机拔出、锁屏与后台续播（归入 UI-11 / Android 实机验收）。
+
+### A5 谱面与六线谱编辑器
+
+- [x] 拆分 `PaperEditor` 命中层、歌词草稿、和弦拖放/选指与浮层（`features/compose/{paper-editor-model,use-paper-lyric-draft,use-paper-chord-actions}.ts` 与 `components/paper-editor/{paper-chord-diagram,paper-reflow-zoom-bar,paper-lyric-overlay,paper-chord-picker,paper-voicing-dialog,paper-context-menus,paper-hit-layer}.tsx`，`PaperEditor` 1159 → 230 行，移出基线）；拆分 `TabEditor` 弦品输入、试听同步与技法网格（`features/compose/{tab-editor-model,use-tab-editor-preview,use-tab-editor-actions}.ts` 与 `components/tab-editor/{tab-bar-controls,tab-note-grid}.tsx`，`TabEditor` 1038 → 260 行，`useEffect` 14 → 7，移出基线），写入继续统一走曲库事务。
+- [x] **一级验收已通过。** [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 新增 `testPaperAndTabEditorsA5`，覆盖中文/空行/行尾 `Position`/`BeforeChar`、缩放拖放、多位数品位/倚音/滑入/闷音 TAB 输入、跨小节导航、循环区间映射、撤销重做、切曲取消，以及屏幕版式与静态 PNG/A4 PDF 的换行分页一致性。
+- [x] [浏览器导出用例](../app/Xianpu.Tauri/tests/static-export-browser.ts) 使用合成多页谱，校验 PNG 内嵌曲谱回读，逐像素比较 PNG、PDF 请求中的每页图像与静态画布。浏览器用例直接调用渲染模块，在原生 IPC 边界截取页面，不涉及真实保存对话框。
+- [x] [Rust PDF 联测](../app/Xianpu.Tauri/src-tauri/src/print_pdf.rs) 用上述页面生成 PDF，核对页数、顺序和 RGB 图像流。复验时将环境变量 `XIANPU_TEST_PDF_PACKET` 指向临时目录内尚不存在的文件，运行 `npm --prefix app/Xianpu.Tauri run test:ui-browser` 后在同一环境执行 `cargo test --locked -p stringnote-tauri browser_pages_survive_pdf_encoding -- --ignored`。该用例依赖浏览器产物，默认工作区测试不执行。
+
+### A6 曲谱激活与整库恢复
+
+- [x] 拆分提交前准备/提交后刷新/失败项重试（[restore-stages.ts](../app/Xianpu.Tauri/src/services/activation/restore-stages.ts)）、待核对与删除回退（[reconcile-and-delete.ts](../app/Xianpu.Tauri/src/services/activation/reconcile-and-delete.ts)）、打开流程（[open-flows.ts](../app/Xianpu.Tauri/src/services/activation/open-flows.ts)）与共享契约（[types.ts](../app/Xianpu.Tauri/src/services/activation/types.ts)）；[score-activation.ts](../app/Xianpu.Tauri/src/services/score-activation.ts) 通过单一权威 `createAuthorityCore` 统一持有 `activationSeq`、`restoreEpoch`、会话代次与写入暂停态，子模块不另建锁或序号（`createScoreActivation` 950 → 39 行，移出基线），并在架构检查中禁止 UI 组件直引 `services/activation/*`。
+- [x] 显式导出 `ACTIVATION_ALLOWED_TRANSITIONS` 状态变迁表（覆盖 `open`、`deleteCurrent`、`libraryRestore`、`nativeReconcile`），保留 R7/R8 锁序、独占锁外落盘歌词草稿与取消确认不丢段落编排。
+- [x] **一级验收已通过。** [score-activation.ts](../app/Xianpu.Tauri/tests/score-activation.ts) 新增 `testA6TransitionTableAndSameIdLibrarySwap`，与既有 [score-activation.ts](../app/Xianpu.Tauri/tests/score-activation.ts)（`SCORE_ACTIVATION_CONCURRENCY_PASS`）及 [restore-stores-r7.ts](../app/Xianpu.Tauri/tests/restore-stores-r7.ts)（`RESTORE_STORES_R7_PASS`）共同覆盖延迟回包同 ID 换库、连续切曲、删除回退、提交结果未知零删除、核对失败重试与附属刷新仅重试失败项。
+
+### A7 设置与练琴底栏
+
+- [x] 设置页按通用、音频、存储、备份恢复与关于五个分区拆分（`components/settings/{settings-general-section,settings-audio-section,settings-storage-section,settings-backup-section,settings-about-section}.tsx`）并提取更新状态 Hook（[use-settings-updates.ts](../app/Xianpu.Tauri/src/hooks/use-settings-updates.ts)，由 `features/settings/index.ts` 复用导出，零循环依赖）；切分区沿用曲库维护 Hook，不重复提交或清空待核对提示（`SettingsPanel` 876 → 127 行，移出基线）。
+- [x] 练琴底栏拆分为主操作、控制控件与 Android 布局（`components/practice-dock/{practice-dock-controls,practice-dock-primary,practice-dock-android}.tsx`），宽窄切换保留单一 `<Backing>` / `<Metronome>` 挂载槽位，杜绝重复挂载控制器（`PracticeDock` 806 → 154 行，移出基线）。
+- [x] **一级验收已通过。** [feature-domains-p15.ts](../app/Xianpu.Tauri/tests/feature-domains-p15.ts) 新增 `testSettingsGuardsAndPracticeDockStatesA7`，覆盖恢复待核对时核对入口可达与危险操作禁用、无谱/无伴奏/有伴奏三态，以及窄窗往返单挂载；浏览器 UI 回归覆盖桌面与窄窗切换。
+
+### A8 Rust 模块内聚度
+
+- [x] 将 [音频入口](../crates/audio/src/lib.rs) 拆分为核心入口 + [playback.rs](../crates/audio/src/playback.rs) + 同级测试 [tests.rs](../crates/audio/src/tests.rs)（实现行 738 → 313）；将 [SoundFont](../crates/audio/src/soundfont.rs) 拆分为核心槽位 + [validate.rs](../crates/audio/src/soundfont/validate.rs) + [calibration.rs](../crates/audio/src/soundfont/calibration.rs) + [voice.rs](../crates/audio/src/soundfont/voice.rs) + 同级测试 [tests.rs](../crates/audio/src/soundfont/tests.rs)（实现行 999 → 440），保留全部私有可见性、测试数与 `#[ignore]` 标记。
+- [x] 按调用关系将 [歌词编辑](../crates/score/src/lyric_edit.rs) 拆分为核心入口 + [lines.rs](../crates/score/src/lyric_edit/lines.rs) + [parts.rs](../crates/score/src/lyric_edit/parts.rs) + [anchor.rs](../crates/score/src/lyric_edit/anchor.rs)（实现行 1380 → 417），将 [六线谱](../crates/score/src/tab.rs) 拆分为核心模型 + [edit.rs](../crates/score/src/tab/edit.rs) + [validate.rs](../crates/score/src/tab/validate.rs)（实现行 1210 → 398），既有内聚子模块 `tab/{ascii,block,playback}.rs` 保持不变。
+- [x] **一级验收已通过。** 公开 API、错误类别、序列化兼容与音频事件时序保持不变；`cargo clippy --locked --workspace --all-targets -- -D warnings` 0 告警，`cargo test --locked --workspace` 完整通过（290 passed / 3 ignored / 0 failed：`audio` 36、`library` 97+2i、`score` 83、`tauri` 74+1i，新增 1 项 ignored 为 A5 的 `browser_pages_survive_pdf_encoding` 联测，带浏览器产物已单独验证通过）。
+
+### A9 复杂度预警与依赖检查
+
+- [x] 递归检查内部函数、类方法和回调，按所属作用域分别统计。拆分曲谱导入导出、曲库操作、快捷键、调音器、指板和六线谱绘制等处首次递归检查发现的 16 个超长函数。保留原有基线，普通 CI 展示预警，显式指定 `--strict-complexity` 才因复杂度超限失败。依赖方向和 IPC 契约违规仍阻断。
+
+- [x] 优先复用 TypeScript 语法树和现有 [功能域测试](../app/Xianpu.Tauri/tests/feature-domains-p15.ts)。已在 [check-architecture.mjs](../scripts/check-architecture.mjs) 中区分实现（`implementation`）、内联/独立测试（`test` 与 Rust `#[cfg(test)]` 拆分）、声明数据（`declarative-data`）、过渡门面（`facade`）和生成代码（`generated`），并按文件记录行数、组件跨度（含 `memo`/`forwardRef`）、最长函数、单组件 `useEffect`/`useLayoutEffect` 数与跨域导入。
+- [x] 初始走查提示为单文件超过 500 行、组件超过 300 行、普通函数超过 80 行、单组件超过 8 个 `useEffect` 或 Rust 非测试实现超过 500 行。已落盘并随 A1–A8 完成收紧基线 [architecture-complexity-baseline.json](../scripts/architecture-complexity-baseline.json)（**55 TS / 17 Rust → 48 TS / 13 Rust**，A4/A5/A6/A7/A8 目标全部清零移出基线，A1/A2/A3 跨度与副作用大幅收敛）；默认仅对新增或恶化项输出预警提示，不机械卡行数（`--strict-complexity` 可按需切为严格模式，`--update-baseline` / `--report-complexity` 用于增量更新与走查）。
+- [x] 依赖检查覆盖纯服务反向引用 React / WebView / UI 层、`src/api/` 反向引用上层、组件直连可写会话（含 `services/activation/*`）、根壳直订播放时钟、跨域绕开公共入口、新增运行时或未登记类型循环依赖、前端 IPC ↔ Rust `generate_handler![]` 注册以及 Rust crate 依赖方向；每条违规均定位到具体文件、行号与依赖链（`chain`），A1–A8 完成后全仓库 **0 违规、0 新增复杂度预警、0 运行时循环、存量类型循环由 2 组降至 1 组**（`theory-drill.ts <-> theory-licks.ts` 已随 A3 永久消除，仅余 `harmony.ts <-> score.ts`）。
+- [x] **验收与终审复查已通过。** [check-architecture.test.mjs](../scripts/check-architecture.test.mjs)（8 组正反向隔离测试，含真实仓库 `crates/audio/src/tests.rs` 同级测试分类与 `legacy_migrate.rs` 内联测试剥离校验）已验证：同一提交重复统计深度等价；故意违规隔离样例准确定位文件、行号与完整依赖链；合法过渡门面、素材/类型定义、生成代码与同级/独立测试文件零误报；全仓库 `--strict-complexity` 通过。
+
+### 分批验收与关闭
+
+沿用[三级验收](#每批如何验收)。每批在 PR 中记录迁移职责、状态归属、实际运行的用例、结果和未测范围。勾选对应任务时保留尚未完成的专项项，避免把源码走查写成运行验证。
+
+| 层级 | 适用范围 | 关闭依据 |
+| --- | --- | --- |
+| 一级 · 日常 | 各批按改动范围执行 | 前端运行 `npm --prefix app/Xianpu.Tauri test` 和 `npm --prefix app/Xianpu.Tauri run build`，界面改动再运行 `npm --prefix app/Xianpu.Tauri run test:ui-browser` 并补本批交互断言。Rust 运行 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。使用合成数据或隔离曲库 |
+| 二级 · 原生专项 | 涉及托盘、文件选择、音频焦点、原生输入或平台生命周期 | 按受影响入口安排 Windows 或 Android 验证，记录设备、步骤与差异。设备缺失时单列待验，不阻塞日常拆分 |
+| 三级 · 发布 | 正式交付 | 按[发布手册](RELEASING.md)核验签名、安装升级、冷启动和发布渠道，保留独立验收证据 |

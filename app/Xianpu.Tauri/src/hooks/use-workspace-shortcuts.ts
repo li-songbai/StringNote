@@ -53,6 +53,105 @@ const TARGET_MODAL_OR_MENU_SELECTOR =
 const TEXT_INPUT_SELECTOR = "input, textarea, select, [contenteditable]";
 const INTERACTIVE_CONTROL_SELECTOR = "input, textarea, select, button, [contenteditable], [role=slider]";
 
+function handlePracticeSpace(options: UseWorkspaceShortcutsOptions) {
+  if (options.onPracticePrimaryAction) {
+    options.onPracticePrimaryAction();
+    return;
+  }
+  if (options.current && options.previewedTab?.id === options.current.id) {
+    void options.togglePaperTabPreview(options.previewedTab.section);
+    return;
+  }
+  const current = options.current;
+  const selectedTab = current?.score.TabSections[options.tabSection];
+  if (selectedTab && current.score.ShowTabSections !== false && !current.score.Lines.length) {
+    void options.togglePaperTabPreview(options.tabSection);
+  } else {
+    options.setPracticeScroll((active) => !active);
+  }
+}
+
+function dispatchShortcut(options: UseWorkspaceShortcutsOptions, action: ReturnType<typeof resolveWorkspaceShortcut>, event: KeyboardEvent) {
+  if (action.kind === "none") return;
+  event.preventDefault();
+
+  switch (action.kind) {
+    case "consume":
+      break;
+    case "togglePracticeFullscreen":
+      options.changePracticeFullscreen(action.next);
+      break;
+    case "escape": {
+      if (action.decision.kind === "exitFullscreen") {
+        options.changePracticeFullscreen(false);
+      } else if (action.decision.kind === "stopTabPreview") {
+        if (!options.busyRef.current) void options.stopPaperTabPreview?.();
+      } else if (action.decision.kind === "closeOverlays") {
+        if (!options.busyRef.current) options.setDrawer("none");
+        options.setMenu("none");
+        options.setComposeTab("none");
+        options.setPracticeMixerOpen(false);
+        options.setLyricTool(false);
+        options.setStamp(false);
+      }
+      if ("restoreFocus" in action.decision && action.decision.restoreFocus) {
+        options.scoreScroll.current?.focus({ preventScroll: true });
+      }
+      break;
+    }
+    case "stepSong":
+      options.onStepSong?.(action.delta);
+      break;
+    case "openShortcuts":
+      options.onOpenShortcuts?.();
+      break;
+    case "turnPracticePage":
+      options.onTurnPracticePage?.(action.delta);
+      break;
+    case "editFromPractice":
+      options.onEditFromPractice?.();
+      break;
+    case "switchMode":
+      options.switchMode(action.next);
+      break;
+    case "macOpenFile":
+      options.onMacOpenFile?.();
+      break;
+    case "blurScoreHeader":
+      if (event.target instanceof HTMLInputElement) event.target.blur();
+      break;
+    case "submitLyricForm": {
+      const form = event.target instanceof HTMLElement
+        ? event.target.closest<HTMLFormElement>("form.paper-lyric-form")
+        : null;
+      form?.requestSubmit();
+      break;
+    }
+    case "saveScore":
+      options.saveCurrentScore();
+      break;
+    case "toggleCommandPalette":
+      options.setCommandOpen((openState) => !openState);
+      break;
+    case "focusLibrarySearch":
+      options.setSidebarOpen(true);
+      requestAnimationFrame(() => document.getElementById("library-query")?.focus());
+      break;
+    case "adjustZoom":
+      options.adjustZoom(action.delta);
+      break;
+    case "resetZoom":
+      options.resetZoom();
+      break;
+    case "history":
+      void options.history(action.action);
+      break;
+    case "practiceSpace":
+      handlePracticeSpace(options);
+      break;
+  }
+}
+
 export function useWorkspaceShortcuts(options: UseWorkspaceShortcutsOptions) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -130,100 +229,7 @@ export function useWorkspaceShortcuts(options: UseWorkspaceShortcutsOptions) {
         practiceHotkeyBlocked: isPracticeHotkeyBlocked(document, targetInTextInput || Boolean(target?.closest("[role=slider]"))),
       },
     );
-
-    if (action.kind === "none") return;
-    event.preventDefault();
-
-    switch (action.kind) {
-      case "consume":
-        break;
-      case "togglePracticeFullscreen":
-        options.changePracticeFullscreen(action.next);
-        break;
-      case "escape": {
-        if (action.decision.kind === "exitFullscreen") {
-          options.changePracticeFullscreen(false);
-        } else if (action.decision.kind === "stopTabPreview") {
-          if (!options.busyRef.current) void options.stopPaperTabPreview?.();
-        } else if (action.decision.kind === "closeOverlays") {
-          if (!options.busyRef.current) options.setDrawer("none");
-          options.setMenu("none");
-          options.setComposeTab("none");
-          options.setPracticeMixerOpen(false);
-          options.setLyricTool(false);
-          options.setStamp(false);
-        }
-        if ("restoreFocus" in action.decision && action.decision.restoreFocus) {
-          options.scoreScroll.current?.focus({ preventScroll: true });
-        }
-        break;
-      }
-      case "stepSong":
-        options.onStepSong?.(action.delta);
-        break;
-      case "openShortcuts":
-        options.onOpenShortcuts?.();
-        break;
-      case "turnPracticePage":
-        options.onTurnPracticePage?.(action.delta);
-        break;
-      case "editFromPractice":
-        options.onEditFromPractice?.();
-        break;
-      case "switchMode":
-        options.switchMode(action.next);
-        break;
-      case "macOpenFile":
-        options.onMacOpenFile?.();
-        break;
-      case "blurScoreHeader":
-        if (event.target instanceof HTMLInputElement) event.target.blur();
-        break;
-      case "submitLyricForm": {
-        const form = event.target instanceof HTMLElement
-          ? event.target.closest<HTMLFormElement>("form.paper-lyric-form")
-          : null;
-        form?.requestSubmit();
-        break;
-      }
-      case "saveScore":
-        options.saveCurrentScore();
-        break;
-      case "toggleCommandPalette":
-        options.setCommandOpen((openState) => !openState);
-        break;
-      case "focusLibrarySearch":
-        options.setSidebarOpen(true);
-        requestAnimationFrame(() => document.getElementById("library-query")?.focus());
-        break;
-      case "adjustZoom":
-        options.adjustZoom(action.delta);
-        break;
-      case "resetZoom":
-        options.resetZoom();
-        break;
-      case "history":
-        void options.history(action.action);
-        break;
-      case "practiceSpace": {
-        if (options.onPracticePrimaryAction) {
-          options.onPracticePrimaryAction();
-          return;
-        }
-        if (options.current && options.previewedTab?.id === options.current.id) {
-          void options.togglePaperTabPreview(options.previewedTab.section);
-          return;
-        }
-        const current = options.current;
-        const selectedTab = current?.score.TabSections[options.tabSection];
-        if (selectedTab && current.score.ShowTabSections !== false && !current.score.Lines.length) {
-          void options.togglePaperTabPreview(options.tabSection);
-        } else {
-          options.setPracticeScroll((active) => !active);
-        }
-        break;
-      }
-    }
+    dispatchShortcut(options, action, event);
   });
 
   useEffect(() => {

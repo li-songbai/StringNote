@@ -1,5 +1,5 @@
 /**
- * P1-5 Batch 3 · Practice & Tuner feature domain barrel.
+ * P1-5 Batch 3 + A4 · Practice & Tuner feature domain barrel.
  *
  * Groups playback coordination, backing alignment, rehearsal setlist navigation,
  * practice segments, and microphone tuner device lifecycle while keeping cross-
@@ -27,3 +27,8 @@ export { useRehearsalSetlist } from "@/hooks/use-rehearsal-setlist";
 export * from "@/practice-segments";
 export * from "@/rehearsal-setlist";
 export * from "@/backing-tempo";
+export * from "./backing-model";
+export * from "./backing-controller";
+export * from "./use-backing-clock";
+export * from "./use-backing-transport";
+export * from "./use-backing-settings";

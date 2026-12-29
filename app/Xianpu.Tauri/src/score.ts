@@ -416,7 +416,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
   const altLineHeight = 30;
   const headingFont = `bold 11px ${typeface}`;
 
-  rows.forEach((row, index) => {
+  const layoutMainVerse = (row: (typeof rows)[number], index: number) => {
     const bandGroup = isStacked ? Symbol() : group;
     const runs: TextRun[] = [];
     const repeat = showRepeats && (line.RepeatCount ?? 1) > 1 ? `×${line.RepeatCount}` : "";
@@ -460,6 +460,80 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
     }
     const mainHeight = lyricBaseline + (isStacked ? 9 : hasDiagram ? 13 : 0);
     const block = textBlock(mainHeight, runs, bandGroup);
+    return { bandGroup, block, lyricTop, chords, top, partWidth, repeatWidth, repeatX, lyricBaseline, mainHeight };
+  };
+
+  const appendAlternateVerses = (index: number, bandGroup: symbol) => {
+    context.font = metrics.lyricFont;
+    const map = bandMaps[index];
+    const slices = altSlicesByBand[index];
+    const railX = m + 2;
+    const altEntries: { block: Block; drawContent: Block["draw"] }[] = [];
+    const appendVerseBlock = (content: Block, verse: number, position: number) => {
+      altEntries.push({
+        block: {
+          ...content,
+          lyricRow: { verse: verse + 1, left: m + gutter, top: -32, chords: [],
+            slots: [{ position, x: m + gutter, width: available - gutter }] },
+        },
+        drawContent: content.draw,
+      });
+    };
+    for (let verse = 0; verse < slices.length; verse++) {
+      const slice = slices[verse];
+      const hasVisibleGlyphs = slice.glyphs.some((g) => g.trim().length > 0);
+      const hasOverflow = slice.overflow.trim().length > 0;
+      // Skip empty trailing slices on continuation bands so short alt lyrics don't leave ghost rows,
+      // while keeping band 0 visible so users can always see and click to edit verse 2+.
+      if (index > 0 && !hasVisibleGlyphs && !hasOverflow) continue;
+
+      const altRuns: TextRun[] = [{ text: String(verse + 2), x: m + 7, y: 20, font: "11px " + typeface, color: "muted" }];
+      let localCell = slice.startLocalCell;
+      for (const glyph of slice.glyphs) {
+        const units = halfCells(glyph);
+        const x = map.cellStarts[localCell];
+        const span = map.cellStarts[localCell + units] - x;
+        if (glyph.trim()) {
+          altRuns.push({
+            text: glyph,
+            x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
+            y: 22,
+            font: metrics.lyricFont,
+            color: "secondary",
+          });
+        }
+        localCell += units;
+      }
+      const pos = slice.startPos >= 0 ? slice.startPos : index * 10000;
+      const altBlock = textBlock(altLineHeight, altRuns, bandGroup);
+      appendVerseBlock(altBlock, verse, pos);
+      if (hasOverflow) {
+        const overflowOffset = pos + slice.glyphs.reduce((sum, g) => sum + g.length, 0);
+        for (const wrappedRow of wrap(slice.overflow, context, available - gutter)) {
+          const extraBlock = textBlock(
+            altLineHeight,
+            [{ text: wrappedRow.text, x: m + gutter, y: 22, font: metrics.lyricFont, color: "secondary" }],
+            bandGroup,
+          );
+          appendVerseBlock(extraBlock, verse, overflowOffset + wrappedRow.start);
+        }
+      }
+    }
+    altEntries.forEach(({ block: altBlock, drawContent }, entryIdx) => {
+      const isFinal = entryIdx === altEntries.length - 1;
+      const railHeight = isFinal ? 25 : altLineHeight;
+      if (isFinal) altBlock.height += 14;
+      altBlock.draw = (ctx, y, palette = lightScorePalette) => {
+        ctx.fillStyle = palette.railFill;
+        ctx.fillRect(railX, y, 1.5, railHeight);
+        drawContent(ctx, y, palette);
+      };
+      blocks.push(altBlock);
+    });
+  };
+
+  rows.forEach((row, index) => {
+    const { bandGroup, block, lyricTop, chords, top, partWidth, repeatWidth, repeatX, lyricBaseline, mainHeight } = layoutMainVerse(row, index);
     blocks.push({ ...block, lyricRow: { top: lyricTop, left: isStacked ? m + gutter : undefined, slots: row.slots, chords }, draw(ctx, y, palette = lightScorePalette) {
       if (top) {
         if (partWidth) {
@@ -502,90 +576,7 @@ function lyricBlocks(line: Line, context: CanvasRenderingContext2D, firstShapes:
         }
       }
     } });
-
-    if (isStacked) {
-      context.font = metrics.lyricFont;
-      const map = bandMaps[index];
-      const slices = altSlicesByBand[index];
-      const railX = m + 2;
-      const altEntries: { block: Block; drawContent: Block["draw"] }[] = [];
-      for (let verse = 0; verse < slices.length; verse++) {
-        const slice = slices[verse];
-        const hasVisibleGlyphs = slice.glyphs.some((g) => g.trim().length > 0);
-        const hasOverflow = slice.overflow.trim().length > 0;
-        // Skip empty trailing slices on continuation bands so short alt lyrics don't leave ghost rows,
-        // while keeping band 0 visible so users can always see and click to edit verse 2+.
-        if (index > 0 && !hasVisibleGlyphs && !hasOverflow) continue;
-
-        const altRuns: TextRun[] = [{ text: String(verse + 2), x: m + 7, y: 20, font: "11px " + typeface, color: "muted" }];
-        let localCell = slice.startLocalCell;
-        for (const glyph of slice.glyphs) {
-          const units = halfCells(glyph);
-          const x = map.cellStarts[localCell];
-          const span = map.cellStarts[localCell + units] - x;
-          if (glyph.trim()) {
-            altRuns.push({
-              text: glyph,
-              x: x + Math.max(0, (span - context.measureText(glyph).width) / 2),
-              y: 22,
-              font: metrics.lyricFont,
-              color: "secondary",
-            });
-          }
-          localCell += units;
-        }
-        const pos = slice.startPos >= 0 ? slice.startPos : index * 10000;
-        const altBlock = textBlock(altLineHeight, altRuns, bandGroup);
-        altEntries.push({
-          block: {
-            ...altBlock,
-            lyricRow: {
-              verse: verse + 1,
-              left: m + gutter,
-              top: -32,
-              chords: [],
-              slots: [{ position: pos, x: m + gutter, width: available - gutter }],
-            },
-          },
-          drawContent: altBlock.draw,
-        });
-
-        if (hasOverflow) {
-          const overflowOffset = pos + slice.glyphs.reduce((sum, g) => sum + g.length, 0);
-          for (const wrappedRow of wrap(slice.overflow, context, available - gutter)) {
-            const extraBlock = textBlock(
-              altLineHeight,
-              [{ text: wrappedRow.text, x: m + gutter, y: 22, font: metrics.lyricFont, color: "secondary" }],
-              bandGroup,
-            );
-            altEntries.push({
-              block: {
-                ...extraBlock,
-                lyricRow: {
-                  verse: verse + 1,
-                  left: m + gutter,
-                  top: -32,
-                  chords: [],
-                  slots: [{ position: overflowOffset + wrappedRow.start, x: m + gutter, width: available - gutter }],
-                },
-              },
-              drawContent: extraBlock.draw,
-            });
-          }
-        }
-      }
-      altEntries.forEach(({ block: altBlock, drawContent }, entryIdx) => {
-        const isFinal = entryIdx === altEntries.length - 1;
-        const railHeight = isFinal ? 25 : altLineHeight;
-        if (isFinal) altBlock.height += 14;
-        altBlock.draw = (ctx, y, palette = lightScorePalette) => {
-          ctx.fillStyle = palette.railFill;
-          ctx.fillRect(railX, y, 1.5, railHeight);
-          drawContent(ctx, y, palette);
-        };
-        blocks.push(altBlock);
-      });
-    }
+    if (isStacked) appendAlternateVerses(index, bandGroup);
   });
   // Give the bottom line room for descenders when this stanza ends a page.
   blocks[blocks.length - 1].height += 6;

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createScoreSession } from "../src/services/score-session";
-import { createScoreActivation, type RestoreAuxiliaryTask } from "../src/services/score-activation";
+import {
+  ACTIVATION_ALLOWED_TRANSITIONS,
+  createScoreActivation,
+  type RestoreAuxiliaryTask,
+} from "../src/services/score-activation";
 import { createScoreEdits, saveBackingSettings } from "../src/services/score-edits";
 import { rememberRecentSong } from "../src/library-recent";
 import { IPC_ERROR_CODES, NativeCommandError } from "../src/api/ipc-types";
@@ -2397,6 +2401,114 @@ async function testR8PreRestoreDraftProtectionAndConcurrencyIsolation() {
   }
 }
 
+async function testA6TransitionTableAndSameIdLibrarySwap() {
+  // 1. Verify explicit state transition table covers all 4 orchestrated flows
+  assert.ok(ACTIVATION_ALLOWED_TRANSITIONS.open.opening.includes("activated"));
+  assert.ok(ACTIVATION_ALLOWED_TRANSITIONS.deleteCurrent.deleting.includes("opening_fallback"));
+  assert.ok(ACTIVATION_ALLOWED_TRANSITIONS.libraryRestore.committing_db.includes("uncertain_pending"));
+  assert.ok(ACTIVATION_ALLOWED_TRANSITIONS.nativeReconcile.querying_native.includes("reloading"));
+
+  // 2. Delayed same-ID reply across library swap + uncertain commit -> 0 deletes + stale callback dropped
+  const session = createScoreSession();
+  const delayedSameIdOpen = deferred<OpenScore>();
+  let delayNextOpen = false;
+  let dbVersion: "old" | "new" = "old";
+  let deleteCalls = 0;
+  let staleCommits = 0;
+  let seqNow = 1;
+
+  const activation = createScoreActivation({
+    session,
+    openLibraryScore: async (id, seq) => {
+      seqNow = Math.max(seqNow, seq);
+      if (delayNextOpen) {
+        delayNextOpen = false;
+        return delayedSameIdOpen.promise;
+      }
+      return {
+        ...makeSong(id, dbVersion === "old" ? "旧库版本" : "新库同名版本", 1),
+        activated: true,
+      };
+    },
+    deleteLibraryScore: async () => { deleteCalls += 1; },
+    getActiveScore: async () => ({
+      scoreId: "same-id",
+      activationSeq: seqNow,
+      nativeEpoch: dbVersion === "old" ? 1 : 2,
+    }),
+    message: () => {},
+  });
+
+  // Open initial same-id song in old library
+  assert.equal((await activation.openScore("same-id")).status, "activated");
+  const initialGen = session.getState().generation;
+  assert.equal(session.getState().current?.score.Title, "旧库版本");
+
+  // Launch delayed open for same-id BEFORE restore
+  delayNextOpen = true;
+  const pendingPreRestoreOpen = activation.openScore("same-id", {
+    onCommitted: () => { staleCommits += 1; },
+  });
+  await Promise.resolve();
+
+  // Uncertain restore swaps underlying DB content for same-id; initial snapshot fails -> uncertain_pending
+  let failSnap = true;
+  const activationWithFlakySnap = createScoreActivation({
+    session,
+    openLibraryScore: async (id, seq) => {
+      seqNow = Math.max(seqNow, seq);
+      return {
+        ...makeSong(id, dbVersion === "old" ? "旧库版本" : "新库同名版本", 1),
+        activated: true,
+      };
+    },
+    deleteLibraryScore: async () => { deleteCalls += 1; },
+    getActiveScore: async () => {
+      if (failSnap) throw new Error("IPC timeout");
+      return { scoreId: "same-id", activationSeq: seqNow, nativeEpoch: 2 };
+    },
+    message: () => {},
+  });
+  const uncertain = await activationWithFlakySnap.runLibraryRestore({
+    commitRestore: async () => {
+      dbVersion = "new";
+      throw new Error("transport dropped after commit");
+    },
+  });
+  assert.equal(uncertain.status, "uncertain_pending");
+  assert.equal(session.getState().writePaused, true);
+
+  // While uncertain_pending: delete MUST execute ZERO native delete calls!
+  const blockedDelete = await activationWithFlakySnap.deleteScore(
+    { id: "same-id", revision: 1 },
+    { fallbackIds: () => [] },
+  );
+  assert.equal(blockedDelete.status, "failed");
+  assert.equal(deleteCalls, 0, "delete calls must remain zero while commit outcome is uncertain");
+
+  // Reconcile succeeds on retry, reloads same-id from new DB with fresh session generation,
+  // and stale reconcile callback afterward returns cancelled/in_flight.
+  failSnap = false;
+  const reconciled = await uncertain.reconcile();
+  assert.equal(reconciled.status, "uncertain_reconciled");
+  if (reconciled.status === "uncertain_reconciled") {
+    assert.equal(reconciled.nativeChanged, true, "same-ID title change across library swap must be detected");
+  }
+  assert.equal(session.getState().current?.score.Title, "新库同名版本");
+  assert.ok(session.getState().generation > initialGen, "reconcile must advance session generation");
+  assert.equal(session.getState().writePaused, false);
+  assert.deepEqual(await uncertain.reconcile(), { status: "cancelled", committed: false, reason: "in_flight" });
+
+  // Resolving pre-restore delayed same-id open after activation must stay stale without overwriting!
+  const restoreOnOrig = await activation.runLibraryRestore({
+    commitRestore: async () => ({ committed: true, playbackCleared: true, playbackCleanupWarning: null }),
+  });
+  assert.equal(restoreOnOrig.status, "committed");
+  delayedSameIdOpen.resolve({ ...makeSong("same-id", "迟到的旧库回包", 1), activated: true });
+  assert.equal((await pendingPreRestoreOpen).status, "stale");
+  assert.equal(staleCommits, 0, "delayed same-ID reply from before restore must never invoke onCommitted");
+}
+
 async function verifyScoreActivation() {
   await testOutOfOrderOpenAndReopen();
   await testStartupRestoreVsExternalOpen();
@@ -2410,6 +2522,7 @@ async function verifyScoreActivation() {
   await testR5StructuredIpcErrorCodesAndRecentProtection();
   await testR7StagedRestoreCommitVsRefreshAndReconcile();
   await testR8PreRestoreDraftProtectionAndConcurrencyIsolation();
+  await testA6TransitionTableAndSameIdLibrarySwap();
   console.log("SCORE_ACTIVATION_CONCURRENCY_PASS");
 }
 

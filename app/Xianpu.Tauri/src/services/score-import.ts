@@ -31,6 +31,25 @@ export interface RunImportOptions<TPrepared> {
   parseStage?: IoErrorStage;
 }
 
+function importOutcome(outcome: Awaited<ReturnType<ScoreActivation["activateImported"]>>): ImportPipelineOutcome {
+  if (outcome.status === "activated") {
+    return { status: "activated", score: outcome.score };
+  }
+  if (outcome.status === "saved_not_activated") {
+    const title = outcome.score.score.Title?.trim() || "未命名曲谱";
+    const error = classifyIoError(
+      new Error(`《${title}》已存入曲库，但未切换当前曲谱，可在曲库中重新打开（无需重复导入）。`),
+      { stage: "activate" },
+    );
+    return { status: "saved_not_activated", score: outcome.score, error };
+  }
+  if (outcome.status === "cancelled" || outcome.status === "stale") {
+    return { status: "cancelled" };
+  }
+  const error = classifyIoError(outcome.error, { stage: "persist" });
+  return { status: "failed", error };
+}
+
 /**
  * Unified import coordinator enforcing:
  * - Single-flight confirmation guard (double click never writes twice)
@@ -123,22 +142,7 @@ export function createScoreImport(ports: ScoreImportPorts) {
         return { status: "busy", error };
       }
 
-      if (outcome.status === "activated") {
-        return { status: "activated", score: outcome.score };
-      }
-      if (outcome.status === "saved_not_activated") {
-        const title = outcome.score.score.Title?.trim() || "未命名曲谱";
-        const error = classifyIoError(
-          new Error(`《${title}》已存入曲库，但未切换当前曲谱，可在曲库中重新打开（无需重复导入）。`),
-          { stage: "activate" },
-        );
-        return { status: "saved_not_activated", score: outcome.score, error };
-      }
-      if (outcome.status === "cancelled" || outcome.status === "stale") {
-        return { status: "cancelled" };
-      }
-      const error = classifyIoError(outcome.error, { stage: "persist" });
-      return { status: "failed", error };
+      return importOutcome(outcome);
     } finally {
       activeImports -= 1;
     }

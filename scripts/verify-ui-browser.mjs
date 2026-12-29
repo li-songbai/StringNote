@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -1926,6 +1927,25 @@ async function runSuite() {
       });
     }
 
+    await step("A5 Browser canvas: PNG roundtrip and static A4 page pixels", async () => {
+      const app = path.dirname(distDir);
+      const { buildSync } = createRequire(path.join(app, "package.json"))("esbuild");
+      const bundle = buildSync({
+        entryPoints: [path.join(app, "tests/static-export-browser.ts")],
+        platform: "browser", format: "iife", globalName: "staticExport",
+        bundle: true, write: false, minify: true,
+      });
+      const page = await createPage(browser);
+      try {
+        const result = await page.evaluate(bundle.outputFiles[0].text + "\nstaticExport.verifyStaticExport()");
+        assert.ok(result.pages >= 2);
+        if (process.env.XIANPU_TEST_PDF_PACKET) {
+          fs.writeFileSync(process.env.XIANPU_TEST_PDF_PACKET, Buffer.from(result.packet, "base64"), { flag: "wx" });
+        }
+      } finally {
+        await page.dispose();
+      }
+    });
     console.log(`\nUI_BROWSER_REGRESSION_PASS (${results.length} suites passed)`);
   } finally {
     await launched.close();

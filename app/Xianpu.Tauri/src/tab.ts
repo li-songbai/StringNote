@@ -857,6 +857,43 @@ function drawFragment(
   drawRhythm(context, section, part, cellX, top, bottom, notes, tiedTargets, palette);
 }
 
+function drawLinks(context: ScorePaint, links: LinkSegment[], top: number, left: number, right: number, palette: ScorePalette) {
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 1;
+  for (const { from, to, string, mark, slide, edge } of links) {
+    const stringY = top + string * spacing;
+    const middle = (from + to) / 2;
+    if (edge === "through") {
+      for (let at = from; at < to; at += 9) drawLine(context, at, stringY - 5, Math.min(to, at + 4), stringY - 5);
+      continue;
+    }
+    if (slide) {
+      const pad = !edge && to - from > 4.5 ? .8 : 0;
+      const rise = slide * Math.min(2.6, (to - from) * .32);
+      drawLine(context, from + pad, stringY + (edge === "incoming" ? 0 : rise), to - pad,
+        stringY - (edge === "outgoing" ? 0 : rise));
+    } else {
+      const base = stringY - 3.6;
+      const lift = Math.min(6.3, Math.max(3, (to - from) * .14));
+      context.beginPath();
+      context.moveTo(from, base - (edge === "incoming" ? 1.8 : 0));
+      context.quadraticCurveTo(middle, base - lift, to, base - (edge === "outgoing" ? 1.8 : 0));
+      context.stroke();
+    }
+    if (mark) {
+      const caption = edge === "incoming" ? `›${mark}` : edge === "outgoing" ? `${mark}›` : mark;
+      context.font = `8px ${sans}`;
+      const width = context.measureText(caption).width;
+      const preferred = edge === "incoming" ? from + 1 : edge === "outgoing" ? to - width - 1 : middle - width / 2;
+      const textX = Math.max(left + 1, Math.min(preferred, right - width - 1));
+      const baseline = stringY - 9;
+      context.fillStyle = palette.paper;
+      context.fillRect(textX - .8, baseline - 7, width + 1.6, 8);
+      label(context, caption, textX, baseline, palette.accent, context.font);
+    }
+  }
+}
+
 export function layoutTabRows(
   section: TabSection,
   x: number,
@@ -1001,41 +1038,7 @@ export function layoutTabRows(
           }
         }
         if (index === 0) drawMeter(context, barMeter(section, 0), left - 11, top, palette);
-        context.strokeStyle = palette.accent;
-        context.lineWidth = 1;
-        for (const { from, to, string, mark, slide, edge } of segments[index]) {
-          const stringY = top + string * spacing;
-          const middle = (from + to) / 2;
-          if (edge === "through") {
-            for (let at = from; at < to; at += 9) drawLine(context, at, stringY - 5, Math.min(to, at + 4), stringY - 5);
-            continue;
-          }
-          if (slide) {
-            const pad = !edge && to - from > 4.5 ? .8 : 0;
-            const rise = slide * Math.min(2.6, (to - from) * .32);
-            drawLine(context, from + pad, stringY + (edge === "incoming" ? 0 : rise), to - pad,
-              stringY - (edge === "outgoing" ? 0 : rise));
-          } else {
-            const base = stringY - 3.6;
-            const lift = Math.min(6.3, Math.max(3, (to - from) * .14));
-            context.beginPath();
-            context.moveTo(from, base - (edge === "incoming" ? 1.8 : 0));
-            context.quadraticCurveTo(middle, base - lift, to, base - (edge === "outgoing" ? 1.8 : 0));
-            context.stroke();
-          }
-          if (mark) {
-            const caption = edge === "incoming" ? `›${mark}` : edge === "outgoing" ? `${mark}›` : mark;
-            const font = `8px ${sans}`;
-            context.font = font;
-            const width = context.measureText(caption).width;
-            const preferred = edge === "incoming" ? from + 1 : edge === "outgoing" ? to - width - 1 : middle - width / 2;
-            const textX = Math.max(left + 1, Math.min(preferred, right - width - 1));
-            const baseline = stringY - 9;
-            context.fillStyle = palette.paper;
-            context.fillRect(textX - .8, baseline - 7, width + 1.6, 8);
-            label(context, caption, textX, baseline, palette.accent, font);
-          }
-        }
+        drawLinks(context, segments[index], top, left, right, palette);
         for (const [partIndex, part] of row.entries()) {
           const box = boxes[partIndex];
           drawFragment(context, section, part, box.left, rowY, top, notes[partIndex], box.offsets, partIndex === 0, tiedTargets, bends[partIndex], bendLift, palette);
@@ -1045,10 +1048,7 @@ export function layoutTabRows(
       height: rawHeight * safeZoom,
       boxes: outBoxes,
       draw(context: ScorePaint, y: number, palette: ScorePalette = lightScorePalette) {
-        if (!scaled) {
-          paintRow(context, y, palette);
-          return;
-        }
+        if (!scaled) return paintRow(context, y, palette);
         context.save();
         context.translate(x, y);
         context.scale?.(safeZoom, safeZoom);

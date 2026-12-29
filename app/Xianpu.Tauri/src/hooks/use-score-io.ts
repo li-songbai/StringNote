@@ -40,9 +40,9 @@ import type { ChangeEvent, Dispatch, RefObject, SetStateAction } from "react";
 import type { GuitarProImport } from "@/guitar-pro";
 import type { DeckBridgeInput } from "@/real-song-deck";
 import { retryDynamicImport } from "@/services/lazy-module";
-import { drawScore, type Score, type ScoreLayout } from "@/score";
+import { type Score, type ScoreLayout } from "@/score";
 import { useSession, type Message, type OpenScore } from "@/session";
-import { decodeShareInput, embedScoreInPng, looksLikeShareInput } from "@/share-code";
+import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { namedUpload, takeFile, upload } from "@/api/studio-types";
 import { isAndroidUi } from "@/platform/android";
 import { usePlatform } from "@/platform";
@@ -141,11 +141,8 @@ export function useScoreIo({
       };
     },
     renderPng: async (layout, score) => {
-      const { canvasPng } = await retryDynamicImport(() => import("@/print"));
-      const output = document.createElement("canvas");
-      drawScore(output, layout);
-      const rawPng = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
-      return embedScoreInPng(rawPng, score);
+      const { renderScorePng } = await retryDynamicImport(() => import("@/print"));
+      return renderScorePng(layout, score);
     },
     renderPdf: async (layout, onProgress) => {
       const { renderPdf } = await retryDynamicImport(() => import("@/print"));
@@ -248,6 +245,39 @@ export function useScoreIo({
     });
   }
 
+  async function importJsonFile(file: File) {
+    const precheck = await perform(async () => {
+      const bytes = await upload(file, 64);
+      let document: unknown;
+      try {
+        document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+      } catch {
+        // Let the shared importer report the same format error as a native file open.
+      }
+      const isLegacy = Boolean(
+        document && typeof document === "object" && (Object.hasOwn(document, "Songs") || Object.hasOwn(document, "songs")),
+      );
+      return { bytes, isLegacy };
+    });
+    if (!precheck) return;
+    if (precheck.isLegacy) {
+      if (!(await beforeImport())) return;
+      void perform(async () => {
+        setGuitarPro(undefined);
+        await importLegacyBytes(precheck.bytes);
+      });
+      return;
+    }
+    await scoreImport.runImport({
+      reason: "import",
+      persist: (_prepared, seq) => {
+        setGuitarPro(undefined);
+        return importScoreBytesCommand(precheck.bytes, seq);
+      },
+      successMessage: `已打开 ${file.name}，并存入曲库。`,
+    });
+  }
+
   async function importFile(file: File) {
     if (busyRef.current || scoreActivation.isRestoring() || scoreImport.isImporting()) {
       message("其他任务正在进行，请稍后重试。", true);
@@ -277,39 +307,7 @@ export function useScoreIo({
       });
       return;
     }
-    if (/\.json$/i.test(file.name)) {
-      const precheck = await perform(async () => {
-        const bytes = await upload(file, 64);
-        let document: unknown;
-        try {
-          document = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
-        } catch {
-          // Let the shared importer report the same format error as a native file open.
-        }
-        const isLegacy = Boolean(
-          document && typeof document === "object" && (Object.hasOwn(document, "Songs") || Object.hasOwn(document, "songs")),
-        );
-        return { bytes, isLegacy };
-      });
-      if (!precheck) return;
-      if (precheck.isLegacy) {
-        if (!(await beforeImport())) return;
-        void perform(async () => {
-          setGuitarPro(undefined);
-          await importLegacyBytes(precheck.bytes);
-        });
-        return;
-      }
-      await scoreImport.runImport({
-        reason: "import",
-        persist: (_prepared, seq) => {
-          setGuitarPro(undefined);
-          return importScoreBytesCommand(precheck.bytes, seq);
-        },
-        successMessage: `已打开 ${file.name}，并存入曲库。`,
-      });
-      return;
-    }
+    if (/\.json$/i.test(file.name)) { return importJsonFile(file); }
     if (/\.(png|jpe?g|webp)$/i.test(file.name)) {
       await scoreImport.runImport({
         reason: "import",

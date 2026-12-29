@@ -1,5 +1,6 @@
 import { invokeBinary } from "./platform/binary-ipc";
-import { drawScore, type ScoreLayout } from "./score";
+import { embedScoreInPng } from "./share-code";
+import { drawScore, type Score, type ScoreLayout } from "./score";
 import { vectorScorePage } from "./score-svg";
 
 export function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -9,6 +10,13 @@ export function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
       else reject(new Error("无法生成谱面图像。"));
     }, "image/png");
   });
+}
+
+export async function renderScorePng(layout: ScoreLayout, score: Score) {
+  const output = document.createElement("canvas");
+  drawScore(output, layout);
+  const png = new Uint8Array(await (await canvasPng(output)).arrayBuffer());
+  return embedScoreInPng(png, score);
 }
 
 export function printScore(layout: ScoreLayout) {
