@@ -10,8 +10,6 @@ import type {
 import type { MutateScore } from "@/services/score-edits";
 import type { ImportPipelineOutcome } from "@/services/score-import";
 import { hasNonstandardChordTuning, type CustomPaletteChord } from "@/chord-diagram";
-import { AddPaletteChord } from "@/components/add-palette-chord";
-import { ClipboardShareDialog } from "@/components/clipboard-share-dialog";
 import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
 import { LegacyMigrationDialog, type LegacyLibraryDetection } from "@/components/legacy-migration-dialog";
 import { LibraryDialogs } from "@/components/library-dialogs";
@@ -28,6 +26,8 @@ import type { GuitarTone, Message, OpenScore } from "@/session";
 
 type RehearsalSetlistController = ReturnType<typeof useRehearsalSetlist>;
 
+const AddPaletteChord = lazyWithRetry(() => import("@/components/add-palette-chord").then((m) => ({ default: m.AddPaletteChord })));
+const ClipboardShareDialog = lazyWithRetry(() => import("@/components/clipboard-share-dialog").then((m) => ({ default: m.ClipboardShareDialog })));
 const CommandPalette = lazyWithRetry(() => import("@/components/command-palette").then((m) => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazyWithRetry(() => import("@/components/shortcuts-dialog").then((m) => ({ default: m.ShortcutsDialog })));
 const TransposeScoreDialog = lazyWithRetry(() => import("@/components/transpose-score-dialog").then((m) => ({ default: m.TransposeScoreDialog })));
@@ -223,17 +223,19 @@ export function WorkspaceOverlayHost({
         </LazyModuleBoundary>
       )}
       {(addingChord || editingPaletteChord) && current && mode === "compose" && (
-        <AddPaletteChord
-          key={openedVersion}
-          keyName={customKey}
-          initial={editingPaletteChord}
-          tone={composeTone}
-          busy={busy}
-          feedback={status}
-          nonstandardTuning={hasNonstandardChordTuning(current.score)}
-          close={onClosePaletteChord}
-          save={onSavePaletteChord}
-        />
+        <LazyModuleBoundary label="自定义和弦指法" fallback={null}>
+          <AddPaletteChord
+            key={openedVersion}
+            keyName={customKey}
+            initial={editingPaletteChord}
+            tone={composeTone}
+            busy={busy}
+            feedback={status}
+            nonstandardTuning={hasNonstandardChordTuning(current.score)}
+            close={onClosePaletteChord}
+            save={onSavePaletteChord}
+          />
+        </LazyModuleBoundary>
       )}
       {legacyPrompt && (
         <LegacyMigrationDialog
@@ -258,13 +260,15 @@ export function WorkspaceOverlayHost({
         </ConfirmDialog>
       )}
       {clipboardShare && (
-        <ClipboardShareDialog
-          candidate={clipboardShare}
-          busy={busy}
-          feedback={status}
-          onClose={onCloseClipboardShare}
-          onImport={onImportClipboardShare}
-        />
+        <LazyModuleBoundary label="剪贴板分享导入" fallback={null}>
+          <ClipboardShareDialog
+            candidate={clipboardShare}
+            busy={busy}
+            feedback={status}
+            onClose={onCloseClipboardShare}
+            onImport={onImportClipboardShare}
+          />
+        </LazyModuleBoundary>
       )}
       {mobileTask && tabWorkbenchNode}
       {showDrawerDialog && drawer !== "none" && (

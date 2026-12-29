@@ -5,6 +5,7 @@ import "./score-io-p02";
 import "./workspace-concurrency";
 import "./ipc-contract";
 import "./layout-perf";
+import "./resource-lifecycle";
 import "./lazy-module-mount";
 import "./feature-domains-p15";
 import "./business-flows-p22";

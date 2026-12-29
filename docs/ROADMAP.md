@@ -664,3 +664,98 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 | 一级 · 日常 | 各批按改动范围执行 | 前端运行 `npm --prefix app/Xianpu.Tauri test` 和 `npm --prefix app/Xianpu.Tauri run build`，界面改动再运行 `npm --prefix app/Xianpu.Tauri run test:ui-browser` 并补本批交互断言。Rust 运行 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`。使用合成数据或隔离曲库 |
 | 二级 · 原生专项 | 涉及托盘、文件选择、音频焦点、原生输入或平台生命周期 | 按受影响入口安排 Windows 或 Android 验证，记录设备、步骤与差异。设备缺失时单列待验，不阻塞日常拆分 |
 | 三级 · 发布 | 正式交付 | 按[发布手册](RELEASING.md)核验签名、安装升级、冷启动和发布渠道，保留独立验收证据 |
+
+## 性能与资源治理计划（B1–B8）
+
+本轮优先回答三个问题。输入一个字时，哪些组件和谱行重新计算了？播放期间，界面工作是否挤占音频调度时间？长时间切曲后，旧曲资源能否释放？沿用 [P1-4](#p1-4-性能与资源加载) 已有的增量布局、离屏测量画布和按需加载机制，先核实它们在实际操作中是否生效。**状态（2026-12-29，一级本地/生产构建浏览器/隔离 SQLite 与音频验收已完成，二级原生硬件项单列待验）。**
+
+### 执行顺序与测量口径
+
+1. **建立基线。** 先做 B8 的采样与记录，再用同一份合成曲谱依次跑 B1、B2、B3。每次记录构建标识、平台、硬件、运行模式、窗口尺寸、缩放、样本、缓存状态和重复次数。
+2. **定位并优化。** 从耗时最长或最容易复现卡顿的步骤开始。B4 跟进 B1 暴露的订阅问题，B5、B6 分别追踪启动和曲库查询，B7 贯穿播放、切曲和导出。一次只改一个主要因素，保留对照结果。
+3. **复测并固化。** 相同环境下比较改动前后数据。高频交互预热后至少采样 30 次，记录中位数、P95 和最慢样本。启动、首次排版等低频场景至少独立测 5 次，列出各次结果和中位数。冷启动、热启动与缓存命中分别统计，不混算不同设备的数据。
+
+样本使用固定种子（`mulberry32(20261229)`）的合成数据和隔离曲库。准备 100、500、1000 行三档曲谱，包含中文、空行、多段歌词、行尾和弦、重复段落和六线谱。普通交互使用 100 行样本（1,000 首模拟曲库），SQLite 另测 100 / 1,000 / 10,000 首三档。Windows 原生验证使用独立的 `XIANPU_TAURI_DATA_DIR`，不访问日常曲库。性能采样（[perf.ts](../app/Xianpu.Tauri/src/perf.ts)）默认关闭，不记录歌词、音频、曲名或用户路径。
+
+### 首轮校准记录（旧计时口径）
+
+以下数据保留用于历史对照。首轮浏览器使用模拟 IPC，和弦计时截至命令发出后的下一帧，切曲只观察列表选中态，压力测试按点击次数计数。当前完成条件见 B1、B7 和 B8，两种口径不可直接比较。SQLite 基准单独在 Rust 隔离库运行。
+
+**实测环境**：Windows x64 · Intel Core i7-12650H (16 线程) · 31.7 GiB RAM · Node v24.13.0 · `Chrome/159.0.8154.113` · 生产构建 `dist/` · `1280×820` · 100% 缩放 · 固定种子 `20261229` · 校准基线文件 [perf-baseline.json](../scripts/perf-baseline.json)。
+
+| 场景 | 计时起止或观察口径 | 优化前（BEFORE） | 优化后（AFTER） | 校准目标 / 状态 |
+| --- | --- | --- | --- | --- |
+| 歌词输入（30×） | 写谱原位输入至呈现；IME 提交另记 | 中位 16.2 ms · P95 18.1 ms · `PaperHitLayer` 31 次提交 | 中位 **16.6 ms** · P95 **17.6 ms** · IME **16.4 ms** · `PaperHitLayer` **0** 次提交 | P95 < 50 ms · 达标（一级） |
+| 和弦插入（30×，模拟 `edit_chord`） | 确认至模拟 IPC 调用后下一帧 | 中位 133.8 ms · P95 249.8 ms · `PaperHitLayer` 120 次 · `pending_platform_open` 30 次 | 中位 **72.4 ms**（-46%）· P95 **197.1 ms** · `PaperHitLayer` **60** 次 · `pending_platform_open` **0** 次 | 浏览器模拟 IPC 含弹窗开关与内存曲谱回写，中位降 46%；原生持久化另归二级 |
+| 普通切曲（30×，1,000 首库） | 点选行至列表选中态更新 | 中位 235.7 ms · P95 276.6 ms · `search_library`/切曲 0.967 | 中位 **164.9 ms**（-30%）· P95 **185.7 ms** · `search_library`/切曲 **0** | P95 < 200 ms · 旧口径达标 |
+| 曲库搜索（10,000 首 `--release` 隔离 SQLite） | 30× 预热查询（非过滤/排序/分类统计/导航/中文 2–3 字） | 分类统计 15.65 ms · 伴奏优先 12.73 ms · 标题排序 8.27 ms · 未过滤导航 23.99 ms · FTS 导航 8.30 ms | 分类统计 **0.54 ms**（28.8×）· 伴奏优先 **0.39 ms**（33×）· 标题排序 **0.37 ms**（22.5×）· 未过滤导航 **1.94 ms**（12.4×）· FTS 导航 **3.05 ms** · 罕见 2 字中文 **6.56 ms**（P95 8.09 ms） | P95 < 100 ms · 达标（一级，10,000 首仍 < 9 ms） |
+| 播放跟随（60 Hz 生产构建浏览器） | 伴奏播放 2.2 s 连续帧间隔与组件提交 | 帧中位 16.7 ms · 0 掉帧 · `ScorePlayhead` 142 次提交 | 帧中位 **16.7 ms** · P95 **16.7 ms** · 长帧(>20ms) **0** · 掉帧 **0** · `ScorePlayhead`/`App`/`LibrarySidebar` 均 **0** 次提交 | 接近 60 FPS · 达标（一级；60 s 实机声卡滚动归二级） |
+| 500 行首次排版（真实 Chromium 字体，5×） | 字体就绪冷排版；增量改行另记 | 500L 中位 27.1 ms（11,905 次 `measureText`）· 1000L 32.9 ms（23,871 次） | 500L 中位 **33.2 ms**（6,476 次，-46%）· 1000L **37.1 ms**（12,867 次，-46%）· 500L 首/末行增量改字 P95 **1.5 / 2.0 ms**（复用 **99.8%**） | 中位数 < 500 ms · 达标（一级） |
+| 启动与主包体量（生产构建浏览器，5×） | 入口可达脚本、主应用分包与三类启动中位数 | 空库 395.5 ms · 有库 761.5 ms · 托盘 359.6 ms · `app-*.js` **733.1 KiB**（误含 150 KB 练功预设/乐句） | 空库 **410.3 ms** · 有库 **659.2 ms**（-102 ms）· 托盘 **360.8 ms** · `app-*.js` **603.9 KiB**（-129.2 KiB，0 泄漏）· 设置/练功首次懒加载 **9.5 / 463.2 ms** | 浏览器一级达标；**Windows 原生二进制冷启动 (< 2 s) 归二级待验** |
+| 连续切曲与长时循环 | 2×100 次切曲点击叠加弹窗/练功切换 + 30 分钟模拟循环 | 静置 JS 堆 R1 26.70 → R2 27.30 MiB | 静置 JS 堆 R1 **17.64 → R2 19.06 MiB**（-30%）；`audioLeak=0` · `intervalLeak=0` · `listenerDelta=0` · `canvas=1`；前端虚拟时钟 30 分钟（72,000 ticks）与 Rust WSOLA 30 分钟（1,440 万样本，1.48 s）均 0 泄漏 | 模拟与隔离一级达标；**真实 30 分钟物理声卡长跑归二级待验** |
+
+### B1 · P0 React 渲染链路
+
+- [x] 曲库行使用稳定的事件入口，忙碌时通过列表控件组统一禁用，打开的菜单单独处理。谱面一次计算主歌词与副歌行的命中区域，普通模式下切换快捷和弦不刷新所有行。
+- [ ] 持续跟踪和弦插入与切曲 P95。以目标行、位置和名称匹配且弹窗关闭为插入完成条件。切曲要求活动曲目变化、列表选中、画布曲名一致、编辑入口可用，再等待下一帧。实际磁盘持久化另验。
+
+- [x] 通过默认关闭的 [perf.ts](../app/Xianpu.Tauri/src/perf.ts) 与生产构建可用的 `usePerfCommit`（[perf-profiler.tsx](../app/Xianpu.Tauri/src/components/perf-profiler.tsx)）记录 [App](../app/Xianpu.Tauri/src/app.tsx)、写谱页、谱面命中层、曲库侧栏、练琴底栏与游标在歌词输入、和弦插入、切曲及播放跟随下的提交次数与生产构建耗时。
+- [x] 隔离高频状态与重子树：`ScorePlayhead` 拆出独立 60 Hz 游标叶子组件 `ScorePlayheadCursor`（稳态播放提交 142→0）；`PaperHitLayer` / `PaperHitRow` 记忆化并用 ref 回调替代反应式 `busy`（打字提交 31→0，插和弦提交 120→60）；`LibrarySidebar` 将每行双 Radix 菜单改为单共享 `ContextMenu` + 按需 `DropdownMenu` + `memo(LibrarySongRow)`。
+- [x] **一级验收通过。** 稳定播放期间 `App` / `LibrarySidebar` / `ScorePaperStage` / `PaperHitLayer` / `PracticeDock` / `ScorePlayhead` 提交次数均为 0，仅 `BackingProgress` 随音频时钟更新；帧间隔中位数/P95 均为 16.7 ms、0 掉帧。
+
+### B2 · P0 大型曲谱排版与绘制
+
+- [x] 级数调性、布局环境或分页总数变化时强制重绘。增加和弦名切换级数、第一页正文不变但总页数变化的浏览器像素对照。每档每个增量场景 30 次都与全量布局比较。
+
+- [x] 扩展 [layout-perf.ts](../app/Xianpu.Tauri/tests/layout-perf.ts) 与真实字体浏览器基准（[perf-browser-bundle.ts](../app/Xianpu.Tauri/tests/perf-browser-bundle.ts)），在 [score.ts](../app/Xianpu.Tauri/src/score.ts) 暴露精确 `_stats`（歌词行/TAB 命中与失效次数），统计 100 / 500 / 1000 行冷排版与增量编辑的 `measureText`、缓存复用率、分页、画布像素与绘制耗时。
+- [x] 新增 [score-paint-cache.ts](../app/Xianpu.Tauri/src/score-paint-cache.ts)：实现短文本有界字宽缓存 `measureTextCached`（`length <= 8`、上限 2048 项、字体状态变更自动失效，冷排版 `measureText` 减少 43%–46%）及局部脏带重绘 `drawScoreIncremental`（变更高度 > 45% 自动回退全量重绘），接入 [use-score-viewport.ts](../app/Xianpu.Tauri/src/hooks/use-score-viewport.ts)。
+- [x] **一级验收通过。** 500 行首/末行改字增量缓存复用率 99.8%（P95 1.5–2.0 ms），与强制全量布局几何完全等价；真实 Chromium 浏览器回归（[static-export-browser.ts](../app/Xianpu.Tauri/tests/static-export-browser.ts)）验证 `drawScoreIncremental` 与全量 `drawScore` 逐像素 RGBA 差异为 0，且 A5 静态 PDF/PNG 导出完整不含编辑态。
+
+### B3 · P0 音频启动与持续播放
+
+- [x] 走查 [drill-playback.ts](../app/Xianpu.Tauri/src/features/theory/drill-playback.ts)、[backing-controller.ts](../app/Xianpu.Tauri/src/features/practice/backing-controller.ts) 与 [coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs)，量化伴奏与六线谱试听 IPC 轮询频率及采样合成拷贝成本。
+- [x] 降低高频轮询并缓存降级采样：`PaperTabPlayhead`（[score-playhead.tsx](../app/Xianpu.Tauri/src/components/score-playhead.tsx)）轮询由 35 ms 降至 60 ms（预备拍 120 ms，实测 17.49 IPC/s）并去重 `onPositionChange`；编辑器 `useTabPreviewPolling`（[use-tab-editor-preview.ts](../app/Xianpu.Tauri/src/features/compose/use-tab-editor-preview.ts)）由 16 ms（62.5 IPC/s）降至 50 ms（预备拍 120 ms，降幅 68%）；[guitar-sample-bank.ts](../app/Xianpu.Tauri/src/guitar-sample-bank.ts) 独立缓存 Karplus-Strong 降级 PCM（不阻断原生 SoundFont 升级）并消除冗余 `Float32Array` 拷贝；伴奏保持 ~5 IPC/s（实测 4.98/s）与共享音频时钟。
+- [x] **一级验收通过（软件链路）。** Rust `stringnote-audio` 37 项单测（含预备拍首音 0 帧漂移、变速、seek、短循环）及 30 分钟 WSOLA 模拟循环通过；**二级待验**：真实物理声卡出声延迟、蓝牙/耳机设备热切换与 Android 系统音频焦点/后台服务。
+
+### B4 · P1 状态管理与订阅范围
+
+- [x] [外部打开探测](../app/Xianpu.Tauri/src/services/external-open-probe.ts)按通知代次清理待处理标记。旧请求返回空值时不得覆盖更新的通知，回归覆盖延迟空回包和后续重新扫描。
+
+- [x] 梳理当前曲目、修订号、歌词草稿、播放进度与外部文件打开订阅：[use-library-catalog.ts](../app/Xianpu.Tauri/src/features/library/use-library-catalog.ts) 将 `search_library` 与 `library_song_navigation` 拆为两条独立 `createLatestQuery`（消除切曲时每首 0.967 次全库重搜，降至 0），并记忆化分类统计派生；[library-sidebar.tsx](../app/Xianpu.Tauri/src/components/library-sidebar.tsx) 将 `current` 缩窄为 `currentId`；[use-desktop-bridge.ts](../app/Xianpu.Tauri/src/hooks/use-desktop-bridge.ts) 为 `pending_platform_open` 增加待处理标志，消除每次编辑翻动 `busy` 时的 30 次冗余 IPC。
+- [x] **一级验收通过。** 切曲取消、撤销重做、同 ID 恢复、迟到回包与快速连续输入专项回归（`score-session`、`score-activation`、`restore-stores-r7`、`workspace-concurrency`）全部通过。
+
+### B5 · P1 启动与资源加载
+
+- [x] 审计 Vite 构建清单与 `app-*.js` 内部模块构成，定位到隐性泄漏：`drill-progress-store.ts` 仅需纯 `localStorage` 读写，却因静态导入 `theory-drill-log.ts` 将 `theory-drill.ts`、`theory-licks.ts` 与 `theory-drill-presets.json`（~151 KB 源码）拖入主启动分包。
+- [x] 拆出纯存储模块 [drill-log-storage.ts](../app/Xianpu.Tauri/src/drill-log-storage.ts) 切断主包对乐理/练功预设的静态依赖，并将 `AddPaletteChord` 与 `ClipboardShareDialog` 改为 `lazyWithRetry` 延迟加载：`app-*.js` 由 733.1 KiB 降至 **603.9 KiB**（-129.2 KiB / -17.6%），有库启动中位数 761.5 → **659.2 ms**，设置/练功首次懒加载 9.5 / 463.2 ms，入口与主包均 0 泄漏可选分包。
+- [x] **一级验收通过。** UI-01 离线启动、分块加载失败自动/手动重试与托盘唤起回归全部通过；**二级待验**：Windows 正式安装包冷启动原生进程计时。
+
+### B6 · P1 曲库查询与列表
+
+- [x] 用 100 / 1,000 / 10,000 首固定种子合成库在 `--release` 下实测中文 2–3 字、罕见 2 字、同名曲、无结果、收藏、分类、分类统计与导航查询，记录执行计划、IPC 负载（200 行 43.2 KB）、库文件体积与写入成本（[query_perf.rs](../crates/library/tests/query_perf.rs)）。
+- [x] 在保持 `schema_meta.version = '3'` 及旧库 `open_read_only` 完全兼容前提下，新增 [query_nav.rs](../crates/library/src/query_nav.rs) 与 4 个非破坏性索引（`idx_songs_title_nocase_row`、`idx_songs_backing_row`、`idx_songs_category_summary`、`idx_songs_favorite_row`，均用 `json_valid()` 容错异常 JSON），重构动态 `WHERE` 拼装消除空查询全表扫描，并将 `song_navigation` 改为无窗口排序索引/单趟聚合路径；10,000 首下核心查询提速 **12×–33×**（库体积仅增 0.82 MB / +9.4%，写入仅增 0.12 ms/首）。
+- [x] **一级验收通过。** 99/99 `stringnote-library` 测试（含与暴力全表排序的 16 组矩阵等价校验、大小写混排、`EXPLAIN QUERY PLAN` 索引断言、去索引旧库只读兼容及 R5/R6 容灾）全部通过；前端曲库 200 行列表保持轻量记忆化与防抖最新结果展示。
+
+### B7 · P2 内存与资源生命周期
+
+- [x] 审计并收敛缓存边界与异常释放：发现并修复 [backing-model.ts](../app/Xianpu.Tauri/src/features/practice/backing-model.ts) 中 `rememberedCueByScore` 无上限增长问题（改为 64 条 LRU `rememberBackingCue`）；核验原生 `TabPreviewCache`（3 条 / 96 MiB）、`guide_cache`（2 条 / 64 MiB）、`recent_deleted_scores`（64 条）、前端 `webAudioOutput`（`WeakMap`/`WeakRef`）与 `measureTextCached`（2048 条）均有界。
+- [x] 补充全链路异常/取消/卸载与长时模拟循环验收：前端 [resource-lifecycle.ts](../app/Xianpu.Tauri/tests/resource-lifecycle.ts)（练功 30 轮启停、resume/focus/采样失败与取消、调音器 `getUserMedia` 取消、伴奏失败卸载及 **30 分钟虚拟时钟循环 72,000 ticks**）；Rust `stringnote-audio` 100 次并发切换与立即取消（`b7_hundred_backing_switches_and_cancel_leave_zero_threads`）及 **30 分钟 WSOLA 模拟循环**（1,440 万样本、~3,060 次回环、0 漂移、0 线程泄漏）；浏览器 2×100 次切曲叠加练功/设置/快捷键弹窗开关后静置堆 17.64→19.06 MiB（较优化前降 30%），`audioLeak=0`、`intervalLeak=0`、`listenerDelta=0`。
+- [x] **一级验收通过（模拟与隔离环境）；二级待验**：实机物理声卡 30 分钟真实挂钟长跑、设备休眠唤醒与 Android 后台保活驻留内存。
+
+### B8 · P2 性能基线与退化检测
+
+- [x] 浏览器基准逐次等待目标曲可编辑，两轮各完成 100 次。缺失必测场景、样本不足、空报告及无效数值均判为证据不完整。`node scripts/perf-benchmark.mjs --check` 遇到结构性失败返回非零，延迟预警默认单列，`--strict-perf` 可将延迟预警也作为失败处理。
+
+- [x] 落地统一采样、评估器与校准基线：[perf-benchmark.mjs](../scripts/perf-benchmark.mjs)（生产构建 Chromium 端到端采样）、[perf-eval.mjs](../scripts/perf-eval.mjs)（区分结构性不变量阻断与环境相关延迟预警）、[perf-baseline.json](../scripts/perf-baseline.json) 与 Rust [query_perf.rs](../crates/library/tests/query_perf.rs)。
+- [x] 接入 CI 快速确定性守卫：CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）运行 [perf-benchmark.test.mjs](../scripts/perf-benchmark.test.mjs)（覆盖注入全量重排、重复订阅、冗余搜索、音频 IPC 风暴、主包分块泄漏、SQLite 执行计划退化及音频/定时器/监听器/堆泄漏检测）、前端 `LAYOUT_PERF_AND_LAZY_RETRY_P14_PASS` + `RESOURCE_LIFECYCLE_B7_PASS`、Rust `b6_query_plans_use_indexes_without_full_table_sort` + `b7_hundred_backing_switches_and_cancel_leave_zero_threads` 与生产浏览器像素等价回归；大曲库（10,000 首）与完整浏览器基准保持按需独立运行，延迟指标仅预警不制造共享运行器抖动误报。
+- [x] **一级验收通过。**
+
+### B 系列二级待验清单（需真机/独立物理环境）
+
+- [ ] Windows 正式签名安装包冷启动（独立 `XIANPU_TAURI_DATA_DIR`，目标中位数 < 2 s，单列曲库初始化与首曲加载）。
+- [ ] Windows / macOS 物理声卡真实出声延迟、蓝牙/耳机设备热插拔及 60 s 真实伴奏滚屏帧率。
+- [ ] Android 真机音频焦点抢占、耳机拔出、后台前台服务保活与 30 分钟真实挂钟循环播放内存与电量观察。
+
+### B 系列关闭条件
+
+沿用[三级验收](#每批如何验收)。一级以可重复的本地测试、生产构建及浏览器回归为主。每项在 PR 中列明瓶颈证据、改动前后数据、正确性回归和未测范围。若未复现明显瓶颈，记录测量范围与结论即可，不强制改代码。二级只跟踪涉及的原生设备行为，实机不作为日常优化前置条件。三级按[发布手册](RELEASING.md)执行。

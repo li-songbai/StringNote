@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  drawScore,
+  drawScoreIncremental,
   hitTestScore,
   scorePageForLine,
   scorePageForTabPosition,
@@ -273,7 +273,7 @@ export function useScoreViewport({
     if (prev && prev.canvas === canvas.current && prev.layout === layout && prev.page === targetPage && prev.isDark === isDark) {
       return;
     }
-    drawScore(canvas.current, layout, targetPage, undefined, scorePaletteForTheme(isDark));
+    drawScoreIncremental(canvas.current, layout, prev && prev.canvas === canvas.current ? prev : null, targetPage, undefined, scorePaletteForTheme(isDark), isDark);
     lastDrawRef.current = { canvas: canvas.current, layout, page: targetPage, isDark };
   }, [layout, paged, pageIndex, mode, isDark]);
 

@@ -55,7 +55,7 @@
     },
     "components/library-sidebar.tsx": {
       "components": {
-        "LibrarySidebar": 390
+        "LibrarySidebar": 383
       },
       "reason": "baseline-existing"
     },
@@ -104,9 +104,9 @@
       "reason": "A2 completed (TheoryDrill 1544->411, effects 27->9): station view & playback composition"
     },
     "components/theory-groove.tsx": {
-      "fileLines": 529,
+      "fileLines": 528,
       "components": {
-        "TheoryGroove": 505
+        "TheoryGroove": 490
       },
       "componentEffects": {
         "TheoryGroove": 10
@@ -121,9 +121,9 @@
       "reason": "A3 completed (TheoryStudio 1409->445, effects 14->6): workbench, lesson & quiz composition"
     },
     "components/tuner.tsx": {
-      "fileLines": 724,
+      "fileLines": 702,
       "components": {
-        "Tuner": 677
+        "Tuner": 655
       },
       "reason": "baseline-existing"
     },
@@ -148,13 +148,7 @@
     },
     "features/library/use-library-actions.ts": {
       "functions": {
-        "useLibraryActions": 361
-      },
-      "reason": "baseline-existing"
-    },
-    "features/library/use-library-catalog.ts": {
-      "functions": {
-        "useLibraryCatalog": 110
+        "useLibraryActions": 360
       },
       "reason": "baseline-existing"
     },
@@ -191,14 +185,14 @@
     },
     "hooks/use-desktop-bridge.ts": {
       "functions": {
-        "useDesktopBridge": 304
+        "useDesktopBridge": 303
       },
       "reason": "baseline-existing"
     },
     "hooks/use-score-io.ts": {
-      "fileLines": 526,
+      "fileLines": 524,
       "functions": {
-        "useScoreIo": 455
+        "useScoreIo": 453
       },
       "reason": "baseline-existing"
     },
@@ -222,7 +216,7 @@
     },
     "hooks/use-workspace-shortcuts.ts": {
       "functions": {
-        "useWorkspaceShortcuts": 179
+        "useWorkspaceShortcuts": 86
       },
       "reason": "baseline-existing"
     },
@@ -240,16 +234,16 @@
       "reason": "baseline-existing"
     },
     "score.ts": {
-      "fileLines": 1141,
+      "fileLines": 1138,
       "functions": {
-        "lyricBlocks": 305,
-        "orderedBlocks": 174
+        "lyricBlocks": 296,
+        "orderedBlocks": 170
       },
       "reason": "Core shared score layout engine (screen, PNG, A4 PDF)"
     },
     "services/backing-binding.ts": {
       "functions": {
-        "createBackingBinding": 319
+        "createBackingBinding": 299
       },
       "reason": "baseline-existing"
     },
@@ -267,13 +261,13 @@
     },
     "services/score-export.ts": {
       "functions": {
-        "createScoreExport": 205
+        "createScoreExport": 198
       },
       "reason": "baseline-existing"
     },
     "services/score-import.ts": {
       "functions": {
-        "createScoreImport": 111
+        "createScoreImport": 96
       },
       "reason": "baseline-existing"
     },
@@ -300,7 +294,7 @@
       "functions": {
         "drawColumnTechniques": 99,
         "drawFragment": 105,
-        "layoutTabRows": 201
+        "layoutTabRows": 164
       },
       "reason": "Core shared TAB rendering engine (screen, PNG, A4 PDF)"
     },

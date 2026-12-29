@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { desktopSaveInProgress } from "@/desktop-save";
 import { checkedLegacyDrillLog, legacyDrillStorageKey, loadLegacyDrillLog, mergeLegacyDrillLog, type LegacyDrillLog } from "@/legacy-drill-log";
-import { drillStorageKey, loadDrillLog, type DrillRecord } from "@/theory-drill-log";
+import { drillStorageKey, loadDrillLog, type DrillRecord } from "@/drill-log-storage";
 
 type Progress = { sessions: DrillRecord[]; legacy: LegacyDrillLog };
 type State = Progress & { ready: boolean; stale: boolean; unsaved: boolean };

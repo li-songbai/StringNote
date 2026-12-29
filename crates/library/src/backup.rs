@@ -245,6 +245,7 @@ impl Library {
         let restored_drill = drill_progress::merge_drill_progress(drill_progress::read_drill_progress(&self.conn)?, backup_drill)?;
         drill_progress::write_drill_progress(&check, &restored_drill)?;
         check.execute_batch(real_song::DECK_SCHEMA)?;
+        check.execute_batch(crate::query_nav::QUERY_INDEX_SCHEMA)?;
         let backup_songs = real_song::list_tracks(&check)?.len();
         if manifest.real_songs.is_some_and(|count| count != backup_songs) {
             return Err("备份真歌数量与清单不一致。".into());

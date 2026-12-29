@@ -293,6 +293,7 @@ impl Library {
         check.execute_batch(crate::custom_chords::CUSTOM_CHORDS_SCHEMA)?;
         check.execute_batch(drill_progress::DRILL_SCHEMA)?;
         check.execute_batch(real_song::DECK_SCHEMA)?;
+        check.execute_batch(crate::query_nav::QUERY_INDEX_SCHEMA)?;
         let cards = notebook::merge_notebooks(notebook::read_notebook(&self.conn)?, notebook::read_notebook(&check)?);
         notebook::write_notebook(&check, &cards)?;
         let custom = crate::custom_chords::merge_custom_chords(

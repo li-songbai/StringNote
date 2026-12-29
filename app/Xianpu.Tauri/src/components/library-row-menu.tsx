@@ -7,22 +7,29 @@ import type { ReactNode } from "react";
 export type LibraryAction = "rename" | "category" | "favorite" | "shareCode" | "shareCard"
   | "duplicate" | "lyrics" | "compact" | "json" | "pack" | "delete";
 
-export function LibraryRowMenu({ children, title, favorite, hasBacking, backingBytes, busy, readOnly = false, onAction }: {
-  title?: string;
-  readOnly?: boolean;
-  children: ReactNode;
+export function LibraryRowMenuItems({
+  kind,
+  favorite,
+  hasBacking,
+  backingBytes,
+  busy,
+  androidPractice,
+  onAction,
+}: {
+  kind: "dropdown" | "context";
   favorite: boolean;
   hasBacking: boolean;
   backingBytes?: number | null;
   busy: boolean;
+  androidPractice: boolean;
   onAction: (action: LibraryAction) => void;
 }) {
-  const { androidPractice } = usePlatform();
+  const Item = kind === "dropdown" ? DropdownMenu.Item : ContextMenu.Item;
+  const Separator = kind === "dropdown" ? DropdownMenu.Separator : ContextMenu.Separator;
   const backingSize = backingBytes && (backingBytes >= 1024 ** 2
     ? `${(backingBytes / 1024 ** 2).toFixed(1)} MB`
     : `${Math.max(1, Math.round(backingBytes / 1024))} KB`);
-  const songLabel = title || "未命名歌曲";
-  const renderMenuItems = (Item: typeof DropdownMenu.Item | typeof ContextMenu.Item, Separator: typeof DropdownMenu.Separator | typeof ContextMenu.Separator) => (
+  return (
     <>
       <Item className="library-menu-item" disabled={busy} onSelect={() => onAction("rename")}>重命名…</Item>
       <Item className="library-menu-item" disabled={busy} onSelect={() => onAction("category")}>移动到分类…</Item>
@@ -44,6 +51,31 @@ export function LibraryRowMenu({ children, title, favorite, hasBacking, backingB
         删除曲谱
       </Item>
     </>
+  );
+}
+
+export function LibraryRowMenu({ children, title, favorite, hasBacking, backingBytes, busy, readOnly = false, onAction }: {
+  title?: string;
+  readOnly?: boolean;
+  children: ReactNode;
+  favorite: boolean;
+  hasBacking: boolean;
+  backingBytes?: number | null;
+  busy: boolean;
+  onAction: (action: LibraryAction) => void;
+}) {
+  const { androidPractice } = usePlatform();
+  const songLabel = title || "未命名歌曲";
+  const renderMenuItems = (kind: "dropdown" | "context") => (
+    <LibraryRowMenuItems
+      kind={kind}
+      favorite={favorite}
+      hasBacking={hasBacking}
+      backingBytes={backingBytes}
+      busy={busy}
+      androidPractice={androidPractice}
+      onAction={onAction}
+    />
   );
 
   if (readOnly) return children;
@@ -69,7 +101,7 @@ export function LibraryRowMenu({ children, title, favorite, hasBacking, backingB
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className="library-menu max-h-[60dvh] overflow-auto" align="end" sideOffset={4} collisionPadding={8}>
-            {renderMenuItems(DropdownMenu.Item, DropdownMenu.Separator)}
+            {renderMenuItems("dropdown")}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -83,7 +115,7 @@ export function LibraryRowMenu({ children, title, favorite, hasBacking, backingB
       <ContextMenu.Trigger asChild disabled={busy}>{rowWithTrigger}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="library-menu" collisionPadding={8}>
-          {renderMenuItems(ContextMenu.Item, ContextMenu.Separator)}
+          {renderMenuItems("context")}
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

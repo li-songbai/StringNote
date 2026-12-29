@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePlatform } from "@/platform";
 import { consumePostDialogSpaceGuard } from "@/components/studio-dialog";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { BackingAndroidSheet } from "@/components/backing/backing-android-sheet";
 import { BackingDesktopBar } from "@/components/backing/backing-desktop-bar";
 import {
@@ -76,6 +77,7 @@ export function Backing(props: BackingProps) {
     songTitle, defaultTone = "steel", onToneChange,
   } = props;
   const { androidPractice } = usePlatform();
+  usePerfCommit("Backing");
   const rootRef = useRef<HTMLElement>(null);
   const segmentsPanelId = useId();
   const [backgroundPlayback, setBackgroundPlayback] = useState(false);

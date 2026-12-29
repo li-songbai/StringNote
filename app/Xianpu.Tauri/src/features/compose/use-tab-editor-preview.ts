@@ -51,7 +51,7 @@ function useTabPreviewPolling(
         if (status.kind === "finished") { onFinished(); return; }
         if (status.kind === "playing") onPlaying(status.bar, status.column, status.revision);
         else onCountIn(status.beat, status.total);
-        timer = setTimeout(poll, 16);
+        timer = setTimeout(poll, status.kind === "countIn" ? 120 : 50);
       } catch (error) {
         if (cancelled) return;
         onFinished();

@@ -1,4 +1,4 @@
-import { drawScore, editableScoreLayout, layoutScore, type Score } from "../src/score";
+import { drawScore, drawScoreIncremental, editableScoreLayout, layoutScore, type Score } from "../src/score";
 import { renderPdf, renderScorePng } from "../src/print";
 import { extractScoreFromPng } from "../src/share-code";
 
@@ -47,6 +47,42 @@ export async function verifyStaticExport() {
   const png = await renderScorePng(layout, score);
   await compare(png, reference);
   if ((await extractScoreFromPng(png))?.Title !== score.Title) throw Error("PNG score payload missing");
+
+  // B2 incremental dirty-band canvas repaint must be pixel-identical to full drawScore.
+  const incCanvas = canvas();
+  drawScore(incCanvas, layout);
+  const editedScore: Score = {
+    ...score,
+    Lines: score.Lines.map((line, i) => i === 4 ? { ...line, Text: "局部重绘验证行 4", Chords: [{ Position: 2, Name: "Em", BeforeChar: false }] } : line),
+  };
+  const editedLayout = layoutScore(canvas(), editedScore, { mode: "name", voicings: {}, columnMode: 1, overview: true }, layout);
+  const paintKind = drawScoreIncremental(incCanvas, editedLayout, { layout, page: undefined, isDark: false });
+  if (paintKind !== "band") throw Error("Expected incremental dirty-band repaint, got " + paintKind);
+  const fullEdited = canvas();
+  drawScore(fullEdited, editedLayout);
+  const incPixels = incCanvas.getContext("2d")!.getImageData(0, 0, fullEdited.width, fullEdited.height).data;
+  const fullPixels = fullEdited.getContext("2d")!.getImageData(0, 0, fullEdited.width, fullEdited.height).data;
+  for (let i = 0; i < incPixels.length; i++) {
+    if (incPixels[i] !== fullPixels[i]) throw Error("Incremental canvas pixel mismatch at channel " + i);
+  }
+
+  function verifyTransition(before: typeof layout, after: typeof layout, page?: number) {
+    const actual = canvas();
+    const expected = canvas();
+    drawScore(actual, before, page);
+    drawScore(expected, after, page);
+    const kind = drawScoreIncremental(actual, after, { layout: before, page, isDark: false }, page);
+    if (kind === "none" || actual.toDataURL() !== expected.toDataURL()) {
+      throw Error("Stale chord labels or pagination after incremental paint");
+    }
+  }
+  const options = { mode: "name" as const, voicings: {}, columnMode: 1, overview: false };
+  const named = layoutScore(canvas(), score, options);
+  const degree = layoutScore(canvas(), score, { ...options, mode: "degree" });
+  verifyTransition(editableScoreLayout(named), editableScoreLayout(degree));
+  const extended = layoutScore(canvas(), { ...score, Lines: [...score.Lines, ...score.Lines] }, options);
+  if (named.pages.length === extended.pages.length) throw Error("Page count fixture unchanged");
+  verifyTransition(named, extended, 0);
 
   let packet: ArrayBuffer | undefined;
   Object.assign(window, { __TAURI_INTERNALS__: {

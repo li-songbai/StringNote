@@ -15,6 +15,8 @@ import {
 import type { ScorePaint } from "../src/score-paint";
 import type { Voicings } from "../src/chord-diagram";
 import { retryDynamicImport } from "../src/services/lazy-module";
+import { computeDirtyBand } from "../src/score-paint-cache";
+import { BENCH_VOICINGS, makeFixedSeedBenchmarkScore } from "./perf-fixtures";
 
 const MOCK_VOICINGS: Voicings = {
   C: [{ id: "c-open", frets: [null, 3, 2, 0, 1, 0], fingers: [0, 3, 2, 0, 1, 0] }],
@@ -305,6 +307,19 @@ function testOfflineFirstUseAndLazyEntryAudit() {
         `cold entry dist/index.html must not eagerly preload optional chunk ${heavyChunk}`,
       );
     }
+    const manifestPath = path.join(appRoot, "dist/.vite/manifest.json");
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, { file?: string; imports?: string[] }>;
+      const appEntry = Object.values(manifest).find((entry) => entry.file?.includes("assets/app-") && entry.file.endsWith(".js"));
+      if (appEntry?.file) {
+        const appJs = readFileSync(path.join(appRoot, "dist", appEntry.file), "utf8");
+        assert.equal(
+          appJs.includes("spider-alt"),
+          false,
+          "B5 regression: theory-drill-presets leaked into startup app chunk",
+        );
+      }
+    }
   }
 }
 
@@ -423,7 +438,49 @@ function runBenchSuite(lineCount: number) {
   console.log(`  Process memory after suite:  rss=${(mem.rss / 1024 / 1024).toFixed(1)}MiB heapUsed=${(mem.heapUsed / 1024 / 1024).toFixed(1)}MiB`);
 }
 
+function testB2WidthCacheAndDirtyBandRepaint() {
+  // 1. Verify computeDirtyBand handles identical, narrow dirty band, and >45% full fallback
+  const makeBlocks = (count: number, changedIdx = -1) =>
+    Array.from({ length: count }, (_, i) => ({
+      height: 50,
+      paintKey: i === changedIdx ? `changed:${i}` : `same:${i}`,
+    }));
+  const baseBlocks = makeBlocks(20);
+  assert.deepEqual(computeDirtyBand(baseBlocks, baseBlocks, 26, 1050), { kind: "none" });
+  const singleBand = computeDirtyBand(baseBlocks, makeBlocks(20, 5), 26, 1050);
+  assert.equal(singleBand.kind, "band");
+  if (singleBand.kind === "band") {
+    assert.ok(singleBand.top <= 26 + 5 * 50 && singleBand.bottom >= 26 + 6 * 50);
+  }
+  const shiftedMany = computeDirtyBand(
+    baseBlocks,
+    baseBlocks.map((b, i) => (i >= 2 ? { ...b, paintKey: `shift:${i}` } : b)),
+    26,
+    1050,
+  );
+  assert.deepEqual(shiftedMany, { kind: "full" });
+
+  // 2. Verify exact _stats cache reuse on 100-line & 500-line fixed-seed synthetic scores
+  for (const tier of [100, 500]) {
+    const probe = makeProbeCanvas();
+    const score = makeFixedSeedBenchmarkScore(tier);
+    const opts = { voicings: BENCH_VOICINGS, mode: "first-diagram" as const, overview: true, columnMode: 0 };
+    const initial = layoutScore(probe.canvas, score, opts);
+    assert.equal((initial._stats?.lyricHits ?? 0) + (initial._stats?.lyricMisses ?? 0), tier);
+    assert.ok((initial._stats?.lyricMisses ?? 0) >= Math.floor(tier * 0.9));
+    const edited: Score = {
+      ...score,
+      Lines: score.Lines.map((line, i) => (i === tier - 1 ? { ...line, Text: `${line.Text}改` } : line)),
+    };
+    const inc = assertExactEquivalence(`B2 ${tier}L tail edit`, probe.canvas, edited, opts, initial);
+    assert.ok(inc._stats && inc._stats.lyricHits >= tier - 1, `expected >= ${tier - 1} lyric cache hits, got ${inc._stats?.lyricHits}`);
+    assert.equal(inc._stats?.lyricMisses, 1, "single tail lyric edit must only relayout 1 line");
+    assert.equal(inc._stats?.tabMisses, 0, "tail lyric edit must reuse 100% of TAB sections");
+  }
+}
+
 testIncrementalLayoutEquivalenceAndInvalidation();
+testB2WidthCacheAndDirtyBandRepaint();
 testOfflineFirstUseAndLazyEntryAudit();
 void testLazyModuleRetryAndRecovery().then(() => {
   if (process.env.STRINGNOTE_LAYOUT_BENCH === "1") {

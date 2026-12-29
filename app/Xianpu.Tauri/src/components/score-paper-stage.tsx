@@ -7,6 +7,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ContextMenu } from "radix-ui";
 import { FileText, Guitar, Pencil, Play, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { PaperEditor } from "@/components/paper-editor";
 import { ScoreHeader, type ScoreHeaderEdit } from "@/components/score-header";
 import { PaperTabPlayhead, ScorePlayhead } from "@/components/score-playhead";
@@ -136,7 +137,7 @@ export const ScorePaperStage = memo(function ScorePaperStage({
   const isBlankScore = mode === "compose"
     && current.score.Lines.every((line) => !line.Text.trim() && !line.Chords.length && !line.PartTitle?.trim())
     && current.score.TabSections.length === 0;
-
+  usePerfCommit("ScorePaperStage");
   return (
     <section id="paper" aria-label="谱面预览" className="min-w-0 overflow-hidden rounded-2xl border border-border/85 bg-[var(--score-paper)] text-foreground" style={{ boxShadow: "var(--shadow-paper)" }}>
       {mode === "compose" && (

@@ -1,6 +1,6 @@
 import type { DragEvent, RefObject } from "react";
 import { memo, useRef, useState } from "react";
-import { DropdownMenu } from "radix-ui";
+import { ContextMenu, DropdownMenu } from "radix-ui";
 import { usePlatform } from "@/platform";
 import { ArrowUpDown, ChevronDown, FolderKanban, Headphones, History, Library, Music2, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,11 +12,10 @@ function isCustomCategory(category: string): boolean {
   const normalized = category.trim().toLowerCase();
   return Boolean(normalized) && !protectedCategories.has(normalized);
 }
-import { LibraryRowMenu, type LibraryAction } from "@/components/library-row-menu";
-import type { OpenScore } from "@/session";
+import { usePerfCommit } from "@/components/perf-profiler";
+import { LibraryRowMenuItems, type LibraryAction } from "@/components/library-row-menu";
+import { LibrarySongRow, useRowActions } from "@/components/library-song-row";
 import {
-  libraryDate,
-  librarySongDrag,
   revealLibraryRow,
   type LibraryCategoryCount,
   type LibrarySort,
@@ -33,7 +32,7 @@ const SORT_LABELS: Record<LibrarySort, string> = {
 export interface LibrarySidebarProps {
   mode: StudioMode;
   busy: boolean;
-  current: OpenScore | null;
+  currentId?: string;
   width: number;
   onResize: (width: number) => void;
   query: string;
@@ -71,7 +70,7 @@ export interface LibrarySidebarProps {
 export const LibrarySidebar = memo(function LibrarySidebar({
   mode,
   busy,
-  current,
+  currentId,
   width,
   onResize,
   query,
@@ -99,7 +98,6 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   onOpenScore,
   onCreateBlank,
   onLibraryAction,
-  onToggleCurrentFavorite,
   onChangeCategory,
   onOpenNewCategory,
   onAllowDrop,
@@ -109,11 +107,13 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   const dragStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const [catMenuOpen, setCatMenuOpen] = useState(false);
   const [catDialog, setCatDialog] = useState<{ kind: "rename" | "delete"; target: string; draft: string; error: string }>();
-  const displayedRows = rows;
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [contextRow, setContextRow] = useState<LibrarySummary | null>(null);
+  const rowActions = useRowActions(onOpenScore, onLibraryAction);
   const hasFilters = Boolean(query.trim() || favoritesOnly || backingOnly || category);
   const activeCategoryCount = category ? categoryCounts.find((c) => c.label === category)?.songs : undefined;
-  void onToggleCurrentFavorite;
 
+  usePerfCommit("LibrarySidebar");
   return (
     <>
       <aside id="studio-library" className="studio-library flex shrink-0 flex-col border-r border-border bg-card"
@@ -122,7 +122,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
           <span className="studio-library-caption"><Library className="size-4 text-primary" aria-hidden="true" />本地曲库
             <span className="studio-library-count">
               {category || favoritesOnly || backingOnly || query.trim()
-                ? `${displayedRows.length >= 200 ? "200+" : displayedRows.length}/${libraryCount}`
+                ? `${rows.length >= 200 ? "200+" : rows.length}/${libraryCount}`
                 : libraryCount}
             </span>
           </span>
@@ -286,94 +286,86 @@ export const LibrarySidebar = memo(function LibrarySidebar({
           </div>
         </div>
 
-        <ul ref={libraryResultsRef} id="library-results" aria-label="曲库搜索结果" className="studio-library-results"
-          onScroll={(event) => onScrollTopChange(event.currentTarget.scrollTop)}
-          onKeyDown={(event) => {
-            if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-            const origin = event.target instanceof Element ? event.target.closest(".studio-library-row") : null;
-            if (!origin || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-            const list = event.currentTarget;
-            const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>(".studio-library-row:not(:disabled)"));
-            const index = buttons.findIndex((button) => button === origin);
-            if (index < 0) return;
-            const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-              : Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowUp" ? -1 : 1)));
-            event.preventDefault();
-            buttons[next].focus({ preventScroll: true });
-            revealLibraryRow(list, buttons[next]);
-          }}>
-          {displayedRows.length ? displayedRows.map((row) => {
-            const active = row.id === current?.id;
-            const capo = Number(row.capo.match(/\d+/)?.[0] ?? 0);
-            const updated = libraryDate(row.legacy_updated_at);
-            return (
-              <li key={row.id}>
-                <LibraryRowMenu title={row.title} favorite={row.favorite} hasBacking={row.has_backing} backingBytes={row.backing_bytes}
-                  busy={busy || mode !== "compose"} readOnly={mode !== "compose"} onAction={(action) => onLibraryAction(row.id, action)}>
-                  <button type="button" disabled={busy} aria-current={active}
-                    draggable={!androidPractice && mode === "compose" && !busy} onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = "move";
-                      event.dataTransfer.setData(librarySongDrag, row.id);
-                    }}
-                    onClick={() => onOpenScore(row.id)}
-                    className="studio-library-row"
-                    title={[row.title, row.key, capo > 0 && `变调夹 ${capo} 品`, row.artist, row.category, updated].filter(Boolean).join(" · ")}>
-                    <span className="library-key">
-                      {row.key || <Music2 className="size-4" aria-hidden="true" />}
-                    </span>
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em]">{row.title || "未命名歌曲"}</span>
-                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                        {row.has_backing && (
-                          <span
-                            className="inline-flex items-center text-primary/80"
-                            title={row.backing_bytes && row.backing_bytes > 0 ? `已绑伴奏 (${(row.backing_bytes / (1024 * 1024)).toFixed(1)} MB)` : "已绑伴奏"}
-                          >
-                            <Headphones className="size-3.5" aria-label="已绑伴奏" />
-                          </span>
-                        )}
-                        {row.favorite && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" />}
-                      </div>
-                    </div>
-                    <div className="studio-library-meta">
-                      <span className="truncate">{[row.artist || "未知歌手", capo > 0 && `变调夹 ${capo} 品`, row.category || "未分类"].filter(Boolean).join(" · ")}</span>
-                      {updated && <time dateTime={row.legacy_updated_at ?? undefined} title="旧曲谱记录时间">{updated}</time>}
-                    </div>
-                  </button>
-                </LibraryRowMenu>
-              </li>
-            );
-          }) : (
-            <li className="grid justify-items-center gap-2.5 px-3 py-8 text-center text-xs text-muted-foreground">
-              <Music2 className="size-6 opacity-60" aria-hidden="true" />
-              {!catalogReady ? (
-                <span>正在读取本地曲库…</span>
-              ) : catalogError && libraryCount === 0 ? (
-                <>
-                  <span>曲库读取失败，请重试。</span>
-                  {onRetryCatalog && (
-                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onRetryCatalog}>
-                      重试读取
-                    </Button>
+        <fieldset className="contents" disabled={busy}>
+        <ContextMenu.Root>
+          <ContextMenu.Trigger asChild disabled={busy || mode !== "compose" || androidPractice}>
+            <ul ref={libraryResultsRef} id="library-results" aria-label="曲库搜索结果" className="studio-library-results"
+              onContextMenu={(event) => {
+                if (busy || mode !== "compose" || androidPractice) return;
+                const li = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-library-song-id]") : null;
+                const targetId = li?.dataset.librarySongId;
+                const matched = targetId ? rows.find((r) => r.id === targetId) ?? null : null;
+                if (!matched) { event.preventDefault(); setContextRow(null); return; }
+                setContextRow(matched);
+              }}
+              onScroll={(event) => onScrollTopChange(event.currentTarget.scrollTop)}
+              onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+                const origin = event.target instanceof Element ? event.target.closest(".studio-library-row") : null;
+                if (!origin || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+                const list = event.currentTarget;
+                const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>(".studio-library-row:not(:disabled)"));
+                const index = buttons.findIndex((button) => button === origin);
+                if (index < 0) return;
+                const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+                  : Math.max(0, Math.min(buttons.length - 1, index + (event.key === "ArrowUp" ? -1 : 1)));
+                event.preventDefault();
+                buttons[next].focus({ preventScroll: true });
+                revealLibraryRow(list, buttons[next]);
+              }}>
+              {rows.length ? rows.map((row) => (
+                <LibrarySongRow key={row.id} row={row} active={row.id === currentId} busy={busy && openMenuId === row.id}
+                  readOnly={mode !== "compose"} androidPractice={androidPractice} menuOpen={openMenuId === row.id}
+                  {...rowActions} onToggleMenu={setOpenMenuId} />
+              )) : (
+                <li className="grid justify-items-center gap-2.5 px-3 py-8 text-center text-xs text-muted-foreground">
+                  <Music2 className="size-6 opacity-60" aria-hidden="true" />
+                  {!catalogReady ? (
+                    <span>正在读取本地曲库…</span>
+                  ) : catalogError && libraryCount === 0 ? (
+                    <>
+                      <span>曲库读取失败，请重试。</span>
+                      {onRetryCatalog && (
+                        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onRetryCatalog}>
+                          重试读取
+                        </Button>
+                      )}
+                    </>
+                  ) : hasFilters ? (
+                    <>
+                      <span>没有匹配的曲谱。</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => {
+                        onQueryChange("");
+                        onResetFilters();
+                      }}>清空筛选条件</Button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-medium text-foreground">本地曲库暂无曲谱</span>
+                      <span className="leading-relaxed">这里用于本地离线保存、分类和检索你的全部吉他谱。新建或导入后即可点选打开。</span>
+                    </>
                   )}
-                </>
-              ) : hasFilters ? (
-                <>
-                  <span>没有匹配的曲谱。</span>
-                  <Button type="button" size="xs" variant="outline" onClick={() => {
-                    onQueryChange("");
-                    onResetFilters();
-                  }}>清空筛选条件</Button>
-                </>
-              ) : (
-                <>
-                  <span className="font-medium text-foreground">本地曲库暂无曲谱</span>
-                  <span className="leading-relaxed">这里用于本地离线保存、分类和检索你的全部吉他谱。新建或导入后即可点选打开。</span>
-                </>
+                </li>
               )}
-            </li>
+            </ul>
+          </ContextMenu.Trigger>
+          {contextRow && mode === "compose" && !androidPractice && (
+            <ContextMenu.Portal>
+              <ContextMenu.Content className="library-menu" collisionPadding={8}>
+                <LibraryRowMenuItems
+                  kind="context"
+                  favorite={contextRow.favorite}
+                  hasBacking={contextRow.has_backing}
+                  backingBytes={contextRow.backing_bytes}
+                  busy={busy}
+                  androidPractice={androidPractice}
+                  onAction={(action) => onLibraryAction(contextRow.id, action)}
+                />
+              </ContextMenu.Content>
+            </ContextMenu.Portal>
           )}
-        </ul>
+        </ContextMenu.Root>
+        </fieldset>
       </aside>
       {catDialog && catDialog.kind === "delete" && (
         <ConfirmDialog

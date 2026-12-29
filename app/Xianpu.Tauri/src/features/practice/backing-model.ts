@@ -96,7 +96,24 @@ export function initialMeter(sections: TabSection[]): number {
   return meter === "6/8" ? 6 : meter === "3/4" ? 3 : meter === "2/4" ? 2 : 4;
 }
 
+export const MAX_REMEMBERED_CUES = 64;
 export const rememberedCueByScore = new Map<string, number>();
+
+export function rememberBackingCue(
+  cues: Map<string, number>,
+  scoreId: string,
+  pos: number | null,
+  maxEntries = MAX_REMEMBERED_CUES,
+): void {
+  cues.delete(scoreId);
+  if (pos === null || !Number.isFinite(pos) || pos <= 0) return;
+  cues.set(scoreId, pos);
+  while (cues.size > maxEntries) {
+    const oldest = cues.keys().next().value;
+    if (oldest === undefined) break;
+    cues.delete(oldest);
+  }
+}
 
 export function isValidBackingOffset(offset: number): boolean {
   return Number.isFinite(offset) && offset >= -600 && offset <= 36_000;

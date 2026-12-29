@@ -2,6 +2,7 @@ import { sendEdit } from "@/api/score-commands";
 import type { LibrarySort } from "@/api/studio-types";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { pickLegacyWpfDirectory } from "@/components/legacy-migration-dialog";
 import { LibrarySidebar } from "@/components/library-sidebar";
 import { PracticeDock } from "@/components/practice-dock";
@@ -45,7 +46,6 @@ import { readLibrarySortPreference, saveComposeTonePreference, saveLibrarySortPr
 import type { ActivationReason } from "@/services/score-activation";
 import { useSession, type OpenScore } from "@/session";
 import type { scoreGrooveProgression } from "@/theory-groove";
-
 export function App() {
   const current = useSession((state) => state.current);
   const score = current?.score;
@@ -60,7 +60,7 @@ export function App() {
   const closeCompanionInspectorsRef = useRef<() => void>(() => undefined);
   const hasLyricDraftErrorRef = useRef<() => boolean>(() => false);
   const editorGeneration = useRef<number | undefined>(undefined);
-
+  usePerfCommit("App");
   const [jumpToUpdate, setJumpToUpdate] = useState(false);
   const [openedVersion, setOpenedVersion] = useState(0);
   const [libraryVersion, setLibraryVersion] = useState(0);
@@ -383,7 +383,7 @@ export function App() {
       }
       sidebar={
         <LibrarySidebar
-          mode={mode} busy={busy} current={current} width={libraryWidth} onResize={resizeLibrary}
+          mode={mode} busy={busy} currentId={current?.id} width={libraryWidth} onResize={resizeLibrary}
           query={query} onQueryChange={setQuery} favoritesOnly={favoritesOnly}
           onToggleFavorites={() => { setCategory(""); setFavoritesOnly((v) => !v); }}
           backingOnly={backingOnly} onToggleBackingOnly={() => setBackingOnly((v) => !v)}

@@ -20,9 +20,10 @@ import type { ChordEdit } from "./score-editor";
 import type { DialogFeedback } from "./studio-dialog";
 import { FingeringAssist } from "./fingering-assist";
 import { ChordDiagram } from "./paper-editor/paper-chord-diagram";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { PaperChordPicker } from "./paper-editor/paper-chord-picker";
 import { PaperChordToolbar, PaperContextMenu } from "./paper-editor/paper-context-menus";
-import { PaperHitLayer } from "./paper-editor/paper-hit-layer";
+import { PaperHitLayer, type PaperHitHandlers } from "./paper-editor/paper-hit-layer";
 import { PaperLyricOverlay } from "./paper-editor/paper-lyric-overlay";
 import { PaperReflowZoomBar } from "./paper-editor/paper-reflow-zoom-bar";
 import {
@@ -81,12 +82,15 @@ export function PaperEditor(props: PaperEditorProps) {
     mergeLyric, editChord, moveChord, activeLine, chordToolbar, optimizeVoicings,
     editAlternate, saveFingeringSuggestion, onLyricDraftChange,
   } = props;
-  const rows = useMemo(() => scoreEditRows(layout, page), [layout, page]);
-  const alternateRows = useMemo(() => scoreEditRows(layout, page, true).filter((row) => row.verse), [layout, page]);
+  const { rows, alternateRows } = useMemo(() => {
+    const all = scoreEditRows(layout, page, true);
+    return { rows: all.filter(row => !row.verse), alternateRows: all.filter(row => row.verse) };
+  }, [layout, page]);
   const editorRef = useRef<HTMLDivElement>(null);
   const pickerFeedback = useRef(feedback);
   const pendingFocus = useRef<{ page: number; row: number; slot: number } | null>(null);
   const { androidPractice, macosShell } = usePlatform();
+  usePerfCommit("PaperEditor");
   const shortcutKey = macosShell ? "⌘" : "Ctrl";
 
   const [zoomedLine, setZoomedLine] = useState<number>();
@@ -174,6 +178,43 @@ export function PaperEditor(props: PaperEditorProps) {
   const selected = selectedVoicing(shapes, pickerState.shapeId);
   const lyricRow = findLyricAnchorRow(rows, alternateRows, lyricDraft.lyric);
   const assistChord = assist && score.Lines[assist.line]?.Chords[assist.index];
+  const hitHandlersRef = useRef<PaperHitHandlers>({} as PaperHitHandlers);
+  hitHandlersRef.current = {
+    isBusy: () => busy,
+    setDropSlot: chordActions.setDropSlot,
+    setFocusedSlot,
+    setFocusedChordKey,
+    selectLine,
+    onDragChord: dragChord,
+    onDropChord: chordActions.dropChord,
+    onOpenChord: pickerState.openChord,
+    onStampChord: (line, position, chordName) => void editChord(line, { kind: "set", name: chordName, position, beforeChar: false }),
+    onOpenFingeringAssist: openFingeringAssist,
+    onShowVoicingDialog: showVoicingDialog,
+    onAudition: chordActions.audition,
+    onStartLyric: lyricDraft.startLyric,
+    onHandleLineChordShortcut: chordActions.handleLineChordShortcut,
+    onRemoveChordFromKeyboard: chordActions.removeChordFromKeyboard,
+    onNavigate: navigate,
+  };
+  const stableHitHandlers = useMemo<PaperHitHandlers>(() => ({
+    isBusy: () => hitHandlersRef.current.isBusy(),
+    setDropSlot: (s) => hitHandlersRef.current.setDropSlot(s),
+    setFocusedSlot: (s) => hitHandlersRef.current.setFocusedSlot(s),
+    setFocusedChordKey: (k) => hitHandlersRef.current.setFocusedChordKey(k),
+    selectLine: (l) => hitHandlersRef.current.selectLine(l),
+    onDragChord: (e, c) => hitHandlersRef.current.onDragChord(e, c),
+    onDropChord: (e, s) => hitHandlersRef.current.onDropChord(e, s),
+    onOpenChord: (s, a, i, seed) => hitHandlersRef.current.onOpenChord(s, a, i, seed),
+    onStampChord: (l, p, n) => hitHandlersRef.current.onStampChord(l, p, n),
+    onOpenFingeringAssist: (l, i, a) => hitHandlersRef.current.onOpenFingeringAssist(l, i, a),
+    onShowVoicingDialog: (l, i, a) => hitHandlersRef.current.onShowVoicingDialog(l, i, a),
+    onAudition: (c) => hitHandlersRef.current.onAudition(c),
+    onStartLyric: (l, a, v) => hitHandlersRef.current.onStartLyric(l, a, v),
+    onHandleLineChordShortcut: (e, i) => hitHandlersRef.current.onHandleLineChordShortcut(e, i),
+    onRemoveChordFromKeyboard: (e, l, i, p) => hitHandlersRef.current.onRemoveChordFromKeyboard(e, l, i, p),
+    onNavigate: (e, r, s) => hitHandlersRef.current.onNavigate(e, r, s),
+  }), []);
 
   return (
     <ContextMenu.Root>
@@ -207,16 +248,9 @@ export function PaperEditor(props: PaperEditorProps) {
               onOpenChord={pickerState.openChord} />
           )}
           <PaperHitLayer editorRef={editorRef} score={score} layout={layout} page={page} rows={rows} alternateRows={alternateRows}
-            voicings={voicings} busy={busy} lyricTool={lyricTool} stamp={stamp} quickChord={quickChord}
-            dropSlot={chordActions.dropSlot} setDropSlot={chordActions.setDropSlot} focusedSlot={focusedSlot}
-            setFocusedSlot={setFocusedSlot} focusedChordKey={focusedChordKey} setFocusedChordKey={setFocusedChordKey}
-            selectLine={selectLine} onDragChord={dragChord} onDropChord={chordActions.dropChord}
-            onOpenChord={pickerState.openChord}
-            onStampChord={(line, position, chordName) => void editChord(line, { kind: "set", name: chordName, position, beforeChar: false })}
-            onOpenFingeringAssist={openFingeringAssist} onShowVoicingDialog={showVoicingDialog}
-            onAudition={chordActions.audition} onStartLyric={lyricDraft.startLyric}
-            onHandleLineChordShortcut={chordActions.handleLineChordShortcut}
-            onRemoveChordFromKeyboard={chordActions.removeChordFromKeyboard} onNavigate={navigate} />
+            voicings={voicings} lyricTool={lyricTool} stamp={stamp} quickChord={quickChord}
+            dropSlot={chordActions.dropSlot} focusedSlot={focusedSlot} focusedChordKey={focusedChordKey}
+            handlers={stableHitHandlers} />
           {lyricDraft.lyric && lyricRow && (
             <PaperLyricOverlay score={score} lyric={lyricDraft.lyric} lyricRow={lyricRow} androidPractice={androidPractice}
               busy={busy} feedback={feedback} onChangeText={lyricDraft.updateLyricText} onSubmit={lyricDraft.submitLyricDraft}

@@ -659,3 +659,118 @@ fn p16_count_in_and_first_note_align_without_duplication_or_loop_drift() {
         cycle2_head
     );
 }
+
+#[test]
+fn b7_hundred_backing_switches_and_cancel_leave_zero_threads() {
+    let track = tone();
+    let (output, rx) = AudioOutput::in_memory();
+    let speeds = [0.75_f32, 1.0, 1.25];
+    for i in 0..100 {
+        let speed = speeds[i % speeds.len()];
+        let (playback, _) = Playback::start_backing_at(
+            &output,
+            &track,
+            speed,
+            Some((0.1, 0.9)),
+            Some(0.2),
+            0.8,
+            None,
+            false,
+        )
+        .unwrap();
+        let mut stream = rx.recv().unwrap();
+        // Mix active-pull and immediate-cancel drop paths to stress producer cancellation.
+        if i.is_multiple_of(2) {
+            let pulled: Vec<f32> = stream.by_ref().take(128).collect();
+            assert_eq!(pulled.len(), 128);
+        }
+        drop(playback);
+        drop(stream);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while output.active_backing_streams() > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "backing decode threads leaked after 100 switches: {}",
+            output.active_backing_streams()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    output.release_device();
+    assert!(!output.has_open_device());
+}
+
+#[test]
+#[ignore = "B7 simulated 30-min WSOLA backing loop soak (run with --release)"]
+fn b7_simulated_30_min_backing_loop_soak() {
+    let rate = 8_000u32;
+    let frames = rate; // 1.0s synthetic WAV at 8 kHz mono
+    let pcm: Vec<u8> = (0..frames)
+        .flat_map(|f| {
+            let s = ((f as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 12_000.0) as i16;
+            s.to_le_bytes()
+        })
+        .collect();
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend(b"RIFF");
+    wav.extend((36 + pcm.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 2).to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend((pcm.len() as u32).to_le_bytes());
+    wav.extend(pcm);
+    let track = Track::decode(wav.into()).unwrap();
+
+    let (output, rx) = AudioOutput::in_memory();
+    let (playback, _) = Playback::start_backing_at(
+        &output,
+        &track,
+        0.85,
+        Some((0.2, 0.7)),
+        Some(0.2),
+        0.8,
+        None,
+        false,
+    )
+    .unwrap();
+    let mut stream = rx.recv().unwrap();
+    let samples_per_min = rate as usize * 60;
+    let mut total_consumed = 0usize;
+    let mut non_finite = 0usize;
+    let t0 = std::time::Instant::now();
+    for minute in 1..=30 {
+        for _ in 0..samples_per_min {
+            let sample = stream.next().expect("looping backing stream must not end early");
+            if !sample.is_finite() {
+                non_finite += 1;
+            }
+            total_consumed += 1;
+        }
+        let pos = playback.position();
+        assert!(
+            pos.is_finite() && (0.19..=0.71).contains(&pos),
+            "minute {minute}: loop position out of range: {pos}"
+        );
+        assert_eq!(output.active_backing_streams(), 1, "minute {minute}: unexpected stream thread count");
+    }
+    assert_eq!(non_finite, 0);
+    assert_eq!(total_consumed, samples_per_min * 30);
+    drop(playback);
+    drop(stream);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while output.active_backing_streams() > 0 {
+        assert!(std::time::Instant::now() < deadline, "soak backing thread leaked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    println!(
+        "B7_RUST_30MIN_LOOP_SOAK_PASS samples={} elapsedMs={:.1}",
+        total_consumed,
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+}

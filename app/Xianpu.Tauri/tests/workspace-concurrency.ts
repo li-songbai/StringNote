@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createExternalOpenProbe } from "../src/services/external-open-probe";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { findActiveGuideBar } from "../src/backing-tempo";
@@ -773,6 +774,15 @@ async function testWorkspaceShellActionsAndVisibilityA1() {
 }
 
 async function verifyWorkspaceConcurrency() {
+  const inbox = createExternalOpenProbe();
+  const stale = inbox.read(async () => null);
+  inbox.notify();
+  await stale;
+  assert.equal(inbox.pending, true, "late empty probe must preserve a newer file-open event");
+  assert.equal(await inbox.read(async () => 123), 123);
+  assert.equal(inbox.pending, true);
+  await inbox.read(async () => null);
+  assert.equal(inbox.pending, false);
   await testLatestQueryStaleDiscardAndLoading();
   await testResourceCoordinatorScopedVsExclusiveBarrier();
   testEscapePriorityAndShortcutScopes();

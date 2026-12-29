@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "calibratedAt": "2026-12-29",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12650H (16 logical cores)",
+    "ramGiB": 31.7,
+    "nodeVersion": "v24.13.0",
+    "browserVersion": "Chrome/159.0.8154.113",
+    "buildMode": "production",
+    "viewport": "1280x820",
+    "zoom": 100,
+    "datasetSeed": 20261229,
+    "librarySizeBrowser": 1000,
+    "scoreLinesInteractive": 100,
+    "sqliteTiers": [100, 1000, 10000]
+  },
+  "policy": {
+    "structuralChecksBlock": true,
+    "latencyWarningsAdvisoryOnly": true,
+    "rationale": "Deterministic structural/resource invariants (cache reuse, unrelated commits, IPC rate, lazy chunk boundaries, SQLite query plans, resource leaks) gate regressions cleanly; wall-clock latencies vary by runner load and stay advisory until calibrated across hardware tiers."
+  },
+  "latencies": {
+    "lyricInputP95Ms": 17.6,
+    "chordInsertP95Ms": 197.1,
+    "songSwitchP95Ms": 185.7,
+    "layout500ColdMedianMs": 33.2,
+    "layout1000ColdMedianMs": 37.1,
+    "startupPopulatedMedianMs": 659.2
+  },
+  "sqlite10kReleaseMedianMs": {
+    "emptyRecent": 0.365,
+    "emptyTitleAsc": 0.368,
+    "emptyBackingFirst": 0.386,
+    "categoryCounts": 0.544,
+    "favoritesOnly": 0.385,
+    "categoryOnly": 0.632,
+    "ftsChinese3Char": 0.515,
+    "shortChinese2CharRare": 6.563,
+    "navigationUnfiltered": 1.938,
+    "navigationTitleAsc": 0.099,
+    "navigationBackingFirst": 0.052,
+    "navigationFts": 3.045,
+    "dbBytes": 9564160,
+    "insertTotalMs": 8373.27,
+    "ipcPayloadBytes200": 43215
+  },
+  "bundle": {
+    "entryJsKiB": 248.3,
+    "appChunkOnlyKiB": 603.9,
+    "leakedOptionalChunks": 0
+  }
+}

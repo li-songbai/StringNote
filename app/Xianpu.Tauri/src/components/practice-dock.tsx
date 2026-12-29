@@ -2,6 +2,7 @@ import type { PracticeSettings } from "@/api/score-types";
 import type { LibrarySummary, PracticePrimaryMode } from "@/api/studio-types";
 import { useEffect, useRef, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { LazyModuleBoundary, lazyWithRetry } from "@/components/lazy-module-boundary";
+import { usePerfCommit } from "@/components/perf-profiler";
 import { Metronome } from "@/components/metronome";
 import {
   PracticeAndroidBackingTools,
@@ -90,6 +91,7 @@ export function PracticeDock(props: PracticeDockProps) {
   const [dockWidth, setDockWidth] = useState(0);
   const backingPickerRef = useRef<HTMLInputElement>(null);
   const dockRef = useRef<HTMLElement>(null);
+  usePerfCommit("PracticeDock");
 
   useEffect(() => {
     const el = dockRef.current;

@@ -5,6 +5,7 @@ import { volumePercentToGain } from "@/session";
 import {
   buildBackingSyncPayload,
   isResumableAndroidPause,
+  rememberBackingCue,
   rememberedCueByScore,
   resolvePlaybackStartPosition,
   shouldAcceptAndroidResume,
@@ -126,8 +127,7 @@ function mountBackingScore(
     const pos = state.snapshot.status !== "stopped"
       ? (latest ?? state.cuedPosition)
       : state.cuedPosition;
-    if (pos !== null && Number.isFinite(pos) && pos > 0) cues.set(scoreId, pos);
-    else cues.delete(scoreId);
+    rememberBackingCue(cues, scoreId, pos);
     state.playbackGeneration = null;
     state.audioAnchor = null;
     void ports.stopBacking(scoreId, state.owner).catch(() => undefined);
