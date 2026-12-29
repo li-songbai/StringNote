@@ -142,8 +142,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
             aria-controls={`${settingsId}-pane`} className="settings-nav-item" onClick={() => setSection(id)}>
             <Icon aria-hidden="true" />
             <span className="flex-1 truncate">{inlineAndroid ? androidShortLabels[id] : label}</span>
-            {badge && <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-muted-foreground">{badge}</span>}
-            {dot && <span className="size-2 rounded-full bg-primary" aria-label={dotLabel ?? "有新提醒"} />}
+            {badge && <span className="settings-nav-badge rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-muted-foreground">{badge}</span>}
+            {dot && <span className="settings-nav-dot size-2 rounded-full bg-primary" aria-label={dotLabel ?? "有新提醒"} />}
           </button>
         ))}
         <div className="settings-sidebar-brand mt-auto px-3 pt-4 text-[11px] text-muted-foreground/80">
