@@ -107,11 +107,14 @@ pub struct Playback {
 }
 
 #[derive(Default)]
-pub struct AudioOutput(
-    Mutex<Option<MixerDeviceSink>>,
-    Arc<AtomicBool>,
-    #[cfg(feature = "test-support")] Option<std::sync::mpsc::Sender<rodio::queue::SourcesQueueOutput>>,
-);
+pub struct AudioOutput {
+    sink: Mutex<Option<MixerDeviceSink>>,
+    muted: Arc<AtomicBool>,
+    #[cfg(feature = "test-support")]
+    outputs: Option<std::sync::mpsc::Sender<rodio::queue::SourcesQueueOutput>>,
+    #[cfg(any(test, feature = "test-support"))]
+    backing_streams: Arc<std::sync::atomic::AtomicUsize>,
+}
 
 pub struct Metronome(Player);
 
@@ -129,17 +132,32 @@ impl AudioOutput {
     #[doc(hidden)]
     pub fn in_memory() -> (Self, std::sync::mpsc::Receiver<rodio::queue::SourcesQueueOutput>) {
         let (outputs, samples) = std::sync::mpsc::channel();
-        (Self(Mutex::default(), Arc::default(), Some(outputs)), samples)
+        (
+            Self {
+                sink: Mutex::default(),
+                muted: Arc::default(),
+                outputs: Some(outputs),
+                backing_streams: Arc::default(),
+            },
+            samples,
+        )
+    }
+
+    /// Number of active backing decode threads owned by this specific `AudioOutput`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn active_backing_streams(&self) -> usize {
+        self.backing_streams.load(Ordering::Acquire)
     }
 
     fn player(&self) -> Result<Player, String> {
         #[cfg(feature = "test-support")]
-        if let Some(outputs) = &self.2 {
+        if let Some(outputs) = &self.outputs {
             let (player, samples) = Player::new();
             outputs.send(samples).map_err(|error| error.to_string())?;
             return Ok(player);
         }
-        let mut output = self.0.lock().map_err(|error| error.to_string())?;
+        let mut output = self.sink.lock().map_err(|error| error.to_string())?;
         if output.is_none() {
             *output =
                 Some(DeviceSinkBuilder::open_default_sink().map_err(|error| error.to_string())?);
@@ -149,10 +167,10 @@ impl AudioOutput {
 
     pub fn warmup(&self) -> Result<(), String> {
         #[cfg(feature = "test-support")]
-        if self.2.is_some() {
+        if self.outputs.is_some() {
             return Ok(());
         }
-        let mut output = self.0.lock().map_err(|error| error.to_string())?;
+        let mut output = self.sink.lock().map_err(|error| error.to_string())?;
         if output.is_none() {
             *output =
                 Some(DeviceSinkBuilder::open_default_sink().map_err(|error| error.to_string())?);
@@ -163,24 +181,24 @@ impl AudioOutput {
     /// Release the underlying OS mixer sink when callers have verified all audio sources are idle.
     /// Subsequent playback lazily reopens the default output device.
     pub fn release_device(&self) {
-        if let Ok(mut output) = self.0.lock() {
+        if let Ok(mut output) = self.sink.lock() {
             *output = None;
         }
     }
 
     pub fn has_open_device(&self) -> bool {
-        self.0
+        self.sink
             .lock()
             .map(|output| output.is_some())
             .unwrap_or(false)
     }
 
-    pub fn toggle_mute(&self) -> bool { !self.1.fetch_xor(true, Ordering::AcqRel) }
+    pub fn toggle_mute(&self) -> bool { !self.muted.fetch_xor(true, Ordering::AcqRel) }
 
-    pub fn is_muted(&self) -> bool { self.1.load(Ordering::Acquire) }
+    pub fn is_muted(&self) -> bool { self.muted.load(Ordering::Acquire) }
 
     fn mute_gate<S: Source>(&self, source: S) -> impl Source<Item = f32> + use<S> {
-        let muted = Arc::clone(&self.1);
+        let muted = Arc::clone(&self.muted);
         source.amplify(if muted.load(Ordering::Acquire) { 0.0 } else { 1.0 })
             .periodic_access(Duration::from_millis(5), move |source| {
                 source.set_factor(if muted.load(Ordering::Acquire) { 0.0 } else { 1.0 });
@@ -309,8 +327,13 @@ impl Playback {
         paused: bool,
     ) -> Result<(Self, f64), String> {
         validate_volume(volume)?;
-        let (mut source, position_offset_nanos, started_position) =
-            track.prepare_at(speed, range, initial_position)?;
+        let (mut source, position_offset_nanos, started_position) = track.prepare_at(
+            speed,
+            range,
+            initial_position,
+            #[cfg(any(test, feature = "test-support"))]
+            Some(Arc::clone(&output.backing_streams)),
+        )?;
         let clock = source.clock();
         let backing_gain = Arc::new(AtomicU32::new(volume.to_bits()));
         let mut mix = practice_mix::BackingMix {
@@ -1293,11 +1316,11 @@ mod tests {
             drop(stream);
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while active_backing_streams() > 0 {
+        while output.active_backing_streams() > 0 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "backing decode threads leaked: {}",
-                active_backing_streams()
+                output.active_backing_streams()
             );
             std::thread::sleep(Duration::from_millis(10));
         }

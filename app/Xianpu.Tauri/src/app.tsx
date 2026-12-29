@@ -1235,7 +1235,7 @@ export function App() {
               {settingsContent}
             </StudioInlineView>
           ) : inlineTabEditorOpen ? tabWorkbenchNode : null}
-          <main ref={(node) => { viewport.scoreScroll.current = node; scoreScrollNodeRef.current = node; }} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "scroll-pb-14 px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
+          <main ref={(node) => { viewport.scoreScroll.current = node; scoreScrollNodeRef.current = node; }} tabIndex={-1} hidden={fullCanvasInlineOpen} className={`${fullCanvasInlineOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto outline-none focus:outline-none ${mode === "drill" || mode === "theory" ? "bg-card" : mode === "practice" ? "scroll-pb-14 px-4 pt-3 pb-24" : "px-4 py-2.5"}`}>
             {scoreIo.guitarPro && (
               <form className="guitar-pro-track" onSubmit={(event) => {
                 event.preventDefault();

@@ -1410,7 +1410,7 @@ export function TheoryStudio({
           {mode === "theory" && <div className="theory-workbench-actions">{theoryActions}</div>}
         </StudioDialog>
       )}
-      <div className="theory-workbench-stage" data-android-landscape-stage={landscapeLearning || undefined} ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
+      <div className="theory-workbench-stage outline-none focus:outline-none" data-android-landscape-stage={landscapeLearning || undefined} ref={stageRef} tabIndex={compactAndroid ? -1 : undefined} id={`${workbenchId}-panel`} role="tabpanel" aria-labelledby={`${workbenchId}-${panel}`}>
       {panel === "drill" && <TheoryDrill root={root} boardScale={boardScale} boardLayer={boardLayer === "3nps" ? "3nps" : "caged"} tuning={tuning} tone={tone} position={active?.id ?? ""} positionBounds={practiceBounds}
         onBoardConstraint={setDrillBoardLock}
         onBoardSpotlight={setDrillSpotlight}

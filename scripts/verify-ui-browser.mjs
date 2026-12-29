@@ -1591,6 +1591,27 @@ async function runSuite() {
         await page.waitFor(`window.__MOCK_TAURI_LOG__.some(x => x.cmd === "stop_tab_preview")`, {
           description: "TAB preview stopped cleanly",
         });
+
+        // Start TAB preview again, stop via Escape -> focus returns to <main tabIndex=-1> WITHOUT a native browser outline box
+        await page.clickSelector(".practice-dock .practice-dock-play");
+        await page.waitFor(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "start_tab_preview").length === 2`, {
+          description: "TAB preview restarted for Esc focus check",
+        });
+        await page.pressKey("Escape");
+        await page.waitFor(`window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "stop_tab_preview").length >= 2`, {
+          description: "Escape stopped TAB preview",
+        });
+        const mainFocusCheck = await page.evaluate(`(() => {
+          const el = document.activeElement;
+          const style = el ? getComputedStyle(el) : null;
+          return {
+            tag: el?.tagName ?? null,
+            outlineStyle: style?.outlineStyle ?? null,
+            outlineWidth: style?.outlineWidth ?? null,
+          };
+        })()`);
+        assert.equal(mainFocusCheck.tag, "MAIN", `Expected Escape in practice to return focus to MAIN, got: ${mainFocusCheck.tag}`);
+        assert.equal(mainFocusCheck.outlineStyle, "none", `Programmatic focus on <main> must not draw a browser outline box (got ${mainFocusCheck.outlineStyle} ${mainFocusCheck.outlineWidth})`);
       } finally {
         await page.dispose();
       }

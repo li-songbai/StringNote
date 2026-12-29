@@ -1360,11 +1360,11 @@ mod backing_ownership_tests {
         assert!(!final_snap.has_open_device);
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while stringnote_audio::active_backing_streams() > 0 {
+        while state.1.active_backing_streams() > 0 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "leaked backing threads after closing all songs: {}",
-                stringnote_audio::active_backing_streams()
+                state.1.active_backing_streams()
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
