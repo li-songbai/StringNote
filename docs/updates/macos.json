@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "channel": "beta",
-  "version": "2.0.12",
+  "version": "2.1.0",
   "assets": {
     "arm64": {
-      "url": "https://github.com/li-songbai/StringNote/releases/download/macos-v2.0.12/StringNote-macOS-2.0.12-arm64.dmg",
-      "sha256": "8441c4b665cdfb824ce75383cb430c0fcf6c9724da83547aa185de161403080d"
+      "url": "https://github.com/li-songbai/StringNote/releases/download/macos-v2.1.0/StringNote-macOS-2.1.0-arm64.dmg",
+      "sha256": "3df67f5fd91e37490a71b8d5bbba0065e178213b2c6d5ce92c583929649ad828"
     },
     "x86_64": {
-      "url": "https://github.com/li-songbai/StringNote/releases/download/macos-v2.0.12/StringNote-macOS-2.0.12-x86_64.dmg",
-      "sha256": "a5c84124d1c29d59799b1b52c398ee70540d042823965242db16d7d44ebeca98"
+      "url": "https://github.com/li-songbai/StringNote/releases/download/macos-v2.1.0/StringNote-macOS-2.1.0-x86_64.dmg",
+      "sha256": "d117fba70d9945deef36444d4dc15ab987ff7e5c51b98cf0164f1c170fb3165d"
     }
   }
 }
