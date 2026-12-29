@@ -46,13 +46,20 @@ const android = result.exports;
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const audio = () => calls.filter(c => c.command === "android_audio_focus");
 const emit = (payload) => listeners.get("stringnote-android-audio-paused")({ payload });
+const emitResume = (payload) => listeners.get("stringnote-android-audio-resumed")({ payload });
 const dispose = android.installAndroidLifecycle();
 const interruptions = [];
+const interruptionDetails = [];
+const resumes = [];
 let tunerStops = 0;
 let transientStops = 0;
 let webStops = 0;
 const unsubscribeWeb = android.subscribeAndroidWebAudioPause(() => webStops++);
-android.subscribeAndroidAudioPause(position => interruptions.push(position));
+android.subscribeAndroidAudioPause((position, detail) => {
+  interruptions.push(position);
+  interruptionDetails.push(detail);
+});
+android.subscribeAndroidAudioResume((detail) => resumes.push(detail));
 android.subscribeAndroidBeforePause(() => transientStops++);
 android.subscribeAndroidInterruption(() => tunerStops++);
 
@@ -127,6 +134,63 @@ unsubscribeWeb();
 const webStopsBeforeUnsubscribe = webStops;
 emit({ position: null, keepBacking: false });
 assert.equal(webStops, webStopsBeforeUnsubscribe);
+
+// R9: Transient focus loss vs focus-gain vs manual re-acquire vs device-disconnected / focus-permanent.
+doc.visibilityState = "visible";
+grant = true;
+const resumeStartCount = resumes.length;
+await android.acquireAndroidAudio("backing", "后台练琴曲");
+await android.acquireAndroidAudio("drill");
+const focusCountBeforeTransient = audio().length;
+
+// 1. Transient focus loss (resumable: true): pauses backing UI with resumable metadata,
+//    stops foreground drill/tuner, keeps backing focus lease alive so AUDIOFOCUS_GAIN can arrive.
+emit({ position: 12.4, keepBacking: false, reason: "focus-transient", resumable: true });
+assert.equal(interruptions.at(-1), 12.4);
+assert.equal(interruptionDetails.at(-1)?.reason, "focus-transient");
+assert.equal(interruptionDetails.at(-1)?.resumable, true);
+
+// Releasing foreground drill after transient loss MUST NOT drop backing's retained OS focus!
+android.releaseAndroidAudio("drill");
+await turn();
+assert.equal(audio().length, focusCountBeforeTransient, "transient loss must retain backing focus lease");
+
+// Duplicate transient focus loss keeps backing lease alive too.
+emit({ position: 12.4, keepBacking: false, reason: "focus-transient", resumable: true });
+assert.equal(audio().length, focusCountBeforeTransient);
+
+// 2. Native AUDIOFOCUS_GAIN resumes cleanly and delivers typed resume payload without extra focus IPC.
+emitResume({ scoreId: "song-r9", generation: 7, position: 12.4 });
+assert.equal(resumes.length, resumeStartCount + 1);
+assert.deepEqual(resumes.at(-1), { scoreId: "song-r9", generation: 7, position: 12.4 });
+assert.equal(audio().length, focusCountBeforeTransient, "focus-gain resume must not emit duplicate acquire IPC");
+
+// 3. If user manually resumes during transient pause (before focus-gain arrives),
+//    acquireAndroidAudio("backing") MUST re-request OS focus so Kotlin reclaims AudioFocusRequest.
+emit({ position: 15.0, keepBacking: false, reason: "focus-transient", resumable: true });
+const beforeManualReacquire = audio().length;
+await android.acquireAndroidAudio("backing", "后台练琴曲");
+assert.equal(audio().length, beforeManualReacquire + 1, "manual play during transient pause must re-request OS focus");
+assert.equal(audio().at(-1).args.acquire, true);
+
+// 4. Device disconnected (headphone unplug) & permanent focus loss clear backing lease cleanly.
+emit({ position: 18.2, keepBacking: false, reason: "device-disconnected", resumable: false });
+assert.equal(interruptionDetails.at(-1)?.reason, "device-disconnected");
+assert.equal(interruptionDetails.at(-1)?.resumable, false);
+const afterDisconnect = audio().length;
+android.releaseAndroidAudio("backing");
+await turn();
+assert.equal(audio().length, afterDisconnect, "device-disconnected already cleared backing lease");
+
+await android.acquireAndroidAudio("backing", "永久失焦曲");
+emit({ position: 20.0, keepBacking: false, reason: "focus-permanent", resumable: false });
+assert.equal(interruptionDetails.at(-1)?.reason, "focus-permanent");
+assert.equal(interruptionDetails.at(-1)?.resumable, false);
+const afterPermanent = audio().length;
+android.releaseAndroidAudio("backing");
+await turn();
+assert.equal(audio().length, afterPermanent, "focus-permanent already cleared backing lease");
+
 grant = false;
 await assert.rejects(android.acquireAndroidAudio("backing", "被拒绝"), /无法启动后台续播/);
 dispose();

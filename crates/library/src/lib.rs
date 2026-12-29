@@ -22,6 +22,7 @@ mod notebook;
 mod query;
 mod real_song;
 mod snapshots;
+mod validate;
 
 pub use backup::BackupSummary;
 pub use custom_chords::LibraryCustomChord;

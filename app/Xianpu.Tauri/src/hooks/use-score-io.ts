@@ -249,7 +249,7 @@ export function useScoreIo({
   }
 
   async function importFile(file: File) {
-    if (busyRef.current || scoreImport.isImporting()) {
+    if (busyRef.current || scoreActivation.isRestoring() || scoreImport.isImporting()) {
       message("其他任务正在进行，请稍后重试。", true);
       return;
     }
@@ -469,7 +469,7 @@ export function useScoreIo({
   }
 
   async function acceptAndroidPack(token: string, name: string): Promise<boolean> {
-    if (busyRef.current || androidIncomingInFlight.current || scoreImport.isImporting()) return false;
+    if (busyRef.current || scoreActivation.isRestoring() || androidIncomingInFlight.current || scoreImport.isImporting()) return false;
     androidIncomingInFlight.current = true;
     try {
       let accepted: boolean;

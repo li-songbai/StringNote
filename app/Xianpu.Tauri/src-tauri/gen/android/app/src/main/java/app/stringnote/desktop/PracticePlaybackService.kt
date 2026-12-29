@@ -26,7 +26,9 @@ class PracticePlaybackService : Service() {
     private var noisyRegistered = false
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) interrupt(this@PracticePlaybackService, serviceId)
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                interrupt(this@PracticePlaybackService, serviceId, REASON_DEVICE_DISCONNECTED)
+            }
         }
     }
 
@@ -66,7 +68,7 @@ class PracticePlaybackService : Service() {
         }
         serviceId = id
         if (intent?.action == PAUSE) {
-            interrupt(this, id)
+            interrupt(this, id, REASON_FOCUS_PERMANENT)
             return START_NOT_STICKY
         }
         runCatching {
@@ -74,8 +76,8 @@ class PracticePlaybackService : Service() {
             session?.release()
             val media = MediaSession(this, "StringNotePractice").also {
                 it.setCallback(object : MediaSession.Callback() {
-                    override fun onPause() = interrupt(this@PracticePlaybackService, id)
-                    override fun onStop() = interrupt(this@PracticePlaybackService, id)
+                    override fun onPause() = interrupt(this@PracticePlaybackService, id, REASON_FOCUS_PERMANENT)
+                    override fun onStop() = interrupt(this@PracticePlaybackService, id, REASON_FOCUS_PERMANENT)
                 })
                 it.setPlaybackState(PlaybackState.Builder()
                     .setActions(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
@@ -120,7 +122,7 @@ class PracticePlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) { interrupt(this, serviceId) }
+    override fun onTaskRemoved(rootIntent: Intent?) { interrupt(this, serviceId, REASON_FOCUS_PERMANENT) }
 
     override fun onDestroy() {
         starting = false
@@ -128,13 +130,15 @@ class PracticePlaybackService : Service() {
         session?.release()
         super.onDestroy()
         // An OS-initiated service stop must pause the native player too.
-        if (serviceId != 0L && currentId == serviceId) interrupt(this, serviceId)
+        if (serviceId != 0L && currentId == serviceId) interrupt(this, serviceId, REASON_FOCUS_PERMANENT)
     }
 
     companion object {
         private const val CHANNEL = "stringnote_practice_playback"
         private const val NOTIFICATION = 8741
         private const val PAUSE = "app.stringnote.desktop.PAUSE_PRACTICE"
+        const val REASON_FOCUS_PERMANENT = "focus-permanent"
+        const val REASON_DEVICE_DISCONNECTED = "device-disconnected"
         private val main = Handler(Looper.getMainLooper())
         private var nextId = 0L
         private var currentId = 0L
@@ -142,12 +146,12 @@ class PracticePlaybackService : Service() {
         private var ready = false
         private var title = ""
         private var startup: ((Long) -> Unit)? = null
-        private var stopped: (() -> Unit)? = null
+        private var stopped: ((String) -> Unit)? = null
 
         // This state and all callers are serialized on Android's main thread.
         fun active(id: Long = currentId) = id != 0L && id == currentId && ready
 
-        fun start(context: Context, song: String, onStop: () -> Unit, result: (Long) -> Unit) {
+        fun start(context: Context, song: String, onStop: (String) -> Unit, result: (Long) -> Unit) {
             end(context)
             val id = ++nextId
             currentId = id
@@ -164,7 +168,12 @@ class PracticePlaybackService : Service() {
             }
         }
 
-        fun end(context: Context, expected: Long = currentId, notify: Boolean = false) {
+        fun end(
+            context: Context,
+            expected: Long = currentId,
+            notify: Boolean = false,
+            reason: String = REASON_FOCUS_PERMANENT,
+        ) {
             if (expected == 0L || expected != currentId) return
             currentId = 0L
             ready = false
@@ -178,9 +187,10 @@ class PracticePlaybackService : Service() {
                 context.stopService(Intent(context, PracticePlaybackService::class.java))
             }
             started?.invoke(0)
-            if (notify) cancelled?.invoke()
+            if (notify) cancelled?.invoke(reason)
         }
 
-        private fun interrupt(context: Context, id: Long) = end(context, id, notify = true)
+        private fun interrupt(context: Context, id: Long, reason: String) =
+            end(context, id, notify = true, reason = reason)
     }
 }

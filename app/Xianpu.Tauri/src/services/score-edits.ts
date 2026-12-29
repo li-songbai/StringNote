@@ -29,11 +29,19 @@ type EditPorts = {
 export function createScoreEdits({ session, send, isBusy, perform, message, refreshLibrary }: EditPorts) {
   const queue = createSerialQueue();
   const mutateState = <K extends keyof Commands,>(...[command, args, feedback, expected]: Mutation<K>) => {
-    const { current: requested, generation } = session.getState();
+    const { current: requested, generation, writePaused } = session.getState();
+    if (writePaused) {
+      message("曲库恢复状态尚未核对，已暂停基于旧会话的写入。请先核对曲库状态。", true);
+      return Promise.resolve(undefined);
+    }
     if (!requested) return Promise.resolve(undefined);
     const target = expected ?? { id: requested.id };
     const run = async () => {
-      const { current: selected, generation: activeGeneration } = session.getState();
+      const { current: selected, generation: activeGeneration, writePaused: activePaused } = session.getState();
+      if (activePaused) {
+        message("曲库恢复状态尚未核对，已暂停基于旧会话的写入。请先核对曲库状态。", true);
+        return;
+      }
       if (!selected || activeGeneration !== generation || !matchesEditTarget(target, selected)) {
         message("曲谱或版本已变更，未保存。可复制草稿，再重新打开原曲编辑。", true);
         return;
@@ -87,6 +95,9 @@ export async function saveBackingSettings(
   settings: PracticeSettings,
   send: (request: PracticeSettings & ScoreRevision) => Promise<[number, BackingInfo]>,
 ) {
+  if (session.getState().writePaused) {
+    throw new Error("曲库恢复状态尚未核对，已暂停基于旧会话的写入。请先核对曲库状态。");
+  }
   if (!base.backing || session.getState().current !== base) throw new Error("曲谱或伴奏设置已变更，请重新确认。");
   const [revision, backing] = await send({ ...settings, id: base.id, revision: base.revision });
   if (!session.applyBacking(base, revision, backing)) {

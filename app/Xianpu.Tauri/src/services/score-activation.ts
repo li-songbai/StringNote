@@ -1,5 +1,10 @@
 import type { ActiveScoreSnapshot, Message, OpenScore } from "../api/score-types";
-import { IPC_ERROR_CODES, formatIpcErrorMessage, normalizeIpcError } from "../api/ipc-types";
+import {
+  IPC_ERROR_CODES,
+  NativeCommandError,
+  formatIpcErrorMessage,
+  normalizeIpcError,
+} from "../api/ipc-types";
 import type { ScoreSession } from "./score-session";
 
 export type ActivationReason =
@@ -14,6 +19,7 @@ export type ActivationReason =
   | "externalOpen"
   | "deleteFallback"
   | "legacyImport"
+  | "restore"
   | "reconcile";
 
 export type ActivationOutcome =
@@ -86,7 +92,87 @@ export interface DeleteScoreOptions {
 
 export interface ClearForRestoreOptions {
   allowStartupRestore?: boolean;
+  skipDraftCheck?: boolean;
 }
+
+export interface RestoreAuxiliaryTask {
+  key: string;
+  label: string;
+  /** Flush pending local edits to the current DB BEFORE native restore starts. */
+  prepare: () => Promise<void>;
+  /** Mark local cache stale immediately after DB commit (or uncertain outcome) so stale data never auto-saves. */
+  invalidateCache: () => void;
+  /** Reload fresh state from the restored DB; only re-enables auto-save on success. */
+  refresh: () => Promise<void>;
+  /** Always-run cleanup (e.g. releasing temporary edit lock) after restore flow finishes. */
+  cleanup?: () => void;
+}
+
+export interface RestoreRefreshFailure {
+  key: string;
+  label: string;
+  error: NativeCommandError;
+}
+
+export interface NativeRestoreCommitPayload {
+  committed: boolean;
+  playbackCleared?: boolean;
+  playbackCleanupWarning?: string | null;
+}
+
+export interface RunLibraryRestoreOptions<T extends NativeRestoreCommitPayload> {
+  /** Skip `ports.beforeSwitch` when the caller already protected & confirmed drafts outside the exclusive lock. */
+  skipDraftCheck?: boolean;
+  /** Optional pre-commit step (e.g. reading upload bytes) run before invoking native restore. */
+  prepareBeforeCommit?: () => Promise<void>;
+  /** Auxiliary stores flushed pre-commit, invalidated immediately on commit, and refreshed independently post-commit. */
+  auxiliaryTasks?: RestoreAuxiliaryTask[];
+  /** Single native DB restore invocation. */
+  commitRestore: (activationSeq: number) => Promise<T>;
+  /** Re-enable startup score auto-selection ONLY after DB commit is confirmed. */
+  allowStartupRestore?: boolean;
+  /** Refresh library catalog immediately on DB commit or uncertain reconciliation. */
+  onRefreshLibrary?: () => void;
+  /** Refresh snapshot list immediately on DB commit or uncertain reconciliation. */
+  onRefreshSnapshots?: () => void;
+}
+
+export type LibraryRestoreOutcome<T extends NativeRestoreCommitPayload> =
+  | {
+      status: "committed";
+      committed: true;
+      result: T;
+      playbackCleared: boolean;
+      playbackCleanupWarning: string | null;
+      failedRefreshes: RestoreRefreshFailure[];
+      retryFailedRefreshes: () => Promise<RestoreRefreshFailure[]>;
+    }
+  | {
+      status: "cancelled";
+      committed: false;
+      reason: "draft_blocked" | "in_flight";
+    }
+  | {
+      status: "pre_commit_failed";
+      committed: false;
+      phase: "prepare" | "commit";
+      error: NativeCommandError;
+    }
+  | {
+      status: "uncertain_reconciled";
+      committed: "unknown";
+      nativeChanged: boolean;
+      error: NativeCommandError;
+      failedRefreshes: RestoreRefreshFailure[];
+      retryFailedRefreshes: () => Promise<RestoreRefreshFailure[]>;
+    }
+  | {
+      status: "uncertain_pending";
+      committed: "unknown";
+      writePaused: true;
+      error: NativeCommandError;
+      reconcile: () => Promise<LibraryRestoreOutcome<T>>;
+    };
 
 export interface RefreshActiveOptions {
   successMessage?: string | ((updated: OpenScore) => string);
@@ -95,6 +181,27 @@ export interface RefreshActiveOptions {
 }
 
 const MAX_NATIVE_SYNC_ATTEMPTS = 2;
+
+const CONFIRMED_PRE_COMMIT_RESTORE_CODES = new Set<string>([
+  IPC_ERROR_CODES.RESTORE_REJECTED,
+  IPC_ERROR_CODES.VALIDATION,
+  IPC_ERROR_CODES.FILE_ERROR,
+  IPC_ERROR_CODES.CANCELLED,
+  IPC_ERROR_CODES.VERSION_CONFLICT,
+]);
+
+function isConfirmedPreCommitRestoreError(error: unknown): boolean {
+  const code = normalizeIpcError(error).code;
+  return code !== null && CONFIRMED_PRE_COMMIT_RESTORE_CODES.has(code);
+}
+
+function isConfirmedNativeCommitPayload(value: unknown): value is NativeRestoreCommitPayload {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && (value as { committed?: unknown }).committed === true,
+  );
+}
 
 function isConfirmedScoreNotFoundError(error: unknown): boolean {
   return normalizeIpcError(error).code === IPC_ERROR_CODES.SCORE_NOT_FOUND;
@@ -116,6 +223,9 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
   let hasExplicitActivation = false;
   let startupAttempted = false;
   let startupInFlight = false;
+  let restoreInFlight = false;
+  let restoreEpoch = 0;
+  const isRestoring = () => restoreInFlight || ports.session.getState().writePaused;
   let inFlightSwitches = 0;
   const listeners = new Set<() => void>();
 
@@ -302,21 +412,25 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
   }
 
   async function openScore(id: string, options: OpenScoreOptions = {}): Promise<ActivationOutcome> {
+    if (isRestoring()) return { status: "stale" };
+    const startRestoreEpoch = restoreEpoch;
     const reason = options.reason ?? "library";
     const recordRecent = options.recordRecent ?? true;
     const draft = await runDraftCheck(reason, id, options.skipDraftCheck);
     if (!draft.ok) return draft.cancelled ? { status: "cancelled" } : { status: "stale" };
+    if (isRestoring() || startRestoreEpoch !== restoreEpoch) return { status: "stale" };
     hasExplicitActivation = true;
 
     return trackSwitch(async () => {
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) return { status: "stale" };
       if (!nativeSeqSynced) {
         await ensureNativeSeqSynced();
-        if (draft.token !== latestCommittedIntent) return { status: "stale" };
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch || draft.token !== latestCommittedIntent) return { status: "stale" };
       }
       const seq = nextNativeSeq(true);
       try {
         const opened = await ports.openLibraryScore(id, seq);
-        if (seq !== latestSeq) return { status: "stale" };
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch || seq !== latestSeq) return { status: "stale" };
         if (opened.activated === false) {
           return await reconcileNative(seq, new Error("曲谱切换未生效，已重新核对当前曲谱。"), options.silentError);
         }
@@ -330,7 +444,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         }
         return { status: "activated", score: opened };
       } catch (error) {
-        if (seq !== latestSeq) return { status: "stale" };
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch || seq !== latestSeq) return { status: "stale" };
         return await reconcileNative(seq, error, options.silentError);
       }
     });
@@ -341,16 +455,17 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     options: RestoreStartupOptions = {},
   ): Promise<ActivationOutcome> {
     const unique = [...new Set(candidates.filter(Boolean))];
-    if (!unique.length || hasExplicitActivation || startupAttempted || startupInFlight || ports.session.getState().current) {
+    if (!unique.length || isRestoring() || hasExplicitActivation || startupAttempted || startupInFlight || ports.session.getState().current) {
       return { status: "stale" };
     }
+    const startRestoreEpoch = restoreEpoch;
     startupAttempted = true;
     startupInFlight = true;
     try {
       return await trackSwitch(async () => {
         if (!nativeSeqSynced) {
           const sync = await ensureNativeSeqSynced();
-          if (hasExplicitActivation || ports.session.getState().current) {
+          if (isRestoring() || startRestoreEpoch !== restoreEpoch || hasExplicitActivation || ports.session.getState().current) {
             return { status: "stale" };
           }
           if (!sync.synced) {
@@ -361,7 +476,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         }
         let retriedStaleSync = false;
         for (let index = 0; index < unique.length; index += 1) {
-          if (hasExplicitActivation || ports.session.getState().current) {
+          if (isRestoring() || startRestoreEpoch !== restoreEpoch || hasExplicitActivation || ports.session.getState().current) {
             return { status: "stale" };
           }
           const candidateId = unique[index];
@@ -369,7 +484,9 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
           try {
             const opened = await ports.openLibraryScore(candidateId, seq);
             if (
-              hasExplicitActivation
+              isRestoring()
+              || startRestoreEpoch !== restoreEpoch
+              || hasExplicitActivation
               || ports.session.getState().current
               || seq !== latestSeq
               || opened.activated === false
@@ -380,7 +497,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
             return { status: "activated", score: opened };
           } catch (error) {
             const normalizedError = normalizeIpcError(error);
-            if (hasExplicitActivation || seq !== latestSeq) {
+            if (isRestoring() || startRestoreEpoch !== restoreEpoch || hasExplicitActivation || seq !== latestSeq) {
               return { status: "stale" };
             }
             if (isConfirmedScoreNotFoundError(normalizedError)) {
@@ -394,7 +511,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
             if (isStaleActivationError(normalizedError) && !retriedStaleSync) {
               retriedStaleSync = true;
               const resync = await syncNativeSeqOnce();
-              if (hasExplicitActivation || ports.session.getState().current || seq !== latestSeq) {
+              if (isRestoring() || startRestoreEpoch !== restoreEpoch || hasExplicitActivation || ports.session.getState().current || seq !== latestSeq) {
                 return { status: "stale" };
               }
               if (resync.synced && nativeSeq > seq) {
@@ -424,16 +541,20 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     runImport: (activationSeq: number) => Promise<OpenScore | null>,
     options: ActivateImportedOptions = {},
   ): Promise<ActivationOutcome> {
+    if (isRestoring()) return { status: "stale" };
+    const startRestoreEpoch = restoreEpoch;
     const reason = options.reason ?? "import";
     const recordRecent = options.recordRecent ?? true;
     const draft = await runDraftCheck(reason, undefined, options.skipDraftCheck);
     if (!draft.ok) return draft.cancelled ? { status: "cancelled" } : { status: "stale" };
+    if (isRestoring() || startRestoreEpoch !== restoreEpoch) return { status: "stale" };
     hasExplicitActivation = true;
 
     return trackSwitch(async () => {
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) return { status: "stale" };
       if (!nativeSeqSynced) {
         await ensureNativeSeqSynced();
-        if (draft.token !== latestCommittedIntent) return { status: "stale" };
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch || draft.token !== latestCommittedIntent) return { status: "stale" };
       }
       const seq = nextNativeSeq(true);
       try {
@@ -441,6 +562,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         if (!result) {
           return { status: "cancelled" };
         }
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch) return { status: "stale" };
         (options.onRefreshLibrary ?? ports.onRefreshLibrary)?.();
         if (seq !== latestSeq || result.activated === false) {
           const title = result.score.Title?.trim() || "未命名曲谱";
@@ -466,7 +588,7 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
         }
         return { status: "activated", score: result };
       } catch (error) {
-        if (seq !== latestSeq) return { status: "stale" };
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch || seq !== latestSeq) return { status: "stale" };
         return await reconcileNative(seq, error);
       }
     });
@@ -476,6 +598,12 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     target: { id: string; revision: number; title?: string },
     options: DeleteScoreOptions,
   ): Promise<DeleteOutcome> {
+    if (isRestoring()) {
+      const error = normalizeIpcError("曲库正在恢复，请稍后再删除曲谱。");
+      ports.message(error.message, true);
+      return { status: "failed", error };
+    }
+    const startRestoreEpoch = restoreEpoch;
     const title = target.title?.trim() || "未命名歌曲";
     const wasCurrent = ports.session.getState().current?.id === target.id;
     const intentToken = wasCurrent ? ++intentCounter : null;
@@ -485,8 +613,18 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     }
 
     return trackSwitch(async () => {
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) {
+        const error = normalizeIpcError("曲库正在恢复，请稍后再删除曲谱。");
+        ports.message(error.message, true);
+        return { status: "failed", error };
+      }
       if (wasCurrent && !nativeSeqSynced) {
         await ensureNativeSeqSynced();
+      }
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) {
+        const error = normalizeIpcError("曲库正在恢复，请稍后再删除曲谱。");
+        ports.message(error.message, true);
+        return { status: "failed", error };
       }
       const supersededBeforeDelete = wasCurrent && intentToken !== latestCommittedIntent;
       const deleteSeq = wasCurrent && !supersededBeforeDelete ? nextNativeSeq(true) : null;
@@ -494,9 +632,16 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
       try {
         await ports.deleteLibraryScore(target.id, target.revision);
       } catch (error) {
+        if (isRestoring() || startRestoreEpoch !== restoreEpoch) {
+          return { status: "failed", error: normalizeIpcError(error) };
+        }
         const normalizedError = normalizeIpcError(error);
         ports.message(normalizedError.message, true);
         return { status: "failed", error: normalizedError };
+      }
+
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) {
+        return { status: wasCurrent ? "deleted_active" : "deleted_background" };
       }
 
       options.onDeleted?.(target.id);
@@ -556,23 +701,384 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
   async function clearForRestore<T>(
     runRestore: (activationSeq: number) => Promise<T>,
     options: ClearForRestoreOptions = {},
-  ): Promise<T> {
-    const token = ++intentCounter;
-    latestCommittedIntent = token;
-    hasExplicitActivation = true;
-    return trackSwitch(async () => {
-      if (!nativeSeqSynced) {
-        await ensureNativeSeqSynced();
+  ): Promise<T | undefined> {
+    if (isRestoring()) {
+      return undefined;
+    }
+    restoreInFlight = true;
+    try {
+      // Run draft protection BEFORE `trackSwitch` so `isSwitching()` stays false while
+      // inline lyric drafts flush via `mutate(...)`, avoiding self-blocking deadlocks (R8).
+      if (!options.skipDraftCheck && ports.beforeSwitch) {
+        const ok = await ports.beforeSwitch({
+          current: ports.session.getState().current,
+          reason: "restore",
+        });
+        if (!ok) {
+          return undefined;
+        }
       }
-      const seq = nextNativeSeq(true);
-      const result = await runRestore(seq);
-      clearSessionState("restore");
-      if (options.allowStartupRestore) {
-        hasExplicitActivation = false;
-        startupAttempted = false;
+      const token = ++intentCounter;
+      latestCommittedIntent = token;
+      hasExplicitActivation = true;
+      return await trackSwitch(async () => {
+        if (!nativeSeqSynced) {
+          await ensureNativeSeqSynced();
+        }
+        const seq = nextNativeSeq(true);
+        const result = await runRestore(seq);
+        restoreEpoch += 1;
+        clearSessionState("restore");
+        if (options.allowStartupRestore) {
+          hasExplicitActivation = false;
+          startupAttempted = false;
+        }
+        return result;
+      });
+    } finally {
+      restoreInFlight = false;
+    }
+  }
+
+  async function runAuxiliaryRefreshBatch(
+    tasks: RestoreAuxiliaryTask[],
+  ): Promise<RestoreRefreshFailure[]> {
+    const failures: RestoreRefreshFailure[] = [];
+    for (const task of tasks) {
+      try {
+        await task.refresh();
+      } catch (error) {
+        failures.push({
+          key: task.key,
+          label: task.label,
+          error: normalizeIpcError(error),
+        });
       }
-      return result;
-    });
+    }
+    return failures;
+  }
+
+  function buildRetryFailedRefreshes(
+    allTasks: RestoreAuxiliaryTask[],
+    initialFailures: RestoreRefreshFailure[],
+  ) {
+    let pendingKeys = new Set(initialFailures.map((item) => item.key));
+    return async (): Promise<RestoreRefreshFailure[]> => {
+      const toRetry = allTasks.filter((task) => pendingKeys.has(task.key));
+      if (!toRetry.length) return [];
+      const nextFailures = await runAuxiliaryRefreshBatch(toRetry);
+      pendingKeys = new Set(nextFailures.map((item) => item.key));
+      return nextFailures;
+    };
+  }
+
+  /**
+   * Staged library restore (R7):
+   * 1. Pre-commit preparation (auxiliary flushes + optional upload read). Any failure preserves
+   *    the current library, active session, and caches with zero session clears.
+   * 2. Single native DB restore commit. Confirmed pre-commit rejections (`RESTORE_REJECTED`, etc.)
+   *    preserve current session; confirmed commits immediately invalidate old session, stale
+   *    in-flight requests, and auxiliary caches, refresh library/snapshots, then refresh each
+   *    auxiliary store independently with targeted retry (never re-running DB restore).
+   * 3. Interrupted/uncertain native responses immediately pause old-session writes and invalidate
+   *    stale auxiliary caches, then reconcile live library & native `active_playback_score` without
+   *    blindly retrying restore or assuming the DB is unchanged.
+   */
+  async function runLibraryRestore<T extends NativeRestoreCommitPayload>(
+    options: RunLibraryRestoreOptions<T>,
+  ): Promise<LibraryRestoreOutcome<T>> {
+    if (isRestoring()) {
+      return {
+        status: "cancelled",
+        committed: false,
+        reason: "in_flight",
+      };
+    }
+    restoreInFlight = true;
+    const auxiliaryTasks = options.auxiliaryTasks ?? [];
+    const preparedTasks: RestoreAuxiliaryTask[] = [];
+    const runCleanups = () => {
+      for (let i = preparedTasks.length - 1; i >= 0; i -= 1) {
+        try {
+          preparedTasks[i].cleanup?.();
+        } catch {
+          // Best-effort unlock cleanup after restore stage completes or aborts.
+        }
+      }
+      preparedTasks.length = 0;
+    };
+
+    try {
+      // Phase 0 (R8): Draft protection runs BEFORE `trackSwitch` so `isSwitching()` does not
+      // reject pending lyric-draft flushes while `isRestoring()` already isolates duplicate
+      // restores and conflicting score switches/imports/deletes.
+      if (!options.skipDraftCheck && ports.beforeSwitch) {
+        let draftOk: boolean;
+        try {
+          draftOk = await ports.beforeSwitch({
+            current: ports.session.getState().current,
+            reason: "restore",
+          });
+        } catch (error) {
+          return {
+            status: "pre_commit_failed",
+            committed: false,
+            phase: "prepare",
+            error: normalizeIpcError(error),
+          };
+        }
+        if (!draftOk) {
+          return {
+            status: "cancelled",
+            committed: false,
+            reason: "draft_blocked",
+          };
+        }
+      }
+
+      return await trackSwitch(async () => {
+        try {
+          // Phase 1: Pre-commit preparation (preserve flush order across auxiliary stores).
+          try {
+            for (const task of auxiliaryTasks) {
+              await task.prepare();
+              preparedTasks.push(task);
+            }
+            if (options.prepareBeforeCommit) {
+              await options.prepareBeforeCommit();
+            }
+          } catch (error) {
+            return {
+              status: "pre_commit_failed",
+              committed: false,
+              phase: "prepare",
+              error: normalizeIpcError(error),
+            };
+          }
+
+          // Snapshot baseline before invoking native commit for uncertain-response reconciliation.
+          let preRestoreSnapshot: ActiveScoreSnapshot | null = null;
+          try {
+            preRestoreSnapshot = await ports.getActiveScore();
+            adoptNativeSeqFloor(preRestoreSnapshot?.activationSeq);
+            nativeSeqSynced = true;
+          } catch {
+            if (!nativeSeqSynced) {
+              await ensureNativeSeqSynced();
+            }
+          }
+          const preRestoreCurrent = ports.session.getState().current;
+          const preRestoreScoreId = preRestoreCurrent?.id ?? null;
+          const preRestoreRevision = preRestoreCurrent?.revision ?? null;
+          const preRestoreTitle = preRestoreCurrent?.score.Title ?? null;
+
+          const prevHasExplicit = hasExplicitActivation;
+          const token = ++intentCounter;
+          latestCommittedIntent = token;
+          const seq = nextNativeSeq(true);
+
+          // Phase 2: Single native DB commit invocation.
+          let rawResult: T;
+          try {
+            rawResult = await options.commitRestore(seq);
+          } catch (error) {
+            const normalized = normalizeIpcError(error);
+            if (isConfirmedPreCommitRestoreError(normalized)) {
+              hasExplicitActivation = prevHasExplicit;
+              return {
+                status: "pre_commit_failed",
+                committed: false,
+                phase: "commit",
+                error: normalized,
+              };
+            }
+            // Phase 4: Interrupted / ambiguous native response — NEVER assume DB unchanged
+            // and NEVER blindly retry DB restore.
+            return await handleUncertainRestore<T>(
+              seq,
+              preRestoreSnapshot,
+              preRestoreScoreId,
+              preRestoreRevision,
+              preRestoreTitle,
+              normalized,
+              auxiliaryTasks,
+              options.onRefreshLibrary,
+              options.onRefreshSnapshots,
+            );
+          }
+
+          if (!isConfirmedNativeCommitPayload(rawResult)) {
+            return await handleUncertainRestore<T>(
+              seq,
+              preRestoreSnapshot,
+              preRestoreScoreId,
+              preRestoreRevision,
+              preRestoreTitle,
+              normalizeIpcError("原生恢复回包缺少提交确认标志，无法确认是否已提交。"),
+              auxiliaryTasks,
+              options.onRefreshLibrary,
+              options.onRefreshSnapshots,
+            );
+          }
+
+          // Phase 3: DB is COMMITTED.
+          // Immediately invalidate stale auxiliary caches, clear old session & advance intent/seq,
+          // and refresh library + snapshots BEFORE awaiting independent auxiliary reloads.
+          restoreEpoch += 1;
+          for (const task of auxiliaryTasks) {
+            task.invalidateCache();
+          }
+          latestCommittedIntent = ++intentCounter;
+          clearSessionState("restore");
+          if (options.allowStartupRestore) {
+            hasExplicitActivation = false;
+            startupAttempted = false;
+          }
+          (options.onRefreshLibrary ?? ports.onRefreshLibrary)?.();
+          options.onRefreshSnapshots?.();
+
+          const failedRefreshes = await runAuxiliaryRefreshBatch(auxiliaryTasks);
+          const retryFailedRefreshes = buildRetryFailedRefreshes(auxiliaryTasks, failedRefreshes);
+          const playbackCleared = rawResult.playbackCleared !== false;
+          const playbackCleanupWarning =
+            typeof rawResult.playbackCleanupWarning === "string" && rawResult.playbackCleanupWarning.trim()
+              ? rawResult.playbackCleanupWarning.trim()
+              : playbackCleared
+                ? null
+                : "曲库已恢复，但清理旧播放状态失败。";
+
+          return {
+            status: "committed",
+            committed: true,
+            result: rawResult,
+            playbackCleared,
+            playbackCleanupWarning,
+            failedRefreshes,
+            retryFailedRefreshes,
+          };
+        } finally {
+          runCleanups();
+        }
+      });
+    } finally {
+      restoreInFlight = false;
+    }
+  }
+
+  async function handleUncertainRestore<T extends NativeRestoreCommitPayload>(
+    restoreSeq: number,
+    preRestoreSnapshot: ActiveScoreSnapshot | null,
+    preRestoreScoreId: string | null,
+    preRestoreRevision: number | null,
+    preRestoreTitle: string | null,
+    originalError: NativeCommandError,
+    auxiliaryTasks: RestoreAuxiliaryTask[],
+    onRefreshLibrary?: () => void,
+    onRefreshSnapshots?: () => void,
+  ): Promise<LibraryRestoreOutcome<T>> {
+    // Immediately pause writes depending on old session and block stale auxiliary auto-saves.
+    const pendingEpoch = ++restoreEpoch;
+    ports.session.setWritePaused(true);
+    for (const task of auxiliaryTasks) {
+      task.invalidateCache();
+    }
+    latestCommittedIntent = ++intentCounter;
+    nextNativeSeq(true);
+
+    const reconcile = async (): Promise<LibraryRestoreOutcome<T>> => {
+      if (pendingEpoch !== restoreEpoch || !ports.session.getState().writePaused) {
+        return { status: "cancelled", committed: false, reason: "in_flight" };
+      }
+      (onRefreshLibrary ?? ports.onRefreshLibrary)?.();
+      onRefreshSnapshots?.();
+      let snap: ActiveScoreSnapshot;
+      try {
+        snap = await ports.getActiveScore();
+        adoptNativeSeqFloor(snap?.activationSeq);
+        nativeSeqSynced = true;
+      } catch {
+        ports.session.setWritePaused(true);
+        return {
+          status: "uncertain_pending",
+          committed: "unknown",
+          writePaused: true,
+          error: originalError,
+          reconcile,
+        };
+      }
+
+      const nativePlaybackChanged =
+        snap.scoreId === null
+        || snap.activationSeq >= restoreSeq
+        || (preRestoreSnapshot !== null && snap.nativeEpoch !== preRestoreSnapshot.nativeEpoch)
+        || snap.scoreId !== preRestoreScoreId;
+
+      if (snap.scoreId === null) {
+        clearSessionState("restore");
+        const failedRefreshes = await runAuxiliaryRefreshBatch(auxiliaryTasks);
+        return {
+          status: "uncertain_reconciled",
+          committed: "unknown",
+          nativeChanged: nativePlaybackChanged,
+          error: originalError,
+          failedRefreshes,
+          retryFailedRefreshes: buildRetryFailedRefreshes(auxiliaryTasks, failedRefreshes),
+        };
+      }
+
+      // Even if native active score ID still matches the old ID, we MUST reload from the
+      // live database to verify content/revision and establish a fresh session generation.
+      const reconcileSeq = nextNativeSeq(false);
+      try {
+        const reloaded = await ports.openLibraryScore(snap.scoreId, reconcileSeq);
+        if (reloaded.activated === false || !reloaded.score || reloaded.id !== snap.scoreId) {
+          throw new Error("Restore reconciliation superseded");
+        }
+        const changedInDb =
+          nativePlaybackChanged
+          || reloaded.id !== preRestoreScoreId
+          || reloaded.revision !== preRestoreRevision
+          || reloaded.score.Title !== preRestoreTitle;
+        ports.session.open(reloaded);
+        try {
+          ports.onCommitted?.(reloaded, { reason: "reconcile", recordRecent: false });
+        } catch {
+          // Session already reflects the reconciled native score.
+        }
+        const failedRefreshes = await runAuxiliaryRefreshBatch(auxiliaryTasks);
+        return {
+          status: "uncertain_reconciled",
+          committed: "unknown",
+          nativeChanged: changedInDb,
+          error: originalError,
+          failedRefreshes,
+          retryFailedRefreshes: buildRetryFailedRefreshes(auxiliaryTasks, failedRefreshes),
+        };
+      } catch (reopenError) {
+        if (isConfirmedScoreNotFoundError(reopenError)) {
+          clearSessionState("restore");
+          const failedRefreshes = await runAuxiliaryRefreshBatch(auxiliaryTasks);
+          return {
+            status: "uncertain_reconciled",
+            committed: "unknown",
+            nativeChanged: true,
+            error: originalError,
+            failedRefreshes,
+            retryFailedRefreshes: buildRetryFailedRefreshes(auxiliaryTasks, failedRefreshes),
+          };
+        }
+        ports.session.setWritePaused(true);
+        return {
+          status: "uncertain_pending",
+          committed: "unknown",
+          writePaused: true,
+          error: originalError,
+          reconcile,
+        };
+      }
+    };
+
+    return await reconcile();
   }
 
   async function refreshActiveScore(
@@ -580,14 +1086,15 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     runRefresh: (activationSeq: number) => Promise<OpenScore>,
     options: RefreshActiveOptions = {},
   ): Promise<RefreshOutcome> {
-    if (ports.session.getState().current !== base) {
+    if (isRestoring() || ports.session.getState().current !== base) {
       ports.message("曲谱或版本已切换，未刷新原曲。", true);
       return { status: "saved_not_activated", score: base };
     }
+    const startRestoreEpoch = restoreEpoch;
     const baselineIntent = latestCommittedIntent;
     if (!nativeSeqSynced) {
       await ensureNativeSeqSynced();
-      if (ports.session.getState().current !== base || latestCommittedIntent !== baselineIntent) {
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch || ports.session.getState().current !== base || latestCommittedIntent !== baselineIntent) {
         ports.message("曲谱或版本已切换，未刷新原曲。", true);
         return { status: "saved_not_activated", score: base };
       }
@@ -595,6 +1102,9 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     const seq = nextNativeSeq(true);
     try {
       const updated = await runRefresh(seq);
+      if (isRestoring() || startRestoreEpoch !== restoreEpoch) {
+        return { status: "saved_not_activated", score: updated };
+      }
       (options.onRefreshLibrary ?? ports.onRefreshLibrary)?.();
       if (
         seq !== latestSeq
@@ -638,10 +1148,12 @@ export function createScoreActivation(ports: ScoreActivationPorts) {
     activateImported,
     deleteScore,
     clearForRestore,
+    runLibraryRestore,
     refreshActiveScore,
-    reconcileWithNative: () => reconcileNative(null),
+    reconcileWithNative: async (): Promise<ActivationOutcome> => isRestoring() ? { status: "stale" } : reconcileNative(null),
     markExplicitActivation,
     resetStartupRestore,
+    isRestoring,
     isSwitching: () => inFlightSwitches > 0,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

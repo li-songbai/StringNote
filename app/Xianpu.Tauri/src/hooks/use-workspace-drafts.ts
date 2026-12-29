@@ -9,6 +9,7 @@ import {
   resolvePracticeReturnState,
   type PracticeReturnTarget,
 } from "@/services/workspace-controller";
+import type { ActivationReason } from "@/services/score-activation";
 import type { PracticePrimaryMode, StudioMode } from "@/api/studio-types";
 
 export interface UseWorkspaceDraftsOptions {
@@ -82,18 +83,72 @@ export function useWorkspaceDrafts({
     return false;
   }, [message]);
 
-  const prepareSongSwitch = useCallback(async (): Promise<boolean> => {
+  const prepareSongSwitch = useCallback(async (reason?: ActivationReason): Promise<boolean> => {
+    const isRestore = reason === "restore";
     return checkSongSwitchDrafts({
+      reason: isRestore ? "restore" : "switch",
       hasLibraryEditModal: () => hasLibraryEditRef.current(),
       flushLyricDraft,
       getArrangementDraft: () => arrangementDraftRef.current,
-      confirmDiscardArrangement: () => confirm("段落编排改动尚未应用，确定放弃本次编排并切换曲谱吗？", {
-        title: "未应用的段落编排",
-        kind: "warning",
-      }),
+      confirmDiscardArrangement: () => confirm(
+        isRestore
+          ? "当前曲谱有未应用的段落编排改动。恢复曲库将替换当前曲谱，确定放弃本次编排并继续恢复吗？"
+          : "段落编排改动尚未应用，确定放弃本次编排并切换曲谱吗？",
+        {
+          title: isRestore ? "恢复前放弃未应用的段落编排" : "未应用的段落编排",
+          kind: "warning",
+        },
+      ),
       notifyBlocked: (text) => message(text, true),
     });
   }, [flushLyricDraft, hasLibraryEditRef, message]);
+
+  /**
+   * Pre-confirmation draft protection for whole-library restore (R8):
+   * - Runs OUTSIDE the exclusive workspace lock so pending lyric drafts flush cleanly.
+   * - Blocks if a library edit modal is open or lyric save fails.
+   * - Prompts with restore-specific wording when arrangement edits are unapplied,
+   *   WITHOUT discarding them before the user accepts the final restore confirmation.
+   */
+  const prepareLibraryRestore = useCallback(async (): Promise<boolean> => {
+    return checkSongSwitchDrafts(
+      {
+        reason: "restore",
+        hasLibraryEditModal: () => hasLibraryEditRef.current(),
+        flushLyricDraft,
+        getArrangementDraft: () => arrangementDraftRef.current,
+        confirmDiscardArrangement: () => confirm(
+          "当前曲谱有未应用的段落编排改动。恢复曲库将替换当前曲谱，是否放弃本次编排并进入恢复确认？",
+          {
+            title: "恢复前确认段落编排",
+            kind: "warning",
+          },
+        ),
+        notifyBlocked: (text) => message(text, true),
+      },
+      { deferArrangementDiscard: true },
+    );
+  }, [flushLyricDraft, hasLibraryEditRef, message]);
+
+  /**
+   * Re-check modal & lyric draft right after final confirmation and right before
+   * entering the exclusive restore lock, still leaving unapplied arrangement intact
+   * until the exclusive lock is actually acquired.
+   */
+  const recheckRestoreDrafts = useCallback(async (): Promise<boolean> => {
+    if (hasLibraryEditRef.current()) {
+      message("请先保存或关闭当前的曲谱信息或歌词编辑弹窗，再恢复曲库。", true);
+      return false;
+    }
+    return flushLyricDraft();
+  }, [flushLyricDraft, hasLibraryEditRef, message]);
+
+  const discardArrangementDraft = useCallback(() => {
+    const arrangement = arrangementDraftRef.current;
+    if (arrangement?.dirty) {
+      arrangement.discard();
+    }
+  }, []);
 
   const openTabEditorAt = useCallback((section: number, bar = 0) => {
     setTabInitialBar(bar);
@@ -175,6 +230,9 @@ export function useWorkspaceDrafts({
     handleArrangementDraftChange,
     checkPublishedScore,
     prepareSongSwitch,
+    prepareLibraryRestore,
+    recheckRestoreDrafts,
+    discardArrangementDraft,
     practiceTabCursor,
     practiceTabCursorRef,
     updatePracticeTabCursor,

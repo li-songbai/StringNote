@@ -178,8 +178,10 @@ pub(crate) fn platform_capabilities() -> PlatformCapabilities {
 #[derive(Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AndroidAudioPause {
-    position: Option<f64>,
-    keep_backing: bool,
+    pub(crate) position: Option<f64>,
+    pub(crate) keep_backing: bool,
+    pub(crate) reason: &'static str,
+    pub(crate) resumable: bool,
 }
 
 #[tauri::command(async)]

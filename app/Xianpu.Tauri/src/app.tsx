@@ -396,28 +396,39 @@ export function App() {
   }, [notifySidebarResizedByUser]);
 
   // Core transaction helpers (backed by scoped & exclusive resource coordinator)
-  const perform = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+  const writesPaused = useCallback(() => {
+    if (!scoreSession.getState().writePaused) return false;
+    message("请先在设置中核对曲库状态。", true);
+    return true;
+  }, [message]);
+
+  const perform = useCallback(async <T,>(action: () => Promise<T>, intent?: "reconcile-restore" | "stop-preview"): Promise<T | undefined> => {
+    if (!intent && writesPaused()) return undefined;
     const result = await resourceCoordinator.runExclusive("workspace-action", async () => {
       try { return await action(); }
       catch (error) { message(String(error), true); return undefined; }
     });
     return result.ran ? result.value : undefined;
-  }, [message, resourceCoordinator]);
+  }, [message, resourceCoordinator, writesPaused]);
 
   const runExclusive = useCallback(async <T,>(
     action: () => Promise<T>,
   ): Promise<{ ran: false } | { ran: true; value: T }> => {
+    if (writesPaused()) return { ran: false };
     const result = await resourceCoordinator.runExclusive("workspace-exclusive", action);
     return result.ran ? { ran: true, value: result.value } : { ran: false };
-  }, [resourceCoordinator]);
+  }, [resourceCoordinator, writesPaused]);
 
   const runScoped = useCallback(async <T,>(
     resourceKey: string,
     action: () => Promise<T>,
-  ): Promise<ScopedRunResult<T>> => resourceCoordinator.runScoped(resourceKey, action), [resourceCoordinator]);
+  ): Promise<ScopedRunResult<T>> => {
+    if (writesPaused()) return { ran: false, reason: "exclusive" };
+    return resourceCoordinator.runScoped(resourceKey, action);
+  }, [resourceCoordinator, writesPaused]);
 
   const activationPortsRef = useRef({
-    beforeSwitch: async () => true,
+    beforeSwitch: async (_ctx: { current: OpenScore | null; targetId?: string; reason: ActivationReason }) => true,
     onCommitted: (_opened: OpenScore, _ctx: { reason: ActivationReason; recordRecent: boolean }) => {},
     onCleared: () => {},
     onRefreshLibrary: () => {},
@@ -428,7 +439,7 @@ export function App() {
     openLibraryScore: (id, seq) => openLibraryScoreCommand(id, seq),
     deleteLibraryScore: (id, revision) => deleteLibraryScoreCommand(id, revision),
     getActiveScore: () => activePlaybackScoreCommand(),
-    beforeSwitch: () => activationPortsRef.current.beforeSwitch(),
+    beforeSwitch: (ctx) => activationPortsRef.current.beforeSwitch(ctx),
     onCommitted: (opened, ctx) => activationPortsRef.current.onCommitted(opened, ctx),
     onCleared: () => activationPortsRef.current.onCleared(),
     onRefreshLibrary: () => activationPortsRef.current.onRefreshLibrary(),
@@ -529,7 +540,7 @@ export function App() {
   }, [notifyScoreCleared, resetTransientScoreUi]);
 
   activationPortsRef.current = {
-    beforeSwitch: drafts.prepareSongSwitch,
+    beforeSwitch: (ctx) => drafts.prepareSongSwitch(ctx.reason),
     onCommitted: applyOpenedUi,
     onCleared: handleScoreClearedUi,
     onRefreshLibrary: refreshLibrary,
@@ -590,6 +601,9 @@ export function App() {
     mutate,
     scoreActivation,
     backingBinding: scoreIo.backingBinding,
+    prepareLibraryRestore: drafts.prepareLibraryRestore,
+    recheckRestoreDrafts: drafts.recheckRestoreDrafts,
+    discardArrangementDraft: drafts.discardArrangementDraft,
     onCreatedBlankScore: useCallback(() => {
       switchMode("compose");
       if (singlePane) setSidebarOpen(false);
@@ -1040,6 +1054,10 @@ export function App() {
         triggerRestoreZip={() => platform.androidPractice ? restoreZipRef.current?.click() : libraryAdmin.pickDesktopLibraryBackup()}
         createManualSnapshot={libraryAdmin.createManualSnapshot}
         restoreSelectedSnapshot={libraryAdmin.restoreSelectedSnapshot}
+        restoreRefreshFailures={libraryAdmin.restoreRefreshFailures}
+        onRetryFailedRestoreRefreshes={libraryAdmin.retryFailedRestoreRefreshes}
+        uncertainRestoreError={libraryAdmin.uncertainRestoreError}
+        onReconcileUncertainRestore={libraryAdmin.reconcileUncertainRestore}
         importLegacyBacking={libraryAdmin.importLegacyBacking}
         onMigrateLegacyDirectory={() => {
           void pickLegacyWpfDirectory().then((dir) => {
@@ -1089,7 +1107,7 @@ export function App() {
           if (generation !== undefined) await invoke("stop_tab_preview", { generation });
           if (editorGeneration.current === generation) editorGeneration.current = undefined;
           return true as const;
-        })}
+        }, "stop-preview")}
         commitTab={async (edit) => {
           const selected = useSession.getState().current;
           const revision = selected?.revision;

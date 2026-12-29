@@ -1,5 +1,10 @@
 import { usePlatform } from "@/platform";
-import { acquireAndroidAudio, releaseAndroidAudio, subscribeAndroidAudioPause } from "@/platform/android";
+import {
+  acquireAndroidAudio,
+  releaseAndroidAudio,
+  subscribeAndroidAudioPause,
+  subscribeAndroidAudioResume,
+} from "@/platform/android";
 import { BeatStrip } from "@/components/metronome";
 import {
   backingDurationCommand,
@@ -92,6 +97,7 @@ export function Backing({
   const segmentScoreKey = useMemo(() => practiceSegmentScoreKey(sections), [sections]);
   const segmentVisits = usePlaybackClock(state => state.guide?.visits);
   const [status, setStatus] = useState<"stopped" | "playing" | "paused">("stopped");
+  const [transientFocusPaused, setTransientFocusPaused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [speed, setSpeed] = useState(() => info.speedRatio ?? 1);
   const [speedDraft, setSpeedDraft] = useState(() => String(info.speedRatio ?? 1));
@@ -181,6 +187,7 @@ export function Backing({
 
   useEffect(() => {
     mounted.current = true;
+    setTransientFocusPaused(false);
     const saved = rememberedCueByScore.get(scoreId) ?? null;
     const initialCue = saved !== null && Number.isFinite(saved) && saved > 0 ? saved : null;
     cuedPosition.current = initialCue;
@@ -220,16 +227,35 @@ export function Backing({
   }, [scoreId, transportOwner]);
 
   useEffect(() => {
-    if (!playing && !busy) releaseAndroidAudio("backing");
-  }, [playing, busy]);
+    if (!playing && !busy && !transientFocusPaused) releaseAndroidAudio("backing");
+  }, [playing, busy, transientFocusPaused]);
 
-  useEffect(() => subscribeAndroidAudioPause((position) => {
+  useEffect(() => subscribeAndroidAudioPause((position, detail) => {
     transportRevision.current += 1;
     if (position === null) return;
+    setTransientFocusPaused(Boolean(detail?.resumable));
+    audioAnchorRef.current = null;
     usePlaybackClock.setState({ seconds: position });
     statusRef.current = "paused";
     setStatus("paused");
   }), []);
+
+  useEffect(() => subscribeAndroidAudioResume(({ scoreId: resumedScoreId, generation, position }) => {
+    if (
+      !mounted.current
+      || resumedScoreId !== scoreId
+      || playbackGeneration.current !== generation
+      || statusRef.current !== "paused"
+      || changing.current !== null
+    ) {
+      return;
+    }
+    setTransientFocusPaused(false);
+    audioAnchorRef.current = null;
+    usePlaybackClock.setState({ seconds: position });
+    statusRef.current = "playing";
+    setStatus("playing");
+  }), [scoreId]);
 
   useEffect(() => {
     if (!playing || busy) {
@@ -329,6 +355,7 @@ export function Backing({
     if (changing.current !== null && !supersede) return;
     const operation = ++transportRevision.current;
     changing.current = operation;
+    setTransientFocusPaused(false);
     setBusy(true);
     try {
       await action(operation);

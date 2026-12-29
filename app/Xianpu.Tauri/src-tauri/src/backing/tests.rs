@@ -1163,7 +1163,12 @@ mod backing_ownership_tests {
             .as_ref()
             .unwrap()
             .set_paused(false);
-        assert!(state.0.lock().unwrap().interrupt(true).is_none());
+        assert!(state
+            .0
+            .lock()
+            .unwrap()
+            .apply_interruption(super::super::coordinator::InterruptionKind::BackgroundKeep)
+            .is_none());
         assert!(
             !state
                 .0
@@ -1178,8 +1183,8 @@ mod backing_ownership_tests {
             .0
             .lock()
             .unwrap()
-            .interrupt(false)
-            .expect("interrupt(false) must return paused position");
+            .apply_interruption(super::super::coordinator::InterruptionKind::BackgroundStop)
+            .expect("BackgroundStop must return paused position");
         assert!(
             (paused_at - 0.95).abs() < 0.08,
             "interrupt must preserve paused position, got {paused_at}"
@@ -1577,7 +1582,7 @@ mod playback_generation_tests {
         state.reset_for(Some("A".into()), None);
         let tab = state.tab_generation.advance();
         let playing = state.claim_backing("A", "widget", None).unwrap();
-        state.interrupt(true);
+        state.apply_interruption(super::super::coordinator::InterruptionKind::BackgroundKeep);
         assert!(state.tab_generation.check(tab).is_err());
         assert!(
             state.backing_generation.check(playing).is_ok(),
@@ -1585,7 +1590,7 @@ mod playback_generation_tests {
         );
 
         let reconfiguring = state.claim_backing("A", "widget", Some(playing)).unwrap();
-        state.interrupt(false);
+        state.apply_interruption(super::super::coordinator::InterruptionKind::BackgroundStop);
         assert!(state.backing_generation.check(reconfiguring).is_err());
         assert!(state.backing_generation.check(playing).is_err());
 
@@ -2124,6 +2129,293 @@ mod playback_generation_tests {
         let (refreshed_info, refreshed) = state.refresh_if_score(&opened.id, None, None).unwrap();
         assert!(refreshed && refreshed_info.is_none());
         assert_eq!(state.resource_snapshot().guide_cache_entries, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn r9_android_interruption_and_focus_gain_end_to_end_matrix() {
+        use super::super::coordinator::InterruptionKind;
+
+        // 1. Kotlin -> Rust event mapping covers every interruption category and rejects unknown kinds.
+        assert_eq!(
+            InterruptionKind::from_android_event("focus-transient"),
+            Some(InterruptionKind::TransientFocusLoss)
+        );
+        assert_eq!(
+            InterruptionKind::from_android_event("focus-permanent"),
+            Some(InterruptionKind::PermanentFocusLoss)
+        );
+        assert_eq!(
+            InterruptionKind::from_android_event("interrupted"),
+            Some(InterruptionKind::PermanentFocusLoss)
+        );
+        assert_eq!(
+            InterruptionKind::from_android_event("device-disconnected"),
+            Some(InterruptionKind::DeviceDisconnected)
+        );
+        assert_eq!(
+            InterruptionKind::from_android_event("background"),
+            Some(InterruptionKind::BackgroundStop)
+        );
+        assert_eq!(
+            InterruptionKind::from_android_event("background-keep"),
+            Some(InterruptionKind::BackgroundKeep)
+        );
+        assert_eq!(InterruptionKind::from_android_event("unknown-kind"), None);
+
+        let dir = std::env::temp_dir().join(format!(
+            "stringnote-r9-android-interrupt-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut library = Library::open(&dir).expect("open library");
+        let rate = 16_000u32;
+        let pcm: Vec<u8> = (0..rate * 3).flat_map(|_| 0i16.to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + pcm.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 2).to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(pcm);
+
+        let make_song = |lib: &mut Library, title: &str| {
+            let score: Score = decode_json(
+                format!(r#"{{"Title":"{title}","Bpm":120}}"#).as_bytes(),
+            )
+            .unwrap();
+            let meta = BackingMetadata {
+                schema_version: 1,
+                title: title.into(),
+                audio_entry: "audio/test.wav".into(),
+                original_file_name: "test.wav".into(),
+                base_bpm: 120,
+                sync_offset_sec: 0.0,
+                loop_a_sec: None,
+                loop_b_sec: None,
+                speed_ratio: Some(1.0),
+                detected_key: "C".into(),
+                user_key: "C".into(),
+                is_minor: false,
+                other: Default::default(),
+            };
+            let entry = lib
+                .import(stringnote_score::PracticePack {
+                    score,
+                    audio: Some(wav.clone()),
+                    backing: Some(meta),
+                })
+                .unwrap();
+            let playback = lib.load_for_playback(&entry.id).unwrap();
+            (entry, playback.audio_path)
+        };
+        let (song_a, audio_a) = make_song(&mut library, "R9SongA");
+        let (song_b, audio_b) = make_song(&mut library, "R9SongB");
+        let library = Mutex::new(library);
+        let (output, rx) = AudioOutput::in_memory();
+        let state = BackingState(
+            Mutex::default(),
+            output,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        );
+
+        let start_song = |score_id: &str, audio: Option<std::path::PathBuf>, paused: bool, pos: f64| {
+            state.replace(Some(score_id.into()), audio, None).unwrap();
+            let generation = state
+                .0
+                .lock()
+                .unwrap()
+                .claim_backing(score_id, "ui", None)
+                .unwrap();
+            start_backing_for_state(
+                &state,
+                &library,
+                BackingRequest {
+                    generation,
+                    speed: 1.0,
+                    loop_range: None,
+                    volume: 0.8,
+                    sync: None,
+                    paused,
+                    position: Some(pos),
+                },
+            )
+            .unwrap();
+            let _ = rx.recv().unwrap();
+            generation
+        };
+
+        // 2. Duplicate TransientFocusLoss (e.g. duck then call) + simultaneous audition:
+        //    clears audition, pauses backing ONCE with preserved position, keeps resumable=true
+        //    across duplicate transient events, resumes cleanly on first focus-gain, and ignores
+        //    duplicate focus-gain.
+        let gen1 = start_song(&song_a.id, audio_a.clone(), false, 0.4);
+        let chord_step = stringnote_score::chord_audition_step(
+            [None, Some(3), Some(2), Some(0), Some(1), Some(0)],
+            "",
+        )
+        .unwrap();
+        state
+            .audition_chords([chord_step.clone()], 120, stringnote_audio::GuitarTone::Steel)
+            .unwrap();
+        assert!(state.resource_snapshot().has_audition);
+
+        let t1 = state
+            .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+            .unwrap();
+        assert_eq!(t1.reason, "focus-transient");
+        assert!(!t1.keep_backing);
+        assert!(t1.resumable);
+        let paused_pos = t1.position.expect("backing position reported");
+        assert!(paused_pos >= 0.4 - 1e-6);
+        assert!(!state.resource_snapshot().has_audition, "audition stops on transient loss");
+
+        // Second consecutive TransientFocusLoss MUST preserve the armed resume candidate!
+        let t2 = state
+            .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+            .unwrap();
+        assert!(t2.resumable, "duplicate transient loss must keep resume candidate armed");
+        assert!((t2.position.unwrap() - paused_pos).abs() < 1e-6);
+
+        let resumed = state
+            .handle_android_focus_gain()
+            .unwrap()
+            .expect("focus-gain must resume exact backing session");
+        assert_eq!(resumed.score_id, song_a.id);
+        assert_eq!(resumed.generation, gen1);
+        assert!((resumed.position - paused_pos).abs() < 1e-6);
+        let pos_after = state.backing_position_for(Some(&song_a.id), Some(gen1)).unwrap();
+        assert!(!pos_after.paused);
+
+        // Duplicate focus-gain must be a strict no-op.
+        assert_eq!(state.handle_android_focus_gain().unwrap(), None);
+
+        // 3. BackgroundKeep preserves active backing & shared output clock while stopping audition/tab preview.
+        state
+            .audition_chords([chord_step.clone()], 120, stringnote_audio::GuitarTone::Steel)
+            .unwrap();
+        let bg_keep = state
+            .handle_android_interruption(InterruptionKind::BackgroundKeep)
+            .unwrap();
+        assert_eq!(bg_keep.reason, "background-keep");
+        assert!(bg_keep.keep_backing);
+        assert!(!bg_keep.resumable);
+        assert_eq!(bg_keep.position, None);
+        assert!(!state.resource_snapshot().has_audition);
+        assert!(!state.backing_position_for(Some(&song_a.id), Some(gen1)).unwrap().paused);
+
+        // 4. User manual pause during transient pause cancels auto-resume; late focus-gain stays paused.
+        let t3 = state
+            .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+            .unwrap();
+        assert!(t3.resumable);
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.backing_generation.check(gen1).unwrap();
+            guard.clear_interruption_resume();
+            guard.playback.as_ref().unwrap().set_paused(true);
+        }
+        assert_eq!(
+            state.handle_android_focus_gain().unwrap(),
+            None,
+            "user pause during transient loss must prevent auto-resume"
+        );
+        assert!(state.backing_position_for(Some(&song_a.id), Some(gen1)).unwrap().paused);
+
+        // 5. Manual resume after claim_backing syncs backing_playback_generation so position polls
+        //    and subsequent transient focus-loss/gain use the new generation cleanly.
+        let gen2 = state
+            .0
+            .lock()
+            .unwrap()
+            .claim_backing(&song_a.id, "ui", None)
+            .unwrap();
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.backing_generation.check(gen2).unwrap();
+            guard.clear_interruption_resume();
+            guard.playback.as_ref().unwrap().set_paused(false);
+            guard.backing_playback_generation = gen2;
+        }
+        assert!(!state.backing_position_for(Some(&song_a.id), Some(gen2)).unwrap().paused);
+        let t4 = state
+            .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+            .unwrap();
+        assert!(t4.resumable);
+        let resumed2 = state.handle_android_focus_gain().unwrap().unwrap();
+        assert_eq!(resumed2.generation, gen2);
+
+        // 6. TransientFocusLoss followed by DeviceDisconnected / PermanentFocusLoss / BackgroundStop
+        //    MUST clear resume candidate and reject late focus-gain!
+        for escalation in [
+            InterruptionKind::DeviceDisconnected,
+            InterruptionKind::PermanentFocusLoss,
+            InterruptionKind::BackgroundStop,
+        ] {
+            let _g = start_song(&song_a.id, audio_a.clone(), false, 0.25);
+            assert!(state
+                .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+                .unwrap()
+                .resumable);
+            let escalated = state.handle_android_interruption(escalation).unwrap();
+            assert!(!escalated.resumable, "{escalation:?} must clear resumable");
+            assert_eq!(
+                state.handle_android_focus_gain().unwrap(),
+                None,
+                "{escalation:?} must forbid auto-resume on subsequent focus-gain"
+            );
+        }
+
+        // 7. Song switch after TransientFocusLoss invalidates stale focus-gain.
+        let _gen_a = start_song(&song_a.id, audio_a.clone(), false, 0.2);
+        assert!(state
+            .handle_android_interruption(InterruptionKind::TransientFocusLoss)
+            .unwrap()
+            .resumable);
+        state.replace(Some(song_b.id.clone()), audio_b, None).unwrap();
+        assert_eq!(
+            state.handle_android_focus_gain().unwrap(),
+            None,
+            "song switch must invalidate previous song's transient resume candidate"
+        );
+
+        // 8. Interrupting foreground-only sources (metronome + audition, no backing) releases idle device.
+        state.replace(Some(song_a.id.clone()), None, None).unwrap();
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.metronome = Some(state.1.metronome(100, 4, 0.6).unwrap());
+        }
+        state
+            .audition_chords([chord_step], 120, stringnote_audio::GuitarTone::Steel)
+            .unwrap();
+        assert!(state.resource_snapshot().has_metronome);
+        assert!(state.resource_snapshot().has_audition);
+        assert!(
+            !state.release_idle_device().unwrap(),
+            "device must stay busy while metronome/audition are active"
+        );
+        let stopped_fg = state
+            .handle_android_interruption(InterruptionKind::DeviceDisconnected)
+            .unwrap();
+        assert!(!stopped_fg.resumable);
+        assert_eq!(stopped_fg.position, None);
+        let snap = state.resource_snapshot();
+        assert!(!snap.has_metronome);
+        assert!(!snap.has_audition);
+        assert!(!snap.has_open_device);
+        assert!(
+            state.release_idle_device().unwrap(),
+            "idle OS audio device must be releasable after foreground-only sources stop"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -387,6 +387,36 @@
       "unavailable": 0,
       "independentAdded": 2,
       "independentExisting": 0
+    },
+    "restoreSnapshotClean": {
+      "committed": true,
+      "playbackCleared": true,
+      "playbackCleanupWarning": null
+    },
+    "restoreSnapshotPlaybackWarning": {
+      "committed": true,
+      "playbackCleared": false,
+      "playbackCleanupWarning": "曲库已恢复，但清理旧播放状态失败：音频锁异常"
+    },
+    "restoreBackupClean": {
+      "committed": true,
+      "playbackCleared": true,
+      "playbackCleanupWarning": null,
+      "songs": 3,
+      "assets": 2,
+      "notebook_cards": 4,
+      "drill_records": 5,
+      "real_songs": 1
+    },
+    "restoreBackupPlaybackWarning": {
+      "committed": true,
+      "playbackCleared": false,
+      "playbackCleanupWarning": "曲库已恢复，但清理旧播放状态失败：音频锁异常",
+      "songs": 3,
+      "assets": 2,
+      "notebook_cards": 4,
+      "drill_records": 5,
+      "real_songs": 1
     }
   },
   "rustErrors": {
@@ -401,6 +431,10 @@
     "cancelled": {
       "code": "CANCELLED",
       "message": "操作已取消。"
+    },
+    "restoreRejected": {
+      "code": "RESTORE_REJECTED",
+      "message": "整库备份校验失败（曲谱正文 · song_id=bad-1）：曲谱 JSON 无法解析为有效曲谱。 当前曲库未修改。"
     }
   },
   "frontendErrorCompat": {

@@ -1,6 +1,20 @@
-import { activationHeaders } from "@/api/score-commands";
+import {
+  restoreLibraryBackupCommand,
+  restoreLibraryBackupFromPathCommand,
+  restoreLibrarySnapshotCommand,
+} from "@/api/score-commands";
+import type {
+  LibraryRestoreBackupResult,
+  LibraryRestoreSnapshotResult,
+} from "@/api/ipc-types";
 import type { BackingBindingService } from "@/services/backing-binding";
-import type { ScoreActivation } from "@/services/score-activation";
+import type {
+  LibraryRestoreOutcome,
+  NativeRestoreCommitPayload,
+  RestoreAuxiliaryTask,
+  RestoreRefreshFailure,
+  ScoreActivation,
+} from "@/services/score-activation";
 import { invokeBinary } from "@/platform/binary-ipc";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, open as selectPath } from "@tauri-apps/plugin-dialog";
@@ -8,12 +22,28 @@ import { chooseSaveDestination as save } from "@/platform/file-dialog";
 import { isAndroidUi } from "@/platform/android";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, RefObject } from "react";
 import { desktopSaveInProgress } from "@/desktop-save";
 import { clearGuitarSampleCache } from "@/guitar-sample-bank";
-import { maintainDrillProgress } from "@/drill-progress-store";
-import { maintainNotebook } from "@/notebook-store";
-import { maintainRealSongDeck } from "@/real-song-deck";
+import {
+  invalidateDrillProgressForRestore,
+  maintainDrillProgress,
+  prepareDrillProgressForRestore,
+  reloadDrillProgressAfterRestore,
+} from "@/drill-progress-store";
+import {
+  invalidateNotebookForRestore,
+  maintainNotebook,
+  prepareNotebookForRestore,
+  reloadNotebookAfterRestore,
+  unlockNotebookAfterRestore,
+} from "@/notebook-store";
+import {
+  invalidateRealSongDeckForRestore,
+  maintainRealSongDeck,
+  prepareRealSongDeckForRestore,
+  reloadRealSongDeckAfterRestore,
+} from "@/real-song-deck";
 import { guitarTones, useSession, type GuitarTone, type Message } from "@/session";
 import {
   namedUpload,
@@ -25,41 +55,47 @@ import {
   type ToneSource,
 } from "@/api/studio-types";
 
+export interface RestorePartialFailureItem {
+  key: string;
+  label: string;
+  error: string;
+}
+
 export interface UseLibraryMaintenanceOptions {
   busy: boolean;
+  busyRef: RefObject<boolean>;
   drawer: OverlayDrawer;
   libraryVersion: number;
-  perform: <T>(action: () => Promise<T>) => Promise<T | undefined>;
+  perform: <T>(action: () => Promise<T>, intent?: "reconcile-restore") => Promise<T | undefined>;
   runExclusive: <T>(action: () => Promise<T>) => Promise<{ ran: false } | { ran: true; value: T }>;
   scoreActivation: ScoreActivation;
   backingBinding: BackingBindingService;
+  prepareLibraryRestore?: () => Promise<boolean>;
+  recheckRestoreDrafts?: () => Promise<boolean>;
+  discardArrangementDraft?: () => void;
   refreshLibrary: () => void;
   message: Message;
 }
-
-type BackupSummary = {
-  songs: number;
-  assets: number;
-  notebook_cards: number;
-  drill_records: number;
-  real_songs: number;
-};
 
 /**
  * Library maintenance domain:
  * - library storage path & scheduled directory migration
  * - automatic & manual snapshots
- * - full-library ZIP export / restore (via shared `scoreActivation.clearForRestore`)
+ * - full-library ZIP export / restore (via shared staged `scoreActivation.runLibraryRestore`)
  * - unused managed media cleanup, legacy backing import, SoundFont tone management
  */
 export function useLibraryMaintenance({
   busy,
+  busyRef,
   drawer,
   libraryVersion,
   perform,
   runExclusive,
   scoreActivation,
   backingBinding,
+  prepareLibraryRestore,
+  recheckRestoreDrafts,
+  discardArrangementDraft,
   refreshLibrary,
   message,
 }: UseLibraryMaintenanceOptions) {
@@ -69,6 +105,11 @@ export function useLibraryMaintenance({
   const [snapshotVersion, setSnapshotVersion] = useState(0);
   const [snapshots, setSnapshots] = useState<LibrarySnapshot[]>([]);
   const [selectedSnapshot, setSelectedSnapshot] = useState("");
+  const [restoreRefreshFailures, setRestoreRefreshFailures] = useState<RestorePartialFailureItem[]>([]);
+  const [uncertainRestoreError, setUncertainRestoreError] = useState<string | null>(null);
+  const retryFailedRefreshesRef = useRef<(() => Promise<RestoreRefreshFailure[]>) | null>(null);
+  const reconcileUncertainRef = useRef<(() => Promise<LibraryRestoreOutcome<NativeRestoreCommitPayload>>) | null>(null);
+  const restoreInFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -231,23 +272,213 @@ export function useLibraryMaintenance({
     });
   }
 
+  function buildRestoreAuxiliaryTasks(): RestoreAuxiliaryTask[] {
+    return [
+      {
+        key: "realSongDeck",
+        label: "真歌库",
+        prepare: prepareRealSongDeckForRestore,
+        invalidateCache: invalidateRealSongDeckForRestore,
+        refresh: async () => { await reloadRealSongDeckAfterRestore(); },
+      },
+      {
+        key: "drillProgress",
+        label: "练功记录",
+        prepare: prepareDrillProgressForRestore,
+        invalidateCache: invalidateDrillProgressForRestore,
+        refresh: reloadDrillProgressAfterRestore,
+      },
+      {
+        key: "notebook",
+        label: "收集本",
+        prepare: prepareNotebookForRestore,
+        invalidateCache: invalidateNotebookForRestore,
+        refresh: reloadNotebookAfterRestore,
+        cleanup: unlockNotebookAfterRestore,
+      },
+    ];
+  }
+
+  function toPartialFailureItems(failures: RestoreRefreshFailure[]): RestorePartialFailureItem[] {
+    return failures.map((item) => ({
+      key: item.key,
+      label: item.label,
+      error: item.error.message,
+    }));
+  }
+
+  function applyRestoreOutcome<T extends NativeRestoreCommitPayload>(
+    outcome: LibraryRestoreOutcome<T>,
+    formatCommitSuccess: (result: T) => string,
+  ) {
+    if (outcome.status === "cancelled") {
+      return;
+    }
+
+    if (outcome.status === "pre_commit_failed") {
+      message(outcome.error.message, true);
+      return;
+    }
+
+    if (outcome.status === "uncertain_pending") {
+      retryFailedRefreshesRef.current = null;
+      setRestoreRefreshFailures([]);
+      reconcileUncertainRef.current = outcome.reconcile;
+      const notice = `恢复请求回包中断，暂时无法核对原生状态，已暂停基于旧会话的写入（${outcome.error.message}）。请点击「核对曲库状态」，切勿盲目重复恢复。`;
+      setUncertainRestoreError(notice);
+      message(notice, true);
+      return;
+    }
+
+    reconcileUncertainRef.current = null;
+    setUncertainRestoreError(null);
+
+    if (outcome.status === "uncertain_reconciled") {
+      const items = toPartialFailureItems(outcome.failedRefreshes);
+      setRestoreRefreshFailures(items);
+      retryFailedRefreshesRef.current = items.length ? outcome.retryFailedRefreshes : null;
+      const failedLabels = items.map((item) => item.label).join("、");
+      const baseNotice = outcome.nativeChanged
+        ? "恢复请求回包中断，核对发现曲库或播放状态已变更，已清空旧会话并刷新曲库，请核对内容与安全快照后再操作。"
+        : "恢复请求回包中断，已重新核对当前曲库与播放对象；请确认曲库内容后再决定是否重新恢复。";
+      message(
+        items.length
+          ? `${baseNotice} 另有部分数据加载失败（${failedLabels}），可点击「重试加载失败项」。`
+          : baseNotice,
+        true,
+      );
+      return;
+    }
+
+    // Committed restore outcome:
+    const items = toPartialFailureItems(outcome.failedRefreshes);
+    setRestoreRefreshFailures(items);
+    retryFailedRefreshesRef.current = items.length ? outcome.retryFailedRefreshes : null;
+    const warnings: string[] = [];
+    if (outcome.playbackCleanupWarning) {
+      warnings.push(outcome.playbackCleanupWarning);
+    }
+    if (items.length) {
+      const failedLabels = items.map((item) => item.label).join("、");
+      warnings.push(`部分数据加载失败（${failedLabels}），可点击「重试加载失败项」，无需重复恢复曲库。`);
+    }
+    if (warnings.length) {
+      message(`曲库已恢复，${warnings.join("；")}`, true);
+      return;
+    }
+    message(formatCommitSuccess(outcome.result));
+  }
+
+  function retryFailedRestoreRefreshes() {
+    const retry = retryFailedRefreshesRef.current;
+    if (!retry) return;
+    void perform(async () => {
+      const remaining = await retry();
+      const items = toPartialFailureItems(remaining);
+      setRestoreRefreshFailures(items);
+      if (items.length) {
+        retryFailedRefreshesRef.current = retry;
+        const labels = items.map((item) => item.label).join("、");
+        message(`曲库已恢复，仍有部分数据加载失败（${labels}），请稍后重试加载失败项。`, true);
+      } else {
+        retryFailedRefreshesRef.current = null;
+        message("已重新加载恢复后的附属数据。");
+      }
+    });
+  }
+
+  function reconcileUncertainRestore() {
+    const reconcile = reconcileUncertainRef.current;
+    if (!reconcile) return;
+    void perform(async () => {
+      const outcome = await reconcile();
+      applyRestoreOutcome(outcome, () => "已核对曲库状态。");
+    }, "reconcile-restore");
+  }
+
+  /**
+   * Shared pre-lock draft protection, single-flight confirmation, and exclusive execution
+   * across ALL three restore entrypoints (local snapshot, desktop ZIP path, Android ZIP upload):
+   * 1. Single-flight ref prevents duplicate confirmations / duplicate native restores.
+   * 2. Source selection (when needed) runs before touching drafts.
+   * 3. Pending lyric draft flush & edit-modal check run OUTSIDE `runExclusive` so saving
+   *    the draft never deadlocks against the workspace exclusive barrier (R8).
+   * 4. Final confirmation displays replace scope, safety snapshot, and rollback path;
+   *    unapplied arrangement edits are NOT discarded unless final confirmation succeeds
+   *    and the exclusive restore lock is acquired.
+   */
+  async function runProtectedRestore<TSource, TResult extends NativeRestoreCommitPayload>(options: {
+    pickSource?: () => Promise<TSource | null>;
+    confirmTitle: string;
+    confirmBody: string;
+    prepareBeforeCommit?: (source: TSource) => Promise<void>;
+    commitRestore: (source: TSource, activationSeq: number) => Promise<TResult>;
+    formatCommitSuccess: (result: TResult) => string;
+  }) {
+    if (restoreInFlightRef.current || scoreActivation.isRestoring()) {
+      return;
+    }
+    if (busyRef.current) {
+      message("其他任务正在进行，请稍后重试。", true);
+      return;
+    }
+    restoreInFlightRef.current = true;
+    try {
+      const source = options.pickSource
+        ? await options.pickSource()
+        : (undefined as TSource);
+      if (source === null) return;
+
+      if (prepareLibraryRestore && !(await prepareLibraryRestore())) {
+        return;
+      }
+
+      const confirmed = await confirm(options.confirmBody, {
+        title: options.confirmTitle,
+        kind: "warning",
+      });
+      if (!confirmed) return;
+
+      if (recheckRestoreDrafts && !(await recheckRestoreDrafts())) {
+        return;
+      }
+
+      const exclusive = await runExclusive(async () => {
+        discardArrangementDraft?.();
+        return scoreActivation.runLibraryRestore<TResult>({
+          skipDraftCheck: Boolean(prepareLibraryRestore),
+          prepareBeforeCommit: options.prepareBeforeCommit
+            ? () => options.prepareBeforeCommit!(source)
+            : undefined,
+          auxiliaryTasks: buildRestoreAuxiliaryTasks(),
+          commitRestore: (seq) => options.commitRestore(source, seq),
+          allowStartupRestore: true,
+          onRefreshLibrary: refreshLibrary,
+          onRefreshSnapshots: () => setSnapshotVersion((version) => version + 1),
+        });
+      });
+      if (!exclusive.ran) {
+        message("其他任务正在进行，请稍后重试。", true);
+        return;
+      }
+      applyRestoreOutcome(exclusive.value, options.formatCommitSuccess);
+    } catch (error) {
+      message(String(error), true);
+    } finally {
+      restoreInFlightRef.current = false;
+    }
+  }
+
   function restoreSelectedSnapshot() {
     if (!selectedSnapshot) return;
     const id = selectedSnapshot;
-    void perform(async () => {
-      if (!await confirm(
+    void runProtectedRestore<string, LibraryRestoreSnapshotResult>({
+      pickSource: async () => id,
+      confirmTitle: "恢复历史快照",
+      confirmBody:
         "建议先在曲库外导出一份整库 ZIP 备份留底。\n\n恢复范围：替换当前曲谱、编辑历史、分类与伴奏关联；收集本、自定义和弦、练功记录与真歌库会合并保留。\n回退路径：继续前会自动生成一份「恢复前」安全快照，若结果不符可在「本机历史快照」中选该快照回退。\n\n是否继续恢复所选快照？",
-        { title: "恢复历史快照", kind: "warning" },
-      )) return;
-      await scoreActivation.clearForRestore(
-        (seq) => maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(
-          () => invoke("restore_library_snapshot", { id, activationSeq: seq }), true,
-        ), true), true),
-        { allowStartupRestore: true },
-      );
-      setSnapshotVersion((version) => version + 1);
-      refreshLibrary();
-      message("已恢复历史快照，恢复前的曲库已另存为安全快照。");
+      commitRestore: (snapshotId, seq) => restoreLibrarySnapshotCommand(snapshotId, seq),
+      formatCommitSuccess: () => "已恢复历史快照，恢复前的曲库已另存为安全快照。",
     });
   }
 
@@ -304,43 +535,43 @@ export function useLibraryMaintenance({
     });
   }
 
-  async function confirmAndRestoreBackup(load: (activationSeq: number) => Promise<BackupSummary>) {
-    if (!await confirm(
-      "建议先将当前曲库导出为外部 ZIP 备份留底。\n\n恢复范围：替换当前曲谱、编辑历史、分类与伴奏关联；收集本、自定义和弦、练功记录与真歌库会合并（同一卡片、和弦或真歌保留本机设置）。\n回退路径：继续前会自动在「本机历史快照」保存一份「恢复前」安全快照，如需撤回可直接选它回退。\n\n是否继续恢复整库备份？",
-      { title: "恢复整库备份", kind: "warning" },
-    )) return;
-    const result = await scoreActivation.clearForRestore(
-      (seq) => maintainRealSongDeck(() => maintainDrillProgress(() => maintainNotebook(() => load(seq), true), true), true),
-      { allowStartupRestore: true },
-    );
-    setSnapshotVersion((version) => version + 1);
-    message(`已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`);
-    refreshLibrary();
-  }
+  const BACKUP_RESTORE_CONFIRM_BODY =
+    "建议先将当前曲库导出为外部 ZIP 备份留底。\n\n恢复范围：替换当前曲谱、编辑历史、分类与伴奏关联；收集本、自定义和弦、练功记录与真歌库会合并（同一卡片、和弦或真歌保留本机设置）。\n回退路径：继续前会自动在「本机历史快照」保存一份「恢复前」安全快照，如需撤回可直接选它回退。\n\n是否继续恢复整库备份？";
+
+  const formatBackupRestoreSuccess = (result: LibraryRestoreBackupResult) =>
+    `已恢复整库备份，原曲库已另存为安全快照：${result.songs} 首曲谱、${result.assets} 份音频资源；收集本 ${result.notebook_cards} 张，练功记录 ${result.drill_records} 项，真歌 ${result.real_songs} 首（合并后）。`;
 
   function pickDesktopLibraryBackup() {
-    void perform(async () => {
-      const path = await selectPath({
-        title: "选择弦笺整库备份",
-        multiple: false,
-        filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
-      });
-      if (typeof path !== "string") return;
-      await confirmAndRestoreBackup((seq) => invoke<BackupSummary>("restore_library_backup_from_path", { path, activationSeq: seq }));
+    void runProtectedRestore<string, LibraryRestoreBackupResult>({
+      pickSource: async () => {
+        const path = await selectPath({
+          title: "选择弦笺整库备份",
+          multiple: false,
+          filters: [{ name: "弦笺整库备份", extensions: ["zip"] }],
+        });
+        return typeof path === "string" ? path : null;
+      },
+      confirmTitle: "恢复整库备份",
+      confirmBody: BACKUP_RESTORE_CONFIRM_BODY,
+      commitRestore: (path, seq) => restoreLibraryBackupFromPathCommand(path, seq),
+      formatCommitSuccess: formatBackupRestoreSuccess,
     });
   }
 
   function restoreLibraryBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
     if (!file) return;
-    void perform(() => confirmAndRestoreBackup(async (seq) => {
-      const headers = activationHeaders(seq);
-      return invokeBinary<BackupSummary>(
-        "restore_library_backup",
-        await upload(file, 512),
-        headers ? { headers } : undefined,
-      );
-    }));
+    let bytes: ArrayBuffer | null = null;
+    void runProtectedRestore<File, LibraryRestoreBackupResult>({
+      pickSource: async () => file,
+      confirmTitle: "恢复整库备份",
+      confirmBody: BACKUP_RESTORE_CONFIRM_BODY,
+      prepareBeforeCommit: async (selectedFile) => {
+        bytes = await upload(selectedFile, 512);
+      },
+      commitRestore: (_selectedFile, seq) => restoreLibraryBackupCommand(bytes!, seq),
+      formatCommitSuccess: formatBackupRestoreSuccess,
+    });
   }
 
   return {
@@ -352,6 +583,10 @@ export function useLibraryMaintenance({
     snapshots,
     selectedSnapshot,
     setSelectedSnapshot,
+    restoreRefreshFailures,
+    retryFailedRestoreRefreshes,
+    uncertainRestoreError,
+    reconcileUncertainRestore,
     scheduleLibraryDirectory,
     changeSoundFont,
     soundFontPicker,

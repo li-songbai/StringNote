@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createScoreSession } from "../src/services/score-session";
-import { createScoreActivation } from "../src/services/score-activation";
-import { createScoreEdits } from "../src/services/score-edits";
+import { createScoreActivation, type RestoreAuxiliaryTask } from "../src/services/score-activation";
+import { createScoreEdits, saveBackingSettings } from "../src/services/score-edits";
 import { rememberRecentSong } from "../src/library-recent";
 import { IPC_ERROR_CODES, NativeCommandError } from "../src/api/ipc-types";
 import type { ActiveScoreSnapshot, OpenScore, ScoreState } from "../src/api/score-types";
@@ -1586,6 +1586,817 @@ async function testR5StructuredIpcErrorCodesAndRecentProtection() {
   }
 }
 
+async function testR7StagedRestoreCommitVsRefreshAndReconcile() {
+  // Helper: simulated auxiliary store that tracks prepare/invalidate/refresh calls and
+  // strictly prevents stale cache auto-saves after restore commit until reload succeeds.
+  function createMockAuxStore(key: string, label: string, initialValue: string) {
+    let value = initialValue;
+    let stale = false;
+    let locked = false;
+    let prepareCalls = 0;
+    let refreshCalls = 0;
+    let autoSaveWrites = 0;
+    let failPrepare: Error | null = null;
+    let failRefreshCount = 0;
+    let nextDbValue = `${key}:restored`;
+
+    const task: RestoreAuxiliaryTask = {
+      key,
+      label,
+      prepare: async () => {
+        prepareCalls += 1;
+        locked = true;
+        if (failPrepare) {
+          locked = false;
+          throw failPrepare;
+        }
+      },
+      invalidateCache: () => {
+        stale = true;
+      },
+      refresh: async () => {
+        refreshCalls += 1;
+        if (failRefreshCount > 0) {
+          failRefreshCount -= 1;
+          throw new Error(`${label}读取失败`);
+        }
+        value = nextDbValue;
+        stale = false;
+      },
+      cleanup: () => {
+        locked = false;
+      },
+    };
+
+    return {
+      task,
+      attemptAutoSave() {
+        if (stale) return false;
+        autoSaveWrites += 1;
+        return true;
+      },
+      getState: () => ({ value, stale, locked, prepareCalls, refreshCalls, autoSaveWrites }),
+      setFailPrepare(err: Error | null) { failPrepare = err; },
+      setFailRefreshCount(count: number) { failRefreshCount = count; },
+      setNextDbValue(next: string) { nextDbValue = next; },
+    };
+  }
+
+  // 7a. Pre-commit preparation failure (auxiliary flush throws before native restore):
+  //     session A untouched, 0 clears, 0 native restore calls, 0 library/snapshot refreshes,
+  //     no cache invalidation, and no startup auto-select triggered.
+  {
+    const native = createMockNative([makeSong("A", "原曲A"), makeSong("B", "备份B")]);
+    const session = createScoreSession();
+    let cleared = 0;
+    let libRefreshes = 0;
+    let snapRefreshes = 0;
+    let nativeRestoreCalls = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      onCleared: () => { cleared += 1; },
+      onRefreshLibrary: () => { libRefreshes += 1; },
+      message: () => {},
+    });
+
+    await activation.openScore("A");
+    const sessionA = session.getState().current!;
+    const genA = native.startPlayback("A");
+
+    const deck = createMockAuxStore("realSongDeck", "真歌库", "deck:old");
+    const drill = createMockAuxStore("drillProgress", "练功记录", "drill:old");
+    const notebook = createMockAuxStore("notebook", "收集本", "nb:old");
+    notebook.setFailPrepare(new Error("收集本预保存失败"));
+
+    const outcome = await activation.runLibraryRestore({
+      auxiliaryTasks: [deck.task, drill.task, notebook.task],
+      commitRestore: async (seq) => {
+        nativeRestoreCalls += 1;
+        native.restoreClear(seq);
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+      allowStartupRestore: true,
+      onRefreshSnapshots: () => { snapRefreshes += 1; },
+    });
+
+    assert.equal(outcome.status, "pre_commit_failed");
+    assert.equal(outcome.committed, false);
+    assert.equal(outcome.phase, "prepare");
+    assert.equal(nativeRestoreCalls, 0);
+    assert.equal(cleared, 0);
+    assert.equal(libRefreshes, 0);
+    assert.equal(snapRefreshes, 0);
+    assert.equal(session.getState().current, sessionA);
+    assert.equal(session.getState().writePaused, false);
+    assert.equal(native.getSnapshot().scoreId, "A");
+    assert.equal(native.getPlayingOwner()?.generation, genA);
+    assert.equal(deck.getState().locked, false);
+    assert.equal(drill.getState().locked, false);
+    assert.equal(notebook.getState().locked, false);
+    assert.equal(notebook.getState().stale, false);
+  }
+
+  // 7b. Pre-commit native rejection (RESTORE_REJECTED, e.g. R6 corrupt ZIP/snapshot):
+  //     active session stays intact (0 clears), empty workspace does NOT re-enable startup restore.
+  {
+    const native = createMockNative([makeSong("A", "原曲A")]);
+    const session = createScoreSession();
+    let cleared = 0;
+    let libRefreshes = 0;
+    let snapRefreshes = 0;
+    let nativeRestoreCalls = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      onCleared: () => { cleared += 1; },
+      onRefreshLibrary: () => { libRefreshes += 1; },
+      message: () => {},
+    });
+
+    await activation.openScore("A");
+    const sessionA = session.getState().current!;
+    const notebook = createMockAuxStore("notebook", "收集本", "nb:old");
+
+    const outcome = await activation.runLibraryRestore({
+      auxiliaryTasks: [notebook.task],
+      commitRestore: async () => {
+        nativeRestoreCalls += 1;
+        throw new NativeCommandError("整库备份校验失败（曲谱正文 · song_id=bad-1）", IPC_ERROR_CODES.RESTORE_REJECTED);
+      },
+      allowStartupRestore: true,
+      onRefreshSnapshots: () => { snapRefreshes += 1; },
+    });
+
+    assert.equal(outcome.status, "pre_commit_failed");
+    assert.equal(outcome.committed, false);
+    assert.equal(outcome.phase, "commit");
+    assert.equal(nativeRestoreCalls, 1);
+    assert.equal(cleared, 0);
+    assert.equal(libRefreshes, 0);
+    assert.equal(snapRefreshes, 0);
+    assert.equal(session.getState().current, sessionA);
+    assert.equal(session.getState().writePaused, false);
+    assert.equal(notebook.getState().stale, false);
+    assert.equal(notebook.getState().locked, false);
+
+    // Empty-workspace variant: pre-commit failure must NOT re-arm startup auto-select!
+    const nativeEmpty = createMockNative([]);
+    const sessionEmpty = createScoreSession();
+    const actEmpty = createScoreActivation({
+      session: sessionEmpty,
+      openLibraryScore: async (id, seq) => nativeEmpty.open(id, seq),
+      deleteLibraryScore: async (id, rev) => nativeEmpty.deleteScore(id, rev),
+      getActiveScore: async () => nativeEmpty.getSnapshot(),
+      message: () => {},
+    });
+    assert.equal((await actEmpty.restoreStartup(["missing"])).status, "failed");
+    nativeEmpty.db.set("later", makeSong("later", "后加曲"));
+    const rejectedEmpty = await actEmpty.runLibraryRestore({
+      commitRestore: async () => {
+        throw { code: IPC_ERROR_CODES.RESTORE_REJECTED, message: "快照损坏，当前曲库未修改。" };
+      },
+      allowStartupRestore: true,
+    });
+    assert.equal(rejectedEmpty.status, "pre_commit_failed");
+    assert.equal(
+      (await actEmpty.restoreStartup(["later"])).status,
+      "stale",
+      "pre-commit restore failure must NOT re-enable startup auto-selection",
+    );
+  }
+
+  // 7c. DB committed + independent auxiliary refresh failures (load_theory_notebook & realSongDeck fail)
+  //     + playback cleanup warning + stale cache auto-save blocked + targeted retry NEVER re-runs DB restore!
+  {
+    const native = createMockNative([makeSong("A", "旧曲A")]);
+    const session = createScoreSession();
+    const clearedReasons: string[] = [];
+    let libRefreshes = 0;
+    let snapRefreshes = 0;
+    let nativeRestoreCalls = 0;
+    let safetySnapshotsCreated = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      onCleared: ({ reason }) => clearedReasons.push(reason),
+      onRefreshLibrary: () => { libRefreshes += 1; },
+      message: () => {},
+    });
+
+    await activation.openScore("A");
+    assert.equal(session.getState().current?.id, "A");
+
+    const deck = createMockAuxStore("realSongDeck", "真歌库", "deck:old");
+    const drill = createMockAuxStore("drillProgress", "练功记录", "drill:old");
+    const notebook = createMockAuxStore("notebook", "收集本", "nb:old");
+    // Fail realSongDeck twice, notebook once, drill succeeds immediately.
+    deck.setFailRefreshCount(2);
+    notebook.setFailRefreshCount(1);
+
+    const outcome = await activation.runLibraryRestore({
+      auxiliaryTasks: [deck.task, drill.task, notebook.task],
+      commitRestore: async (seq) => {
+        nativeRestoreCalls += 1;
+        safetySnapshotsCreated += 1;
+        native.db.clear();
+        native.db.set("B", makeSong("B", "新库曲B"));
+        native.restoreClear(seq);
+        return {
+          committed: true,
+          playbackCleared: false,
+          playbackCleanupWarning: "曲库已恢复，但清理旧播放状态失败：音频锁忙",
+        };
+      },
+      allowStartupRestore: true,
+      onRefreshSnapshots: () => { snapRefreshes += 1; },
+    });
+
+    assert.equal(outcome.status, "committed");
+    assert.equal(outcome.committed, true);
+    assert.equal(outcome.playbackCleared, false);
+    assert.ok(outcome.playbackCleanupWarning?.includes("音频锁忙"));
+    assert.equal(nativeRestoreCalls, 1);
+    assert.equal(safetySnapshotsCreated, 1);
+    assert.deepEqual(clearedReasons, ["restore"], "old session A MUST be cleared immediately upon DB commit");
+    assert.equal(session.getState().current, null);
+    assert.equal(native.getSnapshot().scoreId, null);
+    assert.equal(libRefreshes, 1);
+    assert.equal(snapRefreshes, 1);
+
+    // Drill succeeded despite deck & notebook failing; failed stores remain stale and refuse auto-save!
+    assert.equal(drill.getState().value, "drillProgress:restored");
+    assert.equal(drill.getState().stale, false);
+    assert.equal(drill.attemptAutoSave(), true);
+
+    assert.equal(notebook.getState().stale, true);
+    assert.equal(notebook.getState().locked, false);
+    assert.equal(notebook.attemptAutoSave(), false, "stale notebook cache must NOT auto-save into restored DB");
+    assert.equal(notebook.getState().autoSaveWrites, 0);
+
+    assert.equal(deck.getState().stale, true);
+    assert.equal(deck.attemptAutoSave(), false, "stale deck cache must NOT auto-save into restored DB");
+    assert.equal(deck.getState().autoSaveWrites, 0);
+
+    assert.deepEqual(outcome.failedRefreshes.map((f) => f.key), ["realSongDeck", "notebook"]);
+
+    // Retry #1: only failed stores run; notebook succeeds, deck still fails; DB restore & safety snapshot STILL 1!
+    const rem1 = await outcome.retryFailedRefreshes();
+    assert.equal(nativeRestoreCalls, 1, "retry must NEVER re-run native restore");
+    assert.equal(safetySnapshotsCreated, 1, "retry must NEVER create a second safety snapshot");
+    assert.equal(drill.getState().refreshCalls, 1, "already-succeeded drill must not redundantly reload");
+    assert.equal(notebook.getState().refreshCalls, 2);
+    assert.equal(notebook.getState().stale, false);
+    assert.equal(notebook.getState().value, "notebook:restored");
+    assert.equal(notebook.attemptAutoSave(), true);
+    assert.deepEqual(rem1.map((f) => f.key), ["realSongDeck"]);
+    assert.equal(deck.attemptAutoSave(), false);
+
+    // Retry #2: only deck runs and succeeds; DB restore still 1!
+    const rem2 = await outcome.retryFailedRefreshes();
+    assert.deepEqual(rem2, []);
+    assert.equal(nativeRestoreCalls, 1);
+    assert.equal(safetySnapshotsCreated, 1);
+    assert.equal(notebook.getState().refreshCalls, 2);
+    assert.equal(deck.getState().refreshCalls, 3);
+    assert.equal(deck.getState().stale, false);
+    assert.equal(deck.getState().value, "realSongDeck:restored");
+    assert.equal(deck.attemptAutoSave(), true);
+  }
+
+  // 7d. Same song ID in old & restored DB with different revision/content:
+  //     old in-flight open, refreshActiveScore, and queued edit CANNOT write back;
+  //     reopening same ID loads fresh content and revision!
+  {
+    const native = createMockNative([makeSong("same-id", "旧库内容", 5)]);
+    const session = createScoreSession();
+    const slowOpenGate = deferred<void>();
+    const slowRefreshGate = deferred<void>();
+    const slowEditGate = deferred<void>();
+    let editWrites = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => {
+        if (seq === 2) await slowOpenGate.promise;
+        return native.open(id, seq);
+      },
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      message: () => {},
+    });
+
+    await activation.reconcileWithNative();
+    assert.equal((await activation.openScore("same-id")).status, "activated"); // seq=1
+    const oldSessionScore = session.getState().current!;
+    assert.equal(oldSessionScore.revision, 5);
+    assert.equal(oldSessionScore.score.Title, "旧库内容");
+
+    const edits = createScoreEdits({
+      session,
+      isBusy: () => false,
+      perform: (task) => task(),
+      refreshLibrary: () => {},
+      message: () => {},
+      send: async (_cmd, payload): Promise<ScoreState> => {
+        await slowEditGate.promise;
+        editWrites += 1;
+        return {
+          revision: payload.revision + 1,
+          score: makeSong(payload.id, "过期编辑写回").score,
+          history: { step: 1, canUndo: true, canRedo: false },
+        };
+      },
+    });
+
+    // Launch slow pre-restore requests against old "same-id" (rev 5)
+    const inflightOpen = activation.openScore("same-id"); // seq=2
+    const inflightRefresh = activation.refreshActiveScore(oldSessionScore, async () => {
+      await slowRefreshGate.promise;
+      return { ...makeSong("same-id", "过期刷新", 6), activated: true };
+    });
+    const inflightEdit = edits.mutate("edit_lyric", { lineIndex: 0, text: "旧编辑", alternate: null }, "ok");
+
+    // Restore commits a new DB containing the SAME song ID at revision 2 with different content!
+    const restored = await activation.runLibraryRestore({
+      commitRestore: async (seq) => {
+        native.db.clear();
+        native.db.set("same-id", makeSong("same-id", "恢复后的新内容", 2));
+        native.restoreClear(seq);
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+      allowStartupRestore: true,
+    });
+    assert.equal(restored.status, "committed");
+    assert.equal(session.getState().current, null);
+
+    // Reopen "same-id" via startup restore: MUST read revision=2 & "恢复后的新内容"
+    const reopened = await activation.restoreStartup(["same-id"]);
+    assert.equal(reopened.status, "activated");
+    const freshScore = session.getState().current!;
+    assert.notEqual(freshScore, oldSessionScore);
+    assert.equal(freshScore.id, "same-id");
+    assert.equal(freshScore.revision, 2);
+    assert.equal(freshScore.score.Title, "恢复后的新内容");
+
+    // Release all three pre-restore in-flight responses: NONE may overwrite the restored score!
+    slowOpenGate.resolve();
+    slowRefreshGate.resolve();
+    slowEditGate.resolve();
+    assert.equal((await inflightOpen).status, "stale");
+    assert.equal((await inflightRefresh).status, "saved_not_activated");
+    assert.equal(await inflightEdit, undefined);
+    assert.equal(session.getState().current, freshScore);
+    assert.equal(session.getState().current?.revision, 2);
+    assert.equal(session.getState().current?.score.Title, "恢复后的新内容");
+    assert.equal(editWrites, 1, "late edit response reached handler but was rejected by session generation");
+  }
+
+  // 7e. Interrupted / ambiguous native response (no RESTORE_REJECTED code):
+  //     pauses old-session writes, blocks stale auxiliary saves, never retries restore blindly,
+  //     and reconciles live library & native active score before resuming!
+  {
+    // Subcase 1: IPC dropped AND initial reconcile snapshot also fails -> uncertain_pending + writePaused!
+    const native = createMockNative([makeSong("A", "旧A", 4)]);
+    const session = createScoreSession();
+    const notices: { text: string; error: boolean }[] = [];
+    let nativeRestoreCalls = 0;
+    let failGetActiveOnce = false;
+    let deleteCalls = 0;
+    let editSendCalls = 0;
+    let backingSaveCalls = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async () => { deleteCalls += 1; },
+      getActiveScore: async () => {
+        if (failGetActiveOnce) {
+          failGetActiveOnce = false;
+          throw new Error("IPC 通道暂时不可达");
+        }
+        return native.getSnapshot();
+      },
+      message: (text, error = false) => notices.push({ text, error }),
+    });
+
+    await activation.openScore("A");
+    const oldA = session.getState().current!;
+    const notebook = createMockAuxStore("notebook", "收集本", "nb:old");
+    const edits = createScoreEdits({
+      session,
+      isBusy: () => false,
+      perform: (task) => task(),
+      refreshLibrary: () => {},
+      message: (text, error = false) => notices.push({ text, error }),
+      send: async (): Promise<ScoreState> => {
+        editSendCalls += 1;
+        return {
+          revision: 5,
+          score: makeSong("A", "不应写入").score,
+          history: { step: 1, canUndo: true, canRedo: false },
+        };
+      },
+    });
+
+    const pendingOutcome = await activation.runLibraryRestore({
+      auxiliaryTasks: [notebook.task],
+      commitRestore: async (seq) => {
+        nativeRestoreCalls += 1;
+        // Simulate DB actually committing right before the IPC reply pipe drops,
+        // and the channel stays transiently unreachable during the first reconcile probe.
+        native.db.clear();
+        native.db.set("NEW", makeSong("NEW", "恢复后的曲谱", 1));
+        native.restoreClear(seq);
+        failGetActiveOnce = true;
+        throw new Error("IPC channel interrupted");
+      },
+    });
+
+    assert.equal(pendingOutcome.status, "uncertain_pending");
+    assert.equal(pendingOutcome.writePaused, true);
+    assert.equal(session.getState().writePaused, true);
+    const deleteResult = await activation.deleteScore(oldA, { fallbackIds: () => [] });
+    assert.equal((await activation.reconcileWithNative()).status, "stale");
+    assert.equal(deleteCalls, 0, "pending reconciliation must reject deletion before IPC");
+    assert.equal(deleteResult.status, "failed");
+    assert.equal(activation.isRestoring(), true);
+    const retryCommit = async () => { nativeRestoreCalls += 1; return { committed: true }; };
+    assert.equal((await activation.runLibraryRestore({ commitRestore: retryCommit })).status, "cancelled");
+    assert.equal(await activation.clearForRestore(retryCommit), undefined);
+    let importCalls = 0;
+    await activation.activateImported(async () => { importCalls += 1; return oldA; });
+    assert.equal(importCalls, 0);
+    assert.equal((await activation.openScore("A")).status, "stale");
+    assert.equal(session.getState().current, oldA);
+    assert.equal(nativeRestoreCalls, 1, "must NEVER blindly retry native restore");
+    assert.equal(notebook.attemptAutoSave(), false, "auxiliary auto-save blocked while uncertain");
+
+    // Old-session writes (both score edits and backing settings) MUST be paused!
+    assert.equal(
+      await edits.mutate("edit_lyric", { lineIndex: 0, text: "不应写入", alternate: null }, "ok"),
+      undefined,
+    );
+    assert.equal(editSendCalls, 0, "paused old session must not send edit to native");
+    await assert.rejects(
+      () => saveBackingSettings(
+        session,
+        oldA,
+        { bpm: 96, syncOffset: 0, loopRange: null, speedRatio: 1 },
+        async () => {
+          backingSaveCalls += 1;
+          return [5, oldA.backing!];
+        },
+      ),
+      /已暂停基于旧会话的写入/,
+    );
+    assert.equal(backingSaveCalls, 0);
+
+    // Now native recovers; invoking reconcile() clears stale session, lifts writePaused,
+    // reloads auxiliary stores, and STILL never re-invokes commitRestore!
+    const reconciled = await pendingOutcome.reconcile();
+    assert.equal(reconciled.status, "uncertain_reconciled");
+    assert.equal(reconciled.nativeChanged, true);
+    assert.equal((await pendingOutcome.reconcile()).status, "cancelled");
+    assert.equal(activation.isRestoring(), false);
+    assert.equal(session.getState().current, null);
+    assert.equal(session.getState().writePaused, false);
+    assert.equal(nativeRestoreCalls, 1);
+    assert.equal(notebook.getState().value, "notebook:restored");
+    assert.equal(notebook.getState().stale, false);
+
+    // Subcase 2: IPC dropped while native active_playback_score STILL reports scoreId="A"
+    //            (e.g. DB committed with same ID at rev 2, playback cleanup didn't run before drop).
+    //            Reconcile must reload "A" from live DB instead of trusting the old rev 5 session!
+    const nativeSame = createMockNative([makeSong("A", "旧A", 5)]);
+    const sessionSame = createScoreSession();
+    let restoreCallsSame = 0;
+    const actSame = createScoreActivation({
+      session: sessionSame,
+      openLibraryScore: async (id, seq) => nativeSame.open(id, seq),
+      deleteLibraryScore: async (id, rev) => nativeSame.deleteScore(id, rev),
+      getActiveScore: async () => nativeSame.getSnapshot(),
+      message: () => {},
+    });
+    await actSame.openScore("A");
+    const preDropA = sessionSame.getState().current!;
+    const sameOutcome = await actSame.runLibraryRestore({
+      commitRestore: async () => {
+        restoreCallsSame += 1;
+        // DB swapped A to revision 2 without clearing active_playback_score before pipe dropped!
+        nativeSame.db.set("A", makeSong("A", "核对后的新A", 2));
+        throw new Error("WebView IPC disconnected");
+      },
+    });
+    assert.equal(sameOutcome.status, "uncertain_reconciled");
+    assert.equal(sameOutcome.nativeChanged, true);
+    assert.equal(restoreCallsSame, 1);
+    assert.notEqual(sessionSame.getState().current, preDropA);
+    assert.equal(sessionSame.getState().current?.revision, 2);
+    assert.equal(sessionSame.getState().current?.score.Title, "核对后的新A");
+    assert.equal(sessionSame.getState().writePaused, false);
+  }
+}
+
+async function testR8PreRestoreDraftProtectionAndConcurrencyIsolation() {
+  // 8a. beforeSwitch returns false -> BOTH clearForRestore and runLibraryRestore invoke
+  //     beforeSwitch({ current, reason: "restore" }), execute 0 native restores, preserve
+  //     the active session, and leave isRestoring() / isSwitching() false.
+  {
+    const native = createMockNative([makeSong("A", "旧曲A", 3)]);
+    const session = createScoreSession();
+    const switchReasons: string[] = [];
+    let allowRestoreDraft = false;
+    let clearNativeCalls = 0;
+    let stagedNativeCalls = 0;
+    let clearedEvents = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      beforeSwitch: async ({ current, reason }) => {
+        switchReasons.push(`${reason}:${current?.id ?? "none"}`);
+        if (reason === "restore") return allowRestoreDraft;
+        return true;
+      },
+      onCleared: () => { clearedEvents += 1; },
+      message: () => {},
+    });
+
+    assert.equal((await activation.openScore("A")).status, "activated");
+    const activeBefore = session.getState().current!;
+
+    const clearedRes = await activation.clearForRestore(async (seq) => {
+      clearNativeCalls += 1;
+      native.restoreClear(seq);
+      return "should-not-run";
+    });
+    assert.equal(clearedRes, undefined);
+    assert.equal(clearNativeCalls, 0, "clearForRestore must NOT call native restore when beforeSwitch rejects");
+    assert.equal(session.getState().current, activeBefore);
+    assert.equal(clearedEvents, 0);
+    assert.equal(activation.isRestoring(), false);
+    assert.equal(activation.isSwitching(), false);
+
+    const stagedRes = await activation.runLibraryRestore({
+      commitRestore: async (seq) => {
+        stagedNativeCalls += 1;
+        native.restoreClear(seq);
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+    });
+    assert.deepEqual(stagedRes, { status: "cancelled", committed: false, reason: "draft_blocked" });
+    assert.equal(stagedNativeCalls, 0, "runLibraryRestore must NOT call native restore when beforeSwitch rejects");
+    assert.equal(session.getState().current, activeBefore);
+    assert.equal(clearedEvents, 0);
+    assert.equal(activation.isRestoring(), false);
+    assert.equal(activation.isSwitching(), false);
+    assert.deepEqual(switchReasons, ["library:none", "restore:A", "restore:A"]);
+
+    // 8b. beforeSwitch throws (e.g. lyric draft save error) -> pre_commit_failed, 0 native calls, session intact.
+    const activationErr = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      beforeSwitch: async ({ reason }) => {
+        if (reason === "restore") throw new Error("原位歌词保存失败");
+        return true;
+      },
+      message: () => {},
+    });
+    const failedDraft = await activationErr.runLibraryRestore({
+      commitRestore: async () => {
+        stagedNativeCalls += 1;
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+    });
+    assert.equal(failedDraft.status, "pre_commit_failed");
+    assert.equal(failedDraft.phase, "prepare");
+    assert.match(failedDraft.error.message, /原位歌词保存失败/);
+    assert.equal(stagedNativeCalls, 0);
+    assert.equal(session.getState().current, activeBefore);
+    assert.equal(activationErr.isRestoring(), false);
+  }
+
+  // 8c. beforeSwitch runs BEFORE trackSwitch (isSwitching() === false), allowing pending lyric
+  //     draft flush via createScoreEdits.mutate() to save cleanly without self-blocking deadlock!
+  {
+    const native = createMockNative([makeSong("A", "旧曲A", 1)]);
+    const session = createScoreSession();
+    const trace: string[] = [];
+    let isSwitchingDuringDraft: boolean | null = null;
+    let isRestoringDuringDraft: boolean | null = null;
+
+    let editsRef!: ReturnType<typeof createScoreEdits>;
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => native.open(id, seq),
+      deleteLibraryScore: async (id, rev) => native.deleteScore(id, rev),
+      getActiveScore: async () => native.getSnapshot(),
+      beforeSwitch: async ({ reason }) => {
+        if (reason !== "restore") return true;
+        isSwitchingDuringDraft = activation.isSwitching();
+        isRestoringDuringDraft = activation.isRestoring();
+        const saved = await editsRef.mutate("edit_lyric", { lineIndex: 0, text: "已落盘歌词", alternate: null }, "ok");
+        trace.push(`draft-flushed:rev=${session.getState().current?.revision ?? 0}`);
+        return Boolean(saved);
+      },
+      message: () => {},
+    });
+
+    editsRef = createScoreEdits({
+      session,
+      isBusy: () => activation.isSwitching(),
+      perform: (task) => task(),
+      refreshLibrary: () => {},
+      message: () => {},
+      send: async (_cmd, payload): Promise<ScoreState> => {
+        const nextRev = payload.revision + 1;
+        return {
+          revision: nextRev,
+          score: makeSong(payload.id, "旧曲A·草稿已保存", nextRev).score,
+          history: { step: 1, canUndo: true, canRedo: false },
+        };
+      },
+    });
+
+    await activation.openScore("A");
+    const outcome = await activation.runLibraryRestore({
+      commitRestore: async (seq) => {
+        trace.push(`commit:switching=${activation.isSwitching()}`);
+        native.restoreClear(seq);
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+    });
+    assert.equal(outcome.status, "committed");
+    assert.equal(isSwitchingDuringDraft, false, "isSwitching must stay false while beforeSwitch flushes lyric draft");
+    assert.equal(isRestoringDuringDraft, true, "isRestoring must already be true during beforeSwitch");
+    assert.deepEqual(trace, ["draft-flushed:rev=2", "commit:switching=true"]);
+    assert.equal(activation.isRestoring(), false);
+    assert.equal(activation.isSwitching(), false);
+  }
+
+  // 8d. Single-flight restore & conflict isolation:
+  //     - Duplicate runLibraryRestore / clearForRestore during restore executes strictly ONCE.
+  //     - Concurrent openScore, activateImported, deleteScore, restoreStartup, refreshActiveScore,
+  //       and queued edits during restore are blocked/stale and cannot overwrite restored session.
+  //     - Pre-restore delayed background deleteScore & openScore resolving AFTER restore finishes
+  //       are discarded by restoreEpoch without touching the restored session.
+  {
+    const native = createMockNative([
+      makeSong("A", "旧A", 1),
+      makeSong("B", "旧B", 1),
+      makeSong("BG", "旧背景曲", 1),
+    ]);
+    const session = createScoreSession();
+    const notices: { text: string; error: boolean }[] = [];
+    const restoreCommitGate = deferred<void>();
+    const preDeleteGate = deferred<void>();
+    const preOpenGate = deferred<void>();
+    let nativeRestoreCalls = 0;
+    let openCallsDuringRestore = 0;
+    let importCallsDuringRestore = 0;
+    let deleteCallsDuringRestore = 0;
+    let bgDeleteCallbacks = 0;
+
+    const activation = createScoreActivation({
+      session,
+      openLibraryScore: async (id, seq) => {
+        if (activation.isRestoring()) openCallsDuringRestore += 1;
+        if (id === "B") await preOpenGate.promise;
+        return native.open(id, seq);
+      },
+      deleteLibraryScore: async (id, rev) => {
+        if (activation.isRestoring()) deleteCallsDuringRestore += 1;
+        if (id === "BG") {
+          await preDeleteGate.promise;
+          return;
+        }
+        return native.deleteScore(id, rev);
+      },
+      getActiveScore: async () => native.getSnapshot(),
+      message: (text, error = false) => notices.push({ text, error }),
+    });
+
+    await activation.openScore("A");
+    const oldA = session.getState().current!;
+
+    const edits = createScoreEdits({
+      session,
+      isBusy: () => activation.isSwitching() || activation.isRestoring(),
+      perform: (task) => task(),
+      refreshLibrary: () => {},
+      message: () => {},
+      send: async (): Promise<ScoreState> => ({
+        revision: 99,
+        score: makeSong("A", "不应写入").score,
+        history: { step: 1, canUndo: true, canRedo: false },
+      }),
+    });
+
+    // Launch two pre-restore operations that will stay pending across the restore boundary.
+    const staleOpenB = activation.openScore("B");
+    const staleBgDelete = activation.deleteScore(
+      { id: "BG", revision: 1, title: "旧背景曲" },
+      {
+        fallbackIds: () => ["A"],
+        onDeleted: () => { bgDeleteCallbacks += 1; },
+      },
+    );
+    await Promise.resolve();
+
+    // Start restore #1 and pause inside commitRestore.
+    const restore1 = activation.runLibraryRestore({
+      commitRestore: async (seq) => {
+        nativeRestoreCalls += 1;
+        await restoreCommitGate.promise;
+        native.db.clear();
+        native.db.set("NEW", makeSong("NEW", "恢复后的新曲", 1));
+        native.restoreClear(seq);
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+      allowStartupRestore: true,
+    });
+    await Promise.resolve();
+    assert.equal(activation.isRestoring(), true);
+
+    // Duplicate restore attempts while restore #1 is in flight -> immediately cancelled, 0 extra calls.
+    const dupStaged = await activation.runLibraryRestore({
+      commitRestore: async () => {
+        nativeRestoreCalls += 1;
+        return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+      },
+    });
+    assert.deepEqual(dupStaged, { status: "cancelled", committed: false, reason: "in_flight" });
+
+    const dupClear = await activation.clearForRestore(async () => {
+      nativeRestoreCalls += 1;
+      return "dup";
+    });
+    assert.equal(dupClear, undefined);
+
+    // Conflicting operations arriving DURING restore -> cleanly rejected/stale without hitting native!
+    assert.equal((await activation.openScore("A")).status, "stale");
+    assert.equal(
+      (await activation.activateImported(async () => {
+        importCallsDuringRestore += 1;
+        return makeSong("IMP", "导入曲");
+      })).status,
+      "stale",
+    );
+    assert.equal(
+      (await activation.deleteScore({ id: "A", revision: 1 }, { fallbackIds: () => [] })).status,
+      "failed",
+    );
+    assert.equal((await activation.restoreStartup(["A"])).status, "stale");
+    assert.equal(
+      (await activation.refreshActiveScore(oldA, async () => makeSong("A", "刷新"))).status,
+      "saved_not_activated",
+    );
+    assert.equal(
+      await edits.mutate("edit_lyric", { lineIndex: 0, text: "恢复期间编辑", alternate: null }, "ok"),
+      undefined,
+    );
+    assert.equal(openCallsDuringRestore, 0);
+    assert.equal(importCallsDuringRestore, 0);
+    assert.equal(deleteCallsDuringRestore, 0);
+
+    // Complete restore #1 and open the restored song "NEW".
+    restoreCommitGate.resolve();
+    const res1 = await restore1;
+    assert.equal(res1.status, "committed");
+    assert.equal(nativeRestoreCalls, 1, "duplicate restores must execute strictly once");
+    assert.equal(activation.isRestoring(), false);
+    assert.equal(session.getState().current, null);
+
+    assert.equal((await activation.restoreStartup(["NEW"])).status, "activated");
+    assert.equal(session.getState().current?.id, "NEW");
+
+    // Release delayed pre-restore open & background delete AFTER restore completed:
+    // restoreEpoch guarantees neither overwrites "NEW" or triggers stale delete callbacks!
+    const noticesBeforeStale = notices.length;
+    preOpenGate.resolve();
+    preDeleteGate.resolve();
+    assert.equal((await staleOpenB).status, "stale");
+    await staleBgDelete;
+    assert.equal(bgDeleteCallbacks, 0, "pre-restore background delete must not run post-restore onDeleted");
+    assert.equal(session.getState().current?.id, "NEW", "restored session must remain intact");
+    assert.equal(notices.length, noticesBeforeStale, "stale pre-restore callbacks must not emit noisy notices");
+  }
+}
+
 async function verifyScoreActivation() {
   await testOutOfOrderOpenAndReopen();
   await testStartupRestoreVsExternalOpen();
@@ -1597,6 +2408,8 @@ async function verifyScoreActivation() {
   await testR1R2ChainedLifecycleAfterRebuild();
   await testR4StartupRestoreNeverPrunesValidRecentOnTransientFailure();
   await testR5StructuredIpcErrorCodesAndRecentProtection();
+  await testR7StagedRestoreCommitVsRefreshAndReconcile();
+  await testR8PreRestoreDraftProtectionAndConcurrencyIsolation();
   console.log("SCORE_ACTIVATION_CONCURRENCY_PASS");
 }
 

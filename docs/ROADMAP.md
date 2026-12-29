@@ -2,26 +2,26 @@
 
 > 维护基线为 `release` 工作区。已实现表示代码已落地，公开版本以[官网下载页](https://li-songbai.github.io/StringNote/download.html)和[功能与平台一览](FEATURES.md)为准。优先级表示建议顺序，不承诺发布日期。
 
-**当前优先事项**　主窗口与托盘已通过浏览器启动回归。下一轮按[界面复验后的改进计划](#界面复验后的改进计划)优先提升窄窗写谱可读性和练琴底栏操作效率，同步接入浏览器 CI。按[三级验收](#每批如何验收)判断完成状态，**日常优化通过适用检查即可关闭，无需等待实机或正式包。**
+**当前优先事项**　[数据恢复与音频专项](#数据恢复与音频专项)中的 R6 至 R10 已完成本地一级验收（含隔离库故障注入、恢复提交与附属刷新拆分、恢复前草稿保护与并发隔离、Android 音频中断全链路贯通及 11 组生产构建 Chrome 浏览器回归）；R9 二级专项（远端 Android ARM64 CI 与真机音频焦点/耳机插拔实测）保留待验。按[三级验收](#每批如何验收)判断完成状态，**日常优化通过适用检查即可关闭，无需等待实机或正式包。**
 
 ## 编辑可靠性与架构改进计划
 
-**架构走查 R1 至 R5 已修复并通过自动化、生产构建与 Rust 工作区复验。** 下表按开发任务跟踪，涉及原生能力的专项结果和正式发版结果分别记录。修复证据见[架构走查记录](#架构走查记录)。
+**架构走查 R1 至 R10 一级任务已修复并通过自动化、生产构建浏览器回归与 Rust 工作区复验（R9 二级 Android ARM64 CI / 真机实测待验）。** 下表按开发任务跟踪，涉及原生能力的专项结果和正式发版结果分别记录。修复证据见[架构走查记录](#架构走查记录)。
 
 | 顺序 | 状态 | 工作范围 | 验证重点（按变更范围选取） |
 | --- | --- | --- | --- |
 | P0-1 | 已修复 R1、R2、R4 | [切曲与会话](#p0-1-切曲与会话) | 界面、曲库修订和原生播放对象一致，恢复失败不误删有效的最近使用记录 |
 | P0-2 | 已落地 | [导入、导出与伴奏绑定](#p0-2-导入导出与伴奏绑定) | 各入口采用相同的草稿保护和目标校验，失败可恢复 |
-| P0-3 | 已补故障测试，待复验 | [曲库与恢复](#p0-3-曲库与恢复) | 隔离库通过故障注入、旧库升级、恢复后重开验证 |
-| P1-1 | 已拆分，待试听 | [音频协调](#p1-1-音频协调) | 旧请求不能影响新播放，内存音频和真实输出分别验收 |
-| P1-2 | 已落地，待压力回归 | [工作区与并发](#p1-2-工作区与并发) | 无关只读任务可并行，冲突写入可追踪、有反馈 |
+| P0-3 | 已修复 R6、R7（一级闭环） | [曲库与恢复](#p0-3-曲库与恢复) | 损坏数据不替换原库，提交后附属刷新失败不保留旧会话 |
+| P1-1 | R9 一级贯通，待 Android CI 与真机专项 | [音频协调](#p1-1-音频协调) | 旧请求不能影响新播放，内存音频和真实输出分别验收 |
+| P1-2 | 已修复 R8（一级闭环） | [工作区与并发](#p1-2-工作区与并发) | 未保存草稿受保护，冲突写入可追踪、有反馈 |
 | P1-3 | 已补契约与 R5，待跨端复验 | [IPC 契约](#p1-3-ipc-契约) | 新旧数据往返一致，命令参数变化可被测试发现，错误文案变化不影响最近记录 |
 | P1-4 | 已有基准，待设备对照 | [性能与资源加载](#p1-4-性能与资源加载) | 先定位瓶颈，再用同一批样本对照性能和输出 |
 | P1-5 | 已迁移，待入口回归 | [前端功能域](#p1-5-前端按功能域迁移) | 每个工作区通过公开入口协作，共享能力可单独测试 |
 | P1-6 | 已拆分，待资源回归 | [音频内部职责](#p1-6-音频内部职责) | 按 P1-1 的共存规则逐项迁移，资源有明确释放方 |
 | P1-7 | 已拆分，待并发复验 | [Rust 命令与曲库](#p1-7-rust-命令与曲库职责) | 复用业务流程，保留事务、权限及平台边界 |
 | P2-1 | 已补样本，待往返复验 | [领域模型与格式兼容](#p2-1-领域模型与格式兼容) | 有独立演进需求再拆模型，旧格式往返与恢复验证通过 |
-| P2-2 | 已修复 R3 | [自动化架构检查](#p2-2-自动化架构检查与测试体系) | 能识别新增违规并定位问题，不将模拟测试等同于设备验收 |
+| P2-2 | 已修复 R3、R10（一级闭环） | [自动化架构检查](#p2-2-自动化架构检查与测试体系) | 能识别新增违规，恢复链路出现故障时可定位失败阶段 |
 
 ### 已实现与验证边界
 
@@ -321,6 +321,78 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 | B 有效，关联媒体缺失或其他数据库查询失败 | 原生端不产生目标曲谱缺失码，最近记录不变 |
 | 请求过期、取消或用户抢先打开 D，随后 B 的缺失回包迟到 | 保留 R1 至 R4 的重试上限和请求归属判断，过期流程不得移除 B 或覆盖 D |
 
+### 数据恢复与音频专项
+
+以 v2.0.12 为基线，在 `release` 的 `b0fbea3` 工作区复核。以下记录覆盖之前勾选项尚未验证的路径。R6 使用实际 Rust 曲库与隔离数据库，R7、R8 使用实际前端服务和模拟原生调用，R9 来自源码与 Android 编译警告。未操作日常曲库，未把模拟结果计为设备验收。
+
+| 编号 | 优先级与证据 | 首要验收目标 |
+| --- | --- | --- |
+| R6 | P0 · 已修复（一级通过） | 目标数据可正常读取后才允许替换当前库 |
+| R7 | P0 · 已修复（一级通过） | 区分数据库提交与界面刷新，旧会话及时失效 |
+| R8 | P1 · 已补服务层与浏览器回归 | 恢复前保护草稿，恢复期间隔离冲突请求 |
+| R9 | P1 · 平台接入已实现，设备行为待验 | 中断原因从平台传到播放协调器，过期事件不触发复播 |
+| R10 | P2 · 持续回归 | 将前四项的故障用例纳入已有测试和 CI |
+
+先处理 R6、R7，再基于清晰的恢复阶段推进 R8。R9 可独立实施。每项修复同时提交对应回归用例，R10 负责汇总跨模块场景与 CI 覆盖。
+
+#### R6 恢复前校验曲谱与历史数据
+
+- [x] 拒绝非整数、负值或无法安全递增的修订号，并检查标题、作者、分类和搜索字段可读性。内存 ZIP、文件 ZIP 与本机快照共用检查，失败时保留原库。
+
+**已复现。** 在临时源库创建曲谱，将其 `songs.content_json` 改为无法解析的内容，保持 SQLite 结构完整。导出 ZIP 后恢复到另一个含正常曲谱的隔离库。恢复返回成功，重开后原曲已被替换，导入曲谱也无法打开。再用恢复前自动生成的安全快照回退，原曲重新可读。另一次测试中，含同类损坏数据的手动快照也恢复成功，快照之后新增的正常曲谱随之被替换。未观察到安全快照失效。
+
+- [x] **统一校验入口。** 在[共享暂存库校验](../crates/library/src/validate.rs)统一收口，供[整库备份](../crates/library/src/backup.rs)（导出与恢复）及[本机快照](../crates/library/src/snapshots.rs)共用，在完成必要旧格式迁移后、安装媒体或替换当前库之前执行；保留 SQLite 完整性、外键、大小和媒体摘要检查。
+- [x] **逐条验证。** 复用[曲谱读取](../crates/library/src/query.rs)的 `decode_score_row` / `decode_backing_row` / `is_valid_asset_hash` 与[历史事务](../crates/library/src/history.rs)的 `decode_history_snapshot`（单条 16 MiB 有界 zlib 解压），逐行流式验证每首曲谱正文、伴奏元数据与引用、当前 `history_step` 及全部修订快照，合法旧格式与缺省字段继续兼容。
+- [x] **失败与提示。** 任一必需记录损坏时中止替换或导出，错误明确指出来源（整库备份 / 本机历史快照 / 源库损坏导出）、失败类别及 `song_id`（及可选 `step`），不记录歌词、音频或完整 JSON；导出失败保留已有备份文件零覆盖。
+- [x] **一级关闭条件。** 已在[隔离库故障测试](../crates/library/tests/fault_recovery.rs)补齐 ZIP、桌面路径 ZIP 与本机快照的混合样本（首条正常、次条按正文/伴奏元数据/伴奏引用/损坏 zlib/损坏历史 JSON/无效 `history_step` 逐项损坏）、导出拒绝损坏源库保原备份、失败重开逐项对照及合法旧版 v2 备份恢复后编辑/撤销/重做/重开与安全快照回退回归，全量 `cargo test --locked --workspace` 与 `cargo clippy` 通过。
+
+#### R7 恢复提交与附属数据刷新分开处理
+
+- [x] 待核对期间持续拦截删除、导入、切曲、伴奏绑定、曲库维护和重复恢复。核对失败可再次核对，核对成功后旧回调失效。回归断言删除调用为零、恢复提交仅一次。
+
+**已复现。** 前端会话为 A，模拟原生恢复已提交，随后令 `load_theory_notebook` 失败。[恢复服务](../app/Xianpu.Tauri/src/services/score-activation.ts)的清空回调执行 0 次，会话仍指向 A。[曲库维护入口](../app/Xianpu.Tauri/src/features/library/use-library-maintenance.ts)把原生操作及后续刷新包在同一个等待过程里，后续异常会跳过旧会话清理。
+
+| 阶段 | 发生故障时的处理 | 必须断言 |
+| --- | --- | --- |
+| 提交前准备、校验或写入明确失败 | 保留当前库与有效会话，解除操作锁，提示原因 | 不触发成功提示，不清空原曲，不启动恢复后的自动选曲 |
+| 数据库已提交 | 立即使旧会话及旧请求失效，清理旧播放归属，刷新曲库与快照列表 | 即使新旧库存在相同曲谱 ID，也重新读取内容和修订；旧回包不能写回 |
+| 收集本、练功记录或真歌库刷新失败 | 明示“曲库已恢复，部分数据加载失败”，允许单独重试失败项 | 不重复执行恢复，不重复生成安全快照，不把旧缓存写入新库 |
+| 原生回包中断，无法判断是否提交 | 暂停依赖旧会话的写入，核对当前库与原生播放对象后再恢复操作 | 不盲目重试覆盖，不凭异常直接判定原库未变 |
+
+- [x] **明确提交结果。** 已统一[Rust 恢复命令](../app/Xianpu.Tauri/src-tauri/src/commands/library.rs)中快照、字节流 ZIP、桌面路径 ZIP 三个入口的返回结构（`LibraryRestoreSnapshotResult` / `LibraryRestoreBackupResult`，含 `committed`、`playbackCleared`、`playbackCleanupWarning`）与提交前错误码 `RESTORE_REJECTED`，同步[共享契约样本](../app/Xianpu.Tauri/tests/ipc-contract-fixtures.json)、双端契约测试及[核心设计](CORE-DESIGN.md)。
+- [x] **保留保存顺序。** 已拆分[收集本](../app/Xianpu.Tauri/src/notebook-store.ts)、[练功进度](../app/Xianpu.Tauri/src/drill-progress-store.ts)和[真歌库](../app/Xianpu.Tauri/src/real-song-deck.ts)的提交前刷盘（`prepare*ForRestore`）、提交后立即失效旧缓存（`invalidate*ForRestore`，阻断自动保存与旧写入）及独立重载（`reload*AfterRestore`），并在[设置页备份区](../app/Xianpu.Tauri/src/components/settings-panel.tsx)提供“重试加载失败项”与“核对曲库状态”入口。
+- [x] **一级关闭条件。** 已在[切曲与恢复服务测试](../app/Xianpu.Tauri/tests/score-activation.ts)、[真实附属存储隔离测试](../app/Xianpu.Tauri/tests/restore-stores-r7.ts)及[Rust 恢复命令契约测试](../app/Xianpu.Tauri/src-tauri/src/commands/ipc_contract_tests.rs)逐阶段注入提交前失败、提交后播放清理失败、提交后单/多项附属数据刷新失败（含旧缓存 0 写回与仅重试失败项）、同 ID 不同修订重载及回包中断暂停写入与核对恢复，前端与 Rust 全量测试通过（模拟 IPC 与隔离库一级验收；真机/真实窗口仍按需另验）。
+
+#### R8 恢复前的草稿保护与并发控制
+
+**证据边界。** 服务层与前端三个恢复入口（本机快照、桌面 ZIP 路径、Android 内容流 ZIP）已完成锁序改造与草稿保护，并通过服务层单测（`score-activation.ts`、`workspace-concurrency.ts`）及生产构建 Chrome 浏览器回归（设置页实际按钮取消、编辑旧谱、双点单飞、部分刷新失败与重试）；未改动系统文件提供器或原生生命周期，真机系统选择器仍归按需二级专项。
+
+- [x] **核对完整路径。** 已在[曲库维护入口](../app/Xianpu.Tauri/src/features/library/use-library-maintenance.ts)统一三个恢复入口至 `runProtectedRestore`，在进入 `runExclusive` / `trackSwitch` 之前经[工作区草稿](../app/Xianpu.Tauri/src/hooks/use-workspace-drafts.ts)与[工作区控制器](../app/Xianpu.Tauri/src/services/workspace-controller.ts)先检弹窗并刷盘原位歌词草稿，避免编辑队列与恢复锁互锁；恢复场景改用面向整库替换的专用确认与阻断文案。
+- [x] **保护用户选择。** 已在[激活服务](../app/Xianpu.Tauri/src/services/score-activation.ts)为 `clearForRestore` 与 `runLibraryRestore` 接入 `beforeSwitch({ current, reason: "restore" })`（在 `trackSwitch` 之前运行），歌词保存失败、拒绝放弃编排或取消最终确认均 0 次调用原生恢复、不丢草稿；通过 `deferArrangementDiscard` 确保未应用的段落编排仅在最终确认通过且获取独占锁后放弃，确认弹窗明确写明替换范围、恢复前安全快照与回退入口。
+- [x] **隔离冲突。** 已通过 `restoreInFlightRef` + `scoreActivation.isRestoring()` + 单调 `restoreEpoch` 保证重复确认仅执行一次，恢复期间阻塞/失效排队编辑、导入（含 Android 传入包）、切曲、删除与桌面系统文件打开/剪贴板粘贴（[use-desktop-bridge.ts](../app/Xianpu.Tauri/src/hooks/use-desktop-bridge.ts)、[use-score-io.ts](../app/Xianpu.Tauri/src/hooks/use-score-io.ts)、[use-library-actions.ts](../app/Xianpu.Tauri/src/features/library/use-library-actions.ts)），跨恢复边界的迟到回包由 `restoreEpoch` 丢弃且不覆盖新会话；`createLatestQuery` 无关只读并发保持不变。
+- [x] **一级关闭条件。** 已在[切曲与恢复测试](../app/Xianpu.Tauri/tests/score-activation.ts)（`8a`–`8d`）、[工作区并发测试](../app/Xianpu.Tauri/tests/workspace-concurrency.ts)与[生产构建浏览器回归](../scripts/verify-ui-browser.mjs)（Suite 11）覆盖拒绝、失败、锁序无死锁、重复确认单飞、延迟/迟到回包及取消后继续编辑旧谱且无残留忙碌状态。
+
+#### R9 Android 音频中断与恢复策略贯通
+
+**证据边界。** Kotlin 插件、前台服务、Rust Android 桥接、音频协调器与前端生命周期已全链路贯通并移除 `#[allow(dead_code)]` 抑制，在 Windows 主机完成内存音频状态机单测、`cargo clippy --all-targets -- -D warnings` 与 Android 生命周期模拟测试（一级验收）；**尚未运行远端 Android ARM64 CI 与 Android 真机实测**，二级专项保持待验。
+
+- [x] **事件映射。** 已贯通 [PracticePlugin.kt](../app/Xianpu.Tauri/src-tauri/gen/android/app/src/main/java/app/stringnote/desktop/PracticePlugin.kt)、[PracticePlaybackService.kt](../app/Xianpu.Tauri/src-tauri/gen/android/app/src/main/java/app/stringnote/desktop/PracticePlaybackService.kt) → [platform/android/mod.rs](../app/Xianpu.Tauri/src-tauri/src/platform/android/mod.rs) → [coordinator.rs](../app/Xianpu.Tauri/src-tauri/src/backing/coordinator.rs) → [platform/android.ts](../app/Xianpu.Tauri/src/platform/android.ts) → [backing.tsx](../app/Xianpu.Tauri/src/components/backing.tsx)，完整区分 `focus-transient`（含 `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK` 暂停策略，保留焦点请求等待 `AUDIOFOCUS_GAIN`）、`focus-permanent`、`device-disconnected`（前/后台 `ACTION_AUDIO_BECOMING_NOISY`）、`focus-gain`、`background` 与 `background-keep`；由 Rust 协调层单层决策暂停/恢复，前端仅按原生事件同步状态（短时暂停期间保留焦点租约且不重复发令，手动续播时重新向系统申请焦点）。
+- [x] **恢复边界。** 按[音频时轴和会话](CORE-DESIGN.md#5-音频时轴和会话)核对 `(score_id, owner, generation)`，仅短时失焦前正在播放且未经历手动暂停、停播、换曲、设备断开或永久失焦的会话可由 `focus-gain` 自动恢复；修复了重复 `TransientFocusLoss` 误清 `ResumeCandidate` 及手动 `pause_backing` 恢复未同步 `backing_playback_generation` 两处边界隐患。
+- [x] **一级回归。** 已在[原生播放测试](../app/Xianpu.Tauri/src-tauri/src/backing/tests.rs)（`r9_android_interruption_and_focus_gain_end_to_end_matrix`）与[Android 生命周期模拟](../app/Xianpu.Tauri/tests/android-background.mjs)覆盖事件映射、重复短时失焦、乱序/重复 `focus-gain`、用户手动暂停/续播、后台续播开关、伴奏与试听/节拍器并存、位置连续性及前台源停播后闲置设备释放，并移除了 `ResumeCandidate` 上的 `#[allow(dead_code)]` 抑制。
+- [ ] **二级专项。** 生产焦点处理变更后运行 Android ARM64 CI，在相关测试设备核对通知中断、耳机拔出、主动暂停和前后台往返。记录实际听感、播放位置及是否意外复播。缺设备时保留专项待验，R6 至 R8 的一级任务可独立关闭。
+
+#### R10 跨模块故障注入与持续回归
+
+| 测试入口 | 最小场景 | 失败时需要定位的结果 |
+| --- | --- | --- |
+| [隔离库故障测试](../crates/library/tests/fault_recovery.rs) | ZIP 与快照，混合好坏曲谱、损坏历史、错误伴奏元数据、旧库升级 | 找到具体记录和失败阶段，原库重开可用，安全快照可回退 |
+| [会话测试](../app/Xianpu.Tauri/tests/score-activation.ts) | 提交前拒绝、提交后刷新失败、回包丢失、相同 ID 不同修订 | 原生调用次数、会话归属、刷新与重试范围 |
+| [生产构建浏览器回归](../scripts/verify-ui-browser.mjs) | 从设置页恢复，取消确认、重复确认、单项重载失败后重试 | 对话框状态、可见提示、按钮可用性、旧谱是否仍可编辑 |
+| 音频与平台模拟 | 中断、换曲、恢复事件交错，重复焦点通知 | 播放代次、恢复条件、停止次数和资源释放 |
+
+- [x] 全链路回归均基于隔离临时库（`tempfile::tempdir`）与合成样本，通过受控 deferred / 故障回调编排异步顺序、校验失败前后内容/修订/历史/媒体摘要，且零测试故障开关暴露为生产 Tauri 命令（浏览器故障注入仅存在于测试脚手架 [verify-ui-browser.mjs](../scripts/verify-ui-browser.mjs)）。
+- [x] 已接入既有 CI 入口（[.github/workflows/ci.yml](../.github/workflows/ci.yml) 的 `npm test`、`npm run build`、`test:ui-browser`（11 组套件）、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace` 与依赖/许可检查，以及 [.github/workflows/android-core.yml](../.github/workflows/android-core.yml)），全部本地一级检查通过，远端 CI 与真机专项另按二级证据记录。
+
 ### 其余工作逐项复验
 
 下表与 R1 至 R5 合计覆盖总览的十二项。每项通过后同步更新总览，保留尚未验证的平台和入口。
@@ -340,7 +412,7 @@ R1、R2 已按要求在[前端激活测试](../app/Xianpu.Tauri/tests/score-acti
 
 ### 关闭顺序与验收证据
 
-1. **先验证切曲一致性。** 保留 R1 至 R4 回归，补齐 R5 错误码与旧载荷兼容用例，再串联编辑保存、导入和删除回退。关闭 R5 前同时核对原生错误来源、前端回调和最终最近列表。
+1. **先验证曲库与会话一致性。** 保留 R1 至 R5 回归，按 R6 至 R8 分别验证替换前校验、提交后刷新和草稿保护。R9 独立验证音频中断，R10 汇总各层回归结果。
 2. **再复核构建和自动检查。** 修复 R3 后执行 `npm --prefix app/Xianpu.Tauri test`、`npm --prefix app/Xianpu.Tauri run build`、`node --test scripts/check-dependencies.test.mjs`，并运行 `node scripts/check-dependencies.mjs --bundle` 检查本次构建体积。执行 `cargo test --locked --workspace` 与 `cargo clippy --locked --workspace --all-targets -- -D warnings`，分别记录失败项或未运行原因。
 3. **按需追加专项。** 仅在变更影响原生行为或设备特有问题时，按[原生验收缺口](#原生验收缺口)核对相应入口。切曲服务和契约的常规回归可在一级关闭，真实输出和平台生命周期另记专项结果。
 

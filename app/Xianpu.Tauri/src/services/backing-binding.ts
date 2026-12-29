@@ -52,8 +52,8 @@ export function createBackingBinding(ports: BackingBindingPorts) {
   }
 
   function isSameTarget(expected: OpenScore): boolean {
-    const current = ports.session.getState().current;
-    return current === expected && current.id === expected.id && current.revision === expected.revision;
+    const { current, writePaused } = ports.session.getState();
+    return !writePaused && current === expected && current.id === expected.id && current.revision === expected.revision;
   }
 
   function targetChangedError(stageLabel: string): IoErrorInfo {

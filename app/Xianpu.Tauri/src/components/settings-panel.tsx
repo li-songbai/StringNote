@@ -78,6 +78,10 @@ export interface SettingsPanelProps {
   triggerRestoreZip: () => void;
   createManualSnapshot: () => void;
   restoreSelectedSnapshot: () => void;
+  restoreRefreshFailures?: { key: string; label: string; error: string }[];
+  onRetryFailedRestoreRefreshes?: () => void;
+  uncertainRestoreError?: string | null;
+  onReconcileUncertainRestore?: () => void;
   importLegacyBacking: (songId?: string) => void;
   onMigrateLegacyDirectory?: () => void;
   changeSoundFont: (tone: GuitarTone, reset?: boolean) => void;
@@ -116,6 +120,10 @@ export function SettingsPanel({
   triggerRestoreZip,
   createManualSnapshot,
   restoreSelectedSnapshot,
+  restoreRefreshFailures = [],
+  onRetryFailedRestoreRefreshes,
+  uncertainRestoreError = null,
+  onReconcileUncertainRestore,
   importLegacyBacking,
   onMigrateLegacyDirectory,
   changeSoundFont,
@@ -246,12 +254,25 @@ export function SettingsPanel({
   }, []);
 
   const androidShortLabels: Record<SettingsSection, string> = { general: "通用", audio: "声音", storage: "存储", backup: "备份", about: "关于" };
-  const navItems: { id: SettingsSection; label: string; icon: typeof Volume2; badge?: string; dot?: boolean }[] = [
+  const navItems: { id: SettingsSection; label: string; icon: typeof Volume2; badge?: string; dot?: boolean; dotLabel?: string }[] = [
     { id: "general", label: "外观与通用", icon: SlidersHorizontal },
     { id: "audio", label: "声音与音色", icon: Volume2 },
     { id: "storage", label: "曲库与存储", icon: HardDrive },
-    { id: "backup", label: "备份与迁移", icon: Archive, badge: snapshots.length ? String(snapshots.length) : undefined },
-    { id: "about", label: platform.desktopUpdates || platform.macosShell || platform.androidPractice ? "关于与更新" : "关于", icon: Sparkles, dot: platform.desktopUpdates && Boolean(updateInfo?.hasUpdate) },
+    {
+      id: "backup",
+      label: "备份与迁移",
+      icon: Archive,
+      badge: snapshots.length ? String(snapshots.length) : undefined,
+      dot: Boolean(uncertainRestoreError || restoreRefreshFailures.length),
+      dotLabel: "恢复后有待处理项",
+    },
+    {
+      id: "about",
+      label: platform.desktopUpdates || platform.macosShell || platform.androidPractice ? "关于与更新" : "关于",
+      icon: Sparkles,
+      dot: platform.desktopUpdates && Boolean(updateInfo?.hasUpdate),
+      dotLabel: "有新版本",
+    },
   ];
 
   return (
@@ -272,7 +293,7 @@ export function SettingsPanel({
           tabs[next]?.focus();
           tabs[next]?.click();
         }}>
-        {navItems.map(({ id, label, icon: Icon, badge, dot }) => (
+        {navItems.map(({ id, label, icon: Icon, badge, dot, dotLabel }) => (
           <button
             key={id}
             type="button"
@@ -291,7 +312,7 @@ export function SettingsPanel({
                 {badge}
               </span>
             )}
-            {dot && <span className="size-2 rounded-full bg-primary" aria-label="有新版本" />}
+            {dot && <span className="size-2 rounded-full bg-primary" aria-label={dotLabel ?? "有新提醒"} />}
           </button>
         ))}
         <div className="settings-sidebar-brand mt-auto px-3 pt-4 text-[11px] text-muted-foreground/80">
@@ -715,13 +736,13 @@ export function SettingsPanel({
                       onClick={() => void invoke("open_library_directory").catch((error) => message(String(error), true))}>
                       <FolderOpen className="size-3.5" aria-hidden="true" />打开目录
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={busy || libraryLocation.lockedByEnv}
+                    <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError || libraryLocation.lockedByEnv}
                       onClick={() => scheduleLibraryDirectory("choose")}>{libraryLocation.readOnly ? "从旧副本恢复到新目录…" : "更改目录…"}</Button>
                     {!libraryLocation.readOnly && <Button type="button" size="sm" variant="outline"
-                      disabled={busy || libraryLocation.lockedByEnv || libraryLocation.current === libraryLocation.defaultPath}
+                      disabled={busy || !!uncertainRestoreError || libraryLocation.lockedByEnv || libraryLocation.current === libraryLocation.defaultPath}
                       onClick={() => scheduleLibraryDirectory("default")}>迁回默认位置</Button>}
                     {libraryLocation.pendingParent && (
-                      <Button type="button" size="sm" variant="ghost" disabled={busy}
+                      <Button type="button" size="sm" variant="ghost" disabled={busy || !!uncertainRestoreError}
                         onClick={() => scheduleLibraryDirectory("cancel")}>取消待执行安排</Button>
                     )}
                   </div>
@@ -735,7 +756,7 @@ export function SettingsPanel({
                   <h3>冗余音频清理</h3>
                   <p className="mt-0.5">仅扫描曲库托管目录中未被任何曲谱、真歌库或快照引用的孤立音频，不影响外部文件。</p>
                 </div>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={cleanupUnusedAudio}>
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError} onClick={cleanupUnusedAudio}>
                   <Trash2 className="size-3.5" aria-hidden="true" />检查冗余音频…
                 </Button>
               </div>
@@ -745,6 +766,47 @@ export function SettingsPanel({
 
         {section === "backup" && (
           <>
+            {uncertainRestoreError && (
+              <section className="settings-card border-destructive/40 bg-destructive/10" role="alert">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-destructive">恢复结果尚未核对</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-foreground/90">{uncertainRestoreError}</p>
+                  </div>
+                  {onReconcileUncertainRestore && (
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onReconcileUncertainRestore}>
+                      <RefreshCw className="size-3.5" aria-hidden="true" />核对曲库状态
+                    </Button>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {restoreRefreshFailures.length > 0 && (
+              <section className="settings-card border-amber-500/40 bg-amber-500/10" role="alert">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-amber-900 dark:text-amber-200">曲库已恢复，部分附属数据加载失败</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                      未重新加载的旧缓存已停止自动保存，不会写入新库。点击重试仅重新加载失败项，不会重复恢复曲库或生成多余安全快照。
+                    </p>
+                    <ul className="mt-2 space-y-1 text-xs text-foreground/85">
+                      {restoreRefreshFailures.map((item) => (
+                        <li key={item.key}>
+                          <span className="font-medium">{item.label}</span>：{item.error}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  {onRetryFailedRestoreRefreshes && (
+                    <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError} onClick={onRetryFailedRestoreRefreshes}>
+                      <RefreshCw className="size-3.5" aria-hidden="true" />重试加载失败项
+                    </Button>
+                  )}
+                </div>
+              </section>
+            )}
+
             <section className="settings-card">
               <div>
                 <h3>整库备份与恢复（ZIP）</h3>
@@ -754,10 +816,10 @@ export function SettingsPanel({
                 建议恢复前先点「导出整库备份」在曲库外留存一份 ZIP。恢复会替换当前曲谱、编辑历史、分类与伴奏关联，并合并保留收集本、自定义和弦、练功记录与真歌库；正式写入前会自动在下方「本机历史快照」留存一份「恢复前」快照，如需撤回可直接选该快照回退。
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" id="export-library-backup" disabled={busy} onClick={exportLibraryBackup}>
+                <Button type="button" size="sm" id="export-library-backup" disabled={busy || !!uncertainRestoreError} onClick={exportLibraryBackup}>
                   <Archive className="size-3.5" aria-hidden="true" />导出整库备份
                 </Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={triggerRestoreZip}>
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError} onClick={triggerRestoreZip}>
                   <Upload className="size-3.5" aria-hidden="true" />从 ZIP 恢复…
                 </Button>
               </div>
@@ -773,10 +835,10 @@ export function SettingsPanel({
                   options={snapshots.length ? snapshots.map((item) => [item.id,
                     `${new Date(item.createdAt).toLocaleString()} · ${item.kind === "auto" ? "自动" : item.kind === "manual" ? "手动" : "恢复前"}`])
                     : [["none", "暂无快照"]]} onChange={setSelectedSnapshot} />
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={createManualSnapshot}>
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError} onClick={createManualSnapshot}>
                   <History className="size-3.5" aria-hidden="true" />立即创建
                 </Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy || !selectedSnapshot}
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError || !selectedSnapshot}
                   onClick={restoreSelectedSnapshot}>恢复选中快照</Button>
               </div>
             </section>
@@ -788,13 +850,13 @@ export function SettingsPanel({
               </div>
               <div className="flex flex-wrap gap-2">
                 {onMigrateLegacyDirectory && (
-                  <Button type="button" size="sm" disabled={busy} onClick={onMigrateLegacyDirectory}>
+                  <Button type="button" size="sm" disabled={busy || !!uncertainRestoreError} onClick={onMigrateLegacyDirectory}>
                     <HardDriveDownload className="size-3.5" aria-hidden="true" />选择旧版目录一键迁移…
                   </Button>
                 )}
-                <Button type="button" size="sm" variant="outline" disabled={busy}
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError}
                   onClick={() => importLegacyBacking()}>单独补迁旧版伴奏和真歌…</Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy || !current || !!current.backing}
+                <Button type="button" size="sm" variant="outline" disabled={busy || !!uncertainRestoreError || !current || !!current.backing}
                   onClick={() => { if (current) importLegacyBacking(current.id); }}>只补当前曲谱伴奏…</Button>
               </div>
             </section>}

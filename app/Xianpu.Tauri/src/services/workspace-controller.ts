@@ -302,6 +302,7 @@ export function resolvePracticeReturnState(
 }
 
 export interface SongSwitchDraftPorts {
+  reason?: "switch" | "restore";
   hasLibraryEditModal: () => boolean;
   flushLyricDraft: () => Promise<boolean>;
   getArrangementDraft: () => { dirty: boolean; discard: () => void } | null;
@@ -309,9 +310,25 @@ export interface SongSwitchDraftPorts {
   notifyBlocked: (text: string) => void;
 }
 
-export async function checkSongSwitchDrafts(ports: SongSwitchDraftPorts): Promise<boolean> {
+export interface CheckSongSwitchDraftOptions {
+  /**
+   * When true (used by whole-library restore before final confirmation), the caller
+   * confirms intent to drop an unapplied arrangement without discarding it prematurely.
+   * The caller discards the draft only after the final restore confirmation succeeds.
+   */
+  deferArrangementDiscard?: boolean;
+}
+
+export async function checkSongSwitchDrafts(
+  ports: SongSwitchDraftPorts,
+  options: CheckSongSwitchDraftOptions = {},
+): Promise<boolean> {
   if (ports.hasLibraryEditModal()) {
-    ports.notifyBlocked("请先保存或关闭当前的曲谱信息或歌词编辑弹窗。");
+    ports.notifyBlocked(
+      ports.reason === "restore"
+        ? "请先保存或关闭当前的曲谱信息或歌词编辑弹窗，再恢复曲库。"
+        : "请先保存或关闭当前的曲谱信息或歌词编辑弹窗。",
+    );
     return false;
   }
   if (!(await ports.flushLyricDraft())) {
@@ -321,7 +338,9 @@ export async function checkSongSwitchDrafts(ports: SongSwitchDraftPorts): Promis
   if (arrangement?.dirty) {
     const discard = await ports.confirmDiscardArrangement();
     if (!discard) return false;
-    arrangement.discard();
+    if (!options.deferArrangementDiscard) {
+      arrangement.discard();
+    }
   }
   return true;
 }

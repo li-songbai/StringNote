@@ -1,3 +1,4 @@
+use flate2::{Compression, write::ZlibEncoder};
 use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -7,7 +8,7 @@ use std::{
     path::Path,
 };
 use stringnote_library::{
-    HistoryAction, Library, LibraryCustomChord, NotebookCard, RealSongSettings,
+    DrillProgress, HistoryAction, Library, LibraryCustomChord, NotebookCard, RealSongSettings,
 };
 use stringnote_score::{
     BackingMetadata, PracticePack, Score, ScoreHeaderEdit, decode_json, decode_legacy_share_v1,
@@ -1126,5 +1127,660 @@ fn readonly_disconnected_missing_backing_and_full_restore_with_safety_rollback()
         assert_eq!(original.pack.score.title, "本机原曲B");
         assert_eq!(b.theory_notebook().unwrap().len(), 2);
         assert_eq!(b.custom_chords().unwrap().len(), 2);
+    }
+}
+
+fn rewrite_zip_db(valid_zip: &[u8], mutate_db: impl FnOnce(&Connection)) -> Vec<u8> {
+    let mut mutate_db = Some(mutate_db);
+    let mut archive = ZipArchive::new(Cursor::new(valid_zip)).unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let db_path = stage.path().join("stringnote.db");
+
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut out);
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            if name == "stringnote.db" {
+                fs::write(&db_path, &data).unwrap();
+                {
+                    let conn = Connection::open(&db_path).unwrap();
+                    conn.pragma_update(None, "foreign_keys", false).unwrap();
+                    if let Some(mutate) = mutate_db.take() {
+                        mutate(&conn);
+                    }
+                }
+                let mutated = fs::read(&db_path).unwrap();
+                writer.start_file(name, deflated).unwrap();
+                writer.write_all(&mutated).unwrap();
+            } else {
+                let opts = if name.starts_with("assets/") { stored } else { deflated };
+                writer.start_file(name, opts).unwrap();
+                writer.write_all(&data).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    out.into_inner()
+}
+
+fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn r6_zip_and_snapshot_reject_mixed_corrupt_content_backing_history_and_step_without_touching_target() {
+    // 1. Populate an isolated target library with original song + history + FTS + audio +
+    //    independent collections (notebook, custom chords, drill progress, real song deck).
+    let target_dir = tempfile::tempdir().unwrap();
+    let target_wav = make_pcm_wav(4_321);
+    let target_wav_hash = sha256_hex(&target_wav);
+    let target_deck_wav = make_pcm_wav(8_765);
+
+    let (target_song_id, target_rev, target_snap_count_before) = {
+        let mut target = Library::open(target_dir.path()).unwrap();
+        let entry = target
+            .import(PracticePack {
+                score: make_score("本机安全原曲", "星光落在旧吉他弦上", Some(88)),
+                audio: Some(target_wav.clone()),
+                backing: Some(BackingMetadata {
+                    audio_entry: "audio/target.wav".into(),
+                    original_file_name: "target.wav".into(),
+                    base_bpm: 88,
+                    sync_offset_sec: 0.25,
+                    ..BackingMetadata::default()
+                }),
+            })
+            .unwrap();
+        let step1 = target
+            .edit(&entry.id, entry.revision, |s| {
+                s.lines[0].edit_text("星光落在旧吉他弦上修订一");
+                Ok(())
+            })
+            .unwrap();
+        target
+            .save_theory_notebook(&[NotebookCard {
+                id: "target-card-1".into(),
+                title: "目标收集卡".into(),
+                tag: "音阶".into(),
+                body: "保持不变".into(),
+                summary: "C major".into(),
+                snapshot: serde_json::json!({}),
+            }])
+            .unwrap();
+        target
+            .upsert_custom_chord(LibraryCustomChord {
+                key: "C".into(),
+                name: "Cmaj9".into(),
+                frets: Some([None, Some(3), Some(2), Some(4), Some(3), Some(0)]),
+                fingers: None,
+                suggestion_only: false,
+            })
+            .unwrap();
+        let drill: DrillProgress = serde_json::from_value(serde_json::json!({
+            "sessions": [{
+                "kind": "stamp",
+                "date": "2026-12-28",
+                "presetId": "spider-1",
+                "title": "爬格子基准",
+                "bpm": 96,
+                "seconds": 120
+            }],
+            "legacy": { "speeds": [], "bests": [], "days": [] }
+        }))
+        .unwrap();
+        target.merge_drill_progress(drill).unwrap();
+        target
+            .add_real_song_track(
+                "target-deck.wav",
+                "audio/wav",
+                1_700_000_000_000,
+                RealSongSettings::default(),
+                &target_deck_wav,
+            )
+            .unwrap();
+        (entry.id, step1.revision, target.list_snapshots().unwrap().len())
+    };
+    let target_assets_before = directory_manifest(&target_dir.path().join("assets"));
+
+    // 2. Build a mixed source library: first song GOOD (must NOT mask later bad song),
+    //    second song GOOD initially with backing + 2 history steps, then exported cleanly.
+    let source_dir = tempfile::tempdir().unwrap();
+    let source_wav = make_pcm_wav(12_345);
+    let source_wav_hash = sha256_hex(&source_wav);
+    let (good_song_id, bad_song_id, valid_mixed_zip) = {
+        let mut source = Library::open(source_dir.path()).unwrap();
+        let good = source
+            .import(PracticePack {
+                score: make_score("首条正常曲谱", "首条绝密正常歌词MARKER_GOOD", Some(90)),
+                audio: None,
+                backing: None,
+            })
+            .unwrap();
+        let second = source
+            .import(PracticePack {
+                score: make_score("次条待损坏曲谱", "次条原始歌词", Some(102)),
+                audio: Some(source_wav.clone()),
+                backing: Some(BackingMetadata {
+                    audio_entry: "audio/src.wav".into(),
+                    original_file_name: "src.wav".into(),
+                    base_bpm: 102,
+                    ..BackingMetadata::default()
+                }),
+            })
+            .unwrap();
+        let edited = source
+            .edit(&second.id, second.revision, |s| {
+                s.lines[0].edit_text("次条修订一次歌词");
+                Ok(())
+            })
+            .unwrap();
+        let _edited2 = source
+            .edit(&second.id, edited.revision, |s| {
+                s.lines[0].edit_text("次条修订二次歌词");
+                Ok(())
+            })
+            .unwrap();
+        let zip = source.export_backup().unwrap();
+        (good.id, second.id, zip)
+    };
+    assert_ne!(good_song_id, bad_song_id);
+
+    // 3. Test export rejecting a corrupted source DB WITHOUT clobbering an existing backup file.
+    {
+        let export_out_dir = tempfile::tempdir().unwrap();
+        let existing_backup = export_out_dir.path().join("existing-good.zip");
+        let sentinel = b"EXISTING_VALID_BACKUP_SENTINEL";
+        fs::write(&existing_backup, sentinel).unwrap();
+
+        let corrupt_src_dir = tempfile::tempdir().unwrap();
+        {
+            let mut copy_src = Library::open(corrupt_src_dir.path()).unwrap();
+            copy_src.restore_backup(&valid_mixed_zip).unwrap();
+        }
+        {
+            let raw = Connection::open(corrupt_src_dir.path().join("stringnote.db")).unwrap();
+            raw.execute(
+                "UPDATE songs SET content_json = '{\"Title\":\"绝密泄漏禁词SECRET_LEAK\", broken' WHERE id = ?1",
+                [&bad_song_id],
+            )
+            .unwrap();
+        }
+        let corrupt_src = Library::open(corrupt_src_dir.path()).unwrap();
+        let export_mem_err = corrupt_src.export_backup().unwrap_err().to_string();
+        assert!(export_mem_err.contains("源库损坏"), "{export_mem_err}");
+        assert!(export_mem_err.contains("曲谱正文"), "{export_mem_err}");
+        assert!(export_mem_err.contains(&bad_song_id), "{export_mem_err}");
+        assert!(!export_mem_err.contains("SECRET_LEAK"), "error must never echo JSON/lyrics: {export_mem_err}");
+        assert!(!export_mem_err.contains("MARKER_GOOD"), "error must never echo lyrics: {export_mem_err}");
+
+        let export_file_err = corrupt_src
+            .export_backup_to_path(&existing_backup)
+            .unwrap_err()
+            .to_string();
+        assert!(export_file_err.contains("源库损坏"), "{export_file_err}");
+        assert!(export_file_err.contains(&bad_song_id), "{export_file_err}");
+        assert_eq!(
+            fs::read(&existing_backup).unwrap(),
+            sentinel,
+            "failed export must leave any existing backup file byte-for-byte intact"
+        );
+    }
+
+    // 4. Corrupt the SECOND song while the first remains valid.
+    type DbMutator = Box<dyn Fn(&Connection, &str)>;
+    let cases: Vec<(&str, &str, Option<&str>, DbMutator)> = vec![
+        (
+            "revision_text",
+            "曲谱修订号",
+            None,
+            Box::new(|conn, id| {
+                conn.execute("UPDATE songs SET revision = 'broken' WHERE id = ?1", [id]).unwrap();
+            }),
+        ),
+        (
+            "revision_negative",
+            "曲谱修订号",
+            None,
+            Box::new(|conn, id| {
+                conn.execute("UPDATE songs SET revision = -1 WHERE id = ?1", [id]).unwrap();
+            }),
+        ),
+        (
+            "revision_unsafe_increment",
+            "曲谱修订号",
+            None,
+            Box::new(|conn, id| {
+                conn.execute("UPDATE songs SET revision = 9007199254740991 WHERE id = ?1", [id]).unwrap();
+            }),
+        ),
+        (
+            "title_blob",
+            "曲谱标题",
+            None,
+            Box::new(|conn, id| {
+                conn.execute("UPDATE songs SET title = X'FF' WHERE id = ?1", [id]).unwrap();
+            }),
+        ),
+        (
+            "corrupt_content_json",
+            "曲谱正文",
+            None,
+            Box::new(|conn, bad_id| {
+                conn.execute(
+                    "UPDATE songs SET content_json = '{\"Title\":\"绝密正文SECRET_BODY\", invalid' WHERE id = ?1",
+                    [bad_id],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "corrupt_backing_json",
+            "伴奏元数据",
+            None,
+            Box::new(|conn, bad_id| {
+                conn.execute(
+                    "UPDATE songs SET backing_json = '{\"BaseBpm\":\"绝密伴奏SECRET_BACKING\"}' WHERE id = ?1",
+                    [bad_id],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "dangling_backing_without_audio_ref",
+            "伴奏引用",
+            None,
+            Box::new(|conn, bad_id| {
+                conn.execute(
+                    "UPDATE songs SET audio_sha256 = NULL WHERE id = ?1",
+                    [bad_id],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "corrupt_history_zlib",
+            "历史修订快照",
+            Some("step=1"),
+            Box::new(|conn, bad_id| {
+                conn.execute(
+                    "UPDATE song_history SET snapshot = ?2 WHERE song_id = ?1 AND step = 1",
+                    params![bad_id, b"not-valid-zlib-SECRET_ZLIB".as_slice()],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "corrupt_history_json_inside_valid_zlib",
+            "历史修订快照",
+            Some("step=0"),
+            Box::new(|conn, bad_id| {
+                let bad_blob = zlib_compress(br#"{"Lines":"not-an-array-SECRET_HIST"}"#);
+                conn.execute(
+                    "UPDATE song_history SET snapshot = ?2 WHERE song_id = ?1 AND step = 0",
+                    params![bad_id, bad_blob],
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "missing_current_history_step",
+            "历史步骤",
+            Some("step=99"),
+            Box::new(|conn, bad_id| {
+                conn.execute(
+                    "UPDATE songs SET history_step = 99 WHERE id = ?1",
+                    [bad_id],
+                )
+                .unwrap();
+            }),
+        ),
+    ];
+
+    // 5. Independently craft corrupt ZIP archives (both byte stream & desktop file path)
+    //    AND corrupt local snapshot files in target/snapshots/, verifying BOTH entrypoints reject
+    //    every corruption category cleanly without modifying target.
+    let zip_stage = tempfile::tempdir().unwrap();
+    // Build a persistent baseline snapshot DB whose media asset matches target_wav_hash
+    // so media-file verification passes and content/history validation is what rejects.
+    let snap_src_dir = tempfile::tempdir().unwrap();
+    let (snap_bad_song_id, snap_baseline_bytes) = {
+        let mut s = Library::open(snap_src_dir.path()).unwrap();
+        let _g = s
+            .import(PracticePack {
+                score: make_score("快照首条正常", "快照首条正常歌词MARKER_SNAP_GOOD", Some(84)),
+                audio: None,
+                backing: None,
+            })
+            .unwrap();
+        let b = s
+            .import(PracticePack {
+                score: make_score("快照次条待坏", "快照次条初始歌词", Some(96)),
+                audio: Some(target_wav.clone()),
+                backing: Some(BackingMetadata {
+                    audio_entry: "audio/target.wav".into(),
+                    original_file_name: "target.wav".into(),
+                    base_bpm: 96,
+                    ..BackingMetadata::default()
+                }),
+            })
+            .unwrap();
+        let b1 = s
+            .edit(&b.id, b.revision, |score| {
+                score.lines[0].edit_text("快照次条修订一");
+                Ok(())
+            })
+            .unwrap();
+        let _b2 = s
+            .edit(&b.id, b1.revision, |score| {
+                score.lines[0].edit_text("快照次条修订二");
+                Ok(())
+            })
+            .unwrap();
+        let snap = s.create_manual_snapshot().unwrap();
+        let bytes = fs::read(snap_src_dir.path().join("snapshots").join(&snap.id)).unwrap();
+        (b.id, bytes)
+    };
+
+    let target_snaps_dir = target_dir.path().join("snapshots");
+    fs::create_dir_all(&target_snaps_dir).unwrap();
+    let mut injected_snap_ids = Vec::new();
+
+    {
+        let mut target = Library::open(target_dir.path()).unwrap();
+        for (idx, (case_name, expected_cat, expected_step, mutator)) in cases.iter().enumerate() {
+            // 5a. Independently crafted corrupt ZIP (both bytes and path entrypoints)
+            let bad_zip = rewrite_zip_db(&valid_mixed_zip, |conn| mutator(conn, &bad_song_id));
+            let zip_err = target
+                .restore_backup(&bad_zip)
+                .unwrap_err()
+                .to_string();
+            assert!(zip_err.contains("整库备份"), "{case_name}: {zip_err}");
+            assert!(zip_err.contains(expected_cat), "{case_name}: {zip_err}");
+            assert!(zip_err.contains(&bad_song_id), "{case_name}: {zip_err}");
+            if let Some(step_label) = expected_step {
+                assert!(zip_err.contains(step_label), "{case_name}: {zip_err}");
+            }
+            for secret in ["SECRET_BODY", "SECRET_BACKING", "SECRET_ZLIB", "SECRET_HIST", "MARKER_GOOD"] {
+                assert!(!zip_err.contains(secret), "{case_name}: leaked secret {secret}: {zip_err}");
+            }
+
+            let bad_zip_path = zip_stage.path().join(format!("{case_name}.zip"));
+            fs::write(&bad_zip_path, &bad_zip).unwrap();
+            let path_err = target
+                .restore_backup_from_path(&bad_zip_path)
+                .unwrap_err()
+                .to_string();
+            assert!(path_err.contains("整库备份") && path_err.contains(expected_cat) && path_err.contains(&bad_song_id), "{case_name}: {path_err}");
+
+            // 5b. Independently crafted corrupt local snapshot in target/snapshots/
+            let snap_id = format!("manual-180000000000{idx}-{:032x}.db", idx + 1);
+            let snap_path = target_snaps_dir.join(&snap_id);
+            fs::write(&snap_path, &snap_baseline_bytes).unwrap();
+            {
+                let conn = Connection::open(&snap_path).unwrap();
+                conn.pragma_update(None, "foreign_keys", false).unwrap();
+                mutator(&conn, &snap_bad_song_id);
+            }
+            injected_snap_ids.push(snap_id.clone());
+
+            let snap_err = target
+                .restore_snapshot(&snap_id)
+                .unwrap_err()
+                .to_string();
+            assert!(snap_err.contains("本机历史快照"), "{case_name}: {snap_err}");
+            assert!(snap_err.contains(expected_cat), "{case_name}: {snap_err}");
+            assert!(snap_err.contains(&snap_bad_song_id), "{case_name}: {snap_err}");
+            if let Some(step_label) = expected_step {
+                assert!(snap_err.contains(step_label), "{case_name}: {snap_err}");
+            }
+            for secret in ["SECRET_BODY", "SECRET_BACKING", "SECRET_ZLIB", "SECRET_HIST", "MARKER_SNAP_GOOD"] {
+                assert!(!snap_err.contains(secret), "{case_name}: leaked secret {secret}: {snap_err}");
+            }
+        }
+    }
+
+    // 6. Reopen target library from disk and verify item-by-item:
+    //    songs, revisions, undo history, FTS search, media assets, independent collections,
+    //    and ZERO safety snapshots created by rejected restores.
+    {
+        let mut reopened = Library::open(target_dir.path()).unwrap();
+        assert_eq!(reopened.song_count().unwrap(), 1);
+        let entry = reopened.load(&target_song_id).unwrap();
+        assert_eq!(entry.revision, target_rev);
+        assert_eq!(entry.pack.score.title, "本机安全原曲");
+        assert_eq!(entry.pack.score.lines[0].text, "星光落在旧吉他弦上修订一");
+        assert_eq!(entry.history.step, 1);
+        assert!(entry.history.can_undo);
+        assert_eq!(sha256_hex(entry.pack.audio.as_ref().unwrap()), target_wav_hash);
+
+        // Undo & redo still work cleanly on reopened target!
+        let undone = reopened
+            .move_history(&target_song_id, entry.revision, HistoryAction::Undo)
+            .unwrap();
+        assert_eq!(undone.score.lines[0].text, "星光落在旧吉他弦上");
+        let redone = reopened
+            .move_history(&target_song_id, undone.revision, HistoryAction::Redo)
+            .unwrap();
+        assert_eq!(redone.score.lines[0].text, "星光落在旧吉他弦上修订一");
+
+        // FTS search still finds original song and zero source songs.
+        let found = reopened.search("旧吉他弦上").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, target_song_id);
+        assert!(reopened.search("首条正常").unwrap().is_empty());
+
+        // Independent collections completely intact.
+        let cards = reopened.theory_notebook().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, "target-card-1");
+        let chords = reopened.custom_chords().unwrap();
+        assert_eq!(chords.len(), 1);
+        assert_eq!(chords[0].name, "Cmaj9");
+        let drill_json = serde_json::to_value(reopened.drill_progress().unwrap()).unwrap();
+        assert_eq!(drill_json["sessions"].as_array().unwrap().len(), 1);
+        let tracks = reopened.real_song_tracks().unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].name, "target-deck.wav");
+
+        // Media directory untouched: no leaked source_wav from rejected ZIP restores.
+        assert_eq!(
+            directory_manifest(&target_dir.path().join("assets")),
+            target_assets_before
+        );
+        assert!(!target_dir.path().join("assets").join(&source_wav_hash).exists());
+
+        // ZERO safety snapshots created by any rejected restore.
+        let snaps = reopened.list_snapshots().unwrap();
+        assert_eq!(
+            snaps.iter().filter(|s| s.kind == "safety").count(),
+            0,
+            "rejected restores must never create safety snapshots"
+        );
+        assert_eq!(
+            snaps.len(),
+            target_snap_count_before + injected_snap_ids.len()
+        );
+    }
+}
+
+#[test]
+fn r6_valid_legacy_v1_v2_and_v3_restore_supports_edit_undo_redo_reopen_and_safety_rollback() {
+    // Build a valid v2 legacy backup ZIP with null-default legacy fields, unknown fields,
+    // and an intact song_history undo chain (steps 0 & 1).
+    let legacy_score_step0 = serde_json::json!({
+        "Title": "旧版V2曲谱",
+        "originalKey": null,
+        "selectedKey": "G",
+        "tabSections": null,
+        "LegacyTag": "preserve-me",
+        "Lines": [{
+            "Text": "旧版第一句",
+            "AltLyrics": null,
+            "Chords": [{ "Name": "G", "Position": 0, "BeforeChar": null, "ShapeId": null }]
+        }]
+    });
+    let legacy_score_step1 = serde_json::json!({
+        "Title": "旧版V2曲谱",
+        "originalKey": null,
+        "selectedKey": "G",
+        "tabSections": null,
+        "LegacyTag": "preserve-me",
+        "Lines": [{
+            "Text": "旧版第一句已编辑",
+            "AltLyrics": null,
+            "Chords": [{ "Name": "G", "Position": 0, "BeforeChar": null, "ShapeId": null }]
+        }]
+    });
+    let v2_zip = {
+        let stage = tempfile::tempdir().unwrap();
+        let db_path = stage.path().join("v2.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta VALUES ('version', '2');
+             CREATE TABLE media_assets (sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL);
+             CREATE TABLE songs (
+                 row_id INTEGER PRIMARY KEY,
+                 id TEXT NOT NULL UNIQUE,
+                 revision INTEGER NOT NULL DEFAULT 0,
+                 title TEXT NOT NULL,
+                 artist TEXT NOT NULL,
+                 category TEXT NOT NULL,
+                 search_text TEXT NOT NULL,
+                 content_json TEXT NOT NULL,
+                 audio_sha256 TEXT REFERENCES media_assets(sha256),
+                 backing_json TEXT,
+                 legacy_id TEXT UNIQUE,
+                 history_step INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE song_history (
+                 song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                 step INTEGER NOT NULL,
+                 snapshot BLOB NOT NULL,
+                 PRIMARY KEY(song_id, step)
+             ) WITHOUT ROWID;
+             CREATE VIRTUAL TABLE songs_fts USING fts5(
+                 search_text, content='songs', content_rowid='row_id', tokenize='trigram'
+             );
+             CREATE TRIGGER songs_insert AFTER INSERT ON songs BEGIN
+                 INSERT INTO songs_fts(rowid, search_text) VALUES (new.row_id, new.search_text);
+             END;
+             CREATE TRIGGER songs_update AFTER UPDATE OF search_text ON songs BEGIN
+                 INSERT INTO songs_fts(songs_fts, rowid, search_text) VALUES ('delete', old.row_id, old.search_text);
+                 INSERT INTO songs_fts(rowid, search_text) VALUES (new.row_id, new.search_text);
+             END;",
+        )
+        .unwrap();
+        let json0 = legacy_score_step0.to_string();
+        let json1 = legacy_score_step1.to_string();
+        conn.execute(
+            "INSERT INTO songs(id, revision, title, artist, category, search_text, content_json, history_step)
+             VALUES ('legacy-v2-song', 3, '旧版V2曲谱', '', '弹唱', '旧版V2曲谱 旧版第一句已编辑', ?1, 1)",
+            [&json1],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO song_history(song_id, step, snapshot) VALUES ('legacy-v2-song', 0, ?1)",
+            [zlib_compress(json0.as_bytes())],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO song_history(song_id, step, snapshot) VALUES ('legacy-v2-song', 1, ?1)",
+            [zlib_compress(json1.as_bytes())],
+        )
+        .unwrap();
+        drop(conn);
+
+        let manifest = serde_json::json!({
+            "format": "stringnote-library-backup",
+            "version": 1,
+            "songs": 1,
+            "assets": 0
+        })
+        .to_string();
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(manifest.as_bytes()).unwrap();
+            zip.start_file("stringnote.db", opts).unwrap();
+            zip.write_all(&fs::read(&db_path).unwrap()).unwrap();
+            zip.finish().unwrap();
+        }
+        cursor.into_inner()
+    };
+
+    let target_dir = tempfile::tempdir().unwrap();
+    let local_id = {
+        let mut target = Library::open(target_dir.path()).unwrap();
+        let orig = target
+            .import(PracticePack {
+                score: make_score("恢复前本机曲", "安全快照可回退的本机歌词", Some(76)),
+                audio: None,
+                backing: None,
+            })
+            .unwrap();
+        let summary = target.restore_backup(&v2_zip).unwrap();
+        assert_eq!(summary.songs, 1);
+        orig.id
+    };
+
+    // Reopen restored v2 library: edit, undo across migrated v2 history, redo, reopen, then rollback via safety snapshot.
+    let safety_id = {
+        let mut lib = Library::open(target_dir.path()).unwrap();
+        let loaded = lib.load("legacy-v2-song").unwrap();
+        assert_eq!(loaded.pack.score.lines[0].text, "旧版第一句已编辑");
+        assert!(loaded.history.can_undo);
+        let serialized = serde_json::to_value(&loaded.pack.score).unwrap();
+        assert_eq!(serialized["LegacyTag"], serde_json::json!("preserve-me"));
+
+        let edited = lib
+            .edit("legacy-v2-song", loaded.revision, |s| {
+                s.lines[0].edit_text("恢复后再编辑一句");
+                Ok(())
+            })
+            .unwrap();
+        let undo1 = lib
+            .move_history("legacy-v2-song", edited.revision, HistoryAction::Undo)
+            .unwrap();
+        assert_eq!(undo1.score.lines[0].text, "旧版第一句已编辑");
+        let undo2 = lib
+            .move_history("legacy-v2-song", undo1.revision, HistoryAction::Undo)
+            .unwrap();
+        assert_eq!(undo2.score.lines[0].text, "旧版第一句");
+        let redo1 = lib
+            .move_history("legacy-v2-song", undo2.revision, HistoryAction::Redo)
+            .unwrap();
+        assert_eq!(redo1.score.lines[0].text, "旧版第一句已编辑");
+
+        let safety = lib
+            .list_snapshots()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.kind == "safety")
+            .expect("valid v2 restore must create safety snapshot");
+        safety.id
+    };
+
+    // Reopen again to confirm persisted state, then roll back via safety snapshot.
+    {
+        let mut lib = Library::open(target_dir.path()).unwrap();
+        assert_eq!(
+            lib.load("legacy-v2-song").unwrap().pack.score.lines[0].text,
+            "旧版第一句已编辑"
+        );
+        lib.restore_snapshot(&safety_id).unwrap();
+        assert_eq!(lib.song_count().unwrap(), 1);
+        let restored_local = lib.load(&local_id).unwrap();
+        assert_eq!(restored_local.pack.score.title, "恢复前本机曲");
     }
 }

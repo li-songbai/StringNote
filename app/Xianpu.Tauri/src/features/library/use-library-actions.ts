@@ -105,7 +105,7 @@ export function useLibraryActions({
   }, [message]);
 
   function createBlankScore() {
-    if (busyRef.current) {
+    if (busyRef.current || scoreActivation.isRestoring()) {
       message("其他任务正在进行，请稍后重试。", true);
       return;
     }
@@ -134,7 +134,7 @@ export function useLibraryActions({
   }
 
   async function openLibraryScore(id: string, reason: ActivationReason = "library") {
-    if (busyRef.current) {
+    if (busyRef.current || scoreActivation.isRestoring()) {
       message("其他任务正在进行，请稍后切换曲谱。", true);
       return false;
     }
@@ -372,7 +372,7 @@ export function useLibraryActions({
     if (current?.id !== active?.id) return;
     let target: OpenScore | undefined = current?.id === id ? current : undefined;
     if (!target) {
-      if (busyRef.current) {
+      if (busyRef.current || scoreActivation.isRestoring()) {
         message("其他任务正在进行，请稍后重试。", true);
         return;
       }

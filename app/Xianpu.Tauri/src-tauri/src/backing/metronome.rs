@@ -20,7 +20,7 @@ impl Default for MeterPreferences {
     }
 }
 
-#[derive(Copy, Clone, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Serialize)]
 pub struct MetronomeStatus {
     pub(crate) bpm: i32,
     pub(crate) beats: u8,

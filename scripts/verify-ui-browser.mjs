@@ -343,7 +343,7 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     }
 
     const songs = new Map();
-    if (fixtureMode === "multi" || fixtureMode === "backing") {
+    if (fixtureMode === "multi" || fixtureMode === "backing" || fixtureMode === "restore") {
       const backingInfo = fixtureMode === "backing"
         ? { bpm: 92, syncOffset: 0, loopA: null, loopB: null, speedRatio: 1, trackName: "晴天原版伴奏.wav" }
         : null;
@@ -352,7 +352,9 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         revision: 3,
         score: makeMultiPageScore(
           "song-long",
-          "晴天·周杰伦 Acoustic Fingerpicking & Electric Solo 完整版（2026 修订）",
+          fixtureMode === "restore"
+            ? "待保留旧曲 · 恢复前原稿"
+            : "晴天·周杰伦 Acoustic Fingerpicking & Electric Solo 完整版（2026 修订）",
           "周杰伦 Jay Chou",
           "弹唱",
           fixtureMode === "backing",
@@ -369,12 +371,18 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
       });
     }
 
-    if ((fixtureMode === "multi" || fixtureMode === "backing") && autoOpen) {
+    if ((fixtureMode === "multi" || fixtureMode === "backing" || fixtureMode === "restore") && autoOpen) {
       try {
         localStorage.setItem("stringnote.recentLibrary", JSON.stringify([{ id: "song-long", title: songs.get("song-long").score.Title }]));
       } catch {}
     }
 
+    let snapshots = fixtureMode === "restore"
+      ? [
+          { id: "snap-manual-1", kind: "manual", createdAt: Date.parse("2026-12-28T08:30:00Z"), songs: 2 },
+          { id: "snap-auto-0", kind: "auto", createdAt: Date.parse("2026-12-27T08:30:00Z"), songs: 1 },
+        ]
+      : [];
     let activeScoreId = null;
     let activeSeq = 0;
     let nextNewId = 1;
@@ -385,13 +393,20 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
     let metronome = { playing: false, bpm: 80, beats: 4, volume: 0.7, tray_preset: false };
     let trayState = { metronomePlaying: false, metronomeBpm: 90, muted: false };
     let drillProgress = { sessions: [], legacy: { speeds: [], days: [], bests: [] } };
-    let notebook = { cards: [] };
+    let notebookCards = [];
+    let restoreCommitted = false;
     const callbacks = new Map();
     const listeners = new Map();
     let nextCbId = 1;
 
     window.__MOCK_TAURI_LOG__ = [];
     window.__MOCK_TAURI_UNKNOWN__ = [];
+    window.__MOCK_CONFIRM_LOG__ = [];
+    window.__MOCK_CONFIRM_QUEUE__ = [];
+    window.__MOCK_FAULT_CONFIG__ = {
+      failNotebookReloadAfterCommitCount: 0,
+      restoreDelayMs: 0,
+    };
     window.__MOCK_TAURI_SET_CATALOG_FAIL__ = (v) => { catalogShouldFail = Boolean(v); };
 
     function summaryOf(entry) {
@@ -465,6 +480,20 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         return null;
       }
       if (cmd === "plugin:app|version") return "2.0.12-test";
+      if (cmd === "plugin:dialog|confirm" || cmd === "plugin:dialog|message") {
+        window.__MOCK_CONFIRM_LOG__.push({ title: args.title ?? "", message: args.message ?? "" });
+        const next = window.__MOCK_CONFIRM_QUEUE__.length ? window.__MOCK_CONFIRM_QUEUE__.shift() : true;
+        let accepted = Boolean(next);
+        if (next && typeof next === "object") {
+          if (next.delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, next.delayMs));
+          }
+          accepted = Boolean(next.result);
+        }
+        if (cmd === "plugin:dialog|confirm") return accepted;
+        if (args.buttons === "YesNo") return accepted ? "Yes" : "No";
+        return accepted ? "Ok" : "Cancel";
+      }
 
       switch (cmd) {
         case "list_library_categories":
@@ -535,7 +564,29 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         case "list_library_custom_chords":
           return [];
         case "list_library_snapshots":
-          return [];
+          return snapshots;
+        case "restore_library_snapshot": {
+          const delayMs = Number(window.__MOCK_FAULT_CONFIG__?.restoreDelayMs || 0);
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+          }
+          activeSeq = Math.max(activeSeq, Number(args.activationSeq || 1));
+          activeScoreId = null;
+          songs.clear();
+          songs.set("song-restored", {
+            id: "song-restored",
+            revision: 1,
+            score: makeMultiPageScore("song-restored", "快照恢复后的曲谱", "弦笺合成", "弹唱", false),
+            backing: null,
+            history: { step: 0, canUndo: false, canRedo: false },
+          });
+          snapshots = [
+            { id: "snap-safety-" + Date.now(), kind: "beforeRestore", createdAt: Date.now(), songs: 2 },
+            ...snapshots,
+          ];
+          restoreCommitted = true;
+          return { committed: true, playbackCleared: true, playbackCleanupWarning: null };
+        }
         case "library_location":
           return { current: "C:\\Synthetic\\Library", defaultPath: "C:\\Synthetic\\Library", pending: null, isCustom: false };
         case "library_storage_stats":
@@ -556,8 +607,10 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         case "render_soundfont_notes":
           return new ArrayBuffer(8);
         case "tone_sources":
+        case "soundfont_sources":
           return [];
         case "studio_tone_state":
+        case "studio_tone_status":
           return false;
         case "detect_legacy_wpf_library":
           return null;
@@ -600,13 +653,24 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         case "save_drill_progress":
           drillProgress = args.snapshot || drillProgress;
           return null;
+        case "merge_drill_progress":
+          return drillProgress;
         case "load_notebook":
-          return notebook;
+        case "load_theory_notebook":
+          if (restoreCommitted && (window.__MOCK_FAULT_CONFIG__?.failNotebookReloadAfterCommitCount || 0) > 0) {
+            window.__MOCK_FAULT_CONFIG__.failNotebookReloadAfterCommitCount -= 1;
+            throw { code: "IO_READ_FAILED", message: "模拟恢复后收集本读取失败" };
+          }
+          return notebookCards;
         case "save_notebook":
-          notebook = args.snapshot || notebook;
+        case "save_theory_notebook":
+          if (Array.isArray(args.cards)) notebookCards = args.cards;
+          else if (Array.isArray(args.snapshot)) notebookCards = args.snapshot;
           return null;
         case "load_real_song_deck":
           return { songs: [] };
+        case "list_real_song_tracks":
+          return [];
         case "save_real_song_deck":
           return null;
         case "begin_tab_preview":
@@ -713,14 +777,32 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
           if (args.edit?.toKey) entry.score.SelectedKey = args.edit.toKey;
           return { ...entry, activated: true };
         }
+        case "edit_score_details": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          entry.revision += 1;
+          if (args.details) {
+            if (typeof args.details.title === "string") entry.score.Title = args.details.title;
+            if (typeof args.details.artist === "string") entry.score.Artist = args.details.artist;
+            if (typeof args.details.category === "string") entry.score.Category = args.details.category;
+          }
+          return { revision: entry.revision, score: entry.score, history: entry.history };
+        }
+        case "set_score_favorite": {
+          const entry = songs.get(args.id);
+          if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
+          entry.revision += 1;
+          entry.score.Favorite = Boolean(args.favorite);
+          return { revision: entry.revision, score: entry.score, history: entry.history };
+        }
+        case "edit_lyric":
         case "set_score_column_mode":
         case "set_score_chord_presentation":
-        case "edit_score_details":
         case "edit_score_header": {
           const entry = songs.get(args.id);
           if (!entry) throw { code: "SCORE_NOT_FOUND", message: "曲谱不存在" };
           entry.revision += 1;
-          return { ...entry, activated: true };
+          return { revision: entry.revision, score: entry.score, history: entry.history };
         }
         case "undo_score":
         case "redo_score": {
@@ -1655,6 +1737,153 @@ async function runSuite() {
         assert.deepEqual(backingPage.exceptions, []);
       } finally {
         await backingPage.dispose();
+      }
+    });
+
+    // 11. R8 & R10 Settings restore flow:
+    //     - Canceling restore confirmation performs 0 native restores, leaves no stuck busy state,
+    //       and keeps the open old score immediately editable in Compose.
+    //     - Rapid duplicate confirmation executes strictly 1 native restore (single-flight).
+    //     - Post-commit auxiliary reload failure (load_theory_notebook) displays explicit partial-failure
+    //       alert banner; clicking "重试加载失败项" reloads ONLY the failed item without re-invoking restore.
+    await step("R8/R10 Settings restore: cancel keeps score editable, single-flight confirm & partial reload retry", async () => {
+      const page = await createPage(browser, {
+        width: 1240,
+        height: 760,
+        initScript: buildMockTauriScript({ fixtureMode: "restore" }),
+      });
+      try {
+        await page.goto(`${baseUrl}/`);
+        await page.waitFor(`document.querySelector("#paper")`, { description: "restore fixture score rendered" });
+
+        // Open Settings -> Backup & Migration tab
+        await page.clickSelector("#open-settings");
+        await page.waitFor(
+          `Array.from(document.querySelectorAll('.studio-inline-view [role="tab"]')).some(b => (b.textContent || "").includes("备份与迁移"))`,
+          { description: "settings panel tabs loaded" },
+        );
+        await page.clickButtonText("备份与迁移", { rootSelector: ".studio-inline-view" });
+        await page.waitFor(
+          `Array.from(document.querySelectorAll(".studio-inline-view button")).some(b => (b.textContent || "").includes("恢复选中快照") && !b.disabled)`,
+          { description: "restore snapshot button ready" },
+        );
+
+        // 1. Cancel confirmation -> 0 native restore calls, no stuck busy, old score still editable!
+        await page.evaluate(`window.__MOCK_CONFIRM_QUEUE__.push(false)`);
+        await page.clickButtonText("恢复选中快照", { rootSelector: ".studio-inline-view" });
+        await page.waitFor(`window.__MOCK_CONFIRM_LOG__.length === 1`, { description: "cancel confirmation recorded" });
+        const cancelCheck = await page.evaluate(`(() => {
+          const restoreBtn = Array.from(document.querySelectorAll(".studio-inline-view button"))
+            .find(b => (b.textContent || "").includes("恢复选中快照"));
+          return {
+            confirmMsg: window.__MOCK_CONFIRM_LOG__[0]?.message || "",
+            restoreCalls: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "restore_library_snapshot").length,
+            buttonDisabled: Boolean(restoreBtn?.disabled),
+          };
+        })()`);
+        assert.match(cancelCheck.confirmMsg, /恢复范围/, "confirm dialog must describe replace scope");
+        assert.match(cancelCheck.confirmMsg, /恢复前/, "confirm dialog must describe safety snapshot & rollback");
+        assert.equal(cancelCheck.restoreCalls, 0, "canceling restore must perform 0 native restore calls");
+        assert.equal(cancelCheck.buttonDisabled, false, "restore button must not be stuck busy after cancel");
+
+        // Close Settings and verify old score is still editable in Compose!
+        await page.clickButtonText("返回工作区", { rootSelector: ".studio-inline-view" });
+        await page.waitFor(`!document.querySelector(".studio-inline-view")`, {
+          description: "settings inline view closed after cancel",
+        });
+        const titleEdited = await page.evaluate(`(() => {
+          const input = document.querySelector('#paper input[aria-label="曲名"], #paper input[placeholder*="曲名"]');
+          if (!input) return false;
+          input.focus();
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          setter?.call(input, "取消恢复后继续编辑的曲名");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return true;
+        })()`);
+        assert.equal(titleEdited, true, "Score title input must be editable in Compose after canceling restore");
+        await page.waitFor(
+          `document.querySelector('#paper input[aria-label="曲名"], #paper input[placeholder*="曲名"]')?.value === "取消恢复后继续编辑的曲名"`,
+          { description: "React committed edited title draft" },
+        );
+        await page.pressKey("Enter");
+        await page.waitFor(
+          `window.__MOCK_TAURI_LOG__.some(x => x.cmd === "edit_score_details" && x.args?.details?.title === "取消恢复后继续编辑的曲名")`,
+          { description: "old score edit persisted after canceling restore" },
+        );
+
+        // 2. Reopen Settings -> Backup, inject one-shot load_theory_notebook failure after commit,
+        //    and fire rapid duplicate clicks on "恢复选中快照" while confirm is delayed!
+        await page.clickSelector("#open-settings");
+        await page.waitFor(
+          `Array.from(document.querySelectorAll('.studio-inline-view [role="tab"]')).some(b => (b.textContent || "").includes("备份与迁移"))`,
+          { description: "settings reopened with tabs loaded" },
+        );
+        await page.clickButtonText("备份与迁移", { rootSelector: ".studio-inline-view" });
+        await page.waitFor(
+          `Array.from(document.querySelectorAll(".studio-inline-view button")).some(b => (b.textContent || "").includes("恢复选中快照") && !b.disabled)`,
+          { description: "restore snapshot button ready for commit test" },
+        );
+
+        await page.evaluate(`(() => {
+          window.__MOCK_FAULT_CONFIG__.failNotebookReloadAfterCommitCount = 1;
+          window.__MOCK_FAULT_CONFIG__.restoreDelayMs = 40;
+          window.__MOCK_CONFIRM_QUEUE__.push({ result: true, delayMs: 80 }, { result: true, delayMs: 80 });
+          const btn = Array.from(document.querySelectorAll(".studio-inline-view button"))
+            .find(b => (b.textContent || "").includes("恢复选中快照"));
+          // Rapid double-click to verify single-flight confirmation & restore guard.
+          btn.click();
+          btn.click();
+        })()`);
+
+        // Wait for the partial-failure banner and enabled "重试加载失败项" button (proving busy cleared!)
+        await page.waitFor(
+          `(() => {
+            const alert = Array.from(document.querySelectorAll('.studio-inline-view [role="alert"]'))
+              .find(el => (el.textContent || "").includes("曲库已恢复，部分附属数据加载失败"));
+            const retryBtn = alert && Array.from(alert.querySelectorAll("button"))
+              .find(b => (b.textContent || "").includes("重试加载失败项"));
+            return Boolean(alert && retryBtn && !retryBtn.disabled);
+          })()`,
+          { timeoutMs: 8000, description: "partial auxiliary failure banner rendered with enabled retry button" },
+        );
+
+        const afterPartialFailure = await page.evaluate(`(() => {
+          const alert = Array.from(document.querySelectorAll('.studio-inline-view [role="alert"]'))
+            .find(el => (el.textContent || "").includes("曲库已恢复，部分附属数据加载失败"));
+          return {
+            confirmCount: window.__MOCK_CONFIRM_LOG__.length,
+            restoreCalls: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "restore_library_snapshot").length,
+            notebookLoads: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "load_theory_notebook").length,
+            alertText: alert?.textContent || "",
+          };
+        })()`);
+        assert.equal(afterPartialFailure.confirmCount, 2, "rapid double-click must trigger strictly 1 confirmation (2 total incl. cancel)");
+        assert.equal(afterPartialFailure.restoreCalls, 1, "rapid double-click must invoke restore_library_snapshot strictly once");
+        assert.match(afterPartialFailure.alertText, /收集本/, "partial-failure banner must identify failed auxiliary store");
+
+        // 3. Click "重试加载失败项" -> reloads ONLY the failed notebook store, clears banner, restore count stays 1!
+        await page.clickButtonText("重试加载失败项", { rootSelector: ".studio-inline-view" });
+        await page.waitFor(
+          `!Array.from(document.querySelectorAll('.studio-inline-view [role="alert"]'))
+            .some(el => (el.textContent || "").includes("曲库已恢复，部分附属数据加载失败"))`,
+          { timeoutMs: 6000, description: "partial failure banner cleared after targeted retry" },
+        );
+
+        const afterRetry = await page.evaluate(`(() => ({
+          restoreCalls: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "restore_library_snapshot").length,
+          notebookLoads: window.__MOCK_TAURI_LOG__.filter(x => x.cmd === "load_theory_notebook").length,
+          unknownCommands: window.__MOCK_TAURI_UNKNOWN__.map(x => x.cmd),
+        }))()`);
+        assert.equal(afterRetry.restoreCalls, 1, "targeted retry must NEVER re-invoke restore_library_snapshot");
+        assert.ok(
+          afterRetry.notebookLoads > afterPartialFailure.notebookLoads,
+          "targeted retry must re-invoke load_theory_notebook",
+        );
+        assert.deepEqual(afterRetry.unknownCommands, [], "restore flow must have zero unhandled mock commands");
+        await page.assertHealthyLayout("r8-r10-settings-restore-1240x760");
+        assert.deepEqual(page.exceptions, []);
+      } finally {
+        await page.dispose();
       }
     });
 

@@ -48,6 +48,7 @@ pub(crate) enum IpcErrorCode {
     FileError,
     DeviceUnavailable,
     Validation,
+    RestoreRejected,
     Internal,
 }
 
@@ -134,6 +135,10 @@ impl CommandError {
 
     pub(crate) fn validation(message: impl Into<String>) -> Self {
         Self::new(CommandErrorKind::Validation, message)
+    }
+
+    pub(crate) fn restore_rejected(message: impl Into<String>) -> IpcCommandError {
+        IpcCommandError::new(IpcErrorCode::RestoreRejected, message)
     }
 
     /// Preserve typed domain errors (such as `ScoreNotFoundError`) directly without text parsing.

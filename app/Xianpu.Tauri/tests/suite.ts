@@ -1,5 +1,6 @@
 import "./score-session";
 import "./score-activation";
+import { testRealAuxiliaryStoresRestoreIsolation } from "./restore-stores-r7";
 import "./score-io-p02";
 import "./workspace-concurrency";
 import "./ipc-contract";
@@ -2468,6 +2469,7 @@ function testLyricMidiNativePitches() {
     assert.equal(matchesEditTarget({ id: "A", revision: 2 }, current), false);
     assert.equal(matchesEditTarget(current, null), false);
     assert.equal(matchesEditTarget(current, current), true);
+    await testRealAuxiliaryStoresRestoreIsolation();
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

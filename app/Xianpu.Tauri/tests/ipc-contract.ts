@@ -32,6 +32,8 @@ import {
   type HeaderScoreState,
   type LegacyBackingImportResult,
   type LegacyLibraryImportResult,
+  type LibraryRestoreBackupResult,
+  type LibraryRestoreSnapshotResult,
   type LibraryScoreMeta,
   type LibrarySummary,
   type MetronomeStatus,
@@ -296,6 +298,29 @@ function testTsConsumesAllRustSerializedResponses() {
   const legacyBacking: LegacyBackingImportResult = res.legacyBackingImport;
   assert.deepEqual(legacyBacking.boundIds, ["song-1"]);
 
+  const restoreSnapClean: LibraryRestoreSnapshotResult = res.restoreSnapshotClean;
+  assert.equal(restoreSnapClean.committed, true);
+  assert.equal(restoreSnapClean.playbackCleared, true);
+  assert.equal(restoreSnapClean.playbackCleanupWarning, null);
+
+  const restoreSnapWarn: LibraryRestoreSnapshotResult = res.restoreSnapshotPlaybackWarning;
+  assert.equal(restoreSnapWarn.committed, true);
+  assert.equal(restoreSnapWarn.playbackCleared, false);
+  assert.ok(restoreSnapWarn.playbackCleanupWarning?.includes("曲库已恢复"));
+
+  const restoreBackupClean: LibraryRestoreBackupResult = res.restoreBackupClean;
+  assert.equal(restoreBackupClean.committed, true);
+  assert.equal(restoreBackupClean.playbackCleared, true);
+  assert.equal(restoreBackupClean.playbackCleanupWarning, null);
+  assert.equal(restoreBackupClean.songs, 3);
+  assert.equal(restoreBackupClean.assets, 2);
+
+  const restoreBackupWarn: LibraryRestoreBackupResult = res.restoreBackupPlaybackWarning;
+  assert.equal(restoreBackupWarn.committed, true);
+  assert.equal(restoreBackupWarn.playbackCleared, false);
+  assert.ok(restoreBackupWarn.playbackCleanupWarning?.includes("音频锁异常"));
+  assert.equal(restoreBackupWarn.songs, 3);
+
   // Legacy Score shape with null defaults & unknown extra fields remains valid for TS Score consumers.
   const legacyScore: Score & Record<string, unknown> = fixture.legacyScoreInput;
   assert.equal(legacyScore.Title, "旧版曲谱");
@@ -437,6 +462,11 @@ function testStructuredIpcErrorContractAndLegacyCompat() {
   const cancelled = normalizeIpcError(rustErrors.cancelled);
   assert.equal(cancelled.code, IPC_ERROR_CODES.CANCELLED);
   assert.equal(String(cancelled), "操作已取消。");
+
+  const restoreRejected = normalizeIpcError(rustErrors.restoreRejected);
+  assert.equal(restoreRejected.code, IPC_ERROR_CODES.RESTORE_REJECTED);
+  assert.equal(isKnownIpcErrorCode(restoreRejected.code), true);
+  assert.ok(restoreRejected.message.includes("song_id=bad-1"));
 
   // Unknown code with misleading missing-score prose stays unknown and readable.
   const unknown = normalizeIpcError(compat.unknownCodeWithMisleadingText);

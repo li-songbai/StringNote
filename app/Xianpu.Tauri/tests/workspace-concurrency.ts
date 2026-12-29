@@ -422,6 +422,90 @@ async function testDraftProtectionAndPracticeReturnBar() {
   assert.equal(confirmedArrange, true);
   assert.equal(discarded, 1);
 
+  // R8: restore reason uses restore-specific modal warning and deferArrangementDiscard keeps
+  //     unapplied arrangement intact until final restore confirmation succeeds.
+  const restoreNotices: string[] = [];
+  let restoreDiscarded = 0;
+  const restoreBlockedModal = await checkSongSwitchDrafts({
+    reason: "restore",
+    hasLibraryEditModal: () => true,
+    flushLyricDraft: async () => true,
+    getArrangementDraft: () => ({ dirty: true, discard: () => { restoreDiscarded += 1; } }),
+    confirmDiscardArrangement: async () => true,
+    notifyBlocked: (text) => restoreNotices.push(text),
+  });
+  assert.equal(restoreBlockedModal, false);
+  assert.match(restoreNotices[0] ?? "", /恢复曲库/);
+  assert.equal(restoreDiscarded, 0);
+
+  const restoreDeferredConfirm = await checkSongSwitchDrafts(
+    {
+      reason: "restore",
+      hasLibraryEditModal: () => false,
+      flushLyricDraft: async () => true,
+      getArrangementDraft: () => ({ dirty: true, discard: () => { restoreDiscarded += 1; } }),
+      confirmDiscardArrangement: async () => true,
+      notifyBlocked: (text) => restoreNotices.push(text),
+    },
+    { deferArrangementDiscard: true },
+  );
+  assert.equal(restoreDeferredConfirm, true);
+  assert.equal(
+    restoreDiscarded,
+    0,
+    "deferArrangementDiscard must NOT discard arrangement before final restore confirmation",
+  );
+
+  // R8 lock-ordering & read-only concurrency invariant:
+  // Flushing a lyric draft (which uses workspace-action exclusive lock) MUST happen BEFORE
+  // acquiring the library-restore exclusive lock (no deadlock), while unrelated read-only
+  // latest-queries continue concurrently during restore.
+  const coordinator = createResourceCoordinator();
+  const readQuery = createLatestQuery<string>();
+  const events: string[] = [];
+  const restoreGate = deferred<void>();
+
+  const draftReady = await checkSongSwitchDrafts(
+    {
+      reason: "restore",
+      hasLibraryEditModal: () => false,
+      flushLyricDraft: async () => {
+        const flushedLock = await coordinator.runExclusive("workspace-action", async () => {
+          events.push("lyric-flushed");
+          return true;
+        });
+        assert.equal(flushedLock.ran, true, "pre-lock lyric flush must not be blocked by restore lock");
+        return flushedLock.ran && flushedLock.value;
+      },
+      getArrangementDraft: () => null,
+      confirmDiscardArrangement: async () => true,
+      notifyBlocked: () => {},
+    },
+    { deferArrangementDiscard: true },
+  );
+  assert.equal(draftReady, true);
+
+  const restoreExclusive = coordinator.runExclusive("library-restore", async () => {
+    events.push("restore-entered");
+    await restoreGate.promise;
+    events.push("restore-finished");
+    return "committed";
+  });
+  assert.equal(coordinator.isExclusiveLocked(), true);
+
+  // Unrelated read-only latest query still runs concurrently without blocking on exclusive restore.
+  const readRes = await readQuery.run(async () => "catalog-preview");
+  assert.deepEqual(readRes, { stale: false, ok: true, value: "catalog-preview" });
+
+  // Duplicate restore attempt while exclusive restore is active is rejected cleanly.
+  const dupRestore = await coordinator.runExclusive("library-restore", async () => "dup");
+  assert.deepEqual(dupRestore, { ran: false, reason: "exclusive" });
+
+  restoreGate.resolve();
+  assert.deepEqual(await restoreExclusive, { ran: true, value: "committed" });
+  assert.equal(coordinator.isExclusiveLocked(), false);
+  assert.deepEqual(events, ["lyric-flushed", "restore-entered", "restore-finished"]);
+
   // Practice return bar preservation & clamping when bars are removed
   const makeScoreWithBars = (barCount: number): Score => ({
     Title: "Test",

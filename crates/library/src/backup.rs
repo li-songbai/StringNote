@@ -1,7 +1,8 @@
-use crate::{Library, Result, drill_progress, notebook, real_song};
+use crate::{Library, Result, drill_progress, notebook, real_song, validate};
 use crate::snapshots::{
     MAX_SNAPSHOT_DB_BYTES, copy_bounded_snapshot_db, ensure_snapshot_db_pages, ensure_snapshot_db_size,
 };
+use crate::validate::ValidationSource;
 use rusqlite::{
     Connection,
     backup::{Backup, StepResult},
@@ -85,9 +86,14 @@ impl Library {
         let assets;
         {
             let snapshot = Connection::open(&snapshot_path)?;
+            snapshot.pragma_update(None, "trusted_schema", false)?;
             // This copy includes no historic snapshot files, so their unreferenced
             // audio must not count toward the live library export. Leave the live tables alone.
             crate::media_cleanup::remove_unreferenced_rows(&snapshot)?;
+            // R6: Validate every song, backing metadata/ref, and history snapshot before
+            // exporting so corrupt source data fails cleanly without overwriting existing backups.
+            validate::validate_staged_database(&snapshot, ValidationSource::BackupExport)?;
+            let _ = crate::custom_chords::read_custom_chords(&snapshot)?;
             let songs: usize = snapshot.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get::<_, i64>(0))? as usize;
             assets = backup_assets(&snapshot)?;
             manifest = serde_json::to_vec_pretty(&BackupManifest {
@@ -196,6 +202,7 @@ impl Library {
             if !matches!(version.as_str(), "1" | "2" | "3") {
                 return Err("不支持此版本的弦笺实验曲库备份。".into());
             }
+            validate::check_sqlite_integrity(&check, ValidationSource::BackupArchive)?;
             if version != "3" {
                 let tx = check.transaction()?;
                 if version == "1" {
@@ -204,21 +211,7 @@ impl Library {
                 tx.execute_batch(crate::CATEGORY_MIGRATION)?;
                 tx.commit()?;
             }
-            let integrity: String =
-                check.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
-            if integrity != "ok"
-                || check
-                    .prepare("PRAGMA foreign_key_check")?
-                    .query([])?
-                    .next()?
-                    .is_some()
-            {
-                return Err("曲库备份数据库完整性校验失败。".into());
-            }
-            check.prepare("SELECT content_json, revision, history_step, audio_sha256, backing_json FROM songs")?;
-            check.prepare("SELECT snapshot FROM song_history")?;
-            check.prepare("SELECT rowid FROM songs_fts")?;
-            check.prepare("SELECT label FROM library_categories")?;
+            validate::validate_staged_database(&check, ValidationSource::BackupArchive)?;
             let songs: usize = check
                 .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get::<_, i64>(0))?
                 as usize;

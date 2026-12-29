@@ -262,7 +262,7 @@ export function useDesktopBridge({
   });
 
   const processExternalOpen = useEffectEvent(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || scoreActivation.isRestoring()) return;
     if (externalOpenInFlight.current) {
       externalOpenNeedsRescan.current = true;
       return;
@@ -273,7 +273,7 @@ export function useDesktopBridge({
       const ticket = await invoke<{ id: number; name: string } | null>("pending_platform_open");
       // The user can start editing while the native inbox probe is in flight.
       // Leave the ticket in the inbox until dialogs (including the draft) are closed.
-      if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || deferExternalOpen()) return;
+      if (!ticket || ticket.id === externalOpenLastAttempt.current || busyRef.current || scoreActivation.isRestoring() || deferExternalOpen()) return;
       attempted = true;
       externalOpenLastAttempt.current = ticket.id;
       const confirmed = await confirm(`导入「${ticket.name}」并存到当前曲库？现有曲谱不会被覆盖。`, {
@@ -308,7 +308,7 @@ export function useDesktopBridge({
   const handleClipboardPaste = useEffectEvent((event: ClipboardEvent) => {
     if (mode !== "compose") return;
     const localPasteScope = "input, textarea, select, [contenteditable], [role=menu], [data-score-shortcut-scope]";
-    if (event.defaultPrevented || busyRef.current || document.querySelector("dialog[open]") ||
+    if (event.defaultPrevented || busyRef.current || scoreActivation.isRestoring() || document.querySelector("dialog[open]") ||
       (event.target instanceof Element && event.target.closest(localPasteScope)) ||
       document.activeElement?.closest(localPasteScope)) return;
     const clipboard = event.clipboardData;
