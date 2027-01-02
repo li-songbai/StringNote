@@ -40,7 +40,7 @@ export function CommandPalette({
   isDark: boolean;
   onSelectSong: (id: string) => void;
   onSwitchMode: (mode: StudioMode) => void;
-  onAction: (action: "new" | "ai" | "tuner" | "harmony" | "share" | "settings" | "theme" | "shortcuts") => void;
+  onAction: (action: "new" | "ai" | "tuner" | "tone" | "harmony" | "share" | "settings" | "theme" | "shortcuts") => void;
 }) {
   const { macosShell } = usePlatform();
   const mod = macosShell ? "⌘" : "Ctrl+";
@@ -155,6 +155,9 @@ export function CommandPalette({
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("tuner"))}>
                 <Guitar className="size-3.5 text-primary" aria-hidden="true" />打开吉他实时调音器
+              </CommandItem>
+              <CommandItem onSelect={() => run(() => onAction("tone"))}>
+                <Sparkles className="size-3.5 text-primary" aria-hidden="true" />打开音色中心与实时调音台
               </CommandItem>
               <CommandItem onSelect={() => run(() => onAction("settings"))}>
                 <Settings className="size-3.5 text-muted-foreground" aria-hidden="true" />打开设置与曲库备份

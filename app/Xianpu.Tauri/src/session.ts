@@ -53,11 +53,34 @@ export function resetPracticeVolumes(channels: readonly PracticeVolumeChannel[] 
     savePracticeVolume(channel, practiceVolumeDefaults[channel]);
   }
 }
-export type GuitarTone = "steel" | "nylon" | "electric" | "overdrive";
-export const guitarTones: { value: GuitarTone; label: string }[] = [
+export type ToneCategory = "steel" | "nylon" | "electric" | "overdrive";
+export type GuitarTone = ToneCategory | (string & {});
+export const guitarTones: { value: ToneCategory; label: string }[] = [
   { value: "steel", label: "木吉他" }, { value: "nylon", label: "古典尼龙" },
   { value: "electric", label: "电吉他清音" }, { value: "overdrive", label: "电吉他过载" },
 ];
+const TONE_ID_RE = /^(?:builtin:|usr-)[a-zA-Z0-9_-]{1,72}$/;
+export function isToneCategory(value: unknown): value is ToneCategory {
+  return value === "steel" || value === "nylon" || value === "electric" || value === "overdrive";
+}
+export function isValidToneKey(value: unknown): value is GuitarTone {
+  return typeof value === "string" && (isToneCategory(value) || TONE_ID_RE.test(value));
+}
+export function toneCategoryForKey(
+  tone: string,
+  presets?: readonly { id: string; category: string }[],
+): ToneCategory {
+  if (isToneCategory(tone)) return tone;
+  const matched = presets?.find((p) => p.id === tone)?.category;
+  if (isToneCategory(matched)) return matched;
+  const lower = tone.toLowerCase();
+  if (lower.includes("nylon")) return "nylon";
+  if (lower.includes("overdrive") || lower.includes("blues") || lower.includes("rock") || lower.includes("lead")) {
+    return "overdrive";
+  }
+  if (lower.includes("electric")) return "electric";
+  return "steel";
+}
 // React sees a read-only projection. Only the session service commits results.
 export const useSession = Object.assign(
   <T>(select: (state: ReturnType<typeof scoreSession.getState>) => T) => useStore(scoreSession, select),

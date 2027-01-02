@@ -16,3 +16,15 @@ StringNote (弦笺) Bundled Studio Guitar SoundFonts — Open License Notices
    Source: MuseScore General v0.2 SoundFont (GM Program 24)
    Authors: Frank Wen, Michael Cowgill, S. Christian Collins
    License: MIT License (see LICENSE-MuseScore_General.txt)
+
+Local Maintenance Patches (StringNote / 弦笺)
+---------------------------------------------
+- guitar_electric_clean.sf2: extended pbag[0] keyRange from 35..86 to 28..96 so 1st-string
+  frets 23–24 (MIDI 87–88) sound cleanly; trimmed 1 sample of leading dead silence.
+- guitar_acoustic.sf2: adjusted 95 instrument zones' decayVolEnv (5279 -> 4900, ~17 s natural
+  decay) and sustainVolEnv (144 -> 1000, -100 dB) to prevent organ-like drone; trimmed 15
+  leading dead-silence regions at zero crossings.
+- guitar_nylon.sf2: cleared pbag[0] forced reverbSend (100 -> 0) for dry DSP shaping; trimmed
+  5 leading dead-silence regions.
+- Built-in cabinet & acoustic body IRs (Dreadnought, OM, US 1x12, UK 4x12) are algorithmically
+  synthesized in Rust (`crates/audio/src/dsp/ir.rs`) with no external third-party audio samples.

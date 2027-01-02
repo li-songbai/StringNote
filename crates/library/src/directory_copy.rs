@@ -35,6 +35,68 @@ fn copy_checked(source: &Path, target: &Path, expected_hash: Option<&str>) -> Re
     Ok(())
 }
 
+fn verify_contained_dir(parent_canonical: &Path, child: &Path) -> Result<Option<std::path::PathBuf>> {
+    let info = match fs::symlink_metadata(child) {
+        Ok(info) => info,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let canonical = child.canonicalize()?;
+    if !info.is_dir()
+        || canonical.parent() != Some(parent_canonical)
+        || canonical.file_name() != child.file_name()
+    {
+        return Err("曲库资源目录不在原曲库内，已停止迁移。".into());
+    }
+    Ok(Some(canonical))
+}
+
+fn copy_tones_subtree(source_root: &Path, staged_path: &Path) -> Result<()> {
+    let Some(tones_canonical) = verify_contained_dir(source_root, &source_root.join("tones"))? else {
+        return Ok(());
+    };
+    let dst_tones = staged_path.join("tones");
+    fs::create_dir(&dst_tones)?;
+    let src_index = tones_canonical.join("index.json");
+    if src_index.exists() {
+        copy_checked(&src_index, &dst_tones.join("index.json"), None)?;
+    }
+    if let Some(presets_dir) = verify_contained_dir(&tones_canonical, &tones_canonical.join("presets"))? {
+        let dst_presets = dst_tones.join("presets");
+        fs::create_dir(&dst_presets)?;
+        for entry in fs::read_dir(&presets_dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(text) = name.to_str() else { continue; };
+            if text.ends_with(".json") && !text.starts_with('.') {
+                copy_checked(&entry.path(), &dst_presets.join(&name), None)?;
+            }
+        }
+    }
+    if let Some(assets_dir) = verify_contained_dir(&tones_canonical, &tones_canonical.join("assets"))? {
+        let dst_assets = dst_tones.join("assets");
+        fs::create_dir(&dst_assets)?;
+        for (sub, ext) in [("sf2", "sf2"), ("ir", "wav"), ("nam", "nam")] {
+            let Some(sub_dir) = verify_contained_dir(&assets_dir, &assets_dir.join(sub))? else {
+                continue;
+            };
+            let dst_sub = dst_assets.join(sub);
+            fs::create_dir(&dst_sub)?;
+            let suffix = format!(".{ext}");
+            for entry in fs::read_dir(&sub_dir)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(text) = name.to_str() else { continue; };
+                let Some(stem) = text.strip_suffix(&suffix) else { continue; };
+                if valid_hash(stem) {
+                    copy_checked(&entry.path(), &dst_sub.join(&name), Some(stem))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Library {
     /// Copy the live SQLite database and the app-owned assets into a newly created child.
     /// No source files or existing target files are replaced.
@@ -87,6 +149,7 @@ impl Library {
                 copy_checked(&entry.path(), &to.join(&name), expected_hash)?;
             }
         }
+        copy_tones_subtree(&source_root, staged_path)?;
 
         {
         let db = Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -131,5 +194,41 @@ mod tests {
         assert_eq!(library.load(&entry.id).unwrap().pack.score.title, "搬库测试");
         assert_eq!(copy.list_snapshots().unwrap().len(), 1);
         assert_eq!(fs::read(parent.join("unrelated.txt")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn directory_copy_preserves_tones_subtree_and_verifies_asset_hashes() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_path = temp.path().join("src-lib");
+        let parent = temp.path().join("dest-parent");
+        fs::create_dir(&parent).unwrap();
+        let library = Library::open(&source_path).unwrap();
+
+        let tones_root = source_path.join("tones");
+        fs::create_dir_all(tones_root.join("presets")).unwrap();
+        fs::create_dir_all(tones_root.join("assets").join("sf2")).unwrap();
+        fs::create_dir_all(tones_root.join("assets").join("ir")).unwrap();
+        fs::create_dir_all(tones_root.join("assets").join("nam")).unwrap();
+        fs::write(tones_root.join("index.json"), br#"{"schemaVersion":1,"migratedLegacySlots":true}"#).unwrap();
+        fs::write(tones_root.join("presets").join("usr-demo.json"), br#"{"id":"usr-demo"}"#).unwrap();
+        fs::write(tones_root.join("presets").join(".stale.tmp"), b"ignore").unwrap();
+
+        let ir_bytes = b"RIFFfakewavpayload";
+        let ir_hash: String = Sha256::digest(ir_bytes).iter().map(|b| format!("{b:02x}")).collect();
+        fs::write(tones_root.join("assets").join("ir").join(format!("{ir_hash}.wav")), ir_bytes).unwrap();
+
+        let target = library.copy_to_new_directory(&parent).unwrap();
+        assert_eq!(fs::read(target.join("tones").join("index.json")).unwrap(), br#"{"schemaVersion":1,"migratedLegacySlots":true}"#);
+        assert_eq!(fs::read(target.join("tones").join("presets").join("usr-demo.json")).unwrap(), br#"{"id":"usr-demo"}"#);
+        assert!(!target.join("tones").join("presets").join(".stale.tmp").exists());
+        assert_eq!(
+            fs::read(target.join("tones").join("assets").join("ir").join(format!("{ir_hash}.wav"))).unwrap(),
+            ir_bytes
+        );
+
+        // Corrupt the asset hash -> migration MUST abort instead of copying silently corrupted tone assets
+        let bad_hash = "0".repeat(64);
+        fs::write(tones_root.join("assets").join("nam").join(format!("{bad_hash}.nam")), b"corrupt").unwrap();
+        assert!(library.copy_to_new_directory(&parent).is_err());
     }
 }

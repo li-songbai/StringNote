@@ -1,37 +1,38 @@
-use super::{GuitarTone, SAMPLE_RATE};
+use super::{GuitarTone, ResolvedTone, SAMPLE_RATE, resolve_guitar_tone, resolve_tone_key};
+use crate::dsp::{PerformanceSpec, ToneDspAssets, ToneDspConfig, ToneDspProcessor};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use std::sync::Arc;
 
 /// Target K-weighted RMS for a reference C-major strum (~-15.4 LUFS, sits cleanly
 /// alongside mastered backing tracks and leaves headroom for accented 6-string strums).
 const TARGET_CHORD_K_RMS: f32 = 0.17;
-/// Target K-weighted RMS for single-note Web Audio samples (velocity 112), leaving
-/// clean transient headroom below the soft limiter while matching native `render_tab` balance.
+/// Target K-weighted RMS for single-note Web Audio samples, leaving clean transient
+/// headroom below the soft limiter while matching native `render_tab` balance.
 const TARGET_NOTE_K_RMS: f32 = 0.15;
 const MIN_CALIBRATION_GAIN: f32 = 0.15;
-const MAX_CALIBRATION_GAIN: f32 = 8.0;
+const MAX_CALIBRATION_GAIN: f32 = 10.0;
 
-#[derive(Clone, Copy)]
-pub(super) struct ToneCalibration {
-    pub(super) chord_studio_on: f32,
-    pub(super) chord_studio_off: f32,
-    pub(super) note_studio_on: f32,
-    pub(super) note_studio_off: f32,
+#[derive(Clone, Copy, Debug)]
+pub struct ToneCalibration {
+    pub chord_studio_on: f32,
+    pub chord_studio_off: f32,
+    pub note_studio_on: f32,
+    pub note_studio_off: f32,
 }
 
 impl ToneCalibration {
-    pub(super) fn chord_gain(self, studio: bool) -> f32 {
+    pub fn chord_gain(self, studio: bool) -> f32 {
         if studio { self.chord_studio_on } else { self.chord_studio_off }
     }
 
-    pub(super) fn note_gain(self, studio: bool) -> f32 {
+    pub fn note_gain(self, studio: bool) -> f32 {
         if studio { self.note_studio_on } else { self.note_studio_off }
     }
 }
 
 /// Exact ITU-R BS.1770-4 K-weighting filter for 48 kHz stereo PCM so acoustic, nylon,
 /// clean electric, and overdrive guitars match in perceived loudness rather than raw peak.
-pub(super) fn k_weighted_rms(interleaved_stereo: &[f32]) -> f32 {
+pub fn k_weighted_rms(interleaved_stereo: &[f32]) -> f32 {
     if interleaved_stereo.len() < 2 {
         return 0.0;
     }
@@ -89,7 +90,7 @@ pub(crate) fn soft_limit(sample: f32) -> f32 {
     }
 }
 
-pub(super) fn select_preset(bank: &SoundFont, program: i32) -> Result<(i32, i32), String> {
+pub fn select_preset(bank: &SoundFont, program: i32) -> Result<(i32, i32), String> {
     let preset = bank
         .get_presets()
         .iter()
@@ -99,54 +100,58 @@ pub(super) fn select_preset(bank: &SoundFont, program: i32) -> Result<(i32, i32)
     Ok((preset.get_bank_number(), preset.get_patch_number()))
 }
 
-fn probe_chord_k_rms(
+pub fn gain_for_k_rms(measured_rms: f32, target_rms: f32) -> f32 {
+    if !measured_rms.is_finite() || measured_rms < 1e-4 {
+        1.0
+    } else {
+        (target_rms / measured_rms).clamp(MIN_CALIBRATION_GAIN, MAX_CALIBRATION_GAIN)
+    }
+}
+
+pub fn match_chord_loudness_gain(interleaved_stereo: &[f32]) -> f32 {
+    let skip = (SAMPLE_RATE as usize * 20 / 1000) * 2;
+    let rms = k_weighted_rms(&interleaved_stereo[skip.min(interleaved_stereo.len())..]);
+    gain_for_k_rms(rms, TARGET_CHORD_K_RMS)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn probe_chord_k_rms_dsp(
     bank: &Arc<SoundFont>,
     bank_number: i32,
     patch_number: i32,
     tone: GuitarTone,
     custom: bool,
-    studio: bool,
+    perf: PerformanceSpec,
+    dsp: &ToneDspConfig,
+    assets: &ToneDspAssets,
+    enable_dsp: bool,
 ) -> Result<f32, String> {
-    const PROBE_NOTES: [i32; 5] = [48, 52, 55, 60, 64]; // Standard open C major chord
-    let frames = (SAMPLE_RATE as usize * 55) / 100; // 0.55s
-    let strum_gap = (SAMPLE_RATE as usize * 18) / 1000; // 18ms strum
-    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
-    let mut synth = Synthesizer::new(bank, &settings).map_err(|error| error.to_string())?;
-    for ch in 0..PROBE_NOTES.len() as i32 {
-        synth.process_midi_message(ch, 0xB0, 0, bank_number);
-        synth.process_midi_message(ch, 0xC0, patch_number, 0);
-        synth.process_midi_message(ch, 0xB0, 11, 127);
-    }
-    let mut stereo = Vec::with_capacity(frames * 2);
-    let mut left = [0.0_f32; 1024];
-    let mut right = [0.0_f32; 1024];
-    let mut rendered = 0usize;
-    let mut render_to = |synth: &mut Synthesizer, target: usize| {
-        while rendered < target {
-            let chunk = (target - rendered).min(left.len());
-            synth.render(&mut left[..chunk], &mut right[..chunk]);
-            for i in 0..chunk {
-                stereo.push(left[i]);
-                stereo.push(right[i]);
-            }
-            rendered += chunk;
+    let chord = stringnote_score::chord_audition_step([None, Some(3), Some(2), Some(0), Some(1), Some(0)], "")?;
+    let mut stereo = super::render_tab_dry_pcm(
+        [chord],
+        120.0,
+        bank,
+        bank_number,
+        patch_number,
+        perf,
+        dsp.legacy_classic,
+    )?;
+    let frames = (SAMPLE_RATE as usize * 55) / 100;
+    stereo.truncate(frames * 2);
+    if enable_dsp {
+        if dsp.legacy_classic {
+            crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, tone, custom, true);
+        } else {
+            let mut proc = ToneDspProcessor::new(SAMPLE_RATE, tone, custom, dsp, assets, 120.0);
+            proc.process_interleaved(&mut stereo);
         }
-    };
-    for (idx, &midi) in PROBE_NOTES.iter().enumerate() {
-        if idx > 0 {
-            render_to(&mut synth, idx * strum_gap);
-        }
-        synth.note_on(idx as i32, midi, 90 - idx as i32 * 2);
+    } else if dsp.legacy_classic && !dsp.bypass {
+        crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, tone, custom, false);
     }
-    render_to(&mut synth, frames);
-    crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
     let skip = (SAMPLE_RATE as usize * 20 / 1000) * 2;
     Ok(k_weighted_rms(&stereo[skip.min(stereo.len())..]))
 }
 
-/// Detects dead leading silence before a plucked note's attack transient so
-/// Web Audio single-note samples across SoundFont zones trigger with uniform
-/// rhythmic onset (within ~2 ms) instead of 5–48 ms per-zone jitter.
 pub(super) fn leading_silence_frames(samples: &[f32], channels: usize, sample_rate: u32) -> usize {
     if channels == 0 || samples.len() < channels {
         return 0;
@@ -172,7 +177,7 @@ pub(super) fn leading_silence_frames(samples: &[f32], channels: usize, sample_ra
     let Some(onset) = onset else {
         return 0;
     };
-    let pre_roll = (sample_rate as usize * 15) / 10_000; // 1.5 ms pre-attack ramp
+    let pre_roll = (sample_rate as usize * 15) / 10_000;
     onset.saturating_sub(pre_roll)
 }
 
@@ -188,28 +193,34 @@ pub(super) fn trim_leading_silence_mono(mono: &mut Vec<f32>, sample_rate: u32) {
     }
 }
 
-fn probe_note_k_rms(
+#[allow(clippy::too_many_arguments)]
+fn probe_note_k_rms_dsp(
     bank: &Arc<SoundFont>,
     bank_number: i32,
     patch_number: i32,
     tone: GuitarTone,
     custom: bool,
-    studio: bool,
+    perf: PerformanceSpec,
+    dsp: &ToneDspConfig,
+    assets: &ToneDspAssets,
+    enable_dsp: bool,
 ) -> Result<f32, String> {
-    const PROBE_MIDIS: [i32; 3] = [45, 55, 64]; // A2, G3, E4 across guitar register
-    let active_frames = (SAMPLE_RATE as usize * 45) / 100; // 0.45s active pluck + sustain
-    let extra_frames = (SAMPLE_RATE as usize * 80) / 1000; // headroom for leading-silence trim
+    const PROBE_MIDIS: [i32; 3] = [45, 55, 64];
+    let active_frames = (SAMPLE_RATE as usize * 45) / 100;
+    let extra_frames = (SAMPLE_RATE as usize * 80) / 1000;
     let total_frames = active_frames + extra_frames;
-    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    let mut settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    settings.enable_reverb_and_chorus = dsp.legacy_classic;
     let mut left = [0.0_f32; 1024];
     let mut right = [0.0_f32; 1024];
     let mut stereo = Vec::with_capacity(total_frames * 2);
     let mut sum_sq = 0.0_f64;
+    let vel = single_note_velocity(perf, dsp.legacy_classic);
     for midi in PROBE_MIDIS {
         let mut synth = Synthesizer::new(bank, &settings).map_err(|error| error.to_string())?;
         synth.process_midi_message(0, 0xB0, 0, bank_number);
         synth.process_midi_message(0, 0xC0, patch_number, 0);
-        synth.note_on(0, midi, 112);
+        synth.note_on(0, midi, vel);
         stereo.clear();
         let mut done = 0usize;
         while done < total_frames {
@@ -221,7 +232,23 @@ fn probe_note_k_rms(
             }
             done += chunk;
         }
-        crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
+        if enable_dsp {
+            if dsp.legacy_classic {
+                crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, tone, custom, true);
+            } else {
+                let mut proc = ToneDspProcessor::new(SAMPLE_RATE, tone, custom, dsp, assets, 120.0);
+                proc.process_interleaved(&mut stereo);
+            }
+        } else if dsp.legacy_classic && !dsp.bypass {
+            crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, tone, custom, false);
+        }
+        // Downmix to mono matching `render_guitar_note_samples_resolved` so stereo reverb/width
+        // never under-calibrates mono Web Audio single-note playback.
+        for pair in stereo.as_chunks_mut::<2>().0 {
+            let mono = (pair[0] + pair[1]) * 0.5;
+            pair[0] = mono;
+            pair[1] = mono;
+        }
         let trim = leading_silence_frames(&stereo, 2, SAMPLE_RATE);
         let start = (trim * 2).min(stereo.len());
         let end = ((trim + active_frames) * 2).min(stereo.len());
@@ -231,12 +258,35 @@ fn probe_note_k_rms(
     Ok((sum_sq / PROBE_MIDIS.len() as f64).sqrt() as f32)
 }
 
-fn gain_for_rms(measured_rms: f32, target_rms: f32) -> f32 {
-    if !measured_rms.is_finite() || measured_rms < 1e-4 {
-        1.0
+fn single_note_velocity(perf: PerformanceSpec, legacy_classic: bool) -> i32 {
+    if legacy_classic {
+        112
     } else {
-        (target_rms / measured_rms).clamp(MIN_CALIBRATION_GAIN, MAX_CALIBRATION_GAIN)
+        (68.0 + f64::from(perf.pick_intensity) * 32.0).round().clamp(52.0, 108.0) as i32
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn calibrate_resolved(
+    bank: &Arc<SoundFont>,
+    bank_number: i32,
+    patch_number: i32,
+    tone: GuitarTone,
+    custom: bool,
+    perf: PerformanceSpec,
+    dsp: &ToneDspConfig,
+    assets: &ToneDspAssets,
+) -> Result<ToneCalibration, String> {
+    let chord_on = probe_chord_k_rms_dsp(bank, bank_number, patch_number, tone, custom, perf, dsp, assets, true)?;
+    let chord_off = probe_chord_k_rms_dsp(bank, bank_number, patch_number, tone, custom, perf, dsp, assets, false)?;
+    let note_on = probe_note_k_rms_dsp(bank, bank_number, patch_number, tone, custom, perf, dsp, assets, true)?;
+    let note_off = probe_note_k_rms_dsp(bank, bank_number, patch_number, tone, custom, perf, dsp, assets, false)?;
+    Ok(ToneCalibration {
+        chord_studio_on: gain_for_k_rms(chord_on, TARGET_CHORD_K_RMS),
+        chord_studio_off: gain_for_k_rms(chord_off, TARGET_CHORD_K_RMS),
+        note_studio_on: gain_for_k_rms(note_on, TARGET_NOTE_K_RMS),
+        note_studio_off: gain_for_k_rms(note_off, TARGET_NOTE_K_RMS),
+    })
 }
 
 pub(super) fn calibrate_bank(
@@ -246,31 +296,43 @@ pub(super) fn calibrate_bank(
     custom: bool,
 ) -> Result<ToneCalibration, String> {
     let (bank_number, patch_number) = select_preset(bank, program)?;
-    let chord_on = probe_chord_k_rms(bank, bank_number, patch_number, tone, custom, true)?;
-    let chord_off = probe_chord_k_rms(bank, bank_number, patch_number, tone, custom, false)?;
-    let note_on = probe_note_k_rms(bank, bank_number, patch_number, tone, custom, true)?;
-    let note_off = probe_note_k_rms(bank, bank_number, patch_number, tone, custom, false)?;
-    Ok(ToneCalibration {
-        chord_studio_on: gain_for_rms(chord_on, TARGET_CHORD_K_RMS),
-        chord_studio_off: gain_for_rms(chord_off, TARGET_CHORD_K_RMS),
-        note_studio_on: gain_for_rms(note_on, TARGET_NOTE_K_RMS),
-        note_studio_off: gain_for_rms(note_off, TARGET_NOTE_K_RMS),
-    })
+    let classic_dsp = ToneDspConfig { legacy_classic: true, ..ToneDspConfig::default() };
+    calibrate_resolved(
+        bank,
+        bank_number,
+        patch_number,
+        tone,
+        custom,
+        PerformanceSpec::classic(),
+        &classic_dsp,
+        &ToneDspAssets::default(),
+    )
 }
 
 /// Renders a batch of individual guitar note samples (mono i16 PCM) using the selected SoundFont
-/// and cabinet/overdrive tone shaper. Binary layout:
-/// `[u32 sample_rate][u32 count]([u8 midi][u32 sample_len][i16 samples...])` (little-endian).
+/// and active Tone Preset DSP chain.
 pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<u8>, String> {
+    let resolved = resolve_guitar_tone(tone)?;
+    render_guitar_note_samples_resolved(midis, &resolved)
+}
+
+pub fn render_guitar_note_samples_for_key(midis: &[u8], tone_key: &str) -> Result<Vec<u8>, String> {
+    let resolved = resolve_tone_key(tone_key)?;
+    render_guitar_note_samples_resolved(midis, &resolved)
+}
+
+pub fn render_guitar_note_samples_resolved(midis: &[u8], resolved: &ResolvedTone) -> Result<Vec<u8>, String> {
     if midis.is_empty() || midis.len() > 64 {
         return Err("采样音符数量需在 1–64 之间。".into());
     }
-    let (bank, program, custom, calibration) = tone.bank()?;
-    let (bank_number, patch_number) = select_preset(&bank, program)?;
-    let frames = (SAMPLE_RATE as usize * 115) / 100; // 1.15s per note for drills, grooves & ear chords
+    let frames = (SAMPLE_RATE as usize * 115) / 100;
     let gate = (SAMPLE_RATE as usize * 95) / 100;
-    let studio = crate::tone_shape::studio_tone();
-    let note_gain = calibration.note_gain(studio);
+    let apply_dsp = if resolved.dsp.legacy_classic {
+        crate::tone_shape::studio_tone() && !resolved.dsp.bypass
+    } else {
+        !resolved.dsp.bypass
+    };
+    let note_gain = resolved.calibration.note_gain(apply_dsp);
     let mut unique = Vec::with_capacity(midis.len());
     for &raw in midis {
         let clamped = raw.clamp(24, 108);
@@ -281,16 +343,18 @@ pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<
     let mut out = Vec::with_capacity(8 + unique.len() * (5 + frames * 2));
     out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
     out.extend_from_slice(&(unique.len() as u32).to_le_bytes());
-    let settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    let mut settings = SynthesizerSettings::new(SAMPLE_RATE as i32);
+    settings.enable_reverb_and_chorus = resolved.dsp.legacy_classic;
     let mut left = [0.0_f32; 1024];
     let mut right = [0.0_f32; 1024];
     let mut stereo = Vec::with_capacity(frames * 2);
+    let vel = single_note_velocity(resolved.performance, resolved.dsp.legacy_classic);
 
     for midi in unique {
-        let mut synth = Synthesizer::new(&bank, &settings).map_err(|error| error.to_string())?;
-        synth.process_midi_message(0, 0xB0, 0, bank_number);
-        synth.process_midi_message(0, 0xC0, patch_number, 0);
-        synth.note_on(0, i32::from(midi), 112);
+        let mut synth = Synthesizer::new(&resolved.bank, &settings).map_err(|error| error.to_string())?;
+        synth.process_midi_message(0, 0xB0, 0, resolved.bank_number);
+        synth.process_midi_message(0, 0xC0, resolved.patch_number, 0);
+        synth.note_on(0, i32::from(midi), vel);
 
         stereo.clear();
         let mut done = 0;
@@ -310,7 +374,23 @@ pub fn render_guitar_note_samples(midis: &[u8], tone: GuitarTone) -> Result<Vec<
             done += chunk;
         }
 
-        crate::tone_shape::shape(&mut stereo, SAMPLE_RATE, tone, custom, studio);
+        if apply_dsp {
+            if resolved.dsp.legacy_classic {
+                crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, resolved.category, resolved.custom_sf2, true);
+            } else {
+                let mut proc = ToneDspProcessor::new(
+                    SAMPLE_RATE,
+                    resolved.category,
+                    resolved.custom_sf2,
+                    &resolved.dsp,
+                    &resolved.dsp_assets,
+                    120.0,
+                );
+                proc.process_interleaved(&mut stereo);
+            }
+        } else if resolved.dsp.legacy_classic && !resolved.dsp.bypass {
+            crate::tone_shape::shape_legacy(&mut stereo, SAMPLE_RATE, resolved.category, resolved.custom_sf2, false);
+        }
 
         let mut mono = Vec::with_capacity(frames);
         for pair in stereo.as_chunks::<2>().0 {

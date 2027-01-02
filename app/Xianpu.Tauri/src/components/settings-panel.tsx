@@ -57,6 +57,7 @@ export interface SettingsPanelProps {
   importLegacyBacking: (songId?: string) => void;
   onMigrateLegacyDirectory?: () => void;
   changeSoundFont: (tone: GuitarTone, reset?: boolean) => void;
+  onOpenToneStudio?: () => void;
 }
 
 function handleRadioGroupKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -81,7 +82,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
     message, scheduleLibraryDirectory, cleanupUnusedAudio, exportLibraryBackup, triggerRestoreZip,
     createManualSnapshot, restoreSelectedSnapshot, restoreRefreshFailures = [],
     onRetryFailedRestoreRefreshes, uncertainRestoreError = null, onReconcileUncertainRestore,
-    importLegacyBacking, onMigrateLegacyDirectory, changeSoundFont,
+    importLegacyBacking, onMigrateLegacyDirectory, changeSoundFont, onOpenToneStudio,
   } = props;
   const [section, setSection] = useState<SettingsSection>(() => (jumpToUpdate ? "about" : "general"));
   const isDark = useDarkTheme();
@@ -164,7 +165,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
         {section === "audio" && (
           <SettingsAudioSection busy={busy} autoTabClick={autoTabClick} setAutoTabClick={setAutoTabClick}
             studioTone={studioTone} setStudioTone={setStudioTone} toneSources={toneSources}
-            perform={perform} message={message} changeSoundFont={changeSoundFont} />
+            perform={perform} message={message} changeSoundFont={changeSoundFont}
+            onOpenToneStudio={onOpenToneStudio} />
         )}
         {section === "storage" && (
           <SettingsStorageSection inlineAndroid={inlineAndroid} busy={busy} destructiveDisabled={guards.destructiveDisabled}

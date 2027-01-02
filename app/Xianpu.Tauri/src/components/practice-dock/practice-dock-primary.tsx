@@ -1,11 +1,12 @@
 import { useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { ChevronDown, Pause, Play, Square, Upload, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, Pause, Play, SlidersHorizontal, Square, Upload, Volume2, VolumeX } from "lucide-react";
 import type { PracticePrimaryMode } from "@/api/studio-types";
 import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
 import { StudioSelect } from "@/components/studio-select";
+import { ToneSelect } from "@/components/tone-select";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import type { Message, OpenScore } from "@/session";
+import type { GuitarTone, Message, OpenScore } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
 
 export function PracticePrimaryLeadControls({
@@ -124,6 +125,9 @@ export function PracticeDesktopSecondaryControls({
   current,
   compactDock,
   busy,
+  composeTone,
+  onToneChange,
+  onOpenToneStudio,
   practiceMixerOpen,
   setPracticeMixerOpen,
   standaloneMuted,
@@ -135,6 +139,9 @@ export function PracticeDesktopSecondaryControls({
   current: OpenScore | null;
   compactDock: boolean;
   busy: boolean;
+  composeTone: GuitarTone;
+  onToneChange?: (tone: GuitarTone) => void;
+  onOpenToneStudio?: () => void;
   practiceMixerOpen: boolean;
   setPracticeMixerOpen: Dispatch<SetStateAction<boolean>>;
   standaloneMuted: boolean;
@@ -167,7 +174,28 @@ export function PracticeDesktopSecondaryControls({
             onPointerDownOutside={(event) => { if (mixerAnchorRef.current?.contains(event.target as Node)) event.preventDefault(); }}
             className="w-[min(264px,calc(100vw-24px))] rounded-xl border-border bg-popover p-3 text-popover-foreground shadow-xl"
             aria-label="练琴声音">
-            <PracticeVolumeMixer showAudition={Boolean(current)} showMetronome disabled={busy} message={message} />
+            <PracticeVolumeMixer
+              showAudition={Boolean(current)}
+              showMetronome
+              disabled={busy}
+              message={message}
+              extraControls={current ? (
+                <>
+                  {onToneChange && (
+                    <label className="flex items-center justify-between gap-2 text-xs">
+                      <span>合成吉他音色</span>
+                      <ToneSelect label="合成吉他音色" value={composeTone} disabled={busy} onChange={onToneChange} />
+                    </label>
+                  )}
+                  {onOpenToneStudio && (
+                    <Button type="button" size="xs" variant="outline" className="justify-start" disabled={busy}
+                      onClick={() => { setPracticeMixerOpen(false); onOpenToneStudio(); }}>
+                      <SlidersHorizontal className="size-3.5 text-primary" aria-hidden="true" />打开音色中心与实时调音…
+                    </Button>
+                  )}
+                </>
+              ) : undefined}
+            />
           </PopoverContent>
         </Popover>
         {current && !compactDock && (

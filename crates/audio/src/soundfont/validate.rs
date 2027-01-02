@@ -6,6 +6,12 @@ pub const MAX_CUSTOM_SOUNDFONT_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone)]
 pub struct CustomSoundFont(pub(super) Arc<SoundFont>);
 
+impl CustomSoundFont {
+    pub fn as_soundfont(&self) -> &Arc<SoundFont> {
+        &self.0
+    }
+}
+
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
     Some(u16::from_le_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?))
 }

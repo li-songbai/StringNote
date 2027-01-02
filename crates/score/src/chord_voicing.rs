@@ -27,6 +27,8 @@ pub fn chord_audition_step(
                 link_to_next: crate::TabPlaybackLink::None,
                 pitch_effect: None,
                 grace: None,
+                articulation: crate::TabArticulation::Normal,
+                fret: Some(fret),
             })
         })
         .collect();
@@ -40,6 +42,7 @@ pub fn chord_audition_step(
         quarter_beats: 2.0,
         notes,
         strum_interval_ms: 18,
+        strum_kind: crate::TabStrumKind::Down,
         accent: false,
         palm_mute: false,
         let_ring: true,

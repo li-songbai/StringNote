@@ -697,6 +697,32 @@ function buildMockTauriScript({ fixtureMode = "empty", theme = "light", autoOpen
         case "tone_sources":
         case "soundfont_sources":
           return [];
+        case "tone_catalog":
+          return {
+            presets: [
+              { id: "builtin:steel-warm-fingerstyle", name: "温暖指弹", author: "弦笺", category: "steel", favorite: false, builtin: true },
+              { id: "builtin:nylon-warm", name: "温润尼龙", author: "弦笺", category: "nylon", favorite: false, builtin: true },
+              { id: "builtin:electric-clean", name: "纯净清音", author: "弦笺", category: "electric", favorite: false, builtin: true },
+              { id: "builtin:overdrive-blues", name: "布鲁斯微过载", author: "弦笺", category: "overdrive", favorite: false, builtin: true },
+            ],
+            assets: [],
+            categoryDefaults: {
+              steel: "builtin:steel-warm-fingerstyle",
+              nylon: "builtin:nylon-warm",
+              electric: "builtin:electric-clean",
+              overdrive: "builtin:overdrive-blues",
+            },
+            readOnly: false,
+            builtinIrs: [],
+          };
+        case "tone_studio_start":
+        case "tone_studio_set_ab":
+        case "tone_studio_set_paused":
+          return true;
+        case "tone_studio_stop":
+        case "tone_studio_update_dsp":
+        case "tone_studio_update_stage1":
+          return null;
         case "studio_tone_state":
         case "studio_tone_status":
           return false;

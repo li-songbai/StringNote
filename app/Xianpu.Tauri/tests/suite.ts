@@ -12,6 +12,7 @@ import "./business-flows-p22";
 import "./practice-recipes";
 import "./android-update";
 import "./pitch";
+import { runToneServiceTests } from "./tone-service";
 import { buildLyricChordPreview, missingDiagramWarning, prepareAiImport, unpinnedChordNames } from "../src/ai-import-preview";
 import {
   composeSaveBadgeLabel,
@@ -2500,6 +2501,7 @@ function testLyricMidiNativePitches() {
     assert.equal(matchesEditTarget({ id: "A", revision: 2 }, current), false);
     assert.equal(matchesEditTarget(current, null), false);
     assert.equal(matchesEditTarget(current, current), true);
+    await runToneServiceTests();
     await testRealAuxiliaryStoresRestoreIsolation();
   })().catch((error) => {
     console.error(error);

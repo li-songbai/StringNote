@@ -1,5 +1,5 @@
 import { ArrowLeft, PencilLine, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 
@@ -43,14 +43,18 @@ export function StudioInspectorHostProvider({
     onCountChangeRef.current?.(stack.length);
   }, [stack.length]);
   const register = useRef((id: string) => {
-    setStack((prev) => [...prev.filter((item) => item !== id), id]);
+    setStack((prev) => (prev[prev.length - 1] === id ? prev : [...prev.filter((item) => item !== id), id]));
     return () => {
-      setStack((prev) => prev.filter((item) => item !== id));
+      setStack((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : prev));
     };
   }).current;
   const activeId = stack.length ? stack[stack.length - 1] : null;
+  const ctxValue = useMemo(
+    () => ({ host, mobile, activeId, register }),
+    [host, mobile, activeId, register],
+  );
   return (
-    <StudioInspectorHostContext.Provider value={{ host, mobile, activeId, register }}>
+    <StudioInspectorHostContext.Provider value={ctxValue}>
       {children}
     </StudioInspectorHostContext.Provider>
   );
@@ -402,7 +406,8 @@ export function StudioInspector({
   children: ReactNode;
 }) {
   const hostCtx = useContext(StudioInspectorHostContext);
-  const useMobileDialog = mobile ?? hostCtx.mobile;
+  const { host, mobile: hostMobile, activeId, register } = hostCtx;
+  const useMobileDialog = mobile ?? hostMobile;
   const asideRef = useRef<HTMLElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -410,14 +415,21 @@ export function StudioInspector({
   const inspectorId = useId();
   const initialFeedback = useRef(feedback);
   const error = feedback?.error && feedback !== initialFeedback.current ? feedback.text : undefined;
-  const isTop = hostCtx.activeId === null || hostCtx.activeId === inspectorId;
+  const isTop = activeId === null || activeId === inspectorId;
 
   useEffect(() => {
     if (!dirty) setConfirmDiscard(false);
   }, [dirty]);
 
+  // Register once per mounted inspector without depending on the mutable context object (prevents render loops).
   useEffect(() => {
-    if (useMobileDialog || !hostCtx.host) return;
+    if (useMobileDialog || !host) return;
+    return register(inspectorId);
+  }, [useMobileDialog, host, register, inspectorId]);
+
+  // Focus inspector once on mount and restore focus on unmount (never steal focus from popovers on re-render).
+  useEffect(() => {
+    if (useMobileDialog || !host) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusTimer = requestAnimationFrame(() => {
       const aside = asideRef.current;
@@ -427,10 +439,8 @@ export function StudioInspector({
         aside.focus({ preventScroll: true });
       }
     });
-    const unregister = hostCtx.register(inspectorId);
     return () => {
       cancelAnimationFrame(focusTimer);
-      unregister();
       const target = previousFocusRef.current;
       previousFocusRef.current = null;
       if (!target) return;
@@ -446,7 +456,7 @@ export function StudioInspector({
         }
       });
     };
-  }, [hostCtx, inspectorId, useMobileDialog]);
+  }, [useMobileDialog, host]);
 
   const dismiss = () => {
     if (busy) return;
@@ -463,7 +473,7 @@ export function StudioInspector({
   confirmDiscardRef.current = confirmDiscard;
 
   useEffect(() => {
-    if (useMobileDialog || !hostCtx.host || !isTop) return;
+    if (useMobileDialog || !host || !isTop) return;
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       if (document.querySelector("dialog[open]")) return;
@@ -482,7 +492,7 @@ export function StudioInspector({
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [hostCtx.host, isTop, useMobileDialog]);
 
-  if (useMobileDialog || !hostCtx.host) {
+  if (useMobileDialog || !host) {
     return (
       <StudioDialog
         label={label}
@@ -532,7 +542,7 @@ export function StudioInspector({
         {children}
       </StudioDialogDismissContext.Provider>
     </aside>,
-    hostCtx.host,
+    host,
   );
 }
 

@@ -1,6 +1,7 @@
 use super::{
-    MAX_COLUMNS, TabBar, TabColumnMeta, TabPitchEffect, TabSection, TabStrike,
-    expression::pitch_effect,
+    MAX_COLUMNS, TabArticulation, TabBar, TabColumnMeta, TabPitchEffect, TabSection, TabStrike,
+    TabStrumKind,
+    expression::{note_articulation, pitch_effect},
 };
 use crate::{Score, chord_fingerings, chord_voicing::default_frets};
 use serde_json::Value;
@@ -15,6 +16,8 @@ pub struct TabPlaybackStep {
     pub quarter_beats: f64,
     pub notes: Vec<TabPlaybackNote>,
     pub strum_interval_ms: u8,
+    #[serde(default)]
+    pub strum_kind: TabStrumKind,
     pub accent: bool,
     pub palm_mute: bool,
     pub let_ring: bool,
@@ -41,6 +44,10 @@ pub struct TabPlaybackNote {
     pub link_to_next: TabPlaybackLink,
     pub pitch_effect: Option<TabPitchEffect>,
     pub grace: Option<(u8, TabPlaybackLink)>,
+    #[serde(default)]
+    pub articulation: TabArticulation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fret: Option<u8>,
 }
 
 pub(super) fn legacy_link(value: Option<&Value>) -> TabPlaybackLink {
@@ -285,6 +292,8 @@ impl TabSection {
                             note.other.get("Technique"),
                             note.other.get("BendCurve"),
                         ),
+                        articulation: note_articulation(note.other.get("Technique")),
+                        fret: Some(fret),
                     });
                 }
             }
@@ -298,7 +307,7 @@ impl TabSection {
                 let mut chord = carried_chords[index];
                 for (column, mark) in marks.into_iter().enumerate() {
                     chord = mark.or(chord);
-                    let Some((interval, _)) = metas[column].and_then(strum) else {
+                    let Some((interval, _, _)) = metas[column].and_then(strum) else {
                         continue;
                     };
                     if note_grid[column].iter().any(Option::is_some) || dead_strings[column] != 0 {
@@ -334,6 +343,8 @@ impl TabSection {
                                     link_to_next: TabPlaybackLink::None,
                                     grace: None,
                                     pitch_effect: None,
+                                    articulation: TabArticulation::Normal,
+                                    fret: u8::try_from(fret).ok(),
                                 });
                             }
                         }
@@ -414,11 +425,12 @@ impl TabSection {
                     .filter(|step| !step.notes.is_empty())
                     && let Some(meta) = meta
                 {
-                    let (interval, low_to_high) = strum(meta).unwrap_or_default();
+                    let (interval, low_to_high, kind) = strum(meta).unwrap_or_default();
                     if low_to_high {
                         step.notes.reverse();
                     }
                     step.strum_interval_ms = interval;
+                    step.strum_kind = kind;
                     step.accent = flag(&meta.other, "Accent");
                     step.palm_mute = flag(&meta.other, "PalmMute");
                     step.let_ring = flag(&meta.other, "LetRing");
@@ -465,11 +477,11 @@ fn chord_marks(bar: &TabBar) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
-fn strum(meta: &TabColumnMeta) -> Option<(u8, bool)> {
+fn strum(meta: &TabColumnMeta) -> Option<(u8, bool, TabStrumKind)> {
     match meta.other.get("Strum")? {
-        value if value == 1 || value == "Down" => Some((11, true)),
-        value if value == 2 || value == "Up" => Some((9, false)),
-        value if value == 4 || value == "Arpeggio" => Some((26, true)),
+        value if value == 1 || value == "Down" => Some((11, true, TabStrumKind::Down)),
+        value if value == 2 || value == "Up" => Some((9, false, TabStrumKind::Up)),
+        value if value == 4 || value == "Arpeggio" => Some((26, true, TabStrumKind::Arpeggio)),
         _ => None,
     }
 }
@@ -490,6 +502,7 @@ fn push_step(
             quarter_beats,
             notes,
             strum_interval_ms: 0,
+            strum_kind: TabStrumKind::None,
             accent: false,
             palm_mute: false,
             let_ring: false,

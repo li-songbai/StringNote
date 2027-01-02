@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { PracticePrimaryMode, StudioMode } from "@/api/studio-types";
 import { readSongTone, rememberSongTone } from "@/backing-tempo";
 import { syncAndroidSystemBars } from "@/platform/android";
@@ -10,14 +10,17 @@ import {
   saveComposeTonePreference,
   savePracticePrimaryModePreference,
 } from "@/services/preferences";
+import { resolveActiveToneKey } from "@/services/tone-service";
 import {
-  guitarTones,
+  isToneCategory,
+  isValidToneKey,
   usePracticeVolumes,
   useSession,
   volumePercentToGain,
   type GuitarTone,
 } from "@/session";
 import { applyTheme, loadThemeMode, saveThemeMode, type ThemeMode } from "@/theme";
+import { useToneCatalog } from "@/tone-catalog";
 
 export interface UseWorkspaceThemeAudioOptions {
   currentId?: string;
@@ -27,8 +30,8 @@ export interface UseWorkspaceThemeAudioOptions {
 }
 
 export function useWorkspaceThemeAudio({ currentId, mode, androidPractice, message }: UseWorkspaceThemeAudioOptions) {
-  const validGuitarTones = useMemo(() => guitarTones.map(({ value }) => value), []);
-  const [composeTone, setComposeTone] = useState<GuitarTone>(() => readComposeTonePreference(guitarTones.map(({ value }) => value), "steel"));
+  const toneCatalog = useToneCatalog();
+  const [composeTone, setComposeTone] = useState<GuitarTone>(() => readComposeTonePreference(isValidToneKey, "steel"));
   const changeGuitarTone = useCallback((next: GuitarTone) => {
     setComposeTone(next);
     saveComposeTonePreference(next);
@@ -37,9 +40,16 @@ export function useWorkspaceThemeAudio({ currentId, mode, androidPractice, messa
   }, []);
   useEffect(() => {
     if (!currentId) return;
-    const remembered = readSongTone(currentId, validGuitarTones);
+    const remembered = readSongTone(currentId, isValidToneKey);
     if (remembered) setComposeTone(remembered);
-  }, [currentId, validGuitarTones]);
+  }, [currentId]);
+  // If a remembered custom preset was deleted, gracefully fall back and persist the valid preset.
+  useEffect(() => {
+    if (!toneCatalog || isToneCategory(composeTone)) return;
+    if (toneCatalog.presets.some((p) => p.id === composeTone)) return;
+    const fallback = resolveActiveToneKey(composeTone, toneCatalog);
+    if (fallback !== composeTone) changeGuitarTone(fallback);
+  }, [changeGuitarTone, composeTone, toneCatalog]);
 
   const [autoTabClick, setAutoTabClick] = useState(() => readAutoTabClickPreference());
   const [practicePrimaryMode, setPracticePrimaryModeState] = useState<PracticePrimaryMode>(() => readPracticePrimaryModePreference());

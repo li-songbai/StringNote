@@ -4,15 +4,15 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { StudioSelect } from "@/components/studio-select";
+import { ToneSelect } from "@/components/tone-select";
 import { StudioPills } from "@/components/theory-workbench";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cagedShapeMeta, drillPresets, type DrillBoardConstraint, type DrillBoardSpotlight, type DrillStep } from "@/features/theory";
 import type { LessonSync } from "@/components/theory-lessons";
-import { guitarTones, type GuitarTone } from "@/session";
+import type { GuitarTone } from "@/session";
 import { pitchNames, scales, type ScaleId } from "@/theory";
 import type { JamTargetPitchClasses } from "@/theory-coaches";
 import type { FretboardWood } from "@/theme";
@@ -78,7 +78,7 @@ export function TheoryBoardCommands(props: {
         <span className="font-medium text-muted-foreground">木色与试听音色</span>
         <div className="flex flex-wrap items-center gap-2">
           <StudioPills<FretboardWood> value={wood} onChange={onChangeWood} label="指板木色" options={[["ebony", "乌木"], ["rosewood", "玫瑰木"], ["maple", "枫木"]]} />
-          <StudioSelect label="指板试听音色" value={tone} options={guitarTones.map(({ value, label }) => [value, label])} onChange={(v) => onChangeTone(v as GuitarTone)} />
+          <ToneSelect label="指板试听音色" value={tone} onChange={onChangeTone} />
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2">
@@ -128,14 +128,9 @@ export function TheoryBoardCommands(props: {
           <div className="flex flex-wrap items-center gap-1.5">
             <StudioPills<FretboardWood> value={wood} onChange={onChangeWood} label="指板木色" options={[["ebony", "乌木"], ["rosewood", "玫瑰木"], ["maple", "枫木"]]} />
             {landscapeLearning ? (
-              <StudioSelect label="指板试听音色" value={tone} options={guitarTones.map(({ value, label }) => [value, label])} onChange={(v) => onChangeTone(v as GuitarTone)} />
+              <ToneSelect label="指板试听音色" value={tone} onChange={onChangeTone} />
             ) : (
-              <Select value={tone} onValueChange={(v) => onChangeTone(v as GuitarTone)}>
-                <SelectTrigger size="sm" className="fretboard-tone-trigger" aria-label="指板试听音色"><Guitar aria-hidden="true" /><SelectValue /></SelectTrigger>
-                <SelectContent position="popper" sideOffset={6} collisionPadding={10} className="studio-control-menu">
-                  {guitarTones.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ToneSelect label="指板试听音色" value={tone} className="fretboard-tone-trigger" triggerIcon={<Guitar aria-hidden="true" />} onChange={onChangeTone} />
             )}
             <Button type="button" size="sm" variant="ghost" disabled={!canSyncScore || hasLesson} onClick={onSyncScore}><RefreshCw aria-hidden="true" />同步曲谱</Button>
           </div>

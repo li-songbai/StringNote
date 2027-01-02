@@ -41,6 +41,7 @@ export interface WorkspaceMainStageProps {
   setSongGroove: Dispatch<SetStateAction<ReturnType<typeof scoreGrooveProgression> | undefined>>;
   inspectChord?: string;
   onOpenTuner: () => void;
+  onOpenToneStudio?: () => void;
   onOpenAiSoloFromFretboard: (context: FretboardSoloContext) => void;
   onOpenAiSoloForSong: () => void;
   onOpenAiImport: () => void;
@@ -342,6 +343,7 @@ export function WorkspaceMainStage(props: WorkspaceMainStageProps) {
             onTogglePaperTabPreview={props.onTogglePaperTabPreview}
             onSelectTabTarget={(section) => props.openTabEditorAt(section, 0)}
             onOpenBulkLyrics={props.onOpenBulkLyrics}
+            onOpenToneStudio={props.onOpenToneStudio}
             onEnterPractice={() => switchMode("practice")}
             composeTab={props.composeTab}
             setComposeTab={props.setComposeTab}

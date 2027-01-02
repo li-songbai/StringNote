@@ -14,7 +14,6 @@ use std::{
     thread,
     time::Duration,
 };
-use stringnote_audio::GuitarTone;
 use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, PracticePack, Score};
 
@@ -315,9 +314,9 @@ fn p17_concurrent_slow_import_export_open_and_audio_checks_never_deadlock() {
                     None,
                     false,
                     90.0 + i as f64,
-                    GuitarTone::Steel,
+                    "steel",
                 );
-                let _ = audio.prewarm_tab_preview(&seed_id, key, Vec::new(), 90.0, GuitarTone::Steel);
+                let _ = audio.prewarm_tab_preview(&seed_id, key, Vec::new(), 90.0, "steel");
             }
             tx.send("audio").unwrap();
         })

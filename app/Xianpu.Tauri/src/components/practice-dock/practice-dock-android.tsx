@@ -1,10 +1,11 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { ArrowDownToLine, AudioLines, LogOut, Pause, Pencil, SlidersHorizontal, Upload } from "lucide-react";
 import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
+import { ToneSelect } from "@/components/tone-select";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import type { ReadingMode } from "@/reading-mode";
-import type { Message, OpenScore } from "@/session";
+import type { GuitarTone, Message, OpenScore } from "@/session";
 import { SCROLL_SPEED_OPTIONS } from "./practice-dock-controls";
 
 export function PracticeAndroidScrollSettings({
@@ -115,6 +116,9 @@ export function PracticeAndroidStandaloneControls({
   androidSheetOpen,
   setAndroidSheetOpen,
   busy,
+  composeTone,
+  onToneChange,
+  onOpenToneStudio,
   scrollSettings,
   pageControls,
   zoomControls,
@@ -133,6 +137,9 @@ export function PracticeAndroidStandaloneControls({
   androidSheetOpen: boolean;
   setAndroidSheetOpen: Dispatch<SetStateAction<boolean>>;
   busy: boolean;
+  composeTone?: GuitarTone;
+  onToneChange?: (tone: GuitarTone) => void;
+  onOpenToneStudio?: () => void;
   scrollSettings: ReactNode;
   pageControls?: ReactNode;
   zoomControls?: ReactNode;
@@ -171,7 +178,28 @@ export function PracticeAndroidStandaloneControls({
       {androidSheetOpen && (
         <div className="practice-android-sheet" data-dock-popover="nonmodal" aria-label="练琴设置">
           <div className="grid gap-3">
-            <PracticeVolumeMixer showAudition showMetronome disabled={busy} message={message} />
+            <PracticeVolumeMixer
+              showAudition
+              showMetronome
+              disabled={busy}
+              message={message}
+              extraControls={current && (onToneChange || onOpenToneStudio) ? (
+                <>
+                  {onToneChange && composeTone && (
+                    <label className="flex items-center justify-between gap-2 text-xs">
+                      <span>合成吉他音色</span>
+                      <ToneSelect label="合成吉他音色" value={composeTone} disabled={busy} onChange={onToneChange} />
+                    </label>
+                  )}
+                  {onOpenToneStudio && (
+                    <Button type="button" size="xs" variant="outline" className="justify-start" disabled={busy}
+                      onClick={() => { setAndroidSheetOpen(false); onOpenToneStudio(); }}>
+                      <SlidersHorizontal className="size-3.5 text-primary" aria-hidden="true" />打开音色中心与实时调音…
+                    </Button>
+                  )}
+                </>
+              ) : undefined}
+            />
             <div className="grid gap-2 border-t border-border pt-2.5">
               {scrollSettings}
               {pageControls && <div className="flex items-center justify-between gap-2 text-xs"><span>多页翻页</span>{pageControls}</div>}

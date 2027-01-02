@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { GuitarTone } from "@/session";
+import { toneCategoryForKey, type GuitarTone } from "@/session";
 import { midiFrequency } from "@/tunings";
 
 type CachedRawSample = {
@@ -25,6 +25,7 @@ export function clearGuitarSampleCache() {
 }
 
 function synthesizeKarplusStrong(sampleRate: number, midi: number, tone: GuitarTone): Float32Array {
+  const category = toneCategoryForKey(tone);
   const duration = 1.15;
   const total = Math.floor(sampleRate * duration);
   const out = new Float32Array(total);
@@ -37,9 +38,9 @@ function synthesizeKarplusStrong(sampleRate: number, midi: number, tone: GuitarT
     seed = (seed * 1664525 + 1013904223) >>> 0;
     const noise = (seed / 0xffffffff) * 2 - 1;
     const fund = Math.sin((2 * Math.PI * i) / period);
-    ring[i] = tone === "nylon" ? 0.55 * noise + 0.45 * fund : 0.78 * noise + 0.22 * fund;
+    ring[i] = category === "nylon" ? 0.55 * noise + 0.45 * fund : 0.78 * noise + 0.22 * fund;
   }
-  const damp = tone === "nylon" ? 0.992 : tone === "overdrive" ? 0.997 : 0.995;
+  const damp = category === "nylon" ? 0.992 : category === "overdrive" ? 0.997 : 0.995;
   let idx = 0;
   for (let n = 0; n < total; n++) {
     const cur = ring[idx];
@@ -47,7 +48,7 @@ function synthesizeKarplusStrong(sampleRate: number, midi: number, tone: GuitarT
     const filtered = (cur + next) * 0.5 * damp;
     ring[idx] = filtered;
     idx = (idx + 1) % period;
-    const sample = tone === "overdrive" ? Math.tanh(cur * 2.8) * 0.72 : cur;
+    const sample = category === "overdrive" ? Math.tanh(cur * 2.8) * 0.72 : cur;
     out[n] = sample;
   }
   // Normalize & apply clean tail fade

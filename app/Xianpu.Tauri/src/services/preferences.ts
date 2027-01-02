@@ -71,11 +71,13 @@ export function saveLibrarySortPreference(sort: LibrarySort, storage?: StorageLi
 }
 
 export function readComposeTonePreference<T extends string>(
-  validTones: readonly T[],
+  validTones: readonly T[] | ((tone: string) => tone is T),
   fallback: T,
   storage?: StorageLike,
 ): T {
   const saved = safeGet(PREFERENCE_KEYS.composeTone, storage);
+  if (saved === null) return fallback;
+  if (typeof validTones === "function") return validTones(saved) ? saved : fallback;
   return validTones.find((tone) => tone === saved) ?? fallback;
 }
 

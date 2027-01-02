@@ -42,7 +42,7 @@ export function syncAndroidSystemBars(dark: boolean) {
 }
 
 type TabAudioOwner = "paper-tab" | "editor-tab";
-type AudioOwner = "backing" | "drill" | "metronome" | TabAudioOwner;
+type AudioOwner = "backing" | "drill" | "metronome" | "tone-studio" | TabAudioOwner;
 const owners = new Set<AudioOwner>();
 let focusWork = Promise.resolve();
 let interruption = 0;

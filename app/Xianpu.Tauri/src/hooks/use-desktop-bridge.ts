@@ -14,7 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { guitarTones, type GuitarTone, type Message } from "@/session";
+import { isValidToneKey, type GuitarTone, type Message } from "@/session";
 import { decodeShareInput, looksLikeShareInput } from "@/share-code";
 import { setWebAudioMuted } from "@/web-audio-output";
 import {
@@ -33,7 +33,7 @@ export interface UseDesktopBridgeOptions {
   hasLibraryEdit: () => boolean;
   setDrawer: Dispatch<SetStateAction<OverlayDrawer>>;
   setMenu: Dispatch<SetStateAction<"none" | "import" | "export">>;
-  setComposeTone: Dispatch<SetStateAction<GuitarTone>>;
+  setComposeTone: (tone: GuitarTone) => void;
   setAutoTabClick: Dispatch<SetStateAction<boolean>>;
   switchMode: (next: StudioMode) => void;
   flushComposeDraft?: () => Promise<boolean>;
@@ -184,10 +184,8 @@ export function useDesktopBridge({
       onTrayCheckUpdate?.();
     }));
     track(listen<string>("stringnote-tray-tone", ({ payload }) => {
-      const tone = guitarTones.find(({ value }) => value === payload)?.value;
-      if (tone) {
-        setComposeTone(tone);
-        localStorage.setItem("stringnote.composeTone", tone);
+      if (isValidToneKey(payload)) {
+        setComposeTone(payload);
       }
     }));
     track(listen("stringnote-tray-follow", () => {

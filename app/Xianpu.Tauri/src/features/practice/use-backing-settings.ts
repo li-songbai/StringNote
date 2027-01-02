@@ -172,7 +172,7 @@ function createOffsetAndDraftHandlers(ctx: BackingSettingsContext) {
 }
 
 function createFollowHandlers(ctx: BackingSettingsContext) {
-  const updateFollow = (patch: Partial<BackingFollow>) => {
+  const updateFollow = (patch: Partial<BackingFollow>, options?: { notifyTone?: boolean }) => {
     if (ctx.busy || ctx.exportDisabled) return;
     const { next, nextActive, blockedNoSections } = computeNextFollowConfig(ctx.follow, patch, ctx.guideSections);
     if (blockedNoSections) {
@@ -187,7 +187,7 @@ function createFollowHandlers(ctx: BackingSettingsContext) {
       }
       if (!ctx.controller.isMounted()) return;
       ctx.setFollow(next);
-      if (patch.tone) ctx.onToneChange?.(patch.tone);
+      if (patch.tone && options?.notifyTone !== false) ctx.onToneChange?.(patch.tone);
       if (patch.enabled !== undefined) ctx.message(nextActive ? "已开启伴奏与谱面联动。" : "已关闭谱面联动。");
     });
   };

@@ -3,10 +3,10 @@ import { Play, Settings2, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { StudioSelect } from "@/components/studio-select";
+import { ToneSelect } from "@/components/tone-select";
 import { SCORE_MAX_BPM, SCORE_MIN_BPM } from "@/backing-tempo";
 import type { Score } from "@/score";
-import { guitarTones, type GuitarTone } from "@/session";
+import type { GuitarTone } from "@/session";
 import { tabTitle, type TabBar, type TabSection } from "@/tab";
 import { clampPreviewBpm, previewSpeeds } from "./tab-editor-utils";
 
@@ -125,9 +125,7 @@ export function TabToolbar({
             onClick={() => setPreviewSpeed(speed)}>{speed === 100 ? "原速" : speed + "%"}</Button>)}
         </div>
         {canPreview && <output className="text-xs tabular-nums text-muted-foreground">{Math.round(effectiveBpm)} BPM</output>}
-        <StudioSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending}
-          options={guitarTones.map(({ value, label }) => [value, label])}
-          onChange={(value) => onSelectTone(value as GuitarTone)} />
+        <ToneSelect id="tab-preview-tone" label="六线谱试听音色" value={previewTone} disabled={pending} onChange={onSelectTone} />
         <Button type="button" size="sm" variant={countIn ? "secondary" : "outline"} aria-pressed={countIn} disabled={pending}
           title="开始试听时按首个小节的拍号敲一小节预备拍"
           onClick={() => setCountIn(!countIn)}>预备拍</Button>

@@ -7,7 +7,7 @@ mod edit;
 mod expression;
 mod playback;
 mod validate;
-pub use expression::{TabPitchEffect, TabStrike, TabTechniqueShortcut};
+pub use expression::{TabArticulation, TabPitchEffect, TabStrike, TabStrumKind, TabTechniqueShortcut};
 pub use playback::{TabPlaybackLink, TabPlaybackNote, TabPlaybackStep};
 
 pub(super) const MAX_COLUMNS: i32 = 64;

@@ -239,9 +239,10 @@ export function useWorkspaceNavigation({
       setShareInitialTab(shareTab);
     }
     setMenu("none");
+    setPracticeMixerOpen(false);
     if (target !== "settings") closeCompanionInspectorsRef.current();
     setDrawer((prev) => prev === target ? "none" : target);
-  }, [checkPublishedScoreRef, closeCompanionInspectorsRef, drawer, mode]);
+  }, [checkPublishedScoreRef, closeCompanionInspectorsRef, drawer, mode, setPracticeMixerOpen]);
 
   return {
     mode,
