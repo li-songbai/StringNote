@@ -105,11 +105,11 @@ impl NamProcessor {
         let drive = 10.0_f32.powf((-6.0 + gain.clamp(0.0, 1.0) * 18.0) / 20.0);
         for chunk in interleaved.chunks_mut(512) {
             self.mono_buf.clear();
-            for pair in chunk.chunks_exact(2) {
+            for pair in chunk.as_chunks::<2>().0 {
                 self.mono_buf.push((pair[0] + pair[1]) * 0.5 * drive);
             }
             self.model.process_buffer(&mut self.mono_buf);
-            for (i, pair) in chunk.chunks_exact_mut(2).enumerate() {
+            for (i, pair) in chunk.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let raw = if self.mono_buf[i].is_finite() {
                     self.mono_buf[i].clamp(-4.0, 4.0)
                 } else {

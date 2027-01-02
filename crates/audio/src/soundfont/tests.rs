@@ -760,7 +760,7 @@ fn t07_fret_position_and_palm_mute_depth_produce_real_spectral_differences() {
         let mut hp2 = Biquad::design(SAMPLE_RATE, 2_000.0, 0.707, 0.0, FilterKind::HighPass);
         let mut total = 0.0_f64;
         let mut high = 0.0_f64;
-        for pair in samples.chunks_exact(2) {
+        for pair in samples.as_chunks::<2>().0 {
             let m = (pair[0] + pair[1]) * 0.5;
             let h = hp2.tick(hp1.tick(m));
             total += f64::from(m) * f64::from(m);
@@ -1049,7 +1049,7 @@ fn b2_harmonics_with_pitch_effect_preserve_harmonic_octave() {
         let mut re = 0.0_f64;
         let mut im = 0.0_f64;
         let w = std::f64::consts::TAU * target_hz / f64::from(SAMPLE_RATE);
-        for (i, pair) in samples[start..end].chunks_exact(2).enumerate() {
+        for (i, pair) in samples[start..end].as_chunks::<2>().0.iter().enumerate() {
             let x = f64::from((pair[0] + pair[1]) * 0.5);
             let angle = w * i as f64;
             re += x * angle.cos();

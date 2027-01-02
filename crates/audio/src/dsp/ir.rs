@@ -295,7 +295,7 @@ impl StereoIrConvolver {
             let frames = chunk.len() / 2;
             self.in_l.clear();
             self.in_r.clear();
-            for pair in chunk.chunks_exact(2) {
+            for pair in chunk.as_chunks::<2>().0 {
                 self.in_l.push(pair[0]);
                 self.in_r.push(pair[1]);
             }
@@ -304,7 +304,7 @@ impl StereoIrConvolver {
             if self.left.process(&self.in_l, &mut self.out_l).is_ok()
                 && self.right.process(&self.in_r, &mut self.out_r).is_ok()
             {
-                for (i, pair) in chunk.chunks_exact_mut(2).enumerate() {
+                for (i, pair) in chunk.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                     let wl = if self.out_l[i].is_finite() { self.out_l[i] } else { 0.0 };
                     let wr = if self.out_r[i].is_finite() { self.out_r[i] } else { 0.0 };
                     pair[0] = pair[0] * dry + wl * mix;

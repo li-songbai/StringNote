@@ -1785,8 +1785,8 @@ fn tone_studio_ab_switch_after_macro_drag_produces_clear_audible_difference() {
 
     let rms = |xs: &[f32]| (xs.iter().map(|x| x * x).sum::<f32>() / xs.len().max(1) as f32).sqrt();
     let stereo_side_ratio = |xs: &[f32]| {
-        let mid: f32 = xs.chunks_exact(2).map(|p| ((p[0] + p[1]) * 0.5).powi(2)).sum();
-        let side: f32 = xs.chunks_exact(2).map(|p| ((p[0] - p[1]) * 0.5).powi(2)).sum();
+        let mid: f32 = xs.as_chunks::<2>().0.iter().map(|p| ((p[0] + p[1]) * 0.5).powi(2)).sum();
+        let side: f32 = xs.as_chunks::<2>().0.iter().map(|p| ((p[0] - p[1]) * 0.5).powi(2)).sum();
         (side / mid.max(1e-9)).sqrt()
     };
     assert!(rms(&buf_a) > 0.05 && rms(&buf_b) > 0.05 && rms(&buf_dry) > 0.04);

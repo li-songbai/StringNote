@@ -262,7 +262,7 @@ impl ToneDspProcessor {
         let is_electric = matches!(self.tone, GuitarTone::Electric | GuitarTone::Overdrive)
             || !matches!(amp_mode, AmpMode::Off);
 
-        for frame in samples.chunks_exact_mut(2) {
+        for frame in samples.as_chunks_mut::<2>().0 {
             let mut l = if frame[0].is_finite() { frame[0] } else { 0.0 };
             let mut r = if frame[1].is_finite() { frame[1] } else { 0.0 };
             l = self.hpf[0].tick(l);
@@ -279,7 +279,7 @@ impl ToneDspProcessor {
                 nam.process_interleaved(samples, amp_gain);
             } else {
                 // Graceful fallback to Edge tube overdrive if external .nam asset is missing
-                for frame in samples.chunks_exact_mut(2) {
+                for frame in samples.as_chunks_mut::<2>().0 {
                     let mut l = frame[0];
                     let mut r = frame[1];
                     self.overdrive.process_frame(&mut l, &mut r, AmpMode::Edge, amp_gain);
@@ -307,7 +307,7 @@ impl ToneDspProcessor {
         let rev = self.params.reverb;
         let bpm = self.bpm;
 
-        for frame in samples.chunks_exact_mut(2) {
+        for frame in samples.as_chunks_mut::<2>().0 {
             let mut l = frame[0];
             let mut r = frame[1];
             if !is_electric {
