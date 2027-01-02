@@ -1,6 +1,6 @@
-use super::{BackingState, guitar_tone};
+use super::{BackingState, validate_tone_key};
 use std::sync::{Arc, atomic::Ordering};
-use stringnote_audio::{GuitarTone, Playback};
+use stringnote_audio::Playback;
 use tauri::State;
 
 #[tauri::command]
@@ -23,7 +23,8 @@ pub fn audition_score_chord(
     tone: Option<&str>,
 ) -> Result<(), String> {
     let step = stringnote_score::chord_audition_step(frets, capo.unwrap_or_default())?;
-    state.audition_chords([step], 120, guitar_tone(tone.unwrap_or("steel"))?)
+    let key = validate_tone_key(tone.unwrap_or("steel"))?;
+    state.audition_chords_for_key([step], 120, &key)
 }
 
 #[tauri::command(async)]
@@ -36,13 +37,15 @@ pub fn audition_theory_notes(
     if midis.is_empty() || midis.len() > 64 {
         return Err("试听音符数量需在 1–64 之间。".into());
     }
-    let guitar = guitar_tone(tone.unwrap_or("steel"))?;
+    let key = validate_tone_key(tone.unwrap_or("steel"))?;
     let make_note = |idx: usize, pitch: u8| stringnote_score::TabPlaybackNote {
         string: (idx % 6) as u8,
         pitch: pitch.clamp(24, 108),
         link_to_next: stringnote_score::TabPlaybackLink::None,
         pitch_effect: None,
         grace: None,
+        articulation: stringnote_score::TabArticulation::Normal,
+        fret: None,
     };
     let steps = if interval_ms <= 60 {
         vec![stringnote_score::TabPlaybackStep {
@@ -56,6 +59,7 @@ pub fn audition_theory_notes(
                 .map(|(i, p)| make_note(i, p))
                 .collect(),
             strum_interval_ms: interval_ms.min(60) as u8,
+            strum_kind: if interval_ms > 0 { stringnote_score::TabStrumKind::Down } else { stringnote_score::TabStrumKind::None },
             accent: false,
             palm_mute: false,
             let_ring: true,
@@ -80,6 +84,7 @@ pub fn audition_theory_notes(
                 },
                 notes: vec![make_note(i, pitch)],
                 strum_interval_ms: 0,
+                strum_kind: stringnote_score::TabStrumKind::None,
                 accent: false,
                 palm_mute: false,
                 let_ring: true,
@@ -89,7 +94,7 @@ pub fn audition_theory_notes(
             })
             .collect()
     };
-    state.audition_chords(steps, 120, guitar)
+    state.audition_chords_for_key(steps, 120, &key)
 }
 
 #[tauri::command]
@@ -102,8 +107,8 @@ pub fn render_soundfont_notes(
     midis: Vec<u8>,
     tone: Option<&str>,
 ) -> Result<tauri::ipc::Response, String> {
-    let guitar = guitar_tone(tone.unwrap_or("steel"))?;
-    let bytes = stringnote_audio::render_guitar_note_samples(&midis, guitar)?;
+    let key = validate_tone_key(tone.unwrap_or("steel"))?;
+    let bytes = stringnote_audio::render_guitar_note_samples_for_key(&midis, &key)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -128,15 +133,26 @@ pub fn audition_score_progression(
             Ok(step)
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    state.audition_chords(steps, bpm, guitar_tone(tone)?)
+    let key = validate_tone_key(tone)?;
+    state.audition_chords_for_key(steps, bpm, &key)
 }
 
 impl BackingState {
+    #[cfg(test)]
     pub(super) fn audition_chords(
         &self,
         steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
         bpm: i32,
-        tone: GuitarTone,
+        tone: stringnote_audio::GuitarTone,
+    ) -> Result<(), String> {
+        self.audition_chords_for_key(steps, bpm, tone.as_str())
+    }
+
+    pub(super) fn audition_chords_for_key(
+        &self,
+        steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
+        bpm: i32,
+        tone_key: &str,
     ) -> Result<(), String> {
         let generation = self
             .2
@@ -144,7 +160,7 @@ impl BackingState {
             .map_err(|error| error.to_string())?
             .generation
             .advance();
-        let prepared = Playback::prepare_tab(steps, f64::from(bpm), tone)?;
+        let prepared = Playback::prepare_tab_for_key(steps, f64::from(bpm), tone_key)?;
         let playback = Playback::create_prepared_tab_with_gains(
             &self.1,
             prepared,

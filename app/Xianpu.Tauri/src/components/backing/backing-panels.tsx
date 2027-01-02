@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { Pause, Play, SkipBack, X } from "lucide-react";
+import { Pause, Play, SkipBack, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { StudioSelect } from "@/components/studio-select";
+import { ToneSelect } from "@/components/tone-select";
 import { PracticeVolumeMixer } from "@/components/practice-volume-mixer";
-import { guitarTones, type GuitarTone, type Message } from "@/session";
+import type { Message } from "@/session";
 import { tabTitle, type TabSection } from "@/tab";
 import { diagnosePracticeSegmentStatus, type PracticeSegment } from "@/practice-segments";
 import { formatTime, type BackingFollow } from "./backing-utils";
@@ -303,12 +304,14 @@ export function BackingSoundPanel({
   disabled,
   message,
   updateFollow,
+  onOpenToneStudio,
 }: {
   hasGuideSections: boolean;
   follow: BackingFollow;
   disabled: boolean;
   message: Message;
   updateFollow: (patch: Partial<BackingFollow>) => void;
+  onOpenToneStudio?: () => void;
 }) {
   return (
     <PracticeVolumeMixer
@@ -329,10 +332,15 @@ export function BackingSoundPanel({
             <>
               <label className="flex items-center justify-between gap-2 text-xs">
                 <span>合成吉他音色</span>
-                <StudioSelect label="合成吉他音色" value={follow.tone} disabled={disabled}
-                  options={guitarTones.map(({ value, label }) => [value, label])}
-                  onChange={(value) => updateFollow({ tone: value as GuitarTone })} />
+                <ToneSelect label="合成吉他音色" value={follow.tone} disabled={disabled}
+                  onChange={(value) => updateFollow({ tone: value })} />
               </label>
+              {onOpenToneStudio && (
+                <Button type="button" size="xs" variant="outline" className="justify-start" disabled={disabled}
+                  onClick={onOpenToneStudio}>
+                  <SlidersHorizontal className="size-3.5 text-primary" aria-hidden="true" />打开音色中心与实时调音…
+                </Button>
+              )}
               <small className="text-muted-foreground">吉他调至 0% 静音后仍可跟随光标。</small>
             </>
           )}

@@ -9,8 +9,10 @@ use std::{
 };
 
 mod backing_stream;
+pub mod dsp;
 mod practice_mix;
 mod soundfont;
+mod tone_preview;
 mod tone_shape;
 mod tab_expression;
 mod playback;
@@ -18,11 +20,29 @@ mod tab_loop;
 pub use backing_stream::Track;
 #[cfg(any(test, feature = "test-support"))]
 pub use backing_stream::active_backing_streams;
-pub use soundfont::{
-    CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, PreparedCustomSoundFont,
-    apply_prepared_custom_soundfont, custom_soundfont_version, prepare_custom_soundfont,
-    render_guitar_note_samples, set_custom_soundfont,
+pub use dsp::{
+    AmpMode, DelaySubdivision, ImpulseResponse, MAX_IR_BYTES, MAX_IR_SECONDS, MAX_NAM_BYTES,
+    NamMetadata, ParsedNamModel, PerformanceSpec, PreparedDspAssets, PreparedLegacyShaper,
+    SourceTrait, SustainMode,
+    ToneAmp, ToneCabinetIr, ToneCompressor, ToneDspAssets, ToneDspConfig, ToneDspProcessor, ToneEq,
+    ToneMacro, ToneModulation, TonePresetSpec, ToneReverb, ToneSourceRef, builtin_ir,
+    builtin_presets, classic_preset_id_for, default_preset_id_for, parse_nam_bytes, parse_wav_ir,
 };
+pub use rustysynth::SoundFont;
+pub use soundfont::{
+    CustomSoundFont, GuitarTone, MAX_CUSTOM_SOUNDFONT_BYTES, MAX_RESOLVED_TONE_CACHE,
+    PreparedCustomSoundFont, ResolvedTone, Sf2PresetInfo, ToneCalibration, ToneExistsFn,
+    ToneResolverFn, apply_prepared_custom_soundfont, build_resolved_tone,
+    build_resolved_tone_uncalibrated, builtin_soundfont, clear_registered_presets,
+    custom_soundfont_version, gain_for_k_rms, inspect_soundfont, invalidate_resolved_preset,
+    k_weighted_rms, match_chord_loudness_gain, prepare_custom_soundfont, register_resolved_preset,
+    render_guitar_note_samples, render_guitar_note_samples_for_key,
+    render_guitar_note_samples_resolved, render_tab_dry_pcm, render_tab_resolved,
+    resolve_guitar_tone, resolve_tone_key, select_preset, set_category_default_preset,
+    set_custom_soundfont, set_tone_exists_fn, set_tone_resolver, tone_key_exists,
+    tone_registry_version, unregister_preset,
+};
+pub use tone_preview::{AbMode, LiveToneControl, LiveToneSession, ParamsVersionKey, Stage1Commit};
 pub use tone_shape::{set_studio_tone, studio_tone};
 
 pub struct PreparedTrack {
@@ -256,15 +276,26 @@ pub fn render_backing_guide_window(
     range: (f64, f64),
     tone: GuitarTone,
 ) -> Result<Option<Arc<PreparedTrack>>, String> {
+    render_backing_guide_window_for_key(steps, bpm, offset, speed, range, tone.as_str())
+}
+
+pub fn render_backing_guide_window_for_key(
+    steps: Vec<stringnote_score::TabPlaybackStep>,
+    bpm: i32,
+    offset: f64,
+    speed: f32,
+    range: (f64, f64),
+    tone_key: &str,
+) -> Result<Option<Arc<PreparedTrack>>, String> {
     if !steps.iter().any(|step| !step.notes.is_empty() || step.strike != stringnote_score::TabStrike::None) {
         return Ok(None);
     }
     let speed = f64::from(speed);
     let effective_bpm = f64::from(bpm) * speed;
-    soundfont::render_tab_window(
+    soundfont::render_tab_window_for_key(
         steps,
         effective_bpm,
-        tone,
+        tone_key,
         (range.0 - offset) / speed,
         (range.1 - offset) / speed,
     )

@@ -246,6 +246,17 @@ impl Playback {
         soundfont::render_tab_preview(steps, bpm, tone)
     }
 
+    pub fn prepare_tab_for_key(
+        steps: impl IntoIterator<Item = stringnote_score::TabPlaybackStep>,
+        bpm: f64,
+        tone_key: &str,
+    ) -> Result<PreparedTrack, String> {
+        if !(24.0..=240.0).contains(&bpm) {
+            return Err("节拍须在 24–240 BPM。".into());
+        }
+        soundfont::render_tab_preview_for_key(steps, bpm, tone_key)
+    }
+
     pub fn attach_tab_click(
         prepared: &mut PreparedTrack,
         steps: &[stringnote_score::TabPlaybackStep],
@@ -265,6 +276,19 @@ impl Playback {
         click: Option<&TabClick>,
     ) -> Result<PreparedTrack, String> {
         let mut prepared = Self::prepare_tab(steps.iter().cloned(), bpm, tone)?;
+        if let Some(click) = click {
+            Self::attach_tab_click(&mut prepared, steps, bpm, click)?;
+        }
+        Ok(prepared)
+    }
+
+    pub fn prepare_tab_with_click_for_key(
+        steps: &[stringnote_score::TabPlaybackStep],
+        bpm: f64,
+        tone_key: &str,
+        click: Option<&TabClick>,
+    ) -> Result<PreparedTrack, String> {
+        let mut prepared = Self::prepare_tab_for_key(steps.iter().cloned(), bpm, tone_key)?;
         if let Some(click) = click {
             Self::attach_tab_click(&mut prepared, steps, bpm, click)?;
         }

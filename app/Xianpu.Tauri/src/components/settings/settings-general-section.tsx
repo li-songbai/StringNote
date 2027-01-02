@@ -2,9 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { KeyboardEvent } from "react";
 import { Keyboard, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import type { DesktopTrayState } from "@/api/studio-types";
+import { ToneSelect } from "@/components/tone-select";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { guitarTones, type GuitarTone, type Message } from "@/session";
+import { toneLabelForKey } from "@/services/tone-service";
+import type { GuitarTone, Message } from "@/session";
+import { useToneCatalog } from "@/tone-catalog";
 import {
   saveDrillCountInPreference,
   saveTunerA4Preference,
@@ -55,6 +58,7 @@ export function SettingsGeneralSection({
   message: Message;
   onRadioGroupKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
+  const toneCatalog = useToneCatalog();
   return (
     <>
       <section className="settings-card">
@@ -116,22 +120,17 @@ export function SettingsGeneralSection({
           <div className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div>
               <div className="text-[13px] font-medium text-foreground">默认吉他音色</div>
-              <div className="mt-0.5 text-xs text-muted-foreground">用于曲谱试听、指板点按与练功示范音，可在「声音与音色」替换 .sf2。</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">用于曲谱试听、指板点按与练功示范音，支持选择音色中心的全部内置与自定义预设。</div>
             </div>
-            <div className="inline-flex flex-wrap rounded-lg border border-border bg-card p-0.5" role="radiogroup" aria-label="默认吉他音色" onKeyDown={onRadioGroupKeyDown}>
-              {guitarTones.map(({ value, label }) => {
-                const active = defaultTone === value;
-                return (
-                  <button key={value} type="button" role="radio" aria-checked={active} tabIndex={active ? 0 : -1}
-                    onClick={() => { setDefaultTone(value); message(`默认吉他音色已切换为：${label}`); }}
-                    className={`inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
-                      active ? "bg-accent font-semibold text-accent-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
-                    }`}>
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <ToneSelect
+              label="默认吉他音色"
+              value={defaultTone}
+              className="min-w-[168px]"
+              onChange={(value) => {
+                setDefaultTone(value);
+                message(`默认吉他音色已切换为：${toneLabelForKey(value, toneCatalog)}`);
+              }}
+            />
           </div>
           <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
             <div>

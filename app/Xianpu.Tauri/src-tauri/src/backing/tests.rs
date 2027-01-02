@@ -15,6 +15,17 @@ use stringnote_audio::{AudioOutput, GuitarTone};
 use stringnote_library::Library;
 use stringnote_score::{BackingMetadata, Score, decode_json};
 
+impl BackingState {
+    pub(crate) fn with_in_memory_audio(audio: AudioOutput) -> Self {
+        Self(
+            Mutex::default(),
+            audio,
+            Mutex::default(),
+            Arc::new(AtomicU32::new(0.8_f32.to_bits())),
+        )
+    }
+}
+
 mod backing_ownership_tests {
     use super::*;
 
@@ -995,11 +1006,11 @@ mod backing_ownership_tests {
                         None,
                         false,
                         120.0,
-                        GuitarTone::Steel,
+                        "steel",
                     )),
                     steps: steps.clone(),
                     bpm: 120.0,
-                    tone: GuitarTone::Steel,
+                    tone: "steel".into(),
                     looping: false,
                     count_in: None,
                     follow_columns: false,
@@ -1313,11 +1324,11 @@ mod backing_ownership_tests {
                             None,
                             false,
                             120.0,
-                            GuitarTone::Steel,
+                            "steel",
                         )),
                         steps: steps.clone(),
                         bpm: 120.0,
-                        tone: GuitarTone::Steel,
+                        tone: "steel".into(),
                         looping: false,
                         count_in: None,
                         follow_columns: false,
@@ -2068,7 +2079,7 @@ mod playback_generation_tests {
             let s: Score = decode_json(raw_score).unwrap();
             s.tab_editor_preview(0, None).unwrap()
         };
-        let key = TabPreviewCacheKey::new(opened.id.clone(), 1, 0, None, false, 120.0, GuitarTone::Steel);
+        let key = TabPreviewCacheKey::new(opened.id.clone(), 1, 0, None, false, 120.0, "steel");
         let (tx_started, rx_started) = std::sync::mpsc::channel();
         let (tx_release, rx_release) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
@@ -2115,7 +2126,7 @@ mod playback_generation_tests {
                 let steps = steps.clone();
                 move || {
                     state
-                        .prewarm_tab_preview(&score_id, key, steps, 120.0, GuitarTone::Steel)
+                        .prewarm_tab_preview(&score_id, key, steps, 120.0, "steel")
                         .unwrap();
                 }
             });

@@ -65,6 +65,7 @@ export interface PracticeDockProps {
   readingMode?: ReadingMode;
   onChangeReadingMode?: (mode: ReadingMode) => void;
   onOpenTuner: () => void;
+  onOpenToneStudio?: () => void;
   onSyncScoreBpm?: (bpm: number) => void;
   onOpenShortcuts?: () => void;
   onEditFromPractice?: () => void;
@@ -85,7 +86,7 @@ export function PracticeDock(props: PracticeDockProps) {
     setPracticePrimaryMode, onTogglePrimaryScroll, practiceScroll, setPracticeScroll,
     practiceScrollSpeed, setPracticeScrollSpeed, practiceMixerOpen, setPracticeMixerOpen,
     canPracticeFullscreen, practiceFullscreen, onChangeFullscreen, readingMode = "original",
-    onChangeReadingMode, onOpenTuner, onSyncScoreBpm, onOpenShortcuts, onEditFromPractice,
+    onChangeReadingMode, onOpenTuner, onOpenToneStudio, onSyncScoreBpm, onOpenShortcuts, onEditFromPractice,
     onPrepareAttachBacking, onAttachBacking, onDetachBacking, onExportPack, onExitPractice,
     savePracticeSettings, message,
   } = props;
@@ -216,7 +217,7 @@ export function PracticeDock(props: PracticeDockProps) {
             message={message} scoreId={current.id} revision={current.revision}
             sections={current.score.ShowTabSections === false ? [] : current.score.TabSections}
             songTitle={current.score.Title.trim() || rows.find((row) => row.id === current.id)?.title}
-            defaultTone={composeTone} onToneChange={onToneChange} mixerOpen={practiceMixerOpen}
+            defaultTone={composeTone} onToneChange={onToneChange} onOpenToneStudio={onOpenToneStudio} mixerOpen={practiceMixerOpen}
             onMixerOpenChange={setPracticeMixerOpen} sceneControls={desktopSceneControls} practiceScroll={practiceScroll}
             onTogglePracticeScroll={showPrimaryScroll ? () => setPracticeScroll((active) => !active) : undefined}
             androidSceneTools={compactAndroid ? (
@@ -240,6 +241,7 @@ export function PracticeDock(props: PracticeDockProps) {
             scrollSplitControl={scrollSplitControl} metronomeNode={singleMetronome} />
           {!compactAndroid ? (
             <PracticeDesktopSecondaryControls current={current} compactDock={compactDock} busy={busy}
+              composeTone={composeTone} onToneChange={onToneChange} onOpenToneStudio={onOpenToneStudio}
               practiceMixerOpen={practiceMixerOpen} setPracticeMixerOpen={setPracticeMixerOpen}
               standaloneMuted={standaloneMuted} standaloneSoundTooltip={standaloneSoundTooltip}
               onTriggerAttachBacking={triggerAttachBacking} desktopSceneControls={desktopSceneControls} message={message} />
@@ -247,6 +249,7 @@ export function PracticeDock(props: PracticeDockProps) {
             <PracticeAndroidStandaloneControls current={current} showPrimaryScroll={showPrimaryScroll}
               isPrimaryScrollTransport={transport.kind === "scroll"} practiceScroll={practiceScroll}
               androidSheetOpen={androidSheetOpen} setAndroidSheetOpen={setAndroidSheetOpen} busy={busy}
+              composeTone={composeTone} onToneChange={onToneChange} onOpenToneStudio={onOpenToneStudio}
               scrollSettings={androidScrollSettings} pageControls={pageControls} zoomControls={zoomControls}
               rehearsalControls={rehearsalControls} onTogglePrimaryScroll={togglePrimaryScroll}
               onEditFromPractice={onEditFromPractice} onTriggerAttachBacking={triggerAttachBacking}

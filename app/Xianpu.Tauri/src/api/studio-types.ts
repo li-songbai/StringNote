@@ -46,7 +46,7 @@ export type PracticePrimaryMode = "scroll" | "tab";
 
 export type StudioMode = "compose" | "practice" | "drill" | "theory";
 export type ComposeTab = "none" | "score" | "details";
-export type OverlayDrawer = "none" | "ai" | "tuner" | "harmony" | "share" | "settings";
+export type OverlayDrawer = "none" | "ai" | "tuner" | "harmony" | "share" | "settings" | "tone";
 
 export type LibraryEditModal = { id: string; revision: number } & {
   kind: "rename" | "category" | "lyrics";

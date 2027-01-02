@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useRef } from "react";
-import { Guitar, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Guitar, Play, RotateCcw, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
 import type { ToneSource } from "@/api/studio-types";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -28,6 +28,7 @@ export function SettingsAudioSection({
   perform,
   message,
   changeSoundFont,
+  onOpenToneStudio,
 }: {
   busy: boolean;
   autoTabClick: boolean;
@@ -38,6 +39,7 @@ export function SettingsAudioSection({
   perform: <T>(task: () => Promise<T>) => Promise<T | undefined>;
   message: Message;
   changeSoundFont: (tone: GuitarTone, reset?: boolean) => void;
+  onOpenToneStudio?: () => void;
 }) {
   const prevVolumes = useRef<Record<"audition" | "backing" | "metronome", number>>({ ...practiceVolumeDefaults });
   const auditionVolume = usePracticeVolumes((value) => value.audition);
@@ -95,7 +97,7 @@ export function SettingsAudioSection({
           <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
             <div>
               <div className="text-[13px] font-medium text-foreground">音箱与箱体润色</div>
-              <div className="mt-0.5 text-xs text-muted-foreground">为木吉他箱体共鸣与电吉他清音/过载启用 DSP 塑形。</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">作用于原版经典音色与旧自定义槽（音色中心新预设由各自效果链独立控制）。</div>
             </div>
             <Switch checked={studioTone ?? false} disabled={busy || studioTone === undefined}
               onCheckedChange={(enabled) => {
@@ -109,9 +111,25 @@ export function SettingsAudioSection({
         </div>
       </section>
 
+      {onOpenToneStudio && (
+        <section className="settings-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3>音色中心与实时调音台</h3>
+              <p className="mt-0.5">
+                内置 10 套精品吉他预设、实时 EQ / 箱体 IR / 过载 / 演奏手感调节、等响 A/B 对比，以及 .sf2 / .wav IR / .nam / .xianpu-tone.zip 外挂音色管理。
+              </p>
+            </div>
+            <Button type="button" size="sm" variant="default" disabled={busy} onClick={onOpenToneStudio}>
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />打开音色中心
+            </Button>
+          </div>
+        </section>
+      )}
+
       <section className="settings-card">
         <div>
-          <h3>四路吉他 SoundFont 音色槽位</h3>
+          <h3>四路快捷 SoundFont 兼容槽位</h3>
           <p className="mt-0.5">全应用写谱、指板、练功房、律动与练耳统一共用以下四套音色，可自由替换自定义 .sf2 文件。</p>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2">

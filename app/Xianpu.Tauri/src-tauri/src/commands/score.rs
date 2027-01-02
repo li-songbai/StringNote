@@ -363,7 +363,7 @@ pub(crate) fn prewarm_tab_preview(
     state: State<'_, BackingState>,
     request: PrewarmTabPreviewRequest,
 ) -> Result<(), String> {
-    let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
+    let tone = backing::validate_tone_key(request.tone.as_deref().unwrap_or("steel"))?;
     let score = load_decoded_score(&library, &request.id, request.revision)?;
     let steps = score.tab_editor_preview(request.section, None)?;
     let cache_key = TabPreviewCacheKey::new(
@@ -373,9 +373,9 @@ pub(crate) fn prewarm_tab_preview(
         None,
         false,
         request.bpm,
-        tone,
+        tone.clone(),
     );
-    state.prewarm_tab_preview(&request.id, cache_key, steps, request.bpm, tone)
+    state.prewarm_tab_preview(&request.id, cache_key, steps, request.bpm, &tone)
 }
 
 #[tauri::command(async)]
@@ -386,7 +386,7 @@ pub(crate) fn start_tab_preview(
     request: StartTabPreviewRequest,
     generation: u32,
 ) -> Result<(), String> {
-    let tone = backing::guitar_tone(request.tone.as_deref().unwrap_or("steel"))?;
+    let tone = backing::validate_tone_key(request.tone.as_deref().unwrap_or("steel"))?;
     let score = load_decoded_score(&library, &request.id, request.revision)?;
     let from_editor = request.from_editor.unwrap_or(false);
     let steps = match (from_editor, request.loop_bars) {
@@ -412,7 +412,7 @@ pub(crate) fn start_tab_preview(
         request.loop_bars,
         from_editor,
         request.bpm,
-        tone,
+        tone.clone(),
     );
     let stopped_metro = state.start_tab_preview(
         TabPreviewRequest {

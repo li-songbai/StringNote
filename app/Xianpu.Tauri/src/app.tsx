@@ -208,7 +208,8 @@ export function App() {
     recheckRestoreDrafts: drafts.recheckRestoreDrafts, discardArrangementDraft: drafts.discardArrangementDraft,
     onCreatedBlankScore: useCallback(() => { switchMode("compose"); if (singlePane) setSidebarOpen(false); }, [setSidebarOpen, singlePane, switchMode]),
     flushLyricDraft: drafts.flushLyricDraft, checkPublishedScore: drafts.checkPublishedScore,
-    refreshLibrary, exportFile: scoreIo.exportFile, message,
+    refreshLibrary, exportFile: scoreIo.exportFile,
+    composeTone: themeAudio.composeTone, onChangeGuitarTone: themeAudio.changeGuitarTone, message,
   });
   hasLibraryEditRef.current = libraryAdmin.hasLibraryEdit;
 
@@ -242,7 +243,7 @@ export function App() {
 
   const bridge = useDesktopBridge({
     mode, busy, busyRef, resourceCoordinator, libraryEditOpen: Boolean(libraryAdmin.libraryEdit),
-    hasLibraryEdit: libraryAdmin.hasLibraryEdit, setDrawer, setMenu, setComposeTone: themeAudio.setComposeTone,
+    hasLibraryEdit: libraryAdmin.hasLibraryEdit, setDrawer, setMenu, setComposeTone: themeAudio.changeGuitarTone,
     setAutoTabClick: themeAudio.setAutoTabClick, switchMode, flushComposeDraft: drafts.flushLyricDraft,
     perform, scoreActivation, scoreImport: scoreIo.scoreImport,
     onTrayCheckUpdate: useCallback(() => { setDrawer("settings"); setJumpToUpdate(true); }, [setDrawer]), message,
@@ -303,7 +304,7 @@ export function App() {
     <WorkspaceSettingsSlot
       inlineAndroid={shellVisibility.androidSettingsOpen} busy={busy} current={current}
       themeMode={themeAudio.themeMode} setThemeMode={themeAudio.setThemeMode}
-      defaultTone={themeAudio.composeTone} setDefaultTone={themeAudio.setComposeTone}
+      defaultTone={themeAudio.composeTone} setDefaultTone={themeAudio.changeGuitarTone}
       onOpenShortcuts={() => { setDrawer("none"); setShortcutsOpen(true); }}
       libraryLocation={libraryAdmin.libraryLocation} snapshots={libraryAdmin.snapshots}
       selectedSnapshot={libraryAdmin.selectedSnapshot} setSelectedSnapshot={libraryAdmin.setSelectedSnapshot}
@@ -322,6 +323,7 @@ export function App() {
       importLegacyBacking={libraryAdmin.importLegacyBacking}
       onMigrateLegacyDirectory={() => void pickLegacyWpfDirectory().then((dir) => { if (dir) { setDrawer("none"); startupProbes.runLegacyDirectoryMigration(dir); } })}
       changeSoundFont={libraryAdmin.changeSoundFont}
+      onOpenToneStudio={() => { setPracticeMixerOpen(false); setDrawer("tone"); }}
     />
   );
   const tabWorkbenchNode = tabTarget !== null && current ? (
@@ -410,6 +412,7 @@ export function App() {
           onChangeStandaloneTone={(next) => { themeAudio.setComposeTone(next); saveComposeTonePreference(next); }}
           onChangeSongTone={themeAudio.changeGuitarTone} songGroove={songGroove} setSongGroove={setSongGroove}
           inspectChord={inspectChord} onOpenTuner={() => toggleDrawer("tuner")}
+          onOpenToneStudio={() => setDrawer("tone")}
           onOpenAiSoloFromFretboard={(context) => { setArrangeCurrentSong(false); setFretboardSolo(context); setDrawer("ai"); }}
           onOpenAiSoloForSong={() => { setFretboardSolo(undefined); setArrangeCurrentSong(true); setDrawer("ai"); }}
           onOpenAiImport={() => { setFretboardSolo(undefined); setArrangeCurrentSong(false); setDrawer("ai"); }}
@@ -488,7 +491,7 @@ export function App() {
           setPracticeMixerOpen={setPracticeMixerOpen} canPracticeFullscreen={bridge.canPracticeFullscreen}
           practiceFullscreen={bridge.practiceFullscreen} onChangeFullscreen={bridge.changePracticeFullscreen}
           readingMode={readingMode} onChangeReadingMode={handleReadingModeChange}
-          onOpenTuner={() => toggleDrawer("tuner")} onSyncScoreBpm={(bpm) => void saveScoreHeader({ kind: "bpm", value: bpm })}
+          onOpenTuner={() => toggleDrawer("tuner")} onOpenToneStudio={() => { setPracticeMixerOpen(false); setDrawer("tone"); }} onSyncScoreBpm={(bpm) => void saveScoreHeader({ kind: "bpm", value: bpm })}
           onOpenShortcuts={() => setShortcutsOpen(true)} onEditFromPractice={drafts.editFromPractice}
           onPrepareAttachBacking={scoreIo.prepareAttachBacking} onAttachBacking={scoreIo.attachBacking}
           onDetachBacking={scoreIo.detachBacking} onExportPack={() => scoreIo.exportFile("xianpu.zip")}
@@ -549,6 +552,7 @@ export function App() {
           shortcutsOpen={shortcutsOpen} onCloseShortcuts={() => setShortcutsOpen(false)}
           onOpenSongFromRehearsal={(id) => libraryAdmin.openLibraryScore(id, "rehearsal")}
           onOpenLanShare={() => { if (!drafts.checkPublishedScore()) return; setShareInitialTab("lan"); setDrawer("share"); }}
+          onAppliedToneCategory={themeAudio.changeGuitarTone}
           message={message}
         />
       }

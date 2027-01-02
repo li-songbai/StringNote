@@ -1,11 +1,11 @@
-use super::{BackingState, guitar_tone, metronome::MetronomeStatus};
+use super::{BackingState, metronome::MetronomeStatus, validate_tone_key};
 use serde::Serialize;
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::AtomicU32,
 };
 use stringnote_audio::{
-    GuitarTone, Playback, PreparedTrack, TabClick, custom_soundfont_version, studio_tone,
+    Playback, PreparedTrack, TabClick, custom_soundfont_version, studio_tone,
 };
 use stringnote_score::TabPlaybackStep;
 use tauri::State;
@@ -21,7 +21,7 @@ pub struct TabPreviewCacheKey {
     pub loop_bars: Option<[usize; 2]>,
     pub from_editor: bool,
     pub bpm_bits: u64,
-    pub tone: GuitarTone,
+    pub tone: String,
     pub studio_tone: bool,
     pub soundfont_version: u64,
 }
@@ -34,7 +34,7 @@ impl TabPreviewCacheKey {
         loop_bars: Option<[usize; 2]>,
         from_editor: bool,
         bpm: f64,
-        tone: GuitarTone,
+        tone: impl Into<String>,
     ) -> Self {
         Self {
             score_id,
@@ -43,7 +43,7 @@ impl TabPreviewCacheKey {
             loop_bars,
             from_editor,
             bpm_bits: bpm.to_bits(),
-            tone,
+            tone: tone.into(),
             studio_tone: studio_tone(),
             soundfont_version: custom_soundfont_version(),
         }
@@ -215,7 +215,7 @@ pub struct TabPreviewRequest {
     pub cache_key: Option<TabPreviewCacheKey>,
     pub steps: Vec<TabPlaybackStep>,
     pub bpm: f64,
-    pub tone: GuitarTone,
+    pub tone: String,
     pub looping: bool,
     pub count_in: Option<(u8, u8)>,
     pub follow_columns: bool,
@@ -304,7 +304,7 @@ impl BackingState {
         cache_key: TabPreviewCacheKey,
         steps: Vec<TabPlaybackStep>,
         bpm: f64,
-        tone: GuitarTone,
+        tone: &str,
     ) -> Result<(), String> {
         let cache = {
             let backing = self.0.lock().map_err(|error| error.to_string())?;
@@ -313,7 +313,7 @@ impl BackingState {
             }
             Arc::clone(&backing.tab_preview_cache)
         };
-        let _ = cache.get_or_render(cache_key, || Playback::prepare_tab(steps, bpm, tone))?;
+        let _ = cache.get_or_render(cache_key, || Playback::prepare_tab_for_key(steps, bpm, tone))?;
         Ok(())
     }
 
@@ -357,9 +357,9 @@ impl BackingState {
         });
         let base_track = match cache_key {
             Some(key) => cache.get_or_render(key, || {
-                Playback::prepare_tab(steps_arc.iter().cloned(), bpm, tone)
+                Playback::prepare_tab_for_key(steps_arc.iter().cloned(), bpm, &tone)
             })?,
-            None => Arc::new(Playback::prepare_tab(steps_arc.iter().cloned(), bpm, tone)?),
+            None => Arc::new(Playback::prepare_tab_for_key(steps_arc.iter().cloned(), bpm, &tone)?),
         };
         let mut prepared = base_track.share_audio_only();
         if let Some(click) = click.as_deref() {
@@ -550,7 +550,7 @@ pub fn update_tab_editor_loop(
     bpm: f64,
     tone: String,
 ) -> Result<(), String> {
-    let tone = guitar_tone(&tone)?;
+    let tone = validate_tone_key(&tone)?;
     let (steps, click) = {
         let backing = state.0.lock().map_err(|error| error.to_string())?;
         let Some(preview) = backing.tab_preview.as_ref() else {
@@ -564,7 +564,7 @@ pub fn update_tab_editor_loop(
         }
         (Arc::clone(steps), preview.click.clone())
     };
-    let prepared = Playback::prepare_tab_with_click(&steps, bpm, tone, click.as_deref())?;
+    let prepared = Playback::prepare_tab_with_click_for_key(&steps, bpm, &tone, click.as_deref())?;
     let backing = state.0.lock().map_err(|error| error.to_string())?;
     if let Some(preview) = backing.tab_preview.as_ref()
         && preview
@@ -616,7 +616,7 @@ mod tests {
     fn tab_preview_cache_reuses_and_deduplicates_concurrent_renders() {
         let cache = Arc::new(TabPreviewCache::default());
         let steps = sample_two_bar_steps();
-        let key = TabPreviewCacheKey::new("s1".into(), 1, 0, None, false, 120.0, GuitarTone::Steel);
+        let key = TabPreviewCacheKey::new("s1".into(), 1, 0, None, false, 120.0, "steel");
         let renders = Arc::new(AtomicUsize::new(0));
 
         let (t1, t2) = std::thread::scope(|scope| {
@@ -630,7 +630,7 @@ mod tests {
                         .get_or_render(key, || {
                             renders.fetch_add(1, Ordering::SeqCst);
                             std::thread::sleep(std::time::Duration::from_millis(40));
-                            Playback::prepare_tab(steps, 120.0, GuitarTone::Steel)
+                            Playback::prepare_tab_for_key(steps, 120.0, "steel")
                         })
                         .unwrap()
                 }
@@ -645,7 +645,7 @@ mod tests {
                     cache
                         .get_or_render(key, || {
                             renders.fetch_add(1, Ordering::SeqCst);
-                            Playback::prepare_tab(steps, 120.0, GuitarTone::Steel)
+                            Playback::prepare_tab_for_key(steps, 120.0, "steel")
                         })
                         .unwrap()
                 }
@@ -659,7 +659,7 @@ mod tests {
         let t3 = cache
             .get_or_render(key, || {
                 renders.fetch_add(1, Ordering::SeqCst);
-                Playback::prepare_tab(steps, 120.0, GuitarTone::Steel)
+                Playback::prepare_tab_for_key(steps, 120.0, "steel")
             })
             .unwrap();
         assert_eq!(renders.load(Ordering::SeqCst), 1);
@@ -677,9 +677,9 @@ mod tests {
         );
         state.replace(Some("s1".into()), None, None).unwrap();
         let steps = sample_two_bar_steps();
-        let key = TabPreviewCacheKey::new("s1".into(), 1, 0, None, false, 120.0, GuitarTone::Steel);
+        let key = TabPreviewCacheKey::new("s1".into(), 1, 0, None, false, 120.0, "steel");
         state
-            .prewarm_tab_preview("s1", key.clone(), steps.clone(), 120.0, GuitarTone::Steel)
+            .prewarm_tab_preview("s1", key.clone(), steps.clone(), 120.0, "steel")
             .unwrap();
 
         let generation = state.0.lock().unwrap().tab_generation.advance();
@@ -689,7 +689,7 @@ mod tests {
                     cache_key: Some(key),
                     steps,
                     bpm: 120.0,
-                    tone: GuitarTone::Steel,
+                    tone: "steel".into(),
                     looping: false,
                     count_in: None,
                     follow_columns: false,

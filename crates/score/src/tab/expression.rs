@@ -1,12 +1,32 @@
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TabStrike {
     #[default]
     None,
     DeadString,
     Mute,
     Slap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TabStrumKind {
+    #[default]
+    None,
+    Down,
+    Up,
+    Arpeggio,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TabArticulation {
+    #[default]
+    Normal,
+    Ghost,
+    NaturalHarmonic,
+    ArtificialHarmonic,
+    PinchHarmonic,
+    Tap,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -25,6 +45,17 @@ fn technique_code(technique: &Value) -> Option<u64> {
         let name = technique.as_str()?;
         NAMES.iter().position(|&candidate| candidate == name).map(|index| index as u64)
     })
+}
+
+pub(super) fn note_articulation(technique: Option<&Value>) -> TabArticulation {
+    match technique.and_then(technique_code) {
+        Some(4) => TabArticulation::NaturalHarmonic,
+        Some(5) => TabArticulation::ArtificialHarmonic,
+        Some(7) => TabArticulation::Ghost,
+        Some(11) => TabArticulation::Tap,
+        Some(16) => TabArticulation::PinchHarmonic,
+        _ => TabArticulation::Normal,
+    }
 }
 
 #[derive(serde::Deserialize)]

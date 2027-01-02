@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StudioSelect } from "@/components/studio-select";
+import { ToneSelect } from "@/components/tone-select";
 import { dragChord } from "@/components/paper-editor";
 import type { DialogFeedback } from "@/components/studio-dialog";
 import { selectedVoicing, type CustomPaletteChord, type Voicings } from "@/chord-diagram";
 import type { Score, ScoreLayout } from "@/score";
-import { guitarTones, type GuitarTone, type OpenScore, type TabPlacement } from "@/session";
+import type { GuitarTone, OpenScore, TabPlacement } from "@/session";
 import { tabKind, tabTitle } from "@/tab";
 import type { ComposeTab } from "@/api/studio-types";
 import type { ReadingMode } from "@/reading-mode";
@@ -56,6 +57,7 @@ export interface ComposeToolbarProps {
   onTogglePaperTabPreview: (section: number) => Promise<void>;
   onSelectTabTarget: (section: number) => void;
   onOpenBulkLyrics?: () => void;
+  onOpenToneStudio?: () => void;
   onEnterPractice?: () => void;
   composeTab: ComposeTab;
   setComposeTab: Dispatch<SetStateAction<ComposeTab>>;
@@ -114,6 +116,7 @@ export function ComposeToolbar({
   onTogglePaperTabPreview,
   onSelectTabTarget,
   onOpenBulkLyrics,
+  onOpenToneStudio,
   onEnterPractice,
   composeTab,
   setComposeTab,
@@ -386,14 +389,14 @@ export function ComposeToolbar({
               <strong className="text-xs font-semibold">试听与批量编辑</strong>
               <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>吉他音色</span>
-                <StudioSelect label="写谱试听音色" value={composeTone}
-                  options={guitarTones.map(({ value, label }) => [value, label])}
-                  onChange={(value) => {
-                    const tone = value as GuitarTone;
-                    setComposeTone(tone);
-                    localStorage.setItem("stringnote.composeTone", tone);
-                  }} />
+                <ToneSelect label="写谱试听音色" value={composeTone} onChange={(tone) => setComposeTone(tone)} />
               </label>
+              {onOpenToneStudio && (
+                <Button type="button" size="sm" variant="outline" className="justify-start" disabled={busy}
+                  onClick={() => { setShowMore(false); onOpenToneStudio(); }}>
+                  <SlidersHorizontal className="size-3.5 text-primary" aria-hidden="true" />打开音色中心与实时调音…
+                </Button>
+              )}
               {onOpenBulkLyrics && !isTabOnly && (
                 <div className="grid gap-1.5 border-t border-border pt-2">
                   <Button type="button" size="sm" variant="outline" className="justify-start" disabled={busy}

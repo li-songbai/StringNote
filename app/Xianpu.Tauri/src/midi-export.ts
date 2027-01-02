@@ -1,6 +1,6 @@
 import { tabColumns, tabDuration, tabEndingMask, tabTitle, type TabBar, type TabSection } from "./tab";
 import type { Score } from "./score";
-import type { GuitarTone } from "./session";
+import { toneCategoryForKey, type GuitarTone } from "./session";
 
 const TPQN = 480;
 const STANDARD_TUNING = [40, 45, 50, 55, 59, 64]; // 6E -> 1e
@@ -359,7 +359,7 @@ function emitMidiExpression(
 
 function buildExpressiveTabTrack(title: string, bpm: number, tone: GuitarTone,
   steps: TabMidiStep[], sharedChannel?: number): number[] {
-  const program = { steel: 25, nylon: 24, electric: 27, overdrive: 29 }[tone];
+  const program = { steel: 25, nylon: 24, electric: 27, overdrive: 29 }[toneCategoryForKey(tone)];
   const name = utf8(title);
   const events: RawEvent[] = [{ tick: 0, order: 0, data: [0xff, 0x03, ...vlq(name.length), ...name] }];
   const channels = sharedChannel === undefined ? [0, 1, 2, 3, 4, 5] : [sharedChannel];

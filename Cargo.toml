@@ -2,3 +2,20 @@
 members = ["crates/score", "crates/audio", "crates/library", "app/Xianpu.Tauri/src-tauri"]
 default-members = ["crates/score", "crates/audio", "crates/library"]
 resolver = "3"
+
+# Optimize pure-math audio synthesis/DSP dependencies during `tauri dev` so live audition
+# and backing guide rendering stay responsive without affecting release builds or Cargo.lock.
+[profile.dev.package.rustysynth]
+opt-level = 2
+
+[profile.dev.package.fft-convolver]
+opt-level = 2
+
+[profile.dev.package.realfft]
+opt-level = 2
+
+[profile.dev.package.rustfft]
+opt-level = 2
+
+[profile.dev.package.nam-rs]
+opt-level = 2

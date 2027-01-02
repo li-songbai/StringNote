@@ -17,5 +17,5 @@ mod tests;
 
 pub use backing_track::BackingInfo;
 pub use coordinator::BackingState;
-pub(crate) use coordinator::guitar_tone;
+pub(crate) use coordinator::{guitar_tone, validate_tone_key};
 pub use tab_preview::{TabPreviewCacheKey, TabPreviewRequest};

@@ -287,13 +287,18 @@ export function interpolateBackingSeconds(anchor: BackingClockAnchor, nowPerfMs:
 const SONG_TONE_STORAGE_KEY = "stringnote.songTones";
 const MAX_REMEMBERED_SONG_TONES = 100;
 
-export function readSongTone<T extends string>(scoreId: string, validTones: readonly T[]): T | undefined {
+export function readSongTone<T extends string>(
+  scoreId: string,
+  validTones: readonly T[] | ((tone: string) => tone is T),
+): T | undefined {
   try {
     const raw = localStorage.getItem(SONG_TONE_STORAGE_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const candidate = parsed?.[scoreId];
-    return typeof candidate === "string" && validTones.includes(candidate as T) ? (candidate as T) : undefined;
+    if (typeof candidate !== "string") return undefined;
+    if (typeof validTones === "function") return validTones(candidate) ? candidate : undefined;
+    return validTones.includes(candidate as T) ? (candidate as T) : undefined;
   } catch {
     return undefined;
   }

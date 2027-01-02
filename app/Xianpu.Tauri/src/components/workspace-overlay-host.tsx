@@ -109,6 +109,7 @@ export interface WorkspaceOverlayHostProps {
   onCloseShortcuts: () => void;
   onOpenSongFromRehearsal: (id: string) => Promise<unknown>;
   onOpenLanShare: () => void;
+  onAppliedToneCategory?: (category: GuitarTone) => void;
   message: Message;
 }
 
@@ -181,6 +182,7 @@ export function WorkspaceOverlayHost({
   onCloseShortcuts,
   onOpenSongFromRehearsal,
   onOpenLanShare,
+  onAppliedToneCategory,
   message,
 }: WorkspaceOverlayHostProps) {
   return (
@@ -297,6 +299,7 @@ export function WorkspaceOverlayHost({
           refreshLibrary={refreshLibrary}
           onImportFile={onImportFile}
           onExportScore={onExportScore}
+          onAppliedToneCategory={onAppliedToneCategory}
           message={message}
         />
       )}

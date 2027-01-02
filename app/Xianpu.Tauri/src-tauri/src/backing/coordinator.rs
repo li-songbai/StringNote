@@ -192,6 +192,8 @@ pub(super) struct Backing {
     pub(super) metro_prefs: MeterPreferences,
     pub(super) metro_from_tray: bool,
     pub(super) metro_preset_by_tray: bool,
+    pub(super) tone_studio_host_epoch: u64,
+    pub(super) tone_studio_stopper: Option<(u64, Arc<dyn Fn() + Send + Sync>)>,
 }
 
 impl Backing {
@@ -229,6 +231,15 @@ impl Backing {
     pub(super) fn stop_tab_preview(&mut self) {
         self.tab_generation.advance();
         self.tab_preview = None;
+    }
+
+    pub(super) fn stop_tone_studio(&mut self) {
+        // Always bump epoch so any cold-start Tone Studio render already in flight off-lock
+        // detects host preemption and aborts before stopping this newer audio source.
+        self.tone_studio_host_epoch = self.tone_studio_host_epoch.wrapping_add(1);
+        if let Some((_, stopper)) = self.tone_studio_stopper.take() {
+            stopper();
+        }
     }
 
     pub(super) fn clear_interruption_resume(&mut self) {
@@ -299,6 +310,7 @@ impl Backing {
         self.backing_generation.check(generation)?;
         let stopped_metro = self.stop_standalone_metronome();
         self.stop_tab_preview();
+        self.stop_tone_studio();
         self.playback = None;
         self.pending_guide = pending_guide;
         if !paused {
@@ -322,6 +334,7 @@ impl Backing {
     ) -> Result<Option<MetronomeStatus>, String> {
         self.tab_generation.check(generation)?;
         self.stop_backing_unconditional();
+        self.stop_tone_studio();
         let stopped_metro = self.stop_standalone_metronome();
         preview.playback.set_paused(false);
         self.tab_preview = Some(preview);
@@ -337,6 +350,7 @@ impl Backing {
             return Err(error_msg.into());
         }
         self.stop_tab_preview();
+        self.stop_tone_studio();
         Ok(())
     }
 
@@ -363,6 +377,7 @@ impl Backing {
     #[cfg(any(target_os = "android", test))]
     pub(super) fn apply_interruption(&mut self, kind: InterruptionKind) -> Option<f64> {
         self.stop_tab_preview();
+        self.stop_tone_studio();
         match kind {
             InterruptionKind::BackgroundKeep => None,
             InterruptionKind::TransientFocusLoss => {
@@ -480,6 +495,8 @@ impl Backing {
         } else {
             None
         };
+        let tone_studio_host_epoch = self.tone_studio_host_epoch;
+        let tone_studio_stopper = self.tone_studio_stopper.take();
         let keep_cache = !clear_guide_cache && score_id.is_some() && self.score_id == score_id;
         let guide_cache = if keep_cache {
             Arc::clone(&self.guide_cache)
@@ -504,6 +521,8 @@ impl Backing {
             metro_from_tray,
             metro_preset_by_tray,
             metronome,
+            tone_studio_host_epoch,
+            tone_studio_stopper,
             ..Backing::default()
         };
     }
@@ -561,6 +580,27 @@ pub(crate) fn guitar_tone(tone: &str) -> Result<GuitarTone, String> {
         "overdrive" => Ok(GuitarTone::Overdrive),
         other => Err(format!("不支持的吉他音色：{other}")),
     }
+}
+
+pub(crate) fn validate_tone_key(tone: &str) -> Result<String, String> {
+    if matches!(tone, "steel" | "nylon" | "electric" | "overdrive")
+        || stringnote_audio::tone_key_exists(tone)
+    {
+        return Ok(tone.to_string());
+    }
+    if let Some(slot) = tone.strip_prefix("usr-slot-").or_else(|| tone.strip_prefix("usr-legacy-"))
+        && matches!(slot, "steel" | "nylon" | "electric" | "overdrive")
+    {
+        return Ok(slot.to_string());
+    }
+    if let Some(rest) = tone.strip_prefix("usr-")
+        && !rest.is_empty()
+        && tone.len() <= 80
+        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Ok("steel".to_string());
+    }
+    Err(format!("不支持的吉他音色：{tone}"))
 }
 
 impl BackingState {
@@ -644,6 +684,7 @@ impl BackingState {
                 backing.activation_seq = seq;
             }
             backing.deleted_score_ids.clear();
+            backing.stop_tone_studio();
             backing.reset_for_with_cache(None, None, true, true);
         }
         self.clear_audition()?;
@@ -689,6 +730,72 @@ impl BackingState {
         Ok(())
     }
 
+    pub(crate) fn tone_studio_host_epoch(&self) -> u64 {
+        self.0
+            .lock()
+            .map(|b| b.tone_studio_host_epoch)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn prepare_for_tone_studio(
+        &self,
+        expected_host_epoch: u64,
+        stopper_gen: u64,
+        stopper: Arc<dyn Fn() + Send + Sync>,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<(bool, Option<MetronomeStatus>), String> {
+        let stopped_metro = {
+            let mut backing = self.0.lock().map_err(|error| error.to_string())?;
+            if backing.tone_studio_host_epoch != expected_host_epoch || !is_current() {
+                return Ok((false, None));
+            }
+            backing.stop_backing_unconditional();
+            backing.stop_tab_preview();
+            let stopped_metro = backing.stop_standalone_metronome();
+            backing.tone_studio_stopper = Some((stopper_gen, stopper));
+            stopped_metro
+        };
+        self.clear_audition()?;
+        Ok((true, stopped_metro))
+    }
+
+    pub(crate) fn clear_tone_studio_stopper(&self, max_gen: Option<u64>) {
+        if let Ok(mut backing) = self.0.lock() {
+            let should_clear = match (&backing.tone_studio_stopper, max_gen) {
+                (Some((cur_gen, _)), Some(limit)) => *cur_gen <= limit,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if should_clear {
+                backing.tone_studio_stopper = None;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_live_tone_session(
+        &self,
+        dry_a: Arc<[f32]>,
+        dsp_a: stringnote_audio::ToneDspProcessor,
+        gain_a: f32,
+        dry_b: Arc<[f32]>,
+        dsp_b: stringnote_audio::ToneDspProcessor,
+        gain_b: f32,
+        dry_bypass_gain: f32,
+    ) -> Result<stringnote_audio::LiveToneSession, String> {
+        stringnote_audio::LiveToneSession::start(
+            &self.1,
+            dry_a,
+            dsp_a,
+            gain_a,
+            dry_b,
+            dsp_b,
+            gain_b,
+            dry_bypass_gain,
+            Arc::clone(&self.3),
+        )
+    }
+
     /// Release the underlying OS mixer sink only when every audio source is idle.
     pub fn release_idle_device(&self) -> Result<bool, String> {
         let backing = self.0.lock().map_err(|error| error.to_string())?;
@@ -696,6 +803,7 @@ impl BackingState {
         let any_active = backing.playback.is_some()
             || backing.has_active_tab_preview()
             || backing.metronome.is_some()
+            || backing.tone_studio_stopper.is_some()
             || audition.is_active();
         if any_active {
             return Ok(false);

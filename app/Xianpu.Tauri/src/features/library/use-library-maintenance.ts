@@ -44,7 +44,8 @@ import {
   prepareRealSongDeckForRestore,
   reloadRealSongDeckAfterRestore,
 } from "@/real-song-deck";
-import { guitarTones, useSession, type GuitarTone, type Message } from "@/session";
+import { guitarTones, toneCategoryForKey, useSession, type GuitarTone, type Message, type ToneCategory } from "@/session";
+import { refreshSharedToneCatalog } from "@/tone-catalog";
 import {
   namedUpload,
   takeFile,
@@ -74,6 +75,8 @@ export interface UseLibraryMaintenanceOptions {
   recheckRestoreDrafts?: () => Promise<boolean>;
   discardArrangementDraft?: () => void;
   refreshLibrary: () => void;
+  composeTone?: GuitarTone;
+  onChangeGuitarTone?: (tone: GuitarTone) => void;
   message: Message;
 }
 
@@ -97,6 +100,8 @@ export function useLibraryMaintenance({
   recheckRestoreDrafts,
   discardArrangementDraft,
   refreshLibrary,
+  composeTone,
+  onChangeGuitarTone,
   message,
 }: UseLibraryMaintenanceOptions) {
   const [libraryLocation, setLibraryLocation] = useState<LibraryLocation>();
@@ -209,7 +214,13 @@ export function useLibraryMaintenance({
   }
 
   const soundFontPicker = useRef<HTMLInputElement>(null);
-  const pendingSoundFont = useRef<GuitarTone | null>(null);
+  const pendingSoundFont = useRef<ToneCategory | null>(null);
+
+  const syncActiveToneAfterQuickSlot = (category: ToneCategory, reset: boolean) => {
+    if (!onChangeGuitarTone || !composeTone) return;
+    if (toneCategoryForKey(composeTone) !== category) return;
+    onChangeGuitarTone(reset ? category : `usr-slot-${category}`);
+  };
 
   function acceptSoundFontUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = takeFile(event);
@@ -222,28 +233,33 @@ export function useLibraryMaintenance({
       await invokeBinary("import_soundfont_upload", namedUpload(file.name, bytes), { headers: { "x-stringnote-tone": tone } });
       clearGuitarSampleCache();
       setToneSources(await invoke<ToneSource[]>("soundfont_sources"));
+      await refreshSharedToneCatalog();
+      syncActiveToneAfterQuickSlot(tone, false);
       message("已保存手机导入的自定义音色。");
     });
   }
 
   function changeSoundFont(tone: GuitarTone, reset = false) {
+    const category = toneCategoryForKey(tone);
     if (!reset && isAndroidUi()) {
       if (busy) return;
-      pendingSoundFont.current = tone;
+      pendingSoundFont.current = category;
       soundFontPicker.current?.click();
       return;
     }
     void perform(async () => {
-      const index = guitarTones.findIndex((entry) => entry.value === tone);
+      const index = guitarTones.findIndex((entry) => entry.value === category);
       if (index < 0) return;
       const path = reset ? null : await selectPath({
         title: `选择「${guitarTones[index].label}」的 SoundFont`,
         filters: [{ name: "SoundFont 2", extensions: ["sf2"] }], multiple: false,
       });
       if (!reset && typeof path !== "string") return;
-      await invoke(reset ? "reset_soundfont" : "import_soundfont", reset ? { tone } : { tone, path });
+      await invoke(reset ? "reset_soundfont" : "import_soundfont", reset ? { tone: category } : { tone: category, path });
       clearGuitarSampleCache();
       setToneSources(await invoke<ToneSource[]>("soundfont_sources"));
+      await refreshSharedToneCatalog();
+      syncActiveToneAfterQuickSlot(category, reset);
       message(reset ? "已恢复该音色的默认值。" : "自定义音色已保存，下次试听生效。");
     });
   }

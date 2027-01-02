@@ -23,8 +23,8 @@ pub use lyric_edit::{LyricStructureEdit, PartSource, align_alternate_lyric};
 pub use lyric_import::MAX_LYRIC_BYTES;
 pub use legacy_share::{decode_legacy_share_v1, decode_legacy_share_v2};
 pub use tab::{
-    TabEdit, TabPitchEffect, TabPlaybackLink, TabPlaybackNote, TabPlaybackStep, TabSection,
-    TabStrike,
+    TabArticulation, TabEdit, TabPitchEffect, TabPlaybackLink, TabPlaybackNote, TabPlaybackStep,
+    TabSection, TabStrike, TabStrumKind,
 };
 pub use theory_chords::{chord_fingerings, identify_chord};
 

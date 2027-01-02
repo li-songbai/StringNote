@@ -66,6 +66,7 @@ export interface BackingProps {
   songTitle?: string;
   defaultTone?: GuitarTone;
   onToneChange?: (tone: GuitarTone) => void;
+  onOpenToneStudio?: () => void;
 }
 
 export function Backing(props: BackingProps) {
@@ -74,7 +75,7 @@ export function Backing(props: BackingProps) {
     exportDisabled, scoreId, revision, sections, onDetach, onReplaceBacking,
     autoClick, mixerOpen = false, onMixerOpenChange, sceneControls,
     practiceScroll = false, onTogglePracticeScroll, androidSceneTools,
-    songTitle, defaultTone = "steel", onToneChange,
+    songTitle, defaultTone = "steel", onToneChange, onOpenToneStudio,
   } = props;
   const { androidPractice } = usePlatform();
   usePerfCommit("Backing");
@@ -168,6 +169,21 @@ export function Backing(props: BackingProps) {
     setSegmentTarget, setPracticeSegments, openPanel, setAndroidTab, onToneChange, message,
   });
 
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  const followToneRef = useRef(follow.tone);
+  followToneRef.current = follow.tone;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  useEffect(() => {
+    if (followToneRef.current === defaultTone) return;
+    if (statusRef.current !== "stopped") {
+      actionsRef.current.updateFollow({ tone: defaultTone }, { notifyTone: false });
+    } else {
+      setFollow((prev) => (prev.tone === defaultTone ? prev : { ...prev, tone: defaultTone }));
+    }
+  }, [defaultTone]);
+
   useBackingHotkeys({
     rootRef, compactAndroid, androidTab, setAndroidTab, consumePostDialogSpaceGuard,
     onToggle: () => { if (!controlsDisabled) transport.togglePlayback(); },
@@ -219,7 +235,8 @@ export function Backing(props: BackingProps) {
   );
   const soundPanelBody = (
     <BackingSoundPanel hasGuideSections={guideSections.length > 0} follow={follow}
-      disabled={controlsDisabled} message={message} updateFollow={actions.updateFollow} />
+      disabled={controlsDisabled} message={message} updateFollow={actions.updateFollow}
+      onOpenToneStudio={onOpenToneStudio ? () => { setMixer(false); setAndroidTab(null); onOpenToneStudio(); } : undefined} />
   );
   const alignPanelBody = (
     <BackingAlignPanel status={status} playing={playing} disabled={controlsDisabled}

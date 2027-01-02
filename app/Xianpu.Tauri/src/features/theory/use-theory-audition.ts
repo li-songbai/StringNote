@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createTheoryTaskGate } from "@/services/theory-session";
-import { readPracticeGain, type GuitarTone, type Message } from "@/session";
+import { readPracticeGain, toneCategoryForKey, type GuitarTone, type Message } from "@/session";
 import { midiFrequency } from "@/tunings";
 import { webAudioOutput } from "@/web-audio-output";
 
@@ -68,7 +68,8 @@ export function createTheoryAuditionController(ports: TheoryAuditionPorts) {
       await context.resume();
       if (audio !== context || runId !== currentRun) return false;
       scheduleVisuals(currentRun, midi.length, interval, points);
-      const wave: OscillatorType = options.tone === "nylon" ? "sine" : options.tone === "overdrive" ? "sawtooth" : "triangle";
+      const cat = toneCategoryForKey(options.tone);
+      const wave: OscillatorType = cat === "nylon" ? "sine" : cat === "overdrive" ? "sawtooth" : "triangle";
       const auditionGain = readPracticeGain("audition");
       if (auditionGain <= 0) return true;
       midi.forEach((note, index) => {

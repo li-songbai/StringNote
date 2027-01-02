@@ -103,6 +103,7 @@ export function useTabEditorPreview(params: UseTabEditorPreviewParams) {
   const [previewBpm, setPreviewBpm] = useState(String(clampScoreBpm(scoreBpm && scoreBpm > 0 ? scoreBpm : 92)));
   const [previewSpeed, setPreviewSpeed] = useState(100);
   const [previewTone, setPreviewTone] = useState<GuitarTone>(initialTone);
+  useEffect(() => { setPreviewTone(initialTone); }, [initialTone]);
   const [playingSettings, setPlayingSettings] = useState<{ bpm: number; tone: GuitarTone; countIn: boolean }>();
   const [pendingLoopRevision, setPendingLoopRevision] = useState<number>();
   const [activeLoopRevision, setActiveLoopRevision] = useState(0);

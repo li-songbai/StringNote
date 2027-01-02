@@ -11,6 +11,7 @@ mod platform;
 mod print_pdf;
 mod share_gzip;
 mod soundfont_slots;
+mod tones;
 
 use backing::BackingState;
 #[allow(unused_imports)]
@@ -33,6 +34,7 @@ pub fn run() {
     let builder = platform::android_plugins(builder);
     let application = builder
         .manage(BackingState::default())
+        .manage(tones::ToneStudioState::default())
         .manage(lan_commands::LanCommands::default())
         .manage(lan_nearby_commands::NearbyCommands::default())
         .manage(platform::file_open::OpenInbox::default())
@@ -62,6 +64,10 @@ pub fn run() {
                 location.current_path(),
                 location.is_read_only(),
             ));
+            app.manage(tones::ToneStore::load(
+                location.current_path(),
+                location.is_read_only(),
+            ));
             app.manage(location);
             app.manage(Mutex::new(library));
             app.manage(platform::tray::DesktopTray::load(
@@ -73,6 +79,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(studio) = window.try_state::<tones::ToneStudioState>()
+            {
+                if let Some(backing) = window.try_state::<BackingState>() {
+                    studio.stop_and_release_session(&backing, None);
+                } else {
+                    studio.stop();
+                }
+            }
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Some(lan) = window.try_state::<lan_commands::LanCommands>()
             {
@@ -148,6 +163,32 @@ pub fn run() {
             soundfont_slots::import_soundfont,
             soundfont_slots::import_soundfont_upload,
             soundfont_slots::reset_soundfont,
+            tones::commands::tone_catalog,
+            tones::commands::tone_save_preset,
+            tones::commands::tone_delete_preset,
+            tones::commands::tone_toggle_favorite,
+            tones::commands::tone_set_category_default,
+            tones::commands::tone_inspect_sf2_path,
+            tones::commands::tone_inspect_sf2_asset,
+            tones::commands::tone_import_sf2_path,
+            tones::commands::tone_import_sf2_upload,
+            tones::commands::tone_import_ir_path,
+            tones::commands::tone_import_ir_upload,
+            tones::commands::tone_import_nam_path,
+            tones::commands::tone_import_nam_upload,
+            tones::commands::tone_delete_asset,
+            tones::commands::tone_export_recipe,
+            tones::commands::tone_import_recipe_text,
+            tones::commands::tone_export_pack_path,
+            tones::commands::tone_export_pack_bytes,
+            tones::commands::tone_import_pack_path,
+            tones::commands::tone_import_pack_upload,
+            tones::commands::tone_studio_start,
+            tones::commands::tone_studio_update_dsp,
+            tones::commands::tone_studio_update_stage1,
+            tones::commands::tone_studio_set_ab,
+            tones::commands::tone_studio_set_paused,
+            tones::commands::tone_studio_stop,
             backing::audition::audition_score_progression,
             backing::audition::set_score_audition_volume,
             commands::score::set_score_chord_presentation,

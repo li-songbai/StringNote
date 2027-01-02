@@ -9,7 +9,7 @@ import type { ScopedRunResult } from "@/services/concurrency";
 import type { ScoreActivation } from "@/services/score-activation";
 import type { BackingBindingService } from "@/services/backing-binding";
 import type { MutateScore } from "@/services/score-edits";
-import type { Message, OpenScore } from "@/session";
+import type { GuitarTone, Message, OpenScore } from "@/session";
 import type { LibrarySort, OverlayDrawer, StudioMode } from "@/api/studio-types";
 import {
   useLibraryActions,
@@ -53,6 +53,8 @@ export interface UseLibraryAdminOptions {
     extension: "xianpu.json" | "xianpu.zip" | "png" | "pdf" | "mid",
     selected?: OpenScore | { id: string; revision: number; title: string } | null,
   ) => void;
+  composeTone?: GuitarTone;
+  onChangeGuitarTone?: (tone: GuitarTone) => void;
   message: Message;
 }
 
@@ -82,6 +84,8 @@ export function useLibraryAdmin(options: UseLibraryAdminOptions) {
     recheckRestoreDrafts: options.recheckRestoreDrafts,
     discardArrangementDraft: options.discardArrangementDraft,
     refreshLibrary: options.refreshLibrary,
+    composeTone: options.composeTone,
+    onChangeGuitarTone: options.onChangeGuitarTone,
     message: options.message,
   });
 

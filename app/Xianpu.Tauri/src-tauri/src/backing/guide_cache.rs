@@ -1,4 +1,4 @@
-use super::{BackingState, guitar_tone};
+use super::{BackingState, validate_tone_key};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex, OnceLock,
@@ -6,7 +6,7 @@ use std::sync::{
 };
 use stringnote_audio::{
     BackingGuideInput, BackingSync, GuitarTone, PreparedTrack, SharedGuideSlot,
-    custom_soundfont_version, render_backing_guide_window, studio_tone,
+    custom_soundfont_version, render_backing_guide_window_for_key, studio_tone,
 };
 use stringnote_library::Library;
 use stringnote_score::TabPlaybackStep;
@@ -22,7 +22,7 @@ pub(super) struct GuideCacheKey {
     pub(super) section: Option<usize>,
     pub(super) bpm: i32,
     pub(super) speed_bits: u32,
-    pub(super) tone: GuitarTone,
+    pub(super) tone: String,
     pub(super) studio_tone: bool,
     pub(super) soundfont_version: u64,
 }
@@ -39,7 +39,7 @@ pub(super) struct PendingLazyGuide {
     pub(super) offset: f64,
     pub(super) speed: f32,
     pub(super) range: (f64, f64),
-    pub(super) tone: GuitarTone,
+    pub(super) tone: String,
     pub(super) slot: SharedGuideSlot,
     pub(super) spawned: bool,
     pub(super) cancelled: Arc<AtomicBool>,
@@ -119,7 +119,7 @@ impl BackingState {
                 pending.offset,
                 pending.speed,
                 pending.range,
-                pending.tone,
+                pending.tone.clone(),
                 Arc::clone(&pending.slot),
                 Arc::clone(&pending.cancelled),
             )
@@ -132,7 +132,7 @@ impl BackingState {
                     return;
                 }
                 if let Ok(rendered) =
-                    render_backing_guide_window(steps, bpm, offset, speed, range, tone)
+                    render_backing_guide_window_for_key(steps, bpm, offset, speed, range, &tone)
                 {
                     if cancelled.load(Ordering::Acquire) {
                         return;
@@ -274,7 +274,7 @@ impl SyncRequest {
         let mut first_note = None;
         let mut pending_lazy = None;
         let guide = if let Some(guide) = self.guide {
-            let tone = guitar_tone(&guide.tone)?;
+            let tone = validate_tone_key(&guide.tone)?;
             let score = crate::commands::load_decoded_score(library, &guide.score_id, guide.revision)?;
             let sections = score.tab_practice_sections(guide.section)?;
             (visits, first_note) = guide_timeline(self.bpm, self.offset, &sections);
@@ -290,7 +290,7 @@ impl SyncRequest {
                     section: guide.section,
                     bpm: self.bpm,
                     speed_bits: ctx.speed.to_bits(),
-                    tone,
+                    tone: tone.clone(),
                     studio_tone: studio_tone(),
                     soundfont_version: custom_soundfont_version(),
                 };
@@ -328,13 +328,13 @@ impl SyncRequest {
                         });
                         Some(BackingGuideInput::Prepared(slot, guitar_gain))
                     } else {
-                        let rendered = render_backing_guide_window(
+                        let rendered = render_backing_guide_window_for_key(
                             steps,
                             self.bpm,
                             self.offset,
                             ctx.speed,
                             ctx.range,
-                            tone,
+                            &tone,
                         )?;
                         store_cached_guide(ctx.cache, key, rendered.clone());
                         rendered.map(|track| {
@@ -345,7 +345,8 @@ impl SyncRequest {
                     }
                 }
             } else {
-                Some(BackingGuideInput::Steps(steps, tone, guitar_gain))
+                let fallback_tone = crate::backing::guitar_tone(&tone).unwrap_or(GuitarTone::Steel);
+                Some(BackingGuideInput::Steps(steps, fallback_tone, guitar_gain))
             }
         } else {
             None
