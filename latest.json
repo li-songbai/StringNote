@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0",
-  "notes": "弦笺 StringNote v2.1.0\r\n\r\n- **制谱与编排体验全面升级**：强化原位编词与和弦录入连贯性（空格推进、连续点按、快捷键连贯操作、窄屏居中弹窗容错），补充首谱引导体验（「打开示例」一键创建可编辑歌词谱）与导入重名保护提示。\r\n- **练琴专注与多端交互优化**：练琴底栏支持一键收起与展开，优化全屏看谱、分层 Esc 退出与试听/伴奏/练功动态一致性；修复 360dp 手机竖屏下练琴顶栏切歌胶囊与设置 5 分区标签截断。\r\n- **性能、资源与数据安全加固**：引入谱面分段绘制缓存与大曲谱流畅度优化，收口音频/线程生命周期防泄漏，强化整库恢复校验、分阶段刷新、编辑草稿保护与 Android 音频焦点处理。\r\n\r\n- **Windows x64**：正式稳定版（提供 NSIS 安装器 `StringNote-Setup-2.1.0-x64.exe`、签名更新包与便携版 ZIP）。\r\n- **Android ARM64**：正式签名版（`StringNote-Android-2.1.0-arm64.apk`，`versionCode=2010000`，通过 16 KiB ELF 对齐与 v2/v3 签名校验，同正式签名版本支持直接覆盖升级；旧调试签名测试版请先导出整库 ZIP 备份后再卸载安装）。\r\n- **macOS Beta（Apple Silicon / Intel）**：双架构独立预发布见 `macos-v2.1.0`（未公证，保持 Beta 定位）。",
-  "pub_date": "2026-12-29T13:55:31Z",
+  "version": "2.2.0",
+  "notes": "弦笺 StringNote v2.2.0\r\n\r\n- **全新「音色中心与实时调音台」**：内置 10 套场景化精品吉他音色（温暖指弹、清亮指弹、清脆扫弦、弹唱伴奏、温润尼龙、音乐厅独奏、纯净清音、空间氛围清音、布鲁斯微过载、摇滚紧实失真）及 4 套原版经典预设；支持用当前曲谱小节或内置 4 种演奏乐句循环试听、等响度 A/B/纯干声即时对比，并提供 5 宏观旋钮与可展开高级调音面板（EQ、压缩、音箱、箱体 IR、NAM、调制、混响、演奏手感与 SF2 音源）。\r\n- **新一代纯 Rust 演奏与双阶段 DSP 引擎**：修复内置电吉他 1 弦 23–24 品漏音、木吉他尾音拖沓与起音静音偏移；新增异弦自然延音（`NaturalRing`）、全力度分层映射、BPM 自适应扫弦、邻区采样轮替、物理节点自然泛音与六弦独立品位/闷音滤波；内置 4 套琴体/箱体 IR 卷积与单声道兼容 FDN 立体声混响，所有预设统一按 ITU-R BS.1770-4 K 加权等响校准，实时调音零内存分配。\r\n- **外挂音源、音色包分享与全端联动**：支持自由导入管理 `.sf2` 音源（含 Bank/Program 健康检测）、`.wav` 箱体/琴体 IR、`.nam` 神经网络音箱模型，支持 `.xianpu-tone.json` 轻量配方与 `.xianpu-tone.zip` 完整音色包跨设备导入导出；全端统一共享音色目录（含写谱、练琴、伴奏、六线谱编辑器、指板、设置及 Android 独立练琴底栏），只读无损迁移原有自定义音色槽并随曲库搬迁保留 `tones/` 目录。\r\n\r\n- **Windows x64**：正式稳定版（提供 NSIS 安装器 `StringNote-Setup-2.2.0-x64.exe`、签名更新包与便携版 ZIP）。\r\n- **Android ARM64**：正式签名版（`StringNote-Android-2.2.0-arm64.apk`，`versionCode=2020000`，通过 16 KiB ELF 对齐与 v2/v3 签名校验，同正式签名版本支持直接覆盖升级；旧调试签名测试版请先导出整库 ZIP 备份后再卸载安装）。\r\n- **macOS Beta（Apple Silicon / Intel）**：双架构独立预发布见 `macos-v2.2.0`（未公证，保持 Beta 定位）。",
+  "pub_date": "2027-01-02T16:02:39Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdVlpUVNCcCtLSi95TFE1OWRZVnpwV1pxa01TcUowdGJ1NlFYRmVKbGxha3Zna2t3WXIrQTNHU0ZKeWZxeTM2VmhnY2VwUWhyRGoyZmxocXowbHl4UndFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTUyNTIzCWZpbGU6U3RyaW5nTm90ZV8yLjEuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xLjAKd0QwakpCa0dXcXAvRW50cW1jTzYyYmp1Vit5KzhWS2Z2dGdLc2xIZXB2QXpTK0EzOTFncEwrMzlWcE0vcXpURzdHVmFVYi9GNTdoWDEvZHBIV1lGQWc9PQo=",
-      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.1.0/StringNote-Setup-2.1.0-x64.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTYjFMYUZHODBZdWYyeW1LemRPRTc2L0lFL1R1THdMSUpicGE1ampjYkJtYWhCRHI2dHlWTHp4b0ppUEsyNDlwOXRIT3NzZGdwcGRvckNOMnZmcmtNd2F2aklncFNYZHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4OTA1NzUwCWZpbGU6U3RyaW5nTm90ZV8yLjIuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4yLjAKeTAzSGIvdWo1dUlneXFtbkpjVXR3dmo1cmN6dXAwOU83L2NjUzRHU2VCVG9PNkhjdDhSTFloclV6NENrd3d6YWl6Wi8vUlorWlRtak5pQkxwOHNuQVE9PQo=",
+      "url": "https://github.com/li-songbai/StringNote/releases/download/v2.2.0/StringNote-Setup-2.2.0-x64.exe"
     }
   }
 }
