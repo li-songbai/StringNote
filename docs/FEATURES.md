@@ -1,6 +1,6 @@
 # 弦笺 2.x 功能与平台一览
 
-面向当前公开版本：Windows 2.1.0、Android 2.1.0、macOS 2.1.0 Beta。各平台安装入口以[官网下载页](https://li-songbai.github.io/StringNote/download.html)为准。
+面向当前公开版本：Windows 2.2.0、Android 2.2.0、macOS 2.2.0 Beta。各平台安装入口以[官网下载页](https://li-songbai.github.io/StringNote/download.html)为准。
 
 | 功能 | Windows x64 | Android ARM64 |
 | --- | --- | --- |
@@ -13,7 +13,8 @@
 | 平台专属 | Windows 文件关联、托盘、应用内更新；桌面写谱导出 PNG、A4 PDF 和 MIDI | Android 系统选择器、练琴包分享、可选前台媒体服务；2.0.4 起可手动检查更新；安装仍由系统确认 |
 
 - **局域网互传**：Windows 与 Android 2.0.6 起支持同一可互访 IPv4 网络下**一次 8 位码配对后保持前台连接**，在曲库内连续点选或勾选多首发送纯谱与带伴奏练琴包（自动兼容 2.0.5 单曲模式），传输须确认；不开云服务，不会自动同步曲库。跨频段、访客网隔离和 VPN 取决于网络是否允许设备互访。
-- **macOS 2.1.0 Beta**：提供 Apple 芯片与 Intel 两个 DMG，桌面写谱、练琴与局部操作可试用；不把 Windows 托盘、旧 .NET 迁移或全量真机验收视为 Mac 已交付。未获 Apple 公证，2.0.8 Beta 起支持在「设置 → 关于与更新」手动检查新版本并经浏览器下载。
+- **音色中心与实时调音台（2.2.0）**：内置 10 套场景化吉他音色预设与 4 套原版经典预设，配备纯 Rust 双阶段实时 DSP 引擎（EQ、压缩、过载、箱体 IR、NAM、合唱、节拍同步延迟与 FDN 混响），支持当前谱段小节循环实时调音、等响 A/B 对比，以及外挂 `.sf2`/`.wav` IR/`.nam` 资产与 `.xianpu-tone.json`/`.xianpu-tone.zip` 音色包跨设备分享；旧自定义音色槽自动只读无损迁移。
+- **macOS 2.2.0 Beta**：提供 Apple 芯片与 Intel 两个 DMG，桌面写谱、练琴与局部操作可试用；不把 Windows 托盘、旧 .NET 迁移或全量真机验收视为 Mac 已交付。未获 Apple 公证，2.0.8 Beta 起支持在「设置 → 关于与更新」手动检查新版本并经浏览器下载。
 - **Android**：官方 APK 最低 Android 8.0（API 26），仅 ARM64。暂无 iOS/iPadOS 客户端或在线曲库。表格不意味着各端的入口、键位及设备表现完全一致。
 
 ## 按任务找功能
@@ -28,7 +29,7 @@
 | 发谱、带伴奏或换机 | 两行隐形口令、纯文本、曲谱名片和文件可分享单谱；练琴包保留伴奏和同步设置；换机保留整库则导出备份 ZIP 到应用外。 |
 操作步骤见[使用指南](USER_GUIDE.md)与[Android 使用与验收](FUNCTIONAL-ACCEPTANCE.md#android-使用与验收)。1.x 的完整 WPF 功能表可在 [dotnet 分支](https://github.com/li-songbai/StringNote/blob/dotnet/docs/FEATURES.md) 查阅。
 
-## 开发分支预览（尚未发布）
+## 已交付亮点与演进说明（截至 2.2.0）
 
 空库写谱页提供新建、导入和「打开示例」三条路径。示例会创建一份本地歌词谱。「快捷键」内可展开首谱步骤，不会自动弹出。
 

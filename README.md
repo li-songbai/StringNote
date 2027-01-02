@@ -2,11 +2,11 @@
 
 弦笺是一款本地吉他记谱与练琴工具。把歌词、和弦和六线谱排在同一张谱上，也能配上伴奏，圈住几小节慢慢练。
 
-**当前公开版本：Windows 2.1.0 正式版 · Android 2.1.0 正式版 · macOS 2.1.0 Beta。**
+**当前公开版本：Windows 2.2.0 正式版 · Android 2.2.0 正式版 · macOS 2.2.0 Beta。**
 
 [官网下载](https://li-songbai.github.io/StringNote/download.html) · [快速上手](https://li-songbai.github.io/StringNote/start.html) · [曲谱资源](https://li-songbai.github.io/StringNote/resources.html) · [GitHub 发行](https://github.com/li-songbai/StringNote/releases) · [Gitee 镜像](https://gitee.com/li-songbai/stringnote)
 
-**2.1.0（Windows / Android / macOS Beta）**：全面升级制谱、练琴与曲库体验（原位编词与和弦录入连贯性、首谱「打开示例」引导、导入重名保护、练琴底栏一键收起/展开与全屏看谱）；引入谱面分段绘制缓存与性能治理，加固整库恢复校验、编辑草稿保护与 Android 音频焦点，并修复 360dp 安卓窄屏顶栏与设置标签截断。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.1.0)。
+**2.2.0（Windows / Android / macOS Beta）**：全新上线「音色中心与实时调音台」及新一代纯 Rust 吉他演奏与双阶段零分配 DSP 引擎；内置 10 套场景化精品音色与 4 套原版预设，支持当前谱段小节循环实时调音与等响 A/B 对比，支持导入管理外挂 `.sf2` 音源、`.wav` 箱体/琴体 IR、`.nam` 神经网络音箱模型以及 `.xianpu-tone.json`/`.xianpu-tone.zip` 音色包分享，并打通全端音色联动与旧槽只读无损迁移。[查看新版发布说明](https://github.com/li-songbai/StringNote/releases/tag/v2.2.0)。
 
 ## 安装与升级
 
@@ -21,7 +21,7 @@
 - **应用内更新**：Windows 正式版支持检查更新；Android 2.0.4 起在「设置 → 关于与更新」手动检查，2.0.3 或更早须先从官网覆盖安装；macOS 2.0.8 Beta 起可在「设置 → 关于与更新」手动检查并经浏览器下载，2.0.3 Beta 请先从官网手动覆盖。
 - 设备各用本地曲库，**不会自动同步**。Windows 与 Android 可在同一可互访的局域网内互传曲谱或带伴奏的练琴包。没有 iOS/iPadOS 客户端。
 
-[Windows 2.1.0 安装器](https://li-songbai.github.io/StringNote/download.html#windows)、[Android 2.1.0 APK](https://li-songbai.github.io/StringNote/download.html#android) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）；[macOS 2.1.0 Beta](https://li-songbai.github.io/StringNote/download.html#macos)（Apple 芯片 / Intel）与 Windows 便携 ZIP 从 GitHub 下载。
+[Windows 2.2.0 安装器](https://li-songbai.github.io/StringNote/download.html#windows)、[Android 2.2.0 APK](https://li-songbai.github.io/StringNote/download.html#android) 当前从 GitHub 下载（Gitee 镜像核验同步后再补回优先链接）；[macOS 2.2.0 Beta](https://li-songbai.github.io/StringNote/download.html#macos)（Apple 芯片 / Intel）与 Windows 便携 ZIP 从 GitHub 下载。
 
 ## 能做什么
 
